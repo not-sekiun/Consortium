@@ -115,7 +115,7 @@ specified IP and port.
 
 ```git clone https://github.com/not-sekiun/PyIris-backdoor```
 
-```cd PyIris-backdoor\setup```
+```cd PyIris-backdoor/setup```
 
 ```pip install -r windows_requirements.txt```
 
