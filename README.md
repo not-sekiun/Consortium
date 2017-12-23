@@ -113,6 +113,9 @@ specified IP and port.
 
 ## Setup(Windows)
 
+Run the first command in gitbash before navigating to the folder where the PyIris-backdoor folder is downloaded and running the rest of 
+the commands
+
 ```git clone https://github.com/not-sekiun/PyIris-backdoor```
 
 ```cd PyIris-backdoor/setup```
