@@ -20,10 +20,10 @@ def download_web(command):
         config.logics.append('''
             elif command == "download_web":
                 download_web(data)''')
-        config.help_menu['download_web <url>'] = 'Allows you to download a file from a url supplied'
+        config.help_menu['download_web <url> <Remote file path>'] = 'Allows you to download a file from a url supplied to a specified remote file path'
     elif option == 'info':
         print '\nName             : Download web component' \
               '\nOS               : Windows' \
               '\nRequired Modules : urllib2' \
-              '\nCommands         : download_web <url>' \
+              '\nCommands         : download_web <url> <Remote file path>' \
               '\nDescription      : Allows you to download a file from a url supplied\n'

@@ -18,6 +18,7 @@ def sysinfo():
     private_ips = [str(i[4][0]) for i in socket.getaddrinfo(socket.gethostname(), None)]
     data = '[*]System Information : \\n'
     data += '   OS             : ' + str(platform_uname[0]) + '\\n'
+    data += '   Release        : ' + str(platform_uname[2]) + '\\n'
     data += '   Exact Version  : ' + str(platform_uname[3]) + '\\n'
     data += '   Node Name      : ' + str(platform_uname[1]) + '\\n'
     data += '   Machine Type   : ' + str(platform_uname[4]) + '\\n'
