@@ -4,8 +4,6 @@ It allows users to dynamically build, generate and encode/encrypt remote-access-
 control of other compromised hosts.
 
 # Demo of PyIris in action on multiple operating systems (Windows and Linux)
-## Remotely controlling a Windows system through a scout in Ubuntu (screenshot of victims machine is of the ubuntu attacker machine 
-since I'm running the ubuntu machine in a VM)
 ## Creating listeners that will receive connections from the scouts in Kali Linux 
 ![Kali listener Demo](https://user-images.githubusercontent.com/32593795/70084874-1f7e8e00-164a-11ea-96fb-50fcfd396f11.png)
 
