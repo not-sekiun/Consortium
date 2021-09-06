@@ -1,4 +1,4 @@
-# The PyIris Project (BIG UPDATES COMING)
+# The PyIris Project (BIG UPDATES COMING REFER TO ROADMAP.md)
 The PyIris project is a modular, stealthy and flexible remote-access-toolkit written **completely in python**.
 It allows users to dynamically build, generate and encode/encrypt remote-access-trojan payloads for remote
 control of other compromised hosts.
