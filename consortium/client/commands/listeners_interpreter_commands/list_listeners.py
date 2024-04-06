@@ -1,47 +1,50 @@
 import argparse
 
-import consortium_old.utils.standard_io.print_status as print_status
-import consortium_old.utils.standard_io.return_table as return_table
-from consortium_old.core.client.client_database import ClientDatabase
-from consortium_old.core.client.client_rest import ClientREST
-from consortium_old.core.client.objects.parsed_consortium_command import (
-    ParsedConsortiumCommand,
+from rich.console import Console
+from rich.table import Table
+
+import consortium.client.client_singletons as client_singletons
+from consortium.client.client_session import ClientSession
+from consortium.client.commands.base_command import BaseCommand
+from consortium.client.interpreters.base_interpreter import BaseInterpreter
+from consortium.client.objects.command_objects import (
+    ContinueReturnStatus,
+    InterpreterCommand,
 )
 
-from consortium.client.commands.base_command import BaseCommand
+client_sessions_service = client_singletons.client_sessions_service
 
 
-class ListenerCommand(BaseCommand):
+class ListListenersCommand(BaseCommand):
     def __init__(self):
         parser = argparse.ArgumentParser(
-            description="list all running listeners on the server",
+            description="List all listeners.",
             prog="list_listeners",
         )
         super().__init__(parser)
 
     async def run_command(
         self,
-        remote_server: ClientREST,
-        _client: "Client",
-        client_database: ClientDatabase,
-        parsed_consortium_command: ParsedConsortiumCommand,
-        _interpreter: "ListenersInterpreter",
-    ) -> None:
+        interpreter_command: InterpreterCommand,
+        client_session: ClientSession | None = None,
+        interpreter: BaseInterpreter | None = None,
+    ) -> ContinueReturnStatus:
         try:
-            _ = self._parser.parse_args(parsed_consortium_command.command_args)
-            listener_entries = []
-            response = await remote_server.get_listeners()
-            for listener_entry in response["listeners"]:
-                listener_entries.append(
-                    [
-                        str(listener_entry["listener_id"]),
-                        listener_entry["name"],
-                        listener_entry["listener_type"],
-                        listener_entry["endpoint"],
-                    ],
+            _ = self._parser.parse_args(interpreter_command.arguments)
+            all_listeners = await client_session.get_all_listeners()
+
+            table = Table(title="Listeners")
+            table.add_column("Listener ID")
+            table.add_column("Name")
+
+            for listener in all_listeners:
+                table.add_row(
+                    listener["listener_id"],
+                    listener["name"],
                 )
-            print_status.print_plain(
-                f"\n{return_table.main([['Listener ID', 'Listener Name', 'Listener Type', 'Listener endpoint'], ['===========', '=============', '=============', '================='], *listener_entries])}\n",
-            )
+
+            Console().print(table)
         except SystemExit:
             pass
+
+        return ContinueReturnStatus()

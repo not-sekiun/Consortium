@@ -1,96 +1,78 @@
 import argparse
-from typing import Union
 
-import consortium_old.utils.standard_io.print_status as print_status
-from consortium_old.core.client.client_database import ClientDatabase
-from consortium_old.core.client.client_rest import ClientREST
-from consortium_old.core.client.objects.interpreter_exit_signal import (
-    InterpreterExitSignal,
-)
-from consortium_old.core.client.objects.parsed_consortium_command import (
-    ParsedConsortiumCommand,
-)
-
+import consortium.client.client_singletons as client_singletons
+from consortium.client.client_session import ClientSession
 from consortium.client.commands.base_command import BaseCommand
+from consortium.client.interpreters.base_interpreter import BaseInterpreter
+from consortium.client.objects.command_objects import (
+    ContinueReturnStatus,
+    ExitClientSessionReturnStatus,
+    InterpreterCommand,
+)
+from consortium.client.utils.data_structure_utils import argparse_epilog_formatter
+from consortium.client.utils.standard_io_utils import print_error, print_success
+
+client_sessions_service = client_singletons.client_sessions_service
 
 
-class HomeCommand(BaseCommand):
+class DisconnectCommand(BaseCommand):
     def __init__(self):
         parser = argparse.ArgumentParser(
-            description="disconnect the current server connection or a specific server connection",
+            description="Disconnect from the current client session or a specific client session.",
             prog="disconnect",
+            formatter_class=argparse.RawDescriptionHelpFormatter,
+            epilog=argparse_epilog_formatter(
+                """
+                Example:
+                    disconnect  # Disconnect the current client session
+                    disconnect 123e4567-e89b-12d3-a456-42661417400  # Disconnect the client session with client session ID 123e4567-e89b-12d3-a456-42661417400
+                """,
+            ),
         )
         parser.add_argument(
-            "server_id",
-            help="server ID of the server connection to disconnect. if no ID is passed in the current server connection is disconnected",
+            "client_session_id",
+            help="Client session ID of the client session to disconnect. If no client session ID is provided, the current client session is disconnected.",
             nargs="?",
-            type=int,
             default=None,
         )
         super().__init__(parser)
 
     async def run_command(
         self,
-        remote_server: ClientREST,
-        _client: "Client",
-        client_database: ClientDatabase,
-        parsed_consortium_command: ParsedConsortiumCommand,
-        _interpreter: Union[
-            "HomeInterpreter",
-            "DisconnectedInterpreter",
-            "ListenersInterpreter",
-            "GeneratorInterpreter",
-            "AgentsInterpreter",
-        ],  # TODO: Gradually fill this out with more interpreters
-    ) -> Union[None, InterpreterExitSignal]:
+        interpreter_command: InterpreterCommand,
+        client_session: ClientSession | None = None,
+        interpreter: BaseInterpreter | None = None,
+    ) -> ContinueReturnStatus | ExitClientSessionReturnStatus:
         try:
             parsed_args = self._parser.parse_args(
-                parsed_consortium_command.command_args,
+                interpreter_command.arguments,
             )
-            disconnected_current_server_connection = False
-            if parsed_args.server_id:
-                if parsed_args.server_id == remote_server.server_id:
-                    disconnected_current_server_connection = True
-                if parsed_args.server_id in client_database.get_remote_servers():
-                    target_remote_server = client_database.get_remote_servers()[
-                        parsed_args.server_id
-                    ]
-                else:
-                    print_status.print_error(f"Invalid server: {parsed_args.server_id}")
-                    return
+
+            if parsed_args.client_session_id:
+                try:
+                    target_client_session = (
+                        client_sessions_service.get_client_session_by_client_session_id(
+                            parsed_args.client_session_id,
+                        )
+                    )
+                except ValueError as exc:
+                    print_error(str(exc))
+                    return ContinueReturnStatus()
             else:
-                target_remote_server = remote_server
-                disconnected_current_server_connection = True
+                target_client_session = client_session
 
-            await target_remote_server.disconnect_server()
-            print_status.print_success(
-                f"Disconnected from server: {target_remote_server.server_id}",
-            )
-            del client_database.get_remote_servers()[target_remote_server.server_id]
-
-            if not client_database.get_remote_servers():
-                print_status.print_error("No valid servers present")
-                print_status.print_indented(
-                    "Automatically switching to disconnected interpreter...",
-                    print_func=print_status.print_info,
+            try:
+                await target_client_session.logout()
+                client_sessions_service.remove_client_session(target_client_session)
+                print_success(
+                    f"Disconnected client session: {target_client_session}",
                 )
-                print_status.print_indented(
-                    'Your commands are limited until you connect back to a server with the "connect" command',
-                    print_func=print_status.print_info,
-                )
-            elif (
-                disconnected_current_server_connection
-                and client_database.get_remote_servers()
-            ):
-                next_valid_connection_id = list(
-                    client_database.get_remote_servers().keys(),
-                )[0]
-                print_status.print_info(
-                    "Automatically switching to the next valid connection...",
-                )
-                return InterpreterExitSignal(
-                    switch_server=True,
-                    new_server_id=next_valid_connection_id,
-                )
+                if target_client_session == client_session:
+                    return ExitClientSessionReturnStatus()
+            except ValueError as exc:
+                print_error(str(exc))
+                return ContinueReturnStatus()
         except SystemExit:
             pass
+
+        return ContinueReturnStatus()

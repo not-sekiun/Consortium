@@ -1,61 +1,63 @@
 import argparse
 
-import consortium_old.utils.standard_io.print_status as print_status
-import consortium_old.utils.standard_io.return_table as return_table
-from consortium_old.core.client.client_database import ClientDatabase
-from consortium_old.core.client.client_rest import ClientREST
-from consortium_old.core.client.objects.parsed_consortium_command import (
-    ParsedConsortiumCommand,
-)
+from rich.console import Console
+from rich.table import Table
 
+import consortium.client.client_singletons as client_singletons
+from consortium.client.client_session import ClientSession
 from consortium.client.commands.base_command import BaseCommand
+from consortium.client.interpreters.base_interpreter import BaseInterpreter
+from consortium.client.objects.command_objects import (
+    ContinueReturnStatus,
+    InterpreterCommand,
+)
+from consortium.client.utils.data_structure_utils import argparse_epilog_formatter
+
+client_sessions_service = client_singletons.client_sessions_service
 
 
-class ListenerCommand(BaseCommand):
+class InfoListenerCommand(BaseCommand):
     def __init__(self):
         parser = argparse.ArgumentParser(
-            description="list all info for a specific running listener on the server",
+            description="List all info for a specific listener.",
             prog="info_listener",
+            formatter_class=argparse.RawDescriptionHelpFormatter,
+            epilog=argparse_epilog_formatter(
+                """
+                Example:
+                    info_listener 123e4567-e89b-12d3-a456-42661417400  # Display info for the listener with listener ID 123e4567-e89b-12d3-a456-42661417400
+                """,
+            ),
         )
         parser.add_argument(
             "listener_id",
-            help="listener ID of the listener to display info for",
+            help="Listener ID of the listener to display info for.",
             nargs=1,
-            type=int,
         )
         super().__init__(parser)
 
     async def run_command(
         self,
-        remote_server: ClientREST,
-        _client: "Client",
-        _client_database: ClientDatabase,
-        parsed_consortium_command: ParsedConsortiumCommand,
-        _interpreter: "ListenersInterpreter",
-    ) -> None:
+        interpreter_command: InterpreterCommand,
+        client_session: ClientSession | None = None,
+        interpreter: BaseInterpreter | None = None,
+    ) -> ContinueReturnStatus:
         try:
             parsed_args = self._parser.parse_args(
-                parsed_consortium_command.command_args,
+                interpreter_command.arguments,
             )
 
-            response = await remote_server.get_listener_by_id(
-                parsed_args.listener_id[0],
+            listener = await client_session.get_listener_by_listener_id(
+                parsed_args.listener_template_id[0],
             )
-            # TODO: Handle errors for non existent ids
-            for info, data in response["listener"].items():
-                if info == "specific_info":  # only append common info first
-                    continue
-                # TODO: Find some way to prettify the output to not use snake case as the key
-                listener_info_entries.append([info, str(data)])
-            for specific_info, specific_data in listener_entry["specific_info"].items():
-                listener_info_entries.append([specific_info, str(specific_data)])
+            print(listener)
 
-            print_status.print_plain(
-                f"\n{return_table.main([['Information', 'Data'], ['===========', '===='], *listener_info_entries])}\n",
-            )
+            table = Table(title="Listener Info")
+            table.add_column("Information")
+            table.add_column("Data")
+
+            Console().print(table)
         except SystemExit:
             pass
-        except Exception:
-            print_status.print_error(
-                f"Invalid listener: {parsed_args.listener_template_id}",
-            )
+
+        return ContinueReturnStatus()
