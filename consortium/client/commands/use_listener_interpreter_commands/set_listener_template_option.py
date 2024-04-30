@@ -107,7 +107,8 @@ class SetListenerTemplateOptionCommand(BaseCommand):
 
         listener_template_options[option_name]["value"] = option_value
         print_success(
-            f'Set listener template option "{option_name}" to "{listener_template_options[option_name]["value"]}"',
+            f'Set listener template option "{option_name}" to '
+            f'"{listener_template_options[option_name]["value"]}"',
         )
 
     def _handle_choice_value_option(
@@ -138,13 +139,15 @@ class SetListenerTemplateOptionCommand(BaseCommand):
 
         if not matched_choice:
             print_error(
-                f'Value "{option_value}" is not in the available values for option "{option_name}"',
+                f'Value "{option_value}" is not in the available values for option '
+                f'"{option_name}"',
             )
             return
 
         listener_template_options[option_name]["value"] = option_value
         print_success(
-            f'Set listener template option "{option_name}" to "{listener_template_options[option_name]["value"]}"',
+            f'Set listener template option "{option_name}" to '
+            f'"{listener_template_options[option_name]["value"]}"',
         )
 
     def _handle_list_value_option(
@@ -180,7 +183,8 @@ class SetListenerTemplateOptionCommand(BaseCommand):
 
         listener_template_options[option_name]["value"] = option_value
         print_success(
-            f'Set listener template option "{option_name}" to "{listener_template_options[option_name]["value"]}"',
+            f'Set listener template option "{option_name}" to '
+            f'"{listener_template_options[option_name]["value"]}"',
         )
 
     def _handle_dictionary_value_option(
@@ -216,7 +220,8 @@ class SetListenerTemplateOptionCommand(BaseCommand):
 
         listener_template_options[option_name]["value"] = option_value
         print_success(
-            f'Set listener template option "{option_name}" to "{listener_template_options[option_name]["value"]}"',
+            f'Set listener template option "{option_name}" to '
+            f'"{listener_template_options[option_name]["value"]}"',
         )
 
     async def run_command(
