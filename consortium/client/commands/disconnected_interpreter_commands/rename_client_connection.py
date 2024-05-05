@@ -17,11 +17,11 @@ client_connections_service = client_singletons.client_connections_service
 
 class RenameClientConnectionCommand(BaseCommand):
     name = "rename_client_connection"
-    description = "Rename a specific client connection by its client connection ID."
+    description = "Rename a specific client connection."
     epilog = format_argparse_epilog(
         """
-        Example:
-            rename_client_connection 123e4567-e89b-12d3-a456-42661417400 "Client Connection Name"  # Rename a client connection with client connection ID 123e4567-e89b-12d3-a456-42661417400 to "Client Connection Name"
+        Examples:
+            rename_client_connection 123e4567-e89b-12d3-a456-42661417400 "New name"
         """,
     )
 
@@ -33,8 +33,8 @@ class RenameClientConnectionCommand(BaseCommand):
             default=None,
         )
         parser.add_argument(
-            "name",
-            help="Name to rename the client connection to.",
+            "new_name",
+            help="New name to assign to the specified client connection.",
             nargs=1,
         )
 
@@ -44,7 +44,6 @@ class RenameClientConnectionCommand(BaseCommand):
     ) -> ReturnStatus:
         try:
             parsed_args = self.parser.parse_args(command_context.arguments)
-
             try:
                 client_connection = client_connections_service.get_client_connection_by_client_connection_id(
                     client_connection_id=parsed_args.client_connection_id[0],
@@ -55,10 +54,12 @@ class RenameClientConnectionCommand(BaseCommand):
                 )
                 return ReturnStatus(type=ClientReturnStatusType.CONTINUE)
 
+            previous_client_connection_repr = repr(client_connection)
+            client_connection.name = parsed_args.new_name[0]
             print_success(
-                f'Renamed client connection {client_connection} to: "{parsed_args.name[0]}"',
+                f"Renamed client connection {previous_client_connection_repr} to: "
+                f'"{client_connection.name}"',
             )
-            client_connection.name = parsed_args.name[0]
         except SystemExit:
             pass
 
