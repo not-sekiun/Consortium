@@ -41,8 +41,7 @@ class RedescribeListenerCommand(BaseCommand):
         try:
             parsed_commands = self.parser.parse_args(command_context.arguments)
             client_connection = command_context.environment["client_connection"]
-
-            listener = client_connection.get_listener_by_listener_id(
+            listener = await client_connection.get_listener_by_listener_id(
                 listener_id=parsed_commands.listener_id[0],
             )
 

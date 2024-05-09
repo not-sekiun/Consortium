@@ -10,16 +10,16 @@ from consortium.client.objects.client_return_status_objects import (
     InterpreterType,
 )
 from consortium.client.utils.formatter_utils import format_argparse_epilog
-from consortium.client.utils.printer_utils import print_info
+from consortium.client.utils.printer_utils import print_error, print_info
 
 
 class UseAgentTemplateCommand(BaseCommand):
     name = "use_agent_template"
-    description = "Use an agent template to create an agent generator."
+    description = "Select an agent template to use to create a new agent generator."
     epilog = format_argparse_epilog(
         """
         Examples:
-            use_agent_template 123e4567-e89b-12d3-a456-42661417400  # Use an agent template with agent template ID 123e4567-e89b-12d3-a456-42661417400
+            use_agent_template 123e4567-e89b-12d3-a456-42661417400
         """,
     )
 
@@ -36,11 +36,11 @@ class UseAgentTemplateCommand(BaseCommand):
     ) -> ReturnStatus:
         try:
             parsed_args = self.parser.parse_args(command_context.arguments)
-
-            agent_template = await command_context.environment[
-                "client_connection"
-            ].get_agent_template_by_agent_template_id(
-                parsed_args.agent_template_id[0],
+            client_connection = command_context.environment["client_connection"]
+            agent_template = (
+                await client_connection.get_agent_template_by_agent_template_id(
+                    parsed_args.agent_template_id[0],
+                )
             )
 
             print_info(
@@ -52,9 +52,8 @@ class UseAgentTemplateCommand(BaseCommand):
             return ReturnStatus(
                 type=ClientReturnStatusType.SWITCH_INTERPRETER,
                 data={
-                    "interpreter_type": InterpreterType.USE_GENERATOR,
-                    "agent_template_id": agent_template["agent_template_id"],
-                    "agent_template_name": agent_template["name"],
+                    "interpreter_type": InterpreterType.USE_AGENT_TEMPLATE_INTERPRETER,
+                    "agent_template": agent_template,
                 },
             )
         except SystemExit:

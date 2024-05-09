@@ -58,10 +58,10 @@ class InteractClientConnectionCommand(BaseCommand):
                     f"{client_connection}.",
                 )
                 return ReturnStatus(type=ClientReturnStatusType.CONTINUE)
-
             print_success(
                 f"Interacting with client connection: {client_connection}",
             )
+
             return ReturnStatus(
                 type=ClientReturnStatusType.SWITCH_CLIENT_CONNECTION,
                 data={

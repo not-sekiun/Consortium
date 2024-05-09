@@ -41,6 +41,9 @@ class RenameListenerCommand(BaseCommand):
         try:
             parsed_commands = self.parser.parse_args(command_context.arguments)
             client_connection = command_context.environment["client_connection"]
+            listener = client_connection.get_listener_by_listener_id(
+                listener_id=parsed_commands.listener_id[0],
+            )
 
             await client_connection.update_listener_by_listener_id(
                 listener_id=parsed_commands.listener_id[0],
@@ -48,7 +51,8 @@ class RenameListenerCommand(BaseCommand):
             )
 
             print_success(
-                f'Listener renamed to "{parsed_commands.new_name[0]}"',
+                f'Listener "{listener["name"]}" ({listener["listener_id"]}) renamed '
+                f'to "{parsed_commands.new_name[0]}"',
             )
         except SystemExit:
             pass
