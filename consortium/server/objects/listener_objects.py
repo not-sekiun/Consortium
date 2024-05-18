@@ -1,6 +1,8 @@
 from enum import StrEnum
 
-from consortium.server.framework.exceptions import ListenerRuntimeError
+from consortium.server.framework.exceptions.listener_framework_exceptions import (
+    ListenerRuntimeError,
+)
 
 
 class ListenerState(StrEnum):
