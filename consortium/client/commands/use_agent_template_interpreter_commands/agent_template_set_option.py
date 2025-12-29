@@ -1,0 +1,109 @@
+from argparse import ArgumentParser
+
+from consortium.client.models.return_status_models import (
+    ReturnStatus,
+    ReturnStatusType,
+)
+from consortium.client.repl_interface.base_command import (
+    BaseCommand,
+    Context,
+)
+from consortium.client.utils.formatter_utils import (
+    format_value_type_specification_epilog,
+    format_value_type_specification_with_examples_epilog,
+)
+from consortium.client.utils.options_utils import (
+    convert_option_value_strings_to_option_value,
+)
+from consortium.client.utils.printer_utils import (
+    print_error,
+    print_success,
+)
+
+
+class AgentTemplateSetOptionCommand(BaseCommand):
+    name = "set"
+    description = "Set the current agent template's option to a specific value"
+    epilog = format_value_type_specification_epilog()
+    group = "Agent Template Management Commands"
+
+    def configure_parser(self, parser: ArgumentParser) -> None:
+        parser.add_argument(
+            "option_name",
+            help="Name of the agent template option to set the value of.",
+            nargs=1,
+        )
+        parser.add_argument(
+            "option_values",
+            help="Value to set agent template option to.",
+            nargs="+",
+        )
+        parser.add_argument(
+            "--value-type",
+            "-t",
+            help="Value type to use for an agent template option. Applies to all values.",
+            choices={"str", "int", "float", "bool"},
+            nargs="?",
+            default=None,
+            metavar="VALUE_TYPE",
+        )
+        parser.add_argument(
+            "--help-full",
+            help="Show full help message with examples.",
+            action="store_true",
+            default=False,
+        )
+
+    async def run(
+        self,
+        context: Context,
+    ) -> ReturnStatus:
+        try:
+            if "--help-full" in context.arguments:
+                self.parser.epilog = (
+                    format_value_type_specification_with_examples_epilog(
+                        example_prefix="set <option_name>"
+                    )
+                )
+                self.parser.print_help()
+                self.parser.epilog = self.epilog
+                return ReturnStatus(type=ReturnStatusType.CONTINUE)
+
+            parsed_args = self.parser.parse_args(context.arguments)
+            agent_template_options = context.interpreter_context["agent_template"][
+                "options"
+            ]
+
+            option_name = parsed_args.option_name[0]
+            option_values = parsed_args.option_values
+            value_type = parsed_args.value_type
+
+            try:
+                option = agent_template_options[option_name]
+            except KeyError:
+                print_error(
+                    f"Agent template option not found: '{option_name}'",
+                )
+                return ReturnStatus(type=ReturnStatusType.CONTINUE)
+
+            try:
+                option_name, option_value = (
+                    convert_option_value_strings_to_option_value(
+                        option_json_data=option,
+                        value_strings=option_values,
+                        value_type_flag=value_type,
+                    )
+                )
+                option["value"] = option_value
+                print_success(
+                    f"Set agent template option '{option_name}' to '{option_value}'",
+                )
+            except ValueError as exc:
+                print_error(exc)
+                return ReturnStatus(type=ReturnStatusType.CONTINUE)
+        except SystemExit:
+            pass
+
+        return ReturnStatus(
+            type=ReturnStatusType.CONTINUE,
+        )
