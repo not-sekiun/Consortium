@@ -1,11 +1,10 @@
-import uuid
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import UUID4, BaseModel
 
 
 class RepositoryResourceModel(BaseModel):
-    resource_id: uuid.UUID
+    resource_id: UUID4
     name: str | None
     description: str
     size: int | None
