@@ -16,7 +16,7 @@ import zlib
 
 REMOTE_HOST = "127.0.0.1"
 REMOTE_PORT = 1337
-SLEEP_TIME = 1
+SLEEP_TIME = 1.0
 SLEEP_TIME_JITTER = 0.5
 TASKS_URL_PATHS = ["/tasks"]
 RESULTS_URL_PATHS = ["/results"]
@@ -208,7 +208,10 @@ def download_capability(task_id, arguments, connection):
                 },
             )
             with open(file_path, mode="rb") as file:
-                while chunk := file.read(chunk_size):
+                while True:
+                    chunk = file.read(chunk_size)
+                    if not chunk:
+                        break
                     if compression_level:
                         chunk = zlib.compress(chunk, level=compression_level)
                     connection.post_results_to_listener(
