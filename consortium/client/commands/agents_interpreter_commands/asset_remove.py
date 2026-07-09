@@ -9,6 +9,7 @@ from consortium.client.repl_interface.base_command import BaseConnectedCommand
 from consortium.client.utils.formatter_utils import (
     format_argparse_epilog,
 )
+from consortium.client.utils.printer_utils import print_success
 
 
 class AssetRemoveCommand(BaseConnectedCommand):
@@ -34,7 +35,13 @@ class AssetRemoveCommand(BaseConnectedCommand):
         context: ConnectedContext,
     ) -> InterpreterSignal:
         try:
-            self.parser.parse_args(context.arguments)
+            parsed_args = self.parser.parse_args(context.arguments)
+            rest_api = context.client_session.rest_api
+
+            await rest_api.delete_asset_by_asset_id(
+                asset_id=parsed_args.asset_id[0],
+            )
+            print_success(f"Deleted asset '{parsed_args.asset_id[0]}'")
         except SystemExit:
             pass
 

@@ -37,14 +37,22 @@ class AssetListCommand(BaseConnectedCommand):
             table = Table(title="Assets", highlight=True)
             table.add_column("Asset ID")
             table.add_column("Name")
+            table.add_column("Uploaded By")
             table.add_column("Type")
             table.add_column("Size")
             for asset in assets:
+                size = asset["size"]
+                # An asset is "just" a resource with metadata: the uploading user
+                # account is carried in the `data` field.
+                user_account = (asset["data"] or {}).get("user_account")
                 table.add_row(
                     asset["resource_id"],
                     asset["name"],
+                    user_account["username"] if user_account else "N/A",
                     "DIRECTORY" if asset["is_directory"] else "FILE",
-                    format_size_bytes_as_human_readable_str(size_bytes=asset["size"]),
+                    format_size_bytes_as_human_readable_str(size_bytes=size)
+                    if size is not None
+                    else "N/A",
                 )
             console.print(table, "")
         except SystemExit:

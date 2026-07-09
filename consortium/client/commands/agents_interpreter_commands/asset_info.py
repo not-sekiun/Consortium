@@ -45,15 +45,25 @@ class AssetInfoCommand(BaseConnectedCommand):
             asset = await rest_api.get_asset_by_asset_id(
                 asset_id=parsed_args.asset_id[0],
             )
+            # An asset is "just" a repository resource with attached metadata. The
+            # resource fields describe the file/directory on disk while the `data` field
+            # holds the asset specific metadata (for example the uploading user account).
+            size = asset["size"]
+            metadata = asset["data"] or {}
+            user_account = metadata.get("user_account")
+
             table = Table(title="Asset Information", highlight=True)
             table.add_column("Information")
             table.add_column("Data")
             table.add_row("Resource ID", str(asset["resource_id"]))
             table.add_row("Name", str(asset["name"]))
             table.add_row("Description", str(asset["description"]))
+            table.add_row("Extension", str(asset["extension"]))
             table.add_row(
                 "Size",
-                f"{asset['size']} ({format_size_bytes_as_human_readable_str(size_bytes=asset['size'])})",
+                f"{size} B ({format_size_bytes_as_human_readable_str(size_bytes=size)})"
+                if size is not None
+                else "N/A",
             )
             table.add_row("Exists on disk", str(asset["exists_on_disk"]))
             table.add_row("MD5 Checksum", str(asset["md5_checksum"]))
@@ -64,12 +74,16 @@ class AssetInfoCommand(BaseConnectedCommand):
                 ),
             )
             table.add_row(
-                "Datetime Updated",
+                "Datetime Modified",
                 format_datetime_as_human_readable_str(
                     datetime_str=asset["datetime_modified"], include_elapsed_time=True
                 ),
             )
             table.add_row("Type", "DIRECTORY" if asset["is_directory"] else "FILE")
+            table.add_row(
+                "Uploaded By",
+                user_account["username"] if user_account else "N/A",
+            )
             console.print(table, "")
         except SystemExit:
             pass
