@@ -28,7 +28,7 @@ class ParkedCapability(ExtensionServicesMixin):
     """Duck-typed stand-in for a BaseAgentCapability that parks until it is cancelled.
 
     It carries only what Agent.submit_task and the task handler use: a name, options, a
-    validating function, an inbox, an outbox and execute(), plus the `services` a real
+    validating function, an inbox, an outbox, channels and execute(), plus the `services` a real
     capability is bound with. A real BaseAgentCapability needs the assets and artifacts
     services to construct, none of which task routing touches. The outbox is wired to `agent._outbox_activity` exactly as the framework's
     `_AgentCommunicator` does, since that shared condition is how
@@ -50,6 +50,7 @@ class ParkedCapability(ExtensionServicesMixin):
         self.outbox = self._task_messages_outbox = self.outbox_class(
             queue_activity_notifier=agent._outbox_activity
         )
+        self.channels = {}
         self.started = asyncio.Event()
         self.cancelled = False
         type(self).instances.append(self)
