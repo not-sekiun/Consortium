@@ -1,0 +1,96 @@
+{
+    "review": "Client infrastructure maintainability and design, excluding command implementations",
+    "created": "2026-10-02",
+    "base_commit": "149f5f88a76327a6566a3f132c029277d7fff57e",
+    "effort": "high",
+    "note": "Resumable. Pick first non-done chunk; reset stale in_progress to todo. One sequential reviewer per chunk. Write findings, verify artifact, then mark done with reviewed_commit and reviewed_at. Static review only; do not run tests/lint.",
+    "chunks": [
+        {
+            "id": "A-repl-machinery",
+            "theme": "Command contracts, input pipeline, REPL lifecycle and navigation",
+            "status": "done",
+            "effort": "high",
+            "reviewed_commit": "149f5f88a76327a6566a3f132c029277d7fff57e",
+            "reviewed_at": "2026-10-02",
+            "findings_file": "findings/A-repl-machinery.md",
+            "loc": 1392.0,
+            "files": [
+                "consortium/client/client.py",
+                "consortium/client/repl_interface/base_interpreter.py",
+                "consortium/client/repl_interface/base_command.py",
+                "consortium/client/repl_interface/autocompletes.py",
+                "consortium/client/repl_interface/custom_completer.py",
+                "consortium/client/repl_interface/lexer.py",
+                "consortium/client/repl_interface/parser.py",
+                "consortium/client/repl_interface/alias_expander.py",
+                "consortium/client/models/context_models.py",
+                "consortium/client/models/interpreter_context_models.py",
+                "consortium/client/models/interpreter_signal_models.py",
+                "consortium/client/models/command_info_model.py",
+                "consortium/client/models/alias_model.py",
+                "consortium/client/exceptions/client_interpreter_exceptions.py",
+                "consortium/client/utils/argparse_utils.py"
+            ]
+        },
+        {
+            "id": "B-interpreter-events",
+            "theme": "Interpreter wiring, event lifecycle and dynamic option machinery",
+            "status": "done",
+            "effort": "high",
+            "reviewed_commit": "149f5f88a76327a6566a3f132c029277d7fff57e",
+            "reviewed_at": "2026-10-02",
+            "findings_file": "findings/B-interpreter-events.md",
+            "loc": 1932.0,
+            "files": [
+                "consortium/client/interpreters/__init__.py",
+                "consortium/client/interpreters/agents_interpreter.py",
+                "consortium/client/interpreters/disconnected_interpreter.py",
+                "consortium/client/interpreters/generators_interpreter.py",
+                "consortium/client/interpreters/home_interpreter.py",
+                "consortium/client/interpreters/interact_agent_interpreter.py",
+                "consortium/client/interpreters/listeners_interpreter.py",
+                "consortium/client/interpreters/use_agent_template_interpreter.py",
+                "consortium/client/interpreters/use_listener_template_interpreter.py",
+                "consortium/client/client_websockets_events_api.py",
+                "consortium/client/exceptions/websockets_api_exceptions.py",
+                "consortium/client/utils/options_utils.py"
+            ]
+        },
+        {
+            "id": "C-session-transport",
+            "theme": "Session ownership, REST transport, startup and presentation infrastructure",
+            "status": "done",
+            "effort": "high",
+            "reviewed_commit": "149f5f88a76327a6566a3f132c029277d7fff57e",
+            "reviewed_at": "2026-10-02",
+            "findings_file": "findings/C-session-transport.md",
+            "loc": 1996.0,
+            "files": [
+                "consortium/client/client_session.py",
+                "consortium/client/client_sessions_service.py",
+                "consortium/client/client_singletons.py",
+                "consortium/client/client_rest_api.py",
+                "consortium/client/start_client.py",
+                "consortium/client/client_config.py",
+                "consortium/client/models/client_models.py",
+                "consortium/client/models/logging_models.py",
+                "consortium/client/exceptions/base_client_exception.py",
+                "consortium/client/exceptions/client_session_exceptions.py",
+                "consortium/client/exceptions/client_sessions_service_exceptions.py",
+                "consortium/client/exceptions/rest_api_exceptions.py",
+                "consortium/client/utils/environment_utils.py",
+                "consortium/client/utils/logging_utils.py",
+                "consortium/client/utils/printer_utils.py",
+                "consortium/client/utils/ui_utils.py",
+                "consortium/client/utils/formatter_utils.py"
+            ]
+        }
+    ],
+    "completed_at": "2026-10-02",
+    "summary_file": "SUMMARY.md",
+    "severity_counts": {
+        "med": 13,
+        "high": 1,
+        "low": 3
+    }
+}
