@@ -1,0 +1,154 @@
+{
+    "review": "Consortium framework primitives (consortium/framework) - security + correctness review",
+    "created": "2026-09-25",
+    "base_commit": "0cf087c2ec6ec1c8d620e9c32a412d052c91aa1a",
+    "branch": "fix/code-review-fixes",
+    "effort": "high",
+    "note": "Resumable. Pick the first chunk with status 'todo', review ONLY its files, write findings/<id>.md, then set status 'done' + reviewed_commit + reviewed_at here. Never hold state in context. A stuck 'in_progress' chunk whose agent is gone is re-runnable as 'todo' (findings files are overwritten wholesale).",
+    "scope_exclusions": [
+        "consortium/components",
+        "docs",
+        "scripts",
+        "data",
+        "test_agents",
+        "consortium/server",
+        "consortium/client"
+    ],
+    "chunks": [
+        {
+            "id": "A-utils",
+            "theme": "Framework utilities: randomness, shell invocation, path handling, networking, containers",
+            "status": "done",
+            "effort": "high",
+            "reviewed_commit": "0cf087c2ec6ec1c8d620e9c32a412d052c91aa1a",
+            "reviewed_at": "2026-09-28",
+            "findings_file": "findings/A-utils.md",
+            "loc": 922,
+            "files": [
+                "consortium/framework/utils/random_utils.py",
+                "consortium/framework/utils/container_utils.py",
+                "consortium/framework/utils/network_utils.py",
+                "consortium/framework/utils/shell_utils.py",
+                "consortium/framework/utils/path_utils.py",
+                "consortium/framework/utils/collection_utils.py",
+                "consortium/framework/utils/string_utils.py",
+                "consortium/framework/utils/__init__.py",
+                "consortium/framework/framework_types.py"
+            ]
+        },
+        {
+            "id": "B-agent-messaging",
+            "theme": "Agent protocol surface: message models, capabilities, task message queue, communicator",
+            "status": "done",
+            "effort": "high",
+            "reviewed_commit": "0cf087c2ec6ec1c8d620e9c32a412d052c91aa1a",
+            "reviewed_at": "2026-09-25",
+            "findings_file": "findings/B-agent-messaging.md",
+            "loc": 1552,
+            "files": [
+                "consortium/framework/agents/agent_message_models.py",
+                "consortium/framework/agents/base_agent_capability.py",
+                "consortium/framework/agents/_task_messages_queue.py",
+                "consortium/framework/agents/_agent_communicator.py"
+            ]
+        },
+        {
+            "id": "C-agent-runtime",
+            "theme": "Agent generator build pipeline, templates, types, hooks, resource limits",
+            "status": "done",
+            "effort": "high",
+            "reviewed_commit": "0cf087c2ec6ec1c8d620e9c32a412d052c91aa1a",
+            "reviewed_at": "2026-09-28",
+            "findings_file": "findings/C-agent-runtime.md",
+            "loc": 1488,
+            "files": [
+                "consortium/framework/agents/base_agent_generator.py",
+                "consortium/framework/agents/base_agent_template.py",
+                "consortium/framework/agents/base_agent_type.py",
+                "consortium/framework/agents/agent_outcomes.py",
+                "consortium/framework/agents/_resource_limits.py",
+                "consortium/framework/agents/base_agent_hook.py",
+                "consortium/framework/agents/__init__.py"
+            ]
+        },
+        {
+            "id": "D-listeners-plugins-hooks",
+            "theme": "Listener transports, listener templates/types, plugin base, event hooks",
+            "status": "done",
+            "effort": "high",
+            "reviewed_commit": "0cf087c2ec6ec1c8d620e9c32a412d052c91aa1a",
+            "reviewed_at": "2026-09-28",
+            "findings_file": "findings/D-listeners-plugins-hooks.md",
+            "loc": 1611,
+            "files": [
+                "consortium/framework/listeners/base_listener.py",
+                "consortium/framework/listeners/base_listener_template.py",
+                "consortium/framework/listeners/base_listener_type.py",
+                "consortium/framework/listeners/__init__.py",
+                "consortium/framework/plugins/base_plugin.py",
+                "consortium/framework/plugins/__init__.py",
+                "consortium/framework/event_hooks/base_event_hook.py",
+                "consortium/framework/event_hooks/event_type.py",
+                "consortium/framework/event_hooks/_event.py",
+                "consortium/framework/event_hooks/__init__.py"
+            ]
+        },
+        {
+            "id": "E-options",
+            "theme": "Option system: value/argument validation, coercion, option types (operator + component input)",
+            "status": "done",
+            "effort": "high",
+            "reviewed_commit": "0cf087c2ec6ec1c8d620e9c32a412d052c91aa1a",
+            "reviewed_at": "2026-09-28",
+            "findings_file": "findings/E-options.md",
+            "loc": 2051,
+            "files": [
+                "consortium/framework/options/list_value_option.py",
+                "consortium/framework/options/dictionary_value_option.py",
+                "consortium/framework/options/single_value_option.py",
+                "consortium/framework/options/_option_argument_validators.py",
+                "consortium/framework/options/validating_functions.py",
+                "consortium/framework/options/toggleable_choices_value_option.py",
+                "consortium/framework/options/choice_value_option.py",
+                "consortium/framework/options/_option_value_validators.py",
+                "consortium/framework/options/_base_option.py",
+                "consortium/framework/options/option_types.py",
+                "consortium/framework/options/__init__.py"
+            ]
+        },
+        {
+            "id": "F-lifecycle-logging",
+            "theme": "Component life cycle state machine, metadata/status, event logging, signal exceptions",
+            "status": "done",
+            "effort": "high",
+            "reviewed_commit": "0cf087c2ec6ec1c8d620e9c32a412d052c91aa1a",
+            "reviewed_at": "2026-09-28",
+            "findings_file": "findings/F-lifecycle-logging.md",
+            "loc": 1575,
+            "files": [
+                "consortium/framework/_core/components/component_life_cycle.py",
+                "consortium/framework/_core/components/component_metadata.py",
+                "consortium/framework/_core/components/component_status.py",
+                "consortium/framework/_core/components/__init__.py",
+                "consortium/framework/_core/event_logging/event_logger.py",
+                "consortium/framework/_core/event_logging/event_log.py",
+                "consortium/framework/_core/event_logging/event_log_models.py",
+                "consortium/framework/_core/utils.py",
+                "consortium/framework/signal_exceptions/"
+            ]
+        },
+        {
+            "id": "G-exceptions",
+            "theme": "Framework exception hierarchy: message construction, detail payloads, info leakage",
+            "status": "done",
+            "effort": "medium",
+            "reviewed_commit": "0cf087c2ec6ec1c8d620e9c32a412d052c91aa1a",
+            "reviewed_at": "2026-09-28",
+            "findings_file": "findings/G-exceptions.md",
+            "loc": 2339,
+            "files": [
+                "consortium/framework/_core/framework_exceptions/"
+            ]
+        }
+    ]
+}
