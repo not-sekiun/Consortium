@@ -1,21 +1,25 @@
 # Consortium review — remediation triage
 
-**Implementation handoff (triage done 2026-09-24): see `PLAN.md`. It supersedes the Q1 ordering below.**
+**Current status: 2026-11-19, `fix/code-review-fixes` at `166ea518`, based on `dev` at `91fae168`.**
+All 38 branch commits were rebased without conflicts. The rewritten history has not been
+pushed. This reconciliation used source/history inspection, with no tests or lint run.
+Historical test results and line numbers below do not validate the rebased branch.
 
-**Implementation status (local commits on `fix/code-review-fixes`, not pushed):**
-- [x] PLAN #8 per-instance template binding (`515320ca`) - not a Q1 row; design item from the triage.
-- [x] PLAN #3 component loader startup DoS = Q1 #3 (`8f5cf068`)
-- [x] PLAN #5 API catch-alls = Q1 #5 (`58c03af7`)
-- [x] PLAN #7 sync event handlers = Q1 #7 (`75ada98c`)
-- [x] PLAN #4 log-format injection = Q1 #4 (`17b87936`)
-- [x] PLAN #2 atomic JSON writes = Q1 #2 (`25aa1074`)
-- [x] PLAN #1 password / session-id redaction + `log_secrets` = Q1 #1 (`54ff7367`)
+**Implemented (rebased commit IDs; details in [PLAN.md](PLAN.md)):**
+
+- [x] PLAN #8 per-instance template binding (`59785f83`) - not a Q1 row; design item from the triage.
+- [x] PLAN #3 component loader startup DoS = Q1 #3 (`29d49def`)
+- [x] PLAN #5 API catch-alls = Q1 #5 (`a6344ab5`)
+- [x] PLAN #7 sync event handlers = Q1 #7 (`2c7b7aa8`)
+- [x] PLAN #4 log-format injection = Q1 #4 (`bfd605f4`)
+- [x] PLAN #2 atomic JSON writes = Q1 #2 (`ea69c1ce`)
+- [x] PLAN #1 password / session-id redaction + `log_secrets` = Q1 #1 (`bd39960c`), including config-loader wiring (`a8d9f111`)
 - Q1 #6 (secret build/listener params) remains on hold per PLAN.md.
 
 **Q2 high-complexity/high-gain status (triaged 2026-09-24): decided; B and C implemented 2026-09-24**
-(`6363427b` factor-out, `01364a04` lock + reconcile), pushed, services suite green; E, D and A planned. Per-item
-design + order in `PLAN.md` ("Q2 implementation handoff"). Order: B+C (repository lock + partial-failure
-reconcile) -> E (reload/resolve rollback) -> D (session/socket revocation hook on delete/downgrade) ->
+(`9bbf99c4` factor-out, `c60487a8` lock + reconcile after rebase); E, D and A remain planned. Per-item
+design and status are in [Q2-PLAN.md](Q2-PLAN.md). Remaining order:
+E (reload/resolve rollback) -> D (session/socket revocation hook on delete/downgrade) ->
 A (opt-in password hashing + constant-time compare). **F deferred** pending a trust-boundary ruling on
 the ingest facade; **G already closed** as by-design (peer authorization). Key decisions: A keeps
 `user_accounts.json` hand-editable in plaintext, hashing is opt-in via `hash_passwords_at_rest`
@@ -30,7 +34,7 @@ Passwords in account API responses are an **intentional admin feature** (user de
 combines with hashing and `log_secrets` is A's one open decision.
 
 **Q3 mop-up status (2026-09-24, committed; starts at tag `q3-low-complexity-low-gain-start`):** all
-items actioned in one pass, landed as nine commits, one per item. Suite green and lint clean. See
+items actioned in one pass, landed as nine commits, one per item. The original run recorded green tests and lint. See
 the "Q3 mop-up" section in `PLAN.md` for per-item notes. Two did not become code changes:
 the E-api upload `None`-name finding is a **non-issue** (both asset create handlers document
 and support `name=None`, falling back to the generated UUID), and making `normalize_uuid`
@@ -38,6 +42,13 @@ canonicalize is **deferred** as a cross-service behaviour change rather than a m
 
 Base commit `0a404028a28d402b7e8694e99c1cfa550782d4a6`. Derived from the 9 chunk findings +
 the A-auth / C-codeloading Opus re-reviews. See `SUMMARY.md` for context and `findings/` for detail.
+
+## Original quadrant analysis (historical)
+
+The diagram and Q1/Q2 proposals below preserve the initial prioritization. They are
+superseded by the status above and the decisions in `PLAN.md` and `Q2-PLAN.md`: synchronous
+handlers are adapted rather than rejected, JSON writes do not require backups, API
+catch-alls were removed, and ownership checks must not be added.
 
 **Axes.** *Complexity* = engineering effort + blast radius of the change (Low = localized/mechanical;
 High = migration, cross-cutting, or design decision). *Gain* = risk reduction weighted by finding value
@@ -74,7 +85,7 @@ sessions), Q3 as mop-up, Q4 only if the deployment model demands it.
              +----------------------------------+----------------------------------+
 ```
 
-## Q1 — Low complexity, High gain — DO FIRST (next session, in this order)
+## Original Q1 proposals (scheduled items now implemented; #6 held)
 
 | # | Fix | Finding(s) | Files (approx) | Why cheap / why high gain |
 |---|---|---|---|---|
@@ -86,7 +97,7 @@ sessions), Q3 as mop-up, Q4 only if the deployment model demands it.
 | 6 | **Log parameter *names*, not values; redact secret-bearing params from event `data`** | G med (generator build params); F low (listener params) | `agent_generators_service.py:374-388,424-433`; `listeners_service.py` event/log sites | Small edits at the emit/log sites; stops broadcasting keys/tokens to every event subscriber and the log. |
 | 7 | **Reject non-coroutine handlers at registration** (`inspect.iscoroutinefunction`) | H med (sync handler defeats isolation) | `events_service.py` register (~:50-80) | A few lines at one function; prevents a mis-registered `def` handler from aborting the entire event fan-out. |
 
-## Q2 — High complexity, High gain — SCHEDULE (each is its own focused unit)
+## Original Q2 proposals (current decisions in Q2-PLAN.md)
 
 - **A. Password hashing + accounts migration** (A-auth HIGH; also resolves E-api low re-auth). Touches the
   account model, the on-disk accounts file format, login, self-service password change, and the compare
@@ -135,11 +146,27 @@ These are mostly the "limits are opt-in policy at the boundary" items — delibe
   upload size caps; auto check-in event debounce; `importlib.reload` class-identity (prefer `sys.modules.pop` +
   fresh import).
 
-## Suggested next-session plan
-Knock out **Q1 #1–#7** in one session (all localized; no migration). They clear the confirmed HIGH startup-DoS,
-stop every password/secret leak vector without a migration, and close the log-injection and API info-leak. Then
-book a dedicated session for **Q2-A (password hashing)** — the last remaining HIGH-gain migration.
+## Remaining work
 
-**Q2-G (ownership/IDOR) is DECIDED (2026-09-23): all operators are peers, ownership is metadata-only, baked into
-AGENTS.md. All ownership/IDOR findings closed as by-design.** This removed the largest batch of Q2/Q3 work; the
-only residual is the optional facade docstring nicety in Q3.
+1. **Q2-E:** candidate-graph reload/resolve with rollback, preserving the previous usable state.
+2. **Q2-D:** revoke sessions and live sockets on account deletion, role downgrade or permission
+   revocation, including the handshake/logout races described in `Q2-PLAN.md`.
+3. **Q2-A:** opt-in password hashing and uniform verification work, after resolving how the
+   intentional password-in-response feature interacts with hashing and `log_secrets`.
+
+Q1 #6 remains on hold, Q2-F awaits a trust-boundary decision, and Q4 remains deferred.
+The shared UUID helper is implemented; changing `normalize_uuid` behavior is still deferred.
+Peer ownership restrictions remain closed as by-design, and the facade clarification is done.
+
+Lower-priority follow-ups in [the range review](../2026-09-25-full-range-review.txt) remain:
+the fixed `.tmp` filename in `atomic_write_bytes`, nested-directory overmatching in plugin
+reload deduplication, and the obsolete `RepositoryMetadataFileUnsyncedError` definition.
+These are separate from the completed repository lock/recovery work.
+
+The [earlier range review](../2026-09-24-range-review.txt) also has unresolved items
+that the later report did not explicitly close: F1 import-order failure, F3 single-load
+error translation, F4 generic-500 response consistency, F6 async-only sibling event API
+annotations and F8 the secret-logging warning preceding sink setup. The import cycle,
+annotations and warning ordering are still visible in source. The import reproduction
+and the F3/F4 runtime contracts were not rerun or fully re-reviewed here; retain them
+for focused verification rather than inferring closure from the later clean verdict.

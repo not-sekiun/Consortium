@@ -4,17 +4,18 @@ Split out of `PLAN.md` (which stays the Q1/Q3 handoff) on 2026-09-24 to keep eac
 Background: `TRIAGE.md` (quadrants), `SUMMARY.md`, `findings/*.md`. Ground rules: see `PLAN.md`
 (repo root, do-not-touch dirs, ASCII `#` comments, commit-only-when-asked, peer authorization).
 
-Triage of the high-complexity/high-gain tier finished 2026-09-24 with the user. Every item below is
-decided; **F is deferred** (trust-boundary ruling not yet made) and **G was closed as by-design**
-(peer authorization, see the Q2-G note in `TRIAGE.md`). **B and C are now implemented** (commits
-`6363427b` factor-out, `01364a04` lock + reconcile) and pushed to `origin/fix/code-review-fixes`; the
-full services suite (565 tests) passes. E, D and A remain planned. Line numbers
-were captured 2026-09-24 against HEAD `0a404028` (still HEAD; the Q1/Q3 work is on branch
-`fix/code-review-fixes`, so verify against that branch before editing) and must be re-checked locally.
+Status reconciled 2026-11-19 against `166ea518`, rebased onto `dev` at `91fae168`.
+**B and C are implemented** (`9bbf99c4` factor-out, `c60487a8` lock + reconcile).
+**E and D remain planned. A remains planned with one open decision** about password API
+responses when hashing is enabled. **F is deferred** pending a trust-boundary ruling;
+**G is closed as by-design** (peer authorization).
+The original implementation recorded 565 passing service tests. No tests or lint were run
+for this reconciliation, and the rebased history has not been pushed. Historical commit
+IDs and line references below describe their original revisions and must be rechecked.
 
-Recommended order: **B+C together** (same files/refactor, no decisions) -> **E** (one pattern, but a
-real transaction design, not a reorder) -> **D** (isolated, decision made) -> **A** (own session, most
-surface). F only after a ruling. Only B+C is a hard dependency; E and D positions are scheduling choices.
+Remaining order: **E** (a real transaction design, not a reorder) -> **D** (session/socket
+revocation) -> **A** (credential migration, after its open decision). B+C are complete.
+F only after a ruling. E and D positions are scheduling choices.
 D before A is useful but needs explicit D+A integration checks (see "D+A interactions" under A).
 
 **Review round 2 (Codex `gpt-6-astra`, read-only, 2026-09-24, against `fix/code-review-fixes` @
@@ -30,8 +31,8 @@ Lesson for A: any new config flag (`hash_passwords_at_rest`) must be wired throu
 
 | Order | Item | Finding(s) | Status |
 |---|---|---|---|
-| 1 | B Repository concurrency lock | D-files med (unsynced shared state) | implemented (`6363427b`, `01364a04`) |
-| 1 | C Repository partial-failure reconcile | D-files med (partial failure) | implemented (`6363427b`, `01364a04`) |
+| 1 | B Repository concurrency lock | D-files med (unsynced shared state) | implemented (`9bbf99c4`, `c60487a8`) |
+| 1 | C Repository partial-failure reconcile | D-files med (partial failure) | implemented (`9bbf99c4`, `c60487a8`) |
 | 2 | E Reload/resolve ordering + rollback | G med, F-listeners med, C-codeloading med | planned |
 | 3 | D Session/socket revocation on delete/downgrade | A-auth-reverify med (+ low frame cap) | planned |
 | 4 | A Password hashing (opt-in) + constant-time compare | A-auth HIGH; A-auth med; E-api low | planned; **1 open decision** (password-in-response vs hashing/`log_secrets`) |

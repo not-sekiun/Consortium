@@ -6,6 +6,20 @@ Reviewed: 2026-09-25
 Focus: correctness, bugs, potential issues
 ================================================================================
 
+STATUS RECONCILIATION - 2026-11-19
+  Current source: 166ea518, rebased onto dev at 91fae168. Original commit IDs,
+  line references, test results and the verdict below remain historical.
+  No tests, imports or lint were run for this reconciliation.
+
+  F1 (fixed temp filename), F2 (nested plugin-directory overmatching) and F3
+  (obsolete RepositoryMetadataFileUnsyncedError) remain visible in source.
+  F4's cache observation was not rechecked; F5/F6 remain documented contracts
+  and limitations, not newly scheduled fixes.
+  Also retain the earlier range review's unresolved import-order, single-load
+  error-handling, generic-500, event-annotation and logging-warning concerns.
+  They were not all explicitly resolved by this report's later LOW/INFO list.
+  Current priorities: 2026-09-23-services/TRIAGE.md and Q2-PLAN.md.
+
 SCOPE NOTE
   This review covers the FULL requested range, 515320ca (exclusive of its parent)
   up to the current HEAD 0cf087c2. An earlier file in this directory,

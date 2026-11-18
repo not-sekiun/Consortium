@@ -21,6 +21,7 @@ Reviewed at commit 0cf087c2ec6ec1c8d620e9c32a412d052c91aa1a on 2026-09-28. Effor
 - **Confidence:** high; separate task creation, the shield, and the absence of active-step cancellation are explicit in the source. No runtime execution performed.
 
 ### [SEV: med] Mutable option defaults are shared by separate generators and their template
+- **Status (2026-11-19, `166ea518`): implemented in `64287320`.** Generator and listener factories deep-copy omitted defaults. Regression coverage is in `tests/framework_tests/test_template_default_isolation.py`; tests were not run during this status update. The build-step cancellation finding above remains open. Evidence below describes the original revision.
 - **File:** `consortium/framework/agents/base_agent_template.py:230-235,275-278`; `consortium/framework/agents/base_agent_generator.py:460-479,623-625`.
 - **Category:** error-handling
 - **What:** Default list/dictionary values are inserted directly into each generator's parameters without copying. The generator validates with a temporary Pydantic model but retains the original dictionary, so validation does not break the shared references. A build step mutating one run's default-valued parameter also changes the template default and other runs.

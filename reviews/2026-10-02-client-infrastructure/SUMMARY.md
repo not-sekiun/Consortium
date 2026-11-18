@@ -2,9 +2,47 @@
 
 Completed 2026-10-02 at commit `149f5f88a76327a6566a3f132c029277d7fff57e`.
 
-The largest maintainability improvement is to make ownership explicit: Client owns shared runtime state, ClientSession owns transports, and each interpreter owns a temporary view plus scoped subscriptions. The current boundaries divide those responsibilities across constructors, lifecycle hooks, global objects and mutable command lists. The findings below show where that division already causes lost state, inconsistent command metadata and stalled navigation.
+## Remediation status as of 2026-11-19
 
-## Coverage and findings
+Reconciled against `fix/code-review-fixes` at `166ea518`, rebased onto `dev` at `91fae168`.
+**A1's shared-state copying defect is implemented.** `8fa8b6b3` changed interpreter
+contexts and navigation signals to dataclasses; `799c2a9b` also changed command contexts
+and other internal records. Client continues to pass the same aliases and resource-command
+deque into each new context. Dataclass construction retains those references.
+
+`9949e75e` added interpreter-context identity/default-isolation tests, and the dispatch
+tests cover identity through both connected and disconnected command contexts. These are
+focused regression tests, not an end-to-end navigation run. They were inspected, not run,
+during the status reconciliation. The subsequent A5/A6 implementation adds tests as
+recorded below; no tests, lint or application execution have been run in this session.
+
+Related progress from `dev`:
+
+- `68316232` centralizes argument parsing and parse-time `SystemExit` handling in dispatch.
+  Commands receive `context.parsed_args`; `cf880b84` adds dispatch/help regression coverage
+  and the extended-help action. A5/A6 are addressed by the working-tree changes below.
+- `8fa8b6b3` centralizes validated client/logging/alias JSON loading and reports malformed
+  JSON, encoding, filesystem and schema errors through `ConfigLoadError`. This partially
+  addresses C's configuration design note. Import-time release loading remains separate.
+- A4/B3 command metadata and registration, A2/C1/C2 cleanup, B1/B2 receiver behavior and the
+  remaining completion/transport findings stay open.
+
+**A5/A6 follow-up, working tree on `166ea518`: implemented, verification pending.**
+The lexer and completion traversal share a scanner with decoded values, source spans and
+unfinished quote state. Empty quoted arguments and terminal backslashes are preserved;
+quoted/escaped paths are completed and re-encoded for execution. Explicit custom
+completers receive their remaining document directly, including async delegation.
+Added lexer/completion regressions and alias-to-dispatch coverage. No tests or lint run.
+
+The original total was 17 findings. A1, A5 and A6 are implemented; 14 recorded findings
+remain open (1 high, 11 medium, 2 low). A5/A6 still need runtime verification. This is not
+a fresh full review of the remaining findings.
+The broader shared-runtime object/service-injection proposal is optional design work,
+not unfinished work required to close A1's concrete identity defect.
+
+The remaining maintainability work is to make ownership explicit: Client owns shared runtime state, ClientSession owns transports, and each interpreter owns a temporary view plus scoped subscriptions. Lifecycle, command metadata and completion responsibilities still span constructors, hooks, global objects and mutable command lists.
+
+## Original review coverage and finding counts
 
 Three sequential chunks reviewed 44 files / 5,320 lines. All ledger entries are complete.
 
@@ -35,13 +73,23 @@ Use explicit async lifetimes: each acquired resource gets a cleanup action immed
 
 Evidence: [interpreter lifecycle](../../consortium/client/repl_interface/base_interpreter.py), lines 261-354 and 461-486; [session lifecycle](../../consortium/client/client_session.py), lines 48-80; [REST lifetime](../../consortium/client/client_rest_api.py), lines 93-163 and 900-934; [A](findings/A-repl-machinery.md), [C](findings/C-session-transport.md).
 
-### 3. Separate shared runtime identity from validated interpreter data
+### 3. Shared runtime identity (A1 implemented)
 
-**A1, medium.** Client repeatedly builds Pydantic interpreter contexts from its resource-command deque. Typed deque validation constructs a new deque. An interpreter consumes its own copy, so queued work does not reliably survive switching to a newly constructed context.
+The original medium finding described typed Pydantic deque validation constructing a new
+queue per context. Consuming or extending that queue did not update Client's queue, so
+navigation could lose queued work or replay entries from the unchanged original.
 
-Create one plain runtime object containing aliases, queued input and explicitly supplied application services. Pass that object's identity through navigation. Keep the selected agent/template and interpreter-specific metadata separate. Pydantic remains useful for external data; shared mutable runtime objects need a clear identity contract.
+Current dataclasses retain the explicitly supplied aliases and queue by reference.
+`default_factory` creates fresh containers only when no value is supplied, keeping
+default contexts and interpreter-local `commands_info` independent. Command contexts
+retain the interpreter-context identity, and navigation signals retain selected resource
+dictionaries. Configuration inputs still use Pydantic validation at the loading boundary.
 
-Evidence: [context construction](../../consortium/client/client.py), lines 180-267; [context models](../../consortium/client/models/interpreter_context_models.py), lines 9-20; [A1 details](findings/A-repl-machinery.md). Alias-copy behavior was not independently established; the deque is sufficient to demonstrate this defect.
+Evidence: [context models](../../consortium/client/models/interpreter_context_models.py),
+[command contexts](../../consortium/client/models/context_models.py),
+[identity regression tests](../../tests/client_tests/test_interpreter_contexts.py) and
+[A1 details](findings/A-repl-machinery.md). A separate shared runtime wrapper or service
+injection can be considered independently; neither is necessary to preserve these references.
 
 ### 4. Make registration own invocation names and metadata
 
@@ -61,9 +109,15 @@ Evidence: [base resource completion initialization](../../consortium/client/repl
 
 ### 6. Make parsing and transport failures obey explicit contracts
 
-**A5-A6, B6 and C3.** Execution, completion traversal and path completion use different token rules. Quoted empty arguments disappear, and declared custom completers are bypassed. Composite option conversion applies value types to string identifiers. At the REST boundary, malformed responses can become None, KeyError or TypeError instead of a useful client error.
+**A5-A6 implemented; B6 and C3 open.** Execution and built-in completion now use shared
+token rules, preserve empty arguments and quote-aware paths, and delegate declared custom
+completers. The new regression tests have not been run. Composite option conversion still
+applies value types to string identifiers. At the REST boundary, malformed responses can
+become None, KeyError or TypeError instead of a useful client error.
 
-Use one token representation with spans and incomplete-input state for input/completion. Keep scalar conversion shared, but give dictionary keys, values and toggle choice names distinct roles. Normalize transport/protocol failures in the REST helpers while preserving cancellation and error causes. These are independent bounded improvements after ownership is settled.
+Remaining work: keep scalar conversion shared, but give dictionary keys, values and toggle
+choice names distinct roles. Normalize transport/protocol failures in the REST helpers
+while preserving cancellation and error causes. These are independent bounded improvements.
 
 Evidence: [A5-A6](findings/A-repl-machinery.md), [B6](findings/B-interpreter-events.md), [C3](findings/C-session-transport.md).
 
@@ -83,24 +137,28 @@ Retain typed navigation signals, declarative autocomplete sentinels, handler map
 ## Suggested implementation order
 
 1. **Restore lifecycle guarantees:** B2/B1, A2 and C1/C2. Establish the session-owned receiver and idempotent cleanup together; preserve callback ordering where cache handlers rely on it.
-2. **Correct runtime state:** A1. Pass one runtime object and inject the session service through the existing composition root.
+2. **Preserve the completed A1 fix:** retain queue/alias identity through future navigation changes. Service injection remains a separate design improvement.
 3. **Unify registration:** A4/B3. Generate metadata from real instances and make collision handling local.
 4. **Consolidate completion state:** A3/B4/B5. Keep provider activation explicit and avoid making optional presentation data an entry requirement.
-5. **Tighten boundary contracts:** A5/A6, B6/B7 and C3. Unify token rules, fix role-specific conversion and callback membership checks, and normalize protocol failures.
+5. **Tighten boundary contracts:** B6/B7 and C3. Fix role-specific conversion and callback membership checks, and normalize protocol failures. A5/A6 implementation is complete with regression execution pending.
 6. **Apply the independent diagnostic fix promptly:** C4 redacts password representations and authentication responses. DEBUG connection logging currently includes freshly minted websocket tickets.
 
-Useful acceptance scenarios for a later implementation are: queued input surviving navigation; cleanup after each acquisition failure; a callback failure followed by navigation; an event arriving before a subscription acknowledgment; a capability collision followed by entering another interpreter; and an early-closed download. These are proposed checks, not tests executed during this review.
+Remaining acceptance scenarios include cleanup after each acquisition failure; a callback
+failure followed by navigation; an event arriving before a subscription acknowledgment;
+a capability collision followed by entering another interpreter; and an early-closed
+download. A1 now has focused identity tests; a complete queued-input navigation scenario
+would be broader coverage. No acceptance checks were executed during this reconciliation.
 
 ## Complete finding index
 
 | ID | Severity | Finding |
 | --- | --- | --- |
 | [B2](findings/B-interpreter-events.md) | High | Receiver failure leaves pending operations waiting indefinitely |
-| [A1](findings/A-repl-machinery.md) | Medium | Validated contexts copy intended shared queue state |
+| [A1](findings/A-repl-machinery.md) | Medium | **Implemented:** dataclass contexts preserve shared queue/alias identity |
 | [A2](findings/A-repl-machinery.md) | Medium | Teardown is not guaranteed across partial entry/failure |
 | [A3](findings/A-repl-machinery.md) | Medium | Completion fetches gate entry and errors lose their cause |
 | [A4](findings/A-repl-machinery.md) | Medium | Class definition constructs temporary commands for metadata |
-| [A5](findings/A-repl-machinery.md) | Medium | Input/completion grammars disagree and argument content is lost |
+| [A5](findings/A-repl-machinery.md) | Medium | **Implemented, unverified:** shared token grammar and argument preservation |
 | [B1](findings/B-interpreter-events.md) | Medium | Direct receive path treats events as action responses |
 | [B3](findings/B-interpreter-events.md) | Medium | Capability collisions mutate shared commands and split metadata |
 | [B4](findings/B-interpreter-events.md) | Medium | Snapshot/subscription gaps lose completion updates |
@@ -109,10 +167,10 @@ Useful acceptance scenarios for a later implementation are: queued input survivi
 | [C2](findings/C-session-transport.md) | Medium | Responses lack deterministic early-exit release |
 | [C3](findings/C-session-transport.md) | Medium | REST errors have inconsistent shapes and recovery behavior |
 | [C4](findings/C-session-transport.md) | Medium | Generic diagnostics serialize credentials |
-| [A6](findings/A-repl-machinery.md) | Low | Declared custom completers are bypassed |
+| [A6](findings/A-repl-machinery.md) | Low | **Implemented, unverified:** declared custom completers receive remaining input |
 | [B5](findings/B-interpreter-events.md) | Low | Interaction cache omits agent lifecycle events |
 | [B7](findings/B-interpreter-events.md) | Low | Invalid callback removal can remove the sole real subscriber |
 
-Findings are distinct by broken contract: receiver supervision differs from interpreter cleanup; whole-session cleanup differs from response cleanup; optional-fetch availability differs from snapshot consistency. Their proposed fixes intentionally converge on a smaller number of ownership changes.
+All entries other than A1, A5 and A6 remain open. Findings are distinct by broken contract: receiver supervision differs from interpreter cleanup; whole-session cleanup differs from response cleanup; optional-fetch availability differs from snapshot consistency. Their proposed fixes intentionally converge on a smaller number of ownership changes.
 
 The [manifest](MANIFEST.md) contains the scope/checklist and resume procedure; [progress.json](progress.json) records the exact file inventory and completion state.

@@ -1,9 +1,22 @@
-# Consortium framework review - provisional remediation triage
+# Consortium framework review - remediation triage
 
 Initial triage recorded 2026-09-28 from the 31 findings in `findings/`. This is a
-prioritization pass, not an implementation plan. No source changes have started.
+prioritization pass. **All five Q1 fixes are now implemented.**
 
 Base commit: `0cf087c2ec6ec1c8d620e9c32a412d052c91aa1a`.
+
+## Current status: 2026-11-19
+
+Reconciled against `166ea518`, rebased onto `dev` at `91fae168`. Q1 completion is
+recorded below with rebased commit IDs. Q2 and Q3 remain open; Q4 retains its contract
+decisions. The 31 original entries are historical findings, not 31 outstanding fixes.
+Five are implemented; the other 26 remain recorded backlog/decision items, with the
+documentation qualifications below. This was a status reconciliation, not a fresh full
+review. No tests or lint were run, and the rebased history has not been pushed.
+
+The documentation remediation (`c864efe4`) clarified the pre-`on_launch` snapshot and
+unbound direct listener construction, including source docstrings. Those Q4 runtime
+contracts were not changed; a documentation correction does not select a new behavior.
 
 ## Axes and initial result
 
@@ -12,7 +25,7 @@ Base commit: `0cf087c2ec6ec1c8d620e9c32a412d052c91aa1a`.
 - **Gain** combines severity, reachability and how broadly the fix restores a relied-on
   invariant. A high-severity label does not automatically mean high gain when exposure is
   conditional on transport behavior that has not been inspected.
-- **Order** is Q1, then focused Q2 work. Q3 is a batch. Q4 waits for a contract or
+- **Remaining order** is focused Q2 work, with Q3 as a separate batch. Q4 waits for a contract or
   deployment decision.
 
 ```text
@@ -33,10 +46,21 @@ Base commit: `0cf087c2ec6ec1c8d620e9c32a412d052c91aa1a`.
              +----------------------------------+----------------------------------+
 ```
 
-Initial allocation: Q1 5 findings, Q2 8 findings, Q3 14 findings, Q4 4 findings.
+The diagram records the original prioritization. Initial allocation: Q1 5 findings
+(now implemented), Q2 8 findings, Q3 14 findings, Q4 4 findings.
 Every recorded finding is mapped below.
 
-## Q1 - Low complexity, high gain
+## Q1 - Low complexity, high gain (implemented)
+
+| # | Rebased commit | Implementation evidence |
+|---:|---|---|
+| 1 | `9bd8e4a4` | Choice values and list elements are validated before hashing; option regression cases added. |
+| 2 | `64287320` | Generator and listener factories deep-copy omitted defaults; `test_template_default_isolation.py` added. |
+| 3 | `ae5b13ef` | Presence/type checks use metadata-model fields; annotated instance-state regression added. |
+| 4 | `39adff4f` | Dictionary values use scalar fallback validation when no value type is declared; regression cases added. |
+| 5 | `7db786e5` | Listener/plugin `on_running` docstrings describe one invocation owning the loop. |
+
+The original rationale for each implemented item follows.
 
 | # | Remediation | Finding | Why it is here |
 |---:|---|---|---|
@@ -46,8 +70,8 @@ Every recorded finding is mapped below.
 | 4 | Apply primitive fallback validation to dictionary values when `value_type` is omitted | E med: dictionary options accept nested and arbitrary values | Local validation correction that makes implementation match the documented scalar-value contract. |
 | 5 | Correct listener and plugin `on_running` docstrings to describe one invocation that owns the main loop | D med: hooks promise repeated calls but run once | Source docstring-only change with broad author-facing value. It prevents implementations from completing after a single poll due to a false lifecycle contract. |
 
-Suggested order is shown above. Q1 items are independent except that option tests should cover
-items 1 and 4 together when test work is authorized.
+No Q1 implementation remains. Existing regression tests were inspected as evidence of
+coverage, not executed during this reconciliation.
 
 ## Q2 - High complexity, high gain
 
@@ -98,7 +122,7 @@ CLI, so the contract must distinguish local child cleanup from engine operation 
 
 ## Q3 - Low complexity, low or localized gain
 
-Batch these only after Q1 and after checking for overlap with Q2 lifecycle work.
+Q1 is complete. Check for overlap with Q2 lifecycle work before batching these fixes.
 
 | Finding | Initial action |
 |---|---|

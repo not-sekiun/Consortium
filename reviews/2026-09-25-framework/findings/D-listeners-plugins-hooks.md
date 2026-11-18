@@ -16,6 +16,7 @@ Reviewed at commit 0cf087c2ec6ec1c8d620e9c32a412d052c91aa1a on 2026-09-28. Effor
 ## Findings
 
 ### [SEV: med] Listener and plugin hook contracts incorrectly promise repeated on_running calls
+- **Status (2026-11-19, `166ea518`): implemented in `7db786e5`.** Both public hook docstrings now describe a single invocation that owns the main loop. Evidence below describes the original revision.
 - **File:** `consortium/framework/listeners/base_listener.py:220-222`; `consortium/framework/plugins/base_plugin.py:145-147`. Confirmation: `consortium/framework/_core/components/component_life_cycle.py:350-365,159-164,209-214`.
 - **Category:** error-handling
 - **What:** Both public hook docstrings say `on_running` is called on each iteration of the main loop. The lifecycle awaits this hook exactly once and treats a normal return as completion. An implementation following that contract stops after its first unit of work.
@@ -24,6 +25,7 @@ Reviewed at commit 0cf087c2ec6ec1c8d620e9c32a412d052c91aa1a on 2026-09-28. Effor
 - **Confidence:** high; the public contract and one-shot call/completion transition are explicit in source. The consequence depends on a component following the incorrect contract, not on an established defect in a shipped listener.
 
 ### [SEV: med] Documented direct listener construction produces an unserializable instance
+- **Status (2026-11-19, `166ea518`): documentation clarified; runtime decision remains Q4.** `c864efe4` records the unbound direct-construction limitation, including the source docstring. Factory-created listeners remain the bound path. No new direct-construction binding or rejection mechanism was added; see `../TRIAGE.md`.
 - **File:** `consortium/framework/listeners/base_listener.py:86,108-110,200-204,348-365,378-381`; `consortium/framework/listeners/base_listener_template.py:302-310`.
 - **Category:** crash
 - **What:** The constructor explicitly permits direct construction, but only the template factory sets `creating_listener_template`. `listener_type`, `to_json`, and `to_json_reference` unconditionally dereference it, so a directly constructed listener fails with `AttributeError` despite passing constructor validation.
