@@ -1,5 +1,28 @@
 # Consortium core-services review — SUMMARY
 
+## Remediation status as of 2026-11-19
+
+Reconciled against `fix/code-review-fixes` at `166ea518`, after rebasing all 38 commits
+onto `dev` at `91fae168`. The rebased branch has not been pushed. The original findings,
+severity counts and suggested fixes below are a historical review, not an open-item count.
+
+- Implemented: scheduled Q1 fixes, per-instance template binding, Q3 mop-up, and Q2-B/C
+  repository locking and partial-failure recovery. See [PLAN.md](PLAN.md).
+- Still planned: Q2-E reload/resolve rollback, Q2-D session/socket revocation, and Q2-A
+  opt-in password hashing with uniform verification work. A's password-response contract
+  still needs a decision. See [Q2-PLAN.md](Q2-PLAN.md).
+- Held/deferred: build/listener parameter redaction, source-path ingest confinement,
+  broader UUID normalization and boundary-policy limits. Ownership checks remain closed
+  as by-design; the facade clarification is already implemented.
+- Server password/session-id logging is redacted by default. Password storage and
+  comparison are still plaintext; logging remediation does not close the hashing finding.
+
+This update used source/history inspection. No tests, lint or application execution were
+performed; earlier green results belong to the historical revisions that recorded them.
+Use [TRIAGE.md](TRIAGE.md) for current priority and status.
+
+## Original review
+
 Reviewed at base commit `0a404028a28d402b7e8694e99c1cfa550782d4a6` on 2026-09-23.
 Method: chunked, resumable, disk-backed review (see `MANIFEST.md`); one reviewer per chunk,
 high effort except E-api (low). The two crown-jewel chunks (A-auth, C-codeloading) additionally

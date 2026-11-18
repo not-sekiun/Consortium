@@ -39,6 +39,7 @@ Reviewed at commit `0cf087c2ec6ec1c8d620e9c32a412d052c91aa1a` on 2026-09-28. Eff
 - **Confidence:** high; the independent await paths and transition table are explicit. Existing tests cover refusal while parked specifically on `stop_event` and natural completion with an accepted stop; neither settles these cases.
 
 ### [SEV: med] Metadata validation treats ordinary annotated instance fields as required class configuration
+- **Status (2026-11-19, `166ea518`): implemented in `ae5b13ef`.** Presence/type checks use the declared metadata-model fields, with an annotated-instance-state regression in `test_components.py`. The other lifecycle findings remain open. No tests were run during this status update; evidence below is historical.
 - **File:** `consortium/framework/_core/components/component_metadata.py:93-98,115-123`. Confirmation: `consortium/framework/plugins/base_plugin.py:112-120`.
 - **Category:** error-handling
 - **What:** The missing-field check iterates every annotation returned by `get_type_hints(cls)`, rather than the metadata model's fields. A subclass's own instance-state annotations are therefore required to have class-level values before an instance can be constructed.

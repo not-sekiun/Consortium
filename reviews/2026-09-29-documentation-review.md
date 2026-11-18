@@ -7,6 +7,13 @@ Reviewed 2026-09-29 against `fix/code-review-fixes` at
 were corrected on the same branch on 2026-09-29. Findings and line references
 below describe the original reviewed revision. The correction summary is at the end.
 
+**Rebase reconciliation, 2026-11-19:** the remediation commit is now `c864efe4`
+(originally `149f5f88`) in `166ea518`, based on `dev` at `91fae168`. D1-D11 remain
+recorded as implemented. This status update used history and the existing remediation
+record; it did not reread or change `docs/`, build the site or execute examples.
+The framework Q4 decisions about launch-snapshot semantics and direct listener
+construction remain open; their current limitations were documented, not redesigned.
+
 ## Scope and baseline
 
 - Compared the locally available `origin/dev` at

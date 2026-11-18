@@ -5,6 +5,24 @@ Reviewed: 2026-09-24
 Focus: correctness, bugs, potential issues
 ================================================================================
 
+STATUS RECONCILIATION - 2026-11-19
+  Current source: 166ea518, rebased onto dev at 91fae168. Original commit IDs,
+  line references and runtime results below are historical. No tests, imports
+  or lint were run for this update. See 2026-09-23-services/TRIAGE.md for current
+  implementation priority and 2026-09-25-full-range-review.txt for the later pass.
+
+  F2 is implemented: the config-loader fix is now a8d9f111.
+  F5's repository concurrency exposure is reduced by c60487a8; the generic
+  helper still uses a fixed temp name. The later review treats it as a latent
+  low-priority concern and distinguishes atomic replacement from durability.
+  F6's async-only sibling annotations and F8's warning-before-sink setup remain
+  visible in the current source.
+  F1's service/singleton import cycle is still present. Its historical direct-
+  import failure was not rerun; keep it unresolved pending focused verification.
+  F3/F4's single-component error handling and generic 500 contract concerns are
+  not closed by this status update. The later review's broad clean verdict does
+  not by itself demonstrate a fix for these earlier findings.
+
 COMMITS IN RANGE
   8f5cf068  contain component load failures so one bad component cannot abort startup
   58c03af7  remove the listener and generator lifecycle api catch-alls

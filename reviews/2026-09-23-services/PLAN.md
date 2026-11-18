@@ -1,14 +1,20 @@
 # Remediation plan: implementation handoff
 
-Triage finished 2026-09-24. **Every item is decided except #6 (on hold). Next step is implementation.**
+Triage finished 2026-09-24. **Q1 is implemented except #6 (on hold); Q3 is complete.**
+Status reconciled 2026-11-19 against `166ea518`, rebased onto `dev` at `91fae168`.
+Repository Q2-B/C are also implemented. Next planned work is Q2-E, then D, then A;
+see `Q2-PLAN.md` for the remaining password-response decision and deferred Q2-F.
+The rebased history has not been pushed. Commit IDs in the implementation notes below
+identify the original history, retained at `archive/code-review-fixes-before-rebase-20261119`.
+Earlier test results are historical; no tests or lint were run for this reconciliation.
 This file is self-contained: a fresh agent should be able to start at "Implementation order" without
 re-deriving context. Background: `TRIAGE.md` (quadrants), `SUMMARY.md`, `findings/*.md`.
 
 ## Ground rules (from `AGENTS.md`, plus decisions made with the user)
 
 - Repo root: `C:\Users\angus\Desktop\Consortium`. Windows, PowerShell, Python 3.14, `uv`.
-- Review base commit `0a404028` is still HEAD. `consortium/server/services/tasks_service.py` and
-  `tests/services_tests/test_tasks_service.py` have **unrelated uncommitted user work: do not touch**.
+- Original review base: `0a404028`. The original working-tree warning about task-service
+  edits was session-specific; check current git status before starting any implementation.
 - Do NOT read or modify `consortium/components`, `docs`, `scripts`, `data`, `test_agents` (the one
   grep of `components/` needed for #8 is already done, results below).
 - Do NOT run tests or lint unless the user says so. Write/update tests, then ask.
@@ -35,7 +41,7 @@ re-deriving context. Background: `TRIAGE.md` (quadrants), `SUMMARY.md`, `finding
 | 6 | 1 | Password/session-id redaction + `log_secrets` gate | implemented |
 | - | 6 | Generator build / listener params in logs + events | **on hold** (do not implement) |
 
-Implementation notes (committed locally on `fix/code-review-fixes`, not pushed):
+Historical implementation notes (original commit IDs, before the 2026-11-19 rebase):
 - #8 (commit `515320ca`): per-instance binding via `create_agent_generator` /
   `create_listener`; generator `agent_type` / `compatible_listener_types` and listener
   `listener_type` are now derived properties; loaders no longer write onto shared
@@ -79,8 +85,9 @@ Implementation notes (committed locally on `fix/code-review-fixes`, not pushed):
   False)` through (committed `24aed1c0`, pushed). No start_server test harness exists, so no
   regression test was added.
 
-All Q1 low-complexity/high-gain items now implemented locally on `fix/code-review-fixes`
-(not pushed). #6 remains on hold per the user. Tests/lint/pre-commit run green per commit.
+All scheduled Q1 low-complexity/high-gain items are implemented on `fix/code-review-fixes`.
+#6 remains on hold per the user. The original implementation recorded green tests/lint/
+pre-commit results; those results have not been rerun against the rebased branch.
 
 ---
 

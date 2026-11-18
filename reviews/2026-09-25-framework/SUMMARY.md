@@ -1,5 +1,23 @@
 # Framework review summary
 
+## Remediation status as of 2026-11-19
+
+Reconciled against `166ea518`, rebased onto `dev` at `91fae168`. All five Q1 items in
+[TRIAGE.md](TRIAGE.md) are implemented: validation before hashing (`9bd8e4a4`), copied
+mutable defaults (`64287320`), metadata-field checks (`ae5b13ef`), dictionary scalar
+validation (`39adff4f`) and the `on_running` contract (`7db786e5`).
+
+Q2 lifecycle/cancellation, queue accounting, capability configuration and subprocess
+ownership remain open, as does the Q3 batch. Q4 decisions remain pending. Later
+documentation work (`c864efe4`) clarifies the existing launch-snapshot timing and direct
+listener-construction limitation; it does not change those runtime contracts.
+
+The counts below describe the original 31 findings. Five are implemented; 26 remain
+recorded backlog/decision items, not 26 newly verified defects. No tests or lint were run
+for this status reconciliation. Original findings and review ledgers remain historical.
+
+## Original review
+
 Completed 2026-09-28 against `0cf087c2ec6ec1c8d620e9c32a412d052c91aa1a`.
 All seven chunks in [progress.json](progress.json) are done. The scope is the framework
 file set recorded in that ledger; server and test sources were consulted only to confirm

@@ -8,6 +8,19 @@ Files: exact A-repl-machinery scope in ../progress.json, 15 files and 1,392 LOC.
 
 ### A1 [SEV: med] Shared execution state is reconstructed as interpreter-local validated containers
 
+**Status: implemented, reconciled 2026-11-19 at `166ea518`.** Interpreter contexts and
+navigation signals became dataclasses in `8fa8b6b3`; command contexts followed in
+`799c2a9b`. Client passes its aliases and queue into each context, and those objects now
+retain identity rather than being validated into new containers. Omitted fields receive
+fresh defaults through `default_factory`, so `commands_info` stays interpreter-local.
+
+`tests/client_tests/test_interpreter_contexts.py` (added in `9949e75e`) covers shared
+queue/alias references, fresh defaults and selected-resource identity across signals and
+contexts. `test_command_dispatch.py` covers identity through connected/disconnected
+dispatch. These tests were read, not run; they do not constitute an end-to-end navigation
+test. The original evidence below is historical. A separate runtime wrapper/service
+injection remains an optional design improvement, not a requirement to close this defect.
+
 - **File:** consortium/client/client.py:68-76, 180-198, 210-267; consortium/client/models/interpreter_context_models.py:9-20; consortium/client/repl_interface/base_interpreter.py:112-122.
 - **Category:** design
 - **What:** Client owns a resource command deque, but each navigation target receives a newly constructed Pydantic context containing that deque. The typed `deque[str]` field is validated into a new deque. The interpreter consumes its context's deque, while later navigation reconstructs the next context from Client's original deque. Consequently these objects do not implement the shared queue described by the context contract. The architecture also mixes client-wide aliases, queued input, interpreter-local help metadata and domain selection in one inheritance hierarchy, obscuring which identity must survive navigation.
@@ -44,6 +57,23 @@ Files: exact A-repl-machinery scope in ../progress.json, 15 files and 1,392 LOC.
 
 ### A5 [SEV: med] The input layer has incompatible token rules and silently loses valid argument content
 
+**Status: implemented in the working tree on `166ea518`, 2026-11-19; verification pending.**
+Execution and completion now share `scan_tokens`, which retains decoded values, source
+spans and unfinished quote state. Empty quoted tokens are preserved. Unquoted whitespace
+(including tabs/newlines) separates tokens, while quoted or escaped whitespace remains
+part of the argument. A terminal backslash is literal; existing backslash-next-character
+escaping in either quote style is retained. Execution still rejects unfinished quotes
+for the existing multiline prompt, while completion can inspect the unfinished token.
+
+Completion traverses decoded tokens and uses the full current argument for path lookup.
+Built-in suggestions are re-encoded so whitespace, quotes and backslashes survive the
+execution lexer; an existing open quote stays open and text after the cursor is retained.
+Central argparse handling from `dev` remains unchanged.
+
+Added `test_lexer.py`, quoted/escaped completion coverage in `test_custom_completer.py`,
+and alias-to-dispatch argument-preservation cases in `test_command_dispatch.py`.
+Tests and lint have not been run, per AGENTS.md. The original finding below is historical.
+
 - **File:** consortium/client/repl_interface/lexer.py:22-50; consortium/client/repl_interface/custom_completer.py:22-49, 59-68; consortium/client/repl_interface/base_interpreter.py:129-169.
 - **Category:** design
 - **What:** Execution uses a custom quote/escape lexer, completion traversal uses `split()`, and path completion extracts text after the last literal space. These are three different definitions of a token. The execution lexer also tracks `token_start_index` but emits tokens only when `token_buffer` is nonempty, so a quoted empty argument disappears. A terminal backslash sets the escape flag and is silently dropped at end of input. This forces callers and users to work around parsing details outside their own responsibilities.
@@ -52,6 +82,19 @@ Files: exact A-repl-machinery scope in ../progress.json, 15 files and 1,392 LOC.
 - **Confidence / verification:** High from direct branch tracing of the examples. No command implementation or filesystem completion probe was used. This is not a recommendation to substitute a POSIX shell parser without evaluating Windows behavior.
 
 ### A6 [SEV: low] Declared custom completers are normalized successfully but bypassed at dispatch
+
+**Status: implemented in the working tree on `166ea518`, 2026-11-19; verification pending.**
+Traversal now distinguishes dictionary branches, explicit `Completer` leaves and the
+fallback path provider. A custom provider receives the remaining raw document with its
+cursor and trailing text intact; its completion objects and metadata are forwarded.
+Both synchronous and asynchronous providers are delegated, and closing the outer async
+iterator closes the delegated iterator. Declared providers can complete while typing;
+fallback filesystem completion remains Tab-triggered. Resolved-tree and normalization
+return annotations now include `Completer`.
+
+`test_custom_completer.py` covers direct/nested providers, runtime sentinel expansion,
+cursor offsets, metadata preservation, async delegation/closure and fallback behavior.
+Tests and lint have not been run. The original finding below is historical.
 
 - **File:** consortium/client/repl_interface/autocompletes.py:30-44, 58-61, 103-108; consortium/client/repl_interface/custom_completer.py:29-57, 66-68.
 - **Category:** design

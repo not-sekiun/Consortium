@@ -6,6 +6,14 @@ Files: exact C-session-transport scope in ../progress.json, 17 files and 1,996 L
 
 ## Findings
 
+**Status update, 2026-11-19 at `166ea518`:** C1-C4 remain open. The configuration-loading
+design note below is partially addressed by `8fa8b6b3`: `utils/config_utils.py` centralizes
+client/logging/alias JSON validation and maps file, encoding, JSON and schema failures to
+`ConfigLoadError`. Startup uses it and reports those errors. Import-time release metadata
+loading and the broader composition-root changes remain separate work. This progress
+does not close session cleanup, HTTP response ownership, REST error or credential-logging
+findings. No tests or lint were run for this status reconciliation.
+
 ### C1 [SEV: med] Session acquisition and release depend on successful authentication and remote cleanup
 
 - **File:** consortium/client/client_rest_api.py:78, 93-163; consortium/client/client_session.py:48-80; consortium/client/client_sessions_service.py:65-86, 89-105; consortium/client/client_websockets_events_api.py:125-153.

@@ -17,6 +17,7 @@ Reviewed at commit 0cf087c2ec6ec1c8d620e9c32a412d052c91aa1a on 2026-09-28. Effor
 ## Findings
 
 ### [SEV: med] Choice and duplicate-free list validation hash values before checking their types
+- **Status (2026-11-19, `166ea518`): implemented in `9bd8e4a4`.** Choice values and list elements are type-validated before membership/duplicate hashing. Regression cases were added to the choice/list option tests; they were not run during this status update. Evidence below is historical.
 - **File:** `consortium/framework/options/choice_value_option.py:120`; `consortium/framework/options/list_value_option.py:261-277`; `consortium/framework/options/_option_value_validators.py:129-143`.
 - **Category:** error-handling
 - **What:** Choice validation immediately performs set membership, while list validation checks duplicates before validating element types. A list or dictionary at either hash site raises raw `TypeError` instead of the promised `OptionValueValidationError`.
@@ -25,6 +26,7 @@ Reviewed at commit 0cf087c2ec6ec1c8d620e9c32a412d052c91aa1a on 2026-09-28. Effor
 - **Confidence:** high; the operation order, unhashable container inputs, and narrow caller catches are explicit. No runtime execution performed.
 
 ### [SEV: med] Dictionary options omit primitive-value validation when no value type is declared
+- **Status (2026-11-19, `166ea518`): implemented in `39adff4f`.** An omitted value type now falls back to scalar validation, with dictionary-option regression cases. The two numeric-bound findings below remain open. Evidence below is historical.
 - **File:** `consortium/framework/options/dictionary_value_option.py:204-244`, especially `:230-237`.
 - **Category:** error-handling
 - **What:** With the default `value_type=None`, no value-type validation runs at all. The documented contract permits heterogeneous primitive values, but the implementation also accepts lists, nested dictionaries, `None`, and arbitrary Python objects.
