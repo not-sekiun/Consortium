@@ -59,15 +59,23 @@ injection remains an optional design improvement, not a requirement to close thi
 
 **Status: implemented in the working tree on `166ea518`, 2026-11-19; verification pending.**
 Execution and completion now share `scan_tokens`, which retains decoded values, source
-spans and unfinished quote state. Empty quoted tokens are preserved. Unquoted whitespace
-(including tabs/newlines) separates tokens, while quoted or escaped whitespace remains
-part of the argument. A terminal backslash is literal; existing backslash-next-character
-escaping in either quote style is retained. Execution still rejects unfinished quotes
-for the existing multiline prompt, while completion can inspect the unfinished token.
+spans and unfinished quote state. Empty quoted tokens are preserved. Only unquoted space,
+tab, newline and carriage return separate tokens; other whitespace is literal. Single
+quotes are fully literal. Unquoted backslashes escape those four separators, either quote
+or another backslash; double-quoted backslashes escape only double quotes or backslashes.
+Other backslashes and a terminal lone backslash are literal. `\n` and `\t` never become
+control characters. This is an intentional grammar correction: `\\` still becomes `\`
+outside single quotes, so single-quote UNC paths to preserve them exactly as typed.
+Execution still rejects unfinished quotes for the existing multiline prompt, while
+completion can inspect the unfinished token. Parsing now trusts the scanned token list
+instead of discarding Unicode-whitespace-only input through a separate strip check.
 
 Completion traverses decoded tokens and uses the full current argument for path lookup.
 Built-in suggestions are re-encoded so whitespace, quotes and backslashes survive the
 execution lexer; an existing open quote stays open and text after the cursor is retained.
+Single-quoted suggestions preserve backslashes and insert apostrophes by closing the
+quote, escaping the apostrophe outside it, and reopening it. Completion and custom-provider
+remainder trimming use the same explicit separator set as execution.
 Central argparse handling from `dev` remains unchanged.
 
 Added `test_lexer.py`, quoted/escaped completion coverage in `test_custom_completer.py`,

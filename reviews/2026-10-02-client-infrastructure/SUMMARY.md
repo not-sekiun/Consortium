@@ -30,8 +30,12 @@ Related progress from `dev`:
 **A5/A6 follow-up, working tree on `166ea518`: implemented, verification pending.**
 The lexer and completion traversal share a scanner with decoded values, source spans and
 unfinished quote state. Empty quoted arguments and terminal backslashes are preserved;
-quoted/escaped paths are completed and re-encoded for execution. Explicit custom
-completers receive their remaining document directly, including async delegation.
+quoted/escaped paths are completed and re-encoded for execution. Single quotes are fully
+literal; backslash escaping is selective elsewhere, with `\\` still decoding to `\`.
+Only space, tab, newline and carriage return separate unquoted tokens. Completion
+encoding follows these rules, including apostrophes inside single-quoted suggestions.
+Explicit custom completers receive their remaining document directly, including async
+delegation.
 Added lexer/completion regressions and alias-to-dispatch coverage. No tests or lint run.
 
 The original total was 17 findings. A1, A5 and A6 are implemented; 14 recorded findings
