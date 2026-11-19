@@ -166,7 +166,6 @@ def _determine_positional_options(
 # that are present.
 def construct_agent_capability_command(
     agent_capability: dict[str, Any],
-    *,
     invocation_name: str | None = None,
 ) -> BaseConnectedCommand:
     capability_name = agent_capability["name"]
