@@ -1,4 +1,3 @@
-import inspect
 from abc import ABC, abstractmethod
 from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 
@@ -34,22 +33,16 @@ class BaseCommand[
         )
         self.configure_parser(self.parser)
 
-    # When implementations of this BaseCommand abstract base class are created the
-    # summary is automatically created as a class attribute to reflect the
-    # implementation's parser.
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
-        # Guard clause to prevent the firing of the init subclass logic for
-        # `BaseConnectedCommand` and `BaseDisconnectedCommand`
-        if ABC in cls.__bases__ or inspect.isabstract(cls):
-            return
-
-        cls.summary = f"description: {cls.description}\n{cls().parser.format_usage()}"
-
         # Normalize autocompletes to the standard nested dictionary format terminated
         # by `None` expected by autocompletion dictionaries. Any runtime sentinels in
         # there stay untouched until an interpreter resolves them.
         cls.autocompletes = normalize_autocompletes(cls.autocompletes)
+
+    @property
+    def summary(self) -> str:
+        return f"description: {self.description}\n{self.parser.format_usage()}"
 
     def configure_parser(self, parser: ArgumentParser) -> None:
         return None

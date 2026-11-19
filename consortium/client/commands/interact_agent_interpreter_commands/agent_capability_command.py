@@ -166,9 +166,13 @@ def _determine_positional_options(
 # that are present.
 def construct_agent_capability_command(
     agent_capability: dict[str, Any],
+    *,
+    invocation_name: str | None = None,
 ) -> BaseConnectedCommand:
+    capability_name = agent_capability["name"]
+
     class AgentCapabilityCommand(BaseConnectedCommand):
-        name = agent_capability["name"]
+        name = invocation_name if invocation_name is not None else capability_name
         description = agent_capability["description"]
         epilog = format_value_type_specification_epilog()
         group = "Agent Capability Commands"
@@ -334,7 +338,7 @@ def construct_agent_capability_command(
                 ),
                 action=ExtendedHelpAction,
                 epilog=format_value_type_specification_with_examples_epilog(
-                    example_prefix=f"{agent_capability['name']} --<option>",
+                    example_prefix=f"{self.name} --<option>",
                 ),
             )
 
@@ -429,7 +433,7 @@ def construct_agent_capability_command(
 
             task = await client_rest_api_connection.task_agent_by_agent_id(
                 agent_id=context.interpreter_context.agent["agent_id"],
-                command=self.name,
+                command=capability_name,
                 arguments=arguments,
             )
             print_info(
