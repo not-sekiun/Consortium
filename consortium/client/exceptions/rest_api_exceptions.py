@@ -8,6 +8,14 @@ from consortium.client.exceptions.client_session_exceptions import (
 class RestAPIError(BaseClientSessionError): ...
 
 
+class RestAPIProtocolError(RestAPIError):
+    def __init__(self, method: str, url: str, status_code: int, message: str):
+        self.method = method.upper()
+        self.url = url
+        self.status_code = status_code
+        super().__init__(f"{self.method} {url}: HTTP {status_code}: {message}")
+
+
 class RestAPIAuthenticationError(RestAPIError): ...
 
 
@@ -36,22 +44,30 @@ class InvalidRestAPICredentialsError(RestAPIAuthenticationError):
         )
 
 
-class InvalidServerRestAPILoginResponseError(RestAPIAuthenticationError):
-    def __init__(self, remote_host: str, remote_port: int, username: str):
+class InvalidServerRestAPILoginResponseError(
+    RestAPIProtocolError, RestAPIAuthenticationError
+):
+    def __init__(
+        self, remote_host: str, remote_port: int, username: str, status_code: int
+    ):
         super().__init__(
-            f"Failed to login to the server over its REST API at "
+            method="POST",
+            url=f"http://{remote_host}:{remote_port}/api/login",
+            status_code=status_code,
+            message=f"Failed to login to the server over its REST API at "
             f"{remote_host}:{remote_port} as '{username}'. Server did not return a "
             f"valid login response. Check that the server is a valid Consortium "
             f"server instance.",
         )
 
 
-class RestAPIConnectionError(RestAPIAuthenticationError):
-    def __init__(self, remote_host: str, remote_port: int, username: str):
+class RestAPIConnectionError(RestAPIError):
+    def __init__(self, method: str, url: str, status_code: int | None = None):
+        self.method = method.upper()
+        self.url = url
+        self.status_code = status_code
         super().__init__(
-            f"Failed to login to the server over its REST API at "
-            f"{remote_host}:{remote_port} as '{username}'. Could not establish a "
-            f"connection with the server's REST API.",
+            f"{self.method} {url}: REST API transport failed or timed out.",
         )
 
 
@@ -61,7 +77,7 @@ class RestAPIOperationError(RestAPIError):
         status_code: int,
         code: str,
         message: str,
-        detail: dict[str, JsonValue] | None,
+        detail: JsonValue,
     ):
         self.status_code = status_code
         self.code = code

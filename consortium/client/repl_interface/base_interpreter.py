@@ -20,6 +20,8 @@ from consortium.client.exceptions.client_interpreter_exceptions import (
     UnclosedQuotesError,
 )
 from consortium.client.exceptions.rest_api_exceptions import (
+    RestAPIConnectionError,
+    RestAPIError,
     RestAPIOperationError,
 )
 from consortium.client.models.command_info_model import CommandInfo
@@ -331,6 +333,10 @@ class _BaseInterpreter[TClientSession: (ClientSession, None)]:
                             client_session_id=self.client_session.client_session_id
                         )
                         return ExitClientSessionSignal()
+                except RestAPIConnectionError:
+                    raise
+                except RestAPIError as exc:
+                    print_error(str(exc))
         except RestAPIOperationError as exc:
             # Check for case where our access was revoked mid-session or the
             # server restarted causing the JWT to be invalidated
@@ -345,8 +351,10 @@ class _BaseInterpreter[TClientSession: (ClientSession, None)]:
                     )
                 )
                 return ExitClientSessionSignal()
+            print_error(str(exc))
+            return ExitClientSessionSignal()
         # Check for case where connection to the remote server was lost mid-session
-        except ClientConnectionError, ConnectionClosed:
+        except RestAPIConnectionError, ClientConnectionError, ConnectionClosed:
             print_error(
                 "Connection to server lost. Removing current session and returning "
                 "to disconnected interpreter..."
@@ -354,6 +362,9 @@ class _BaseInterpreter[TClientSession: (ClientSession, None)]:
             await _client_sessions_service.remove_client_session_by_client_session_id(
                 client_session_id=self.client_session.client_session_id
             )
+            return ExitClientSessionSignal()
+        except RestAPIError as exc:
+            print_error(str(exc))
             return ExitClientSessionSignal()
         except Exception as exc:
             print_error(

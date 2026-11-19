@@ -9,7 +9,7 @@ from consortium.client.exceptions.client_session_exceptions import (
 )
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
 from consortium.client.exceptions.rest_api_exceptions import (
-    RestAPIOperationError,
+    RestAPIError,
 )
 from consortium.client.interpreters import (
     AgentsInterpreter,
@@ -234,7 +234,10 @@ class Client:
 
     async def run(self) -> None:
         client_session = await self._connect()
-        await self._display_startup_banner(client_session=client_session)
+        try:
+            await self._display_startup_banner(client_session=client_session)
+        except RestAPIError as exc:
+            print_error("Failed to display startup banner.", exc=exc)
         print_containerized_working_directory_notice()
 
         # Run the initial interpreter. Either we run a special disconnected interpreter
@@ -263,7 +266,7 @@ class Client:
                         interpreter_signal = await self._handle_client_session(
                             client_session=previous_interpreter_signal.client_session
                         )
-                    except RestAPIOperationError as exc:
+                    except RestAPIError as exc:
                         print_error(
                             f"Failed to switch to client session "
                             f"{previous_interpreter_signal.client_session}.",
