@@ -3,6 +3,9 @@ import uuid
 from rich.table import Table
 
 import consortium.client.client_singletons as client_singletons
+from consortium.client.exceptions.client_session_exceptions import (
+    BaseClientSessionError,
+)
 from consortium.client.exceptions.client_sessions_service_exceptions import (
     ClientSessionNotFoundError,
 )
@@ -31,6 +34,11 @@ async def disconnect_client_session(client_session_id: str | uuid.UUID) -> None:
         )
     except ClientSessionNotFoundError as exc:
         print_error(str(exc))
+    except (BaseClientSessionError, OSError) as exc:
+        print_error(
+            f"Removed local client session '{client_session_id}', but disconnect failed.",
+            exc=exc,
+        )
 
 
 def describe_client_session(
