@@ -57,6 +57,13 @@ class _InspectCommand(BaseCommand[AnyContext]):
         return SwitchHomeInterpreterSignal()
 
 
+class _TextCommand(_InspectCommand):
+    name = "text"
+
+    def configure_parser(self, parser: ArgumentParser) -> None:
+        parser.add_argument("values", nargs="*")
+
+
 def _interpreter(command: BaseCommand, connected: bool = False) -> _BaseInterpreter:
     # Dispatch needs no prompt session or live server connection.
     interpreter = object.__new__(_BaseInterpreter)
@@ -143,6 +150,38 @@ async def test_dispatch_returns_to_the_prompt_without_executing(
     command.run.assert_not_awaited()
     captured = capsys.readouterr()
     assert output in captured.out + captured.err
+
+
+@pytest.mark.parametrize(
+    ("raw_input", "expected"),
+    [
+        ('short "" tail', ["", "tail"]),
+        ("short\t''\ttail", ["", "tail"]),
+        ("short value\\", ["value\\"]),
+        (r"short 'C:\dir\'", ["C:\\dir\\"]),
+        (r"short '\\server\share'", [r"\\server\share"]),
+        (r'short "C:\temp\new.txt"', [r"C:\temp\new.txt"]),
+        (r"short 'it'\''s'", ["it's"]),
+        ("short one\u00a0two", ["one\u00a0two"]),
+    ],
+)
+async def test_argument_content_survives_alias_expansion_and_dispatch(
+    raw_input, expected
+):
+    command = _TextCommand()
+    command.run = AsyncMock(return_value=ContinueSignal())
+    interpreter = _interpreter(command)
+    interpreter.interpreter_context.aliases["short"] = Alias(
+        command="text", is_global=False
+    )
+
+    parsed_command = interpreter._parse_input_string(raw_input)
+    await interpreter._dispatch_command(parsed_command)
+
+    context = command.run.call_args.kwargs["context"]
+    assert context.arguments == expected
+    assert context.parsed_args.values == expected
+    assert context.raw_input == raw_input
 
 
 async def test_dispatch_does_not_swallow_an_exit_from_execution():

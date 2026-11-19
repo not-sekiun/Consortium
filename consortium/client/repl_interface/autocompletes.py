@@ -55,7 +55,9 @@ type AutocompleteResolutions = Mapping[
 # Expand the shorthand a command declares into the nested dictionary form the completer
 # expects. Idempotent, so re-normalizing an already normalized tree is a no-op (which
 # matters because subclasses inherit an already normalized attribute).
-def normalize_autocompletes(autocompletes: AutocompleteSpec) -> AutocompleteDict | None:
+def normalize_autocompletes(
+    autocompletes: AutocompleteSpec,
+) -> AutocompleteDict | Completer | None:
     match autocompletes:
         case None | Completer():
             return autocompletes
@@ -75,7 +77,9 @@ def normalize_autocompletes(autocompletes: AutocompleteSpec) -> AutocompleteDict
             )
 
 
-def _normalize_chain(chain: Sequence[AutocompleteSpec]) -> AutocompleteDict | None:
+def _normalize_chain(
+    chain: Sequence[AutocompleteSpec],
+) -> AutocompleteDict | Completer | None:
     normalized = None
     # Built from the tail backwards so that each token in the chain points at the
     # remainder of the chain
