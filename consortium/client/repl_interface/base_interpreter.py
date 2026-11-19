@@ -64,7 +64,12 @@ class _BaseInterpreter[TClientSession: (ClientSession, None)]:
         client_session: TClientSession,
         interpreter_context: BaseInterpreterContext,
     ):
-        self.commands = {command.name: command for command in commands}
+        self.commands: dict[str, BaseCommand] = {}
+        self.client_session = client_session
+        self.interpreter_context = interpreter_context
+        self.interpreter_context.commands_info = {}
+        for command in commands:
+            self.register_command(command, refresh=False)
         # Built with no resolutions to start with: sentinels that need runtime data
         # complete to nothing until the interpreter rebuilds this in `on_enter`
         self.completer = CustomCompleter(
@@ -79,20 +84,24 @@ class _BaseInterpreter[TClientSession: (ClientSession, None)]:
                 custom_completer=self.completer
             ),
         )
-        self.client_session = client_session
-        self.interpreter_context = interpreter_context
 
-        # Add current interpreter commands to the interpreter context for the `help`
-        # command to access.
-        self.interpreter_context.commands_info = {
-            command.name: CommandInfo(
-                name=command.name,
-                description=command.description,
-                group=command.group,
-                summary=command.summary,
-            )
-            for command in commands
-        }
+    def register_command(self, command: BaseCommand, *, refresh: bool = True) -> None:
+        command_info = CommandInfo(
+            name=command.name,
+            description=command.description,
+            group=command.group,
+            summary=command.summary,
+        )
+        self.commands[command.name] = command
+        self.interpreter_context.commands_info[command.name] = command_info
+        if refresh:
+            self.refresh_autocomplete()
+
+    def unregister_command(self, name: str, *, refresh: bool = True) -> None:
+        del self.commands[name]
+        del self.interpreter_context.commands_info[name]
+        if refresh:
+            self.refresh_autocomplete()
 
     # We provide a function because it needs to be called on every prompt update. The
     # name of the session can be renamed at any moment. Just passing in `HTML` object

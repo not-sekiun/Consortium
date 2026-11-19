@@ -55,6 +55,7 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
         # remove single IDs while preserving insertion order.
         self._agent_ids: dict[str, None] = {}
         self._task_ids: dict[str, None] = {}
+        self._capability_command_names: set[str] = set()
 
         super().__init__(
             prompt=HTML(
@@ -86,48 +87,34 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
             "agent_capabilities"
         ]
 
-        for agent_capability_name, agent_capability in agent_capabilities.items():
-            # Register each agent capability as a command that can be run.
-            agent_capability_command = construct_agent_capability_command(
-                agent_capability=agent_capability,
+        for name in self._capability_command_names:
+            self.unregister_command(name, refresh=False)
+        self._capability_command_names.clear()
+        capability_names = {
+            capability["name"] for capability in agent_capabilities.values()
+        }
+        for agent_capability in agent_capabilities.values():
+            name = agent_capability["name"]
+            invocation_name = name
+            if name in self.commands:
+                suffix = 1
+                invocation_name = f"{name}_{suffix}"
+                while (
+                    invocation_name in self.commands
+                    or invocation_name in capability_names
+                ):
+                    suffix += 1
+                    invocation_name = f"{name}_{suffix}"
+                print_warning(
+                    f"Agent capability '{name}' conflicts with an interpreter command. "
+                    f"Invoke the capability as '{invocation_name}'.",
+                )
+            command = construct_agent_capability_command(
+                agent_capability=agent_capability, invocation_name=invocation_name
             )
-
-            # If the agent capability command name is already in the interpreter
-            # commands then we need to deconflict the command name by adding a number
-            # to the end of the command name.
-            if agent_capability_command.name in self.commands:
-                deconfliction_number = 1
-                while True:
-                    deconflicted_command_name = (
-                        agent_capability_command.name + f"_{deconfliction_number}"
-                    )
-                    if deconflicted_command_name not in self.commands:
-                        print_warning(
-                            f"The agent capability with command "
-                            f"'{agent_capability_command.name}' is conflicting with "
-                            f"the command of the same name in the interpreter. The "
-                            f"interpreter command name has been deconflicted to "
-                            f"'{deconflicted_command_name}'.",
-                        )
-                        # Update the command name to the deconflicted name for both the
-                        # command object and the agent capability name that is in the
-                        # loop.
-                        conflicted_command = self.commands.pop(
-                            agent_capability_command.name,
-                        )
-                        conflicted_command.name = deconflicted_command_name
-                        self.commands[deconflicted_command_name] = conflicted_command
-                        break
-                    deconfliction_number += 1
-
-            # Note that `_register_agent_capability_commands` is called in `on_enter`
-            # which in turn is called only after the interpreter has been constructed.
-            # Register each agent capability command for the autocompleter.
-            self.commands[agent_capability_name] = agent_capability_command
-            # Also register in the context for the help command to display properly.
-            self.interpreter_context.commands_info[agent_capability_name] = (
-                agent_capability_command
-            )
+            self.register_command(command, refresh=False)
+            self._capability_command_names.add(invocation_name)
+        self.refresh_autocomplete()
 
     def get_autocomplete_resolutions(self) -> AutocompleteResolutions:
         return super().get_autocomplete_resolutions() | {
