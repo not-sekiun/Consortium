@@ -1,0 +1,377 @@
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, Mock
+
+import aiohttp
+import pytest
+
+import consortium.client.client_session as session_module
+import consortium.client.repl_interface.base_interpreter as interpreter_module
+from consortium.client.client_rest_api import RestAPI
+from consortium.client.client_session import ClientSession
+from consortium.client.client_sessions_service import ClientSessionsService
+from consortium.client.exceptions.rest_api_exceptions import (
+    InvalidRestAPICredentialsError,
+    InvalidServerRestAPILoginResponseError,
+    RestAPIOperationError,
+)
+from consortium.client.models.interpreter_signal_models import (
+    ExitClientSessionSignal,
+    ExitClientSignal,
+    SwitchHomeInterpreterSignal,
+)
+from consortium.client.repl_interface.base_interpreter import (
+    BaseConnectedInterpreter,
+    _BaseInterpreter,
+)
+from consortium.client.utils.lifecycle_utils import complete_cleanup
+from consortium.client.utils.repository_resource_command_utils import (
+    download_resource_stream_to_file,
+)
+from tests.client_tests.test_websocket_lifecycle import connection as connection
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture(scope="session")
+def anyio_backend():
+    return "asyncio"
+
+
+@pytest.fixture
+def rest_transport(monkeypatch):
+    response = MagicMock(spec=aiohttp.ClientResponse)
+    response.status = 200
+    response.reason = "OK"
+    response.content_length = None
+    response.__aenter__.return_value = response
+    response.json = AsyncMock(
+        return_value={"token_type": "bearer", "access_token": "token"}
+    )
+    session = Mock(closed=False)
+    session.headers = {}
+
+    async def close():
+        session.closed = True
+
+    session.close = AsyncMock(side_effect=close)
+    session.request.return_value = response
+    monkeypatch.setattr(aiohttp, "ClientSession", Mock(return_value=session))
+    return RestAPI("user", "password", "localhost", 9999), session, response
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "error_type"),
+    [
+        (401, None, InvalidRestAPICredentialsError),
+        (503, {"error": "unavailable"}, RestAPIOperationError),
+        (200, {}, InvalidServerRestAPILoginResponseError),
+    ],
+)
+async def test_failed_login_closes_all_local_http_state(
+    rest_transport, status, body, error_type
+):
+    api, session, response = rest_transport
+    response.status = status
+    response.json.return_value = body
+    with pytest.raises(error_type):
+        await api.connect()
+    assert session.closed
+    assert not api.logged_in
+    assert api.json_web_token is None
+    assert "Authorization" not in session.headers
+    response.__aexit__.assert_awaited_once()
+
+
+async def test_cancelled_login_closes_http_without_wrapping_cancellation(
+    rest_transport,
+):
+    api, session, response = rest_transport
+    cancelled = asyncio.CancelledError()
+    response.json.side_effect = cancelled
+    with pytest.raises(asyncio.CancelledError) as raised:
+        await api.connect()
+    assert raised.value is cancelled
+    assert session.closed
+    response.__aexit__.assert_awaited_once()
+
+
+async def test_logout_failure_closes_locally_and_disconnect_is_idempotent(
+    rest_transport,
+):
+    api, session, response = rest_transport
+    await api.connect()
+    response.status = 503
+    response.json.return_value = {"error": "unavailable"}
+    with pytest.raises(RestAPIOperationError):
+        await api.disconnect()
+    assert session.closed
+    assert not api.logged_in
+    assert api.json_web_token is None
+    assert session.headers == {}
+    count = session.request.call_count
+    await api.disconnect()
+    assert session.request.call_count == count
+
+
+async def test_closed_rest_transport_can_reconnect(rest_transport, monkeypatch):
+    api, session, response = rest_transport
+    await api.close()
+    replacement = Mock(closed=False)
+    replacement.headers = {}
+    replacement.request.return_value = response
+    monkeypatch.setattr(aiohttp, "ClientSession", Mock(return_value=replacement))
+    await api.connect()
+    assert api.logged_in
+    assert api._aiohttp_client_session is replacement
+    assert replacement.headers == {"Authorization": "Bearer token"}
+    assert session.closed
+
+
+@pytest.mark.parametrize("failure_phase", ["rest", "websocket"])
+@pytest.mark.parametrize("error_type", [RuntimeError, asyncio.CancelledError])
+async def test_partial_session_connection_rolls_back_both_transports(
+    monkeypatch, failure_phase, error_type
+):
+    rest = SimpleNamespace(
+        connect=AsyncMock(), close=AsyncMock(), json_web_token="token"
+    )
+    websocket = SimpleNamespace(connect=AsyncMock(), close=AsyncMock())
+    cause = error_type("failed")
+    (rest if failure_phase == "rest" else websocket).connect.side_effect = cause
+    monkeypatch.setattr(session_module, "RestAPI", Mock(return_value=rest))
+    monkeypatch.setattr(
+        session_module, "WebsocketsEventsAPI", Mock(return_value=websocket)
+    )
+    session = ClientSession("user", "password", "localhost", 9999)
+    with pytest.raises(error_type) as raised:
+        await session.connect()
+    assert raised.value is cause
+    rest.close.assert_awaited_once()
+    websocket.close.assert_awaited_once()
+    assert not session.connected
+
+
+async def test_session_disconnect_attempts_both_transports_and_registry_removes_failed_logout():
+    session = object.__new__(ClientSession)
+    session.client_session_id = "session"
+    session.connected = True
+    error = RestAPIOperationError(503, "UNAVAILABLE", "Unavailable", None)
+    session.websockets_api = SimpleNamespace(
+        close=AsyncMock(side_effect=OSError("socket close failed"))
+    )
+    session.rest_api = SimpleNamespace(disconnect=AsyncMock(side_effect=error))
+    service = ClientSessionsService()
+    service._client_sessions["session"] = session
+    with pytest.raises(RestAPIOperationError) as raised:
+        await service.remove_client_session_by_client_session_id("session")
+    assert raised.value is error
+    assert service.get_all_client_sessions() == []
+    assert not session.connected
+    session.rest_api.disconnect.assert_awaited_once()
+
+
+@pytest.mark.parametrize("kind", ["asset", "artifact", "payload"])
+async def test_closing_public_download_closes_its_response(rest_transport, kind):
+    api, _, response = rest_transport
+
+    async def chunks(_size):
+        yield b"first"
+        await asyncio.Event().wait()
+
+    response.content.iter_chunked = chunks
+    stream = getattr(api, f"download_{kind}_by_resource_id")("resource")
+    assert await anext(stream) == b"first"
+    await stream.aclose()
+    response.__aexit__.assert_awaited_once()
+
+
+async def test_file_writer_failure_closes_public_stream_and_preserves_destination(
+    rest_transport, tmp_path, monkeypatch
+):
+    api, _, response = rest_transport
+
+    async def chunks(_size):
+        yield b"first"
+        yield b"second"
+
+    response.content.iter_chunked = chunks
+    output = tmp_path / "resource"
+    output.write_bytes(b"original")
+    original_open = type(output).open
+
+    class FailingFile:
+        def __init__(self, file):
+            self.file = file
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return self.file.__exit__(*args)
+
+        def write(self, _chunk):
+            raise OSError("write failed")
+
+    def open_file(path, *args, **kwargs):
+        file = original_open(path, *args, **kwargs)
+        return FailingFile(file) if path.suffix == ".partial" else file
+
+    monkeypatch.setattr(type(output), "open", open_file)
+    with pytest.raises(OSError, match="write failed"):
+        await download_resource_stream_to_file(
+            api.download_asset_by_resource_id("resource"), output
+        )
+    assert output.read_bytes() == b"original"
+    assert list(tmp_path.glob("*.partial")) == []
+    response.__aexit__.assert_awaited_once()
+
+
+async def test_cancelling_file_download_closes_public_stream_and_removes_partial(
+    rest_transport, tmp_path
+):
+    api, _, response = rest_transport
+    waiting = asyncio.Event()
+
+    async def chunks(_size):
+        yield b"first"
+        waiting.set()
+        await asyncio.Event().wait()
+
+    response.content.iter_chunked = chunks
+    output = tmp_path / "resource"
+    operation = asyncio.create_task(
+        download_resource_stream_to_file(
+            api.download_asset_by_resource_id("resource"), output
+        )
+    )
+    await waiting.wait()
+    operation.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await operation
+    assert not output.exists()
+    assert list(tmp_path.glob("*.partial")) == []
+    response.__aexit__.assert_awaited_once()
+
+
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+async def test_cleanup_finishes_despite_repeated_cancellation(cleanup_fails):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def cleanup():
+        entered.set()
+        await release.wait()
+        finished.set()
+        if cleanup_fails:
+            raise OSError("cleanup failed")
+
+    operation = asyncio.create_task(complete_cleanup(cleanup()))
+    await entered.wait()
+    operation.cancel()
+    await asyncio.sleep(0)
+    operation.cancel()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await operation
+    assert finished.is_set()
+
+
+def interpreter(monkeypatch, websocket=None):
+    instance = object.__new__(_BaseInterpreter)
+    instance.client_session = SimpleNamespace(
+        client_session_id="session", websockets_api=websocket
+    )
+    instance._enter = AsyncMock()
+    instance._exit = AsyncMock()
+    instance._loop = AsyncMock()
+    instance._get_complete_input = AsyncMock(return_value="command")
+    instance._parse_input_string = Mock()
+    instance._dispatch_command = AsyncMock(return_value=SwitchHomeInterpreterSignal())
+    service = SimpleNamespace(remove_client_session_by_client_session_id=AsyncMock())
+    monkeypatch.setattr(interpreter_module, "_client_sessions_service", service)
+    monkeypatch.setattr(interpreter_module, "print_error", Mock())
+    monkeypatch.setattr(interpreter_module, "print_info", Mock())
+    return instance, service
+
+
+@pytest.mark.parametrize("phase", ["entry", "dispatch", "cancellation"])
+async def test_interpreter_cleanup_runs_after_every_exit(monkeypatch, phase):
+    instance, _ = interpreter(monkeypatch)
+    cause = (
+        asyncio.CancelledError() if phase == "cancellation" else RuntimeError("failed")
+    )
+    if phase == "entry":
+        instance._enter.side_effect = cause
+    else:
+        instance._dispatch_command.side_effect = cause
+    with pytest.raises(type(cause)):
+        await instance.run()
+    instance._exit.assert_awaited_once()
+
+
+async def test_subscriptions_and_exit_hook_all_get_cleanup_after_unsubscribe_failure():
+    instance = object.__new__(BaseConnectedInterpreter)
+    instance._event_subscriptions = [{"FIRST": AsyncMock()}, {"SECOND": AsyncMock()}]
+    websocket = SimpleNamespace(
+        connected=True,
+        unsubscribe_from_events=AsyncMock(side_effect=[OSError("failed"), None]),
+    )
+    instance.client_session = SimpleNamespace(websockets_api=websocket)
+    instance.on_exit = AsyncMock()
+    with pytest.raises(OSError):
+        await instance._exit()
+    assert websocket.unsubscribe_from_events.await_count == 2
+    instance.on_exit.assert_awaited_once()
+    assert instance._event_subscriptions == []
+
+
+@pytest.mark.parametrize("phase", ["prompt", "operation"])
+async def test_receiver_failure_interrupts_idle_prompt_even_if_remote_logout_fails(
+    connection, monkeypatch, phase
+):
+    websocket, socket = connection
+    instance, service = interpreter(monkeypatch, websocket)
+    waiting = asyncio.Event()
+
+    async def prompt():
+        waiting.set()
+        await asyncio.Event().wait()
+
+    if phase == "prompt":
+        instance._get_complete_input = prompt
+    else:
+        instance._dispatch_command.side_effect = lambda **_kwargs: None
+
+        async def command(**_kwargs):
+            await prompt()
+
+        instance._dispatch_command.side_effect = command
+    service.remove_client_session_by_client_session_id.side_effect = (
+        RestAPIOperationError(503, "UNAVAILABLE", "Unavailable", None)
+    )
+    operation = asyncio.create_task(instance.run())
+    await waiting.wait()
+    socket.incoming.put_nowait(OSError("connection lost"))
+    assert isinstance(await asyncio.wait_for(operation, 1), ExitClientSessionSignal)
+    instance._exit.assert_awaited_once()
+    service.remove_client_session_by_client_session_id.assert_awaited_once()
+
+
+@pytest.mark.parametrize("signal_type", [ExitClientSignal, ExitClientSessionSignal])
+async def test_intentional_session_close_preserves_exit_command_result(
+    connection, monkeypatch, signal_type
+):
+    websocket, _ = connection
+    instance, service = interpreter(monkeypatch, websocket)
+
+    async def dispatch(**_kwargs):
+        await websocket.close()
+        await asyncio.sleep(0)
+        return signal_type()
+
+    instance._dispatch_command.side_effect = dispatch
+    assert isinstance(await instance.run(), signal_type)
+    service.remove_client_session_by_client_session_id.assert_not_awaited()
+    instance._exit.assert_awaited_once()

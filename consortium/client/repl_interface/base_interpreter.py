@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any
 
 from aiohttp import ClientConnectionError
@@ -12,10 +13,14 @@ from websockets.exceptions import ConnectionClosed
 
 import consortium.client.client_singletons as client_singletons
 from consortium.client.client_session import ClientSession
-from consortium.client.client_websockets_events_api import EventHandler
+from consortium.client.client_websockets_events_api import (
+    EventHandler,
+    WebsocketsEventsAPI,
+)
 from consortium.client.commands.resource_management_commands import (
     RESOURCE_MANAGEMENT_COMMANDS,
 )
+from consortium.client.exceptions.base_client_exception import BaseClientError
 from consortium.client.exceptions.client_interpreter_exceptions import (
     UnclosedQuotesError,
 )
@@ -23,6 +28,9 @@ from consortium.client.exceptions.rest_api_exceptions import (
     RestAPIConnectionError,
     RestAPIError,
     RestAPIOperationError,
+)
+from consortium.client.exceptions.websockets_api_exceptions import (
+    WebsocketsAPIConnectionError,
 )
 from consortium.client.models.command_info_model import CommandInfo
 from consortium.client.models.context_models import (
@@ -51,6 +59,7 @@ from consortium.client.repl_interface.custom_completer import (
 )
 from consortium.client.repl_interface.lexer import tokenize
 from consortium.client.repl_interface.parser import ParsedCommand, parse
+from consortium.client.utils.lifecycle_utils import complete_cleanup
 from consortium.client.utils.printer_utils import console, print_error, print_info
 
 _client_sessions_service = client_singletons.client_sessions_service
@@ -281,6 +290,48 @@ class _BaseInterpreter[TClientSession: (ClientSession, None)]:
         await self.on_exit()
 
     async def run(self) -> InterpreterSignal:
+        runner = None
+        watcher = None
+        try:
+            events_api = getattr(self.client_session, "websockets_api", None)
+            if isinstance(events_api, WebsocketsEventsAPI):
+                runner = asyncio.create_task(self._run())
+                watcher = asyncio.create_task(events_api.wait_for_failure())
+                done, _ = await asyncio.wait(
+                    (runner, watcher), return_when=asyncio.FIRST_COMPLETED
+                )
+                if watcher in done:
+                    await watcher
+                return await runner
+            return await self._run()
+        except WebsocketsAPIConnectionError as exc:
+            if runner is not None:
+                runner.cancel()
+                await asyncio.gather(runner, return_exceptions=True)
+            print_error(str(exc))
+            await self._remove_failed_session()
+            return ExitClientSessionSignal()
+        finally:
+            tasks = [task for task in (runner, watcher) if task is not None]
+            for task in tasks:
+                task.cancel()
+            try:
+                await complete_cleanup(asyncio.gather(*tasks, return_exceptions=True))
+            finally:
+                try:
+                    await complete_cleanup(self._exit())
+                except Exception as exc:
+                    print_error("Failed to clean up interpreter.", exc=exc)
+
+    async def _remove_failed_session(self) -> None:
+        try:
+            await _client_sessions_service.remove_client_session_by_client_session_id(
+                client_session_id=self.client_session.client_session_id
+            )
+        except BaseClientError as exc:
+            print_error("Failed to log out remote session during cleanup.", exc=exc)
+
+    async def _run(self) -> InterpreterSignal:
         try:
             await self._enter()
 
@@ -299,7 +350,6 @@ class _BaseInterpreter[TClientSession: (ClientSession, None)]:
                         case ContinueSignal():
                             continue
                         case InterpreterSignal():
-                            await self._exit()
                             return interpreter_signal
                         case _:
                             raise AssertionError(
@@ -338,9 +388,7 @@ class _BaseInterpreter[TClientSession: (ClientSession, None)]:
                             "Current session access was remotely revoked. Removing current "
                             "session and returning to disconnected interpreter..."
                         )
-                        await _client_sessions_service.remove_client_session_by_client_session_id(
-                            client_session_id=self.client_session.client_session_id
-                        )
+                        await self._remove_failed_session()
                         return ExitClientSessionSignal()
                 except RestAPIConnectionError:
                     raise
@@ -354,11 +402,7 @@ class _BaseInterpreter[TClientSession: (ClientSession, None)]:
                     "Current session access was remotely revoked. Removing current "
                     "session and returning to disconnected interpreter..."
                 )
-                await (
-                    _client_sessions_service.remove_client_session_by_client_session_id(
-                        client_session_id=self.client_session.client_session_id
-                    )
-                )
+                await self._remove_failed_session()
                 return ExitClientSessionSignal()
             print_error(str(exc))
             return ExitClientSessionSignal()
@@ -368,13 +412,13 @@ class _BaseInterpreter[TClientSession: (ClientSession, None)]:
                 "Connection to server lost. Removing current session and returning "
                 "to disconnected interpreter..."
             )
-            await _client_sessions_service.remove_client_session_by_client_session_id(
-                client_session_id=self.client_session.client_session_id
-            )
+            await self._remove_failed_session()
             return ExitClientSessionSignal()
         except RestAPIError as exc:
             print_error(str(exc))
             return ExitClientSessionSignal()
+        except WebsocketsAPIConnectionError:
+            raise
         except Exception as exc:
             print_error(
                 "Unhandled exception occurred",
@@ -382,7 +426,7 @@ class _BaseInterpreter[TClientSession: (ClientSession, None)]:
             )
             console.print_exception(show_locals=True)
             print_info("Exiting...")
-            exit()
+            raise
 
         raise AssertionError(
             "Interpreter REPL loop broke out without returning a valid interpreter "
@@ -412,7 +456,7 @@ class BaseConnectedInterpreter(_BaseInterpreter[ClientSession]):
         self._payload_ids: dict[str, None] = {}
         # Tracked so that teardown only ever unsubscribes handlers that were actually
         # subscribed (see `_enter`)
-        self._resource_event_handlers_subscribed = False
+        self._event_subscriptions: list[dict[str, EventHandler]] = []
 
         # An interpreter that registers a command of its own under one of these names
         # keeps its own command
@@ -489,32 +533,35 @@ class BaseConnectedInterpreter(_BaseInterpreter[ClientSession]):
             "PAYLOAD_DELETED": self._payload_deleted_event_handler,
         }
 
+    async def _subscribe_to_events(
+        self, event_handlers: dict[str, EventHandler]
+    ) -> None:
+        await self.client_session.websockets_api.subscribe_to_events(event_handlers)
+        self._event_subscriptions.append(event_handlers)
+
     async def _enter(self) -> None:
-        # Run after the interpreter's own `on_enter` since it is that hook which starts
-        # the websockets message handler loop. Subscribing to events that nothing is
-        # consuming would leave those event messages sitting unread on the websocket
-        # connection, so interpreters that never start the loop (the home interpreter)
-        # get the one off resource ID fetch below and no live updates.
         await super()._enter()
         await self._initialize_resource_autocompletes()
-        if self.client_session.websockets_api.running:
-            await self.client_session.websockets_api.subscribe_to_events(
-                event_handlers=self._get_resource_event_handlers(),
-            )
-            self._resource_event_handlers_subscribed = True
+        await self._subscribe_to_events(self._get_resource_event_handlers())
 
     async def _exit(self) -> None:
-        # Unsubscribed before the interpreter's own `on_exit` runs, since that hook
-        # stops the websockets message handler loop and disconnects the client session.
-        if (
-            self._resource_event_handlers_subscribed
-            and self.client_session.websockets_api.connected
-        ):
-            await self.client_session.websockets_api.unsubscribe_from_events(
-                event_handlers=self._get_resource_event_handlers(),
-            )
-            self._resource_event_handlers_subscribed = False
-        await super()._exit()
+        error = None
+        try:
+            while self._event_subscriptions:
+                handlers = self._event_subscriptions.pop()
+                try:
+                    if self.client_session.websockets_api.connected:
+                        await (
+                            self.client_session.websockets_api.unsubscribe_from_events(
+                                handlers
+                            )
+                        )
+                except Exception as exc:
+                    error = error or exc
+        finally:
+            await super()._exit()
+        if error is not None:
+            raise error
 
 
 class BaseDisconnectedInterpreter(_BaseInterpreter[None]): ...

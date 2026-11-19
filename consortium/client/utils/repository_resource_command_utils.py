@@ -5,7 +5,7 @@ import pathlib
 import uuid
 import zipfile
 from collections.abc import AsyncIterator, Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AsyncExitStack, contextmanager
 from typing import IO
 
 from rich.progress import (
@@ -42,14 +42,18 @@ async def download_resource_stream_to_file(
     )
 
     try:
-        with Progress(transient=True) as progress:
-            downloading_task = progress.add_task("", total=total_size_bytes)
-            # Opened exclusively so that the download can never write over an
-            # unrelated file that happens to already sit at the temporary path.
-            with temp_file_path.open("xb") as temp_file:
-                async for chunk in resource_stream:
-                    progress.update(downloading_task, advance=len(chunk))
-                    temp_file.write(chunk)
+        async with AsyncExitStack() as stack:
+            close = getattr(resource_stream, "aclose", None)
+            if close is not None:
+                stack.push_async_callback(close)
+            with Progress(transient=True) as progress:
+                downloading_task = progress.add_task("", total=total_size_bytes)
+                # Opened exclusively so that the download can never write over an
+                # unrelated file that happens to already sit at the temporary path.
+                with temp_file_path.open("xb") as temp_file:
+                    async for chunk in resource_stream:
+                        progress.update(downloading_task, advance=len(chunk))
+                        temp_file.write(chunk)
         # Overwriting the destination is the caller's decision: it is expected to have
         # confirmed the overwrite before starting the download.
         os.replace(temp_file_path, output_file_path)

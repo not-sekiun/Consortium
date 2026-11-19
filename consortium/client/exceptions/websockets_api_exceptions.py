@@ -9,6 +9,11 @@ class WebsocketsAPIError(BaseClientSessionError): ...
 class WebsocketsAPIConnectionError(WebsocketsAPIError): ...
 
 
+class WebsocketsAPIReceiverError(WebsocketsAPIConnectionError):
+    def __init__(self, message: str):
+        super().__init__(f"The websocket receiver stopped: {message}")
+
+
 class WebsocketsAPIAlreadyConnectedError(WebsocketsAPIConnectionError):
     def __init__(self):
         super().__init__(

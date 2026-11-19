@@ -126,21 +126,7 @@ class ListenersInterpreter(BaseConnectedInterpreter):
         }
 
     async def _setup_event_handlers(self) -> None:
-        await self.client_session.websockets_api.subscribe_to_events(
-            event_handlers=self._get_event_handlers(),
-        )
-        await self.client_session.websockets_api.start()
-
-    async def _teardown_event_handlers(self) -> None:
-        # Stop the message consumption loop for the websocket connection just so that
-        # the action message being sent next doesn't need to go through the message
-        # consumer handler loop. This is not necessary but just makes it cleaner.
-        await self.client_session.websockets_api.stop()
-        # Remove all relevant event handlers to prevent them from firing in other
-        # interpreters.
-        await self.client_session.websockets_api.unsubscribe_from_events(
-            event_handlers=self._get_event_handlers(),
-        )
+        await self._subscribe_to_events(self._get_event_handlers())
 
     async def on_enter(self) -> None:
         (
@@ -156,10 +142,3 @@ class ListenersInterpreter(BaseConnectedInterpreter):
             all_listeners=all_listeners,
             all_listener_templates=all_listener_templates,
         )
-
-    async def on_exit(self) -> None:
-        # The exit command when executed will disconnect the websocket connection but
-        # this method will still run so we need to first check if the client websockets
-        # API connection has already been disconnected.
-        if self.client_session.websockets_api.connected:
-            await self._teardown_event_handlers()
