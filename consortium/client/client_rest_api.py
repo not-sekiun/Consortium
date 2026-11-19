@@ -1,8 +1,8 @@
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from typing import IO, Any, Literal
 
 import aiohttp
-from aiohttp import ClientConnectionError
 from loguru import logger
 from pydantic import JsonValue
 
@@ -13,6 +13,7 @@ from consortium.client.exceptions.rest_api_exceptions import (
     RestAPIConnectionError,
     RestAPINotLoggedInError,
     RestAPIOperationError,
+    RestAPIProtocolError,
 )
 from consortium.client.models.logging_models import LoggerType
 
@@ -98,46 +99,44 @@ class RestAPI:
                 username=self.username,
             )
 
+        url = f"{self._api_base_url}/login"
         try:
-            response = await self._aiohttp_client_session.post(
-                f"{self._api_base_url}/login",
+            async with self._request(
+                "POST",
+                url,
                 data={
                     "username": self.username,
                     "password": self.password,
                 },
                 timeout=aiohttp.ClientTimeout(total=10),
-            )
-        # Close the client session if any connection related exception is raised
-        # while attempting to log in to the server.
-        except ClientConnectionError as exc:
+            ) as response:
+                if response.status == 401:
+                    raise InvalidRestAPICredentialsError(
+                        remote_host=self.remote_host,
+                        remote_port=self.remote_port,
+                        username=self.username,
+                    )
+                response_json = await self._read_response_json(response, "POST", url)
+                self._check_for_api_error_response(response.status, response_json)
+                if (
+                    response.status != 200
+                    or response_json.get("token_type") != "bearer"
+                    or not isinstance(response_json.get("access_token"), str)
+                    or not response_json["access_token"]
+                ):
+                    raise RestAPIProtocolError(
+                        "POST", url, response.status, "Invalid login response."
+                    )
+        except RestAPIConnectionError:
             await self._aiohttp_client_session.close()
-            raise RestAPIConnectionError(
-                remote_host=self.remote_host,
-                remote_port=self.remote_port,
-                username=self.username,
-            ) from exc
-
-        # The server returns a generic 401 response for failed logins.
-        if response.status == 401:
-            raise InvalidRestAPICredentialsError(
-                remote_host=self.remote_host,
-                remote_port=self.remote_port,
-                username=self.username,
-            )
-        response_json = await response.json()
-
-        # If any other status code is returned other than 200, or if the response does
-        # not contain the expected fields, conclude that the server returned an invalid
-        # response.
-        if (
-            response_json["token_type"] != "bearer"
-            or "access_token" not in response_json
-        ) or response.status != 200:
+            raise
+        except RestAPIProtocolError as exc:
             raise InvalidServerRestAPILoginResponseError(
                 remote_host=self.remote_host,
                 remote_port=self.remote_port,
                 username=self.username,
-            )
+                status_code=exc.status_code,
+            ) from exc
 
         self.json_web_token = response_json["access_token"]
         self._aiohttp_client_session.headers.update(
@@ -153,7 +152,7 @@ class RestAPI:
 
         try:
             await self.logout()
-        except ClientConnectionError:
+        except RestAPIConnectionError:
             pass
         except RestAPIOperationError as exc:
             if exc.status_code != 401:
@@ -175,10 +174,11 @@ class RestAPI:
 
     # Wrapper methods for the /api/logout API endpoint.
     @_requires_authentication
-    async def logout(self) -> dict[str, JsonValue]:
+    async def logout(self) -> None:
         return await self._make_api_request(
             method="POST",
             url=f"{self._api_base_url}/logout",
+            allow_empty_response=True,
         )
 
     # Wrapper methods for the /api/ws/ticket API endpoint.
@@ -208,6 +208,7 @@ class RestAPI:
     @_requires_authentication
     async def get_all_listener_templates(self) -> list[dict[str, JsonValue]]:
         return await self._make_api_request(
+            response_type=list,
             method="GET",
             url=f"{self._api_base_url}/listener-templates/all",
         )
@@ -252,6 +253,7 @@ class RestAPI:
         # takes no limit/offset. Use get_listener_by_listener_id to page a specific
         # listener's event log.
         return await self._make_api_request(
+            response_type=list,
             method="GET",
             url=f"{self._api_base_url}/listeners/all",
         )
@@ -289,6 +291,7 @@ class RestAPI:
     ):
         return await self._make_api_request(
             method="DELETE",
+            allow_empty_response=True,
             url=f"{self._api_base_url}/listeners/{listener_id}",
         )
 
@@ -323,6 +326,7 @@ class RestAPI:
     @_requires_authentication
     async def get_all_agent_templates(self) -> list[dict[str, JsonValue]]:
         return await self._make_api_request(
+            response_type=list,
             method="GET",
             url=f"{self._api_base_url}/agent-templates/all",
         )
@@ -367,6 +371,7 @@ class RestAPI:
         # takes no limit/offset. Use get_agent_generator_by_agent_generator_id to page a
         # specific generator's event log.
         return await self._make_api_request(
+            response_type=list,
             method="GET",
             url=f"{self._api_base_url}/agent-generators/all",
         )
@@ -401,9 +406,10 @@ class RestAPI:
     async def delete_agent_generator_by_agent_generator_id(
         self,
         agent_generator_id: str,
-    ) -> dict[str, JsonValue]:
+    ) -> None:
         return await self._make_api_request(
             method="DELETE",
+            allow_empty_response=True,
             url=f"{self._api_base_url}/agent-generators/{agent_generator_id}",
         )
 
@@ -441,12 +447,13 @@ class RestAPI:
     @_requires_authentication
     async def get_all_agents(self) -> list[dict[str, JsonValue]]:
         return await self._make_api_request(
+            response_type=list,
             method="GET",
             url=f"{self._api_base_url}/agents/all",
         )
 
     @_requires_authentication
-    async def get_agent_by_agent_id(self, agent_id: str) -> list[dict[str, JsonValue]]:
+    async def get_agent_by_agent_id(self, agent_id: str) -> dict[str, JsonValue]:
         return await self._make_api_request(
             method="GET",
             url=f"{self._api_base_url}/agents/{agent_id}",
@@ -457,6 +464,7 @@ class RestAPI:
         # Collection responses omit per-task event log entries, so this endpoint takes no
         # limit/offset. Use get_agent_task_by_task_id to page a specific task's events.
         return await self._make_api_request(
+            response_type=list,
             method="GET",
             url=f"{self._api_base_url}/tasks/all",
         )
@@ -483,6 +491,7 @@ class RestAPI:
         # Collection responses omit per-task event log entries, so this endpoint takes no
         # limit/offset. Use get_agent_task_by_task_id to page a specific task's events.
         return await self._make_api_request(
+            response_type=list,
             method="GET",
             url=f"{self._api_base_url}/tasks/all",
             params={"agent_id": agent_id},
@@ -494,6 +503,7 @@ class RestAPI:
         agent_id: str,
     ) -> list[dict[str, JsonValue]]:
         return await self._make_api_request(
+            response_type=list,
             method="GET",
             url=f"{self._api_base_url}/tasks/all",
             params={"agent_id": agent_id, "status": "QUEUED"},
@@ -505,6 +515,7 @@ class RestAPI:
         agent_id: str,
     ) -> list[dict[str, JsonValue]]:
         return await self._make_api_request(
+            response_type=list,
             method="GET",
             url=f"{self._api_base_url}/tasks/all",
             params={"agent_id": agent_id, "status": "RUNNING"},
@@ -516,6 +527,7 @@ class RestAPI:
         agent_id: str,
     ) -> list[dict[str, JsonValue]]:
         tasks = await self._make_api_request(
+            response_type=list,
             method="GET",
             url=f"{self._api_base_url}/tasks/all",
             params={"agent_id": agent_id},
@@ -533,6 +545,7 @@ class RestAPI:
     ) -> None:
         return await self._make_api_request(
             method="DELETE",
+            allow_empty_response=True,
             url=f"{self._api_base_url}/tasks/{task_id}",
         )
 
@@ -555,6 +568,7 @@ class RestAPI:
     ) -> None:
         return await self._make_api_request(
             method="DELETE",
+            allow_empty_response=True,
             url=f"{self._api_base_url}/agents/{agent_id}",
         )
 
@@ -579,6 +593,7 @@ class RestAPI:
     @_requires_authentication
     async def get_all_users_info(self) -> list[dict[str, JsonValue]]:
         return await self._make_api_request(
+            response_type=list,
             method="GET",
             url=f"{self._api_base_url}/users/all",
         )
@@ -601,6 +616,7 @@ class RestAPI:
         self,
     ) -> list[dict[str, JsonValue]]:
         return await self._make_api_request(
+            response_type=list,
             method="GET",
             url=f"{self._api_base_url}/assets/all",
         )
@@ -624,6 +640,7 @@ class RestAPI:
     ) -> None:
         return await self._make_api_request(
             method="DELETE",
+            allow_empty_response=True,
             url=f"{self._api_base_url}/assets/{resource_id}",
         )
 
@@ -694,6 +711,7 @@ class RestAPI:
         self,
     ) -> list[dict[str, JsonValue]]:
         return await self._make_api_request(
+            response_type=list,
             method="GET",
             url=f"{self._api_base_url}/artifacts/all",
         )
@@ -727,6 +745,7 @@ class RestAPI:
     ) -> None:
         return await self._make_api_request(
             method="DELETE",
+            allow_empty_response=True,
             url=f"{self._api_base_url}/artifacts/{resource_id}",
         )
 
@@ -745,6 +764,7 @@ class RestAPI:
     @_requires_authentication
     async def get_all_payloads(self) -> list[dict[str, JsonValue]]:
         return await self._make_api_request(
+            response_type=list,
             method="GET",
             url=f"{self._api_base_url}/payloads/all",
         )
@@ -778,6 +798,7 @@ class RestAPI:
     ) -> None:
         return await self._make_api_request(
             method="DELETE",
+            allow_empty_response=True,
             url=f"{self._api_base_url}/payloads/{resource_id}",
         )
 
@@ -797,24 +818,36 @@ class RestAPI:
         url: str,
         maximum_chunk_size: int,
     ) -> AsyncGenerator[bytes]:
-        response = await self._aiohttp_client_session.get(
-            url,
-            timeout=_RESOURCE_TRANSFER_TIMEOUT,
-        )
-        # A failed download responds with an error body in place of the resource's
-        # bytes. Those bytes are streamed straight into the caller's output file, so
-        # without this check the error document itself is what gets saved as the
-        # downloaded resource.
-        self._check_for_api_error_response(
-            status_code=response.status,
-            response_json=(
-                await self._read_response_json(response)
-                if response.status >= 400
-                else None
-            ),
-        )
-        async for chunk in response.content.iter_chunked(maximum_chunk_size):
-            yield chunk
+        async with self._request(
+            "GET", url, timeout=_RESOURCE_TRANSFER_TIMEOUT
+        ) as response:
+            if response.status >= 400:
+                response_json = await self._read_response_json(response, "GET", url)
+                self._check_for_api_error_response(response.status, response_json)
+            if not 200 <= response.status < 300:
+                raise RestAPIProtocolError(
+                    "GET",
+                    url,
+                    response.status,
+                    "Expected a successful download response.",
+                )
+            async for chunk in response.content.iter_chunked(maximum_chunk_size):
+                yield chunk
+
+    @asynccontextmanager
+    async def _request(self, method: str, url: str, *args, **kwargs):
+        response = None
+        try:
+            async with self._aiohttp_client_session.request(
+                method, url, *args, **kwargs
+            ) as response:
+                yield response
+        except (aiohttp.ClientError, TimeoutError) as exc:
+            raise RestAPIConnectionError(
+                method=method,
+                url=url,
+                status_code=response.status if response is not None else None,
+            ) from exc
 
     @staticmethod
     def _build_event_log_params(
@@ -829,15 +862,41 @@ class RestAPI:
         return params
 
     @staticmethod
-    async def _read_response_json(response: aiohttp.ClientResponse) -> Any:
-        # An error response is not guaranteed to carry a JSON body (the server returns
-        # an empty body for the 401s it disguises, and an intermediary can return a
-        # non-JSON body of its own), so an unparseable body is reported as no body
-        # rather than raised over the top of the real error.
-        try:
-            return await response.json()
-        except aiohttp.ContentTypeError, ValueError:
+    async def _read_response_json(
+        response: aiohttp.ClientResponse,
+        method: str,
+        url: str,
+        response_type: type[dict] | type[list] = dict,
+        allow_empty_response: bool = False,
+    ) -> Any:
+        if response.status == 401:
+            RestAPI._check_for_api_error_response(response.status, None)
+        if response.status == 204 and allow_empty_response:
             return None
+        try:
+            response_json = await response.json()
+        except (aiohttp.ContentTypeError, ValueError) as exc:
+            # Preserve HTTP failures even when an intermediary sends a non-JSON body.
+            if response.status >= 400:
+                RestAPI._check_for_api_error_response(response.status, None)
+            raise RestAPIProtocolError(
+                method, url, response.status, "Expected a valid JSON response."
+            ) from exc
+        if response.status < 400 and (
+            not 200 <= response.status < 300
+            or not isinstance(response_json, response_type)
+            or (
+                response_type is list
+                and any(not isinstance(item, dict) for item in response_json)
+            )
+        ):
+            raise RestAPIProtocolError(
+                method,
+                url,
+                response.status,
+                f"Expected a JSON {response_type.__name__} response.",
+            )
+        return response_json
 
     @staticmethod
     def _check_for_api_error_response(
@@ -846,17 +905,32 @@ class RestAPI:
         if status_code < 400:
             return
 
+        if status_code == 401:
+            raise RestAPIOperationError(
+                status_code=status_code,
+                code="UNAUTHORIZED_ERROR",
+                message=(
+                    "Failed to perform the requested operation. The current client "
+                    "session was unexpectedly logged out. Log in again to continue."
+                ),
+                detail=None,
+            )
+
         # The server wraps every error it raises in an `{"error": ...}` envelope, and
         # that envelope is what carries the useful error information back to the
         # operator.
         error = response_json.get("error") if isinstance(response_json, dict) else None
 
-        if error is not None:
+        if (
+            isinstance(error, dict)
+            and isinstance(error.get("code"), str)
+            and isinstance(error.get("message"), str)
+        ):
             raise RestAPIOperationError(
                 status_code=status_code,
                 code=error["code"],
                 message=error["message"],
-                detail=error["detail"],
+                detail=error.get("detail"),
             )
 
         raise RestAPIOperationError(
@@ -874,7 +948,7 @@ class RestAPI:
         method: str,
         url: str,
         response: aiohttp.ClientResponse,
-        response_json: dict[str, JsonValue],
+        response_json: JsonValue,
     ):
         _http_response_code_to_color_string_map = {
             1: "<bold><cyan>",
@@ -897,38 +971,26 @@ class RestAPI:
             response_json,
         )
 
-    async def _make_api_request(self, method: str, url: str, *args, **kwargs) -> Any:
-        response = await self._aiohttp_client_session.request(
-            method,
-            url,
-            *args,
-            **kwargs,
-        )
-
-        # If we are logged in we should always expect a JSON response. The only time we
-        # dont get a valid JSON response while logged in is when the server returns a
-        # 401 Unauthorized due to invalid credentials during login or an expired user
-        # session. Because the interpreters only expect RestAPIOperationError
-        # exceptions for API errors, we construct and raise that exception here
-        if response.status == 401:
-            raise RestAPIOperationError(
-                status_code=response.status,
-                code="UNAUTHORIZED_ERROR",
-                message=(
-                    "Failed to perform the requested operation. The current client "
-                    "session was unexpectedly logged out. Log in again to continue."
-                ),
-                detail=None,
-            ) from None
-
-        response_json = await self._read_response_json(response)
-        self._log_request_and_response(
-            method=method,
-            url=url,
-            response=response,
-            response_json=response_json,
-        )
-        self._check_for_api_error_response(
-            status_code=response.status, response_json=response_json
-        )
-        return response_json
+    async def _make_api_request(
+        self,
+        method: str,
+        url: str,
+        *args,
+        response_type: type[dict] | type[list] = dict,
+        allow_empty_response: bool = False,
+        **kwargs,
+    ) -> Any:
+        async with self._request(method, url, *args, **kwargs) as response:
+            response_json = await self._read_response_json(
+                response, method, url, response_type, allow_empty_response
+            )
+            self._log_request_and_response(
+                method=method,
+                url=url,
+                response=response,
+                response_json=response_json,
+            )
+            self._check_for_api_error_response(
+                status_code=response.status, response_json=response_json
+            )
+            return response_json
