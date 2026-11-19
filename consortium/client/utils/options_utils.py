@@ -236,11 +236,7 @@ def _handle_dictionary_value_option_parameter(
                 value_string=key_string,
             )
         )
-        key_value_type = _resolve_value_type_from_overriding_factors(
-            value_type_flag=value_type_flag,
-            value_type_annotation=key_value_type_annotation,
-            option_specified_value_type=option_json_data["value_type"],
-        )
+        key_value_type = key_value_type_annotation or "str"
 
         if key_value_type != "str":
             raise ValueError(
@@ -310,17 +306,17 @@ def _handle_toggleable_choice_value_option_parameter(
         # resolves to the default rather than raising.
         option_specified_value_type=option_json_data.get("value_type"),
     )
-    first_option_value = (
-        _convert_value_string_from_string_representation_based_on_value_type(
-            value_string=first_option_value_string,
-            value_type=value_type,
-        )
-    )
     if value_type == "bool":
-        toggle_value = first_option_value
+        toggle_value = (
+            _convert_value_string_from_string_representation_based_on_value_type(
+                value_string=first_option_value_string,
+                value_type="bool",
+            )
+        )
         if len(value_strings) == 1:
-            # Only a boolean was supplied, so every available choice is toggled to it.
-            value_strings = list(option_json_data["available_values"])
+            return option_json_data["name"], dict.fromkeys(
+                option_json_data["available_values"], toggle_value
+            )
         else:
             # The leading boolean states what the named choices are toggled to, it is
             # not a choice itself. Drop it so the loop below only sees choice names,
@@ -333,11 +329,7 @@ def _handle_toggleable_choice_value_option_parameter(
                 value_string=parameter_value_string,
             )
         )
-        value_type = _resolve_value_type_from_overriding_factors(
-            value_type_flag=value_type_flag,
-            value_type_annotation=value_type_annotation,
-            option_specified_value_type=option_json_data.get("value_type"),
-        )
+        value_type = value_type_annotation or "str"
         # The value type of all choices should be strings for toggleable choices
         # because those dictate the names of the choices that will be toggled to a
         # specific boolean value.
@@ -348,12 +340,6 @@ def _handle_toggleable_choice_value_option_parameter(
                 f"expected type 'str'. All choices for toggleable options must be of "
                 f"type 'str'.",
             )
-        parameter_value_string = (
-            _convert_value_string_from_string_representation_based_on_value_type(
-                value_string=parameter_value_string,
-                value_type=value_type,
-            )
-        )
         if parameter_value_string not in option_json_data["available_values"]:
             raise ValueError(
                 f"Failed to set option '{option_json_data['name']}' to value "
