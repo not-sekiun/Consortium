@@ -27,9 +27,3 @@ class HomeInterpreter(BaseConnectedInterpreter):
             client_session=client_session,
             interpreter_context=interpreter_context,
         )
-
-    async def on_enter(self) -> None:
-        await self.client_session.websockets_api.start()
-
-    async def on_exit(self) -> None:
-        await self.client_session.websockets_api.stop()

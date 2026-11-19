@@ -1,5 +1,5 @@
 from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from typing import IO, Any, Literal
 
 import aiohttp
@@ -16,6 +16,7 @@ from consortium.client.exceptions.rest_api_exceptions import (
     RestAPIProtocolError,
 )
 from consortium.client.models.logging_models import LoggerType
+from consortium.client.utils.lifecycle_utils import complete_cleanup
 
 # Repository resource transfers (uploading and downloading assets, artifacts and
 # payloads) are not bounded by the total time they take, unlike every other request the
@@ -99,6 +100,8 @@ class RestAPI:
                 username=self.username,
             )
 
+        if self._aiohttp_client_session.closed is True:
+            self._aiohttp_client_session = aiohttp.ClientSession()
         url = f"{self._api_base_url}/login"
         try:
             async with self._request(
@@ -127,16 +130,19 @@ class RestAPI:
                     raise RestAPIProtocolError(
                         "POST", url, response.status, "Invalid login response."
                     )
-        except RestAPIConnectionError:
-            await self._aiohttp_client_session.close()
+        except BaseException as exc:
+            try:
+                await self.close()
+            except Exception as cleanup_error:
+                exc.add_note(f"Local REST cleanup also failed: {cleanup_error}")
+            if isinstance(exc, RestAPIProtocolError):
+                raise InvalidServerRestAPILoginResponseError(
+                    remote_host=self.remote_host,
+                    remote_port=self.remote_port,
+                    username=self.username,
+                    status_code=exc.status_code,
+                ) from exc
             raise
-        except RestAPIProtocolError as exc:
-            raise InvalidServerRestAPILoginResponseError(
-                remote_host=self.remote_host,
-                remote_port=self.remote_port,
-                username=self.username,
-                status_code=exc.status_code,
-            ) from exc
 
         self.json_web_token = response_json["access_token"]
         self._aiohttp_client_session.headers.update(
@@ -144,22 +150,24 @@ class RestAPI:
         )
         self.logged_in = True
 
-    async def disconnect(self) -> None:
-        if not self.logged_in:
-            raise RestAPINotLoggedInError(
-                remote_host=self.remote_host, remote_port=self.remote_port
-            )
-
-        try:
-            await self.logout()
-        except RestAPIConnectionError:
-            pass
-        except RestAPIOperationError as exc:
-            if exc.status_code != 401:
-                raise exc from None
-        self._aiohttp_client_session.headers.pop("Authorization")
-        await self._aiohttp_client_session.close()
+    async def close(self) -> None:
         self.logged_in = False
+        self.json_web_token = None
+        self._aiohttp_client_session.headers.pop("Authorization", None)
+        await complete_cleanup(self._aiohttp_client_session.close())
+
+    async def disconnect(self) -> None:
+        try:
+            if self.logged_in:
+                try:
+                    await self.logout()
+                except RestAPIConnectionError:
+                    pass
+                except RestAPIOperationError as exc:
+                    if exc.status_code != 401:
+                        raise
+        finally:
+            await self.close()
 
     # Wrapper methods for the /api/login API endpoints.
     async def login(self, username: str, password: str) -> dict[str, JsonValue]:
@@ -659,11 +667,15 @@ class RestAPI:
         resource_id: str,
         maximum_chunk_size: int = 1024,
     ) -> AsyncGenerator[bytes]:
-        async for chunk in self._stream_download_response(
-            url=f"{self._api_base_url}/assets/download/{resource_id}",
-            maximum_chunk_size=maximum_chunk_size,
-        ):
-            yield chunk
+        # Use aclosing() when ending iteration before EOF.
+        async with aclosing(
+            self._stream_download_response(
+                url=f"{self._api_base_url}/assets/download/{resource_id}",
+                maximum_chunk_size=maximum_chunk_size,
+            )
+        ) as stream:
+            async for chunk in stream:
+                yield chunk
 
     @_requires_authentication
     async def upload_asset(
@@ -754,11 +766,15 @@ class RestAPI:
         resource_id: str,
         maximum_chunk_size: int = 1024,
     ) -> AsyncGenerator[bytes]:
-        async for chunk in self._stream_download_response(
-            url=f"{self._api_base_url}/artifacts/download/{resource_id}",
-            maximum_chunk_size=maximum_chunk_size,
-        ):
-            yield chunk
+        # Use aclosing() when ending iteration before EOF.
+        async with aclosing(
+            self._stream_download_response(
+                url=f"{self._api_base_url}/artifacts/download/{resource_id}",
+                maximum_chunk_size=maximum_chunk_size,
+            )
+        ) as stream:
+            async for chunk in stream:
+                yield chunk
 
     # Wrapper methods for the /api/payloads API endpoint.
     @_requires_authentication
@@ -807,11 +823,15 @@ class RestAPI:
         resource_id: str,
         maximum_chunk_size: int = 1024,
     ) -> AsyncGenerator[bytes]:
-        async for chunk in self._stream_download_response(
-            url=f"{self._api_base_url}/payloads/download/{resource_id}",
-            maximum_chunk_size=maximum_chunk_size,
-        ):
-            yield chunk
+        # Use aclosing() when ending iteration before EOF.
+        async with aclosing(
+            self._stream_download_response(
+                url=f"{self._api_base_url}/payloads/download/{resource_id}",
+                maximum_chunk_size=maximum_chunk_size,
+            )
+        ) as stream:
+            async for chunk in stream:
+                yield chunk
 
     async def _stream_download_response(
         self,

@@ -16,12 +16,6 @@ from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
-from consortium.client.utils.agent_generator_command_utils import (
-    display_all_agent_generators,
-)
-from consortium.client.utils.agent_template_command_utils import (
-    display_all_agent_templates,
-)
 
 if TYPE_CHECKING:
     from consortium.client.client_session import ClientSession
@@ -123,33 +117,7 @@ class GeneratorsInterpreter(BaseConnectedInterpreter):
         }
 
     async def _setup_event_handlers(self) -> None:
-        await self.client_session.websockets_api.subscribe_to_events(
-            event_handlers=self._get_event_handlers(),
-        )
-        await self.client_session.websockets_api.start()
-
-    async def _teardown_event_handlers(self) -> None:
-        # Stop the message consumption loop for the websocket connection just so that
-        # the action message being sent next doesn't need to go through the message
-        # consumer handler loop. This is not necessary but just makes it cleaner.
-        await self.client_session.websockets_api.stop()
-        # Remove all relevant event handlers to prevent them from firing in other
-        # interpreters.
-        await self.client_session.websockets_api.unsubscribe_from_events(
-            event_handlers=self._get_event_handlers(),
-        )
-
-    @staticmethod
-    def _list_all_agent_generators_and_agent_templates(
-        all_agent_generators: list[dict[str, Any]],
-        all_agent_templates: list[dict[str, Any]],
-    ) -> None:
-        display_all_agent_generators(
-            all_agent_generators=all_agent_generators,
-        )
-        display_all_agent_templates(
-            all_agent_templates=all_agent_templates,
-        )
+        await self._subscribe_to_events(self._get_event_handlers())
 
     async def on_enter(self) -> None:
         (
@@ -165,10 +133,3 @@ class GeneratorsInterpreter(BaseConnectedInterpreter):
             all_agent_generators=all_agent_generators,
             all_agent_templates=all_agent_templates,
         )
-
-    async def on_exit(self) -> None:
-        # The exit command when executed will disconnect the websocket connection but
-        # this method will still run so we need to first check if the client websockets
-        # API connection has already been disconnected.
-        if self.client_session.websockets_api.connected:
-            await self._teardown_event_handlers()

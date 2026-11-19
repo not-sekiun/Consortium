@@ -4,7 +4,6 @@ import urllib.parse
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-import jsonschema
 import websockets
 from aiohttp import ClientError
 from loguru import logger
@@ -22,11 +21,12 @@ from consortium.client.exceptions.websockets_api_exceptions import (
     WebsocketsAPIFailedToConnectError,
     WebsocketsAPIFailedToObtainTicketError,
     WebsocketsAPIHandlerAlreadyRunningError,
-    WebsocketsAPIHandlerNotRunningError,
     WebsocketsAPINotConnectedError,
+    WebsocketsAPIReceiverError,
     WebsocketsAPITicketRejectedError,
 )
 from consortium.client.models.logging_models import LoggerType
+from consortium.client.utils.lifecycle_utils import complete_cleanup
 
 # An event handler is any coroutine function taking the raw event message dictionary as
 # its only argument.
@@ -44,35 +44,6 @@ _HANDSHAKE_REJECTION_STATUS_CODES = (401, 403)
 # accepted, which is the shape a rejection takes if anything in front of the server accepts
 # the connection before the server gets to authenticate it.
 _POLICY_VIOLATION_CLOSE_CODE = 1008
-
-_websockets_api_generic_response_json_schema = {
-    "type": "object",
-    "properties": {
-        "type": {"type": "string", "enum": ["response", "event"]},
-    },
-}
-_websockets_api_action_response_json_schema = {
-    "type": "object",
-    "properties": {
-        "type": {"type": "string", "enum": ["response"]},
-        "success": {"type": "boolean"},
-        "message": {"type": "string"},
-        "data": {"type": "object"},
-    },
-    "required": ["type", "success", "message", "data"],
-    "additionalProperties": False,
-}
-_websockets_api_event_response_json_schema = {
-    "type": "object",
-    "properties": {
-        "type": {"type": "string", "enum": ["event"]},
-        "event_type": {"type": "string"},
-        "message": {"type": "string"},
-        "data": {"type": "object"},
-    },
-    "required": ["type", "event_type", "message", "data"],
-    "additionalProperties": False,
-}
 
 
 def _handshake_was_rejected(exception: InvalidHandshake | ConnectionClosed) -> bool:
@@ -104,7 +75,15 @@ class WebsocketsEventsAPI:
             logger_type=LoggerType.CLIENT_WEBSOCKETS_EVENTS_API_LOGGER,
         )
         self._event_handlers = {}
-        self._websocket_action_response_messages_queue = asyncio.Queue()
+        self._request_lock = asyncio.Lock()
+        self._subscription_lock = asyncio.Lock()
+        self._close_lock = asyncio.Lock()
+        self._pending_response = None
+        self._event_messages = asyncio.Queue()
+        self._dispatcher_task = None
+        self._failure = asyncio.Event()
+        self._terminal_error = None
+        self.callback_error = None
 
     def __str__(self):
         return f"Client Websockets Events API ({self.remote_host}:{self.remote_port})"
@@ -138,105 +117,142 @@ class WebsocketsEventsAPI:
             if _handshake_was_rejected(exc):
                 raise WebsocketsAPITicketRejectedError from exc
             raise WebsocketsAPIFailedToConnectError from exc
+        except (OSError, TimeoutError) as exc:
+            raise WebsocketsAPIFailedToConnectError from exc
 
         self.connected = True
+        self._failure.clear()
+        self._terminal_error = None
+        await self.start()
 
     async def disconnect(self) -> None:
-        if not self.connected or self._websocket is None:
-            raise WebsocketsAPINotConnectedError
+        await self.close()
 
-        try:
-            await self._websocket.close()
-        except ConnectionClosed:
-            pass
-
-        self.connected = False
+    async def close(self) -> None:
+        async with self._close_lock:
+            self._terminate(
+                WebsocketsAPIReceiverError("The connection was closed."), failed=False
+            )
+            websocket, self._websocket = self._websocket, None
+            tasks = [
+                task
+                for task in (
+                    self._websocket_message_handler_task,
+                    self._dispatcher_task,
+                )
+                if task is not None and task is not asyncio.current_task()
+            ]
+            for task in tasks:
+                task.cancel()
+            try:
+                if websocket is not None:
+                    await complete_cleanup(websocket.close())
+            except ConnectionClosed:
+                pass
+            finally:
+                await asyncio.gather(*tasks, return_exceptions=True)
+                self._websocket_message_handler_task = None
+                self._dispatcher_task = None
+                self._event_handlers.clear()
+                self._event_messages = asyncio.Queue()
 
     async def start(self) -> None:
         if self.running:
             raise WebsocketsAPIHandlerAlreadyRunningError
-
-        self._websocket_message_handler_task = asyncio.create_task(
-            self._websocket_message_handler_loop(),
-        )
-
+        if not self.connected or self._websocket is None:
+            raise WebsocketsAPINotConnectedError
         self.running = True
+        self._websocket_message_handler_task = asyncio.create_task(
+            self._websocket_message_handler_loop()
+        )
+        self._dispatcher_task = asyncio.create_task(self._dispatch_events())
 
     async def stop(self) -> None:
-        if not self.running or self._websocket_message_handler_task is None:
-            raise WebsocketsAPIHandlerNotRunningError
+        await self.close()
 
-        self._websocket_message_handler_task.cancel()
-        # There is a non-negligible amount of time that passes between the time the
-        # task is cancelled and the time the task actually stops running. So we await
-        # the task to ensure that the task has actually stopped running before we
-        # continue.
-        await self._websocket_message_handler_task
+    async def wait_for_failure(self) -> None:
+        await self._failure.wait()
+        raise self._terminal_error
 
+    def _terminate(self, error: Exception, *, failed: bool = True) -> None:
+        self.connected = False
         self.running = False
+        if self._terminal_error is None:
+            self._terminal_error = error
+        if failed:
+            self._failure.set()
+        if self._pending_response is not None and not self._pending_response.done():
+            self._pending_response.set_exception(self._terminal_error)
 
     async def subscribe_to_event(
         self,
         event_type: str,
         event_handler: EventHandler,
     ):
-        if event_type not in self._event_handlers:
-            # If the event type is not valid, the server will return an error response.
-            # The error response when received will raise a
-            # ServerWebsocketsAPIErrorResponseError exception that will prevent the
-            # rest of the method from executing.
-            await self._send_and_recv_message(action="subscribe", events=[event_type])
+        async with self._subscription_lock:
+            handlers = self._event_handlers.get(event_type)
+            if handlers is not None:
+                handlers.append(event_handler)
+                return
             self._event_handlers[event_type] = [event_handler]
-        else:
-            self._event_handlers[event_type].append(event_handler)
+            try:
+                await self._send_and_recv_message(
+                    action="subscribe", events=[event_type]
+                )
+            except BaseException:
+                self._event_handlers.pop(event_type, None)
+                raise
 
     async def unsubscribe_from_event(
         self,
         event_type: str,
         event_handler: EventHandler | None,
-    ):
-        if event_type not in self._event_handlers:
-            raise EventTypeNotSubscribedError(event_type=event_type)
-        # If no event handler is provided, all event handlers for the event type are
-        # removed, and we unsubscribe from the event over the server's websockets API
-        # because we no longer have any event handlers for the event type.
-        if event_handler is None or len(self._event_handlers[event_type]) == 1:
-            await self._send_and_recv_message(action="unsubscribe", events=[event_type])
-            del self._event_handlers[event_type]
-            return
-        if event_handler not in self._event_handlers[event_type]:
-            raise EventHandlerNotSubscribedError(event_type=event_type)
-
-        self._event_handlers[event_type].remove(event_handler)
+    ) -> None:
+        async with self._subscription_lock:
+            handlers = self._event_handlers.get(event_type)
+            if handlers is None:
+                raise EventTypeNotSubscribedError(event_type=event_type)
+            if event_handler is not None and event_handler not in handlers:
+                raise EventHandlerNotSubscribedError(event_type=event_type)
+            if event_handler is not None and len(handlers) > 1:
+                handlers.remove(event_handler)
+                return
+            try:
+                if self.connected:
+                    await self._send_and_recv_message(
+                        action="unsubscribe", events=[event_type]
+                    )
+            finally:
+                self._event_handlers.pop(event_type, None)
 
     async def subscribe_to_events(
         self,
         event_handlers: dict[str, EventHandler],
     ) -> None:
-        # Bulk subscribe every event type in `event_handlers` to its handler. Callers
-        # such as the interpreters register a whole set of handlers at once, so this
-        # collapses what would otherwise be one near-identical `subscribe_to_event` call
-        # per event type. The same handler may be mapped from several event types since
-        # the keys are the event types.
-        for event_type, event_handler in event_handlers.items():
-            await self.subscribe_to_event(
-                event_type=event_type,
-                event_handler=event_handler,
-            )
+        acquired = {}
+        try:
+            for event_type, event_handler in event_handlers.items():
+                await self.subscribe_to_event(event_type, event_handler)
+                acquired[event_type] = event_handler
+        except BaseException:
+            try:
+                await self.unsubscribe_from_events(acquired)
+            except Exception as exc:
+                self._logger.error("Failed to roll back event subscriptions: {}", exc)
+            raise
 
     async def unsubscribe_from_events(
         self,
         event_handlers: dict[str, EventHandler | None],
     ) -> None:
-        # The inverse of `subscribe_to_events`, intended to be called with the same
-        # mapping that was passed to it so that a caller's handlers are all removed
-        # together. A `None` handler unsubscribes every handler registered for that event
-        # type, matching the behaviour of `unsubscribe_from_event`.
+        error = None
         for event_type, event_handler in event_handlers.items():
-            await self.unsubscribe_from_event(
-                event_type=event_type,
-                event_handler=event_handler,
-            )
+            try:
+                await self.unsubscribe_from_event(event_type, event_handler)
+            except Exception as exc:
+                error = error or exc
+        if error is not None:
+            raise error
 
     async def get_all_events(self):
         return (await self._send_and_recv_message(action="get_all_events"))["data"]
@@ -307,88 +323,147 @@ class WebsocketsEventsAPI:
 
         self._logger.debug("Sent message: {}", message)
 
-    async def _recv_message(self) -> dict[str, Any]:
-        if not self.connected or self._websocket is None:
-            raise WebsocketsAPINotConnectedError
-
-        if not self.running:
-            message = await self._websocket.recv()
-        else:
-            # If the websocket message handler loop is running, we need to get the
-            # response message from the queue rather than from the websocket directly.
-            message = await self._websocket_action_response_messages_queue.get()
-
-        try:
-            message_json = json.loads(message)
-        except json.JSONDecodeError:
-            raise InvalidServerWebsocketAPIResponseError from None
-
-        self._logger.debug(
-            "Received message: {}",
-            message_json,
-        )
-
-        if message_json["type"] == "response" and not message_json["success"]:
-            raise SeverWebsocketsAPIErrorResponseError(
-                error_message=(
-                    "\n".join(
-                        [
-                            f"{error['code']}: {error['message']}"
-                            for error in message_json["errors"]
-                        ]
-                    )
-                ),
-            )
-
-        return message_json
-
     async def _send_and_recv_message(
         self,
         action: str,
         events: list[str] | None = None,
     ) -> dict[str, Any]:
-        await self._send_message(action=action, events=events)
-        return await self._recv_message()
+        async with self._request_lock:
+            if not self.connected or not self.running:
+                raise self._terminal_error or WebsocketsAPINotConnectedError()
+            pending = asyncio.get_running_loop().create_future()
+            self._pending_response = pending
+            try:
+                await self._send_message(action=action, events=events)
+                response = await pending
+            except asyncio.CancelledError as exc:
+                # Without correlation IDs a cancelled exchange makes later replies ambiguous.
+                if self.connected:
+                    self._terminate(
+                        WebsocketsAPIReceiverError("A control exchange was cancelled.")
+                    )
+                    try:
+                        await self.close()
+                    except Exception as cleanup_error:
+                        exc.add_note(f"Websocket cleanup also failed: {cleanup_error}")
+                raise
+            except (ConnectionClosed, OSError) as exc:
+                error = WebsocketsAPIReceiverError(str(exc))
+                self._terminate(error)
+                try:
+                    await self.close()
+                except Exception as cleanup_error:
+                    error.add_note(f"Websocket cleanup also failed: {cleanup_error}")
+                raise error from exc
+            finally:
+                if not pending.done():
+                    pending.cancel()
+                elif not pending.cancelled():
+                    pending.exception()
+                self._pending_response = None
+            if not response["success"]:
+                raise SeverWebsocketsAPIErrorResponseError(
+                    error_message="\n".join(
+                        f"{error['code']}: {error['message']}"
+                        for error in response["errors"]
+                    )
+                )
+            return response
+
+    @staticmethod
+    def _decode_message(raw_message: str | bytes) -> dict[str, Any]:
+        try:
+            message = json.loads(raw_message)
+            if not isinstance(message, dict):
+                raise ValueError("Expected a message object.")
+            if message.get("type") == "event":
+                if not (
+                    isinstance(message.get("event_type"), str)
+                    and isinstance(message.get("message"), str)
+                    and isinstance(message.get("data"), dict)
+                ):
+                    raise ValueError("Invalid event message.")
+            elif message.get("type") == "response":
+                if type(message.get("success")) is not bool:
+                    raise ValueError("Missing response status.")
+                if message["success"]:
+                    if (
+                        not isinstance(message.get("message"), str)
+                        or "data" not in message
+                    ):
+                        raise ValueError("Invalid successful response.")
+                elif not (
+                    isinstance(message.get("errors"), list)
+                    and message["errors"]
+                    and all(
+                        isinstance(error, dict)
+                        and isinstance(error.get("code"), str)
+                        and isinstance(error.get("message"), str)
+                        for error in message["errors"]
+                    )
+                ):
+                    raise ValueError("Invalid error response.")
+            else:
+                raise ValueError("Unknown message type.")
+        except (ValueError, TypeError) as exc:
+            raise InvalidServerWebsocketAPIResponseError from exc
+        return message
 
     async def _websocket_message_handler_loop(self) -> None:
         try:
             while True:
-                if self._websocket is None:
-                    raise WebsocketsAPINotConnectedError
-
-                raw_message = await self._websocket.recv()
-
-                try:
-                    message = json.loads(raw_message)
-                    jsonschema.validate(
-                        message,
-                        _websockets_api_generic_response_json_schema,
-                    )
-                except json.JSONDecodeError, jsonschema.ValidationError:
-                    raise InvalidServerWebsocketAPIResponseError from None
-
-                # If the message is a response message, we place it in a queue so that
-                # it can be consumed by any calls to the `_recv_message` method in the
-                # main event loop while any event messages received before the response
-                # message is sent from the server can be processed by the event
-                # handlers.
+                message = self._decode_message(await self._websocket.recv())
+                self._logger.debug("Received message: {}", message)
                 if message["type"] == "response":
-                    await self._websocket_action_response_messages_queue.put(
-                        raw_message,
-                    )
-                elif message["type"] == "event":
-                    event_type = message["event_type"]
-                    if event_type in self._event_handlers:
-                        for event_handler in self._event_handlers[event_type]:
-                            await event_handler(message)
+                    pending = self._pending_response
+                    if pending is None or pending.done():
+                        raise InvalidServerWebsocketAPIResponseError
+                    pending.set_result(message)
                 else:
-                    raise AssertionError(
-                        "Failed to process the received websocket message. The message "
-                        f"type '{message['type']}' is not supported."
+                    handlers = tuple(
+                        self._event_handlers.get(message["event_type"], ())
                     )
-        except (
-            websockets.exceptions.ConnectionClosedError,
-            websockets.exceptions.ConnectionClosedOK,
-            asyncio.CancelledError,
-        ):
-            pass
+                    self._event_messages.put_nowait((message, handlers))
+        except asyncio.CancelledError:
+            if self._terminal_error is None:
+                self._terminate(
+                    WebsocketsAPIReceiverError("The receiver was cancelled.")
+                )
+            raise
+        except Exception as exc:
+            error = WebsocketsAPIReceiverError(str(exc))
+            error.__cause__ = exc
+            self._terminate(error)
+        finally:
+            self.running = False
+
+    async def _dispatch_events(self) -> None:
+        try:
+            while self.connected:
+                message, handlers = await self._event_messages.get()
+                for handler in handlers:
+                    if handler not in self._event_handlers.get(
+                        message["event_type"], ()
+                    ):
+                        continue
+                    try:
+                        await handler(message)
+                    except asyncio.CancelledError as exc:
+                        if asyncio.current_task().cancelling():
+                            raise
+                        self._report_callback_error(message, exc)
+                    except Exception as exc:
+                        self._report_callback_error(message, exc)
+        finally:
+            if self.connected:
+                self._terminate(
+                    WebsocketsAPIReceiverError("The event dispatcher stopped.")
+                )
+
+    def _report_callback_error(
+        self, message: dict[str, Any], error: BaseException
+    ) -> None:
+        self.callback_error = error
+        self._logger.error(
+            "Event callback failed for {}: {}", message["event_type"], error
+        )
