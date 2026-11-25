@@ -116,6 +116,7 @@ async def test_logout_failure_closes_locally_and_disconnect_is_idempotent(
 
 async def test_closed_rest_transport_can_reconnect(rest_transport, monkeypatch):
     api, session, response = rest_transport
+    await api.connect()
     await api.close()
     replacement = Mock(closed=False)
     replacement.headers = {}
@@ -123,7 +124,7 @@ async def test_closed_rest_transport_can_reconnect(rest_transport, monkeypatch):
     monkeypatch.setattr(aiohttp, "ClientSession", Mock(return_value=replacement))
     await api.connect()
     assert api.logged_in
-    assert api._aiohttp_client_session is replacement
+    assert api._session is replacement
     assert replacement.headers == {"Authorization": "Bearer token"}
     assert session.closed
 
@@ -173,7 +174,9 @@ async def test_session_disconnect_attempts_both_transports_and_registry_removes_
 
 @pytest.mark.parametrize("kind", ["asset", "artifact", "payload"])
 async def test_closing_public_download_closes_its_response(rest_transport, kind):
-    api, _, response = rest_transport
+    api, session, response = rest_transport
+    api.logged_in = True
+    api._session = session
 
     async def chunks(_size):
         yield b"first"
@@ -189,7 +192,9 @@ async def test_closing_public_download_closes_its_response(rest_transport, kind)
 async def test_file_writer_failure_closes_public_stream_and_preserves_destination(
     rest_transport, tmp_path, monkeypatch
 ):
-    api, _, response = rest_transport
+    api, session, response = rest_transport
+    api.logged_in = True
+    api._session = session
 
     async def chunks(_size):
         yield b"first"
@@ -230,7 +235,9 @@ async def test_file_writer_failure_closes_public_stream_and_preserves_destinatio
 async def test_cancelling_file_download_closes_public_stream_and_removes_partial(
     rest_transport, tmp_path
 ):
-    api, _, response = rest_transport
+    api, session, response = rest_transport
+    api.logged_in = True
+    api._session = session
     waiting = asyncio.Event()
 
     async def chunks(_size):
@@ -375,3 +382,38 @@ async def test_intentional_session_close_preserves_exit_command_result(
     assert isinstance(await instance.run(), signal_type)
     service.remove_client_session_by_client_session_id.assert_not_awaited()
     instance._exit.assert_awaited_once()
+
+
+async def test_generators_interpreter_entry_lists_generators_and_templates(monkeypatch):
+    import consortium.client.interpreters.generators_interpreter as generators_module
+    from consortium.client.interpreters.generators_interpreter import (
+        GeneratorsInterpreter,
+    )
+    from consortium.client.models.interpreter_context_models import (
+        BaseInterpreterContext,
+    )
+
+    generators = [{"agent_generator_id": "gen-1", "parameters": {"host": "127.0.0.1"}}]
+    templates = [{"agent_template_id": "tpl-1"}]
+    rest_api = SimpleNamespace(
+        get_all_agent_generators=AsyncMock(return_value=generators),
+        get_all_agent_templates=AsyncMock(return_value=templates),
+    )
+    websockets_api = SimpleNamespace(subscribe_to_events=AsyncMock())
+    session = SimpleNamespace(rest_api=rest_api, websockets_api=websockets_api)
+    monkeypatch.setattr(interpreter_module, "PromptSession", Mock())
+    monkeypatch.setattr(generators_module, "display_all_agent_generators", Mock())
+    monkeypatch.setattr(generators_module, "display_all_agent_templates", Mock())
+
+    instance = GeneratorsInterpreter(
+        client_session=session,
+        interpreter_context=BaseInterpreterContext(),
+    )
+    await instance.on_enter()
+
+    generators_module.display_all_agent_generators.assert_called_once_with(
+        all_agent_generators=generators
+    )
+    generators_module.display_all_agent_templates.assert_called_once_with(
+        all_agent_templates=templates
+    )

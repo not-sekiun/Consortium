@@ -10,10 +10,23 @@ class RestAPIError(BaseClientSessionError): ...
 
 class RestAPIProtocolError(RestAPIError):
     def __init__(self, method: str, url: str, status_code: int, message: str):
-        self.method = method.upper()
-        self.url = url
-        self.status_code = status_code
-        super().__init__(f"{self.method} {url}: HTTP {status_code}: {message}")
+        super().__init__(f"{method.upper()} {url}: HTTP {status_code}: {message}")
+
+
+class InvalidServerRestAPILoginResponseError(RestAPIProtocolError):
+    def __init__(
+        self, remote_host: str, remote_port: int, username: str, status_code: int
+    ):
+        super().__init__(
+            method="POST",
+            url=f"http://{remote_host}:{remote_port}/api/login",
+            status_code=status_code,
+            message=(
+                f"Failed to login to the server over its REST API at "
+                f"{remote_host}:{remote_port} as '{username}'. Server did not return a "
+                f"valid login response."
+            ),
+        )
 
 
 class RestAPIAuthenticationError(RestAPIError): ...
@@ -40,34 +53,15 @@ class InvalidRestAPICredentialsError(RestAPIAuthenticationError):
         super().__init__(
             f"Failed to login to the server over its REST API at "
             f"{remote_host}:{remote_port} as '{username}'. Check that valid "
-            "credentials were provided.",
-        )
-
-
-class InvalidServerRestAPILoginResponseError(
-    RestAPIProtocolError, RestAPIAuthenticationError
-):
-    def __init__(
-        self, remote_host: str, remote_port: int, username: str, status_code: int
-    ):
-        super().__init__(
-            method="POST",
-            url=f"http://{remote_host}:{remote_port}/api/login",
-            status_code=status_code,
-            message=f"Failed to login to the server over its REST API at "
-            f"{remote_host}:{remote_port} as '{username}'. Server did not return a "
-            f"valid login response. Check that the server is a valid Consortium "
-            f"server instance.",
+            f"credentials were provided.",
         )
 
 
 class RestAPIConnectionError(RestAPIError):
-    def __init__(self, method: str, url: str, status_code: int | None = None):
-        self.method = method.upper()
-        self.url = url
-        self.status_code = status_code
+    def __init__(self, method: str, url: str):
         super().__init__(
-            f"{self.method} {url}: REST API transport failed or timed out.",
+            f"Failed to make REST API request. "
+            f"{method.upper()} {url}: REST API transport failed or timed out.",
         )
 
 
@@ -84,4 +78,6 @@ class RestAPIOperationError(RestAPIError):
         self.message = message
         self.detail = detail
 
-        super().__init__(f"HTTP {self.status_code} ({code}): {message}")
+        super().__init__(
+            f"Failed to make REST API request. HTTP {status_code} ({code}): {message}"
+        )

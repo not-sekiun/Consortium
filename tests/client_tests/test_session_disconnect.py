@@ -46,9 +46,10 @@ def _session(logout_error=None):
     rest.logged_in = True
     rest.json_web_token = "token"
     rest.logout = AsyncMock(side_effect=logout_error)
-    rest._aiohttp_client_session = SimpleNamespace(
+    http_session = SimpleNamespace(
         headers={"Authorization": "Bearer token"}, close=AsyncMock()
     )
+    rest._session = http_session
     websocket = WebsocketsEventsAPI("localhost", 9999)
     websocket.connected = True
     websocket._websocket = SimpleNamespace(close=AsyncMock())
@@ -60,6 +61,7 @@ def _session(logout_error=None):
     session.connected = True
     session.rest_api = rest
     session.websockets_api = websocket
+    session._http_session = http_session
     return session
 
 
@@ -119,13 +121,14 @@ async def test_disconnect_reports_logout_failure_and_selects_the_correct_signal(
     assert not target.websockets_api.connected
     assert not target.rest_api.logged_in
     assert target.rest_api.json_web_token is None
-    assert target.rest_api._aiohttp_client_session.headers == {}
-    target.rest_api._aiohttp_client_session.close.assert_awaited_once()
+    assert target.rest_api._session is None
+    assert target._http_session.headers == {}
+    target._http_session.close.assert_awaited_once()
     if context_type == "other":
         assert service.get_all_client_sessions() == [current]
         assert current.connected
         current.rest_api.logout.assert_not_awaited()
-        current.rest_api._aiohttp_client_session.close.assert_not_awaited()
+        current._http_session.close.assert_not_awaited()
     if logout_fails:
         assert helper_module.print_error.call_args.kwargs["exc"] is error
         helper_module.print_success.assert_not_called()
@@ -183,4 +186,5 @@ async def test_exit_continues_other_session_cleanup_after_logout_failure(service
         assert not session.connected
         assert not session.websockets_api.connected
         assert not session.rest_api.logged_in
-        session.rest_api._aiohttp_client_session.close.assert_awaited_once()
+        assert session.rest_api._session is None
+        session._http_session.close.assert_awaited_once()
