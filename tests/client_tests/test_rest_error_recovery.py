@@ -6,6 +6,7 @@ import pytest
 import consortium.client.client as client_module
 import consortium.client.repl_interface.base_interpreter as interpreter_module
 from consortium.client.client import Client
+from consortium.client.client_websockets_events_api import WebsocketsEventsAPI
 from consortium.client.exceptions.rest_api_exceptions import (
     RestAPIConnectionError,
     RestAPIOperationError,
@@ -17,7 +18,10 @@ from consortium.client.models.interpreter_signal_models import (
     ExitClientSignal,
     SwitchHomeInterpreterSignal,
 )
-from consortium.client.repl_interface.base_interpreter import _BaseInterpreter
+from consortium.client.repl_interface.base_interpreter import (
+    BaseConnectedInterpreter,
+    BaseDisconnectedInterpreter,
+)
 
 pytestmark = pytest.mark.anyio
 URL = "http://localhost:9999/api/assets/all"
@@ -30,15 +34,24 @@ def anyio_backend():
 
 @pytest.fixture
 def interpreter(monkeypatch):
-    interpreter = object.__new__(_BaseInterpreter)
-    interpreter.client_session = SimpleNamespace(client_session_id="session")
-    interpreter.interpreter_context = BaseInterpreterContext()
+    session = SimpleNamespace(
+        client_session_id="session",
+        remote_host="localhost",
+        remote_port=9999,
+        username="operator",
+        websockets_api=WebsocketsEventsAPI("localhost", 9999),
+        completion_store=None,
+    )
+    interpreter = BaseConnectedInterpreter(
+        prompt="> ",
+        commands=[],
+        client_session=session,
+        interpreter_context=BaseInterpreterContext(),
+    )
+    interpreter.prompt_reader.read_complete_input = AsyncMock(return_value="command")
     interpreter._enter = AsyncMock()
     interpreter._exit = AsyncMock()
     interpreter._loop = AsyncMock()
-    interpreter.prompt_reader = SimpleNamespace(
-        read_complete_input=AsyncMock(return_value="command")
-    )
     interpreter.command_registry = SimpleNamespace(
         parse_input_string=Mock(),
         dispatch=AsyncMock(),
@@ -47,6 +60,7 @@ def interpreter(monkeypatch):
     service.remove_client_session_by_client_session_id = AsyncMock()
     monkeypatch.setattr(interpreter_module, "_client_sessions_service", service)
     monkeypatch.setattr(interpreter_module, "print_error", Mock())
+    monkeypatch.setattr(interpreter_module, "print_error_detail", Mock())
     monkeypatch.setattr(interpreter_module, "print_info", Mock())
     return interpreter, service
 
@@ -93,6 +107,39 @@ async def test_entry_errors_return_a_valid_signal(interpreter, error):
     assert isinstance(await interpreter.run(), ExitClientSessionSignal)
 
     interpreter.command_registry.dispatch.assert_not_awaited()
+
+
+@pytest.mark.parametrize("phase", ["entry", "dispatch"])
+async def test_revoked_session_401_removes_session_and_exits(interpreter, phase):
+    interpreter, service = interpreter
+    error = RestAPIOperationError(
+        401, "UNAUTHORIZED", "Session revoked", {"reason": "expired"}
+    )
+    if phase == "entry":
+        interpreter._enter.side_effect = error
+    else:
+        interpreter.command_registry.dispatch.side_effect = error
+
+    assert isinstance(await interpreter.run(), ExitClientSessionSignal)
+
+    service.remove_client_session_by_client_session_id.assert_awaited_once_with(
+        client_session_id="session"
+    )
+    interpreter_module.print_error_detail.assert_called_once_with({"reason": "expired"})
+
+
+def test_bottom_toolbars_reflect_connected_and_disconnected_modes(interpreter):
+    connected, _ = interpreter
+    disconnected = BaseDisconnectedInterpreter(
+        prompt="> ",
+        commands=[],
+        interpreter_context=BaseInterpreterContext(),
+    )
+
+    assert "CONNECTED" in connected._get_bottom_toolbar().value
+    assert "localhost:9999" in connected._get_bottom_toolbar().value
+    assert "operator" in connected._get_bottom_toolbar().value
+    assert "DISCONNECTED" in disconnected._get_bottom_toolbar().value
 
 
 @pytest.mark.parametrize(

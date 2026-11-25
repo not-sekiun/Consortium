@@ -31,7 +31,6 @@ class DisconnectedInterpreter(BaseDisconnectedInterpreter):
         super().__init__(
             prompt=ANSI(format_rich_text_as_ansi("[bold white]Consortium\n> ")),
             commands=combined_disconnected_interpreter_core_commands,
-            client_session=None,
             interpreter_context=interpreter_context,
         )
 

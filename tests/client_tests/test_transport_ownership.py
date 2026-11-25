@@ -1,6 +1,6 @@
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock, create_autospec
 
 import aiohttp
 import pytest
@@ -10,6 +10,7 @@ import consortium.client.repl_interface.base_interpreter as interpreter_module
 from consortium.client.client_rest_api import RestAPI
 from consortium.client.client_session import ClientSession
 from consortium.client.client_sessions_service import ClientSessionsService
+from consortium.client.client_websockets_events_api import WebsocketsEventsAPI
 from consortium.client.exceptions.rest_api_exceptions import (
     InvalidRestAPICredentialsError,
     InvalidServerRestAPILoginResponseError,
@@ -23,7 +24,6 @@ from consortium.client.models.interpreter_signal_models import (
 )
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
-    _BaseInterpreter,
 )
 from consortium.client.repl_interface.completion_store import CompletionStore
 from consortium.client.utils.lifecycle_utils import complete_cleanup
@@ -288,17 +288,21 @@ async def test_cleanup_finishes_despite_repeated_cancellation(cleanup_fails):
 
 
 def interpreter(monkeypatch, websocket=None):
-    instance = object.__new__(_BaseInterpreter)
-    instance.client_session = SimpleNamespace(
-        client_session_id="session", websockets_api=websocket
+    session = SimpleNamespace(
+        client_session_id="session",
+        websockets_api=websocket or WebsocketsEventsAPI("localhost", 9999),
+        completion_store=None,
     )
-    instance.interpreter_context = BaseInterpreterContext()
+    instance = BaseConnectedInterpreter(
+        prompt="> ",
+        commands=[],
+        client_session=session,
+        interpreter_context=BaseInterpreterContext(),
+    )
+    instance.prompt_reader.read_complete_input = AsyncMock(return_value="command")
     instance._enter = AsyncMock()
     instance._exit = AsyncMock()
     instance._loop = AsyncMock()
-    instance.prompt_reader = SimpleNamespace(
-        read_complete_input=AsyncMock(return_value="command")
-    )
     instance.command_registry = SimpleNamespace(
         parse_input_string=Mock(),
         dispatch=AsyncMock(return_value=SwitchHomeInterpreterSignal()),
@@ -310,31 +314,13 @@ def interpreter(monkeypatch, websocket=None):
     return instance, service
 
 
-@pytest.mark.parametrize("phase", ["entry", "dispatch", "cancellation"])
-async def test_interpreter_cleanup_runs_after_every_exit(monkeypatch, phase):
-    instance, _ = interpreter(monkeypatch)
-    cause = (
-        asyncio.CancelledError() if phase == "cancellation" else RuntimeError("failed")
-    )
-    if phase == "entry":
-        instance._enter.side_effect = cause
-    else:
-        instance.command_registry.dispatch.side_effect = cause
-    with pytest.raises(type(cause)):
-        await instance.run()
-    instance._exit.assert_awaited_once()
-
-
-async def test_subscriptions_and_exit_hook_all_get_cleanup_after_unsubscribe_failure():
+def _listening_interpreter():
     class _ListeningInterpreter(BaseConnectedInterpreter):
         def get_event_handlers(self):
             return {"CUSTOM_EVENT": AsyncMock()}
 
-    websocket = SimpleNamespace(
-        connected=True,
-        subscribe_to_events=AsyncMock(),
-        unsubscribe_from_events=AsyncMock(side_effect=[OSError("failed"), None]),
-    )
+    websocket = create_autospec(WebsocketsEventsAPI, instance=True)
+    websocket.connected = True
     rest_api = SimpleNamespace(
         get_all_assets=AsyncMock(return_value=[]),
         get_all_artifacts=AsyncMock(return_value=[]),
@@ -351,15 +337,79 @@ async def test_subscriptions_and_exit_hook_all_get_cleanup_after_unsubscribe_fai
         client_session=session,
         interpreter_context=SimpleNamespace(aliases={}, resource_commands=[]),
     )
+    return instance, websocket
+
+
+@pytest.mark.parametrize("phase", ["entry", "dispatch", "cancellation"])
+async def test_interpreter_cleanup_runs_after_every_exit(monkeypatch, phase):
+    instance, _ = interpreter(monkeypatch)
+    cause = (
+        asyncio.CancelledError() if phase == "cancellation" else RuntimeError("failed")
+    )
+    if phase == "entry":
+        instance._enter.side_effect = cause
+    else:
+        instance.command_registry.dispatch.side_effect = cause
+    with pytest.raises(type(cause)):
+        await instance.run()
+    instance._exit.assert_awaited_once()
+    # Reporting unhandled errors belongs to the client entrypoint, not the interpreter.
+    interpreter_module.print_error.assert_not_called()
+
+
+async def test_subscriptions_and_exit_hook_all_get_cleanup_after_unsubscribe_failure():
+    instance, websocket = _listening_interpreter()
+    websocket.unsubscribe_from_events.side_effect = [OSError("failed"), None]
     instance.on_exit = AsyncMock()
     await instance._enter()
-    await instance._completion_store.wait_idle()
+    await instance.client_session.completion_store.wait_idle()
     with pytest.raises(OSError):
         await instance._exit()
     assert websocket.unsubscribe_from_events.await_count == 2
     instance.on_exit.assert_awaited_once()
-    assert not instance._completion_store.is_active
+    assert not instance.client_session.completion_store.is_active
     assert instance._event_handlers == {}
+
+
+async def test_exit_hook_runs_before_session_resources_are_released():
+    instance, websocket = _listening_interpreter()
+    store = instance.client_session.completion_store
+    seen = {}
+
+    async def on_exit():
+        seen["unsubscribed"] = websocket.unsubscribe_from_events.await_count
+        seen["store_active"] = store.is_active
+
+    instance.on_exit = on_exit
+    await instance._enter()
+    await store.wait_idle()
+    await instance._exit()
+    assert seen == {"unsubscribed": 0, "store_active": True}
+    assert websocket.unsubscribe_from_events.await_count == 2
+
+
+async def test_exit_raises_every_cleanup_failure(monkeypatch):
+    instance, websocket = _listening_interpreter()
+    hook_error = RuntimeError("hook failed")
+    unsubscribe_error = OSError("unsubscribe failed")
+    instance.on_exit = AsyncMock(side_effect=hook_error)
+    websocket.unsubscribe_from_events.side_effect = [unsubscribe_error, None]
+    await instance._enter()
+    await instance.client_session.completion_store.wait_idle()
+    with pytest.raises(ExceptionGroup) as raised:
+        await instance._exit()
+    assert raised.value.exceptions == (hook_error, unsubscribe_error)
+    assert not instance.client_session.completion_store.is_active
+
+    monkeypatch.setattr(interpreter_module, "print_error", Mock())
+    instance._run_repl_loop = AsyncMock(return_value=SwitchHomeInterpreterSignal())
+    await instance._enter()
+    websocket.unsubscribe_from_events.side_effect = [unsubscribe_error, None]
+    await instance.run()
+    reported = [
+        call.kwargs["exc"] for call in interpreter_module.print_error.call_args_list
+    ]
+    assert reported == [hook_error, unsubscribe_error]
 
 
 @pytest.mark.parametrize("phase", ["prompt", "operation"])
@@ -433,11 +483,8 @@ async def test_generators_interpreter_entry_lists_generators_and_templates(monke
         get_all_agent_generators=AsyncMock(return_value=generators),
         get_all_agent_templates=AsyncMock(return_value=templates),
     )
-    websockets_api = SimpleNamespace(
-        connected=True,
-        subscribe_to_events=AsyncMock(),
-        unsubscribe_from_events=AsyncMock(),
-    )
+    websockets_api = create_autospec(WebsocketsEventsAPI, instance=True)
+    websockets_api.connected = True
     session = SimpleNamespace(
         rest_api=rest_api,
         websockets_api=websockets_api,
@@ -459,6 +506,6 @@ async def test_generators_interpreter_entry_lists_generators_and_templates(monke
         generators_module.display_all_agent_templates.assert_called_once_with(
             all_agent_templates=templates
         )
-        await instance._completion_store.wait_idle()
+        await instance.client_session.completion_store.wait_idle()
     finally:
         await instance._exit()

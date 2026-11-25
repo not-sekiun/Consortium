@@ -9,7 +9,7 @@ from consortium.client.commands.use_listener_template_interpreter_commands impor
 )
 from consortium.client.interpreters.listeners_interpreter import (
     COMBINED_LISTENERS_INTERPRETER_CORE_COMMANDS,
-    ListenersInterpreter,
+    LISTENERS_COMPLETION_COLLECTIONS,
 )
 from consortium.client.models.interpreter_context_models import (
     UseListenerTemplateInterpreterContext,
@@ -18,12 +18,17 @@ from consortium.client.repl_interface.autocompletes import (
     Autocomplete,
     AutocompleteResolutions,
 )
+from consortium.client.repl_interface.base_interpreter import (
+    BaseConnectedInterpreter,
+)
 
 if TYPE_CHECKING:
     from consortium.client.client_session import ClientSession
 
 
-class UseListenerTemplateInterpreter(ListenersInterpreter):
+class UseListenerTemplateInterpreter(BaseConnectedInterpreter):
+    completion_collections = LISTENERS_COMPLETION_COLLECTIONS
+
     def __init__(
         self,
         client_session: ClientSession,
@@ -64,7 +69,3 @@ class UseListenerTemplateInterpreter(ListenersInterpreter):
         return super().get_autocomplete_resolutions() | {
             Autocomplete.TEMPLATE_OPTION: list(listener_template["options"]),
         }
-
-    # Skip the parent listeners/templates listing when entering a template context.
-    async def on_enter(self) -> None:
-        pass

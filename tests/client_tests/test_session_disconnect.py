@@ -31,7 +31,7 @@ from consortium.client.models.interpreter_signal_models import (
     ExitClientSessionSignal,
     ExitClientSignal,
 )
-from consortium.client.repl_interface.base_interpreter import _BaseInterpreter
+from consortium.client.repl_interface.base_interpreter import BaseConnectedInterpreter
 
 pytestmark = pytest.mark.anyio
 
@@ -61,6 +61,7 @@ def _session(logout_error=None):
     session.connected = True
     session.rest_api = rest
     session.websockets_api = websocket
+    session.completion_store = None
     session._http_session = http_session
     return session
 
@@ -144,15 +145,14 @@ async def test_current_session_logout_failure_exits_the_interpreter_without_anot
     session = _session(error)
     service._client_sessions[str(session.client_session_id)] = session
     command = SessionCommand()
-    reader = SimpleNamespace(
-        read_complete_input=AsyncMock(return_value="session disconnect")
-    )
-    interpreter = _BaseInterpreter(
+    interpreter = BaseConnectedInterpreter(
         prompt="> ",
         commands=[command],
         client_session=session,
         interpreter_context=BaseInterpreterContext(),
-        prompt_reader=reader,
+    )
+    interpreter.prompt_reader.read_complete_input = AsyncMock(
+        return_value="session disconnect"
     )
     interpreter._enter = AsyncMock()
     interpreter._exit = AsyncMock()
@@ -161,7 +161,7 @@ async def test_current_session_logout_failure_exits_the_interpreter_without_anot
     signal = await asyncio.wait_for(interpreter.run(), 1)
 
     assert isinstance(signal, ExitClientSessionSignal)
-    reader.read_complete_input.assert_awaited_once()
+    interpreter.prompt_reader.read_complete_input.assert_awaited_once()
     interpreter._exit.assert_awaited_once()
     assert service.get_all_client_sessions() == []
     assert helper_module.print_error.call_args.kwargs["exc"] is error
