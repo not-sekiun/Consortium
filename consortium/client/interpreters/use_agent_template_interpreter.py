@@ -9,7 +9,7 @@ from consortium.client.commands.use_agent_template_interpreter_commands import (
 )
 from consortium.client.interpreters.generators_interpreter import (
     COMBINED_GENERATORS_INTERPRETER_CORE_COMMANDS,
-    GeneratorsInterpreter,
+    GENERATORS_COMPLETION_COLLECTIONS,
 )
 from consortium.client.models.interpreter_context_models import (
     UseAgentTemplateInterpreterContext,
@@ -18,12 +18,17 @@ from consortium.client.repl_interface.autocompletes import (
     Autocomplete,
     AutocompleteResolutions,
 )
+from consortium.client.repl_interface.base_interpreter import (
+    BaseConnectedInterpreter,
+)
 
 if TYPE_CHECKING:
     from consortium.client.client_session import ClientSession
 
 
-class UseAgentTemplateInterpreter(GeneratorsInterpreter):
+class UseAgentTemplateInterpreter(BaseConnectedInterpreter):
+    completion_collections = GENERATORS_COMPLETION_COLLECTIONS
+
     def __init__(
         self,
         client_session: ClientSession,
@@ -64,7 +69,3 @@ class UseAgentTemplateInterpreter(GeneratorsInterpreter):
         return super().get_autocomplete_resolutions() | {
             Autocomplete.TEMPLATE_OPTION: list(agent_template["options"]),
         }
-
-    # Skip the parent generators/templates listing when entering a template context.
-    async def on_enter(self) -> None:
-        pass

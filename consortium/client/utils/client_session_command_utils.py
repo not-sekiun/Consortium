@@ -9,11 +9,20 @@ from consortium.client.exceptions.client_session_exceptions import (
 from consortium.client.exceptions.client_sessions_service_exceptions import (
     ClientSessionNotFoundError,
 )
+from consortium.client.exceptions.rest_api_exceptions import (
+    RestAPIError,
+    RestAPIOperationError,
+)
 from consortium.client.utils.formatter_utils import (
     format_datetime_as_human_readable_str,
     format_role_str_with_color,
 )
-from consortium.client.utils.printer_utils import console, print_error, print_success
+from consortium.client.utils.printer_utils import (
+    console,
+    print_error,
+    print_error_detail,
+    print_success,
+)
 
 client_sessions_service = client_singletons.client_sessions_service
 
@@ -96,8 +105,17 @@ async def display_client_session_info(
         print_error(str(exc))
         return
 
-    own_user_info = await client_session.rest_api.get_own_user_info()
-    server_release = await client_session.rest_api.get_server_release()
+    try:
+        own_user_info = await client_session.rest_api.get_own_user_info()
+        server_release = await client_session.rest_api.get_server_release()
+    except RestAPIError as exc:
+        print_error(
+            f"Failed to retrieve information for client session '{client_session_id}'.",
+            exc=exc,
+        )
+        if isinstance(exc, RestAPIOperationError) and exc.detail:
+            print_error_detail(exc.detail)
+        return
     release_description = f"v{server_release['version']} ({server_release['codename']})"
     if server_release["datetime_released"] is None:
         release_description += " (release date unknown)"

@@ -36,7 +36,11 @@ from consortium.client.models.interpreter_signal_models import (
     SwitchHomeInterpreterSignal,
 )
 from consortium.client.repl_interface.base_command import BaseCommand
-from consortium.client.repl_interface.base_interpreter import _BaseInterpreter
+from consortium.client.repl_interface.base_interpreter import (
+    BaseConnectedInterpreter,
+    BaseDisconnectedInterpreter,
+    _BaseInterpreter,
+)
 from consortium.client.repl_interface.parser import ParsedCommand
 
 pytestmark = pytest.mark.anyio
@@ -65,10 +69,18 @@ class _TextCommand(_InspectCommand):
 
 
 def _interpreter(command: BaseCommand, connected: bool = False) -> _BaseInterpreter:
-    return _BaseInterpreter(
+    if connected:
+        session = object.__new__(ClientSession)
+        session.completion_store = None
+        return BaseConnectedInterpreter(
+            prompt="> ",
+            commands=[command],
+            client_session=session,
+            interpreter_context=BaseInterpreterContext(),
+        )
+    return BaseDisconnectedInterpreter(
         prompt="> ",
         commands=[command],
-        client_session=object.__new__(ClientSession) if connected else None,
         interpreter_context=BaseInterpreterContext(),
     )
 

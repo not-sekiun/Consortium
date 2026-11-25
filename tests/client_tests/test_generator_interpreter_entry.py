@@ -1,9 +1,10 @@
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, create_autospec
 
 import pytest
 
 import consortium.client.repl_interface.base_interpreter as base_module
+from consortium.client.client_websockets_events_api import WebsocketsEventsAPI
 from consortium.client.interpreters.generators_interpreter import GeneratorsInterpreter
 from consortium.client.interpreters.use_agent_template_interpreter import (
     UseAgentTemplateInterpreter,
@@ -58,11 +59,8 @@ async def test_generator_entry_displays_lists_only_in_generator_context(
         get_all_agent_generators=AsyncMock(return_value=generators),
         get_all_agent_templates=AsyncMock(return_value=templates),
     )
-    websockets_api = SimpleNamespace(
-        connected=True,
-        subscribe_to_events=AsyncMock(),
-        unsubscribe_from_events=AsyncMock(),
-    )
+    websockets_api = create_autospec(WebsocketsEventsAPI, instance=True)
+    websockets_api.connected = True
     session = SimpleNamespace(
         rest_api=rest_api,
         websockets_api=websockets_api,
@@ -88,8 +86,8 @@ async def test_generator_entry_displays_lists_only_in_generator_context(
         else:
             assert output == ""
 
-        await interpreter._completion_store.wait_idle()
-        resolutions = interpreter._completion_store.get_resolutions(
+        await interpreter.client_session.completion_store.wait_idle()
+        resolutions = interpreter.client_session.completion_store.get_resolutions(
             [
                 CompletionCollection.AGENT_GENERATORS,
                 CompletionCollection.AGENT_TEMPLATES,
@@ -106,5 +104,5 @@ async def test_generator_entry_displays_lists_only_in_generator_context(
         await interpreter._exit()
 
     session.websockets_api.unsubscribe_from_events.assert_awaited_once()
-    assert not interpreter._completion_store.is_active
+    assert not interpreter.client_session.completion_store.is_active
     assert interpreter._event_handlers == {}

@@ -145,7 +145,7 @@ async def test_completion_fetch_failures_do_not_block_interpreter_entry(
     )
 
     await asyncio.wait_for(interpreter._enter(), timeout=1)
-    await interpreter._completion_store.wait_idle()
+    await interpreter.client_session.completion_store.wait_idle()
     await interpreter._loop()
 
     assert base_module.print_error.called
@@ -186,7 +186,7 @@ async def test_interaction_agent_ids_follow_registration_and_deletion(session):
         client_session=session, interpreter_context=_context(InteractAgentInterpreter)
     )
     await interpreter._enter()
-    await interpreter._completion_store.wait_idle()
+    await interpreter.client_session.completion_store.wait_idle()
     assert {
         "AGENT_REGISTERED",
         "AGENT_DELETED",
@@ -194,14 +194,14 @@ async def test_interaction_agent_ids_follow_registration_and_deletion(session):
 
     session.rest_api.get_all_agents.return_value = [{"agent_id": "other"}]
     await session.websockets_api.emit("AGENT_REGISTERED", {"agent_id": "other"})
-    await interpreter._completion_store.wait_idle()
+    await interpreter.client_session.completion_store.wait_idle()
     assert interpreter.get_autocomplete_resolutions()[Autocomplete.AGENT_ID] == [
         "other"
     ]
 
     session.rest_api.get_all_agents.return_value = []
     await session.websockets_api.emit("AGENT_DELETED", {"agent_id": "other"})
-    await interpreter._completion_store.wait_idle()
+    await interpreter.client_session.completion_store.wait_idle()
     assert interpreter.get_autocomplete_resolutions()[Autocomplete.AGENT_ID] == []
     await interpreter._exit()
 
@@ -224,7 +224,7 @@ async def test_initial_lists_always_fetch_fresh_on_entry(
         client_session=session, interpreter_context=_context(interpreter_type)
     )
     await first._enter()
-    await first._completion_store.wait_idle()
+    await first.client_session.completion_store.wait_idle()
     await first._exit()
 
     for method in fetch_methods:
@@ -238,7 +238,7 @@ async def test_initial_lists_always_fetch_fresh_on_entry(
     for method in fetch_methods:
         assert getattr(session.rest_api, method).await_count >= 1
     base_module.print_error.assert_not_called()
-    await second._completion_store.wait_idle()
+    await second.client_session.completion_store.wait_idle()
     await second._exit()
 
 
@@ -248,7 +248,7 @@ async def test_session_snapshots_survive_navigation_and_failed_reload(session):
         client_session=session, interpreter_context=BaseInterpreterContext()
     )
     await first._enter()
-    await first._completion_store.wait_idle()
+    await first.client_session.completion_store.wait_idle()
     await first._exit()
     session.rest_api.get_all_assets.side_effect = RestAPIOperationError(
         503, "UNAVAILABLE", "Try later", None
@@ -258,8 +258,7 @@ async def test_session_snapshots_survive_navigation_and_failed_reload(session):
     )
 
     await second._enter()
-    await second._completion_store.wait_idle()
+    await second.client_session.completion_store.wait_idle()
 
-    assert second._completion_store is first._completion_store
     assert second.get_autocomplete_resolutions()[Autocomplete.ASSET_ID] == ["existing"]
     await second._exit()

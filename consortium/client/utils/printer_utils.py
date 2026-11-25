@@ -1,4 +1,7 @@
+from rich.columns import Columns
 from rich.console import Console
+from rich.panel import Panel
+from rich.pretty import Pretty
 from rich.text import Text
 
 # Global Rich console instance for the client to use for printing.
@@ -36,6 +39,25 @@ def print_error(
             console.print(
                 f"    {'   ' * depth}... and {remaining_exc_count} more exception(s)"
             )
+
+
+def print_error_detail(detail: object) -> None:
+    console.print(
+        Columns(
+            [
+                Text("╰─", style="bold cyan"),
+                Panel(
+                    Pretty(detail),
+                    title="Error Detail",
+                    style="bold cyan",
+                    expand=False,
+                    title_align="left",
+                ),
+            ],
+            expand=False,
+            padding=(0, 0),
+        )
+    )
 
 
 def print_info(*args, **kwargs):

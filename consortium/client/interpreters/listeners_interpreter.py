@@ -1,13 +1,12 @@
 from typing import TYPE_CHECKING
 
-from prompt_toolkit import ANSI, HTML
+from prompt_toolkit import HTML
 
 from consortium.client.commands.core_commands import CORE_COMMANDS
 from consortium.client.commands.listeners_interpreter_commands import (
     LISTENERS_INTERPRETER_COMMANDS,
 )
 from consortium.client.models.interpreter_context_models import BaseInterpreterContext
-from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
@@ -25,30 +24,25 @@ COMBINED_LISTENERS_INTERPRETER_CORE_COMMANDS = [
     command for command in CORE_COMMANDS if command.name != "listeners"
 ] + LISTENERS_INTERPRETER_COMMANDS
 
+LISTENERS_COMPLETION_COLLECTIONS = BaseConnectedInterpreter.completion_collections + (
+    CompletionCollection.LISTENERS,
+    CompletionCollection.LISTENER_TEMPLATES,
+)
+
 
 class ListenersInterpreter(BaseConnectedInterpreter):
-    completion_collections = BaseConnectedInterpreter.completion_collections + (
-        CompletionCollection.LISTENERS,
-        CompletionCollection.LISTENER_TEMPLATES,
-    )
+    completion_collections = LISTENERS_COMPLETION_COLLECTIONS
 
     def __init__(
         self,
         client_session: ClientSession,
         interpreter_context: BaseInterpreterContext,
-        prompt: str | ANSI | HTML | list[tuple[str, str]] | None = None,
-        commands: list[BaseCommand] | None = None,
     ):
-        if prompt is None:
-            prompt = HTML(
-                "<b>Consortium (<ansiblue>Listeners</ansiblue>)\n> </b>",
-            )
-        if commands is None:
-            commands = COMBINED_LISTENERS_INTERPRETER_CORE_COMMANDS
-
         super().__init__(
-            prompt=prompt,
-            commands=commands,
+            prompt=HTML(
+                "<b>Consortium (<ansiblue>Listeners</ansiblue>)\n> </b>",
+            ),
+            commands=COMBINED_LISTENERS_INTERPRETER_CORE_COMMANDS,
             client_session=client_session,
             interpreter_context=interpreter_context,
         )

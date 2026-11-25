@@ -1,11 +1,12 @@
 from argparse import ArgumentParser
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, create_autospec
 
 import pytest
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 
+from consortium.client.client_websockets_events_api import WebsocketsEventsAPI
 from consortium.client.commands.core_commands.help import HelpCommand
 from consortium.client.interpreters.interact_agent_interpreter import (
     InteractAgentInterpreter,
@@ -22,12 +23,9 @@ from consortium.client.models.interpreter_signal_models import (
 )
 from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.base_interpreter import (
-    BaseConnectedInterpreter,
     BaseDisconnectedInterpreter,
-    _BaseInterpreter,
 )
 from consortium.client.repl_interface.completion_store import CompletionStore
-from consortium.client.repl_interface.prompt_reader import PromptReader
 
 pytestmark = pytest.mark.anyio
 
@@ -38,10 +36,9 @@ def anyio_backend():
 
 
 def _base_interpreter(commands):
-    return _BaseInterpreter(
+    return BaseDisconnectedInterpreter(
         prompt="> ",
         commands=commands,
-        client_session=None,
         interpreter_context=BaseInterpreterContext(),
     )
 
@@ -52,11 +49,8 @@ def _capability(name):
 
 def _session(rest_api=None):
     rest_api = rest_api or SimpleNamespace()
-    websockets_api = SimpleNamespace(
-        connected=False,
-        subscribe_to_events=AsyncMock(),
-        unsubscribe_from_events=AsyncMock(),
-    )
+    websockets_api = create_autospec(WebsocketsEventsAPI, instance=True)
+    websockets_api.connected = False
     return SimpleNamespace(
         rest_api=rest_api,
         websockets_api=websockets_api,
@@ -154,41 +148,22 @@ async def test_registration_and_removal_update_help_and_completion_together():
     assert _completion_names(interpreter) == set()
 
 
-async def test_interpreter_runs_with_an_injected_prompt_reader():
+async def test_interpreter_skips_blank_input_and_returns_command_signal():
     class StopCommand(BaseCommand[AnyContext]):
         name = "stop"
 
         async def run(self, context):
             return ExitClientSignal()
 
-    reader = AsyncMock(spec=PromptReader)
-    reader.read_complete_input.side_effect = ["", "stop"]
     interpreter = BaseDisconnectedInterpreter(
         prompt="> ",
         commands=[StopCommand()],
-        client_session=None,
         interpreter_context=BaseInterpreterContext(),
-        prompt_reader=reader,
     )
+    interpreter.prompt_reader.read_complete_input = AsyncMock(side_effect=["", "stop"])
 
     assert isinstance(await interpreter.run(), ExitClientSignal)
-    assert reader.read_complete_input.await_count == 2
-
-
-async def test_connected_interpreter_accepts_an_injected_prompt_reader():
-    reader = AsyncMock(spec=PromptReader)
-    reader.read_complete_input.return_value = "help"
-    interpreter = BaseConnectedInterpreter(
-        prompt="> ",
-        commands=[],
-        client_session=_session(),
-        interpreter_context=BaseInterpreterContext(),
-        prompt_reader=reader,
-    )
-
-    assert interpreter.prompt_reader is reader
-    assert await interpreter.prompt_reader.read_complete_input() == "help"
-    reader.read_complete_input.assert_awaited_once()
+    assert interpreter.prompt_reader.read_complete_input.await_count == 2
 
 
 async def test_capability_collisions_leave_shared_commands_unchanged(capsys):

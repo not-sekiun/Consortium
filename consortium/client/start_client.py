@@ -16,6 +16,7 @@ from consortium.client.models.client_models import ClientConfig
 from consortium.client.models.logging_models import LoggingConfigModel
 from consortium.client.utils.config_utils import load_config_model_from_json_file
 from consortium.client.utils.logging_utils import log_formatter
+from consortium.client.utils.printer_utils import console, print_error, print_info
 
 
 async def _start_client(arguments: argparse.Namespace) -> None:
@@ -80,7 +81,14 @@ async def _start_client(arguments: argparse.Namespace) -> None:
             colorize=False,
         )
 
-    await Client(client_config=client_config).run()
+    # The single place unhandled client errors are reported; interpreters re-raise.
+    try:
+        await Client(client_config=client_config).run()
+    except Exception as exc:
+        print_error("Unhandled exception occurred", exc=exc)
+        console.print_exception(show_locals=True)
+        print_info("Exiting...")
+        sys.exit(1)
 
 
 def main(arguments: argparse.Namespace) -> None:
