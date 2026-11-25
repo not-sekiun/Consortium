@@ -114,23 +114,32 @@ def _context(interpreter_type):
 
 
 @pytest.mark.parametrize(
-    "interpreter_type",
+    ("interpreter_type", "failing_methods"),
     [
-        HomeInterpreter,
-        AgentsInterpreter,
-        InteractAgentInterpreter,
-        ListenersInterpreter,
-        GeneratorsInterpreter,
-        UseAgentTemplateInterpreter,
-        UseListenerTemplateInterpreter,
+        (HomeInterpreter, ("get_all_assets", "get_all_artifacts", "get_all_payloads")),
+        (AgentsInterpreter, ("get_all_assets", "get_all_agent_tasks")),
+        (
+            InteractAgentInterpreter,
+            ("get_all_assets", "get_all_agents", "get_all_agent_tasks"),
+        ),
+        (ListenersInterpreter, ("get_all_assets", "get_all_artifacts")),
+        (GeneratorsInterpreter, ("get_all_assets", "get_all_payloads")),
+        (
+            UseAgentTemplateInterpreter,
+            ("get_all_assets", "get_all_agent_generators", "get_all_agent_templates"),
+        ),
+        (
+            UseListenerTemplateInterpreter,
+            ("get_all_assets", "get_all_listeners", "get_all_listener_templates"),
+        ),
     ],
 )
 async def test_completion_fetch_failures_do_not_block_interpreter_entry(
-    session, interpreter_type
+    session, interpreter_type, failing_methods
 ):
     error = RestAPIOperationError(503, "UNAVAILABLE", "Try later", None)
-    for fetch in vars(session.rest_api).values():
-        fetch.side_effect = error
+    for method in failing_methods:
+        getattr(session.rest_api, method).side_effect = error
     interpreter = interpreter_type(
         client_session=session, interpreter_context=_context(interpreter_type)
     )
@@ -198,20 +207,39 @@ async def test_interaction_agent_ids_follow_registration_and_deletion(session):
 
 
 @pytest.mark.parametrize(
-    "interpreter_type", [AgentsInterpreter, ListenersInterpreter, GeneratorsInterpreter]
+    ("interpreter_type", "fetch_methods"),
+    [
+        (AgentsInterpreter, ("get_all_agents",)),
+        (ListenersInterpreter, ("get_all_listeners", "get_all_listener_templates")),
+        (
+            GeneratorsInterpreter,
+            ("get_all_agent_generators", "get_all_agent_templates"),
+        ),
+    ],
 )
-async def test_initial_lists_render_after_background_data_arrives(
-    session, interpreter_type
+async def test_initial_lists_always_fetch_fresh_on_entry(
+    session, interpreter_type, fetch_methods
 ):
-    interpreter = interpreter_type(
+    first = interpreter_type(
         client_session=session, interpreter_context=_context(interpreter_type)
     )
-    await interpreter._enter()
-    await interpreter._completion_store.wait_idle()
+    await first._enter()
+    await first._completion_store.wait_idle()
+    await first._exit()
 
-    assert interpreter._initial_listing_shown
+    for method in fetch_methods:
+        getattr(session.rest_api, method).reset_mock()
+
+    second = interpreter_type(
+        client_session=session, interpreter_context=_context(interpreter_type)
+    )
+    await second._enter()
+
+    for method in fetch_methods:
+        assert getattr(session.rest_api, method).await_count >= 1
     base_module.print_error.assert_not_called()
-    await interpreter._exit()
+    await second._completion_store.wait_idle()
+    await second._exit()
 
 
 async def test_session_snapshots_survive_navigation_and_failed_reload(session):

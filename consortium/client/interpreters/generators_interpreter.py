@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from prompt_toolkit import ANSI, HTML
 
@@ -47,8 +47,6 @@ class GeneratorsInterpreter(BaseConnectedInterpreter):
         if commands is None:
             commands = COMBINED_GENERATORS_INTERPRETER_CORE_COMMANDS
 
-        self._initial_listing_shown = False
-
         super().__init__(
             prompt=prompt,
             commands=commands,
@@ -56,31 +54,12 @@ class GeneratorsInterpreter(BaseConnectedInterpreter):
             interpreter_context=interpreter_context,
         )
 
-    @staticmethod
-    def _list_all_agent_generators_and_agent_templates(
-        all_agent_generators: list[dict[str, Any]],
-        all_agent_templates: list[dict[str, Any]],
-    ) -> None:
+    async def on_enter(self) -> None:
+        all_agent_generators = (
+            await self.client_session.rest_api.get_all_agent_generators()
+        )
+        all_agent_templates = (
+            await self.client_session.rest_api.get_all_agent_templates()
+        )
         display_all_agent_generators(all_agent_generators=all_agent_generators)
         display_all_agent_templates(all_agent_templates=all_agent_templates)
-
-    def on_completion_data_updated(self, collection: CompletionCollection) -> None:
-        if not self._initial_listing_shown and all(
-            self._completion_store.has_snapshot(name)
-            for name in (
-                CompletionCollection.AGENT_GENERATORS,
-                CompletionCollection.AGENT_TEMPLATES,
-            )
-        ):
-            self._initial_listing_shown = True
-            self._list_all_agent_generators_and_agent_templates(
-                all_agent_generators=self._completion_store.get_rows(
-                    CompletionCollection.AGENT_GENERATORS
-                ),
-                all_agent_templates=self._completion_store.get_rows(
-                    CompletionCollection.AGENT_TEMPLATES
-                ),
-            )
-
-    async def on_enter(self) -> None:
-        self.on_completion_data_updated(CompletionCollection.AGENT_GENERATORS)

@@ -117,11 +117,17 @@ async def test_partial_subscription_create_delete_gap_does_not_resurrect_ids(
     events.on_subscribe = during_subscribe
     await store.start([CompletionCollection.ASSETS])
     await store.wait_idle()
-    assert store.get_rows(CompletionCollection.ASSETS) == []
+    assert (
+        store.get_resolutions([CompletionCollection.ASSETS])[Autocomplete.ASSET_ID]
+        == []
+    )
     # A queued earlier create callback also fetches current state instead of replaying data.
     await events.emit("ASSET_CREATED", {"resource_id": "temporary"})
     await store.wait_idle()
-    assert store.get_rows(CompletionCollection.ASSETS) == []
+    assert (
+        store.get_resolutions([CompletionCollection.ASSETS])[Autocomplete.ASSET_ID]
+        == []
+    )
     await store.stop()
 
 
@@ -147,7 +153,10 @@ async def test_events_during_snapshot_fetch_force_another_snapshot(completion):
     release.set()
     await store.wait_idle()
     assert calls == 2
-    assert store.get_rows(CompletionCollection.AGENTS) == []
+    assert (
+        store.get_resolutions([CompletionCollection.AGENTS])[Autocomplete.AGENT_ID]
+        == []
+    )
     await store.stop()
 
 
@@ -175,7 +184,9 @@ async def test_fetch_failures_retain_prior_snapshot_and_report_the_cause(complet
     on_error = Mock()
     await store.start([CompletionCollection.AGENTS], on_error=on_error)
     await store.wait_idle()
-    assert store.get_rows(CompletionCollection.AGENTS) == [{"agent_id": "existing"}]
+    assert store.get_resolutions([CompletionCollection.AGENTS])[
+        Autocomplete.AGENT_ID
+    ] == ["existing"]
     on_error.assert_called_once_with(CompletionCollection.AGENTS, error)
     await store.stop()
 
@@ -192,10 +203,11 @@ async def test_failure_of_one_collection_does_not_skip_other_collections(complet
         on_error=errors,
     )
     await store.wait_idle()
-    assert store.get_rows(CompletionCollection.ASSETS) == []
-    assert store.get_rows(CompletionCollection.ARTIFACTS) == [
-        {"resource_id": "artifact"}
-    ]
+    resolutions = store.get_resolutions(
+        [CompletionCollection.ASSETS, CompletionCollection.ARTIFACTS]
+    )
+    assert resolutions[Autocomplete.ASSET_ID] == []
+    assert resolutions[Autocomplete.ARTIFACT_ID] == ["artifact"]
     assert errors.call_args.args[0] == CompletionCollection.ASSETS
     await store.stop()
 
@@ -209,7 +221,10 @@ async def test_malformed_completion_snapshots_are_reported_without_publication(
     errors = Mock()
     await store.start([CompletionCollection.AGENTS], on_error=errors)
     await store.wait_idle()
-    assert not store.has_snapshot(CompletionCollection.AGENTS)
+    assert (
+        store.get_resolutions([CompletionCollection.AGENTS])[Autocomplete.AGENT_ID]
+        == []
+    )
     errors.assert_called_once()
     await store.stop()
 

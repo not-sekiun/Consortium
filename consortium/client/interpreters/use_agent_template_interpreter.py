@@ -1,5 +1,5 @@
 from copy import deepcopy
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from prompt_toolkit import HTML
 
@@ -65,12 +65,6 @@ class UseAgentTemplateInterpreter(GeneratorsInterpreter):
             Autocomplete.TEMPLATE_OPTION: list(agent_template["options"]),
         }
 
-    # When switching into the UseAgentTemplateInterpreter, we don't want to list all
-    # agent generators and agent templates, this was done in the parent generators
-    # interpreter once when the user entered it.
-    @staticmethod
-    def _list_all_agent_generators_and_agent_templates(
-        all_agent_generators: list[dict[str, Any]],
-        all_agent_templates: list[dict[str, Any]],
-    ) -> None:
+    # Skip the parent generators/templates listing when entering a template context.
+    async def on_enter(self) -> None:
         pass

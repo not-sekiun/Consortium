@@ -366,7 +366,7 @@ class BaseConnectedInterpreter(_BaseInterpreter[ClientSession]):
         prompt_reader: PromptReader | None = None,
     ):
         self._completion_store = client_session.completion_store
-        self._event_subscriptions: list[dict[str, EventHandler]] = []
+        self._event_handlers: dict[str, EventHandler] = {}
 
         registered_command_names = {command.name for command in commands}
         super().__init__(
@@ -388,11 +388,8 @@ class BaseConnectedInterpreter(_BaseInterpreter[ClientSession]):
             | self._completion_store.get_resolutions(self.completion_collections)
         )
 
-    def on_completion_data_updated(self, collection: CompletionCollection) -> None: ...
-
-    def _completion_data_changed(self, collection: CompletionCollection) -> None:
+    def _completion_data_changed(self, _collection: CompletionCollection) -> None:
         self.refresh_autocomplete()
-        self.on_completion_data_updated(collection)
 
     def _completion_data_error(
         self, collection: CompletionCollection, exc: Exception
@@ -402,11 +399,8 @@ class BaseConnectedInterpreter(_BaseInterpreter[ClientSession]):
             exc=exc,
         )
 
-    async def _subscribe_to_events(
-        self, event_handlers: dict[str, EventHandler]
-    ) -> None:
-        await self.client_session.websockets_api.subscribe_to_events(event_handlers)
-        self._event_subscriptions.append(event_handlers)
+    def get_event_handlers(self) -> dict[str, EventHandler]:
+        return {}
 
     async def _enter(self) -> None:
         await self._completion_store.start(
@@ -414,6 +408,10 @@ class BaseConnectedInterpreter(_BaseInterpreter[ClientSession]):
             on_change=self._completion_data_changed,
             on_error=self._completion_data_error,
         )
+        event_handlers = self.get_event_handlers()
+        if event_handlers:
+            await self.client_session.websockets_api.subscribe_to_events(event_handlers)
+            self._event_handlers = event_handlers
         await super()._enter()
 
     async def _exit(self) -> None:
@@ -423,8 +421,9 @@ class BaseConnectedInterpreter(_BaseInterpreter[ClientSession]):
                 await self._completion_store.stop()
             except Exception as exc:
                 error = exc
-            while self._event_subscriptions:
-                handlers = self._event_subscriptions.pop()
+            if self._event_handlers:
+                handlers = self._event_handlers
+                self._event_handlers = {}
                 try:
                     if self.client_session.websockets_api.connected:
                         await (

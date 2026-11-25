@@ -1,5 +1,5 @@
 from copy import deepcopy
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from prompt_toolkit import HTML
 
@@ -65,12 +65,6 @@ class UseListenerTemplateInterpreter(ListenersInterpreter):
             Autocomplete.TEMPLATE_OPTION: list(listener_template["options"]),
         }
 
-    # When switching into the UseListenerTemplateInterpreter, we don't want to list all
-    # listeners and listener templates, this was done in the parent listener
-    # interpreter once when the user entered it.
-    @staticmethod
-    def _list_all_listeners_and_listener_templates(
-        all_listeners: list[dict[str, Any]],
-        all_listener_templates: list[dict[str, Any]],
-    ) -> None:
+    # Skip the parent listeners/templates listing when entering a template context.
+    async def on_enter(self) -> None:
         pass
