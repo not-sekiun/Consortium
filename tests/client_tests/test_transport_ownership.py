@@ -24,6 +24,7 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
     _BaseInterpreter,
 )
+from consortium.client.repl_interface.completion_store import CompletionStore
 from consortium.client.utils.lifecycle_utils import complete_cleanup
 from consortium.client.utils.repository_resource_command_utils import (
     download_resource_stream_to_file,
@@ -319,13 +320,23 @@ async def test_interpreter_cleanup_runs_after_every_exit(monkeypatch, phase):
 
 
 async def test_subscriptions_and_exit_hook_all_get_cleanup_after_unsubscribe_failure():
-    instance = object.__new__(BaseConnectedInterpreter)
-    instance._event_subscriptions = [{"FIRST": AsyncMock()}, {"SECOND": AsyncMock()}]
     websocket = SimpleNamespace(
         connected=True,
         unsubscribe_from_events=AsyncMock(side_effect=[OSError("failed"), None]),
     )
-    instance.client_session = SimpleNamespace(websockets_api=websocket)
+    rest_api = SimpleNamespace()
+    session = SimpleNamespace(
+        rest_api=rest_api,
+        websockets_api=websocket,
+        completion_store=CompletionStore(rest_api, websocket),
+    )
+    instance = BaseConnectedInterpreter(
+        prompt="> ",
+        commands=[],
+        client_session=session,
+        interpreter_context=SimpleNamespace(aliases={}, resource_commands=[]),
+    )
+    instance._event_subscriptions = [{"FIRST": AsyncMock()}, {"SECOND": AsyncMock()}]
     instance.on_exit = AsyncMock()
     with pytest.raises(OSError):
         await instance._exit()
@@ -411,7 +422,11 @@ async def test_generators_interpreter_entry_lists_generators_and_templates(monke
         subscribe_to_events=AsyncMock(),
         unsubscribe_from_events=AsyncMock(),
     )
-    session = SimpleNamespace(rest_api=rest_api, websockets_api=websockets_api)
+    session = SimpleNamespace(
+        rest_api=rest_api,
+        websockets_api=websockets_api,
+        completion_store=CompletionStore(rest_api, websockets_api),
+    )
     monkeypatch.setattr(generators_module, "display_all_agent_generators", Mock())
     monkeypatch.setattr(generators_module, "display_all_agent_templates", Mock())
 
@@ -421,7 +436,7 @@ async def test_generators_interpreter_entry_lists_generators_and_templates(monke
     )
     try:
         await instance._enter()
-        await instance._completion_view.wait_idle()
+        await instance._completion_store.wait_idle()
 
         generators_module.display_all_agent_generators.assert_called_once_with(
             all_agent_generators=generators

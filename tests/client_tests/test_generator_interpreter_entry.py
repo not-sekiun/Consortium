@@ -12,6 +12,10 @@ from consortium.client.models.interpreter_context_models import (
     BaseInterpreterContext,
     UseAgentTemplateInterpreterContext,
 )
+from consortium.client.repl_interface.completion_store import (
+    CompletionCollection,
+    CompletionStore,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -46,19 +50,22 @@ async def test_generator_entry_displays_lists_only_in_generator_context(
             "options": {},
         }
     ]
+    rest_api = SimpleNamespace(
+        get_all_assets=AsyncMock(return_value=[]),
+        get_all_artifacts=AsyncMock(return_value=[]),
+        get_all_payloads=AsyncMock(return_value=[]),
+        get_all_agent_generators=AsyncMock(return_value=generators),
+        get_all_agent_templates=AsyncMock(return_value=templates),
+    )
+    websockets_api = SimpleNamespace(
+        connected=True,
+        subscribe_to_events=AsyncMock(),
+        unsubscribe_from_events=AsyncMock(),
+    )
     session = SimpleNamespace(
-        rest_api=SimpleNamespace(
-            get_all_assets=AsyncMock(return_value=[]),
-            get_all_artifacts=AsyncMock(return_value=[]),
-            get_all_payloads=AsyncMock(return_value=[]),
-            get_all_agent_generators=AsyncMock(return_value=generators),
-            get_all_agent_templates=AsyncMock(return_value=templates),
-        ),
-        websockets_api=SimpleNamespace(
-            connected=True,
-            subscribe_to_events=AsyncMock(),
-            unsubscribe_from_events=AsyncMock(),
-        ),
+        rest_api=rest_api,
+        websockets_api=websockets_api,
+        completion_store=CompletionStore(rest_api, websockets_api),
     )
     monkeypatch.setattr(base_module, "print_error", Mock())
     context = (
@@ -70,7 +77,7 @@ async def test_generator_entry_displays_lists_only_in_generator_context(
 
     try:
         await interpreter._enter()
-        await interpreter._completion_view.wait_idle()
+        await interpreter._completion_store.wait_idle()
 
         output = capsys.readouterr().out
         if shows_listing:
@@ -80,8 +87,16 @@ async def test_generator_entry_displays_lists_only_in_generator_context(
             assert "TplOne" in output
         else:
             assert output == ""
-        assert interpreter._completion_data.rows("agent_generators") == generators
-        assert interpreter._completion_data.rows("agent_templates") == templates
+        assert (
+            interpreter._completion_store.get_rows(
+                CompletionCollection.AGENT_GENERATORS
+            )
+            == generators
+        )
+        assert (
+            interpreter._completion_store.get_rows(CompletionCollection.AGENT_TEMPLATES)
+            == templates
+        )
         base_module.print_error.assert_not_called()
         session.websockets_api.subscribe_to_events.assert_awaited_once()
 
@@ -91,5 +106,5 @@ async def test_generator_entry_displays_lists_only_in_generator_context(
         await interpreter._exit()
 
     session.websockets_api.unsubscribe_from_events.assert_awaited_once()
-    assert interpreter._completion_view is None
+    assert not interpreter._completion_store.is_active
     assert interpreter._event_subscriptions == []

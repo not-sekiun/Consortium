@@ -26,6 +26,7 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseDisconnectedInterpreter,
     _BaseInterpreter,
 )
+from consortium.client.repl_interface.completion_store import CompletionStore
 from consortium.client.repl_interface.prompt_reader import PromptReader
 
 pytestmark = pytest.mark.anyio
@@ -49,9 +50,23 @@ def _capability(name):
     return {"name": name, "description": f"Run {name}", "options": {}}
 
 
+def _session(rest_api=None):
+    rest_api = rest_api or SimpleNamespace()
+    websockets_api = SimpleNamespace(
+        connected=False,
+        subscribe_to_events=AsyncMock(),
+        unsubscribe_from_events=AsyncMock(),
+    )
+    return SimpleNamespace(
+        rest_api=rest_api,
+        websockets_api=websockets_api,
+        completion_store=CompletionStore(rest_api, websockets_api),
+    )
+
+
 def _interaction(capability_names):
     return InteractAgentInterpreter(
-        client_session=SimpleNamespace(
+        client_session=_session(
             rest_api=SimpleNamespace(
                 task_agent_by_agent_id=AsyncMock(
                     return_value={"command": "help", "task_id": "task"}
@@ -161,7 +176,7 @@ async def test_connected_interpreter_accepts_an_injected_prompt_reader():
     interpreter = BaseConnectedInterpreter(
         prompt="> ",
         commands=[],
-        client_session=SimpleNamespace(rest_api=SimpleNamespace()),
+        client_session=_session(),
         interpreter_context=BaseInterpreterContext(),
         prompt_reader=reader,
     )
