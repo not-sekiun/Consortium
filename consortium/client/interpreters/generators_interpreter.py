@@ -11,6 +11,7 @@ from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
+from consortium.client.repl_interface.completion_store import CompletionCollection
 from consortium.client.utils.agent_generator_command_utils import (
     display_all_agent_generators,
 )
@@ -28,8 +29,8 @@ COMBINED_GENERATORS_INTERPRETER_CORE_COMMANDS = [
 
 class GeneratorsInterpreter(BaseConnectedInterpreter):
     completion_collections = BaseConnectedInterpreter.completion_collections + (
-        "agent_generators",
-        "agent_templates",
+        CompletionCollection.AGENT_GENERATORS,
+        CompletionCollection.AGENT_TEMPLATES,
     )
 
     def __init__(
@@ -63,16 +64,23 @@ class GeneratorsInterpreter(BaseConnectedInterpreter):
         display_all_agent_generators(all_agent_generators=all_agent_generators)
         display_all_agent_templates(all_agent_templates=all_agent_templates)
 
-    def on_completion_data_updated(self, collection: str) -> None:
+    def on_completion_data_updated(self, collection: CompletionCollection) -> None:
         if not self._initial_listing_shown and all(
-            self._completion_data.has_snapshot(name)
-            for name in ("agent_generators", "agent_templates")
+            self._completion_store.has_snapshot(name)
+            for name in (
+                CompletionCollection.AGENT_GENERATORS,
+                CompletionCollection.AGENT_TEMPLATES,
+            )
         ):
             self._initial_listing_shown = True
             self._list_all_agent_generators_and_agent_templates(
-                all_agent_generators=self._completion_data.rows("agent_generators"),
-                all_agent_templates=self._completion_data.rows("agent_templates"),
+                all_agent_generators=self._completion_store.get_rows(
+                    CompletionCollection.AGENT_GENERATORS
+                ),
+                all_agent_templates=self._completion_store.get_rows(
+                    CompletionCollection.AGENT_TEMPLATES
+                ),
             )
 
     async def on_enter(self) -> None:
-        self.on_completion_data_updated("agent_generators")
+        self.on_completion_data_updated(CompletionCollection.AGENT_GENERATORS)

@@ -4,9 +4,12 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from consortium.client.completion_data import CompletionDataProvider
 from consortium.client.exceptions.rest_api_exceptions import RestAPIOperationError
 from consortium.client.repl_interface.autocompletes import Autocomplete
+from consortium.client.repl_interface.completion_store import (
+    CompletionCollection,
+    CompletionStore,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -17,15 +20,22 @@ def anyio_backend():
 
 
 class _Events:
+    connected = True
+
     def __init__(self):
         self.handlers = {}
         self.on_subscribe = None
 
-    async def subscribe(self, event_handlers):
+    async def subscribe_to_events(self, event_handlers):
         for event_type, handler in event_handlers.items():
             self.handlers[event_type] = handler
             if self.on_subscribe is not None:
                 await self.on_subscribe(event_type)
+
+    async def unsubscribe_from_events(self, event_handlers):
+        for event_type, handler in event_handlers.items():
+            if self.handlers.get(event_type) is handler:
+                del self.handlers[event_type]
 
     async def emit(self, event_type, data=None):
         if event_type in self.handlers:
@@ -46,12 +56,12 @@ def completion():
         get_all_agent_templates=AsyncMock(return_value=[]),
     )
     events = _Events()
-    provider = CompletionDataProvider(rest)
-    return provider, rest, events
+    store = CompletionStore(rest, events)
+    return store, rest, events
 
 
 async def test_initial_loading_does_not_wait_for_optional_rest(completion):
-    provider, rest, events = completion
+    store, rest, _ = completion
     fetching = asyncio.Event()
     release = asyncio.Event()
 
@@ -61,18 +71,22 @@ async def test_initial_loading_does_not_wait_for_optional_rest(completion):
         return [{"resource_id": "asset"}]
 
     rest.get_all_assets.side_effect = fetch
-    view = provider.create_view(["assets"], Mock(), Mock())
-    await view.start(events.subscribe)
+    await store.start([CompletionCollection.ASSETS])
     await fetching.wait()
-    assert provider.resolutions(["assets"])[Autocomplete.ASSET_ID] == []
+    assert (
+        store.get_resolutions([CompletionCollection.ASSETS])[Autocomplete.ASSET_ID]
+        == []
+    )
     release.set()
-    await view.wait_idle()
-    assert provider.resolutions(["assets"])[Autocomplete.ASSET_ID] == ["asset"]
-    await view.close()
+    await store.wait_idle()
+    assert store.get_resolutions([CompletionCollection.ASSETS])[
+        Autocomplete.ASSET_ID
+    ] == ["asset"]
+    await store.stop()
 
 
 async def test_subscription_ack_events_trigger_reconciliation(completion):
-    provider, rest, events = completion
+    store, rest, events = completion
     rest.get_all_assets.return_value = [{"resource_id": "asset"}]
 
     async def during_subscribe(event_type):
@@ -80,17 +94,18 @@ async def test_subscription_ack_events_trigger_reconciliation(completion):
             await events.emit(event_type, {"resource_id": "asset"})
 
     events.on_subscribe = during_subscribe
-    view = provider.create_view(["assets"], Mock(), Mock())
-    await view.start(events.subscribe)
-    await view.wait_idle()
-    assert provider.resolutions(["assets"])[Autocomplete.ASSET_ID] == ["asset"]
-    await view.close()
+    await store.start([CompletionCollection.ASSETS])
+    await store.wait_idle()
+    assert store.get_resolutions([CompletionCollection.ASSETS])[
+        Autocomplete.ASSET_ID
+    ] == ["asset"]
+    await store.stop()
 
 
 async def test_partial_subscription_create_delete_gap_does_not_resurrect_ids(
     completion,
 ):
-    provider, rest, events = completion
+    store, rest, events = completion
 
     async def during_subscribe(event_type):
         if event_type == "ASSET_CREATED":
@@ -100,19 +115,18 @@ async def test_partial_subscription_create_delete_gap_does_not_resurrect_ids(
             await events.emit("ASSET_DELETED", {"resource_id": "temporary"})
 
     events.on_subscribe = during_subscribe
-    view = provider.create_view(["assets"], Mock(), Mock())
-    await view.start(events.subscribe)
-    await view.wait_idle()
-    assert provider.rows("assets") == []
+    await store.start([CompletionCollection.ASSETS])
+    await store.wait_idle()
+    assert store.get_rows(CompletionCollection.ASSETS) == []
     # A queued earlier create callback also fetches current state instead of replaying data.
     await events.emit("ASSET_CREATED", {"resource_id": "temporary"})
-    await view.wait_idle()
-    assert provider.rows("assets") == []
-    await view.close()
+    await store.wait_idle()
+    assert store.get_rows(CompletionCollection.ASSETS) == []
+    await store.stop()
 
 
 async def test_events_during_snapshot_fetch_force_another_snapshot(completion):
-    provider, rest, events = completion
+    store, rest, events = completion
     fetching = asyncio.Event()
     release = asyncio.Event()
     calls = 0
@@ -127,91 +141,94 @@ async def test_events_during_snapshot_fetch_force_another_snapshot(completion):
         return []
 
     rest.get_all_agents.side_effect = fetch
-    view = provider.create_view(["agents"], Mock(), Mock())
-    await view.start(events.subscribe)
+    await store.start([CompletionCollection.AGENTS])
     await fetching.wait()
     await events.emit("AGENT_DELETED", {"agent_id": "deleted"})
     release.set()
-    await view.wait_idle()
+    await store.wait_idle()
     assert calls == 2
-    assert provider.rows("agents") == []
-    await view.close()
+    assert store.get_rows(CompletionCollection.AGENTS) == []
+    await store.stop()
 
 
 async def test_event_bursts_coalesce_into_one_refresh(completion):
-    provider, rest, events = completion
-    view = provider.create_view(["assets"], Mock(), Mock())
-    await view.start(events.subscribe)
-    await view.wait_idle()
+    store, rest, events = completion
+    await store.start([CompletionCollection.ASSETS])
+    await store.wait_idle()
     rest.get_all_assets.reset_mock()
     for index in range(20):
         await events.emit("ASSET_CREATED", {"resource_id": str(index)})
-    await view.wait_idle()
+    await store.wait_idle()
     rest.get_all_assets.assert_awaited_once()
-    await view.close()
+    await store.stop()
 
 
 async def test_fetch_failures_retain_prior_snapshot_and_report_the_cause(completion):
-    provider, rest, events = completion
+    store, rest, _ = completion
     rest.get_all_agents.return_value = [{"agent_id": "existing"}]
-    first = provider.create_view(["agents"], Mock(), Mock())
-    await first.start(events.subscribe)
-    await first.wait_idle()
-    await first.close()
+    await store.start([CompletionCollection.AGENTS])
+    await store.wait_idle()
+    await store.stop()
+
     error = RestAPIOperationError(503, "UNAVAILABLE", "Try later", None)
     rest.get_all_agents.side_effect = error
     on_error = Mock()
-    view = provider.create_view(["agents"], Mock(), on_error)
-    await view.start(events.subscribe)
-    await view.wait_idle()
-    assert provider.rows("agents") == [{"agent_id": "existing"}]
-    on_error.assert_called_once_with("agents", error)
-    await view.close()
+    await store.start([CompletionCollection.AGENTS], on_error=on_error)
+    await store.wait_idle()
+    assert store.get_rows(CompletionCollection.AGENTS) == [{"agent_id": "existing"}]
+    on_error.assert_called_once_with(CompletionCollection.AGENTS, error)
+    await store.stop()
 
 
 async def test_failure_of_one_collection_does_not_skip_other_collections(completion):
-    provider, rest, events = completion
+    store, rest, _ = completion
     rest.get_all_assets.side_effect = RestAPIOperationError(
         403, "FORBIDDEN", "Denied", None
     )
     rest.get_all_artifacts.return_value = [{"resource_id": "artifact"}]
     errors = Mock()
-    view = provider.create_view(["assets", "artifacts"], Mock(), errors)
-    await view.start(events.subscribe)
-    await view.wait_idle()
-    assert provider.rows("assets") == []
-    assert provider.rows("artifacts") == [{"resource_id": "artifact"}]
-    assert errors.call_args.args[0] == "assets"
-    await view.close()
+    await store.start(
+        [CompletionCollection.ASSETS, CompletionCollection.ARTIFACTS],
+        on_error=errors,
+    )
+    await store.wait_idle()
+    assert store.get_rows(CompletionCollection.ASSETS) == []
+    assert store.get_rows(CompletionCollection.ARTIFACTS) == [
+        {"resource_id": "artifact"}
+    ]
+    assert errors.call_args.args[0] == CompletionCollection.ASSETS
+    await store.stop()
 
 
 @pytest.mark.parametrize("invalid", [[{}], [{"agent_id": None}], [None], None])
 async def test_malformed_completion_snapshots_are_reported_without_publication(
     completion, invalid
 ):
-    provider, rest, events = completion
+    store, rest, _ = completion
     rest.get_all_agents.return_value = invalid
     errors = Mock()
-    view = provider.create_view(["agents"], Mock(), errors)
-    await view.start(events.subscribe)
-    await view.wait_idle()
-    assert not provider.has_snapshot("agents")
+    await store.start([CompletionCollection.AGENTS], on_error=errors)
+    await store.wait_idle()
+    assert not store.has_snapshot(CompletionCollection.AGENTS)
     errors.assert_called_once()
-    await view.close()
+    await store.stop()
 
 
-async def test_listener_parameters_and_template_ids_share_the_provider(completion):
-    provider, rest, events = completion
+async def test_listener_parameters_and_template_ids_share_the_store(completion):
+    store, rest, events = completion
     rest.get_all_listeners.return_value = [
         {"listener_id": "listener", "parameters": {"port": 80}}
     ]
     rest.get_all_listener_templates.return_value = [
         {"listener_template_id": "template"}
     ]
-    view = provider.create_view(["listeners", "listener_templates"], Mock(), Mock())
-    await view.start(events.subscribe)
-    await view.wait_idle()
-    resolutions = provider.resolutions(["listeners", "listener_templates"])
+    await store.start(
+        [CompletionCollection.LISTENERS, CompletionCollection.LISTENER_TEMPLATES]
+    )
+    await store.wait_idle()
+    resolutions = store.get_resolutions(
+        [CompletionCollection.LISTENERS, CompletionCollection.LISTENER_TEMPLATES]
+    )
     assert resolutions[Autocomplete.LISTENER_ID] == ["listener"]
     assert resolutions[Autocomplete.LISTENER_ID_WITH_PARAMETERS] == {
         "listener": {"port": None}
@@ -223,14 +240,14 @@ async def test_listener_parameters_and_template_ids_share_the_provider(completio
         "LISTENER_UPDATED",
         "LISTENER_REMOVED",
     } <= events.handlers.keys()
-    await view.close()
+    await store.stop()
+    assert events.handlers == {}
 
 
 async def test_agent_and_task_lifecycle_subscriptions_are_complete(completion):
-    provider, rest, events = completion
-    view = provider.create_view(["agents", "tasks"], Mock(), Mock())
-    await view.start(events.subscribe)
-    await view.wait_idle()
+    store, rest, events = completion
+    await store.start([CompletionCollection.AGENTS, CompletionCollection.TASKS])
+    await store.wait_idle()
     assert {
         "AGENT_REGISTERED",
         "AGENT_DELETED",
@@ -239,17 +256,24 @@ async def test_agent_and_task_lifecycle_subscriptions_are_complete(completion):
     } <= events.handlers.keys()
     rest.get_all_agents.return_value = [{"agent_id": "new"}]
     await events.emit("AGENT_REGISTERED")
-    await view.wait_idle()
-    assert provider.resolutions(["agents"])[Autocomplete.AGENT_ID] == ["new"]
+    await store.wait_idle()
+    assert store.get_resolutions([CompletionCollection.AGENTS])[
+        Autocomplete.AGENT_ID
+    ] == ["new"]
     rest.get_all_agents.return_value = []
     await events.emit("AGENT_DELETED")
-    await view.wait_idle()
-    assert provider.resolutions(["agents"])[Autocomplete.AGENT_ID] == []
-    await view.close()
+    await store.wait_idle()
+    assert (
+        store.get_resolutions([CompletionCollection.AGENTS])[Autocomplete.AGENT_ID]
+        == []
+    )
+    await store.stop()
 
 
-async def test_closing_a_view_cancels_refresh_and_ignores_queued_events(completion):
-    provider, rest, events = completion
+async def test_stopping_cancels_refresh_unsubscribes_and_ignores_stale_handlers(
+    completion,
+):
+    store, rest, events = completion
     fetching = asyncio.Event()
     cancelled = asyncio.Event()
 
@@ -263,13 +287,38 @@ async def test_closing_a_view_cancels_refresh_and_ignores_queued_events(completi
     rest.get_all_agents.side_effect = fetch
     on_change = Mock()
     on_error = Mock()
-    view = provider.create_view(["agents"], on_change, on_error)
-    await view.start(events.subscribe)
+    await store.start(
+        [CompletionCollection.AGENTS], on_change=on_change, on_error=on_error
+    )
+    stale_handler = events.handlers["AGENT_REGISTERED"]
     await fetching.wait()
-    await view.close()
+    await store.stop()
+
+    assert not store.is_active
     assert cancelled.is_set()
-    await events.emit("AGENT_REGISTERED")
-    await view.wait_idle()
+    assert events.handlers == {}
+    await stale_handler({"type": "AGENT_REGISTERED"})
+    await store.wait_idle()
     rest.get_all_agents.assert_awaited_once()
     on_change.assert_not_called()
     on_error.assert_not_called()
+
+
+async def test_restarting_with_new_collections_ignores_stale_generation_handlers(
+    completion,
+):
+    store, rest, events = completion
+    await store.start([CompletionCollection.AGENTS])
+    stale_handler = events.handlers["AGENT_REGISTERED"]
+    await store.wait_idle()
+    rest.get_all_agents.reset_mock()
+
+    await store.start([CompletionCollection.ASSETS])
+    await store.wait_idle()
+    assert "AGENT_REGISTERED" not in events.handlers
+    assert "ASSET_CREATED" in events.handlers
+
+    await stale_handler({"type": "AGENT_REGISTERED"})
+    await store.wait_idle()
+    rest.get_all_agents.assert_not_awaited()
+    await store.stop()

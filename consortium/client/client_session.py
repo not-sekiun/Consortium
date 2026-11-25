@@ -10,6 +10,7 @@ from consortium.client.exceptions.client_session_exceptions import (
     ClientSessionNotConnectedError,
 )
 from consortium.client.exceptions.rest_api_exceptions import RestAPINotLoggedInError
+from consortium.client.repl_interface.completion_store import CompletionStore
 
 
 class ClientSession:
@@ -39,6 +40,10 @@ class ClientSession:
         self.websockets_api = WebsocketsEventsAPI(
             remote_host=self.remote_host,
             remote_port=self.remote_port,
+        )
+        self.completion_store = CompletionStore(
+            rest_api=self.rest_api,
+            websockets_api=self.websockets_api,
         )
 
     def __str__(self) -> str:

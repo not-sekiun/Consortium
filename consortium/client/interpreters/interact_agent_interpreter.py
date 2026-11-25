@@ -24,6 +24,7 @@ from consortium.client.models.interpreter_context_models import (
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
+from consortium.client.repl_interface.completion_store import CompletionCollection
 from consortium.client.utils.formatter_utils import (
     format_agent_task_event_type_string_with_color,
 )
@@ -39,8 +40,8 @@ if TYPE_CHECKING:
 
 class InteractAgentInterpreter(BaseConnectedInterpreter):
     completion_collections = BaseConnectedInterpreter.completion_collections + (
-        "agents",
-        "tasks",
+        CompletionCollection.AGENTS,
+        CompletionCollection.TASKS,
     )
 
     def __init__(

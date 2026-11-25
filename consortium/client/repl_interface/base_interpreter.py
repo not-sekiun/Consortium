@@ -18,7 +18,6 @@ from consortium.client.client_websockets_events_api import (
 from consortium.client.commands.resource_management_commands import (
     RESOURCE_MANAGEMENT_COMMANDS,
 )
-from consortium.client.completion_data import CompletionDataProvider, CompletionDataView
 from consortium.client.exceptions.base_client_exception import BaseClientError
 from consortium.client.exceptions.rest_api_exceptions import (
     RestAPIConnectionError,
@@ -46,6 +45,7 @@ from consortium.client.repl_interface.base_command import (
     BaseCommand,
 )
 from consortium.client.repl_interface.command_registry import CommandRegistry
+from consortium.client.repl_interface.completion_store import CompletionCollection
 from consortium.client.repl_interface.custom_completer import (
     CompletionsDict,
     CustomCompleter,
@@ -350,7 +350,11 @@ class _BaseInterpreter[TClientSession: (ClientSession, None)]:
 # handled here rather than by the individual interpreters so that no interpreter can be
 # left without them.
 class BaseConnectedInterpreter(_BaseInterpreter[ClientSession]):
-    completion_collections = ("assets", "artifacts", "payloads")
+    completion_collections: tuple[CompletionCollection, ...] = (
+        CompletionCollection.ASSETS,
+        CompletionCollection.ARTIFACTS,
+        CompletionCollection.PAYLOADS,
+    )
 
     def __init__(
         self,
@@ -361,12 +365,7 @@ class BaseConnectedInterpreter(_BaseInterpreter[ClientSession]):
         *,
         prompt_reader: PromptReader | None = None,
     ):
-        provider = getattr(client_session, "completion_data_provider", None)
-        if provider is None:
-            provider = CompletionDataProvider(client_session.rest_api)
-            client_session.completion_data_provider = provider
-        self._completion_data = provider
-        self._completion_view: CompletionDataView | None = None
+        self._completion_store = client_session.completion_store
         self._event_subscriptions: list[dict[str, EventHandler]] = []
 
         registered_command_names = {command.name for command in commands}
@@ -386,16 +385,18 @@ class BaseConnectedInterpreter(_BaseInterpreter[ClientSession]):
     def get_autocomplete_resolutions(self) -> AutocompleteResolutions:
         return (
             super().get_autocomplete_resolutions()
-            | self._completion_data.resolutions(self.completion_collections)
+            | self._completion_store.get_resolutions(self.completion_collections)
         )
 
-    def on_completion_data_updated(self, collection: str) -> None: ...
+    def on_completion_data_updated(self, collection: CompletionCollection) -> None: ...
 
-    def _completion_data_changed(self, collection: str) -> None:
+    def _completion_data_changed(self, collection: CompletionCollection) -> None:
         self.refresh_autocomplete()
         self.on_completion_data_updated(collection)
 
-    def _completion_data_error(self, collection: str, exc: Exception) -> None:
+    def _completion_data_error(
+        self, collection: CompletionCollection, exc: Exception
+    ) -> None:
         print_error(
             f"Failed to refresh {collection.replace('_', ' ')} completion data.",
             exc=exc,
@@ -408,24 +409,20 @@ class BaseConnectedInterpreter(_BaseInterpreter[ClientSession]):
         self._event_subscriptions.append(event_handlers)
 
     async def _enter(self) -> None:
-        self._completion_view = self._completion_data.create_view(
+        await self._completion_store.start(
             self.completion_collections,
             on_change=self._completion_data_changed,
             on_error=self._completion_data_error,
         )
-        await self._completion_view.start(self._subscribe_to_events)
         await super()._enter()
 
     async def _exit(self) -> None:
         error = None
         try:
-            view = getattr(self, "_completion_view", None)
-            if view is not None:
-                try:
-                    await view.close()
-                except Exception as exc:
-                    error = exc
-                self._completion_view = None
+            try:
+                await self._completion_store.stop()
+            except Exception as exc:
+                error = exc
             while self._event_subscriptions:
                 handlers = self._event_subscriptions.pop()
                 try:

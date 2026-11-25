@@ -26,6 +26,7 @@ from consortium.client.models.interpreter_context_models import (
     UseListenerTemplateInterpreterContext,
 )
 from consortium.client.repl_interface.autocompletes import Autocomplete
+from consortium.client.repl_interface.completion_store import CompletionStore
 
 pytestmark = pytest.mark.anyio
 
@@ -76,7 +77,12 @@ def session(monkeypatch):
             )
         }
     )
-    return SimpleNamespace(rest_api=rest_api, websockets_api=_Events())
+    websockets_api = _Events()
+    return SimpleNamespace(
+        rest_api=rest_api,
+        websockets_api=websockets_api,
+        completion_store=CompletionStore(rest_api, websockets_api),
+    )
 
 
 def _context(interpreter_type):
@@ -130,7 +136,7 @@ async def test_completion_fetch_failures_do_not_block_interpreter_entry(
     )
 
     await asyncio.wait_for(interpreter._enter(), timeout=1)
-    await interpreter._completion_view.wait_idle()
+    await interpreter._completion_store.wait_idle()
     await interpreter._loop()
 
     assert base_module.print_error.called
@@ -171,7 +177,7 @@ async def test_interaction_agent_ids_follow_registration_and_deletion(session):
         client_session=session, interpreter_context=_context(InteractAgentInterpreter)
     )
     await interpreter._enter()
-    await interpreter._completion_view.wait_idle()
+    await interpreter._completion_store.wait_idle()
     assert {
         "AGENT_REGISTERED",
         "AGENT_DELETED",
@@ -179,14 +185,14 @@ async def test_interaction_agent_ids_follow_registration_and_deletion(session):
 
     session.rest_api.get_all_agents.return_value = [{"agent_id": "other"}]
     await session.websockets_api.emit("AGENT_REGISTERED", {"agent_id": "other"})
-    await interpreter._completion_view.wait_idle()
+    await interpreter._completion_store.wait_idle()
     assert interpreter.get_autocomplete_resolutions()[Autocomplete.AGENT_ID] == [
         "other"
     ]
 
     session.rest_api.get_all_agents.return_value = []
     await session.websockets_api.emit("AGENT_DELETED", {"agent_id": "other"})
-    await interpreter._completion_view.wait_idle()
+    await interpreter._completion_store.wait_idle()
     assert interpreter.get_autocomplete_resolutions()[Autocomplete.AGENT_ID] == []
     await interpreter._exit()
 
@@ -201,7 +207,7 @@ async def test_initial_lists_render_after_background_data_arrives(
         client_session=session, interpreter_context=_context(interpreter_type)
     )
     await interpreter._enter()
-    await interpreter._completion_view.wait_idle()
+    await interpreter._completion_store.wait_idle()
 
     assert interpreter._initial_listing_shown
     base_module.print_error.assert_not_called()
@@ -214,7 +220,7 @@ async def test_session_snapshots_survive_navigation_and_failed_reload(session):
         client_session=session, interpreter_context=BaseInterpreterContext()
     )
     await first._enter()
-    await first._completion_view.wait_idle()
+    await first._completion_store.wait_idle()
     await first._exit()
     session.rest_api.get_all_assets.side_effect = RestAPIOperationError(
         503, "UNAVAILABLE", "Try later", None
@@ -224,8 +230,8 @@ async def test_session_snapshots_survive_navigation_and_failed_reload(session):
     )
 
     await second._enter()
-    await second._completion_view.wait_idle()
+    await second._completion_store.wait_idle()
 
-    assert second._completion_data is first._completion_data
+    assert second._completion_store is first._completion_store
     assert second.get_autocomplete_resolutions()[Autocomplete.ASSET_ID] == ["existing"]
     await second._exit()

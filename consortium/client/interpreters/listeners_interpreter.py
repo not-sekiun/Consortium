@@ -11,6 +11,7 @@ from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
+from consortium.client.repl_interface.completion_store import CompletionCollection
 from consortium.client.utils.listener_command_utils import display_all_listeners
 from consortium.client.utils.listener_template_command_utils import (
     display_all_listener_templates,
@@ -27,8 +28,8 @@ COMBINED_LISTENERS_INTERPRETER_CORE_COMMANDS = [
 
 class ListenersInterpreter(BaseConnectedInterpreter):
     completion_collections = BaseConnectedInterpreter.completion_collections + (
-        "listeners",
-        "listener_templates",
+        CompletionCollection.LISTENERS,
+        CompletionCollection.LISTENER_TEMPLATES,
     )
 
     def __init__(
@@ -66,16 +67,23 @@ class ListenersInterpreter(BaseConnectedInterpreter):
             all_listener_templates=all_listener_templates,
         )
 
-    def on_completion_data_updated(self, collection: str) -> None:
+    def on_completion_data_updated(self, collection: CompletionCollection) -> None:
         if not self._initial_listing_shown and all(
-            self._completion_data.has_snapshot(name)
-            for name in ("listeners", "listener_templates")
+            self._completion_store.has_snapshot(name)
+            for name in (
+                CompletionCollection.LISTENERS,
+                CompletionCollection.LISTENER_TEMPLATES,
+            )
         ):
             self._initial_listing_shown = True
             self._list_all_listeners_and_listener_templates(
-                all_listeners=self._completion_data.rows("listeners"),
-                all_listener_templates=self._completion_data.rows("listener_templates"),
+                all_listeners=self._completion_store.get_rows(
+                    CompletionCollection.LISTENERS
+                ),
+                all_listener_templates=self._completion_store.get_rows(
+                    CompletionCollection.LISTENER_TEMPLATES
+                ),
             )
 
     async def on_enter(self) -> None:
-        self.on_completion_data_updated("listeners")
+        self.on_completion_data_updated(CompletionCollection.LISTENERS)
