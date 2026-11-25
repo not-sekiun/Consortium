@@ -1,12 +1,11 @@
 from argparse import ArgumentParser
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import pytest
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 
-import consortium.client.repl_interface.base_interpreter as interpreter_module
 from consortium.client.commands.core_commands.help import HelpCommand
 from consortium.client.interpreters.interact_agent_interpreter import (
     InteractAgentInterpreter,
@@ -17,9 +16,17 @@ from consortium.client.models.interpreter_context_models import (
     BaseInterpreterContext,
     InteractAgentInterpreterContext,
 )
-from consortium.client.models.interpreter_signal_models import ContinueSignal
+from consortium.client.models.interpreter_signal_models import (
+    ContinueSignal,
+    ExitClientSignal,
+)
 from consortium.client.repl_interface.base_command import BaseCommand
-from consortium.client.repl_interface.base_interpreter import _BaseInterpreter
+from consortium.client.repl_interface.base_interpreter import (
+    BaseConnectedInterpreter,
+    BaseDisconnectedInterpreter,
+    _BaseInterpreter,
+)
+from consortium.client.repl_interface.prompt_reader import PromptReader
 
 pytestmark = pytest.mark.anyio
 
@@ -27,11 +34,6 @@ pytestmark = pytest.mark.anyio
 @pytest.fixture(scope="session")
 def anyio_backend():
     return "asyncio"
-
-
-@pytest.fixture(autouse=True)
-def no_prompt(monkeypatch):
-    monkeypatch.setattr(interpreter_module, "PromptSession", Mock())
 
 
 def _base_interpreter(commands):
@@ -130,6 +132,42 @@ async def test_registration_and_removal_update_help_and_completion_together():
     assert interpreter.commands == {}
     assert interpreter.interpreter_context.commands_info == {}
     assert _completion_names(interpreter) == set()
+
+
+async def test_interpreter_runs_with_an_injected_prompt_reader():
+    class StopCommand(BaseCommand[AnyContext]):
+        name = "stop"
+
+        async def run(self, context):
+            return ExitClientSignal()
+
+    reader = AsyncMock(spec=PromptReader)
+    reader.read_complete_input.side_effect = ["", "stop"]
+    interpreter = BaseDisconnectedInterpreter(
+        prompt="> ",
+        commands=[StopCommand()],
+        client_session=None,
+        interpreter_context=BaseInterpreterContext(),
+        prompt_reader=reader,
+    )
+
+    assert isinstance(await interpreter.run(), ExitClientSignal)
+    assert reader.read_complete_input.await_count == 2
+
+
+async def test_connected_interpreter_accepts_an_injected_prompt_reader():
+    reader = AsyncMock(spec=PromptReader)
+    reader.read_complete_input.return_value = "help"
+    interpreter = BaseConnectedInterpreter(
+        prompt="> ",
+        commands=[],
+        client_session=SimpleNamespace(rest_api=SimpleNamespace()),
+        interpreter_context=BaseInterpreterContext(),
+        prompt_reader=reader,
+    )
+
+    assert await interpreter._get_complete_input() == "help"
+    reader.read_complete_input.assert_awaited_once()
 
 
 async def test_capability_collisions_leave_shared_commands_unchanged(capsys):

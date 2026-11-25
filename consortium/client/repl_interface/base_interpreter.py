@@ -1,9 +1,8 @@
 import asyncio
+from argparse import Namespace
 
 from aiohttp import ClientConnectionError
-from prompt_toolkit import ANSI, HTML, PromptSession, print_formatted_text
-from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
-from prompt_toolkit.patch_stdout import patch_stdout
+from prompt_toolkit import HTML
 from rich.columns import Columns
 from rich.panel import Panel
 from rich.pretty import Pretty
@@ -21,9 +20,6 @@ from consortium.client.commands.resource_management_commands import (
 )
 from consortium.client.completion_data import CompletionDataProvider, CompletionDataView
 from consortium.client.exceptions.base_client_exception import BaseClientError
-from consortium.client.exceptions.client_interpreter_exceptions import (
-    UnclosedQuotesError,
-)
 from consortium.client.exceptions.rest_api_exceptions import (
     RestAPIConnectionError,
     RestAPIError,
@@ -32,7 +28,6 @@ from consortium.client.exceptions.rest_api_exceptions import (
 from consortium.client.exceptions.websockets_api_exceptions import (
     WebsocketsAPIConnectionError,
 )
-from consortium.client.models.command_info_model import CommandInfo
 from consortium.client.models.context_models import (
     ConnectedContext,
     DisconnectedContext,
@@ -43,22 +38,20 @@ from consortium.client.models.interpreter_signal_models import (
     ExitClientSessionSignal,
     InterpreterSignal,
 )
-from consortium.client.repl_interface.alias_expander import expand_aliases
 from consortium.client.repl_interface.autocompletes import (
     Autocomplete,
     AutocompleteResolutions,
-    resolve_autocompletes,
 )
 from consortium.client.repl_interface.base_command import (
     BaseCommand,
 )
+from consortium.client.repl_interface.command_registry import CommandRegistry
 from consortium.client.repl_interface.custom_completer import (
     CompletionsDict,
     CustomCompleter,
-    custom_completer_filter_builder,
 )
-from consortium.client.repl_interface.lexer import tokenize
-from consortium.client.repl_interface.parser import ParsedCommand, parse
+from consortium.client.repl_interface.parser import ParsedCommand
+from consortium.client.repl_interface.prompt_reader import PromptMessage, PromptReader
 from consortium.client.utils.lifecycle_utils import complete_cleanup
 from consortium.client.utils.printer_utils import console, print_error, print_info
 
@@ -68,47 +61,42 @@ _client_sessions_service = client_singletons.client_sessions_service
 class _BaseInterpreter[TClientSession: (ClientSession, None)]:
     def __init__(
         self,
-        prompt: str | ANSI | HTML | list[tuple[str, str]],
+        prompt: PromptMessage,
         commands: list[BaseCommand],
         client_session: TClientSession,
         interpreter_context: BaseInterpreterContext,
+        *,
+        prompt_reader: PromptReader | None = None,
     ):
-        self.commands: dict[str, BaseCommand] = {}
         self.client_session = client_session
         self.interpreter_context = interpreter_context
-        self.interpreter_context.commands_info = {}
-        for command in commands:
-            self.register_command(command, refresh=False)
-        # Built with no resolutions to start with: sentinels that need runtime data
-        # complete to nothing until the interpreter rebuilds this in `on_enter`
+        self.command_registry = CommandRegistry(commands)
+        self.interpreter_context.commands_info = self.command_registry.commands_info
         self.completer = CustomCompleter(
             completions_dict=self.build_completions_dict(),
         )
-        self.prompt_session = PromptSession(
-            message=prompt,
-            completer=self.completer,
-            auto_suggest=AutoSuggestFromHistory(),
-            bottom_toolbar=self._get_bottom_toolbar_string,
-            complete_while_typing=custom_completer_filter_builder(
-                custom_completer=self.completer
-            ),
+        self.prompt_reader = (
+            prompt_reader
+            if prompt_reader is not None
+            else PromptReader(
+                prompt=prompt,
+                completer=self.completer,
+                toolbar_callback=self._get_bottom_toolbar_string,
+                resource_commands=self.interpreter_context.resource_commands,
+            )
         )
 
+    @property
+    def commands(self) -> dict[str, BaseCommand]:
+        return self.command_registry.commands
+
     def register_command(self, command: BaseCommand, *, refresh: bool = True) -> None:
-        command_info = CommandInfo(
-            name=command.name,
-            description=command.description,
-            group=command.group,
-            summary=command.summary,
-        )
-        self.commands[command.name] = command
-        self.interpreter_context.commands_info[command.name] = command_info
+        self.command_registry.register(command)
         if refresh:
             self.refresh_autocomplete()
 
     def unregister_command(self, name: str, *, refresh: bool = True) -> None:
-        del self.commands[name]
-        del self.interpreter_context.commands_info[name]
+        self.command_registry.unregister(name)
         if refresh:
             self.refresh_autocomplete()
 
@@ -129,83 +117,26 @@ class _BaseInterpreter[TClientSession: (ClientSession, None)]:
             f"Logged in as: {self.client_session.username}</b>",
         )
 
-    async def _get_raw_input(self, multiline_input: bool = False) -> str:
-        # Check for any queued up resource commands and return those if they exist
-        if self.interpreter_context.resource_commands:
-            input_string = self.interpreter_context.resource_commands.popleft()
-            print_formatted_text(
-                HTML("<b><ansimagenta>[RC]</ansimagenta></b>"),
-                ". " if multiline_input else self.prompt_session.message,
-                end="",
-            )
-            print_formatted_text(input_string)
-            return input_string
-
-        with patch_stdout(raw=True):
-            return await self.prompt_session.prompt_async(
-                message=". " if multiline_input else None
-            )
-
     async def _get_complete_input(self) -> str:
-        # Get the first valid input possible from either resource commands or stdin
-        input_string = await self._get_raw_input()
-
-        # Provide multi-line input functionality for unclosed quotes, attempt to test
-        # for incomplete quotes by tokenizing first, if tokenization detects unclosed
-        # quotes we fall through to the multiline portion
-        try:
-            tokenize(input_string=input_string)
-            return input_string
-        except UnclosedQuotesError:
-            pass
-
-        # Read in multiline input
-        previous_prompt = self.prompt_session.message
-        try:
-            while True:
-                input_string += "\n" + await self._get_raw_input(multiline_input=True)
-                try:
-                    tokenize(input_string=input_string)
-                    break
-                except UnclosedQuotesError:
-                    continue
-        finally:
-            # Calling `prompt_async()` with the message argument overwrites the
-            # previously set prompt message, so we reassign here to be able to call
-            # `prompt_async()` next time round passing in a message argument. We set
-            # it in the finally block to guarantee reassignment even if an exception
-            # bubbles up (eg a `KeyboardInterrupt`)
-            self.prompt_session.message = previous_prompt
-
-        return input_string
+        return await self.prompt_reader.read_complete_input()
 
     def _parse_input_string(self, input_string: str) -> ParsedCommand:
-        tokenized_string = tokenize(input_string=input_string)
-        expanded_tokens = expand_aliases(
-            tokens=tokenized_string.tokens,
-            aliases=self.interpreter_context.aliases,
+        return self.command_registry.parse_input_string(
+            input_string, self.interpreter_context.aliases
         )
-        tokenized_string.tokens = expanded_tokens
-        return parse(tokenized_string=tokenized_string)
 
     async def _dispatch_command(
         self, parsed_command: ParsedCommand
     ) -> InterpreterSignal:
-        if parsed_command.command not in self.commands:
-            print_error(f"Command '{parsed_command.command}' not found")
-            return ContinueSignal()
+        return await self.command_registry.dispatch(
+            parsed_command, self._build_command_context
+        )
 
-        command = self.commands[parsed_command.command]
-        try:
-            parsed_args = command.parse_arguments(parsed_command.arguments)
-        # `SystemExit` is raised when the argparse parser attempts an exit typically
-        # when displaying the help menu. Since the parser does not run in the context of
-        # a standalone CLI application here, we catch and return
-        except SystemExit:
-            return ContinueSignal()
-
-        return await command.run(
-            context=ConnectedContext(
+    def _build_command_context(
+        self, parsed_command: ParsedCommand, parsed_args: Namespace
+    ) -> ConnectedContext | DisconnectedContext:
+        return (
+            ConnectedContext(
                 command=parsed_command.command,
                 arguments=parsed_command.arguments,
                 parsed_args=parsed_args,
@@ -223,27 +154,11 @@ class _BaseInterpreter[TClientSession: (ClientSession, None)]:
             )
         )
 
-    # Rebuilds the whole completions dictionary from what the commands themselves
-    # declare, so autocompletion can never drift away from the commands it completes.
     def build_completions_dict(
         self,
         resolutions: AutocompleteResolutions | None = None,
     ) -> CompletionsDict:
-        # The commands of the current interpreter are always resolvable so they are
-        # provided here rather than by every interpreter individually
-        resolutions = {Autocomplete.COMMANDS: list(self.commands)} | dict(
-            resolutions or {},
-        )
-        # Keyed by the name the command is registered under rather than by
-        # `command.name`, since dynamically registered commands (agent capabilities)
-        # can be registered under a deconflicted name
-        return {
-            name: resolve_autocompletes(
-                autocompletes=command.autocompletes,
-                resolutions=resolutions,
-            )
-            for name, command in self.commands.items()
-        }
+        return self.command_registry.build_completions_dict(resolutions)
 
     # The values this interpreter's commands declare their autocompletes against.
     # Overridden by interpreters that hold runtime data, calling `super()` first when
@@ -439,10 +354,12 @@ class BaseConnectedInterpreter(_BaseInterpreter[ClientSession]):
 
     def __init__(
         self,
-        prompt: str | ANSI | HTML | list[tuple[str, str]],
+        prompt: PromptMessage,
         commands: list[BaseCommand],
         client_session: ClientSession,
         interpreter_context: BaseInterpreterContext,
+        *,
+        prompt_reader: PromptReader | None = None,
     ):
         provider = getattr(client_session, "completion_data_provider", None)
         if provider is None:
@@ -463,6 +380,7 @@ class BaseConnectedInterpreter(_BaseInterpreter[ClientSession]):
             ],
             client_session=client_session,
             interpreter_context=interpreter_context,
+            prompt_reader=prompt_reader,
         )
 
     def get_autocomplete_resolutions(self) -> AutocompleteResolutions:

@@ -65,12 +65,12 @@ class _TextCommand(_InspectCommand):
 
 
 def _interpreter(command: BaseCommand, connected: bool = False) -> _BaseInterpreter:
-    # Dispatch needs no prompt session or live server connection.
-    interpreter = object.__new__(_BaseInterpreter)
-    interpreter.commands = {command.name: command}
-    interpreter.client_session = object.__new__(ClientSession) if connected else None
-    interpreter.interpreter_context = BaseInterpreterContext()
-    return interpreter
+    return _BaseInterpreter(
+        prompt="> ",
+        commands=[command],
+        client_session=object.__new__(ClientSession) if connected else None,
+        interpreter_context=BaseInterpreterContext(),
+    )
 
 
 def _input(command: str, arguments: list[str]) -> ParsedCommand:

@@ -1,0 +1,147 @@
+from argparse import ArgumentParser
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from consortium.client.models.alias_models import Alias
+from consortium.client.models.command_info_model import CommandInfo
+from consortium.client.models.interpreter_signal_models import ContinueSignal
+from consortium.client.repl_interface.autocompletes import Autocomplete
+from consortium.client.repl_interface.base_command import BaseCommand
+from consortium.client.repl_interface.command_registry import CommandRegistry
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture(scope="session")
+def anyio_backend():
+    return "asyncio"
+
+
+class _Command(BaseCommand):
+    name = "inspect"
+    description = "Inspect a value"
+    group = "Test Commands"
+    autocompletes = {
+        Autocomplete.COMMANDS: None,
+        "target": Autocomplete.AGENT_ID,
+    }
+
+    def configure_parser(self, parser: ArgumentParser):
+        parser.add_argument("value", type=int)
+
+    async def run(self, context):
+        return ContinueSignal()
+
+
+async def test_register_and_unregister_keep_commands_info_and_completions_in_sync():
+    registry = CommandRegistry()
+    commands_info = registry.commands_info
+    command = _Command()
+
+    registry.register(command)
+
+    assert isinstance(registry.commands, dict)
+    assert isinstance(commands_info, dict)
+    assert registry.commands == {"inspect": command}
+    assert commands_info == {
+        "inspect": CommandInfo(
+            name="inspect",
+            description="Inspect a value",
+            group="Test Commands",
+            summary=command.summary,
+        )
+    }
+    assert registry.build_completions_dict({Autocomplete.AGENT_ID: ["agent-1"]}) == {
+        "inspect": {"inspect": None, "target": {"agent-1": None}}
+    }
+
+    registry.unregister("inspect")
+    assert registry.commands == {}
+    assert commands_info == {}
+    assert registry.build_completions_dict() == {}
+    with pytest.raises(KeyError):
+        registry.unregister("inspect")
+
+
+async def test_replacing_command_updates_existing_dicts_in_place():
+    original = _Command()
+    registry = CommandRegistry([original])
+    commands = registry.commands
+    commands_info = registry.commands_info
+
+    replacement = _Command()
+    replacement.description = "Replacement description"
+    registry.register(replacement)
+
+    assert commands is registry.commands
+    assert commands_info is registry.commands_info
+    assert commands["inspect"] is replacement
+    assert commands_info["inspect"].description == "Replacement description"
+
+
+async def test_parse_input_string_and_dispatch_builds_context_and_runs_command():
+    command = _Command()
+    command.run = AsyncMock(return_value=ContinueSignal())
+    registry = CommandRegistry([command])
+    factory = Mock(return_value=object())
+
+    parsed_command = registry.parse_input_string(
+        "short '42'", {"short": Alias(command="inspect", is_global=False)}
+    )
+    signal = await registry.dispatch(parsed_command, factory)
+
+    assert isinstance(signal, ContinueSignal)
+    dispatched_command, parsed_args = factory.call_args.args
+    assert dispatched_command is parsed_command
+    assert dispatched_command.command == "inspect"
+    assert dispatched_command.arguments == ["42"]
+    assert dispatched_command.raw_input == "short '42'"
+    assert parsed_args.value == 42
+    command.run.assert_awaited_once_with(context=factory.return_value)
+
+
+async def test_parse_input_string_without_aliases():
+    parsed = CommandRegistry.parse_input_string("inspect '42'")
+
+    assert parsed.command == "inspect"
+    assert parsed.arguments == ["42"]
+    assert parsed.raw_input == "inspect '42'"
+
+
+async def test_unknown_command_does_not_build_context(capsys):
+    registry = CommandRegistry()
+    factory = Mock()
+
+    parsed = registry.parse_input_string("missing")
+    signal = await registry.dispatch(parsed, factory)
+
+    assert isinstance(signal, ContinueSignal)
+    factory.assert_not_called()
+    assert "Command 'missing' not found" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("arguments", ["--help", "", "invalid", "42 --unknown"])
+async def test_argparse_exit_does_not_build_context_or_execute(arguments):
+    command = _Command()
+    command.run = AsyncMock()
+    registry = CommandRegistry([command])
+    factory = Mock()
+
+    parsed = registry.parse_input_string(f"inspect {arguments}")
+    signal = await registry.dispatch(parsed, factory)
+
+    assert isinstance(signal, ContinueSignal)
+    factory.assert_not_called()
+    command.run.assert_not_awaited()
+
+
+async def test_execution_exit_propagates():
+    command = _Command()
+    command.run = AsyncMock(side_effect=SystemExit(7))
+    registry = CommandRegistry([command])
+
+    with pytest.raises(SystemExit) as raised:
+        await registry.dispatch(registry.parse_input_string("inspect 42"), Mock())
+
+    assert raised.value.code == 7

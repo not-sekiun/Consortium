@@ -336,7 +336,9 @@ async def test_subscriptions_and_exit_hook_all_get_cleanup_after_unsubscribe_fai
 
 @pytest.mark.parametrize("phase", ["prompt", "operation"])
 async def test_receiver_failure_interrupts_idle_prompt_even_if_remote_logout_fails(
-    connection, monkeypatch, phase
+    connection,  # noqa: F811
+    monkeypatch,
+    phase,
 ):
     websocket, socket = connection
     instance, service = interpreter(monkeypatch, websocket)
@@ -368,7 +370,9 @@ async def test_receiver_failure_interrupts_idle_prompt_even_if_remote_logout_fai
 
 @pytest.mark.parametrize("signal_type", [ExitClientSignal, ExitClientSessionSignal])
 async def test_intentional_session_close_preserves_exit_command_result(
-    connection, monkeypatch, signal_type
+    connection,  # noqa: F811
+    monkeypatch,
+    signal_type,
 ):
     websocket, _ = connection
     instance, service = interpreter(monkeypatch, websocket)
@@ -408,7 +412,6 @@ async def test_generators_interpreter_entry_lists_generators_and_templates(monke
         unsubscribe_from_events=AsyncMock(),
     )
     session = SimpleNamespace(rest_api=rest_api, websockets_api=websockets_api)
-    monkeypatch.setattr(interpreter_module, "PromptSession", Mock())
     monkeypatch.setattr(generators_module, "display_all_agent_generators", Mock())
     monkeypatch.setattr(generators_module, "display_all_agent_templates", Mock())
 

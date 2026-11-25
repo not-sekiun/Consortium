@@ -144,10 +144,12 @@ async def test_current_session_logout_failure_exits_the_interpreter_without_anot
     session = _session(error)
     service._client_sessions[str(session.client_session_id)] = session
     command = SessionCommand()
-    interpreter = object.__new__(_BaseInterpreter)
-    interpreter.client_session = session
-    interpreter.interpreter_context = BaseInterpreterContext()
-    interpreter.commands = {"session": command}
+    interpreter = _BaseInterpreter(
+        prompt="> ",
+        commands=[command],
+        client_session=session,
+        interpreter_context=BaseInterpreterContext(),
+    )
     interpreter._enter = AsyncMock()
     interpreter._exit = AsyncMock()
     interpreter._loop = AsyncMock()
