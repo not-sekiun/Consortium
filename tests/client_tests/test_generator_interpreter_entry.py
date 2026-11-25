@@ -60,7 +60,6 @@ async def test_generator_entry_displays_lists_only_in_generator_context(
             unsubscribe_from_events=AsyncMock(),
         ),
     )
-    monkeypatch.setattr(base_module, "PromptSession", Mock())
     monkeypatch.setattr(base_module, "print_error", Mock())
     context = (
         BaseInterpreterContext()

@@ -59,7 +59,6 @@ class _Events:
 
 @pytest.fixture
 def session(monkeypatch):
-    monkeypatch.setattr(base_module, "PromptSession", Mock())
     monkeypatch.setattr(base_module, "print_error", Mock())
     rest_api = SimpleNamespace(
         **{
