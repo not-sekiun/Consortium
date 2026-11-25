@@ -2,16 +2,11 @@ from typing import TYPE_CHECKING, Any
 
 from prompt_toolkit import ANSI, HTML
 
-from consortium.client.client_websockets_events_api import EventHandler
 from consortium.client.commands.core_commands import CORE_COMMANDS
 from consortium.client.commands.generators_interpreter_commands import (
     GENERATORS_INTERPRETER_COMMANDS,
 )
 from consortium.client.models.interpreter_context_models import BaseInterpreterContext
-from consortium.client.repl_interface.autocompletes import (
-    Autocomplete,
-    AutocompleteResolutions,
-)
 from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
@@ -32,6 +27,11 @@ COMBINED_GENERATORS_INTERPRETER_CORE_COMMANDS = [
 
 
 class GeneratorsInterpreter(BaseConnectedInterpreter):
+    completion_collections = BaseConnectedInterpreter.completion_collections + (
+        "agent_generators",
+        "agent_templates",
+    )
+
     def __init__(
         self,
         client_session: ClientSession,
@@ -46,10 +46,7 @@ class GeneratorsInterpreter(BaseConnectedInterpreter):
         if commands is None:
             commands = COMBINED_GENERATORS_INTERPRETER_CORE_COMMANDS
 
-        # Runtime data the autocomplete sentinels of this interpreter's commands are
-        # resolved against
-        self._all_agent_generators: list[dict[str, Any]] = []
-        self._all_agent_templates: list[dict[str, Any]] = []
+        self._initial_listing_shown = False
 
         super().__init__(
             prompt=prompt,
@@ -58,96 +55,24 @@ class GeneratorsInterpreter(BaseConnectedInterpreter):
             interpreter_context=interpreter_context,
         )
 
-    async def _get_all_agent_generators_and_agent_templates(self):
-        all_agent_generators = (
-            await self.client_session.rest_api.get_all_agent_generators()
-        )
-        all_agent_templates = (
-            await self.client_session.rest_api.get_all_agent_templates()
-        )
-        return all_agent_generators, all_agent_templates
-
-    def get_autocomplete_resolutions(self) -> AutocompleteResolutions:
-        return super().get_autocomplete_resolutions() | {
-            Autocomplete.AGENT_GENERATOR_ID: [
-                agent_generator["agent_generator_id"]
-                for agent_generator in self._all_agent_generators
-            ],
-            # Every agent generator ID additionally carries the parameter names of that
-            # specific agent generator underneath it
-            Autocomplete.AGENT_GENERATOR_ID_WITH_PARAMETERS: {
-                agent_generator["agent_generator_id"]: dict.fromkeys(
-                    agent_generator["parameters"],
-                )
-                for agent_generator in self._all_agent_generators
-            },
-            Autocomplete.AGENT_TEMPLATE_ID: [
-                agent_template["agent_template_id"]
-                for agent_template in self._all_agent_templates
-            ],
-        }
-
-    def _initialize_autocomplete(
-        self,
-        all_agent_generators: list[dict[str, Any]],
-        all_agent_templates: list[dict[str, Any]],
-    ) -> None:
-        self._all_agent_generators = all_agent_generators
-        self._all_agent_templates = all_agent_templates
-        self.refresh_autocomplete()
-
     @staticmethod
     def _list_all_agent_generators_and_agent_templates(
         all_agent_generators: list[dict[str, Any]],
         all_agent_templates: list[dict[str, Any]],
     ) -> None:
-        display_all_agent_generators(
-            all_agent_generators=all_agent_generators,
-        )
-        display_all_agent_templates(
-            all_agent_templates=all_agent_templates,
-        )
+        display_all_agent_generators(all_agent_generators=all_agent_generators)
+        display_all_agent_templates(all_agent_templates=all_agent_templates)
 
-    async def _agent_generator_created_or_removed_event_handler(
-        self,
-        _event: dict[str, Any],
-    ) -> None:
-        (
-            all_agent_generators,
-            all_agent_templates,
-        ) = await self._get_all_agent_generators_and_agent_templates()
-        self._initialize_autocomplete(
-            all_agent_generators=all_agent_generators,
-            all_agent_templates=all_agent_templates,
-        )
-
-    # Single source of truth for this interpreter's event subscriptions, so that setup
-    # and teardown can never drift apart. The payload events are subscribed to by
-    # `BaseConnectedInterpreter` on behalf of every connected interpreter.
-    def _get_event_handlers(self) -> dict[str, EventHandler]:
-        return {
-            "AGENT_GENERATOR_CREATED": (
-                self._agent_generator_created_or_removed_event_handler
-            ),
-            "AGENT_GENERATOR_REMOVED": (
-                self._agent_generator_created_or_removed_event_handler
-            ),
-        }
-
-    async def _setup_event_handlers(self) -> None:
-        await self._subscribe_to_events(self._get_event_handlers())
+    def on_completion_data_updated(self, collection: str) -> None:
+        if not self._initial_listing_shown and all(
+            self._completion_data.has_snapshot(name)
+            for name in ("agent_generators", "agent_templates")
+        ):
+            self._initial_listing_shown = True
+            self._list_all_agent_generators_and_agent_templates(
+                all_agent_generators=self._completion_data.rows("agent_generators"),
+                all_agent_templates=self._completion_data.rows("agent_templates"),
+            )
 
     async def on_enter(self) -> None:
-        (
-            all_agent_generators,
-            all_agent_templates,
-        ) = await self._get_all_agent_generators_and_agent_templates()
-        self._initialize_autocomplete(
-            all_agent_generators=all_agent_generators,
-            all_agent_templates=all_agent_templates,
-        )
-        await self._setup_event_handlers()
-        self._list_all_agent_generators_and_agent_templates(
-            all_agent_generators=all_agent_generators,
-            all_agent_templates=all_agent_templates,
-        )
+        self.on_completion_data_updated("agent_generators")

@@ -8,10 +8,6 @@ from consortium.client.commands.agents_interpreter_commands import (
 )
 from consortium.client.commands.core_commands import CORE_COMMANDS
 from consortium.client.models.interpreter_context_models import BaseInterpreterContext
-from consortium.client.repl_interface.autocompletes import (
-    Autocomplete,
-    AutocompleteResolutions,
-)
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
@@ -29,16 +25,17 @@ COMBINED_AGENTS_INTERPRETER_CORE_COMMANDS = [
 
 
 class AgentsInterpreter(BaseConnectedInterpreter):
+    completion_collections = BaseConnectedInterpreter.completion_collections + (
+        "agents",
+        "tasks",
+    )
+
     def __init__(
         self,
         client_session: ClientSession,
         interpreter_context: BaseInterpreterContext,
     ):
-        # Runtime IDs the autocomplete sentinels of this interpreter's commands are
-        # resolved against. Held as dictionaries so that the event handlers can add and
-        # remove single IDs while preserving insertion order.
-        self._agent_ids: dict[str, None] = {}
-        self._task_ids: dict[str, None] = {}
+        self._initial_listing_shown = False
 
         super().__init__(
             prompt=ANSI(
@@ -51,75 +48,23 @@ class AgentsInterpreter(BaseConnectedInterpreter):
             interpreter_context=interpreter_context,
         )
 
-    def get_autocomplete_resolutions(self) -> AutocompleteResolutions:
-        return super().get_autocomplete_resolutions() | {
-            Autocomplete.AGENT_ID: self._agent_ids,
-            Autocomplete.AGENT_TASK_ID: self._task_ids,
-        }
-
-    async def _initialize_autocompleter(
-        self,
-        all_agents: list[dict[str, Any]],
-    ) -> None:
-        all_tasks = await self.client_session.rest_api.get_all_agent_tasks()
-
-        self._agent_ids = dict.fromkeys(agent["agent_id"] for agent in all_agents)
-        self._task_ids = dict.fromkeys(task["task_id"] for task in all_tasks)
-
-        self.refresh_autocomplete()
-
-    async def _agent_tasked_event_handler(
-        self,
-        event: dict[str, Any],
-    ) -> None:
-        task = event["data"]["task"]
-        self._task_ids[task["task_id"]] = None
-        self.refresh_autocomplete()
-
-    async def _task_deleted_event_handler(
-        self,
-        event: dict[str, Any],
-    ) -> None:
-        task = event["data"]
-        self._task_ids.pop(task["task_id"], None)
-        self.refresh_autocomplete()
-
-    async def _agent_registered_event_handler(
-        self,
-        event: dict[str, Any],
-    ) -> None:
+    async def _agent_registered_event_handler(self, event: dict[str, Any]) -> None:
         agent = event["data"]
         print_success(f"New agent '{agent['name']}' ({agent['agent_id']}) checked in")
 
-        self._agent_ids[agent["agent_id"]] = None
-        self.refresh_autocomplete()
-
-    async def _agent_deleted_event_handler(
-        self,
-        event: dict[str, Any],
-    ) -> None:
-        # Task records are globally owned and remain queryable after their agent is
-        # deleted, so only the agent ID is removed from completion.
-        agent = event["data"]
-        self._agent_ids.pop(agent["agent_id"], None)
-        self.refresh_autocomplete()
-
-    # Single source of truth for this interpreter's event subscriptions, so that setup
-    # and teardown can never drift apart. The asset and artifact events are subscribed
-    # to by `BaseConnectedInterpreter` on behalf of every connected interpreter.
     def _get_event_handlers(self) -> dict[str, EventHandler]:
-        return {
-            "AGENT_REGISTERED": self._agent_registered_event_handler,
-            "AGENT_TASKED": self._agent_tasked_event_handler,
-            "AGENT_DELETED": self._agent_deleted_event_handler,
-            "TASK_DELETED": self._task_deleted_event_handler,
-        }
+        return {"AGENT_REGISTERED": self._agent_registered_event_handler}
 
     async def _setup_event_handlers(self) -> None:
         await self._subscribe_to_events(self._get_event_handlers())
 
+    def on_completion_data_updated(self, collection: str) -> None:
+        if not self._initial_listing_shown and self._completion_data.has_snapshot(
+            "agents"
+        ):
+            self._initial_listing_shown = True
+            display_all_agents(all_agents=self._completion_data.rows("agents"))
+
     async def on_enter(self) -> None:
-        all_agents = await self.client_session.rest_api.get_all_agents()
-        await self._initialize_autocompleter(all_agents=all_agents)
         await self._setup_event_handlers()
-        display_all_agents(all_agents=all_agents)
+        self.on_completion_data_updated("agents")

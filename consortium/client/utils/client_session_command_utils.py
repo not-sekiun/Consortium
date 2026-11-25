@@ -98,6 +98,14 @@ async def display_client_session_info(
 
     own_user_info = await client_session.rest_api.get_own_user_info()
     server_release = await client_session.rest_api.get_server_release()
+    release_description = f"v{server_release['version']} ({server_release['codename']})"
+    if server_release["datetime_released"] is None:
+        release_description += " (release date unknown)"
+    else:
+        release_description += (
+            " released "
+            f"{format_datetime_as_human_readable_str(datetime_str=server_release['datetime_released'])}"
+        )
 
     table = Table(title="Client Session Information", highlight=True)
     table.add_column("Information")
@@ -123,11 +131,7 @@ async def display_client_session_info(
         if client_session.datetime_connected is not None
         else "N/A",  # The else block should technically never fire
     )
-    table.add_row(
-        "Server Release",
-        f"v{server_release['version']} ({server_release['codename']}) released "
-        f"{format_datetime_as_human_readable_str(datetime_str=server_release['datetime_released'])}",
-    )
+    table.add_row("Server Release", release_description)
     console.print(table, "")
 
 
