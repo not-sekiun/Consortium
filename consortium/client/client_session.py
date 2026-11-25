@@ -6,7 +6,8 @@ from consortium.client.client_websockets_events_api import (
     WebsocketsEventsAPI,
 )
 from consortium.client.exceptions.client_session_exceptions import (
-    ClientSessionAlreadyConnectedException,
+    ClientSessionAlreadyConnectedError,
+    ClientSessionNotConnectedError,
 )
 from consortium.client.exceptions.rest_api_exceptions import RestAPINotLoggedInError
 
@@ -45,7 +46,7 @@ class ClientSession:
 
     async def connect(self):
         if self.connected:
-            raise ClientSessionAlreadyConnectedException
+            raise ClientSessionAlreadyConnectedError
 
         try:
             await self.rest_api.connect()
@@ -75,6 +76,9 @@ class ClientSession:
                 self.connected = False
 
     async def disconnect(self) -> None:
+        if not self.connected:
+            raise ClientSessionNotConnectedError
+
         try:
             await self.websockets_api.close()
         finally:
