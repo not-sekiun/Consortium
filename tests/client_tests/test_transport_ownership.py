@@ -320,29 +320,40 @@ async def test_interpreter_cleanup_runs_after_every_exit(monkeypatch, phase):
 
 
 async def test_subscriptions_and_exit_hook_all_get_cleanup_after_unsubscribe_failure():
+    class _ListeningInterpreter(BaseConnectedInterpreter):
+        def get_event_handlers(self):
+            return {"CUSTOM_EVENT": AsyncMock()}
+
     websocket = SimpleNamespace(
         connected=True,
+        subscribe_to_events=AsyncMock(),
         unsubscribe_from_events=AsyncMock(side_effect=[OSError("failed"), None]),
     )
-    rest_api = SimpleNamespace()
+    rest_api = SimpleNamespace(
+        get_all_assets=AsyncMock(return_value=[]),
+        get_all_artifacts=AsyncMock(return_value=[]),
+        get_all_payloads=AsyncMock(return_value=[]),
+    )
     session = SimpleNamespace(
         rest_api=rest_api,
         websockets_api=websocket,
         completion_store=CompletionStore(rest_api, websocket),
     )
-    instance = BaseConnectedInterpreter(
+    instance = _ListeningInterpreter(
         prompt="> ",
         commands=[],
         client_session=session,
         interpreter_context=SimpleNamespace(aliases={}, resource_commands=[]),
     )
-    instance._event_subscriptions = [{"FIRST": AsyncMock()}, {"SECOND": AsyncMock()}]
     instance.on_exit = AsyncMock()
+    await instance._enter()
+    await instance._completion_store.wait_idle()
     with pytest.raises(OSError):
         await instance._exit()
     assert websocket.unsubscribe_from_events.await_count == 2
     instance.on_exit.assert_awaited_once()
-    assert instance._event_subscriptions == []
+    assert not instance._completion_store.is_active
+    assert instance._event_handlers == {}
 
 
 @pytest.mark.parametrize("phase", ["prompt", "operation"])
@@ -436,7 +447,6 @@ async def test_generators_interpreter_entry_lists_generators_and_templates(monke
     )
     try:
         await instance._enter()
-        await instance._completion_store.wait_idle()
 
         generators_module.display_all_agent_generators.assert_called_once_with(
             all_agent_generators=generators
@@ -444,5 +454,6 @@ async def test_generators_interpreter_entry_lists_generators_and_templates(monke
         generators_module.display_all_agent_templates.assert_called_once_with(
             all_agent_templates=templates
         )
+        await instance._completion_store.wait_idle()
     finally:
         await instance._exit()

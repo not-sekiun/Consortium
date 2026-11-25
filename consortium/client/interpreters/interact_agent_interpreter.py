@@ -147,12 +147,8 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
                 )
             )
 
-    def _get_event_handlers(self) -> dict[str, EventHandler]:
+    def get_event_handlers(self) -> dict[str, EventHandler]:
         return {"AGENT_TASK_COMPLETED": self._agent_task_completed_event_handler}
-
-    async def _setup_event_handlers(self) -> None:
-        await self._subscribe_to_events(self._get_event_handlers())
 
     async def on_enter(self) -> None:
         await self._register_agent_capability_commands()
-        await self._setup_event_handlers()

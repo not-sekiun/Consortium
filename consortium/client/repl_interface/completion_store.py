@@ -35,28 +35,28 @@ class _CollectionSpec:
     events: tuple[str, ...] = ()
     parameter_resolution: Autocomplete | None = None
 
-    def index_rows(self, rows: Any) -> dict[str, dict[str, Any]]:
-        snapshot: dict[str, dict[str, Any]] = {}
+    def empty_resolutions(self) -> AutocompleteResolutions:
+        resolutions: dict[Autocomplete, Any] = {self.resolution: []}
+        if self.parameter_resolution is not None:
+            resolutions[self.parameter_resolution] = {}
+        return resolutions
+
+    def build_resolutions(self, rows: Any) -> AutocompleteResolutions:
+        identifiers: dict[str, None] = {}
+        parameters: dict[str, dict[str, None]] = {}
         for row in rows:
             identifier = row[self.identifier]
             if not isinstance(identifier, str):
                 raise ValueError("Completion identifiers must be strings.")
-            if self.parameter_resolution is not None and not isinstance(
-                row["parameters"], dict
-            ):
-                raise ValueError("Completion parameters must be an object.")
-            snapshot[identifier] = row
-        return snapshot
-
-    def build_resolutions(
-        self, snapshot: dict[str, dict[str, Any]]
-    ) -> AutocompleteResolutions:
-        resolutions: dict[Autocomplete, Any] = {self.resolution: list(snapshot)}
+            identifiers[identifier] = None
+            if self.parameter_resolution is not None:
+                row_parameters = row["parameters"]
+                if not isinstance(row_parameters, dict):
+                    raise ValueError("Completion parameters must be an object.")
+                parameters[identifier] = dict.fromkeys(row_parameters)
+        resolutions: dict[Autocomplete, Any] = {self.resolution: list(identifiers)}
         if self.parameter_resolution is not None:
-            resolutions[self.parameter_resolution] = {
-                identifier: dict.fromkeys(row["parameters"])
-                for identifier, row in snapshot.items()
-            }
+            resolutions[self.parameter_resolution] = parameters
         return resolutions
 
 
@@ -127,7 +127,7 @@ class CompletionStore:
     def __init__(self, rest_api: RestAPI, websockets_api: WebsocketsEventsAPI):
         self._rest_api = rest_api
         self._websockets_api = websockets_api
-        self._snapshots: dict[CompletionCollection, dict[str, dict[str, Any]]] = {}
+        self._snapshots: dict[CompletionCollection, AutocompleteResolutions] = {}
         self._dirty: dict[CompletionCollection, None] = {}
         self._handlers: dict[str, EventHandler] = {}
         self._refresh_task: asyncio.Task[None] | None = None
@@ -140,21 +140,16 @@ class CompletionStore:
     def is_active(self) -> bool:
         return self._active
 
-    def get_rows(self, collection: CompletionCollection) -> list[dict[str, Any]]:
-        return list(self._snapshots.get(collection, {}).values())
-
-    def has_snapshot(self, collection: CompletionCollection) -> bool:
-        return collection in self._snapshots
-
     def get_resolutions(
         self, collections: Iterable[CompletionCollection]
     ) -> AutocompleteResolutions:
         resolutions: dict[Autocomplete, Any] = {}
         for collection in collections:
-            spec = _COLLECTIONS[collection]
-            resolutions.update(
-                spec.build_resolutions(self._snapshots.get(collection, {}))
-            )
+            snapshot = self._snapshots.get(collection)
+            if snapshot is None:
+                resolutions.update(_COLLECTIONS[collection].empty_resolutions())
+            else:
+                resolutions.update(snapshot)
         return resolutions
 
     def _make_event_handler(
@@ -211,7 +206,7 @@ class CompletionStore:
                 spec = _COLLECTIONS[key]
                 try:
                     rows = await spec.fetch(self._rest_api)
-                    snapshot = spec.index_rows(rows)
+                    snapshot = spec.build_resolutions(rows)
                 except Exception as exc:
                     if (
                         self._active

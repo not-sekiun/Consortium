@@ -12,6 +12,7 @@ from consortium.client.models.interpreter_context_models import (
     BaseInterpreterContext,
     UseAgentTemplateInterpreterContext,
 )
+from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.completion_store import (
     CompletionCollection,
     CompletionStore,
@@ -77,7 +78,6 @@ async def test_generator_entry_displays_lists_only_in_generator_context(
 
     try:
         await interpreter._enter()
-        await interpreter._completion_store.wait_idle()
 
         output = capsys.readouterr().out
         if shows_listing:
@@ -87,16 +87,16 @@ async def test_generator_entry_displays_lists_only_in_generator_context(
             assert "TplOne" in output
         else:
             assert output == ""
-        assert (
-            interpreter._completion_store.get_rows(
-                CompletionCollection.AGENT_GENERATORS
-            )
-            == generators
+
+        await interpreter._completion_store.wait_idle()
+        resolutions = interpreter._completion_store.get_resolutions(
+            [
+                CompletionCollection.AGENT_GENERATORS,
+                CompletionCollection.AGENT_TEMPLATES,
+            ]
         )
-        assert (
-            interpreter._completion_store.get_rows(CompletionCollection.AGENT_TEMPLATES)
-            == templates
-        )
+        assert resolutions[Autocomplete.AGENT_GENERATOR_ID] == ["gen-1"]
+        assert resolutions[Autocomplete.AGENT_TEMPLATE_ID] == ["tpl-1"]
         base_module.print_error.assert_not_called()
         session.websockets_api.subscribe_to_events.assert_awaited_once()
 
@@ -107,4 +107,4 @@ async def test_generator_entry_displays_lists_only_in_generator_context(
 
     session.websockets_api.unsubscribe_from_events.assert_awaited_once()
     assert not interpreter._completion_store.is_active
-    assert interpreter._event_subscriptions == []
+    assert interpreter._event_handlers == {}

@@ -36,8 +36,6 @@ class AgentsInterpreter(BaseConnectedInterpreter):
         client_session: ClientSession,
         interpreter_context: BaseInterpreterContext,
     ):
-        self._initial_listing_shown = False
-
         super().__init__(
             prompt=ANSI(
                 format_rich_text_as_ansi(
@@ -53,21 +51,9 @@ class AgentsInterpreter(BaseConnectedInterpreter):
         agent = event["data"]
         print_success(f"New agent '{agent['name']}' ({agent['agent_id']}) checked in")
 
-    def _get_event_handlers(self) -> dict[str, EventHandler]:
+    def get_event_handlers(self) -> dict[str, EventHandler]:
         return {"AGENT_REGISTERED": self._agent_registered_event_handler}
 
-    async def _setup_event_handlers(self) -> None:
-        await self._subscribe_to_events(self._get_event_handlers())
-
-    def on_completion_data_updated(self, collection: CompletionCollection) -> None:
-        if not self._initial_listing_shown and self._completion_store.has_snapshot(
-            CompletionCollection.AGENTS
-        ):
-            self._initial_listing_shown = True
-            display_all_agents(
-                all_agents=self._completion_store.get_rows(CompletionCollection.AGENTS)
-            )
-
     async def on_enter(self) -> None:
-        await self._setup_event_handlers()
-        self.on_completion_data_updated(CompletionCollection.AGENTS)
+        all_agents = await self.client_session.rest_api.get_all_agents()
+        display_all_agents(all_agents=all_agents)
