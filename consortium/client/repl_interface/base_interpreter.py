@@ -46,10 +46,7 @@ from consortium.client.repl_interface.base_command import (
 )
 from consortium.client.repl_interface.command_registry import CommandRegistry
 from consortium.client.repl_interface.completion_store import CompletionCollection
-from consortium.client.repl_interface.custom_completer import (
-    CompletionsDict,
-    CustomCompleter,
-)
+from consortium.client.repl_interface.custom_completer import CustomCompleter
 from consortium.client.repl_interface.parser import ParsedCommand
 from consortium.client.repl_interface.prompt_reader import PromptMessage, PromptReader
 from consortium.client.utils.lifecycle_utils import complete_cleanup
@@ -73,7 +70,7 @@ class _BaseInterpreter[TClientSession: (ClientSession, None)]:
         self.command_registry = CommandRegistry(commands)
         self.interpreter_context.commands_info = self.command_registry.commands_info
         self.completer = CustomCompleter(
-            completions_dict=self.build_completions_dict(),
+            completions_dict=self.command_registry.build_completions_dict(),
         )
         self.prompt_reader = (
             prompt_reader
@@ -117,21 +114,6 @@ class _BaseInterpreter[TClientSession: (ClientSession, None)]:
             f"Logged in as: {self.client_session.username}</b>",
         )
 
-    async def _get_complete_input(self) -> str:
-        return await self.prompt_reader.read_complete_input()
-
-    def _parse_input_string(self, input_string: str) -> ParsedCommand:
-        return self.command_registry.parse_input_string(
-            input_string, self.interpreter_context.aliases
-        )
-
-    async def _dispatch_command(
-        self, parsed_command: ParsedCommand
-    ) -> InterpreterSignal:
-        return await self.command_registry.dispatch(
-            parsed_command, self._build_command_context
-        )
-
     def _build_command_context(
         self, parsed_command: ParsedCommand, parsed_args: Namespace
     ) -> ConnectedContext | DisconnectedContext:
@@ -154,12 +136,6 @@ class _BaseInterpreter[TClientSession: (ClientSession, None)]:
             )
         )
 
-    def build_completions_dict(
-        self,
-        resolutions: AutocompleteResolutions | None = None,
-    ) -> CompletionsDict:
-        return self.command_registry.build_completions_dict(resolutions)
-
     # The values this interpreter's commands declare their autocompletes against.
     # Overridden by interpreters that hold runtime data, calling `super()` first when
     # they extend another interpreter's resolutions. The client session IDs are resolved
@@ -176,7 +152,7 @@ class _BaseInterpreter[TClientSession: (ClientSession, None)]:
     # Called by interpreters whenever the data behind their sentinels changes
     def refresh_autocomplete(self) -> None:
         self.completer.set_completions_dict(
-            self.build_completions_dict(
+            self.command_registry.build_completions_dict(
                 resolutions=self.get_autocomplete_resolutions(),
             ),
         )
@@ -262,12 +238,14 @@ class _BaseInterpreter[TClientSession: (ClientSession, None)]:
                 try:
                     await self._loop()
 
-                    input_string = await self._get_complete_input()
+                    input_string = await self.prompt_reader.read_complete_input()
                     if not input_string:
                         continue
-                    parsed_command = self._parse_input_string(input_string=input_string)
-                    interpreter_signal = await self._dispatch_command(
-                        parsed_command=parsed_command,
+                    parsed_command = self.command_registry.parse_input_string(
+                        input_string, self.interpreter_context.aliases
+                    )
+                    interpreter_signal = await self.command_registry.dispatch(
+                        parsed_command, self._build_command_context
                     )
                     match interpreter_signal:
                         case ContinueSignal():

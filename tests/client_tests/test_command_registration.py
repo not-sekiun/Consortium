@@ -87,6 +87,15 @@ def _interaction(capability_names):
     )
 
 
+async def _run_input(interpreter, raw_input):
+    parsed = interpreter.command_registry.parse_input_string(
+        raw_input, interpreter.interpreter_context.aliases
+    )
+    return await interpreter.command_registry.dispatch(
+        parsed, interpreter._build_command_context
+    )
+
+
 async def test_metadata_uses_the_actual_command_with_constructor_dependencies(capsys):
     constructions = []
     dependency = object()
@@ -119,14 +128,10 @@ async def test_metadata_uses_the_actual_command_with_constructor_dependencies(ca
     assert info.description == "Configured instance"
     assert "usage: dependent" in info.summary
     assert "configured_value" in info.summary
-    await interpreter._dispatch_command(
-        interpreter._parse_input_string("help dependent")
-    )
+    await _run_input(interpreter, "help dependent")
     assert "configured_value" in capsys.readouterr().out
     assert isinstance(
-        await interpreter._dispatch_command(
-            interpreter._parse_input_string("dependent value")
-        ),
+        await _run_input(interpreter, "dependent value"),
         ContinueSignal,
     )
     assert constructions == [dependency]
@@ -181,7 +186,8 @@ async def test_connected_interpreter_accepts_an_injected_prompt_reader():
         prompt_reader=reader,
     )
 
-    assert await interpreter._get_complete_input() == "help"
+    assert interpreter.prompt_reader is reader
+    assert await interpreter.prompt_reader.read_complete_input() == "help"
     reader.read_complete_input.assert_awaited_once()
 
 
@@ -205,16 +211,14 @@ async def test_capability_collisions_leave_shared_commands_unchanged(capsys):
     assert {"help", "help_1", "help_2"} <= _completion_names(interpreter)
 
     capsys.readouterr()
-    await interpreter._dispatch_command(interpreter._parse_input_string("help help_2"))
+    await _run_input(interpreter, "help help_2")
     assert "usage: help_2" in capsys.readouterr().out
-    await interpreter._dispatch_command(
-        interpreter._parse_input_string("help_2 --help-full")
-    )
+    await _run_input(interpreter, "help_2 --help-full")
     output = capsys.readouterr().out
     assert "usage: help_2" in output
     assert "help_2 --<option>" in output
 
-    await interpreter._dispatch_command(interpreter._parse_input_string("help_2"))
+    await _run_input(interpreter, "help_2")
     interpreter.client_session.rest_api.task_agent_by_agent_id.assert_awaited_once_with(
         agent_id="agent", command="help", arguments={}
     )
@@ -251,7 +255,7 @@ async def test_effective_invocation_name_reaches_command_context():
     command = interpreter.commands["help_1"]
     command.run = AsyncMock(return_value=ContinueSignal())
 
-    await interpreter._dispatch_command(interpreter._parse_input_string("help_1"))
+    await _run_input(interpreter, "help_1")
 
     assert command.run.call_args.kwargs["context"].command == "help_1"
 

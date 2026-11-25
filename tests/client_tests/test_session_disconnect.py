@@ -144,21 +144,24 @@ async def test_current_session_logout_failure_exits_the_interpreter_without_anot
     session = _session(error)
     service._client_sessions[str(session.client_session_id)] = session
     command = SessionCommand()
+    reader = SimpleNamespace(
+        read_complete_input=AsyncMock(return_value="session disconnect")
+    )
     interpreter = _BaseInterpreter(
         prompt="> ",
         commands=[command],
         client_session=session,
         interpreter_context=BaseInterpreterContext(),
+        prompt_reader=reader,
     )
     interpreter._enter = AsyncMock()
     interpreter._exit = AsyncMock()
     interpreter._loop = AsyncMock()
-    interpreter._get_complete_input = AsyncMock(return_value="session disconnect")
 
     signal = await asyncio.wait_for(interpreter.run(), 1)
 
     assert isinstance(signal, ExitClientSessionSignal)
-    interpreter._get_complete_input.assert_awaited_once()
+    reader.read_complete_input.assert_awaited_once()
     interpreter._exit.assert_awaited_once()
     assert service.get_all_client_sessions() == []
     assert helper_module.print_error.call_args.kwargs["exc"] is error

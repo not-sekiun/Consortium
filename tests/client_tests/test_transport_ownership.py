@@ -15,6 +15,7 @@ from consortium.client.exceptions.rest_api_exceptions import (
     InvalidServerRestAPILoginResponseError,
     RestAPIOperationError,
 )
+from consortium.client.models.interpreter_context_models import BaseInterpreterContext
 from consortium.client.models.interpreter_signal_models import (
     ExitClientSessionSignal,
     ExitClientSignal,
@@ -291,12 +292,17 @@ def interpreter(monkeypatch, websocket=None):
     instance.client_session = SimpleNamespace(
         client_session_id="session", websockets_api=websocket
     )
+    instance.interpreter_context = BaseInterpreterContext()
     instance._enter = AsyncMock()
     instance._exit = AsyncMock()
     instance._loop = AsyncMock()
-    instance._get_complete_input = AsyncMock(return_value="command")
-    instance._parse_input_string = Mock()
-    instance._dispatch_command = AsyncMock(return_value=SwitchHomeInterpreterSignal())
+    instance.prompt_reader = SimpleNamespace(
+        read_complete_input=AsyncMock(return_value="command")
+    )
+    instance.command_registry = SimpleNamespace(
+        parse_input_string=Mock(),
+        dispatch=AsyncMock(return_value=SwitchHomeInterpreterSignal()),
+    )
     service = SimpleNamespace(remove_client_session_by_client_session_id=AsyncMock())
     monkeypatch.setattr(interpreter_module, "_client_sessions_service", service)
     monkeypatch.setattr(interpreter_module, "print_error", Mock())
@@ -313,7 +319,7 @@ async def test_interpreter_cleanup_runs_after_every_exit(monkeypatch, phase):
     if phase == "entry":
         instance._enter.side_effect = cause
     else:
-        instance._dispatch_command.side_effect = cause
+        instance.command_registry.dispatch.side_effect = cause
     with pytest.raises(type(cause)):
         await instance.run()
     instance._exit.assert_awaited_once()
@@ -371,14 +377,13 @@ async def test_receiver_failure_interrupts_idle_prompt_even_if_remote_logout_fai
         await asyncio.Event().wait()
 
     if phase == "prompt":
-        instance._get_complete_input = prompt
+        instance.prompt_reader.read_complete_input = prompt
     else:
-        instance._dispatch_command.side_effect = lambda **_kwargs: None
 
-        async def command(**_kwargs):
+        async def command(*_args, **_kwargs):
             await prompt()
 
-        instance._dispatch_command.side_effect = command
+        instance.command_registry.dispatch.side_effect = command
     service.remove_client_session_by_client_session_id.side_effect = (
         RestAPIOperationError(503, "UNAVAILABLE", "Unavailable", None)
     )
@@ -399,12 +404,12 @@ async def test_intentional_session_close_preserves_exit_command_result(
     websocket, _ = connection
     instance, service = interpreter(monkeypatch, websocket)
 
-    async def dispatch(**_kwargs):
+    async def dispatch(*_args, **_kwargs):
         await websocket.close()
         await asyncio.sleep(0)
         return signal_type()
 
-    instance._dispatch_command.side_effect = dispatch
+    instance.command_registry.dispatch.side_effect = dispatch
     assert isinstance(await instance.run(), signal_type)
     service.remove_client_session_by_client_session_id.assert_not_awaited()
     instance._exit.assert_awaited_once()

@@ -81,6 +81,20 @@ def _input(command: str, arguments: list[str]) -> ParsedCommand:
     )
 
 
+def _parse(interpreter: _BaseInterpreter, raw_input: str) -> ParsedCommand:
+    return interpreter.command_registry.parse_input_string(
+        raw_input, interpreter.interpreter_context.aliases
+    )
+
+
+async def _dispatch(
+    interpreter: _BaseInterpreter, parsed_command: ParsedCommand
+) -> InterpreterSignal:
+    return await interpreter.command_registry.dispatch(
+        parsed_command, interpreter._build_command_context
+    )
+
+
 @pytest.mark.parametrize("connected", [False, True])
 async def test_dispatch_parses_once_and_supplies_the_execution_context(connected):
     command = _InspectCommand()
@@ -89,7 +103,7 @@ async def test_dispatch_parses_once_and_supplies_the_execution_context(connected
     interpreter = _interpreter(command, connected=connected)
     parsed_command = _input(command.name, ["42"])
 
-    signal = await interpreter._dispatch_command(parsed_command)
+    signal = await _dispatch(interpreter, parsed_command)
 
     command.parse_arguments.assert_called_once_with(["42"])
     command.run.assert_awaited_once()
@@ -116,8 +130,8 @@ async def test_alias_input_is_tokenized_parsed_and_dispatched(connected):
     )
     raw_input = "short '42'"
 
-    parsed_command = interpreter._parse_input_string(input_string=raw_input)
-    signal = await interpreter._dispatch_command(parsed_command=parsed_command)
+    parsed_command = _parse(interpreter, raw_input)
+    signal = await _dispatch(interpreter, parsed_command)
 
     command.run.assert_awaited_once()
     context = command.run.call_args.kwargs["context"]
@@ -144,7 +158,7 @@ async def test_dispatch_returns_to_the_prompt_without_executing(
     command.run = AsyncMock()
     interpreter = _interpreter(command)
 
-    signal = await interpreter._dispatch_command(_input(command.name, arguments))
+    signal = await _dispatch(interpreter, _input(command.name, arguments))
 
     assert isinstance(signal, ContinueSignal)
     command.run.assert_not_awaited()
@@ -175,8 +189,8 @@ async def test_argument_content_survives_alias_expansion_and_dispatch(
         command="text", is_global=False
     )
 
-    parsed_command = interpreter._parse_input_string(raw_input)
-    await interpreter._dispatch_command(parsed_command)
+    parsed_command = _parse(interpreter, raw_input)
+    await _dispatch(interpreter, parsed_command)
 
     context = command.run.call_args.kwargs["context"]
     assert context.arguments == expected
@@ -190,7 +204,7 @@ async def test_dispatch_does_not_swallow_an_exit_from_execution():
     interpreter = _interpreter(command)
 
     with pytest.raises(SystemExit) as raised:
-        await interpreter._dispatch_command(_input(command.name, ["42"]))
+        await _dispatch(interpreter, _input(command.name, ["42"]))
 
     assert raised.value.code == 7
 
@@ -210,7 +224,7 @@ async def test_dispatch_runs_custom_argument_validation(
     command.run = AsyncMock()
     interpreter = _interpreter(command)
 
-    signal = await interpreter._dispatch_command(_input(command.name, arguments))
+    signal = await _dispatch(interpreter, _input(command.name, arguments))
 
     assert isinstance(signal, ContinueSignal)
     command.run.assert_not_awaited()
@@ -237,7 +251,7 @@ async def test_full_help_needs_no_required_arguments_and_restores_epilog(
     command.run = AsyncMock()
     interpreter = _interpreter(command)
 
-    signal = await interpreter._dispatch_command(_input(command.name, ["--help-full"]))
+    signal = await _dispatch(interpreter, _input(command.name, ["--help-full"]))
 
     assert isinstance(signal, ContinueSignal)
     command.run.assert_not_awaited()

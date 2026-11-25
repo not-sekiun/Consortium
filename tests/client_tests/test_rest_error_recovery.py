@@ -11,6 +11,7 @@ from consortium.client.exceptions.rest_api_exceptions import (
     RestAPIOperationError,
     RestAPIProtocolError,
 )
+from consortium.client.models.interpreter_context_models import BaseInterpreterContext
 from consortium.client.models.interpreter_signal_models import (
     ExitClientSessionSignal,
     ExitClientSignal,
@@ -31,12 +32,17 @@ def anyio_backend():
 def interpreter(monkeypatch):
     interpreter = object.__new__(_BaseInterpreter)
     interpreter.client_session = SimpleNamespace(client_session_id="session")
+    interpreter.interpreter_context = BaseInterpreterContext()
     interpreter._enter = AsyncMock()
     interpreter._exit = AsyncMock()
     interpreter._loop = AsyncMock()
-    interpreter._get_complete_input = AsyncMock(return_value="command")
-    interpreter._parse_input_string = Mock()
-    interpreter._dispatch_command = AsyncMock()
+    interpreter.prompt_reader = SimpleNamespace(
+        read_complete_input=AsyncMock(return_value="command")
+    )
+    interpreter.command_registry = SimpleNamespace(
+        parse_input_string=Mock(),
+        dispatch=AsyncMock(),
+    )
     service = Mock()
     service.remove_client_session_by_client_session_id = AsyncMock()
     monkeypatch.setattr(interpreter_module, "_client_sessions_service", service)
@@ -48,21 +54,23 @@ def interpreter(monkeypatch):
 async def test_protocol_error_returns_to_the_prompt(interpreter):
     interpreter, service = interpreter
     signal = SwitchHomeInterpreterSignal()
-    interpreter._dispatch_command.side_effect = [
+    interpreter.command_registry.dispatch.side_effect = [
         RestAPIProtocolError("GET", URL, 200, "Invalid JSON"),
         signal,
     ]
 
     assert await interpreter.run() is signal
 
-    assert interpreter._dispatch_command.await_count == 2
+    assert interpreter.command_registry.dispatch.await_count == 2
     interpreter._exit.assert_awaited_once()
     service.remove_client_session_by_client_session_id.assert_not_awaited()
 
 
 async def test_transport_error_uses_connection_loss_recovery(interpreter):
     interpreter, service = interpreter
-    interpreter._dispatch_command.side_effect = RestAPIConnectionError("GET", URL)
+    interpreter.command_registry.dispatch.side_effect = RestAPIConnectionError(
+        "GET", URL
+    )
 
     assert isinstance(await interpreter.run(), ExitClientSessionSignal)
 
@@ -84,7 +92,7 @@ async def test_entry_errors_return_a_valid_signal(interpreter, error):
 
     assert isinstance(await interpreter.run(), ExitClientSessionSignal)
 
-    interpreter._dispatch_command.assert_not_awaited()
+    interpreter.command_registry.dispatch.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
