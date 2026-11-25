@@ -4,8 +4,8 @@ import os
 import pathlib
 import uuid
 import zipfile
-from collections.abc import AsyncIterator, Callable, Iterator
-from contextlib import AsyncExitStack, contextmanager
+from collections.abc import AsyncGenerator, Callable, Iterator
+from contextlib import aclosing, contextmanager
 from typing import IO
 
 from rich.progress import (
@@ -33,7 +33,7 @@ from rich.progress import (
 # created in the destination's own directory so that the move is a rename within one
 # filesystem rather than a copy, and is removed again if anything goes wrong.
 async def download_resource_stream_to_file(
-    resource_stream: AsyncIterator[bytes],
+    resource_stream: AsyncGenerator[bytes],
     output_file_path: pathlib.Path,
     total_size_bytes: int | None = None,
 ) -> None:
@@ -42,10 +42,7 @@ async def download_resource_stream_to_file(
     )
 
     try:
-        async with AsyncExitStack() as stack:
-            close = getattr(resource_stream, "aclose", None)
-            if close is not None:
-                stack.push_async_callback(close)
+        async with aclosing(resource_stream):
             with Progress(transient=True) as progress:
                 downloading_task = progress.add_task("", total=total_size_bytes)
                 # Opened exclusively so that the download can never write over an

@@ -331,6 +331,14 @@ class _BaseInterpreter[TClientSession: (ClientSession, None)]:
         except BaseClientError as exc:
             print_error("Failed to log out remote session during cleanup.", exc=exc)
 
+    async def _handle_revoked_session(self) -> ExitClientSessionSignal:
+        print_info(
+            "Current session access was remotely revoked. Removing current "
+            "session and returning to disconnected interpreter..."
+        )
+        await self._remove_failed_session()
+        return ExitClientSessionSignal()
+
     async def _run(self) -> InterpreterSignal:
         try:
             await self._enter()
@@ -381,29 +389,16 @@ class _BaseInterpreter[TClientSession: (ClientSession, None)]:
                             )
                         )
 
-                    # Check for case where our access was revoked mid-session or the
-                    # server restarted causing the JWT to be invalidated
+                    # Session access revoked mid-session or JWT invalidated on restart.
                     if exc.status_code == 401:
-                        print_info(
-                            "Current session access was remotely revoked. Removing current "
-                            "session and returning to disconnected interpreter..."
-                        )
-                        await self._remove_failed_session()
-                        return ExitClientSessionSignal()
+                        return await self._handle_revoked_session()
                 except RestAPIConnectionError:
                     raise
                 except RestAPIError as exc:
                     print_error(str(exc))
         except RestAPIOperationError as exc:
-            # Check for case where our access was revoked mid-session or the
-            # server restarted causing the JWT to be invalidated
             if exc.status_code == 401:
-                print_info(
-                    "Current session access was remotely revoked. Removing current "
-                    "session and returning to disconnected interpreter..."
-                )
-                await self._remove_failed_session()
-                return ExitClientSessionSignal()
+                return await self._handle_revoked_session()
             print_error(str(exc))
             return ExitClientSessionSignal()
         # Check for case where connection to the remote server was lost mid-session

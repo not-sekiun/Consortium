@@ -16,6 +16,12 @@ from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
+from consortium.client.utils.agent_generator_command_utils import (
+    display_all_agent_generators,
+)
+from consortium.client.utils.agent_template_command_utils import (
+    display_all_agent_templates,
+)
 
 if TYPE_CHECKING:
     from consortium.client.client_session import ClientSession
@@ -89,6 +95,18 @@ class GeneratorsInterpreter(BaseConnectedInterpreter):
         self._all_agent_generators = all_agent_generators
         self._all_agent_templates = all_agent_templates
         self.refresh_autocomplete()
+
+    @staticmethod
+    def _list_all_agent_generators_and_agent_templates(
+        all_agent_generators: list[dict[str, Any]],
+        all_agent_templates: list[dict[str, Any]],
+    ) -> None:
+        display_all_agent_generators(
+            all_agent_generators=all_agent_generators,
+        )
+        display_all_agent_templates(
+            all_agent_templates=all_agent_templates,
+        )
 
     async def _agent_generator_created_or_removed_event_handler(
         self,

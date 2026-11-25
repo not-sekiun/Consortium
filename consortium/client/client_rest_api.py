@@ -1,6 +1,6 @@
-from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import aclosing, asynccontextmanager
-from typing import IO, Any, Literal
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from typing import IO, Any, Literal, NoReturn
 
 import aiohttp
 from loguru import logger
@@ -18,20 +18,19 @@ from consortium.client.exceptions.rest_api_exceptions import (
 from consortium.client.models.logging_models import LoggerType
 from consortium.client.utils.lifecycle_utils import complete_cleanup
 
-# Repository resource transfers (uploading and downloading assets, artifacts and
-# payloads) are not bounded by the total time they take, unlike every other request the
-# client makes. aiohttp's default of five minutes for a whole request is a sane bound
-# for an API call but an arbitrary one for a transfer, whose duration is set by the size
-# of the resource and the speed of the link: it cancels a large upload that is
-# progressing perfectly well, and does so with a bare timeout that tells the operator
-# nothing about why.
-#
-# The transfer is bounded by inactivity instead, so a connection that has actually
-# stalled still fails rather than hanging forever. `sock_read` only starts counting once
-# the request body has been written, meaning it limits how long the server may stay
-# silent, not how long a slow upload is allowed to take. It is set generously because
-# that silence covers the server storing and checksumming a resource it has only just
-# finished receiving.
+_HTTP_RESPONSE_LOG_FORMATS = {
+    category: f"<bold><blue>{{}}</></> {{}} <bold><{color}>{{}} {{}}</></> {{}} {{}}"
+    for category, color in (
+        (1, "cyan"),
+        (2, "green"),
+        (3, "cyan"),
+        (4, "yellow"),
+        (5, "red"),
+    )
+}
+
+# Bound repository transfers by socket inactivity rather than total elapsed duration so
+# large uploads/downloads on slow links do not time out while still progressing.
 _RESOURCE_TRANSFER_TIMEOUT = aiohttp.ClientTimeout(
     total=None,
     sock_connect=30,
@@ -39,24 +38,7 @@ _RESOURCE_TRANSFER_TIMEOUT = aiohttp.ClientTimeout(
 )
 
 
-def _requires_authentication(
-    async_func: Callable[..., Awaitable[Any]],
-) -> Callable[..., Awaitable[Any]]:
-    async def wrapper(self, *args, **kwargs) -> Any:
-        if not self.logged_in:
-            raise RestAPINotLoggedInError(
-                remote_host=self.remote_host,
-                remote_port=self.remote_port,
-            )
-
-        return await async_func(self, *args, **kwargs)
-
-    return wrapper
-
-
-# TODO: Consider transitioning to auto generation of client code using OpenAPI
-#    specifications once the API stabilizes. Figure out how to not have the API be name
-#    mangled.
+# TODO: Consider auto-generating the client from OpenAPI once the API stabilizes.
 class RestAPI:
     def __init__(
         self,
@@ -71,24 +53,24 @@ class RestAPI:
         self.remote_port = remote_port
 
         self.logged_in = False
-        self.json_web_token = None
+        self.json_web_token: str | None = None
 
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.CLIENT_REST_API_LOGGER
         )
         self._api_base_url = f"http://{self.remote_host}:{self.remote_port}/api"
-        self._aiohttp_client_session = aiohttp.ClientSession()
+        self._session: aiohttp.ClientSession | None = None
 
-    def __str__(self):
+    def __str__(self) -> str:
         return f"Client RestAPI ({self.remote_host}:{self.remote_port})"
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return (
             f"RestAPI("
-            f"username={repr(self.username)}, "
-            f"password={repr(self.password)},"
-            f"remote_host={repr(self.remote_host)}, "
-            f"remote_port={repr(self.remote_port)}"
+            f"username={self.username!r}, "
+            f"password={self.password!r},"
+            f"remote_host={self.remote_host!r}, "
+            f"remote_port={self.remote_port!r}"
             f")"
         )
 
@@ -100,61 +82,73 @@ class RestAPI:
                 username=self.username,
             )
 
-        if self._aiohttp_client_session.closed is True:
-            self._aiohttp_client_session = aiohttp.ClientSession()
-        url = f"{self._api_base_url}/login"
+        if self._session is None or getattr(self._session, "closed", False) is True:
+            self._session = aiohttp.ClientSession()
+
         try:
             async with self._request(
                 "POST",
-                url,
-                data={
-                    "username": self.username,
-                    "password": self.password,
-                },
+                "/login",
+                authenticated=False,
+                data={"username": self.username, "password": self.password},
                 timeout=aiohttp.ClientTimeout(total=10),
             ) as response:
-                if response.status == 401:
-                    raise InvalidRestAPICredentialsError(
+                try:
+                    response_json = await response.json()
+                except (aiohttp.ContentTypeError, ValueError) as exc:
+                    raise InvalidServerRestAPILoginResponseError(
                         remote_host=self.remote_host,
                         remote_port=self.remote_port,
                         username=self.username,
-                    )
-                response_json = await self._read_response_json(response, "POST", url)
-                self._check_for_api_error_response(response.status, response_json)
+                        status_code=response.status,
+                    ) from exc
+                self._log_request_and_response(
+                    "POST",
+                    response,
+                    response_json,
+                    url=f"{self._api_base_url}/login",
+                )
                 if (
                     response.status != 200
+                    or not isinstance(response_json, dict)
                     or response_json.get("token_type") != "bearer"
                     or not isinstance(response_json.get("access_token"), str)
                     or not response_json["access_token"]
                 ):
-                    raise RestAPIProtocolError(
-                        "POST", url, response.status, "Invalid login response."
+                    raise InvalidServerRestAPILoginResponseError(
+                        remote_host=self.remote_host,
+                        remote_port=self.remote_port,
+                        username=self.username,
+                        status_code=response.status,
                     )
         except BaseException as exc:
-            try:
-                await self.close()
-            except Exception as cleanup_error:
-                exc.add_note(f"Local REST cleanup also failed: {cleanup_error}")
-            if isinstance(exc, RestAPIProtocolError):
-                raise InvalidServerRestAPILoginResponseError(
+            login_error: BaseException = exc
+            if isinstance(exc, RestAPIOperationError) and exc.status_code == 401:
+                login_error = InvalidRestAPICredentialsError(
                     remote_host=self.remote_host,
                     remote_port=self.remote_port,
                     username=self.username,
-                    status_code=exc.status_code,
-                ) from exc
+                )
+            try:
+                await self.close()
+            except Exception as cleanup_error:
+                login_error.add_note(f"Local REST cleanup also failed: {cleanup_error}")
+            if login_error is not exc:
+                raise login_error from None
             raise
 
         self.json_web_token = response_json["access_token"]
-        self._aiohttp_client_session.headers.update(
-            {"Authorization": f"Bearer {response_json['access_token']}"},
-        )
+        self._session.headers.update({"Authorization": f"Bearer {self.json_web_token}"})
         self.logged_in = True
 
     async def close(self) -> None:
         self.logged_in = False
         self.json_web_token = None
-        self._aiohttp_client_session.headers.pop("Authorization", None)
-        await complete_cleanup(self._aiohttp_client_session.close())
+        session, self._session = self._session, None
+        if session is not None:
+            session.headers.pop("Authorization", None)
+            if getattr(session, "closed", False) is not True:
+                await complete_cleanup(session.close())
 
     async def disconnect(self) -> None:
         try:
@@ -169,69 +163,27 @@ class RestAPI:
         finally:
             await self.close()
 
-    # Wrapper methods for the /api/login API endpoints.
-    async def login(self, username: str, password: str) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="POST",
-            url=f"{self._api_base_url}/login",
-            data={
-                "username": username,
-                "password": password,
-            },
-        )
-
-    # Wrapper methods for the /api/logout API endpoint.
-    @_requires_authentication
     async def logout(self) -> None:
-        return await self._make_api_request(
-            method="POST",
-            url=f"{self._api_base_url}/logout",
-            allow_empty_response=True,
-        )
+        await self._post("/logout")
 
-    # Wrapper methods for the /api/ws/ticket API endpoint.
-    @_requires_authentication
     async def issue_websocket_ticket(self) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="POST",
-            url=f"{self._api_base_url}/ws/ticket",
-        )
+        return await self._post("/ws/ticket")
 
-    # Wrapper methods for the /api/server API endpoints.
-    @_requires_authentication
     async def get_server_release(self) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="GET",
-            url=f"{self._api_base_url}/server/release",
-        )
+        return await self._get("/server/release")
 
-    @_requires_authentication
     async def get_server_config(self) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="GET",
-            url=f"{self._api_base_url}/server/config",
-        )
+        return await self._get("/server/config")
 
-    # Wrapper methods for the /api/listener-templates API endpoint.
-    @_requires_authentication
     async def get_all_listener_templates(self) -> list[dict[str, JsonValue]]:
-        return await self._make_api_request(
-            response_type=list,
-            method="GET",
-            url=f"{self._api_base_url}/listener-templates/all",
-        )
+        return await self._get("/listener-templates/all")
 
-    @_requires_authentication
     async def get_listener_template_by_listener_template_id(
         self,
         listener_template_id: str,
     ) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="GET",
-            url=f"{self._api_base_url}/listener-templates/{listener_template_id}",
-        )
+        return await self._get(f"/listener-templates/{listener_template_id}")
 
-    @_requires_authentication
     async def create_listener_through_listener_template_by_listener_template_id(
         self,
         listener_template_id: str,
@@ -239,14 +191,10 @@ class RestAPI:
         name: str | None = None,
         description: str = "",
     ) -> dict[str, JsonValue]:
-        # The created listener's `name` and `description` are display metadata and are
-        # sent as fields of their own, separate from the creating listener template's
-        # option values. A listener template is free to declare its own option called
-        # `name` or `description`: those stay inside `options` and are never conflated
-        # with the fields here. A `name` of `None` leaves the server to generate one.
-        return await self._make_api_request(
-            method="POST",
-            url=f"{self._api_base_url}/listener-templates/{listener_template_id}",
+        # Keep display metadata outside `options` so templates may declare options
+        # named `name` or `description` without colliding.
+        return await self._post(
+            f"/listener-templates/{listener_template_id}",
             json={
                 "options": listener_template_option_values,
                 "name": name,
@@ -254,102 +202,57 @@ class RestAPI:
             },
         )
 
-    # Wrapper methods for the /api/listeners API endpoint.
-    @_requires_authentication
     async def get_all_listeners(self) -> list[dict[str, JsonValue]]:
-        # Collection responses omit per-resource event log entries, so this endpoint
-        # takes no limit/offset. Use get_listener_by_listener_id to page a specific
-        # listener's event log.
-        return await self._make_api_request(
-            response_type=list,
-            method="GET",
-            url=f"{self._api_base_url}/listeners/all",
-        )
+        return await self._get("/listeners/all")
 
-    @_requires_authentication
     async def get_listener_by_listener_id(
         self,
         listener_id: str,
         limit: int | None = None,
         offset: int | None = None,
     ) -> dict[str, JsonValue]:
-        params = self._build_event_log_params(limit, offset)
-        return await self._make_api_request(
-            method="GET",
-            url=f"{self._api_base_url}/listeners/{listener_id}",
-            params=params if params else None,
+        return await self._get(
+            f"/listeners/{listener_id}",
+            params=self._build_event_log_params(limit, offset),
         )
 
-    @_requires_authentication
     async def update_listener_by_listener_id(
         self,
         listener_id: str,
         new_listener_attributes: dict[str, JsonValue],
     ) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="PATCH",
-            url=f"{self._api_base_url}/listeners/{listener_id}",
+        return await self._patch(
+            f"/listeners/{listener_id}",
             json=new_listener_attributes,
         )
 
-    @_requires_authentication
-    async def delete_listener_by_listener_id(
-        self,
-        listener_id: str,
-    ):
-        return await self._make_api_request(
-            method="DELETE",
-            allow_empty_response=True,
-            url=f"{self._api_base_url}/listeners/{listener_id}",
-        )
+    async def delete_listener_by_listener_id(self, listener_id: str) -> None:
+        await self._delete(f"/listeners/{listener_id}")
 
-    @_requires_authentication
     async def start_listener_by_listener_id(
         self, listener_id: str
     ) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="POST",
-            url=f"{self._api_base_url}/listeners/{listener_id}/start",
-        )
+        return await self._post(f"/listeners/{listener_id}/start")
 
-    @_requires_authentication
     async def stop_listener_by_listener_id(
         self, listener_id: str
     ) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="POST",
-            url=f"{self._api_base_url}/listeners/{listener_id}/stop",
-        )
+        return await self._post(f"/listeners/{listener_id}/stop")
 
-    @_requires_authentication
     async def cancel_listener_by_listener_id(
         self, listener_id: str
     ) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="POST",
-            url=f"{self._api_base_url}/listeners/{listener_id}/cancel",
-        )
+        return await self._post(f"/listeners/{listener_id}/cancel")
 
-    # Wrapper methods for the /api/agent-templates API endpoint.
-    @_requires_authentication
     async def get_all_agent_templates(self) -> list[dict[str, JsonValue]]:
-        return await self._make_api_request(
-            response_type=list,
-            method="GET",
-            url=f"{self._api_base_url}/agent-templates/all",
-        )
+        return await self._get("/agent-templates/all")
 
-    @_requires_authentication
     async def get_agent_template_by_agent_template_id(
         self,
         agent_template_id: str,
     ) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="GET",
-            url=f"{self._api_base_url}/agent-templates/{agent_template_id}",
-        )
+        return await self._get(f"/agent-templates/{agent_template_id}")
 
-    @_requires_authentication
     async def create_agent_generator_through_agent_template_by_agent_template_id(
         self,
         agent_template_id: str,
@@ -357,14 +260,10 @@ class RestAPI:
         name: str | None = None,
         description: str = "",
     ) -> dict[str, JsonValue]:
-        # The created agent generator's `name` and `description` are display metadata and
-        # are sent as fields of their own, separate from the creating agent template's
-        # option values. An agent template is free to declare its own option called
-        # `name` or `description`: those stay inside `options` and are never conflated
-        # with the fields here. A `name` of `None` leaves the server to generate one.
-        return await self._make_api_request(
-            method="POST",
-            url=f"{self._api_base_url}/agent-templates/{agent_template_id}",
+        # Keep display metadata outside `options` so templates may declare options
+        # named `name` or `description` without colliding.
+        return await self._post(
+            f"/agent-templates/{agent_template_id}",
             json={
                 "options": agent_template_option_values,
                 "name": name,
@@ -372,312 +271,171 @@ class RestAPI:
             },
         )
 
-    # Wrapper methods for the /api/agent-generators API endpoint.
-    @_requires_authentication
     async def get_all_agent_generators(self) -> list[dict[str, JsonValue]]:
-        # Collection responses omit per-resource event log entries, so this endpoint
-        # takes no limit/offset. Use get_agent_generator_by_agent_generator_id to page a
-        # specific generator's event log.
-        return await self._make_api_request(
-            response_type=list,
-            method="GET",
-            url=f"{self._api_base_url}/agent-generators/all",
-        )
+        return await self._get("/agent-generators/all")
 
-    @_requires_authentication
     async def get_agent_generator_by_agent_generator_id(
         self,
         agent_generator_id: str,
         limit: int | None = None,
         offset: int | None = None,
     ) -> dict[str, JsonValue]:
-        params = self._build_event_log_params(limit, offset)
-        return await self._make_api_request(
-            method="GET",
-            url=f"{self._api_base_url}/agent-generators/{agent_generator_id}",
-            params=params if params else None,
+        return await self._get(
+            f"/agent-generators/{agent_generator_id}",
+            params=self._build_event_log_params(limit, offset),
         )
 
-    @_requires_authentication
     async def update_agent_generator_by_agent_generator_id(
         self,
         agent_generator_id: str,
         new_agent_generator_attributes: dict[str, JsonValue],
     ) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="PATCH",
-            url=f"{self._api_base_url}/agent-generators/{agent_generator_id}",
+        return await self._patch(
+            f"/agent-generators/{agent_generator_id}",
             json=new_agent_generator_attributes,
         )
 
-    @_requires_authentication
     async def delete_agent_generator_by_agent_generator_id(
         self,
         agent_generator_id: str,
     ) -> None:
-        return await self._make_api_request(
-            method="DELETE",
-            allow_empty_response=True,
-            url=f"{self._api_base_url}/agent-generators/{agent_generator_id}",
-        )
+        await self._delete(f"/agent-generators/{agent_generator_id}")
 
-    @_requires_authentication
     async def start_agent_generator_by_agent_generator_id(
         self,
         agent_generator_id: str,
-    ) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="POST",
-            url=f"{self._api_base_url}/agent-generators/{agent_generator_id}/start",
-        )
+    ) -> None:
+        await self._post(f"/agent-generators/{agent_generator_id}/start")
 
-    @_requires_authentication
     async def stop_agent_generator_by_agent_generator_id(
         self,
         agent_generator_id: str,
-    ) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="POST",
-            url=f"{self._api_base_url}/agent-generators/{agent_generator_id}/stop",
-        )
+    ) -> None:
+        await self._post(f"/agent-generators/{agent_generator_id}/stop")
 
-    @_requires_authentication
     async def cancel_agent_generator_by_agent_generator_id(
         self,
         agent_generator_id: str,
-    ) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="POST",
-            url=f"{self._api_base_url}/agent-generators/{agent_generator_id}/cancel",
-        )
-
-    # Wrapper methods for the /api/agents and /api/tasks API endpoints.
-    @_requires_authentication
-    async def get_all_agents(self) -> list[dict[str, JsonValue]]:
-        return await self._make_api_request(
-            response_type=list,
-            method="GET",
-            url=f"{self._api_base_url}/agents/all",
-        )
-
-    @_requires_authentication
-    async def get_agent_by_agent_id(self, agent_id: str) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="GET",
-            url=f"{self._api_base_url}/agents/{agent_id}",
-        )
-
-    @_requires_authentication
-    async def get_all_agent_tasks(self) -> list[dict[str, JsonValue]]:
-        # Collection responses omit per-task event log entries, so this endpoint takes no
-        # limit/offset. Use get_agent_task_by_task_id to page a specific task's events.
-        return await self._make_api_request(
-            response_type=list,
-            method="GET",
-            url=f"{self._api_base_url}/tasks/all",
-        )
-
-    @_requires_authentication
-    async def get_agent_task_by_task_id(
-        self,
-        task_id: str,
-        limit: int | None = None,
-        offset: int | None = None,
-    ):
-        params = self._build_event_log_params(limit, offset)
-        return await self._make_api_request(
-            method="GET",
-            url=f"{self._api_base_url}/tasks/{task_id}",
-            params=params if params else None,
-        )
-
-    @_requires_authentication
-    async def get_all_agent_tasks_by_agent_id(
-        self,
-        agent_id: str,
-    ) -> list[dict[str, JsonValue]]:
-        # Collection responses omit per-task event log entries, so this endpoint takes no
-        # limit/offset. Use get_agent_task_by_task_id to page a specific task's events.
-        return await self._make_api_request(
-            response_type=list,
-            method="GET",
-            url=f"{self._api_base_url}/tasks/all",
-            params={"agent_id": agent_id},
-        )
-
-    @_requires_authentication
-    async def get_all_queued_tasks_by_agent_id(
-        self,
-        agent_id: str,
-    ) -> list[dict[str, JsonValue]]:
-        return await self._make_api_request(
-            response_type=list,
-            method="GET",
-            url=f"{self._api_base_url}/tasks/all",
-            params={"agent_id": agent_id, "status": "QUEUED"},
-        )
-
-    @_requires_authentication
-    async def get_all_running_agent_tasks_by_agent_id(
-        self,
-        agent_id: str,
-    ) -> list[dict[str, JsonValue]]:
-        return await self._make_api_request(
-            response_type=list,
-            method="GET",
-            url=f"{self._api_base_url}/tasks/all",
-            params={"agent_id": agent_id, "status": "RUNNING"},
-        )
-
-    @_requires_authentication
-    async def get_all_completed_tasks_by_agent_id(
-        self,
-        agent_id: str,
-    ) -> list[dict[str, JsonValue]]:
-        tasks = await self._make_api_request(
-            response_type=list,
-            method="GET",
-            url=f"{self._api_base_url}/tasks/all",
-            params={"agent_id": agent_id},
-        )
-        return [
-            task
-            for task in tasks
-            if task["status"]["state"] in {"SUCCEEDED", "FAILED", "ERRORED"}
-        ]
-
-    @_requires_authentication
-    async def delete_task_by_task_id(
-        self,
-        task_id: str,
     ) -> None:
-        return await self._make_api_request(
-            method="DELETE",
-            allow_empty_response=True,
-            url=f"{self._api_base_url}/tasks/{task_id}",
-        )
+        await self._post(f"/agent-generators/{agent_generator_id}/cancel")
 
-    @_requires_authentication
+    async def get_all_agents(self) -> list[dict[str, JsonValue]]:
+        return await self._get("/agents/all")
+
+    async def get_agent_by_agent_id(self, agent_id: str) -> dict[str, JsonValue]:
+        return await self._get(f"/agents/{agent_id}")
+
     async def update_agent_by_agent_id(
         self,
         agent_id: str,
         new_agent_attributes: dict[str, JsonValue],
     ) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="PATCH",
-            url=f"{self._api_base_url}/agents/{agent_id}",
-            json=new_agent_attributes,
-        )
+        return await self._patch(f"/agents/{agent_id}", json=new_agent_attributes)
 
-    @_requires_authentication
-    async def delete_agent_by_agent_id(
-        self,
-        agent_id: str,
-    ) -> None:
-        return await self._make_api_request(
-            method="DELETE",
-            allow_empty_response=True,
-            url=f"{self._api_base_url}/agents/{agent_id}",
-        )
+    async def delete_agent_by_agent_id(self, agent_id: str) -> None:
+        await self._delete(f"/agents/{agent_id}")
 
-    # Wrapper methods for the /api/users API endpoint.
-    @_requires_authentication
-    async def get_user_info_by_user_id(
-        self,
-        user_id: str,
-    ) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="GET",
-            url=f"{self._api_base_url}/users/{user_id}",
-        )
-
-    @_requires_authentication
-    async def get_own_user_info(self) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="GET",
-            url=f"{self._api_base_url}/users/me",
-        )
-
-    @_requires_authentication
-    async def get_all_users_info(self) -> list[dict[str, JsonValue]]:
-        return await self._make_api_request(
-            response_type=list,
-            method="GET",
-            url=f"{self._api_base_url}/users/all",
-        )
-
-    @_requires_authentication
     async def task_agent_by_agent_id(
         self,
         agent_id: str,
         command: str,
         arguments: dict[str, JsonValue],
     ) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="POST",
-            url=f"{self._api_base_url}/agents/{agent_id}/tasks",
+        return await self._post(
+            f"/agents/{agent_id}/tasks",
             json={"command": command, "arguments": arguments},
         )
 
-    # Wrapper methods for the /api/assets API endpoint.
-    async def get_all_assets(
+    async def get_all_agent_tasks(self) -> list[dict[str, JsonValue]]:
+        return await self._get("/tasks/all")
+
+    async def get_agent_task_by_task_id(
         self,
-    ) -> list[dict[str, JsonValue]]:
-        return await self._make_api_request(
-            response_type=list,
-            method="GET",
-            url=f"{self._api_base_url}/assets/all",
+        task_id: str,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> dict[str, JsonValue]:
+        return await self._get(
+            f"/tasks/{task_id}",
+            params=self._build_event_log_params(limit, offset),
         )
 
-    @_requires_authentication
+    async def get_all_agent_tasks_by_agent_id(
+        self,
+        agent_id: str,
+    ) -> list[dict[str, JsonValue]]:
+        return await self._get("/tasks/all", params={"agent_id": agent_id})
+
+    async def get_all_queued_tasks_by_agent_id(
+        self,
+        agent_id: str,
+    ) -> list[dict[str, JsonValue]]:
+        return await self._get(
+            "/tasks/all",
+            params={"agent_id": agent_id, "status": "QUEUED"},
+        )
+
+    async def get_all_running_agent_tasks_by_agent_id(
+        self,
+        agent_id: str,
+    ) -> list[dict[str, JsonValue]]:
+        return await self._get(
+            "/tasks/all",
+            params={"agent_id": agent_id, "status": "RUNNING"},
+        )
+
+    async def get_all_completed_tasks_by_agent_id(
+        self,
+        agent_id: str,
+    ) -> list[dict[str, JsonValue]]:
+        tasks = await self.get_all_agent_tasks_by_agent_id(agent_id)
+        return [
+            task
+            for task in tasks
+            if task["status"]["state"] in {"SUCCEEDED", "FAILED", "ERRORED"}
+        ]
+
+    async def delete_task_by_task_id(self, task_id: str) -> None:
+        await self._delete(f"/tasks/{task_id}")
+
+    async def get_user_info_by_user_id(self, user_id: str) -> dict[str, JsonValue]:
+        return await self._get(f"/users/{user_id}")
+
+    async def get_own_user_info(self) -> dict[str, JsonValue]:
+        return await self._get("/users/me")
+
+    async def get_all_users_info(self) -> list[dict[str, JsonValue]]:
+        return await self._get("/users/all")
+
+    async def get_all_assets(self) -> list[dict[str, JsonValue]]:
+        return await self._get("/assets/all")
+
+    async def get_asset_by_resource_id(
+        self,
+        resource_id: str,
+    ) -> dict[str, JsonValue]:
+        return await self._get(f"/assets/{resource_id}")
+
     async def update_asset_by_resource_id(
         self,
         resource_id: str,
         new_asset_attributes: dict[str, JsonValue],
     ) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="PATCH",
-            url=f"{self._api_base_url}/assets/{resource_id}",
-            json=new_asset_attributes,
-        )
+        return await self._patch(f"/assets/{resource_id}", json=new_asset_attributes)
 
-    @_requires_authentication
-    async def delete_asset_by_resource_id(
-        self,
-        resource_id: str,
-    ) -> None:
-        return await self._make_api_request(
-            method="DELETE",
-            allow_empty_response=True,
-            url=f"{self._api_base_url}/assets/{resource_id}",
-        )
+    async def delete_asset_by_resource_id(self, resource_id: str) -> None:
+        await self._delete(f"/assets/{resource_id}")
 
-    # Wrapper methods for the /api/assets API endpoint.
-    async def get_asset_by_resource_id(
-        self,
-        resource_id: str,
-    ) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="GET",
-            url=f"{self._api_base_url}/assets/{resource_id}",
-        )
-
-    async def download_asset_by_resource_id(
+    def download_asset_by_resource_id(
         self,
         resource_id: str,
         maximum_chunk_size: int = 1024,
     ) -> AsyncGenerator[bytes]:
-        # Use aclosing() when ending iteration before EOF.
-        async with aclosing(
-            self._stream_download_response(
-                url=f"{self._api_base_url}/assets/download/{resource_id}",
-                maximum_chunk_size=maximum_chunk_size,
-            )
-        ) as stream:
-            async for chunk in stream:
-                yield chunk
+        return self._stream_download_response(
+            path=f"/assets/download/{resource_id}",
+            maximum_chunk_size=maximum_chunk_size,
+        )
 
-    @_requires_authentication
     async def upload_asset(
         self,
         file_object: IO,
@@ -693,241 +451,140 @@ class RestAPI:
         ]
         | None = None,
     ) -> dict[str, JsonValue]:
-        form_data = {
+        form_data: dict[str, Any] = {
             "file": file_object,
             "is_directory": str(is_directory).lower(),
             "name": name,
             "description": description,
         }
-        # The server validates `directory_archive_file_format` against a `Literal` of
-        # archive extensions, so the field is omitted entirely rather than sent as an
-        # empty string when no format applies (every file upload, and any directory
-        # upload whose format is inferred from the filename instead). An empty string
-        # is not a member of that `Literal` and fails validation with a 422 before the
-        # endpoint is ever reached.
+        # Omit `directory_archive_file_format` when unset so FastAPI does not reject
+        # an empty string against its archive-extension Literal.
         if asset_directory_archive_file_format is not None:
             form_data["directory_archive_file_format"] = (
                 asset_directory_archive_file_format
             )
 
-        return await self._make_api_request(
-            method="POST",
-            url=f"{self._api_base_url}/assets/upload",
+        return await self._post(
+            "/assets/upload",
             data=form_data,
             timeout=_RESOURCE_TRANSFER_TIMEOUT,
         )
 
-    # Wrapper methods for the /api/artifacts API endpoint.
-    @_requires_authentication
-    async def get_all_artifacts(
-        self,
-    ) -> list[dict[str, JsonValue]]:
-        return await self._make_api_request(
-            response_type=list,
-            method="GET",
-            url=f"{self._api_base_url}/artifacts/all",
-        )
+    async def get_all_artifacts(self) -> list[dict[str, JsonValue]]:
+        return await self._get("/artifacts/all")
 
-    @_requires_authentication
     async def get_artifact_by_resource_id(
         self,
         resource_id: str,
     ) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="GET",
-            url=f"{self._api_base_url}/artifacts/{resource_id}",
-        )
+        return await self._get(f"/artifacts/{resource_id}")
 
-    @_requires_authentication
     async def update_artifact_by_resource_id(
         self,
         resource_id: str,
         new_artifact_attributes: dict[str, JsonValue],
     ) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="PATCH",
-            url=f"{self._api_base_url}/artifacts/{resource_id}",
+        return await self._patch(
+            f"/artifacts/{resource_id}",
             json=new_artifact_attributes,
         )
 
-    @_requires_authentication
-    async def delete_artifact_by_resource_id(
-        self,
-        resource_id: str,
-    ) -> None:
-        return await self._make_api_request(
-            method="DELETE",
-            allow_empty_response=True,
-            url=f"{self._api_base_url}/artifacts/{resource_id}",
-        )
+    async def delete_artifact_by_resource_id(self, resource_id: str) -> None:
+        await self._delete(f"/artifacts/{resource_id}")
 
-    async def download_artifact_by_resource_id(
+    def download_artifact_by_resource_id(
         self,
         resource_id: str,
         maximum_chunk_size: int = 1024,
     ) -> AsyncGenerator[bytes]:
-        # Use aclosing() when ending iteration before EOF.
-        async with aclosing(
-            self._stream_download_response(
-                url=f"{self._api_base_url}/artifacts/download/{resource_id}",
-                maximum_chunk_size=maximum_chunk_size,
-            )
-        ) as stream:
-            async for chunk in stream:
-                yield chunk
-
-    # Wrapper methods for the /api/payloads API endpoint.
-    @_requires_authentication
-    async def get_all_payloads(self) -> list[dict[str, JsonValue]]:
-        return await self._make_api_request(
-            response_type=list,
-            method="GET",
-            url=f"{self._api_base_url}/payloads/all",
+        return self._stream_download_response(
+            path=f"/artifacts/download/{resource_id}",
+            maximum_chunk_size=maximum_chunk_size,
         )
 
-    @_requires_authentication
+    async def get_all_payloads(self) -> list[dict[str, JsonValue]]:
+        return await self._get("/payloads/all")
+
     async def get_payload_by_resource_id(
         self,
         resource_id: str,
     ) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="GET",
-            url=f"{self._api_base_url}/payloads/{resource_id}",
-        )
+        return await self._get(f"/payloads/{resource_id}")
 
-    @_requires_authentication
     async def update_payload_by_resource_id(
         self,
         resource_id: str,
         new_payload_attributes: dict[str, JsonValue],
     ) -> dict[str, JsonValue]:
-        return await self._make_api_request(
-            method="PATCH",
-            url=f"{self._api_base_url}/payloads/{resource_id}",
+        return await self._patch(
+            f"/payloads/{resource_id}",
             json=new_payload_attributes,
         )
 
-    @_requires_authentication
-    async def delete_payload_by_resource_id(
-        self,
-        resource_id: str,
-    ) -> None:
-        return await self._make_api_request(
-            method="DELETE",
-            allow_empty_response=True,
-            url=f"{self._api_base_url}/payloads/{resource_id}",
-        )
+    async def delete_payload_by_resource_id(self, resource_id: str) -> None:
+        await self._delete(f"/payloads/{resource_id}")
 
-    async def download_payload_by_resource_id(
+    def download_payload_by_resource_id(
         self,
         resource_id: str,
         maximum_chunk_size: int = 1024,
     ) -> AsyncGenerator[bytes]:
-        # Use aclosing() when ending iteration before EOF.
-        async with aclosing(
-            self._stream_download_response(
-                url=f"{self._api_base_url}/payloads/download/{resource_id}",
-                maximum_chunk_size=maximum_chunk_size,
-            )
-        ) as stream:
-            async for chunk in stream:
-                yield chunk
-
-    async def _stream_download_response(
-        self,
-        url: str,
-        maximum_chunk_size: int,
-    ) -> AsyncGenerator[bytes]:
-        async with self._request(
-            "GET", url, timeout=_RESOURCE_TRANSFER_TIMEOUT
-        ) as response:
-            if response.status >= 400:
-                response_json = await self._read_response_json(response, "GET", url)
-                self._check_for_api_error_response(response.status, response_json)
-            if not 200 <= response.status < 300:
-                raise RestAPIProtocolError(
-                    "GET",
-                    url,
-                    response.status,
-                    "Expected a successful download response.",
-                )
-            async for chunk in response.content.iter_chunked(maximum_chunk_size):
-                yield chunk
+        return self._stream_download_response(
+            path=f"/payloads/download/{resource_id}",
+            maximum_chunk_size=maximum_chunk_size,
+        )
 
     @asynccontextmanager
-    async def _request(self, method: str, url: str, *args, **kwargs):
-        response = None
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        authenticated: bool = True,
+        **kwargs: Any,
+    ) -> AsyncGenerator[aiohttp.ClientResponse]:
+        if authenticated and (
+            not self.logged_in
+            or self._session is None
+            or getattr(self._session, "closed", False) is True
+        ):
+            raise RestAPINotLoggedInError(
+                remote_host=self.remote_host,
+                remote_port=self.remote_port,
+            )
+
+        url = f"{self._api_base_url}{path}"
         try:
-            async with self._aiohttp_client_session.request(
-                method, url, *args, **kwargs
-            ) as response:
+            assert self._session is not None
+            async with self._session.request(method, url, **kwargs) as response:
+                if response.status >= 400:
+                    await self._raise_for_api_error(method, url, response)
+                if not 200 <= response.status < 300:
+                    self._log_request_and_response(method, response, None, url=url)
+                    raise RestAPIProtocolError(
+                        method,
+                        url,
+                        response.status,
+                        "Unexpected HTTP status.",
+                    )
                 yield response
-        except (aiohttp.ClientError, TimeoutError) as exc:
-            raise RestAPIConnectionError(
-                method=method,
-                url=url,
-                status_code=response.status if response is not None else None,
-            ) from exc
+        except (
+            aiohttp.ClientConnectionError,
+            aiohttp.ClientPayloadError,
+            TimeoutError,
+        ) as exc:
+            raise RestAPIConnectionError(method=method, url=url) from exc
 
-    @staticmethod
-    def _build_event_log_params(
-        limit: int | None,
-        offset: int | None,
-    ) -> dict[str, JsonValue]:
-        params = {}
-        if limit is not None:
-            params["limit"] = limit
-        if offset is not None:
-            params["offset"] = offset
-        return params
-
-    @staticmethod
-    async def _read_response_json(
-        response: aiohttp.ClientResponse,
+    async def _raise_for_api_error(
+        self,
         method: str,
         url: str,
-        response_type: type[dict] | type[list] = dict,
-        allow_empty_response: bool = False,
-    ) -> Any:
+        response: aiohttp.ClientResponse,
+    ) -> NoReturn:
         if response.status == 401:
-            RestAPI._check_for_api_error_response(response.status, None)
-        if response.status == 204 and allow_empty_response:
-            return None
-        try:
-            response_json = await response.json()
-        except (aiohttp.ContentTypeError, ValueError) as exc:
-            # Preserve HTTP failures even when an intermediary sends a non-JSON body.
-            if response.status >= 400:
-                RestAPI._check_for_api_error_response(response.status, None)
-            raise RestAPIProtocolError(
-                method, url, response.status, "Expected a valid JSON response."
-            ) from exc
-        if response.status < 400 and (
-            not 200 <= response.status < 300
-            or not isinstance(response_json, response_type)
-            or (
-                response_type is list
-                and any(not isinstance(item, dict) for item in response_json)
-            )
-        ):
-            raise RestAPIProtocolError(
-                method,
-                url,
-                response.status,
-                f"Expected a JSON {response_type.__name__} response.",
-            )
-        return response_json
-
-    @staticmethod
-    def _check_for_api_error_response(
-        status_code: int, response_json: JsonValue | None
-    ) -> None:
-        if status_code < 400:
-            return
-
-        if status_code == 401:
+            self._log_request_and_response(method, response, None, url=url)
             raise RestAPIOperationError(
-                status_code=status_code,
+                status_code=401,
                 code="UNAUTHORIZED_ERROR",
                 message=(
                     "Failed to perform the requested operation. The current client "
@@ -936,81 +593,115 @@ class RestAPI:
                 detail=None,
             )
 
-        # The server wraps every error it raises in an `{"error": ...}` envelope, and
-        # that envelope is what carries the useful error information back to the
-        # operator.
-        error = response_json.get("error") if isinstance(response_json, dict) else None
+        try:
+            response_json = await response.json()
+        except aiohttp.ContentTypeError, ValueError:
+            response_json = None
 
+        self._log_request_and_response(method, response, response_json, url=url)
+
+        # Server errors wrap structured details in an `{"error": ...}` envelope.
+        error = response_json.get("error") if isinstance(response_json, dict) else None
         if (
             isinstance(error, dict)
             and isinstance(error.get("code"), str)
             and isinstance(error.get("message"), str)
         ):
             raise RestAPIOperationError(
-                status_code=status_code,
+                status_code=response.status,
                 code=error["code"],
                 message=error["message"],
                 detail=error.get("detail"),
             )
 
         raise RestAPIOperationError(
-            status_code=status_code,
+            status_code=response.status,
             code="UNEXPECTED_ERROR_RESPONSE",
             message=(
                 "Failed to perform the requested operation. The server returned an "
-                f"unexpected HTTP {status_code} response."
+                f"unexpected HTTP {response.status} response."
             ),
             detail={"response_body": response_json},
-        )
-
-    def _log_request_and_response(
-        self,
-        method: str,
-        url: str,
-        response: aiohttp.ClientResponse,
-        response_json: JsonValue,
-    ):
-        _http_response_code_to_color_string_map = {
-            1: "<bold><cyan>",
-            2: "<bold><green>",
-            3: "<bold><cyan>",
-            4: "<bold><yellow>",
-            5: "<bold><red>",
-        }
-        color_string = _http_response_code_to_color_string_map[response.status // 100]
-        format_string = (
-            "<bold><blue>{}</></> {} " + color_string + "{} {}" + "</></> " + "{} {}"
-        )
-        self._logger.opt(colors=True).debug(
-            format_string,
-            method.upper(),
-            url,
-            response.status,
-            response.reason,
-            response.content_length,
-            response_json,
         )
 
     async def _make_api_request(
         self,
         method: str,
-        url: str,
-        *args,
-        response_type: type[dict] | type[list] = dict,
-        allow_empty_response: bool = False,
-        **kwargs,
+        path: str,
+        **kwargs: Any,
     ) -> Any:
-        async with self._request(method, url, *args, **kwargs) as response:
-            response_json = await self._read_response_json(
-                response, method, url, response_type, allow_empty_response
-            )
-            self._log_request_and_response(
-                method=method,
-                url=url,
-                response=response,
-                response_json=response_json,
-            )
-            self._check_for_api_error_response(
-                status_code=response.status, response_json=response_json
-            )
+        url = f"{self._api_base_url}{path}"
+        async with self._request(method, path, **kwargs) as response:
+            if response.status == 204 or response.content_length == 0:
+                self._log_request_and_response(method, response, None, url=url)
+                return None
+            try:
+                response_json = await response.json()
+            except (aiohttp.ContentTypeError, ValueError) as exc:
+                raise RestAPIProtocolError(
+                    method,
+                    url,
+                    response.status,
+                    "Expected a valid JSON response.",
+                ) from exc
+            self._log_request_and_response(method, response, response_json, url=url)
             return response_json
+
+    async def _get(self, path: str, **kwargs: Any) -> Any:
+        return await self._make_api_request("GET", path, **kwargs)
+
+    async def _post(self, path: str, **kwargs: Any) -> Any:
+        return await self._make_api_request("POST", path, **kwargs)
+
+    async def _patch(self, path: str, **kwargs: Any) -> Any:
+        return await self._make_api_request("PATCH", path, **kwargs)
+
+    async def _delete(self, path: str, **kwargs: Any) -> None:
+        await self._make_api_request("DELETE", path, **kwargs)
+
+    async def _stream_download_response(
+        self,
+        path: str,
+        maximum_chunk_size: int,
+    ) -> AsyncGenerator[bytes]:
+        url = f"{self._api_base_url}{path}"
+        async with self._request(
+            "GET", path, timeout=_RESOURCE_TRANSFER_TIMEOUT
+        ) as response:
+            self._log_request_and_response("GET", response, "<stream>", url=url)
+            async for chunk in response.content.iter_chunked(maximum_chunk_size):
+                yield chunk
+
+    @staticmethod
+    def _build_event_log_params(
+        limit: int | None,
+        offset: int | None,
+    ) -> dict[str, int] | None:
+        params: dict[str, int] = {}
+        if limit is not None:
+            params["limit"] = limit
+        if offset is not None:
+            params["offset"] = offset
+        return params or None
+
+    def _log_request_and_response(
+        self,
+        method: str,
+        response: aiohttp.ClientResponse,
+        response_body: Any,
+        *,
+        url: str,
+    ) -> None:
+        log_format = _HTTP_RESPONSE_LOG_FORMATS.get(
+            response.status // 100,
+            "<bold><blue>{}</></> {} {} {} {} {}",
+        )
+        self._logger.opt(colors=True, lazy=True).debug(
+            log_format,
+            lambda: method.upper(),
+            lambda: url,
+            lambda: response.status,
+            lambda: response.reason,
+            lambda: response.content_length,
+            lambda: response_body,
+        )
