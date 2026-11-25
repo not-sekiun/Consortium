@@ -5,7 +5,7 @@ class BaseClientSessionError(BaseClientError):
     pass
 
 
-class ClientSessionAlreadyConnectedException(BaseClientSessionError):
+class ClientSessionAlreadyConnectedError(BaseClientSessionError):
     def __init__(self):
         super().__init__(
             "Failed to connect client session. Client session is already connected to "
@@ -13,7 +13,7 @@ class ClientSessionAlreadyConnectedException(BaseClientSessionError):
         )
 
 
-class ClientSessionNotConnectedException(BaseClientSessionError):
+class ClientSessionNotConnectedError(BaseClientSessionError):
     def __init__(self):
         super().__init__(
             "Failed to disconnect client session. Client session is not connected to "
