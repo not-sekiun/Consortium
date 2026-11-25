@@ -21,10 +21,6 @@ from consortium.client.interpreters.agents_interpreter import (
 from consortium.client.models.interpreter_context_models import (
     InteractAgentInterpreterContext,
 )
-from consortium.client.repl_interface.autocompletes import (
-    Autocomplete,
-    AutocompleteResolutions,
-)
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
@@ -34,7 +30,6 @@ from consortium.client.utils.formatter_utils import (
 from consortium.client.utils.printer_utils import (
     console,
     print_info,
-    print_success,
     print_warning,
 )
 
@@ -43,6 +38,11 @@ if TYPE_CHECKING:
 
 
 class InteractAgentInterpreter(BaseConnectedInterpreter):
+    completion_collections = BaseConnectedInterpreter.completion_collections + (
+        "agents",
+        "tasks",
+    )
+
     def __init__(
         self,
         client_session: ClientSession,
@@ -50,11 +50,6 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
     ):
         agent = interpreter_context.agent
 
-        # Runtime IDs the autocomplete sentinels of this interpreter's commands are
-        # resolved against. Held as dictionaries so that the event handlers can add and
-        # remove single IDs while preserving insertion order.
-        self._agent_ids: dict[str, None] = {}
-        self._task_ids: dict[str, None] = {}
         self._capability_command_names: set[str] = set()
 
         super().__init__(
@@ -116,40 +111,6 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
             self._capability_command_names.add(invocation_name)
         self.refresh_autocomplete()
 
-    def get_autocomplete_resolutions(self) -> AutocompleteResolutions:
-        return super().get_autocomplete_resolutions() | {
-            Autocomplete.AGENT_ID: self._agent_ids,
-            Autocomplete.AGENT_TASK_ID: self._task_ids,
-        }
-
-    # The agent capability commands this interpreter registers dynamically carry no
-    # autocompletes of their own, they are picked up by the rebuild purely by being
-    # registered as commands.
-    async def _initialize_autocompleter(self) -> None:
-        all_agents = await self.client_session.rest_api.get_all_agents()
-        all_tasks = await self.client_session.rest_api.get_all_agent_tasks()
-
-        self._agent_ids = dict.fromkeys(agent["agent_id"] for agent in all_agents)
-        self._task_ids = dict.fromkeys(task["task_id"] for task in all_tasks)
-
-        self.refresh_autocomplete()
-
-    async def _agent_tasked_event_handler(
-        self,
-        event: dict[str, Any],
-    ) -> None:
-        task = event["data"]["task"]
-        self._task_ids[task["task_id"]] = None
-        self.refresh_autocomplete()
-
-    async def _task_deleted_event_handler(
-        self,
-        event: dict[str, Any],
-    ) -> None:
-        task = event["data"]
-        self._task_ids.pop(task["task_id"], None)
-        self.refresh_autocomplete()
-
     async def _agent_task_completed_event_handler(
         self,
         event: dict[str, Any],
@@ -185,30 +146,12 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
                 )
             )
 
-    async def _agent_registered_event_handler(
-        self,
-        event: dict[str, Any],
-    ) -> None:
-        agent = event["data"]
-        print_success(f"New agent '{agent['name']}' ({agent['agent_id']}) checked in")
-
-        self._agent_ids[agent["agent_id"]] = None
-        self.refresh_autocomplete()
-
-    # Single source of truth for this interpreter's event subscriptions, so that setup
-    # and teardown can never drift apart. The asset and artifact events are subscribed
-    # to by `BaseConnectedInterpreter` on behalf of every connected interpreter.
     def _get_event_handlers(self) -> dict[str, EventHandler]:
-        return {
-            "AGENT_TASK_COMPLETED": self._agent_task_completed_event_handler,
-            "AGENT_TASKED": self._agent_tasked_event_handler,
-            "TASK_DELETED": self._task_deleted_event_handler,
-        }
+        return {"AGENT_TASK_COMPLETED": self._agent_task_completed_event_handler}
 
     async def _setup_event_handlers(self) -> None:
         await self._subscribe_to_events(self._get_event_handlers())
 
     async def on_enter(self) -> None:
         await self._register_agent_capability_commands()
-        await self._initialize_autocompleter()
         await self._setup_event_handlers()

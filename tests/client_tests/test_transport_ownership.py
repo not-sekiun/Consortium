@@ -396,10 +396,17 @@ async def test_generators_interpreter_entry_lists_generators_and_templates(monke
     generators = [{"agent_generator_id": "gen-1", "parameters": {"host": "127.0.0.1"}}]
     templates = [{"agent_template_id": "tpl-1"}]
     rest_api = SimpleNamespace(
+        get_all_assets=AsyncMock(return_value=[]),
+        get_all_artifacts=AsyncMock(return_value=[]),
+        get_all_payloads=AsyncMock(return_value=[]),
         get_all_agent_generators=AsyncMock(return_value=generators),
         get_all_agent_templates=AsyncMock(return_value=templates),
     )
-    websockets_api = SimpleNamespace(subscribe_to_events=AsyncMock())
+    websockets_api = SimpleNamespace(
+        connected=True,
+        subscribe_to_events=AsyncMock(),
+        unsubscribe_from_events=AsyncMock(),
+    )
     session = SimpleNamespace(rest_api=rest_api, websockets_api=websockets_api)
     monkeypatch.setattr(interpreter_module, "PromptSession", Mock())
     monkeypatch.setattr(generators_module, "display_all_agent_generators", Mock())
@@ -409,11 +416,15 @@ async def test_generators_interpreter_entry_lists_generators_and_templates(monke
         client_session=session,
         interpreter_context=BaseInterpreterContext(),
     )
-    await instance.on_enter()
+    try:
+        await instance._enter()
+        await instance._completion_view.wait_idle()
 
-    generators_module.display_all_agent_generators.assert_called_once_with(
-        all_agent_generators=generators
-    )
-    generators_module.display_all_agent_templates.assert_called_once_with(
-        all_agent_templates=templates
-    )
+        generators_module.display_all_agent_generators.assert_called_once_with(
+            all_agent_generators=generators
+        )
+        generators_module.display_all_agent_templates.assert_called_once_with(
+            all_agent_templates=templates
+        )
+    finally:
+        await instance._exit()

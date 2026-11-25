@@ -1,5 +1,4 @@
 import asyncio
-from typing import Any
 
 from aiohttp import ClientConnectionError
 from prompt_toolkit import ANSI, HTML, PromptSession, print_formatted_text
@@ -20,6 +19,7 @@ from consortium.client.client_websockets_events_api import (
 from consortium.client.commands.resource_management_commands import (
     RESOURCE_MANAGEMENT_COMMANDS,
 )
+from consortium.client.completion_data import CompletionDataProvider, CompletionDataView
 from consortium.client.exceptions.base_client_exception import BaseClientError
 from consortium.client.exceptions.client_interpreter_exceptions import (
     UnclosedQuotesError,
@@ -435,6 +435,8 @@ class _BaseInterpreter[TClientSession: (ClientSession, None)]:
 # handled here rather than by the individual interpreters so that no interpreter can be
 # left without them.
 class BaseConnectedInterpreter(_BaseInterpreter[ClientSession]):
+    completion_collections = ("assets", "artifacts", "payloads")
+
     def __init__(
         self,
         prompt: str | ANSI | HTML | list[tuple[str, str]],
@@ -442,19 +444,14 @@ class BaseConnectedInterpreter(_BaseInterpreter[ClientSession]):
         client_session: ClientSession,
         interpreter_context: BaseInterpreterContext,
     ):
-        # Runtime IDs the resource autocomplete sentinels are resolved against. Held as
-        # dictionaries so that the event handlers can add and remove single IDs while
-        # preserving insertion order. Assigned before `super().__init__` since building
-        # the completions dictionary resolves against them.
-        self._asset_ids: dict[str, None] = {}
-        self._artifact_ids: dict[str, None] = {}
-        self._payload_ids: dict[str, None] = {}
-        # Tracked so that teardown only ever unsubscribes handlers that were actually
-        # subscribed (see `_enter`)
+        provider = getattr(client_session, "completion_data_provider", None)
+        if provider is None:
+            provider = CompletionDataProvider(client_session.rest_api)
+            client_session.completion_data_provider = provider
+        self._completion_data = provider
+        self._completion_view: CompletionDataView | None = None
         self._event_subscriptions: list[dict[str, EventHandler]] = []
 
-        # An interpreter that registers a command of its own under one of these names
-        # keeps its own command
         registered_command_names = {command.name for command in commands}
         super().__init__(
             prompt=prompt,
@@ -469,64 +466,22 @@ class BaseConnectedInterpreter(_BaseInterpreter[ClientSession]):
         )
 
     def get_autocomplete_resolutions(self) -> AutocompleteResolutions:
-        return super().get_autocomplete_resolutions() | {
-            Autocomplete.ASSET_ID: self._asset_ids,
-            Autocomplete.ARTIFACT_ID: self._artifact_ids,
-            Autocomplete.PAYLOAD_ID: self._payload_ids,
-        }
-
-    async def _initialize_resource_autocompletes(self) -> None:
-        all_assets = await self.client_session.rest_api.get_all_assets()
-        all_artifacts = await self.client_session.rest_api.get_all_artifacts()
-        all_payloads = await self.client_session.rest_api.get_all_payloads()
-
-        self._asset_ids = dict.fromkeys(asset["resource_id"] for asset in all_assets)
-        self._artifact_ids = dict.fromkeys(
-            artifact["resource_id"] for artifact in all_artifacts
-        )
-        self._payload_ids = dict.fromkeys(
-            payload["resource_id"] for payload in all_payloads
+        return (
+            super().get_autocomplete_resolutions()
+            | self._completion_data.resolutions(self.completion_collections)
         )
 
-        self.refresh_autocomplete()
+    def on_completion_data_updated(self, collection: str) -> None: ...
 
-    # Every resource event carries the resource's JSON as its data payload, so the
-    # resource ID can be added to or removed from its completion set directly.
-    async def _asset_created_event_handler(self, event: dict[str, Any]) -> None:
-        self._asset_ids[event["data"]["resource_id"]] = None
+    def _completion_data_changed(self, collection: str) -> None:
         self.refresh_autocomplete()
+        self.on_completion_data_updated(collection)
 
-    async def _asset_deleted_event_handler(self, event: dict[str, Any]) -> None:
-        self._asset_ids.pop(event["data"]["resource_id"], None)
-        self.refresh_autocomplete()
-
-    async def _artifact_created_event_handler(self, event: dict[str, Any]) -> None:
-        self._artifact_ids[event["data"]["resource_id"]] = None
-        self.refresh_autocomplete()
-
-    async def _artifact_deleted_event_handler(self, event: dict[str, Any]) -> None:
-        self._artifact_ids.pop(event["data"]["resource_id"], None)
-        self.refresh_autocomplete()
-
-    async def _payload_created_event_handler(self, event: dict[str, Any]) -> None:
-        self._payload_ids[event["data"]["resource_id"]] = None
-        self.refresh_autocomplete()
-
-    async def _payload_deleted_event_handler(self, event: dict[str, Any]) -> None:
-        self._payload_ids.pop(event["data"]["resource_id"], None)
-        self.refresh_autocomplete()
-
-    # Single source of truth for the resource event subscriptions, so that setup and
-    # teardown can never drift apart.
-    def _get_resource_event_handlers(self) -> dict[str, EventHandler]:
-        return {
-            "ASSET_CREATED": self._asset_created_event_handler,
-            "ASSET_DELETED": self._asset_deleted_event_handler,
-            "ARTIFACT_CREATED": self._artifact_created_event_handler,
-            "ARTIFACT_DELETED": self._artifact_deleted_event_handler,
-            "PAYLOAD_CREATED": self._payload_created_event_handler,
-            "PAYLOAD_DELETED": self._payload_deleted_event_handler,
-        }
+    def _completion_data_error(self, collection: str, exc: Exception) -> None:
+        print_error(
+            f"Failed to refresh {collection.replace('_', ' ')} completion data.",
+            exc=exc,
+        )
 
     async def _subscribe_to_events(
         self, event_handlers: dict[str, EventHandler]
@@ -535,13 +490,24 @@ class BaseConnectedInterpreter(_BaseInterpreter[ClientSession]):
         self._event_subscriptions.append(event_handlers)
 
     async def _enter(self) -> None:
+        self._completion_view = self._completion_data.create_view(
+            self.completion_collections,
+            on_change=self._completion_data_changed,
+            on_error=self._completion_data_error,
+        )
+        await self._completion_view.start(self._subscribe_to_events)
         await super()._enter()
-        await self._initialize_resource_autocompletes()
-        await self._subscribe_to_events(self._get_resource_event_handlers())
 
     async def _exit(self) -> None:
         error = None
         try:
+            view = getattr(self, "_completion_view", None)
+            if view is not None:
+                try:
+                    await view.close()
+                except Exception as exc:
+                    error = exc
+                self._completion_view = None
             while self._event_subscriptions:
                 handlers = self._event_subscriptions.pop()
                 try:

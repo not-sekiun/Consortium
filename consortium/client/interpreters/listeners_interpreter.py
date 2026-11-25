@@ -2,16 +2,11 @@ from typing import TYPE_CHECKING, Any
 
 from prompt_toolkit import ANSI, HTML
 
-from consortium.client.client_websockets_events_api import EventHandler
 from consortium.client.commands.core_commands import CORE_COMMANDS
 from consortium.client.commands.listeners_interpreter_commands import (
     LISTENERS_INTERPRETER_COMMANDS,
 )
 from consortium.client.models.interpreter_context_models import BaseInterpreterContext
-from consortium.client.repl_interface.autocompletes import (
-    Autocomplete,
-    AutocompleteResolutions,
-)
 from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
@@ -31,6 +26,11 @@ COMBINED_LISTENERS_INTERPRETER_CORE_COMMANDS = [
 
 
 class ListenersInterpreter(BaseConnectedInterpreter):
+    completion_collections = BaseConnectedInterpreter.completion_collections + (
+        "listeners",
+        "listener_templates",
+    )
+
     def __init__(
         self,
         client_session: ClientSession,
@@ -45,10 +45,7 @@ class ListenersInterpreter(BaseConnectedInterpreter):
         if commands is None:
             commands = COMBINED_LISTENERS_INTERPRETER_CORE_COMMANDS
 
-        # Runtime data the autocomplete sentinels of this interpreter's commands are
-        # resolved against
-        self._all_listeners: list[dict[str, Any]] = []
-        self._all_listener_templates: list[dict[str, Any]] = []
+        self._initial_listing_shown = False
 
         super().__init__(
             prompt=prompt,
@@ -56,39 +53,6 @@ class ListenersInterpreter(BaseConnectedInterpreter):
             client_session=client_session,
             interpreter_context=interpreter_context,
         )
-
-    async def _get_all_listeners_and_listener_templates(self):
-        all_listeners = await self.client_session.rest_api.get_all_listeners()
-        all_listener_templates = (
-            await self.client_session.rest_api.get_all_listener_templates()
-        )
-        return all_listeners, all_listener_templates
-
-    def get_autocomplete_resolutions(self) -> AutocompleteResolutions:
-        return super().get_autocomplete_resolutions() | {
-            Autocomplete.LISTENER_ID: [
-                listener["listener_id"] for listener in self._all_listeners
-            ],
-            # Every listener ID additionally carries the parameter names of that
-            # specific listener underneath it
-            Autocomplete.LISTENER_ID_WITH_PARAMETERS: {
-                listener["listener_id"]: dict.fromkeys(listener["parameters"])
-                for listener in self._all_listeners
-            },
-            Autocomplete.LISTENER_TEMPLATE_ID: [
-                listener_template["listener_template_id"]
-                for listener_template in self._all_listener_templates
-            ],
-        }
-
-    def _initialize_autocomplete(
-        self,
-        all_listeners: list[dict[str, Any]],
-        all_listener_templates: list[dict[str, Any]],
-    ) -> None:
-        self._all_listeners = all_listeners
-        self._all_listener_templates = all_listener_templates
-        self.refresh_autocomplete()
 
     @staticmethod
     def _list_all_listeners_and_listener_templates(
@@ -102,43 +66,16 @@ class ListenersInterpreter(BaseConnectedInterpreter):
             all_listener_templates=all_listener_templates,
         )
 
-    # We don't actually care about the event data so we just ignore it. We just need to
-    # know a change happened so that we can update the autocompleter.
-    async def _listener_created_or_removed_event_handler(
-        self,
-        _event: dict[str, Any],
-    ) -> None:
-        (
-            all_listeners,
-            all_listener_templates,
-        ) = await self._get_all_listeners_and_listener_templates()
-        self._initialize_autocomplete(
-            all_listeners=all_listeners,
-            all_listener_templates=all_listener_templates,
-        )
-
-    # Single source of truth for this interpreter's event subscriptions, so that setup
-    # and teardown can never drift apart.
-    def _get_event_handlers(self) -> dict[str, EventHandler]:
-        return {
-            "LISTENER_CREATED": self._listener_created_or_removed_event_handler,
-            "LISTENER_REMOVED": self._listener_created_or_removed_event_handler,
-        }
-
-    async def _setup_event_handlers(self) -> None:
-        await self._subscribe_to_events(self._get_event_handlers())
+    def on_completion_data_updated(self, collection: str) -> None:
+        if not self._initial_listing_shown and all(
+            self._completion_data.has_snapshot(name)
+            for name in ("listeners", "listener_templates")
+        ):
+            self._initial_listing_shown = True
+            self._list_all_listeners_and_listener_templates(
+                all_listeners=self._completion_data.rows("listeners"),
+                all_listener_templates=self._completion_data.rows("listener_templates"),
+            )
 
     async def on_enter(self) -> None:
-        (
-            all_listeners,
-            all_listener_templates,
-        ) = await self._get_all_listeners_and_listener_templates()
-        self._initialize_autocomplete(
-            all_listeners=all_listeners,
-            all_listener_templates=all_listener_templates,
-        )
-        await self._setup_event_handlers()
-        self._list_all_listeners_and_listener_templates(
-            all_listeners=all_listeners,
-            all_listener_templates=all_listener_templates,
-        )
+        self.on_completion_data_updated("listeners")
