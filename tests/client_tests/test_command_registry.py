@@ -41,13 +41,16 @@ async def test_register_and_unregister_keep_commands_and_completions_in_sync():
 
     assert isinstance(registry.commands, dict)
     assert registry.commands == {"inspect": command}
-    assert registry.build_completions_dict({Autocomplete.AGENT_ID: ["agent-1"]}) == {
-        "inspect": {"inspect": None, "target": {"agent-1": None}}
+    assert registry.get_autocompletes_root() == {
+        "inspect": {
+            Autocomplete.COMMANDS: None,
+            "target": {Autocomplete.AGENT_ID: None},
+        }
     }
 
     registry.unregister("inspect")
     assert registry.commands == {}
-    assert registry.build_completions_dict() == {}
+    assert registry.get_autocompletes_root() == {}
     with pytest.raises(KeyError):
         registry.unregister("inspect")
 

@@ -33,16 +33,12 @@ from consortium.client.models.interpreter_signal_models import (
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.autocompletes import (
     Autocomplete,
-    AutocompleteResolutions,
+    AutocompleteResolutionValue,
 )
 from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.command_registry import (
     CommandRegistry,
     CommandSpec,
-)
-from consortium.client.repl_interface.completion_store import (
-    CompletionCollection,
-    get_collections_for_autocompletes,
 )
 from consortium.client.repl_interface.custom_completer import CustomCompleter
 from consortium.client.repl_interface.parser import ParsedCommand
@@ -66,9 +62,9 @@ class _BaseInterpreter(ABC):
     ):
         self.repl_state = repl_state
         self.command_registry = CommandRegistry(commands)
-        self._last_client_session_ids: tuple[str, ...] | None = None
         self.completer = CustomCompleter(
-            completions_dict=self.command_registry.build_completions_dict(),
+            completions=self.command_registry.get_autocompletes_root,
+            resolver=self.resolve_autocomplete,
         )
         self.prompt_reader = PromptReader(
             prompt=prompt,
@@ -82,15 +78,11 @@ class _BaseInterpreter(ABC):
     def commands(self) -> dict[str, BaseCommand]:
         return self.command_registry.commands
 
-    def register_command(self, command: CommandSpec, *, refresh: bool = True) -> None:
+    def register_command(self, command: CommandSpec) -> None:
         self.command_registry.register(command)
-        if refresh:
-            self.refresh_autocomplete()
 
-    def unregister_command(self, name: str, *, refresh: bool = True) -> None:
+    def unregister_command(self, name: str) -> None:
         self.command_registry.unregister(name)
-        if refresh:
-            self.refresh_autocomplete()
 
     # Callback rather than static HTML so prompt state changes (like renames) show up.
     @abstractmethod
@@ -101,27 +93,19 @@ class _BaseInterpreter(ABC):
         self, parsed_command: ParsedCommand, parsed_args: Namespace
     ) -> AnyContext: ...
 
-    def _get_client_session_ids(self) -> tuple[str, ...]:
-        return tuple(
-            str(client_session.client_session_id)
-            for client_session in _client_sessions_service.get_all_client_sessions()
-        )
-
-    # Subclasses extend this via super(). Session IDs live here because the core
-    # session command registered on every interpreter declares them.
-    def get_autocomplete_resolutions(self) -> AutocompleteResolutions:
-        return {
-            Autocomplete.CLIENT_SESSION_ID: list(self._get_client_session_ids()),
-        }
-
-    def refresh_autocomplete(self) -> None:
-        resolutions = self.get_autocomplete_resolutions()
-        self._last_client_session_ids = tuple(
-            resolutions.get(Autocomplete.CLIENT_SESSION_ID, ())
-        )
-        self.completer.set_completions_dict(
-            self.command_registry.build_completions_dict(resolutions=resolutions),
-        )
+    async def resolve_autocomplete(
+        self, sentinel: Autocomplete
+    ) -> AutocompleteResolutionValue:
+        match sentinel:
+            case Autocomplete.COMMANDS:
+                return tuple(self.command_registry.commands)
+            case Autocomplete.CLIENT_SESSION_ID:
+                return tuple(
+                    str(client_session.client_session_id)
+                    for client_session in _client_sessions_service.get_all_client_sessions()
+                )
+            case _:
+                return ()
 
     async def on_loop(self) -> None:
         return None
@@ -136,12 +120,8 @@ class _BaseInterpreter(ABC):
     # hooks without requiring every interpreter to remember to call super().
     async def _enter(self) -> None:
         await self.on_enter()
-        self.refresh_autocomplete()
 
     async def _loop(self) -> None:
-        # Sessions can change from anywhere, so rebuild when session IDs drift.
-        if self._get_client_session_ids() != self._last_client_session_ids:
-            self.refresh_autocomplete()
         await self.on_loop()
 
     async def _exit(self) -> None:
@@ -222,7 +202,6 @@ class BaseConnectedInterpreter(_BaseInterpreter):
     ):
         self.client_session = client_session
         self._event_handlers: dict[str, EventHandler] = {}
-        self._completion_collections: tuple[CompletionCollection, ...] | None = None
 
         commands_list = list(commands)
         registered_command_names = {command.name for command in commands_list}
@@ -238,23 +217,6 @@ class BaseConnectedInterpreter(_BaseInterpreter):
             ],
             repl_state=repl_state,
         )
-
-    def register_command(self, command: CommandSpec, *, refresh: bool = True) -> None:
-        self._completion_collections = None
-        super().register_command(command, refresh=refresh)
-
-    def unregister_command(self, name: str, *, refresh: bool = True) -> None:
-        self._completion_collections = None
-        super().unregister_command(name, refresh=refresh)
-
-    # Inferred from registered commands and cached until commands change.
-    @property
-    def completion_collections(self) -> tuple[CompletionCollection, ...]:
-        if self._completion_collections is None:
-            self._completion_collections = get_collections_for_autocompletes(
-                self.command_registry.get_autocompletes()
-            )
-        return self._completion_collections
 
     def _get_bottom_toolbar(self) -> HTML:
         # format() escapes values, so names containing markup cannot break the HTML.
@@ -280,42 +242,28 @@ class BaseConnectedInterpreter(_BaseInterpreter):
             repl_state=self.repl_state,
         )
 
-    def get_autocomplete_resolutions(self) -> AutocompleteResolutions:
-        return (
-            super().get_autocomplete_resolutions()
-            | self.client_session.completion_store.get_resolutions(
-                self.completion_collections
-            )
-        )
-
-    def _completion_data_changed(self, collection: CompletionCollection) -> None:
-        if collection in self.completion_collections:
-            self.refresh_autocomplete()
+    async def resolve_autocomplete(
+        self, sentinel: Autocomplete
+    ) -> AutocompleteResolutionValue:
+        if self.client_session.completion_store.manages(sentinel):
+            return await self.client_session.completion_store.get(sentinel)
+        return await super().resolve_autocomplete(sentinel)
 
     def get_event_handlers(self) -> dict[str, EventHandler]:
         return {}
 
     async def _enter(self) -> None:
-        self.client_session.completion_store.add_change_listener(
-            self._completion_data_changed
-        )
         event_handlers = self.get_event_handlers()
         if event_handlers:
             await self.client_session.websockets_api.subscribe_to_events(event_handlers)
             self._event_handlers = event_handlers
         await super()._enter()
 
-    # Reverse of _enter, so on_exit still sees live subscriptions and completions.
+    # Reverse of _enter, so on_exit still sees live subscriptions.
     async def _exit(self) -> None:
         await run_cleanup_steps(
             super()._exit,
             self._unsubscribe_event_handlers,
-            self._remove_completion_listener,
-        )
-
-    async def _remove_completion_listener(self) -> None:
-        self.client_session.completion_store.remove_change_listener(
-            self._completion_data_changed
         )
 
     async def _unsubscribe_event_handlers(self) -> None:

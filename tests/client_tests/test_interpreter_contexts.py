@@ -128,7 +128,7 @@ def test_focused_interpreters_build_typed_contexts_preserving_resource_reference
     signal_type, interpreter_type, context_type, field_name, resource
 ):
     signal = signal_type(**{field_name: resource})
-    session = SimpleNamespace(completion_store=None)
+    session = SimpleNamespace()
     repl_state = ReplState()
     interpreter = interpreter_type(
         client_session=session,

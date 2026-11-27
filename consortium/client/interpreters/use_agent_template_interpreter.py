@@ -16,7 +16,7 @@ from consortium.client.models.context_models import UseAgentTemplateContext
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.autocompletes import (
     Autocomplete,
-    AutocompleteResolutions,
+    AutocompleteResolutionValue,
 )
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
@@ -79,7 +79,9 @@ class UseAgentTemplateInterpreter(BaseConnectedInterpreter):
             agent_template=self.agent_template,
         )
 
-    def get_autocomplete_resolutions(self) -> AutocompleteResolutions:
-        return super().get_autocomplete_resolutions() | {
-            Autocomplete.TEMPLATE_OPTION: list(self.agent_template["options"]),
-        }
+    async def resolve_autocomplete(
+        self, sentinel: Autocomplete
+    ) -> AutocompleteResolutionValue:
+        if sentinel is Autocomplete.TEMPLATE_OPTION:
+            return tuple(self.agent_template["options"])
+        return await super().resolve_autocomplete(sentinel)

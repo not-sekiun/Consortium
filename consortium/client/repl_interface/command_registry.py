@@ -8,14 +8,8 @@ from consortium.client.models.interpreter_signal_models import (
     InterpreterSignal,
 )
 from consortium.client.repl_interface.alias_expander import expand_aliases
-from consortium.client.repl_interface.autocompletes import (
-    Autocomplete,
-    AutocompleteResolutions,
-    iter_autocompletes,
-    resolve_autocompletes,
-)
+from consortium.client.repl_interface.autocompletes import AutocompleteDict
 from consortium.client.repl_interface.base_command import BaseCommand
-from consortium.client.repl_interface.custom_completer import CompletionsDict
 from consortium.client.repl_interface.lexer import tokenize
 from consortium.client.repl_interface.parser import ParsedCommand, parse
 from consortium.client.utils.printer_utils import print_error
@@ -50,28 +44,8 @@ class CommandRegistry:
     def unregister(self, name: str) -> None:
         del self._commands[name]
 
-    def get_autocompletes(self) -> tuple[Autocomplete, ...]:
-        return tuple(
-            dict.fromkeys(
-                sentinel
-                for command in self._commands.values()
-                for sentinel in iter_autocompletes(command.autocompletes)
-            )
-        )
-
-    def build_completions_dict(
-        self, resolutions: AutocompleteResolutions | None = None
-    ) -> CompletionsDict:
-        resolutions = {Autocomplete.COMMANDS: list(self._commands)} | dict(
-            resolutions or {}
-        )
-        return {
-            name: resolve_autocompletes(
-                autocompletes=command.autocompletes,
-                resolutions=resolutions,
-            )
-            for name, command in self._commands.items()
-        }
+    def get_autocompletes_root(self) -> AutocompleteDict:
+        return {name: command.autocompletes for name, command in self._commands.items()}
 
     @staticmethod
     def parse_input_string(

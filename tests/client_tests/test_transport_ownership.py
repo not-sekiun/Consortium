@@ -164,7 +164,6 @@ async def test_partial_session_connection_rolls_back_both_transports(
     assert raised.value is cause
     rest.close.assert_awaited_once()
     websocket.close.assert_awaited_once()
-    assert not session.completion_store.is_active
     assert not session.connected
 
 
@@ -177,7 +176,11 @@ async def test_session_connect_starts_completion_store_and_disconnect_stops_it(
         disconnect=AsyncMock(),
         json_web_token="token",
         **{
-            method: AsyncMock(return_value=[])
+            method: AsyncMock(
+                return_value=[{"resource_id": "asset-1"}]
+                if method == "get_all_assets"
+                else []
+            )
             for method in (
                 "get_all_assets",
                 "get_all_artifacts",
@@ -206,16 +209,19 @@ async def test_session_connect_starts_completion_store_and_disconnect_stops_it(
 
     await session.connect()
     assert session.connected
-    assert session.completion_store.is_active
     websocket.subscribe_to_events.assert_awaited_once()
-    await session.completion_store.wait_idle()
+    assert await session.completion_store.get(Autocomplete.ASSET_ID) == ["asset-1"]
+    rest.get_all_assets.assert_awaited_once()
 
     await session.disconnect()
     assert not session.connected
-    assert not session.completion_store.is_active
     websocket.unsubscribe_from_events.assert_not_awaited()
     websocket.close.assert_awaited_once()
     rest.disconnect.assert_awaited_once()
+    # After disconnect stops the store, events/gets no longer trigger fetches.
+    rest.get_all_agents.return_value = [{"agent_id": "agent-1"}]
+    assert await session.completion_store.get(Autocomplete.AGENT_ID) == []
+    rest.get_all_agents.assert_not_awaited()
 
 
 async def test_session_disconnect_attempts_both_transports_and_registry_removes_failed_logout():
@@ -356,7 +362,6 @@ def interpreter(monkeypatch, websocket=None):
     session = SimpleNamespace(
         client_session_id="session",
         websockets_api=websocket or WebsocketsEventsAPI("localhost", 9999),
-        completion_store=None,
     )
     instance = BaseConnectedInterpreter(
         prompt="> ",
@@ -437,18 +442,14 @@ async def test_subscriptions_and_exit_hook_all_get_cleanup_after_unsubscribe_fai
     instance, websocket = _listening_interpreter()
     store = instance.client_session.completion_store
     await store.start()
-    await store.wait_idle()
     try:
         websocket.unsubscribe_from_events.side_effect = OSError("failed")
         instance.on_exit = AsyncMock()
         await instance._enter()
-        assert instance._completion_data_changed in store._change_listeners
         with pytest.raises(OSError):
             await instance._exit()
         assert websocket.unsubscribe_from_events.await_count == 1
         instance.on_exit.assert_awaited_once()
-        assert store.is_active
-        assert instance._completion_data_changed not in store._change_listeners
         assert instance._event_handlers == {}
     finally:
         websocket.unsubscribe_from_events.side_effect = None
@@ -459,23 +460,17 @@ async def test_exit_hook_runs_before_session_resources_are_released():
     instance, websocket = _listening_interpreter()
     store = instance.client_session.completion_store
     await store.start()
-    await store.wait_idle()
     try:
         seen = {}
 
         async def on_exit():
             seen["unsubscribed"] = websocket.unsubscribe_from_events.await_count
-            seen["listener_attached"] = (
-                instance._completion_data_changed in store._change_listeners
-            )
 
         instance.on_exit = on_exit
         await instance._enter()
         await instance._exit()
-        assert seen == {"unsubscribed": 0, "listener_attached": True}
+        assert seen == {"unsubscribed": 0}
         assert websocket.unsubscribe_from_events.await_count == 1
-        assert store.is_active
-        assert instance._completion_data_changed not in store._change_listeners
     finally:
         await store.stop()
 
@@ -484,7 +479,6 @@ async def test_exit_raises_every_cleanup_failure(monkeypatch):
     instance, websocket = _listening_interpreter()
     store = instance.client_session.completion_store
     await store.start()
-    await store.wait_idle()
     try:
         hook_error = RuntimeError("hook failed")
         unsubscribe_error = OSError("unsubscribe failed")
@@ -494,8 +488,6 @@ async def test_exit_raises_every_cleanup_failure(monkeypatch):
         with pytest.raises(ExceptionGroup) as raised:
             await instance._exit()
         assert raised.value.exceptions == (hook_error, unsubscribe_error)
-        assert store.is_active
-        assert instance._completion_data_changed not in store._change_listeners
 
         monkeypatch.setattr(interpreter_module, "print_error", Mock())
         instance._run_repl_loop = AsyncMock(return_value=SwitchHomeInterpreterSignal())
@@ -506,7 +498,6 @@ async def test_exit_raises_every_cleanup_failure(monkeypatch):
             call.kwargs["exc"] for call in interpreter_module.print_error.call_args_list
         ]
         assert reported == [hook_error, unsubscribe_error]
-        assert instance._completion_data_changed not in store._change_listeners
     finally:
         websocket.unsubscribe_from_events.side_effect = None
         await store.stop()
@@ -605,13 +596,15 @@ async def test_generators_interpreter_entry_lists_generators_and_templates(monke
         generators_module.display_all_agent_templates.assert_called_once_with(
             all_agent_templates=templates
         )
-        await instance.client_session.completion_store.wait_idle()
-        resolutions = instance.get_autocomplete_resolutions()
-        assert resolutions[Autocomplete.AGENT_GENERATOR_ID] == ["gen-1"]
-        assert resolutions[Autocomplete.AGENT_GENERATOR_ID_WITH_PARAMETERS] == {
-            "gen-1": {"host": None}
-        }
-        assert resolutions[Autocomplete.AGENT_TEMPLATE_ID] == ["tpl-1"]
+        assert await instance.resolve_autocomplete(Autocomplete.AGENT_GENERATOR_ID) == [
+            "gen-1"
+        ]
+        assert await instance.resolve_autocomplete(
+            Autocomplete.AGENT_GENERATOR_ID_WITH_PARAMETERS
+        ) == {"gen-1": {"host": None}}
+        assert await instance.resolve_autocomplete(Autocomplete.AGENT_TEMPLATE_ID) == [
+            "tpl-1"
+        ]
     finally:
         await instance._exit()
         await session.completion_store.stop()

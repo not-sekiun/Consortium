@@ -69,7 +69,7 @@ def assert_unpatched(state):
 def _reader(lines=()):
     return PromptReader(
         prompt="> ",
-        completer=CustomCompleter({}),
+        completer=CustomCompleter(lambda: {}),
         toolbar_callback=lambda: HTML("toolbar"),
         resource_commands=deque(lines),
     )
@@ -122,6 +122,7 @@ async def test_interactive_reads_reuse_session_and_bind_live_toolbar(terminal):
     assert factory.call_args.kwargs["message"] == "> "
     assert factory.call_args.kwargs["completer"] is reader._completer
     assert factory.call_args.kwargs["bottom_toolbar"] is reader._toolbar_callback
+    assert factory.call_args.kwargs["complete_while_typing"] is True
     assert state == {"patched": False, "patch_count": 2}
     echo.assert_not_called()
 

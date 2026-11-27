@@ -88,13 +88,11 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
             agent=self.agent,
         )
 
-    async def _register_agent_capability_commands(
-        self, *, refresh: bool = True
-    ) -> None:
+    async def _register_agent_capability_commands(self) -> None:
         agent_capabilities = self.agent["agent_type"]["agent_capabilities"]
 
         for name in self._capability_command_names:
-            self.unregister_command(name, refresh=False)
+            self.unregister_command(name)
         self._capability_command_names.clear()
         capability_names = {
             capability["name"] for capability in agent_capabilities.values()
@@ -118,10 +116,8 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
             command = construct_agent_capability_command(
                 agent_capability=agent_capability, invocation_name=invocation_name
             )
-            self.register_command(command, refresh=False)
+            self.register_command(command)
             self._capability_command_names.add(invocation_name)
-        if refresh:
-            self.refresh_autocomplete()
 
     async def _agent_task_completed_event_handler(
         self,
@@ -159,4 +155,4 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
         return {"AGENT_TASK_COMPLETED": self._agent_task_completed_event_handler}
 
     async def on_enter(self) -> None:
-        await self._register_agent_capability_commands(refresh=False)
+        await self._register_agent_capability_commands()

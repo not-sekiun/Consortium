@@ -3,15 +3,12 @@ from collections.abc import Callable
 
 from prompt_toolkit import ANSI, HTML, PromptSession, print_formatted_text
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
+from prompt_toolkit.completion import Completer
 from prompt_toolkit.history import History
 from prompt_toolkit.patch_stdout import patch_stdout
 
 from consortium.client.exceptions.client_interpreter_exceptions import (
     UnclosedQuotesError,
-)
-from consortium.client.repl_interface.custom_completer import (
-    CustomCompleter,
-    custom_completer_filter_builder,
 )
 from consortium.client.repl_interface.lexer import tokenize
 
@@ -22,7 +19,7 @@ class PromptReader:
     def __init__(
         self,
         prompt: PromptMessage,
-        completer: CustomCompleter | None = None,
+        completer: Completer | None = None,
         toolbar_callback: Callable[[], HTML] | None = None,
         resource_commands: deque[str] | None = None,
         history: History | None = None,
@@ -34,6 +31,9 @@ class PromptReader:
         self._history = history
         self._prompt_session: PromptSession | None = None
 
+    # PromptSession() eagerly binds AppSession I/O and opens Win32 console handles
+    # (failing without a console); deferring it keeps init side-effect-free, skips
+    # terminal setup for queued .rc runs, and binds the active AppSession on read.
     def _get_prompt_session(self) -> PromptSession:
         if self._prompt_session is None:
             self._prompt_session = PromptSession(
@@ -42,11 +42,7 @@ class PromptReader:
                 history=self._history,
                 auto_suggest=AutoSuggestFromHistory(),
                 bottom_toolbar=self._toolbar_callback,
-                complete_while_typing=(
-                    custom_completer_filter_builder(custom_completer=self._completer)
-                    if self._completer is not None
-                    else False
-                ),
+                complete_while_typing=self._completer is not None,
             )
         return self._prompt_session
 

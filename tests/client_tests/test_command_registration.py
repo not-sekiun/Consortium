@@ -172,7 +172,7 @@ async def test_registration_and_removal_update_help_and_completion_together(caps
     interpreter.register_command(HelpCommand)
 
     assert isinstance(interpreter.commands["help"], HelpCommand)
-    assert _completion_names(interpreter) == {"help"}
+    assert await _completion_names(interpreter) == {"help"}
     await _run_input(interpreter, "help help")
     assert "usage: help" in capsys.readouterr().out
 
@@ -193,7 +193,7 @@ async def test_registration_and_removal_update_help_and_completion_together(caps
 
     interpreter.unregister_command("help")
     assert interpreter.commands == {}
-    assert _completion_names(interpreter) == set()
+    assert await _completion_names(interpreter) == set()
 
 
 async def test_interpreter_skips_blank_input_and_returns_command_signal():
@@ -228,7 +228,7 @@ async def test_capability_collisions_leave_builtin_commands_isolated(capsys):
     assert interpreter.commands["help_2"].parser.prog == "help_2"
     assert interpreter.commands["help_1"].name == "help_1"
     assert "usage: help_2" in interpreter.commands["help_2"].summary
-    assert {"help", "help_1", "help_2"} <= _completion_names(interpreter)
+    assert {"help", "help_1", "help_2"} <= await _completion_names(interpreter)
 
     capsys.readouterr()
     await _run_input(interpreter, "help help_2")
@@ -262,7 +262,7 @@ async def test_register_command_accepts_command_class():
     assert (
         interpreter.commands["help"]._command_registry is interpreter.command_registry
     )
-    assert _completion_names(interpreter) == {"help"}
+    assert await _completion_names(interpreter) == {"help"}
 
 
 def _build_interpreter(interpreter_type, repl_state=None):
@@ -385,7 +385,7 @@ async def test_repeated_registration_reuses_names_and_removes_old_capabilities()
 
     assert {"help_1", "help_2"}.isdisjoint(interpreter.commands)
     assert "other" in interpreter.commands
-    assert {"help_1", "help_2"}.isdisjoint(_completion_names(interpreter))
+    assert {"help_1", "help_2"}.isdisjoint(await _completion_names(interpreter))
 
 
 async def test_effective_invocation_name_reaches_command_context():
@@ -399,10 +399,10 @@ async def test_effective_invocation_name_reaches_command_context():
     assert command.run.call_args.kwargs["context"].command == "help_1"
 
 
-def _completion_names(interpreter):
+async def _completion_names(interpreter):
     return {
         completion.text
-        for completion in interpreter.completer.get_completions(
-            Document(""), CompleteEvent()
+        async for completion in interpreter.completer.get_completions_async(
+            Document(""), CompleteEvent(text_inserted=True)
         )
     }

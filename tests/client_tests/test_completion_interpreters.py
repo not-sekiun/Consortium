@@ -30,9 +30,6 @@ from consortium.client.models.interpreter_signal_models import ContinueSignal
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
-from consortium.client.repl_interface.completion_store import (
-    CompletionCollection,
-)
 
 pytestmark = pytest.mark.anyio
 
@@ -130,7 +127,7 @@ def _build_interpreter(interpreter_type, session):
             agent_template={
                 "name": "template",
                 "agent_template_id": "template",
-                "options": {},
+                "options": {"sleep": {"default_value": 5}},
             },
         )
     if interpreter_type is UseListenerTemplateInterpreter:
@@ -140,59 +137,56 @@ def _build_interpreter(interpreter_type, session):
             listener_template={
                 "name": "template",
                 "listener_template_id": "template",
-                "options": {},
+                "options": {"port": {"default_value": 8080}},
             },
         )
     return interpreter_type(client_session=session, repl_state=ReplState())
 
 
+async def _completions_for(interpreter, text: str) -> set[str]:
+    return {
+        completion.text
+        async for completion in interpreter.completer.get_completions_async(
+            Document(text), CompleteEvent()
+        )
+    }
+
+
 @pytest.mark.parametrize(
-    ("interpreter_type", "failing_methods"),
+    ("interpreter_type", "failing_method", "prompt_prefix"),
     [
-        (HomeInterpreter, ("get_all_assets", "get_all_artifacts", "get_all_payloads")),
-        (AgentsInterpreter, ("get_all_assets", "get_all_agent_tasks")),
-        (
-            InteractAgentInterpreter,
-            ("get_all_assets", "get_all_agents", "get_all_agent_tasks"),
-        ),
-        (ListenersInterpreter, ("get_all_assets", "get_all_artifacts")),
-        (GeneratorsInterpreter, ("get_all_assets", "get_all_payloads")),
-        (
-            UseAgentTemplateInterpreter,
-            ("get_all_assets", "get_all_agent_generators", "get_all_agent_templates"),
-        ),
-        (
-            UseListenerTemplateInterpreter,
-            ("get_all_assets", "get_all_listeners", "get_all_listener_templates"),
-        ),
+        (HomeInterpreter, "get_all_assets", "asset info "),
+        (AgentsInterpreter, "get_all_agent_tasks", "task info "),
+        (InteractAgentInterpreter, "get_all_agents", "info "),
+        (ListenersInterpreter, "get_all_artifacts", "artifact info "),
+        (GeneratorsInterpreter, "get_all_payloads", "payload info "),
+        (UseAgentTemplateInterpreter, "get_all_agent_templates", "use "),
+        (UseListenerTemplateInterpreter, "get_all_listener_templates", "use "),
     ],
 )
-async def test_completion_fetch_failures_do_not_block_interpreter_entry(
-    session, interpreter_type, failing_methods
+async def test_completion_fetch_failures_do_not_block_entry_or_crash_completion(
+    session, interpreter_type, failing_method, prompt_prefix
 ):
     error = RestAPIOperationError(503, "UNAVAILABLE", "Try later", None)
-    for method in failing_methods:
-        getattr(session.rest_api, method).side_effect = error
+    getattr(session.rest_api, failing_method).side_effect = error
     await asyncio.wait_for(session.connect(), timeout=1)
     interpreter = _build_interpreter(interpreter_type, session)
 
     await asyncio.wait_for(interpreter._enter(), timeout=1)
-    await session.completion_store.wait_idle()
     await interpreter._loop()
+    # No completion fetch runs until the user actually requests completions.
+    session_module.print_error.assert_not_called()
 
-    assert session_module.print_error.called
-    assert all(
-        call.kwargs["exc"] is error
-        for call in session_module.print_error.call_args_list
-    )
+    assert await _completions_for(interpreter, prompt_prefix) == set()
+    session_module.print_error.assert_called_once()
+    assert session_module.print_error.call_args.kwargs["exc"] is error
+
     await interpreter._exit()
-    assert session.completion_store.is_active
     await session.disconnect()
-    assert not session.completion_store.is_active
     assert session.websockets_api.handlers == {}
 
 
-async def test_slow_optional_loading_leaves_interpreter_usable_and_cleans_up(session):
+async def test_slow_on_demand_completion_cancels_cleanly_on_disconnect(session):
     fetching = asyncio.Event()
     cancelled = asyncio.Event()
 
@@ -208,41 +202,48 @@ async def test_slow_optional_loading_leaves_interpreter_usable_and_cleans_up(ses
     interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
 
     await asyncio.wait_for(interpreter._enter(), timeout=1)
-    await fetching.wait()
     await interpreter._loop()
+
+    completion_task = asyncio.create_task(_completions_for(interpreter, "asset info "))
+    await fetching.wait()
     await interpreter._exit()
 
-    # Leaving an interpreter keeps session completion loading alive until disconnect.
+    # Leaving an interpreter keeps the session store fetch alive until disconnect.
     assert not cancelled.is_set()
-    assert session.completion_store.is_active
 
     await session.disconnect()
     assert cancelled.is_set()
-    assert not session.completion_store.is_active
     assert session.websockets_api.handlers == {}
+    await asyncio.gather(completion_task, return_exceptions=True)
 
 
-async def test_interaction_agent_ids_follow_registration_and_deletion(session):
+async def test_interaction_agent_ids_follow_registration_deregistration_and_deletion(
+    session,
+):
     await session.connect()
     interpreter = _build_interpreter(InteractAgentInterpreter, session)
     await interpreter._enter()
-    await session.completion_store.wait_idle()
     assert {
         "AGENT_REGISTERED",
+        "AGENT_DEREGISTERED",
         "AGENT_DELETED",
     } <= session.websockets_api.handlers.keys()
 
     session.rest_api.get_all_agents.return_value = [{"agent_id": "other"}]
     await session.websockets_api.emit("AGENT_REGISTERED", {"agent_id": "other"})
-    await session.completion_store.wait_idle()
-    assert interpreter.get_autocomplete_resolutions()[Autocomplete.AGENT_ID] == [
-        "other"
-    ]
+    assert await _completions_for(interpreter, "info ") == {"other"}
 
     session.rest_api.get_all_agents.return_value = []
-    await session.websockets_api.emit("AGENT_DELETED", {"agent_id": "other"})
-    await session.completion_store.wait_idle()
-    assert interpreter.get_autocomplete_resolutions()[Autocomplete.AGENT_ID] == []
+    await session.websockets_api.emit("AGENT_DEREGISTERED", {"agent_id": "other"})
+    assert await _completions_for(interpreter, "info ") == set()
+
+    session.rest_api.get_all_agents.return_value = [{"agent_id": "returned"}]
+    await session.websockets_api.emit("AGENT_REGISTERED", {"agent_id": "returned"})
+    assert await _completions_for(interpreter, "info ") == {"returned"}
+
+    session.rest_api.get_all_agents.return_value = []
+    await session.websockets_api.emit("AGENT_DELETED", {"agent_id": "returned"})
+    assert await _completions_for(interpreter, "info ") == set()
     await interpreter._exit()
 
 
@@ -261,7 +262,6 @@ async def test_initial_lists_always_fetch_fresh_on_entry(
     session, interpreter_type, fetch_methods
 ):
     await session.connect()
-    await session.completion_store.wait_idle()
 
     first = _build_interpreter(interpreter_type, session)
     await first._enter()
@@ -282,68 +282,61 @@ async def test_initial_lists_always_fetch_fresh_on_entry(
 async def test_session_snapshots_survive_navigation_and_failed_reload(session):
     session.rest_api.get_all_assets.return_value = [{"resource_id": "existing"}]
     await session.connect()
-    await session.completion_store.wait_idle()
 
     first = HomeInterpreter(client_session=session, repl_state=ReplState())
     await first._enter()
+    assert await _completions_for(first, "asset info ") == {"existing"}
     await first._exit()
 
     session.rest_api.get_all_assets.side_effect = RestAPIOperationError(
         503, "UNAVAILABLE", "Try later", None
     )
-    await session.websockets_api.emit("ASSET_UPDATED", {"resource_id": "existing"})
-    await session.completion_store.wait_idle()
+    await session.websockets_api.emit("ASSET_CREATED", {"resource_id": "other"})
 
     second = HomeInterpreter(client_session=session, repl_state=ReplState())
     await second._enter()
-
-    assert second.get_autocomplete_resolutions()[Autocomplete.ASSET_ID] == ["existing"]
+    assert await _completions_for(second, "asset info ") == {"existing"}
     await second._exit()
 
 
-async def test_switching_interpreters_does_not_resubscribe_or_refetch_completions(
+async def test_switching_interpreters_reuses_cached_completions_without_resubscribing(
     session, monkeypatch
 ):
     monkeypatch.setattr(agents_module, "display_all_agents", Mock())
     session.rest_api.get_all_assets.return_value = [{"resource_id": "asset-1"}]
     session.rest_api.get_all_agents.return_value = [{"agent_id": "agent-1"}]
     await session.connect()
-    await session.completion_store.wait_idle()
 
-    # Clear initial connect calls to verify switches never tear down the store.
     session.websockets_api.subscribe_calls.clear()
     session.websockets_api.unsubscribe_calls.clear()
+
+    agents_first = _build_interpreter(AgentsInterpreter, session)
+    await agents_first._enter()
+    assert await _completions_for(agents_first, "interact ") == {"agent-1"}
+    assert await _completions_for(agents_first, "asset info ") == {"asset-1"}
+    await agents_first._exit()
+
+    # Reset after warming agents and assets via completion requests.
     for method in (
         "get_all_assets",
         "get_all_artifacts",
         "get_all_payloads",
         "get_all_agents",
         "get_all_agent_tasks",
-        "get_all_listeners",
-        "get_all_listener_templates",
-        "get_all_agent_generators",
-        "get_all_agent_templates",
     ):
         getattr(session.rest_api, method).reset_mock()
 
-    agents_first = _build_interpreter(AgentsInterpreter, session)
-    await agents_first._enter()
-    assert agents_first.get_autocomplete_resolutions()[Autocomplete.AGENT_ID] == [
-        "agent-1"
-    ]
-    await agents_first._exit()
-
     interact = _build_interpreter(InteractAgentInterpreter, session)
     await interact._enter()
-    assert interact.get_autocomplete_resolutions()[Autocomplete.ASSET_ID] == ["asset-1"]
+    assert await _completions_for(interact, "info ") == {"agent-1"}
+    assert await _completions_for(interact, "asset info ") == {"asset-1"}
     await interact._exit()
 
     agents_second = _build_interpreter(AgentsInterpreter, session)
     await agents_second._enter()
+    assert await _completions_for(agents_second, "interact ") == {"agent-1"}
     await agents_second._exit()
 
-    assert session.completion_store.is_active
-    # Only interpreter-owned event handlers subscribed/unsubscribed.
     assert session.websockets_api.subscribe_calls == [
         ("AGENT_REGISTERED",),
         ("AGENT_TASK_COMPLETED",),
@@ -354,8 +347,8 @@ async def test_switching_interpreters_does_not_resubscribe_or_refetch_completion
         ("AGENT_TASK_COMPLETED",),
         ("AGENT_REGISTERED",),
     ]
-    # Only AgentsInterpreter.on_enter fetched agents for display; no completion refetches.
-    assert session.rest_api.get_all_agents.await_count == 2
+    # Only AgentsInterpreter.on_enter fetched agents for display; completions hit cache.
+    assert session.rest_api.get_all_agents.await_count == 1
     for method in (
         "get_all_assets",
         "get_all_artifacts",
@@ -369,7 +362,7 @@ async def test_switching_interpreters_does_not_resubscribe_or_refetch_completion
         getattr(session.rest_api, method).assert_not_awaited()
 
 
-async def test_command_registered_after_enter_gets_live_completion_data(session):
+async def test_command_registered_after_enter_resolves_live_completion_data(session):
     class DynamicAgentCommand(BaseConnectedCommand):
         name = "inspect_agent"
         autocompletes = Autocomplete.AGENT_ID
@@ -382,143 +375,29 @@ async def test_command_registered_after_enter_gets_live_completion_data(session)
 
     session.rest_api.get_all_agents.return_value = [{"agent_id": "agent-1"}]
     await session.connect()
-    await session.completion_store.wait_idle()
 
     interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
     await interpreter._enter()
-    assert CompletionCollection.AGENTS not in interpreter.completion_collections
-
     interpreter.register_command(DynamicAgentCommand)
-    assert CompletionCollection.AGENTS in interpreter.completion_collections
-    assert _completions_for(interpreter, "inspect_agent ") == {"agent-1"}
+    session.rest_api.get_all_agents.assert_not_awaited()
+
+    assert await _completions_for(interpreter, "inspect_agent ") == {"agent-1"}
+    session.rest_api.get_all_agents.assert_awaited_once()
 
     session.rest_api.get_all_agents.return_value = [
         {"agent_id": "agent-1"},
         {"agent_id": "agent-2"},
     ]
     await session.websockets_api.emit("AGENT_REGISTERED", {"agent_id": "agent-2"})
-    await session.completion_store.wait_idle()
-    assert _completions_for(interpreter, "inspect_agent ") == {"agent-1", "agent-2"}
-
-    await interpreter._exit()
-
-
-async def test_unrelated_collection_updates_do_not_refresh_interpreter_autocomplete(
-    session,
-):
-    await session.connect()
-    await session.completion_store.wait_idle()
-
-    interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
-    await interpreter._enter()
-    interpreter.refresh_autocomplete = Mock(wraps=interpreter.refresh_autocomplete)
-
-    await session.websockets_api.emit("AGENT_TASKED", {"task_id": "task-1"})
-    await session.completion_store.wait_idle()
-    interpreter.refresh_autocomplete.assert_not_called()
-
-    await session.websockets_api.emit("ASSET_CREATED", {"resource_id": "asset-1"})
-    await session.completion_store.wait_idle()
-    interpreter.refresh_autocomplete.assert_called_once()
-
-    await interpreter._exit()
-    interpreter.refresh_autocomplete.reset_mock()
-    await session.websockets_api.emit("ASSET_DELETED", {"resource_id": "asset-1"})
-    await session.completion_store.wait_idle()
-    interpreter.refresh_autocomplete.assert_not_called()
-
-
-def _completions_for(interpreter, text: str) -> set[str]:
-    return {
-        completion.text
-        for completion in interpreter.completer.get_completions(
-            Document(text), CompleteEvent()
-        )
+    assert await _completions_for(interpreter, "inspect_agent ") == {
+        "agent-1",
+        "agent-2",
     }
 
-
-@pytest.mark.parametrize(
-    ("interpreter_type", "expected"),
-    [
-        (
-            HomeInterpreter,
-            {
-                CompletionCollection.ASSETS,
-                CompletionCollection.ARTIFACTS,
-                CompletionCollection.PAYLOADS,
-            },
-        ),
-        (
-            AgentsInterpreter,
-            {
-                CompletionCollection.ASSETS,
-                CompletionCollection.ARTIFACTS,
-                CompletionCollection.PAYLOADS,
-                CompletionCollection.AGENTS,
-                CompletionCollection.TASKS,
-            },
-        ),
-        (
-            InteractAgentInterpreter,
-            {
-                CompletionCollection.ASSETS,
-                CompletionCollection.ARTIFACTS,
-                CompletionCollection.PAYLOADS,
-                CompletionCollection.AGENTS,
-                CompletionCollection.TASKS,
-            },
-        ),
-        (
-            ListenersInterpreter,
-            {
-                CompletionCollection.ASSETS,
-                CompletionCollection.ARTIFACTS,
-                CompletionCollection.PAYLOADS,
-                CompletionCollection.LISTENERS,
-                CompletionCollection.LISTENER_TEMPLATES,
-            },
-        ),
-        (
-            UseListenerTemplateInterpreter,
-            {
-                CompletionCollection.ASSETS,
-                CompletionCollection.ARTIFACTS,
-                CompletionCollection.PAYLOADS,
-                CompletionCollection.LISTENERS,
-                CompletionCollection.LISTENER_TEMPLATES,
-            },
-        ),
-        (
-            GeneratorsInterpreter,
-            {
-                CompletionCollection.ASSETS,
-                CompletionCollection.ARTIFACTS,
-                CompletionCollection.PAYLOADS,
-                CompletionCollection.AGENT_GENERATORS,
-                CompletionCollection.AGENT_TEMPLATES,
-            },
-        ),
-        (
-            UseAgentTemplateInterpreter,
-            {
-                CompletionCollection.ASSETS,
-                CompletionCollection.ARTIFACTS,
-                CompletionCollection.PAYLOADS,
-                CompletionCollection.AGENT_GENERATORS,
-                CompletionCollection.AGENT_TEMPLATES,
-            },
-        ),
-    ],
-)
-async def test_interpreters_infer_completion_collections_from_commands(
-    session, interpreter_type, expected
-):
-    interpreter = _build_interpreter(interpreter_type, session)
-
-    assert set(interpreter.completion_collections) == expected
+    await interpreter._exit()
 
 
-async def test_enter_and_loop_skip_redundant_autocomplete_rebuilds_until_sessions_change(
+async def test_session_and_template_option_completions_resolve_dynamically(
     session, monkeypatch
 ):
     sessions = [SimpleNamespace(client_session_id="sess-1")]
@@ -528,38 +407,27 @@ async def test_enter_and_loop_skip_redundant_autocomplete_rebuilds_until_session
         SimpleNamespace(get_all_client_sessions=lambda: list(sessions)),
     )
     await session.connect()
-    await session.completion_store.wait_idle()
 
-    interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
-    interpreter.refresh_autocomplete = Mock(wraps=interpreter.refresh_autocomplete)
-
-    await interpreter._enter()
-    interpreter.refresh_autocomplete.assert_called_once()
-    assert _completions_for(interpreter, "session info ") == {"sess-1"}
-
-    interpreter.refresh_autocomplete.reset_mock()
-    await interpreter._loop()
-    await interpreter._loop()
-    interpreter.refresh_autocomplete.assert_not_called()
+    use_listener = _build_interpreter(UseListenerTemplateInterpreter, session)
+    await use_listener._enter()
+    assert await _completions_for(use_listener, "set ") == {"port"}
+    assert await _completions_for(use_listener, "session info ") == {"sess-1"}
 
     sessions.append(SimpleNamespace(client_session_id="sess-2"))
-    await interpreter._loop()
-    interpreter.refresh_autocomplete.assert_called_once()
-    assert _completions_for(interpreter, "session info ") == {"sess-1", "sess-2"}
+    assert await _completions_for(use_listener, "session info ") == {"sess-1", "sess-2"}
+    await use_listener._exit()
 
-    interpreter.refresh_autocomplete.reset_mock()
-    await interpreter._loop()
-    interpreter.refresh_autocomplete.assert_not_called()
-
-    await interpreter._exit()
+    use_agent = _build_interpreter(UseAgentTemplateInterpreter, session)
+    await use_agent._enter()
+    assert await _completions_for(use_agent, "set ") == {"sleep"}
+    await use_agent._exit()
 
 
-async def test_interact_agent_interpreter_enter_refreshes_once_with_capabilities_and_store(
+async def test_interact_agent_interpreter_resolves_capabilities_and_store_on_demand(
     session,
 ):
     session.rest_api.get_all_assets.return_value = [{"resource_id": "asset-1"}]
     await session.connect()
-    await session.completion_store.wait_idle()
 
     interpreter = InteractAgentInterpreter(
         client_session=session,
@@ -578,12 +446,13 @@ async def test_interact_agent_interpreter_enter_refreshes_once_with_capabilities
             },
         },
     )
-    interpreter.refresh_autocomplete = Mock(wraps=interpreter.refresh_autocomplete)
-
     await interpreter._enter()
+    session.rest_api.get_all_assets.assert_not_awaited()
 
-    interpreter.refresh_autocomplete.assert_called_once()
-    assert "whoami" in _completions_for(interpreter, "")
-    assert _completions_for(interpreter, "asset info ") == {"asset-1"}
+    assert "whoami" in await _completions_for(interpreter, "")
+    session.rest_api.get_all_assets.assert_not_awaited()
+
+    assert await _completions_for(interpreter, "asset info ") == {"asset-1"}
+    session.rest_api.get_all_assets.assert_awaited_once()
 
     await interpreter._exit()
