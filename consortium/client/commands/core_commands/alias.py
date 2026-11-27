@@ -197,18 +197,16 @@ class AliasCommand(BaseCommand[AnyContext]):
         parsed_args = context.parsed_args
 
         if parsed_args.sub_command == "list":
-            return self._handle_list_sub_command(context.interpreter_context.aliases)
+            return self._handle_list_sub_command(context.repl_state.aliases)
         elif parsed_args.sub_command == "load":
             return self._handle_load_sub_command(
-                parsed_args, context.interpreter_context.aliases
+                parsed_args, context.repl_state.aliases
             )
         elif parsed_args.sub_command == "set":
-            return self._handle_set_sub_command(
-                parsed_args, context.interpreter_context.aliases
-            )
+            return self._handle_set_sub_command(parsed_args, context.repl_state.aliases)
         elif parsed_args.sub_command == "unset":
             return self._handle_unset_sub_command(
-                parsed_args, context.interpreter_context.aliases
+                parsed_args, context.repl_state.aliases
             )
         else:
             raise AssertionError(f"Unknown alias sub-command {parsed_args.sub_command}")

@@ -25,12 +25,12 @@ from consortium.client.models.context_models import (
     ConnectedContext,
     DisconnectedContext,
 )
-from consortium.client.models.interpreter_context_models import BaseInterpreterContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     ExitClientSessionSignal,
     InterpreterSignal,
 )
+from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.autocompletes import (
     Autocomplete,
     AutocompleteResolutions,
@@ -62,13 +62,10 @@ class _BaseInterpreter(ABC):
         self,
         prompt: PromptMessage,
         commands: Iterable[CommandSpec],
-        interpreter_context: BaseInterpreterContext,
+        repl_state: ReplState,
     ):
-        self.interpreter_context = interpreter_context
+        self.repl_state = repl_state
         self.command_registry = CommandRegistry(commands)
-        # `interpreter_context.commands_info` is context specifically for the help
-        # command
-        self.interpreter_context.commands_info = self.command_registry.commands_info
         self.completer = CustomCompleter(
             completions_dict=self.command_registry.build_completions_dict(),
         )
@@ -76,7 +73,8 @@ class _BaseInterpreter(ABC):
             prompt=prompt,
             completer=self.completer,
             toolbar_callback=self._get_bottom_toolbar,
-            resource_commands=self.interpreter_context.resource_commands,
+            resource_commands=self.repl_state.resource_commands,
+            history=self.repl_state.history,
         )
 
     @property
@@ -154,7 +152,7 @@ class _BaseInterpreter(ABC):
             return ContinueSignal()
 
         parsed_command = self.command_registry.parse_input_string(
-            input_string, self.interpreter_context.aliases
+            input_string, self.repl_state.aliases
         )
         interpreter_signal = await self.command_registry.dispatch(
             parsed_command, self._build_command_context
@@ -212,7 +210,7 @@ class BaseConnectedInterpreter(_BaseInterpreter):
         prompt: PromptMessage,
         commands: Iterable[CommandSpec],
         client_session: ClientSession,
-        interpreter_context: BaseInterpreterContext,
+        repl_state: ReplState,
     ):
         self.client_session = client_session
         self._event_handlers: dict[str, EventHandler] = {}
@@ -229,7 +227,7 @@ class BaseConnectedInterpreter(_BaseInterpreter):
                     if command.name not in registered_command_names
                 ),
             ],
-            interpreter_context=interpreter_context,
+            repl_state=repl_state,
         )
 
     # Inferred from registered commands so subscriptions cannot drift from completions.
@@ -260,7 +258,7 @@ class BaseConnectedInterpreter(_BaseInterpreter):
             parsed_args=parsed_args,
             raw_input=parsed_command.raw_input,
             client_session=self.client_session,
-            interpreter_context=self.interpreter_context,
+            repl_state=self.repl_state,
         )
 
     def get_autocomplete_resolutions(self) -> AutocompleteResolutions:
@@ -387,5 +385,5 @@ class BaseDisconnectedInterpreter(_BaseInterpreter):
             arguments=parsed_command.arguments,
             parsed_args=parsed_args,
             raw_input=parsed_command.raw_input,
-            interpreter_context=self.interpreter_context,
+            repl_state=self.repl_state,
         )

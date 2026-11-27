@@ -52,7 +52,7 @@ class RcCommand(BaseCommand[AnyContext]):
                     if line and not line.startswith("#")
                 ]
                 for command in commands:
-                    context.interpreter_context.resource_commands.append(command)
+                    context.repl_state.resource_commands.append(command)
                 print_info(f"Loaded resource file: {resource_file}")
         except OSError as exc:
             print_error(f"Failed to read resource file '{resource_file}'.", exc=exc)

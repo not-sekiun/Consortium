@@ -1,6 +1,6 @@
 from argparse import ArgumentParser
 
-from consortium.client.models.context_models import ConnectedContext
+from consortium.client.models.context_models import UseListenerTemplateContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     InterpreterSignal,
@@ -12,7 +12,7 @@ from consortium.client.utils.formatter_utils import format_argparse_epilog
 from consortium.client.utils.printer_utils import print_success
 
 
-class ListenerCreateCommand(BaseConnectedCommand):
+class ListenerCreateCommand(BaseConnectedCommand[UseListenerTemplateContext]):
     name = "create"
     description = "Create a listener from the current listener template and start it (use --no-start to skip starting)"
     epilog = format_argparse_epilog(
@@ -50,15 +50,11 @@ class ListenerCreateCommand(BaseConnectedCommand):
             default=False,
         )
 
-    async def run(self, context: ConnectedContext) -> InterpreterSignal:
+    async def run(self, context: UseListenerTemplateContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
         rest_api = context.client_session.rest_api
-        listener_template_id = context.interpreter_context.listener_template[
-            "listener_template_id"
-        ]
-        listener_template_options = context.interpreter_context.listener_template[
-            "options"
-        ]
+        listener_template_id = context.listener_template["listener_template_id"]
+        listener_template_options = context.listener_template["options"]
 
         listener_template_option_values = {}
         for option_name, option in listener_template_options.items():

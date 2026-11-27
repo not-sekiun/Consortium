@@ -52,18 +52,12 @@ from consortium.client.interpreters.use_agent_template_interpreter import (
 from consortium.client.interpreters.use_listener_template_interpreter import (
     UseListenerTemplateInterpreter,
 )
-from consortium.client.models.command_info_model import CommandInfo
 from consortium.client.models.context_models import AnyContext
-from consortium.client.models.interpreter_context_models import (
-    BaseInterpreterContext,
-    InteractAgentInterpreterContext,
-    UseAgentTemplateInterpreterContext,
-    UseListenerTemplateInterpreterContext,
-)
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     ExitClientSignal,
 )
+from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.base_interpreter import (
     BaseDisconnectedInterpreter,
@@ -82,7 +76,7 @@ def _base_interpreter(commands):
     return BaseDisconnectedInterpreter(
         prompt="> ",
         commands=commands,
-        interpreter_context=BaseInterpreterContext(),
+        repl_state=ReplState(),
     )
 
 
@@ -110,23 +104,22 @@ def _interaction(capability_names):
                 )
             )
         ),
-        interpreter_context=InteractAgentInterpreterContext(
-            agent={
-                "agent_id": "agent",
-                "name": "Agent",
-                "agent_type": {
-                    "agent_capabilities": {
-                        name: _capability(name) for name in capability_names
-                    }
-                },
-            }
-        ),
+        repl_state=ReplState(),
+        agent={
+            "agent_id": "agent",
+            "name": "Agent",
+            "agent_type": {
+                "agent_capabilities": {
+                    name: _capability(name) for name in capability_names
+                }
+            },
+        },
     )
 
 
 async def _run_input(interpreter, raw_input):
     parsed = interpreter.command_registry.parse_input_string(
-        raw_input, interpreter.interpreter_context.aliases
+        raw_input, interpreter.repl_state.aliases
     )
     return await interpreter.command_registry.dispatch(
         parsed, interpreter._build_command_context
@@ -157,14 +150,13 @@ async def test_metadata_uses_the_actual_command_with_constructor_dependencies(ca
 
     assert not constructions
     command = DependencyCommand(dependency)
-    interpreter = _base_interpreter([command, HelpCommand()])
+    interpreter = _base_interpreter([command, HelpCommand])
 
-    info = interpreter.interpreter_context.commands_info["dependent"]
     assert constructions == [dependency]
     assert interpreter.commands["dependent"] is command
-    assert info.description == "Configured instance"
-    assert "usage: dependent" in info.summary
-    assert "configured_value" in info.summary
+    assert command.description == "Configured instance"
+    assert "usage: dependent" in command.summary
+    assert "configured_value" in command.summary
     await _run_input(interpreter, "help dependent")
     assert "configured_value" in capsys.readouterr().out
     assert isinstance(
@@ -174,20 +166,33 @@ async def test_metadata_uses_the_actual_command_with_constructor_dependencies(ca
     assert constructions == [dependency]
 
 
-async def test_registration_and_removal_update_help_and_completion_together():
+async def test_registration_and_removal_update_help_and_completion_together(capsys):
     interpreter = _base_interpreter([])
-    command = HelpCommand()
 
-    interpreter.register_command(command)
+    interpreter.register_command(HelpCommand)
 
-    assert interpreter.commands == {"help": command}
-    assert isinstance(
-        interpreter.interpreter_context.commands_info["help"], CommandInfo
-    )
+    assert isinstance(interpreter.commands["help"], HelpCommand)
     assert _completion_names(interpreter) == {"help"}
+    await _run_input(interpreter, "help help")
+    assert "usage: help" in capsys.readouterr().out
+
+    class DynamicCommand(BaseCommand[AnyContext]):
+        name = "dynamic"
+        description = "Added after construction"
+
+        async def run(self, context):
+            return ContinueSignal()
+
+    interpreter.register_command(DynamicCommand)
+    await _run_input(interpreter, "help dynamic")
+    assert "Added after construction" in capsys.readouterr().out
+
+    interpreter.unregister_command("dynamic")
+    await _run_input(interpreter, "help dynamic")
+    assert "Invalid command: dynamic" in capsys.readouterr().out
+
     interpreter.unregister_command("help")
     assert interpreter.commands == {}
-    assert interpreter.interpreter_context.commands_info == {}
     assert _completion_names(interpreter) == set()
 
 
@@ -201,7 +206,7 @@ async def test_interpreter_skips_blank_input_and_returns_command_signal():
     interpreter = BaseDisconnectedInterpreter(
         prompt="> ",
         commands=[StopCommand()],
-        interpreter_context=BaseInterpreterContext(),
+        repl_state=ReplState(),
     )
     interpreter.prompt_reader.read_complete_input = AsyncMock(side_effect=["", "stop"])
 
@@ -222,10 +227,7 @@ async def test_capability_collisions_leave_builtin_commands_isolated(capsys):
     assert interpreter.commands["help_2"].name == "help_2"
     assert interpreter.commands["help_2"].parser.prog == "help_2"
     assert interpreter.commands["help_1"].name == "help_1"
-    info = interpreter.interpreter_context.commands_info["help_2"]
-    assert isinstance(info, CommandInfo)
-    assert info.name == "help_2"
-    assert "usage: help_2" in info.summary
+    assert "usage: help_2" in interpreter.commands["help_2"].summary
     assert {"help", "help_1", "help_2"} <= _completion_names(interpreter)
 
     capsys.readouterr()
@@ -246,6 +248,10 @@ async def test_capability_collisions_leave_builtin_commands_isolated(capsys):
     assert "help_2" not in another_interpreter.commands
     assert original_help.summary == original_summary
 
+    capsys.readouterr()
+    await _run_input(another_interpreter, "help help_2")
+    assert "Invalid command: help_2" in capsys.readouterr().out
+
 
 async def test_register_command_accepts_command_class():
     interpreter = _base_interpreter([])
@@ -253,40 +259,49 @@ async def test_register_command_accepts_command_class():
     interpreter.register_command(HelpCommand)
 
     assert isinstance(interpreter.commands["help"], HelpCommand)
-    assert "help" in interpreter.interpreter_context.commands_info
+    assert (
+        interpreter.commands["help"]._command_registry is interpreter.command_registry
+    )
     assert _completion_names(interpreter) == {"help"}
 
 
-def _build_interpreter(interpreter_type):
+def _build_interpreter(interpreter_type, repl_state=None):
+    repl_state = repl_state if repl_state is not None else ReplState()
     if interpreter_type is DisconnectedInterpreter:
-        return DisconnectedInterpreter(interpreter_context=BaseInterpreterContext())
+        return DisconnectedInterpreter(repl_state=repl_state)
     if interpreter_type is InteractAgentInterpreter:
-        return _interaction([])
+        return InteractAgentInterpreter(
+            client_session=_session(),
+            repl_state=repl_state,
+            agent={
+                "agent_id": "agent",
+                "name": "Agent",
+                "agent_type": {"agent_capabilities": {}},
+            },
+        )
     if interpreter_type is UseAgentTemplateInterpreter:
         return UseAgentTemplateInterpreter(
             client_session=_session(),
-            interpreter_context=UseAgentTemplateInterpreterContext(
-                agent_template={
-                    "name": "template",
-                    "agent_template_id": "template",
-                    "options": {},
-                }
-            ),
+            repl_state=repl_state,
+            agent_template={
+                "name": "template",
+                "agent_template_id": "template",
+                "options": {},
+            },
         )
     if interpreter_type is UseListenerTemplateInterpreter:
         return UseListenerTemplateInterpreter(
             client_session=_session(),
-            interpreter_context=UseListenerTemplateInterpreterContext(
-                listener_template={
-                    "name": "template",
-                    "listener_template_id": "template",
-                    "options": {},
-                }
-            ),
+            repl_state=repl_state,
+            listener_template={
+                "name": "template",
+                "listener_template_id": "template",
+                "options": {},
+            },
         )
     return interpreter_type(
         client_session=_session(),
-        interpreter_context=BaseInterpreterContext(),
+        repl_state=repl_state,
     )
 
 
@@ -304,15 +319,22 @@ def _build_interpreter(interpreter_type):
     ],
 )
 async def test_interpreters_instantiate_commands_per_instance(interpreter_type):
-    first = _build_interpreter(interpreter_type)
-    second = _build_interpreter(interpreter_type)
+    shared_state = ReplState()
+    first = _build_interpreter(interpreter_type, repl_state=shared_state)
+    second = _build_interpreter(interpreter_type, repl_state=shared_state)
 
     assert first.commands
+    assert first.repl_state is shared_state
+    assert second.repl_state is shared_state
+    assert first.prompt_reader._history is shared_state.history
+    assert second.prompt_reader._history is shared_state.history
     assert set(first.commands) == set(second.commands)
     for name in first.commands:
         assert isinstance(first.commands[name], BaseCommand)
         assert isinstance(second.commands[name], BaseCommand)
         assert first.commands[name] is not second.commands[name]
+    assert first.commands["help"]._command_registry is first.command_registry
+    assert second.commands["help"]._command_registry is second.command_registry
 
     original_description = second.commands["help"].description
     first.commands["help"].description = "Per-instance mutation"
@@ -344,18 +366,14 @@ async def test_repeated_registration_reuses_names_and_removes_old_capabilities()
     names = set(interpreter.commands)
     await interpreter._register_agent_capability_commands()
     assert set(interpreter.commands) == names
-    assert set(interpreter.interpreter_context.commands_info) == names
 
-    interpreter.interpreter_context.agent["agent_type"]["agent_capabilities"] = {
+    interpreter.agent["agent_type"]["agent_capabilities"] = {
         "other": _capability("other")
     }
     await interpreter._register_agent_capability_commands()
 
     assert {"help_1", "help_2"}.isdisjoint(interpreter.commands)
     assert "other" in interpreter.commands
-    assert set(interpreter.interpreter_context.commands_info) == set(
-        interpreter.commands
-    )
     assert {"help_1", "help_2"}.isdisjoint(_completion_names(interpreter))
 
 

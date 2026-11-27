@@ -1,6 +1,6 @@
 from argparse import ArgumentParser
 
-from consortium.client.models.context_models import ConnectedContext
+from consortium.client.models.context_models import UseListenerTemplateContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     InterpreterSignal,
@@ -14,7 +14,7 @@ from consortium.client.utils.formatter_utils import format_argparse_epilog
 from consortium.client.utils.printer_utils import print_error, print_info
 
 
-class ListenerTemplateUseCommand(BaseConnectedCommand):
+class ListenerTemplateUseCommand(BaseConnectedCommand[UseListenerTemplateContext]):
     name = "use"
     description = (
         "Use a listener template to create a new listener by switching to its context"
@@ -37,11 +37,11 @@ class ListenerTemplateUseCommand(BaseConnectedCommand):
 
     async def run(
         self,
-        context: ConnectedContext,
+        context: UseListenerTemplateContext,
     ) -> InterpreterSignal:
         parsed_args = context.parsed_args
         rest_api = context.client_session.rest_api
-        current_listener_template = context.interpreter_context.listener_template
+        current_listener_template = context.listener_template
 
         if (
             parsed_args.listener_template_id[0]

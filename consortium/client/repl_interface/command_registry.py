@@ -2,7 +2,6 @@ from argparse import Namespace
 from collections.abc import Callable, Iterable
 
 from consortium.client.models.alias_models import Alias
-from consortium.client.models.command_info_model import CommandInfo
 from consortium.client.models.context_models import AnyContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
@@ -28,7 +27,6 @@ type CommandSpec = BaseCommand | type[BaseCommand]
 class CommandRegistry:
     def __init__(self, commands: Iterable[CommandSpec] = ()):
         self._commands: dict[str, BaseCommand] = {}
-        self._commands_info: dict[str, CommandInfo] = {}
         for command in commands:
             self.register(command)
 
@@ -36,32 +34,21 @@ class CommandRegistry:
     def commands(self) -> dict[str, BaseCommand]:
         return self._commands
 
-    @property
-    def commands_info(self) -> dict[str, CommandInfo]:
-        return self._commands_info
-
     def register(self, command: CommandSpec) -> None:
         if isinstance(command, type):
             if not issubclass(command, BaseCommand):
                 raise TypeError(
                     f"Expected BaseCommand instance or subclass, got {command!r}"
                 )
-            command = command()
+            command = command.from_registry(self)
         elif not isinstance(command, BaseCommand):
             raise TypeError(
                 f"Expected BaseCommand instance or subclass, got {type(command).__name__}"
             )
         self._commands[command.name] = command
-        self._commands_info[command.name] = CommandInfo(
-            name=command.name,
-            description=command.description,
-            group=command.group,
-            summary=command.summary,
-        )
 
     def unregister(self, name: str) -> None:
         del self._commands[name]
-        del self._commands_info[name]
 
     def get_autocompletes(self) -> tuple[Autocomplete, ...]:
         return tuple(

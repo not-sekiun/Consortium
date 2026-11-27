@@ -2,7 +2,7 @@ import re
 from argparse import ArgumentParser
 from typing import Any
 
-from consortium.client.models.context_models import ConnectedContext
+from consortium.client.models.context_models import InteractAgentContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     InterpreterSignal,
@@ -167,10 +167,10 @@ def _determine_positional_options(
 def construct_agent_capability_command(
     agent_capability: dict[str, Any],
     invocation_name: str | None = None,
-) -> BaseConnectedCommand:
+) -> BaseConnectedCommand[InteractAgentContext]:
     capability_name = agent_capability["name"]
 
-    class AgentCapabilityCommand(BaseConnectedCommand):
+    class AgentCapabilityCommand(BaseConnectedCommand[InteractAgentContext]):
         name = invocation_name if invocation_name is not None else capability_name
         description = agent_capability["description"]
         epilog = format_value_type_specification_epilog()
@@ -343,7 +343,7 @@ def construct_agent_capability_command(
 
         async def run(
             self,
-            context: ConnectedContext,
+            context: InteractAgentContext,
         ) -> InterpreterSignal:
             parsed_args = context.parsed_args
             client_rest_api_connection = context.client_session.rest_api
@@ -431,13 +431,13 @@ def construct_agent_capability_command(
                     return ContinueSignal()
 
             task = await client_rest_api_connection.task_agent_by_agent_id(
-                agent_id=context.interpreter_context.agent["agent_id"],
+                agent_id=context.agent["agent_id"],
                 command=capability_name,
                 arguments=arguments,
             )
             print_info(
-                f"Tasked agent '{context.interpreter_context.agent['name']}' "
-                f"({context.interpreter_context.agent['agent_id']}) with task "
+                f"Tasked agent '{context.agent['name']}' "
+                f"({context.agent['agent_id']}) with task "
                 f"'{task['command']}' ({task['task_id']}).",
             )
 

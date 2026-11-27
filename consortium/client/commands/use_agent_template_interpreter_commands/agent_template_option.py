@@ -2,7 +2,7 @@ from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 
 from rich.table import Table
 
-from consortium.client.models.context_models import ConnectedContext
+from consortium.client.models.context_models import UseAgentTemplateContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     InterpreterSignal,
@@ -18,7 +18,7 @@ from consortium.client.utils.formatter_utils import (
 from consortium.client.utils.printer_utils import console, print_error
 
 
-class AgentTemplateOptionCommand(BaseConnectedCommand):
+class AgentTemplateOptionCommand(BaseConnectedCommand[UseAgentTemplateContext]):
     name = "option"
     description = "Manage the current agent template's options through its sub-commands"
     epilog = format_argparse_epilog(
@@ -82,9 +82,9 @@ class AgentTemplateOptionCommand(BaseConnectedCommand):
 
     @staticmethod
     def _handle_list_sub_command(
-        context: ConnectedContext,
+        context: UseAgentTemplateContext,
     ) -> InterpreterSignal:
-        agent_template_options = context.interpreter_context.agent_template["options"]
+        agent_template_options = context.agent_template["options"]
 
         table = Table(title="Agent Template Options", highlight=True)
         table.add_column("Name")
@@ -107,9 +107,9 @@ class AgentTemplateOptionCommand(BaseConnectedCommand):
     @staticmethod
     def _handle_info_sub_command(
         parsed_args: Namespace,
-        context: ConnectedContext,
+        context: UseAgentTemplateContext,
     ) -> InterpreterSignal:
-        agent_template = context.interpreter_context.agent_template
+        agent_template = context.agent_template
 
         try:
             option = agent_template["options"][parsed_args.option_name[0]]
@@ -138,7 +138,7 @@ class AgentTemplateOptionCommand(BaseConnectedCommand):
 
     async def run(
         self,
-        context: ConnectedContext,
+        context: UseAgentTemplateContext,
     ) -> InterpreterSignal:
         parsed_args = context.parsed_args
 

@@ -1,25 +1,42 @@
 from argparse import Namespace
 from dataclasses import dataclass
 
+from pydantic import JsonValue
+
 from consortium.client.client_session import ClientSession
-from consortium.client.models.interpreter_context_models import BaseInterpreterContext
+from consortium.client.models.repl_state_model import ReplState
 
 
-@dataclass
+@dataclass(kw_only=True)
 class _Context:
     command: str
     arguments: list[str]
     parsed_args: Namespace
     raw_input: str
-    interpreter_context: BaseInterpreterContext
+    repl_state: ReplState
 
 
-@dataclass
+@dataclass(kw_only=True)
 class ConnectedContext(_Context):
     client_session: ClientSession
 
 
-@dataclass
+@dataclass(kw_only=True)
+class InteractAgentContext(ConnectedContext):
+    agent: dict[str, JsonValue]
+
+
+@dataclass(kw_only=True)
+class UseAgentTemplateContext(ConnectedContext):
+    agent_template: dict[str, JsonValue]
+
+
+@dataclass(kw_only=True)
+class UseListenerTemplateContext(ConnectedContext):
+    listener_template: dict[str, JsonValue]
+
+
+@dataclass(kw_only=True)
 class DisconnectedContext(_Context): ...
 
 

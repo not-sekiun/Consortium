@@ -3,7 +3,7 @@ from argparse import Namespace
 from consortium.client.commands.generators_interpreter_commands import (
     AgentTemplateCommand as GeneratorsInterpreterAgentTemplateCommand,
 )
-from consortium.client.models.context_models import ConnectedContext
+from consortium.client.models.context_models import UseAgentTemplateContext
 from consortium.client.utils.formatter_utils import format_argparse_epilog
 
 
@@ -47,8 +47,8 @@ class AgentTemplateCommand(GeneratorsInterpreterAgentTemplateCommand):
     @staticmethod
     def _resolve_agent_template_id(
         parsed_args: Namespace,
-        context: ConnectedContext,
+        context: UseAgentTemplateContext,
     ) -> str:
         if parsed_args.agent_template_id is not None:
             return parsed_args.agent_template_id
-        return context.interpreter_context.agent_template["agent_template_id"]
+        return context.agent_template["agent_template_id"]

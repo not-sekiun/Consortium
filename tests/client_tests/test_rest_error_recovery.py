@@ -12,12 +12,12 @@ from consortium.client.exceptions.rest_api_exceptions import (
     RestAPIOperationError,
     RestAPIProtocolError,
 )
-from consortium.client.models.interpreter_context_models import BaseInterpreterContext
 from consortium.client.models.interpreter_signal_models import (
     ExitClientSessionSignal,
     ExitClientSignal,
     SwitchHomeInterpreterSignal,
 )
+from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
     BaseDisconnectedInterpreter,
@@ -46,7 +46,7 @@ def interpreter(monkeypatch):
         prompt="> ",
         commands=[],
         client_session=session,
-        interpreter_context=BaseInterpreterContext(),
+        repl_state=ReplState(),
     )
     interpreter.prompt_reader.read_complete_input = AsyncMock(return_value="command")
     interpreter._enter = AsyncMock()
@@ -133,7 +133,7 @@ def test_bottom_toolbars_reflect_connected_and_disconnected_modes(interpreter):
     disconnected = BaseDisconnectedInterpreter(
         prompt="> ",
         commands=[],
-        interpreter_context=BaseInterpreterContext(),
+        repl_state=ReplState(),
     )
 
     assert "CONNECTED" in connected._get_bottom_toolbar().value

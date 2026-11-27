@@ -1,7 +1,9 @@
+from argparse import Namespace
 from copy import deepcopy
 from typing import TYPE_CHECKING
 
 from prompt_toolkit import HTML
+from pydantic import JsonValue
 
 from consortium.client.commands.core_commands import ListenersCommand
 from consortium.client.commands.use_listener_template_interpreter_commands import (
@@ -10,9 +12,8 @@ from consortium.client.commands.use_listener_template_interpreter_commands impor
 from consortium.client.interpreters.listeners_interpreter import (
     COMBINED_LISTENERS_INTERPRETER_CORE_COMMANDS,
 )
-from consortium.client.models.interpreter_context_models import (
-    UseListenerTemplateInterpreterContext,
-)
+from consortium.client.models.context_models import UseListenerTemplateContext
+from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.autocompletes import (
     Autocomplete,
     AutocompleteResolutions,
@@ -20,6 +21,7 @@ from consortium.client.repl_interface.autocompletes import (
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
+from consortium.client.repl_interface.parser import ParsedCommand
 
 if TYPE_CHECKING:
     from consortium.client.client_session import ClientSession
@@ -29,9 +31,10 @@ class UseListenerTemplateInterpreter(BaseConnectedInterpreter):
     def __init__(
         self,
         client_session: ClientSession,
-        interpreter_context: UseListenerTemplateInterpreterContext,
+        repl_state: ReplState,
+        listener_template: dict[str, JsonValue],
     ):
-        listener_template = interpreter_context.listener_template
+        self.listener_template = listener_template
         # Add a "value" key to the options to store the current value of the
         # option.
         for option in listener_template["options"].values():
@@ -60,11 +63,23 @@ class UseListenerTemplateInterpreter(BaseConnectedInterpreter):
                 ListenersCommand,
             ),
             client_session=client_session,
-            interpreter_context=interpreter_context,
+            repl_state=repl_state,
+        )
+
+    def _build_command_context(
+        self, parsed_command: ParsedCommand, parsed_args: Namespace
+    ) -> UseListenerTemplateContext:
+        return UseListenerTemplateContext(
+            command=parsed_command.command,
+            arguments=parsed_command.arguments,
+            parsed_args=parsed_args,
+            raw_input=parsed_command.raw_input,
+            client_session=self.client_session,
+            repl_state=self.repl_state,
+            listener_template=self.listener_template,
         )
 
     def get_autocomplete_resolutions(self) -> AutocompleteResolutions:
-        listener_template = self.interpreter_context.listener_template
         return super().get_autocomplete_resolutions() | {
-            Autocomplete.TEMPLATE_OPTION: list(listener_template["options"]),
+            Autocomplete.TEMPLATE_OPTION: list(self.listener_template["options"]),
         }

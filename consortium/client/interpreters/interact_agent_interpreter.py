@@ -1,6 +1,8 @@
+from argparse import Namespace
 from typing import TYPE_CHECKING, Any
 
 from prompt_toolkit import HTML
+from pydantic import JsonValue
 from rich.panel import Panel
 
 from consortium.client.client_websockets_events_api import EventHandler
@@ -18,12 +20,12 @@ from consortium.client.commands.interact_agent_interpreter_commands.agent_capabi
 from consortium.client.interpreters.agents_interpreter import (
     COMBINED_AGENTS_INTERPRETER_CORE_COMMANDS,
 )
-from consortium.client.models.interpreter_context_models import (
-    InteractAgentInterpreterContext,
-)
+from consortium.client.models.context_models import InteractAgentContext
+from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
+from consortium.client.repl_interface.parser import ParsedCommand
 from consortium.client.utils.formatter_utils import (
     format_agent_task_event_type_string_with_color,
 )
@@ -41,9 +43,10 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
     def __init__(
         self,
         client_session: ClientSession,
-        interpreter_context: InteractAgentInterpreterContext,
+        repl_state: ReplState,
+        agent: dict[str, JsonValue],
     ):
-        agent = interpreter_context.agent
+        self.agent = agent
 
         self._capability_command_names: set[str] = set()
 
@@ -69,13 +72,24 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
                 AgentsCommand,
             ),
             client_session=client_session,
-            interpreter_context=interpreter_context,
+            repl_state=repl_state,
+        )
+
+    def _build_command_context(
+        self, parsed_command: ParsedCommand, parsed_args: Namespace
+    ) -> InteractAgentContext:
+        return InteractAgentContext(
+            command=parsed_command.command,
+            arguments=parsed_command.arguments,
+            parsed_args=parsed_args,
+            raw_input=parsed_command.raw_input,
+            client_session=self.client_session,
+            repl_state=self.repl_state,
+            agent=self.agent,
         )
 
     async def _register_agent_capability_commands(self) -> None:
-        agent_capabilities = self.interpreter_context.agent["agent_type"][
-            "agent_capabilities"
-        ]
+        agent_capabilities = self.agent["agent_type"]["agent_capabilities"]
 
         for name in self._capability_command_names:
             self.unregister_command(name, refresh=False)
@@ -114,10 +128,7 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
         agent_id = event["data"]["agent_id"]
         task = event["data"]["task"]
 
-        if (
-            agent_id == self.interpreter_context.agent["agent_id"]
-            and task["event_log"]["entries"]
-        ):
+        if agent_id == self.agent["agent_id"] and task["event_log"]["entries"]:
             print_info(f"{message}")
 
             events_summary_lines = []
