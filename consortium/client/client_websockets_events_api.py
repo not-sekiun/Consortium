@@ -229,30 +229,76 @@ class WebsocketsEventsAPI:
         self,
         event_handlers: dict[str, EventHandler],
     ) -> None:
-        acquired = {}
-        try:
+        if not event_handlers:
+            return
+        async with self._subscription_lock:
+            new_events: list[str] = []
+            appended_handlers: list[tuple[str, EventHandler]] = []
             for event_type, event_handler in event_handlers.items():
-                await self.subscribe_to_event(event_type, event_handler)
-                acquired[event_type] = event_handler
-        except BaseException:
+                handlers = self._event_handlers.get(event_type)
+                if handlers is not None:
+                    handlers.append(event_handler)
+                    appended_handlers.append((event_type, event_handler))
+                else:
+                    # Register before sending so events arriving before ack are not dropped.
+                    self._event_handlers[event_type] = [event_handler]
+                    new_events.append(event_type)
+
+            if not new_events:
+                return
+
             try:
-                await self.unsubscribe_from_events(acquired)
-            except Exception as exc:
-                self._logger.error("Failed to roll back event subscriptions: {}", exc)
-            raise
+                await self._send_and_recv_message(action="subscribe", events=new_events)
+            except BaseException:
+                for event_type in new_events:
+                    self._event_handlers.pop(event_type, None)
+                for event_type, event_handler in reversed(appended_handlers):
+                    handlers = self._event_handlers.get(event_type)
+                    if handlers is not None and event_handler in handlers:
+                        # Remove from the tail so a pre-existing identical handler stays.
+                        del handlers[
+                            len(handlers) - 1 - handlers[::-1].index(event_handler)
+                        ]
+                raise
 
     async def unsubscribe_from_events(
         self,
         event_handlers: dict[str, EventHandler | None],
     ) -> None:
-        error = None
-        for event_type, event_handler in event_handlers.items():
-            try:
-                await self.unsubscribe_from_event(event_type, event_handler)
-            except Exception as exc:
-                error = error or exc
-        if error is not None:
-            raise error
+        if not event_handlers:
+            return
+        async with self._subscription_lock:
+            error: Exception | None = None
+            events_to_unsubscribe: list[str] = []
+            for event_type, event_handler in event_handlers.items():
+                handlers = self._event_handlers.get(event_type)
+                if handlers is None:
+                    error = error or EventTypeNotSubscribedError(event_type=event_type)
+                    continue
+                if event_handler is not None and event_handler not in handlers:
+                    error = error or EventHandlerNotSubscribedError(
+                        event_type=event_type
+                    )
+                    continue
+                if event_handler is not None and len(handlers) > 1:
+                    handlers.remove(event_handler)
+                    continue
+                events_to_unsubscribe.append(event_type)
+
+            if events_to_unsubscribe:
+                try:
+                    if self.connected:
+                        await self._send_and_recv_message(
+                            action="unsubscribe", events=events_to_unsubscribe
+                        )
+                except Exception as exc:
+                    error = error or exc
+                finally:
+                    for event_type in events_to_unsubscribe:
+                        self._event_handlers.pop(event_type, None)
+
+            if error is not None:
+                raise error
 
     async def get_all_events(self):
         return (await self._send_and_recv_message(action="get_all_events"))["data"]

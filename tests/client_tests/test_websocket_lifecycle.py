@@ -232,12 +232,18 @@ async def test_unknown_callback_cannot_remove_real_subscribers(
 
 async def test_bulk_subscription_failure_rolls_back_prior_acquisitions(connection):
     api, socket = connection
+    existing = AsyncMock()
+    await subscribe(api, socket, existing, event_type="EXISTING")
+
     operation = asyncio.create_task(
-        api.subscribe_to_events({"FIRST": AsyncMock(), "SECOND": AsyncMock()})
+        api.subscribe_to_events(
+            {"EXISTING": AsyncMock(), "FIRST": AsyncMock(), "SECOND": AsyncMock()}
+        )
     )
-    assert (await socket.sent.get())["events"] == ["FIRST"]
-    socket.reply()
-    assert (await socket.sent.get())["events"] == ["SECOND"]
+    assert await socket.sent.get() == {
+        "action": "subscribe",
+        "events": ["FIRST", "SECOND"],
+    }
     socket.incoming.put_nowait(
         {
             "type": "response",
@@ -245,11 +251,10 @@ async def test_bulk_subscription_failure_rolls_back_prior_acquisitions(connectio
             "errors": [{"code": "REJECTED", "message": "Rejected"}],
         }
     )
-    assert await socket.sent.get() == {"action": "unsubscribe", "events": ["FIRST"]}
-    socket.reply()
     with pytest.raises(SeverWebsocketsAPIErrorResponseError):
         await asyncio.wait_for(operation, 1)
-    assert api._event_handlers == {}
+    assert socket.sent.empty()
+    assert api._event_handlers == {"EXISTING": [existing]}
 
 
 async def test_intentional_close_is_not_reported_as_receiver_failure(connection):
