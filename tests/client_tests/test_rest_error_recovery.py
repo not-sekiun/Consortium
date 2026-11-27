@@ -169,10 +169,11 @@ async def test_startup_banner_error_does_not_abort_the_client(monkeypatch):
     client = object.__new__(Client)
     session = Mock()
     client._connect = AsyncMock(return_value=session)
-    client._display_startup_banner = AsyncMock(
+    client._handle_client_session = AsyncMock(return_value=ExitClientSignal())
+    display_banner_mock = AsyncMock(
         side_effect=RestAPIProtocolError("GET", URL, 200, "Invalid JSON")
     )
-    client._handle_client_session = AsyncMock(return_value=ExitClientSignal())
+    monkeypatch.setattr(client_module, "display_banner", display_banner_mock)
     monkeypatch.setattr(client_module, "print_error", Mock())
     monkeypatch.setattr(
         client_module, "print_containerized_working_directory_notice", Mock()
@@ -180,6 +181,7 @@ async def test_startup_banner_error_does_not_abort_the_client(monkeypatch):
 
     await client.run()
 
+    display_banner_mock.assert_awaited_once_with(rest_api=session.rest_api)
     client._handle_client_session.assert_awaited_once_with(client_session=session)
     assert isinstance(
         client_module.print_error.call_args.kwargs["exc"], RestAPIProtocolError
