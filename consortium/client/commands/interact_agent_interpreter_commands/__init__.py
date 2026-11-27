@@ -10,10 +10,11 @@ from consortium.client.commands.interact_agent_interpreter_commands.agent_rename
 from consortium.client.commands.interact_agent_interpreter_commands.agent_task import (
     TaskCommand,
 )
+from consortium.client.repl_interface.base_command import BaseCommand
 
-INTERACT_AGENT_INTERPRETER_COMMANDS = [
-    AgentInfoCommand(),
-    TaskCommand(),
-    AgentDescribeCommand(),
-    AgentRenameCommand(),
-]
+INTERACT_AGENT_INTERPRETER_COMMANDS: tuple[type[BaseCommand], ...] = (
+    AgentInfoCommand,
+    TaskCommand,
+    AgentDescribeCommand,
+    AgentRenameCommand,
+)

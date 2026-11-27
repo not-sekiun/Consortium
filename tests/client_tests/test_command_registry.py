@@ -145,3 +145,26 @@ async def test_execution_exit_propagates():
         await registry.dispatch(registry.parse_input_string("inspect 42"), Mock())
 
     assert raised.value.code == 7
+
+
+async def test_register_instantiates_command_classes_per_registry():
+    first = CommandRegistry([_Command])
+    second = CommandRegistry([_Command])
+
+    assert isinstance(first.commands["inspect"], _Command)
+    assert isinstance(second.commands["inspect"], _Command)
+    assert first.commands["inspect"] is not second.commands["inspect"]
+    assert first.commands_info["inspect"].name == "inspect"
+
+    previous = first.commands["inspect"]
+    first.register(_Command)
+    assert isinstance(first.commands["inspect"], _Command)
+    assert first.commands["inspect"] is not previous
+
+
+@pytest.mark.parametrize("invalid", [object, "inspect", 123])
+async def test_register_rejects_non_command_specs(invalid):
+    registry = CommandRegistry()
+
+    with pytest.raises(TypeError):
+        registry.register(invalid)

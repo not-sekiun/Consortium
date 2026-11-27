@@ -22,10 +22,11 @@ from consortium.client.repl_interface.parser import ParsedCommand, parse
 from consortium.client.utils.printer_utils import print_error
 
 type ContextFactory = Callable[[ParsedCommand, Namespace], AnyContext]
+type CommandSpec = BaseCommand | type[BaseCommand]
 
 
 class CommandRegistry:
-    def __init__(self, commands: Iterable[BaseCommand] = ()):
+    def __init__(self, commands: Iterable[CommandSpec] = ()):
         self._commands: dict[str, BaseCommand] = {}
         self._commands_info: dict[str, CommandInfo] = {}
         for command in commands:
@@ -39,7 +40,17 @@ class CommandRegistry:
     def commands_info(self) -> dict[str, CommandInfo]:
         return self._commands_info
 
-    def register(self, command: BaseCommand) -> None:
+    def register(self, command: CommandSpec) -> None:
+        if isinstance(command, type):
+            if not issubclass(command, BaseCommand):
+                raise TypeError(
+                    f"Expected BaseCommand instance or subclass, got {command!r}"
+                )
+            command = command()
+        elif not isinstance(command, BaseCommand):
+            raise TypeError(
+                f"Expected BaseCommand instance or subclass, got {type(command).__name__}"
+            )
         self._commands[command.name] = command
         self._commands_info[command.name] = CommandInfo(
             name=command.name,

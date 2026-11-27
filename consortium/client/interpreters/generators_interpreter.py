@@ -7,6 +7,7 @@ from consortium.client.commands.generators_interpreter_commands import (
     GENERATORS_INTERPRETER_COMMANDS,
 )
 from consortium.client.models.interpreter_context_models import BaseInterpreterContext
+from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
@@ -20,9 +21,10 @@ from consortium.client.utils.agent_template_command_utils import (
 if TYPE_CHECKING:
     from consortium.client.client_session import ClientSession
 
-COMBINED_GENERATORS_INTERPRETER_CORE_COMMANDS = [
-    command for command in CORE_COMMANDS if command.name != "generators"
-] + GENERATORS_INTERPRETER_COMMANDS
+COMBINED_GENERATORS_INTERPRETER_CORE_COMMANDS: tuple[type[BaseCommand], ...] = (
+    *(command for command in CORE_COMMANDS if command.name != "generators"),
+    *GENERATORS_INTERPRETER_COMMANDS,
+)
 
 
 class GeneratorsInterpreter(BaseConnectedInterpreter):

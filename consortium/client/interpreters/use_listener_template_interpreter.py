@@ -48,16 +48,16 @@ class UseListenerTemplateInterpreter(BaseConnectedInterpreter):
                 listener_template_id=listener_template["listener_template_id"],
             ),
             commands=(
-                [
+                *(
                     command
                     for command in COMBINED_LISTENERS_INTERPRETER_CORE_COMMANDS
                     if command.name not in ("template", "use")
-                ]
-                + USE_LISTENER_TEMPLATE_INTERPRETER_COMMANDS
+                ),
+                *USE_LISTENER_TEMPLATE_INTERPRETER_COMMANDS,
                 # Add back in the listeners command since it's removed in the
                 # LISTENERS_INTERPRETER_COMMANDS command list. This allows us to switch
                 # out of the context of this specific listener template.
-                + [ListenersCommand()]
+                ListenersCommand,
             ),
             client_session=client_session,
             interpreter_context=interpreter_context,

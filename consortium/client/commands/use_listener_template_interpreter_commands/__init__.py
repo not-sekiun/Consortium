@@ -19,13 +19,14 @@ from consortium.client.commands.use_listener_template_interpreter_commands.liste
 from consortium.client.commands.use_listener_template_interpreter_commands.listener_template_use import (
     ListenerTemplateUseCommand,
 )
+from consortium.client.repl_interface.base_command import BaseCommand
 
-USE_LISTENER_TEMPLATE_INTERPRETER_COMMANDS = [
-    ListenerCreateCommand(),
-    ListenerTemplateCommand(),
-    ListenerTemplateOptionCommand(),
-    ListenerTemplateResetOptionCommand(),
-    ListenerTemplateSetOptionCommand(),
-    ListenerTemplateUnsetOptionCommand(),
-    ListenerTemplateUseCommand(),
-]
+USE_LISTENER_TEMPLATE_INTERPRETER_COMMANDS: tuple[type[BaseCommand], ...] = (
+    ListenerCreateCommand,
+    ListenerTemplateCommand,
+    ListenerTemplateOptionCommand,
+    ListenerTemplateResetOptionCommand,
+    ListenerTemplateSetOptionCommand,
+    ListenerTemplateUnsetOptionCommand,
+    ListenerTemplateUseCommand,
+)

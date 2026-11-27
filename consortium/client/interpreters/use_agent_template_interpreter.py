@@ -48,16 +48,16 @@ class UseAgentTemplateInterpreter(BaseConnectedInterpreter):
                 agent_template_id=agent_template["agent_template_id"],
             ),
             commands=(
-                [
+                *(
                     command
                     for command in COMBINED_GENERATORS_INTERPRETER_CORE_COMMANDS
                     if command.name not in ("template", "use")
-                ]
-                + USE_AGENT_TEMPLATE_INTERPRETER_COMMANDS
+                ),
+                *USE_AGENT_TEMPLATE_INTERPRETER_COMMANDS,
                 # Add back in the generators command since it's removed in the
                 # GENERATORS_INTERPRETER_COMMANDS command list. This allows us to
                 # switch out of the context of this specific agent template.
-                + [GeneratorsCommand()]
+                GeneratorsCommand,
             ),
             client_session=client_session,
             interpreter_context=interpreter_context,

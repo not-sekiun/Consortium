@@ -1,6 +1,7 @@
 import asyncio
 from abc import ABC, abstractmethod
 from argparse import Namespace
+from collections.abc import Iterable
 
 from prompt_toolkit import HTML
 
@@ -35,7 +36,10 @@ from consortium.client.repl_interface.autocompletes import (
     AutocompleteResolutions,
 )
 from consortium.client.repl_interface.base_command import BaseCommand
-from consortium.client.repl_interface.command_registry import CommandRegistry
+from consortium.client.repl_interface.command_registry import (
+    CommandRegistry,
+    CommandSpec,
+)
 from consortium.client.repl_interface.completion_store import (
     CompletionCollection,
     get_collections_for_autocompletes,
@@ -57,7 +61,7 @@ class _BaseInterpreter(ABC):
     def __init__(
         self,
         prompt: PromptMessage,
-        commands: list[BaseCommand],
+        commands: Iterable[CommandSpec],
         interpreter_context: BaseInterpreterContext,
     ):
         self.interpreter_context = interpreter_context
@@ -79,7 +83,7 @@ class _BaseInterpreter(ABC):
     def commands(self) -> dict[str, BaseCommand]:
         return self.command_registry.commands
 
-    def register_command(self, command: BaseCommand, *, refresh: bool = True) -> None:
+    def register_command(self, command: CommandSpec, *, refresh: bool = True) -> None:
         self.command_registry.register(command)
         if refresh:
             self.refresh_autocomplete()
@@ -206,21 +210,24 @@ class BaseConnectedInterpreter(_BaseInterpreter):
     def __init__(
         self,
         prompt: PromptMessage,
-        commands: list[BaseCommand],
+        commands: Iterable[CommandSpec],
         client_session: ClientSession,
         interpreter_context: BaseInterpreterContext,
     ):
         self.client_session = client_session
         self._event_handlers: dict[str, EventHandler] = {}
 
-        registered_command_names = {command.name for command in commands}
+        commands_list = list(commands)
+        registered_command_names = {command.name for command in commands_list}
         super().__init__(
             prompt=prompt,
-            commands=commands
-            + [
-                command
-                for command in RESOURCE_MANAGEMENT_COMMANDS
-                if command.name not in registered_command_names
+            commands=[
+                *commands_list,
+                *(
+                    command
+                    for command in RESOURCE_MANAGEMENT_COMMANDS
+                    if command.name not in registered_command_names
+                ),
             ],
             interpreter_context=interpreter_context,
         )

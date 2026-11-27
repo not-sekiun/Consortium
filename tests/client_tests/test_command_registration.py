@@ -7,15 +7,58 @@ from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 
 from consortium.client.client_websockets_events_api import WebsocketsEventsAPI
+from consortium.client.commands.agents_interpreter_commands import (
+    AGENTS_INTERPRETER_COMMANDS,
+)
+from consortium.client.commands.core_commands import CORE_COMMANDS
 from consortium.client.commands.core_commands.help import HelpCommand
+from consortium.client.commands.disconnected_interpreter_commands import (
+    SessionCommand as DisconnectedSessionCommand,
+)
+from consortium.client.commands.generators_interpreter_commands import (
+    GENERATORS_INTERPRETER_COMMANDS,
+)
+from consortium.client.commands.home_interpreter_commands import (
+    SessionCommand as ConnectedSessionCommand,
+)
+from consortium.client.commands.interact_agent_interpreter_commands import (
+    INTERACT_AGENT_INTERPRETER_COMMANDS,
+)
+from consortium.client.commands.listeners_interpreter_commands import (
+    LISTENERS_INTERPRETER_COMMANDS,
+)
+from consortium.client.commands.resource_management_commands import (
+    RESOURCE_MANAGEMENT_COMMANDS,
+)
+from consortium.client.commands.use_agent_template_interpreter_commands import (
+    USE_AGENT_TEMPLATE_INTERPRETER_COMMANDS,
+)
+from consortium.client.commands.use_listener_template_interpreter_commands import (
+    USE_LISTENER_TEMPLATE_INTERPRETER_COMMANDS,
+)
+from consortium.client.interpreters.agents_interpreter import AgentsInterpreter
+from consortium.client.interpreters.disconnected_interpreter import (
+    DisconnectedInterpreter,
+)
+from consortium.client.interpreters.generators_interpreter import GeneratorsInterpreter
+from consortium.client.interpreters.home_interpreter import HomeInterpreter
 from consortium.client.interpreters.interact_agent_interpreter import (
     InteractAgentInterpreter,
+)
+from consortium.client.interpreters.listeners_interpreter import ListenersInterpreter
+from consortium.client.interpreters.use_agent_template_interpreter import (
+    UseAgentTemplateInterpreter,
+)
+from consortium.client.interpreters.use_listener_template_interpreter import (
+    UseListenerTemplateInterpreter,
 )
 from consortium.client.models.command_info_model import CommandInfo
 from consortium.client.models.context_models import AnyContext
 from consortium.client.models.interpreter_context_models import (
     BaseInterpreterContext,
     InteractAgentInterpreterContext,
+    UseAgentTemplateInterpreterContext,
+    UseListenerTemplateInterpreterContext,
 )
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
@@ -166,16 +209,16 @@ async def test_interpreter_skips_blank_input_and_returns_command_signal():
     assert interpreter.prompt_reader.read_complete_input.await_count == 2
 
 
-async def test_capability_collisions_leave_shared_commands_unchanged(capsys):
+async def test_capability_collisions_leave_builtin_commands_isolated(capsys):
     interpreter = _interaction(["help", "help_1"])
-    shared = interpreter.commands["help"]
-    original_summary = shared.summary
+    original_help = interpreter.commands["help"]
+    original_summary = original_help.summary
     await interpreter._register_agent_capability_commands()
 
-    assert interpreter.commands["help"] is shared
-    assert shared.name == "help"
-    assert shared.parser.prog == "help"
-    assert shared.summary == original_summary
+    assert interpreter.commands["help"] is original_help
+    assert original_help.name == "help"
+    assert original_help.parser.prog == "help"
+    assert original_help.summary == original_summary
     assert interpreter.commands["help_2"].name == "help_2"
     assert interpreter.commands["help_2"].parser.prog == "help_2"
     assert interpreter.commands["help_1"].name == "help_1"
@@ -198,9 +241,101 @@ async def test_capability_collisions_leave_shared_commands_unchanged(capsys):
         agent_id="agent", command="help", arguments={}
     )
     another_interpreter = _interaction([])
-    assert another_interpreter.commands["help"] is shared
+    assert another_interpreter.commands["help"] is not original_help
+    assert another_interpreter.commands["help"].summary == original_summary
     assert "help_2" not in another_interpreter.commands
-    assert shared.summary == original_summary
+    assert original_help.summary == original_summary
+
+
+async def test_register_command_accepts_command_class():
+    interpreter = _base_interpreter([])
+
+    interpreter.register_command(HelpCommand)
+
+    assert isinstance(interpreter.commands["help"], HelpCommand)
+    assert "help" in interpreter.interpreter_context.commands_info
+    assert _completion_names(interpreter) == {"help"}
+
+
+def _build_interpreter(interpreter_type):
+    if interpreter_type is DisconnectedInterpreter:
+        return DisconnectedInterpreter(interpreter_context=BaseInterpreterContext())
+    if interpreter_type is InteractAgentInterpreter:
+        return _interaction([])
+    if interpreter_type is UseAgentTemplateInterpreter:
+        return UseAgentTemplateInterpreter(
+            client_session=_session(),
+            interpreter_context=UseAgentTemplateInterpreterContext(
+                agent_template={
+                    "name": "template",
+                    "agent_template_id": "template",
+                    "options": {},
+                }
+            ),
+        )
+    if interpreter_type is UseListenerTemplateInterpreter:
+        return UseListenerTemplateInterpreter(
+            client_session=_session(),
+            interpreter_context=UseListenerTemplateInterpreterContext(
+                listener_template={
+                    "name": "template",
+                    "listener_template_id": "template",
+                    "options": {},
+                }
+            ),
+        )
+    return interpreter_type(
+        client_session=_session(),
+        interpreter_context=BaseInterpreterContext(),
+    )
+
+
+@pytest.mark.parametrize(
+    "interpreter_type",
+    [
+        DisconnectedInterpreter,
+        HomeInterpreter,
+        AgentsInterpreter,
+        InteractAgentInterpreter,
+        ListenersInterpreter,
+        UseListenerTemplateInterpreter,
+        GeneratorsInterpreter,
+        UseAgentTemplateInterpreter,
+    ],
+)
+async def test_interpreters_instantiate_commands_per_instance(interpreter_type):
+    first = _build_interpreter(interpreter_type)
+    second = _build_interpreter(interpreter_type)
+
+    assert first.commands
+    assert set(first.commands) == set(second.commands)
+    for name in first.commands:
+        assert isinstance(first.commands[name], BaseCommand)
+        assert isinstance(second.commands[name], BaseCommand)
+        assert first.commands[name] is not second.commands[name]
+
+    original_description = second.commands["help"].description
+    first.commands["help"].description = "Per-instance mutation"
+    assert second.commands["help"].description == original_description
+
+
+def test_command_packages_export_command_classes_not_singletons():
+    command_groups = (
+        CORE_COMMANDS,
+        RESOURCE_MANAGEMENT_COMMANDS,
+        AGENTS_INTERPRETER_COMMANDS,
+        GENERATORS_INTERPRETER_COMMANDS,
+        INTERACT_AGENT_INTERPRETER_COMMANDS,
+        LISTENERS_INTERPRETER_COMMANDS,
+        USE_AGENT_TEMPLATE_INTERPRETER_COMMANDS,
+        USE_LISTENER_TEMPLATE_INTERPRETER_COMMANDS,
+        (ConnectedSessionCommand, DisconnectedSessionCommand),
+    )
+    for group in command_groups:
+        assert group
+        for command_cls in group:
+            assert isinstance(command_cls, type)
+            assert issubclass(command_cls, BaseCommand)
 
 
 async def test_repeated_registration_reuses_names_and_removes_old_capabilities():
