@@ -189,12 +189,10 @@ class GeneratorInfoCommand(BaseConnectedCommand):
         agent_generator_info_table.add_row(
             "Datetime Started",
             format_datetime_as_human_readable_str(
-                datetime_str=agent_generator["agent_generator_build_steps"][0][
-                    "datetime_started"
-                ],
+                datetime_str=build_steps[0]["datetime_started"],
                 include_elapsed_time=True,
             )
-            if agent_generator["agent_generator_build_steps"][0]["datetime_started"]
+            if build_steps and build_steps[0]["datetime_started"]
             else "",
         )
         agent_generator_info_table.add_row(
