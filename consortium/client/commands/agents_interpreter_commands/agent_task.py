@@ -32,6 +32,7 @@ from consortium.client.utils.printer_utils import (
     print_success,
     print_warning,
 )
+from consortium.client.utils.ui_utils import confirm_yes_no
 
 
 class TaskCommand(BaseConnectedCommand):
@@ -478,8 +479,7 @@ class TaskCommand(BaseConnectedCommand):
                 f"Displaying {limit} log entries (> 100) may cause "
                 f"[bold red]performance issues[/] during live updates for the server and client."
             )
-            response = input("Continue anyway? [y/N]: ").strip().lower()
-            if response not in ("y", "yes"):
+            if not await confirm_yes_no("Continue anyway? [y/N]: "):
                 print_info("Watch cancelled.")
                 return ContinueSignal()
         else:
