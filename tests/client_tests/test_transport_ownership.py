@@ -22,6 +22,7 @@ from consortium.client.models.interpreter_signal_models import (
     SwitchHomeInterpreterSignal,
 )
 from consortium.client.models.repl_state_model import ReplState
+from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
@@ -576,6 +577,10 @@ async def test_generators_interpreter_entry_lists_generators_and_templates(monke
         get_all_assets=AsyncMock(return_value=[]),
         get_all_artifacts=AsyncMock(return_value=[]),
         get_all_payloads=AsyncMock(return_value=[]),
+        get_all_agents=AsyncMock(return_value=[]),
+        get_all_agent_tasks=AsyncMock(return_value=[]),
+        get_all_listeners=AsyncMock(return_value=[]),
+        get_all_listener_templates=AsyncMock(return_value=[]),
         get_all_agent_generators=AsyncMock(return_value=generators),
         get_all_agent_templates=AsyncMock(return_value=templates),
     )
@@ -591,6 +596,7 @@ async def test_generators_interpreter_entry_lists_generators_and_templates(monke
 
     instance = GeneratorsInterpreter(client_session=session, repl_state=ReplState())
     try:
+        await session.completion_store.start()
         await instance._enter()
 
         generators_module.display_all_agent_generators.assert_called_once_with(
@@ -600,5 +606,12 @@ async def test_generators_interpreter_entry_lists_generators_and_templates(monke
             all_agent_templates=templates
         )
         await instance.client_session.completion_store.wait_idle()
+        resolutions = instance.get_autocomplete_resolutions()
+        assert resolutions[Autocomplete.AGENT_GENERATOR_ID] == ["gen-1"]
+        assert resolutions[Autocomplete.AGENT_GENERATOR_ID_WITH_PARAMETERS] == {
+            "gen-1": {"host": None}
+        }
+        assert resolutions[Autocomplete.AGENT_TEMPLATE_ID] == ["tpl-1"]
     finally:
         await instance._exit()
+        await session.completion_store.stop()

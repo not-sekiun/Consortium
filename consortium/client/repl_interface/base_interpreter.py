@@ -66,6 +66,7 @@ class _BaseInterpreter(ABC):
     ):
         self.repl_state = repl_state
         self.command_registry = CommandRegistry(commands)
+        self._last_client_session_ids: tuple[str, ...] | None = None
         self.completer = CustomCompleter(
             completions_dict=self.command_registry.build_completions_dict(),
         )
@@ -100,21 +101,26 @@ class _BaseInterpreter(ABC):
         self, parsed_command: ParsedCommand, parsed_args: Namespace
     ) -> AnyContext: ...
 
+    def _get_client_session_ids(self) -> tuple[str, ...]:
+        return tuple(
+            str(client_session.client_session_id)
+            for client_session in _client_sessions_service.get_all_client_sessions()
+        )
+
     # Subclasses extend this via super(). Session IDs live here because the core
     # session command registered on every interpreter declares them.
     def get_autocomplete_resolutions(self) -> AutocompleteResolutions:
         return {
-            Autocomplete.CLIENT_SESSION_ID: [
-                str(client_session.client_session_id)
-                for client_session in _client_sessions_service.get_all_client_sessions()
-            ],
+            Autocomplete.CLIENT_SESSION_ID: list(self._get_client_session_ids()),
         }
 
     def refresh_autocomplete(self) -> None:
+        resolutions = self.get_autocomplete_resolutions()
+        self._last_client_session_ids = tuple(
+            resolutions.get(Autocomplete.CLIENT_SESSION_ID, ())
+        )
         self.completer.set_completions_dict(
-            self.command_registry.build_completions_dict(
-                resolutions=self.get_autocomplete_resolutions(),
-            ),
+            self.command_registry.build_completions_dict(resolutions=resolutions),
         )
 
     async def on_loop(self) -> None:
@@ -130,10 +136,12 @@ class _BaseInterpreter(ABC):
     # hooks without requiring every interpreter to remember to call super().
     async def _enter(self) -> None:
         await self.on_enter()
+        self.refresh_autocomplete()
 
     async def _loop(self) -> None:
-        # Sessions can change from anywhere, so core session completions rebuild per prompt.
-        self.refresh_autocomplete()
+        # Sessions can change from anywhere, so rebuild when session IDs drift.
+        if self._get_client_session_ids() != self._last_client_session_ids:
+            self.refresh_autocomplete()
         await self.on_loop()
 
     async def _exit(self) -> None:
@@ -291,7 +299,6 @@ class BaseConnectedInterpreter(_BaseInterpreter):
         self.client_session.completion_store.add_change_listener(
             self._completion_data_changed
         )
-        self.refresh_autocomplete()
         event_handlers = self.get_event_handlers()
         if event_handlers:
             await self.client_session.websockets_api.subscribe_to_events(event_handlers)
