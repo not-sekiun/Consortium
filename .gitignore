@@ -47,3 +47,4 @@ test_agents/
 /HANDOFF*.md
 PROBLEMS.md
 /.scratch
+.pytest_tmp/
