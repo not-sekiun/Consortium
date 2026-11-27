@@ -122,6 +122,28 @@ _COLLECTIONS: dict[CompletionCollection, _CollectionSpec] = {
     ),
 }
 
+_AUTOCOMPLETE_TO_COLLECTION: dict[Autocomplete, CompletionCollection] = {
+    sentinel: collection
+    for collection, spec in _COLLECTIONS.items()
+    for sentinel in (
+        (spec.resolution, spec.parameter_resolution)
+        if spec.parameter_resolution is not None
+        else (spec.resolution,)
+    )
+}
+
+
+def get_collections_for_autocompletes(
+    autocompletes: Iterable[Autocomplete],
+) -> tuple[CompletionCollection, ...]:
+    return tuple(
+        dict.fromkeys(
+            _AUTOCOMPLETE_TO_COLLECTION[sentinel]
+            for sentinel in autocompletes
+            if sentinel in _AUTOCOMPLETE_TO_COLLECTION
+        )
+    )
+
 
 class CompletionStore:
     def __init__(self, rest_api: RestAPI, websockets_api: WebsocketsEventsAPI):

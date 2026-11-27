@@ -9,7 +9,6 @@ from consortium.client.commands.use_agent_template_interpreter_commands import (
 )
 from consortium.client.interpreters.generators_interpreter import (
     COMBINED_GENERATORS_INTERPRETER_CORE_COMMANDS,
-    GENERATORS_COMPLETION_COLLECTIONS,
 )
 from consortium.client.models.interpreter_context_models import (
     UseAgentTemplateInterpreterContext,
@@ -27,8 +26,6 @@ if TYPE_CHECKING:
 
 
 class UseAgentTemplateInterpreter(BaseConnectedInterpreter):
-    completion_collections = GENERATORS_COMPLETION_COLLECTIONS
-
     def __init__(
         self,
         client_session: ClientSession,

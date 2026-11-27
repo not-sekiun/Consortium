@@ -10,7 +10,6 @@ from consortium.client.models.interpreter_context_models import BaseInterpreterC
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
-from consortium.client.repl_interface.completion_store import CompletionCollection
 from consortium.client.utils.listener_command_utils import display_all_listeners
 from consortium.client.utils.listener_template_command_utils import (
     display_all_listener_templates,
@@ -24,15 +23,8 @@ COMBINED_LISTENERS_INTERPRETER_CORE_COMMANDS = [
     command for command in CORE_COMMANDS if command.name != "listeners"
 ] + LISTENERS_INTERPRETER_COMMANDS
 
-LISTENERS_COMPLETION_COLLECTIONS = BaseConnectedInterpreter.completion_collections + (
-    CompletionCollection.LISTENERS,
-    CompletionCollection.LISTENER_TEMPLATES,
-)
-
 
 class ListenersInterpreter(BaseConnectedInterpreter):
-    completion_collections = LISTENERS_COMPLETION_COLLECTIONS
-
     def __init__(
         self,
         client_session: ClientSession,

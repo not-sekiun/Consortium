@@ -26,7 +26,10 @@ from consortium.client.models.interpreter_context_models import (
     UseListenerTemplateInterpreterContext,
 )
 from consortium.client.repl_interface.autocompletes import Autocomplete
-from consortium.client.repl_interface.completion_store import CompletionStore
+from consortium.client.repl_interface.completion_store import (
+    CompletionCollection,
+    CompletionStore,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -262,3 +265,86 @@ async def test_session_snapshots_survive_navigation_and_failed_reload(session):
 
     assert second.get_autocomplete_resolutions()[Autocomplete.ASSET_ID] == ["existing"]
     await second._exit()
+
+
+@pytest.mark.parametrize(
+    ("interpreter_type", "expected"),
+    [
+        (
+            HomeInterpreter,
+            {
+                CompletionCollection.ASSETS,
+                CompletionCollection.ARTIFACTS,
+                CompletionCollection.PAYLOADS,
+            },
+        ),
+        (
+            AgentsInterpreter,
+            {
+                CompletionCollection.ASSETS,
+                CompletionCollection.ARTIFACTS,
+                CompletionCollection.PAYLOADS,
+                CompletionCollection.AGENTS,
+                CompletionCollection.TASKS,
+            },
+        ),
+        (
+            InteractAgentInterpreter,
+            {
+                CompletionCollection.ASSETS,
+                CompletionCollection.ARTIFACTS,
+                CompletionCollection.PAYLOADS,
+                CompletionCollection.AGENTS,
+                CompletionCollection.TASKS,
+            },
+        ),
+        (
+            ListenersInterpreter,
+            {
+                CompletionCollection.ASSETS,
+                CompletionCollection.ARTIFACTS,
+                CompletionCollection.PAYLOADS,
+                CompletionCollection.LISTENERS,
+                CompletionCollection.LISTENER_TEMPLATES,
+            },
+        ),
+        (
+            UseListenerTemplateInterpreter,
+            {
+                CompletionCollection.ASSETS,
+                CompletionCollection.ARTIFACTS,
+                CompletionCollection.PAYLOADS,
+                CompletionCollection.LISTENERS,
+                CompletionCollection.LISTENER_TEMPLATES,
+            },
+        ),
+        (
+            GeneratorsInterpreter,
+            {
+                CompletionCollection.ASSETS,
+                CompletionCollection.ARTIFACTS,
+                CompletionCollection.PAYLOADS,
+                CompletionCollection.AGENT_GENERATORS,
+                CompletionCollection.AGENT_TEMPLATES,
+            },
+        ),
+        (
+            UseAgentTemplateInterpreter,
+            {
+                CompletionCollection.ASSETS,
+                CompletionCollection.ARTIFACTS,
+                CompletionCollection.PAYLOADS,
+                CompletionCollection.AGENT_GENERATORS,
+                CompletionCollection.AGENT_TEMPLATES,
+            },
+        ),
+    ],
+)
+def test_interpreters_infer_completion_collections_from_commands(
+    session, interpreter_type, expected
+):
+    interpreter = interpreter_type(
+        client_session=session, interpreter_context=_context(interpreter_type)
+    )
+
+    assert set(interpreter.completion_collections) == expected

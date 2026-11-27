@@ -10,7 +10,6 @@ from consortium.client.models.interpreter_context_models import BaseInterpreterC
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
-from consortium.client.repl_interface.completion_store import CompletionCollection
 from consortium.client.utils.agent_generator_command_utils import (
     display_all_agent_generators,
 )
@@ -25,15 +24,8 @@ COMBINED_GENERATORS_INTERPRETER_CORE_COMMANDS = [
     command for command in CORE_COMMANDS if command.name != "generators"
 ] + GENERATORS_INTERPRETER_COMMANDS
 
-GENERATORS_COMPLETION_COLLECTIONS = BaseConnectedInterpreter.completion_collections + (
-    CompletionCollection.AGENT_GENERATORS,
-    CompletionCollection.AGENT_TEMPLATES,
-)
-
 
 class GeneratorsInterpreter(BaseConnectedInterpreter):
-    completion_collections = GENERATORS_COMPLETION_COLLECTIONS
-
     def __init__(
         self,
         client_session: ClientSession,

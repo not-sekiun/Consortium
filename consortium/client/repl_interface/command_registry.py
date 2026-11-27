@@ -12,6 +12,7 @@ from consortium.client.repl_interface.alias_expander import expand_aliases
 from consortium.client.repl_interface.autocompletes import (
     Autocomplete,
     AutocompleteResolutions,
+    iter_autocompletes,
     resolve_autocompletes,
 )
 from consortium.client.repl_interface.base_command import BaseCommand
@@ -50,6 +51,15 @@ class CommandRegistry:
     def unregister(self, name: str) -> None:
         del self._commands[name]
         del self._commands_info[name]
+
+    def get_autocompletes(self) -> tuple[Autocomplete, ...]:
+        return tuple(
+            dict.fromkeys(
+                sentinel
+                for command in self._commands.values()
+                for sentinel in iter_autocompletes(command.autocompletes)
+            )
+        )
 
     def build_completions_dict(
         self, resolutions: AutocompleteResolutions | None = None

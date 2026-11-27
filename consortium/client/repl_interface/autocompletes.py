@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from enum import Enum, auto
 
 from prompt_toolkit.completion import Completer
@@ -96,6 +96,17 @@ def _normalize_chain(
                 "last element of an autocomplete chain",
             )
     return normalized
+
+
+def iter_autocompletes(
+    autocompletes: AutocompleteDict | Completer | None,
+) -> Iterator[Autocomplete]:
+    if not isinstance(autocompletes, dict):
+        return
+    for key, subtree in autocompletes.items():
+        if isinstance(key, Autocomplete):
+            yield key
+        yield from iter_autocompletes(subtree)
 
 
 # Recursively walk a normalized tree and replace every sentinel key with the runtime

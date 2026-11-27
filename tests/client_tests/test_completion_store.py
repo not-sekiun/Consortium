@@ -9,6 +9,7 @@ from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.completion_store import (
     CompletionCollection,
     CompletionStore,
+    get_collections_for_autocompletes,
 )
 
 pytestmark = pytest.mark.anyio
@@ -337,3 +338,23 @@ async def test_restarting_with_new_collections_ignores_stale_generation_handlers
     await store.wait_idle()
     rest.get_all_agents.assert_not_awaited()
     await store.stop()
+
+
+def test_get_collections_for_autocompletes_maps_store_sentinels_and_ignores_local_ones():
+    collections = get_collections_for_autocompletes(
+        [
+            Autocomplete.COMMANDS,
+            Autocomplete.CLIENT_SESSION_ID,
+            Autocomplete.TEMPLATE_OPTION,
+            Autocomplete.LISTENER_ID,
+            Autocomplete.LISTENER_ID_WITH_PARAMETERS,
+            Autocomplete.AGENT_GENERATOR_ID_WITH_PARAMETERS,
+            Autocomplete.ASSET_ID,
+        ]
+    )
+
+    assert collections == (
+        CompletionCollection.LISTENERS,
+        CompletionCollection.AGENT_GENERATORS,
+        CompletionCollection.ASSETS,
+    )

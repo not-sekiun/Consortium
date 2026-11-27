@@ -11,7 +11,6 @@ from consortium.client.models.interpreter_context_models import BaseInterpreterC
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
-from consortium.client.repl_interface.completion_store import CompletionCollection
 from consortium.client.utils.agent_command_utils import display_all_agents
 from consortium.client.utils.formatter_utils import format_rich_text_as_ansi
 from consortium.client.utils.printer_utils import print_success
@@ -26,11 +25,6 @@ COMBINED_AGENTS_INTERPRETER_CORE_COMMANDS = [
 
 
 class AgentsInterpreter(BaseConnectedInterpreter):
-    completion_collections = BaseConnectedInterpreter.completion_collections + (
-        CompletionCollection.AGENTS,
-        CompletionCollection.TASKS,
-    )
-
     def __init__(
         self,
         client_session: ClientSession,
