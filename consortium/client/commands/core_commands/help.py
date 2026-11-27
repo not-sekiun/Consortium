@@ -109,7 +109,7 @@ class HelpCommand(BaseCommand[AnyContext]):
         if verbose:
             for subcommands in subcommands_by_command.values():
                 for subcommand_name, subcommand_summary in subcommands:
-                    command_names.append(f"  - {subcommand_name}")
+                    command_names.append(f"- {subcommand_name}")
                     descriptions.append(subcommand_summary)
 
         command_col_width = max(len(name) for name in command_names)
@@ -154,7 +154,7 @@ class HelpCommand(BaseCommand[AnyContext]):
                 subcommands = subcommands_by_command.get(command.name, [])
                 if verbose and subcommands:
                     for subcommand_name, subcommand_summary in subcommands:
-                        table.add_row(f"  - {subcommand_name}", subcommand_summary)
+                        table.add_row(f"- {subcommand_name}", subcommand_summary)
             console.print(table, "")
 
         # If agent capability commands exist, print them in a separate section with
@@ -172,7 +172,7 @@ class HelpCommand(BaseCommand[AnyContext]):
                 subcommands = subcommands_by_command.get(command.name, [])
                 if verbose and subcommands:
                     for subcommand_name, subcommand_summary in subcommands:
-                        table.add_row(f"  - {subcommand_name}", subcommand_summary)
+                        table.add_row(f"- {subcommand_name}", subcommand_summary)
             console.print(table, "")
 
     async def run(
