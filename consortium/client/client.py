@@ -3,7 +3,6 @@ from collections import deque
 import consortium.client.client_config as client_config_module
 import consortium.client.client_singletons as client_singletons
 from consortium.client.client_session import ClientSession
-from consortium.client.commands.core_commands.banner import BannerCommand
 from consortium.client.exceptions.client_session_exceptions import (
     BaseClientSessionError,
 )
@@ -24,10 +23,6 @@ from consortium.client.interpreters.disconnected_interpreter import (
     DisconnectedInterpreter,
 )
 from consortium.client.models.client_models import ClientConfig
-from consortium.client.models.context_models import (
-    ConnectedContext,
-    DisconnectedContext,
-)
 from consortium.client.models.interpreter_context_models import (
     BaseInterpreterContext,
     InteractAgentInterpreterContext,
@@ -47,6 +42,7 @@ from consortium.client.models.interpreter_signal_models import (
     SwitchUseAgentTemplateInterpreterSignal,
     SwitchUseListenerTemplateInterpreterSignal,
 )
+from consortium.client.utils.banner_command_utils import display_banner
 from consortium.client.utils.config_utils import load_aliases_from_json_file
 from consortium.client.utils.environment_utils import (
     print_containerized_working_directory_notice,
@@ -103,39 +99,6 @@ class Client:
             f"as '{self._client_config.username}'.",
         )
         return client_session
-
-    async def _display_startup_banner(
-        self, client_session: ClientSession | None
-    ) -> None:
-        command = BannerCommand()
-        parsed_args = command.parse_arguments([])
-        if client_session is None:
-            await command.run(
-                context=DisconnectedContext(
-                    command="banner",
-                    arguments=[],
-                    parsed_args=parsed_args,
-                    raw_input="banner",
-                    interpreter_context=BaseInterpreterContext(
-                        aliases=self._aliases,
-                        resource_commands=self._resource_commands,
-                    ),
-                ),
-            )
-        else:
-            await command.run(
-                context=ConnectedContext(
-                    command="banner",
-                    arguments=[],
-                    parsed_args=parsed_args,
-                    raw_input="banner",
-                    client_session=client_session,
-                    interpreter_context=BaseInterpreterContext(
-                        aliases=self._aliases,
-                        resource_commands=self._resource_commands,
-                    ),
-                ),
-            )
 
     async def _run_disconnected_interpreter(self) -> InterpreterSignal:
         return await DisconnectedInterpreter(
@@ -235,7 +198,11 @@ class Client:
     async def run(self) -> None:
         client_session = await self._connect()
         try:
-            await self._display_startup_banner(client_session=client_session)
+            await display_banner(
+                rest_api=client_session.rest_api
+                if client_session is not None
+                else None,
+            )
         except RestAPIError as exc:
             print_error("Failed to display startup banner.", exc=exc)
         print_containerized_working_directory_notice()
