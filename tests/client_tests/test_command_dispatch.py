@@ -4,13 +4,14 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from consortium.client.client_session import ClientSession
+from consortium.client.commands.core_commands.client_session import (
+    ConnectedSessionCommand,
+    DisconnectedSessionCommand,
+)
 from consortium.client.commands.core_commands.exec import ExecCommand
 from consortium.client.commands.core_commands.rc import RcCommand
 from consortium.client.commands.generators_interpreter_commands.generator_update import (
     GeneratorUpdateCommand,
-)
-from consortium.client.commands.home_interpreter_commands.client_session import (
-    SessionCommand,
 )
 from consortium.client.commands.interact_agent_interpreter_commands.agent_capability_command import (
     construct_agent_capability_command,
@@ -223,8 +224,13 @@ async def test_dispatch_does_not_swallow_an_exit_from_execution():
     [
         (ExecCommand, [], "shell_command"),
         (RcCommand, [], "resource_file"),
-        (SessionCommand, ["connect", "-c"], "expected one argument"),
-        (SessionCommand, ["connect", "-c", "-u", "operator"], "expected one argument"),
+        (ConnectedSessionCommand, ["connect", "-c"], "expected one argument"),
+        (
+            ConnectedSessionCommand,
+            ["connect", "-c", "-u", "operator"],
+            "expected one argument",
+        ),
+        (DisconnectedSessionCommand, ["connect", "-c"], "expected one argument"),
     ],
 )
 async def test_dispatch_runs_custom_argument_validation(

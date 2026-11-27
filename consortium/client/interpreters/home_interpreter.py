@@ -2,7 +2,7 @@ from typing import TYPE_CHECKING
 
 from prompt_toolkit import HTML
 
-from consortium.client.commands.core_commands import CORE_COMMANDS
+from consortium.client.commands.core_commands import CONNECTED_CORE_COMMANDS
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
@@ -22,7 +22,7 @@ class HomeInterpreter(BaseConnectedInterpreter):
         # home interpreter is left with nothing but the core commands.
         super().__init__(
             prompt=HTML("<b>Consortium (Home)\n> </b>"),
-            commands=CORE_COMMANDS,
+            commands=CONNECTED_CORE_COMMANDS,
             client_session=client_session,
             repl_state=repl_state,
         )

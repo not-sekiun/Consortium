@@ -6,7 +6,10 @@ from consortium.client.client_websockets_events_api import EventHandler
 from consortium.client.commands.agents_interpreter_commands import (
     AGENTS_INTERPRETER_COMMANDS,
 )
-from consortium.client.commands.core_commands import CORE_COMMANDS
+from consortium.client.commands.core_commands import (
+    CONNECTED_CORE_COMMANDS,
+    AgentsCommand,
+)
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.base_interpreter import (
@@ -20,7 +23,7 @@ if TYPE_CHECKING:
 
 
 COMBINED_AGENTS_INTERPRETER_CORE_COMMANDS: tuple[type[BaseCommand], ...] = (
-    *(command for command in CORE_COMMANDS if command.name != "agents"),
+    *(command for command in CONNECTED_CORE_COMMANDS if command is not AgentsCommand),
     *AGENTS_INTERPRETER_COMMANDS,
 )
 

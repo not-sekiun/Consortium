@@ -5,21 +5,19 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+import consortium.client.commands.core_commands.client_session as command_module
 import consortium.client.commands.core_commands.exit as exit_module
-import consortium.client.commands.home_interpreter_commands.client_session as command_module
 import consortium.client.repl_interface.base_interpreter as interpreter_module
 import consortium.client.utils.client_session_command_utils as helper_module
 from consortium.client.client_rest_api import RestAPI
 from consortium.client.client_session import ClientSession
 from consortium.client.client_sessions_service import ClientSessionsService
 from consortium.client.client_websockets_events_api import WebsocketsEventsAPI
+from consortium.client.commands.core_commands.client_session import (
+    ConnectedSessionCommand,
+    DisconnectedSessionCommand,
+)
 from consortium.client.commands.core_commands.exit import ExitCommand
-from consortium.client.commands.disconnected_interpreter_commands.client_session import (
-    SessionCommand as DisconnectedSessionCommand,
-)
-from consortium.client.commands.home_interpreter_commands.client_session import (
-    SessionCommand,
-)
 from consortium.client.exceptions.rest_api_exceptions import RestAPIOperationError
 from consortium.client.models.context_models import (
     ConnectedContext,
@@ -93,7 +91,7 @@ async def test_disconnect_reports_logout_failure_and_selects_the_correct_signal(
     command = (
         DisconnectedSessionCommand()
         if context_type == "disconnected"
-        else SessionCommand()
+        else ConnectedSessionCommand()
     )
     arguments = ["disconnect"]
     if context_type != "current":
@@ -144,7 +142,7 @@ async def test_current_session_logout_failure_exits_the_interpreter_without_anot
     error = RestAPIOperationError(503, "UNAVAILABLE", "Logout unavailable", None)
     session = _session(error)
     service._client_sessions[str(session.client_session_id)] = session
-    command = SessionCommand()
+    command = ConnectedSessionCommand()
     interpreter = BaseConnectedInterpreter(
         prompt="> ",
         commands=[command],
