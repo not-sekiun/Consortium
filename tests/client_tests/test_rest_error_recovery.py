@@ -40,7 +40,6 @@ def interpreter(monkeypatch):
         remote_port=9999,
         username="operator",
         websockets_api=WebsocketsEventsAPI("localhost", 9999),
-        completion_store=None,
     )
     interpreter = BaseConnectedInterpreter(
         prompt="> ",

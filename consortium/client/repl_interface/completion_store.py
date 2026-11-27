@@ -1,7 +1,6 @@
 import asyncio
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from enum import StrEnum
 from typing import Any
 
 from consortium.client.client_rest_api import RestAPI
@@ -9,103 +8,81 @@ from consortium.client.client_websockets_events_api import (
     EventHandler,
     WebsocketsEventsAPI,
 )
-from consortium.client.repl_interface.autocompletes import (
-    Autocomplete,
-    AutocompleteResolutions,
-)
+from consortium.client.repl_interface.autocompletes import Autocomplete
 
-
-class CompletionCollection(StrEnum):
-    ASSETS = "assets"
-    ARTIFACTS = "artifacts"
-    PAYLOADS = "payloads"
-    AGENTS = "agents"
-    TASKS = "tasks"
-    LISTENERS = "listeners"
-    LISTENER_TEMPLATES = "listener_templates"
-    AGENT_GENERATORS = "agent_generators"
-    AGENT_TEMPLATES = "agent_templates"
+type _SourceFetcher = Callable[[RestAPI], Awaitable[list[dict[str, Any]]]]
 
 
 @dataclass(frozen=True)
-class _CollectionSpec:
-    identifier: str
-    fetch: Callable[[RestAPI], Awaitable[list[dict[str, Any]]]]
-    resolution: Autocomplete
+class _Source:
+    label: str
+    fetch: _SourceFetcher
+    id_key: str
+    sentinel: Autocomplete
     events: tuple[str, ...] = ()
-    parameter_resolution: Autocomplete | None = None
+    parameter_sentinel: Autocomplete | None = None
 
-    def empty_resolutions(self) -> AutocompleteResolutions:
-        resolutions: dict[Autocomplete, Any] = {self.resolution: []}
-        if self.parameter_resolution is not None:
-            resolutions[self.parameter_resolution] = {}
-        return resolutions
-
-    def build_resolutions(self, rows: Any) -> AutocompleteResolutions:
-        identifiers: dict[str, None] = {}
-        parameters: dict[str, dict[str, None]] = {}
-        for row in rows:
-            identifier = row[self.identifier]
-            if not isinstance(identifier, str):
-                raise ValueError("Completion identifiers must be strings.")
-            identifiers[identifier] = None
-            if self.parameter_resolution is not None:
-                row_parameters = row["parameters"]
-                if not isinstance(row_parameters, dict):
-                    raise ValueError("Completion parameters must be an object.")
-                parameters[identifier] = dict.fromkeys(row_parameters)
-        resolutions: dict[Autocomplete, Any] = {self.resolution: list(identifiers)}
-        if self.parameter_resolution is not None:
-            resolutions[self.parameter_resolution] = parameters
-        return resolutions
+    @property
+    def sentinels(self) -> tuple[Autocomplete, ...]:
+        if self.parameter_sentinel is None:
+            return (self.sentinel,)
+        return (self.sentinel, self.parameter_sentinel)
 
 
-_COLLECTIONS: dict[CompletionCollection, _CollectionSpec] = {
-    CompletionCollection.ASSETS: _CollectionSpec(
+_SOURCES: tuple[_Source, ...] = (
+    _Source(
+        "assets",
+        lambda rest_api: rest_api.get_all_assets(),
         "resource_id",
-        lambda api: api.get_all_assets(),
         Autocomplete.ASSET_ID,
-        ("ASSET_CREATED", "ASSET_UPDATED", "ASSET_DELETED"),
+        ("ASSET_CREATED", "ASSET_DELETED"),
     ),
-    CompletionCollection.ARTIFACTS: _CollectionSpec(
+    _Source(
+        "artifacts",
+        lambda rest_api: rest_api.get_all_artifacts(),
         "resource_id",
-        lambda api: api.get_all_artifacts(),
         Autocomplete.ARTIFACT_ID,
-        ("ARTIFACT_CREATED", "ARTIFACT_UPDATED", "ARTIFACT_DELETED"),
+        ("ARTIFACT_CREATED", "ARTIFACT_DELETED"),
     ),
-    CompletionCollection.PAYLOADS: _CollectionSpec(
+    _Source(
+        "payloads",
+        lambda rest_api: rest_api.get_all_payloads(),
         "resource_id",
-        lambda api: api.get_all_payloads(),
         Autocomplete.PAYLOAD_ID,
-        ("PAYLOAD_CREATED", "PAYLOAD_UPDATED", "PAYLOAD_DELETED"),
+        ("PAYLOAD_CREATED", "PAYLOAD_DELETED"),
     ),
-    CompletionCollection.AGENTS: _CollectionSpec(
+    _Source(
+        "agents",
+        lambda rest_api: rest_api.get_all_agents(),
         "agent_id",
-        lambda api: api.get_all_agents(),
         Autocomplete.AGENT_ID,
-        ("AGENT_REGISTERED", "AGENT_UPDATED", "AGENT_DEREGISTERED", "AGENT_DELETED"),
+        ("AGENT_REGISTERED", "AGENT_DEREGISTERED", "AGENT_DELETED"),
     ),
-    CompletionCollection.TASKS: _CollectionSpec(
+    _Source(
+        "tasks",
+        lambda rest_api: rest_api.get_all_agent_tasks(),
         "task_id",
-        lambda api: api.get_all_agent_tasks(),
         Autocomplete.AGENT_TASK_ID,
         ("AGENT_TASKED", "TASK_DELETED"),
     ),
-    CompletionCollection.LISTENERS: _CollectionSpec(
+    _Source(
+        "listeners",
+        lambda rest_api: rest_api.get_all_listeners(),
         "listener_id",
-        lambda api: api.get_all_listeners(),
         Autocomplete.LISTENER_ID,
         ("LISTENER_CREATED", "LISTENER_ADDED", "LISTENER_UPDATED", "LISTENER_REMOVED"),
         Autocomplete.LISTENER_ID_WITH_PARAMETERS,
     ),
-    CompletionCollection.LISTENER_TEMPLATES: _CollectionSpec(
+    _Source(
+        "listener templates",
+        lambda rest_api: rest_api.get_all_listener_templates(),
         "listener_template_id",
-        lambda api: api.get_all_listener_templates(),
         Autocomplete.LISTENER_TEMPLATE_ID,
     ),
-    CompletionCollection.AGENT_GENERATORS: _CollectionSpec(
+    _Source(
+        "agent generators",
+        lambda rest_api: rest_api.get_all_agent_generators(),
         "agent_generator_id",
-        lambda api: api.get_all_agent_generators(),
         Autocomplete.AGENT_GENERATOR_ID,
         (
             "AGENT_GENERATOR_CREATED",
@@ -115,185 +92,122 @@ _COLLECTIONS: dict[CompletionCollection, _CollectionSpec] = {
         ),
         Autocomplete.AGENT_GENERATOR_ID_WITH_PARAMETERS,
     ),
-    CompletionCollection.AGENT_TEMPLATES: _CollectionSpec(
+    _Source(
+        "agent templates",
+        lambda rest_api: rest_api.get_all_agent_templates(),
         "agent_template_id",
-        lambda api: api.get_all_agent_templates(),
         Autocomplete.AGENT_TEMPLATE_ID,
     ),
-}
+)
 
-_AUTOCOMPLETE_TO_COLLECTION: dict[Autocomplete, CompletionCollection] = {
-    sentinel: collection
-    for collection, spec in _COLLECTIONS.items()
-    for sentinel in (
-        (spec.resolution, spec.parameter_resolution)
-        if spec.parameter_resolution is not None
-        else (spec.resolution,)
-    )
+_SENTINEL_TO_SOURCE: dict[Autocomplete, _Source] = {
+    sentinel: source for source in _SOURCES for sentinel in source.sentinels
 }
 
 
-def get_collections_for_autocompletes(
-    autocompletes: Iterable[Autocomplete],
-) -> tuple[CompletionCollection, ...]:
-    return tuple(
-        dict.fromkeys(
-            _AUTOCOMPLETE_TO_COLLECTION[sentinel]
-            for sentinel in autocompletes
-            if sentinel in _AUTOCOMPLETE_TO_COLLECTION
-        )
-    )
+def _extract_resolutions(source: _Source, rows: Any) -> dict[Autocomplete, Any]:
+    identifiers: dict[str, None] = {}
+    parameters: dict[str, dict[str, None]] = {}
+    for row in rows:
+        identifier = row[source.id_key]
+        if not isinstance(identifier, str):
+            raise ValueError("Completion identifiers must be strings.")
+        identifiers[identifier] = None
+        if source.parameter_sentinel is not None:
+            row_parameters = row["parameters"]
+            if not isinstance(row_parameters, dict):
+                raise ValueError("Completion parameters must be an object.")
+            parameters[identifier] = dict.fromkeys(row_parameters)
+
+    resolutions: dict[Autocomplete, Any] = {source.sentinel: list(identifiers)}
+    if source.parameter_sentinel is not None:
+        resolutions[source.parameter_sentinel] = parameters
+    return resolutions
 
 
 class CompletionStore:
-    def __init__(self, rest_api: RestAPI, websockets_api: WebsocketsEventsAPI):
+    def __init__(
+        self,
+        rest_api: RestAPI,
+        websockets_api: WebsocketsEventsAPI,
+        on_error: Callable[[str, Exception], None] | None = None,
+    ):
         self._rest_api = rest_api
         self._websockets_api = websockets_api
-        self._snapshots: dict[CompletionCollection, AutocompleteResolutions] = {}
-        self._dirty: dict[CompletionCollection, None] = {}
+        self._on_error = on_error
+        self._resolutions: dict[Autocomplete, Any] = {
+            sentinel: ({} if sentinel is source.parameter_sentinel else [])
+            for source in _SOURCES
+            for sentinel in source.sentinels
+        }
+        self._dirty: set[_Source] = set()
+        self._in_flight: dict[_Source, asyncio.Task[bool]] = {}
         self._handlers: dict[str, EventHandler] = {}
-        self._refresh_task: asyncio.Task[None] | None = None
-        self._on_error: Callable[[CompletionCollection, Exception], None] | None = None
-        self._change_listeners: list[Callable[[CompletionCollection], None]] = []
         self._active = False
-        self._generation = 0
 
-    @property
-    def is_active(self) -> bool:
-        return self._active
+    @staticmethod
+    def manages(sentinel: Autocomplete) -> bool:
+        return sentinel in _SENTINEL_TO_SOURCE
 
-    @property
-    def has_change_listeners(self) -> bool:
-        return bool(self._change_listeners)
+    async def get(self, sentinel: Autocomplete) -> Any:
+        source = _SENTINEL_TO_SOURCE[sentinel]
+        while self._active and (source in self._dirty or source in self._in_flight):
+            task = self._in_flight.get(source)
+            if task is None:
+                self._dirty.discard(source)
+                task = asyncio.create_task(self._fetch(source))
+                self._in_flight[source] = task
+            # Shield so a cancelled keystroke completion does not abort a shared fetch.
+            if not await asyncio.shield(task):
+                break
+        return self._resolutions[sentinel]
 
-    def add_change_listener(
-        self, listener: Callable[[CompletionCollection], None]
-    ) -> None:
-        if listener not in self._change_listeners:
-            self._change_listeners.append(listener)
-
-    def remove_change_listener(
-        self, listener: Callable[[CompletionCollection], None]
-    ) -> None:
+    async def _fetch(self, source: _Source) -> bool:
         try:
-            self._change_listeners.remove(listener)
-        except ValueError:
-            pass
+            rows = await source.fetch(self._rest_api)
+            extracted = _extract_resolutions(source, rows)
+            if self._active:
+                self._resolutions.update(extracted)
+            return True
+        except Exception as exc:
+            if self._active and self._on_error is not None:
+                self._on_error(source.label, exc)
+            return False
+        finally:
+            self._in_flight.pop(source, None)
 
-    def get_resolutions(
-        self, collections: Iterable[CompletionCollection]
-    ) -> AutocompleteResolutions:
-        resolutions: dict[Autocomplete, Any] = {}
-        for collection in collections:
-            snapshot = self._snapshots.get(collection)
-            if snapshot is None:
-                resolutions.update(_COLLECTIONS[collection].empty_resolutions())
-            else:
-                resolutions.update(snapshot)
-        return resolutions
-
-    def _make_event_handler(
-        self, collection: CompletionCollection, generation: int
-    ) -> EventHandler:
+    def _make_event_handler(self, event_type: str, source: _Source) -> EventHandler:
         async def handle_event(_event: dict[str, Any]) -> None:
-            if self._active and self._generation == generation:
-                self._dirty[collection] = None
-                self._schedule_refresh()
+            if self._active and self._handlers.get(event_type) is handle_event:
+                self._dirty.add(source)
 
         return handle_event
 
-    async def start(
-        self,
-        collections: Iterable[CompletionCollection] = tuple(CompletionCollection),
-        on_error: Callable[[CompletionCollection, Exception], None] | None = None,
-    ) -> None:
-        if self._active or self._handlers or self._refresh_task is not None:
-            await self.stop(unsubscribe=True)
-
-        keys = tuple(dict.fromkeys(collections))
-        self._generation += 1
-        generation = self._generation
-        self._on_error = on_error
-        self._handlers = {
-            event_type: self._make_event_handler(key, generation)
-            for key in keys
-            for event_type in _COLLECTIONS[key].events
+    async def start(self) -> None:
+        if self._active:
+            return
+        handlers = {
+            event_type: self._make_event_handler(event_type, source)
+            for source in _SOURCES
+            for event_type in source.events
         }
+        self._handlers = handlers
         try:
-            if self._handlers:
-                await self._websockets_api.subscribe_to_events(self._handlers)
+            await self._websockets_api.subscribe_to_events(handlers)
         except BaseException:
             self._handlers = {}
-            self._on_error = None
             raise
 
         self._active = True
-        self._dirty.update(dict.fromkeys(keys))
-        self._schedule_refresh()
+        self._dirty = set(_SOURCES)
 
-    def _schedule_refresh(self) -> None:
-        if self._active and self._refresh_task is None:
-            self._refresh_task = asyncio.create_task(self._refresh(self._generation))
-
-    async def _refresh_collection(
-        self, key: CompletionCollection, generation: int
-    ) -> None:
-        spec = _COLLECTIONS[key]
-        try:
-            rows = await spec.fetch(self._rest_api)
-            snapshot = spec.build_resolutions(rows)
-        except Exception as exc:
-            if (
-                self._active
-                and self._generation == generation
-                and self._on_error is not None
-            ):
-                self._on_error(key, exc)
-            return
-
-        if self._active and self._generation == generation:
-            self._snapshots[key] = snapshot
-            for listener in tuple(self._change_listeners):
-                listener(key)
-
-    async def _refresh(self, generation: int) -> None:
-        try:
-            while self._dirty and self._active and self._generation == generation:
-                batch = tuple(self._dirty)
-                self._dirty.clear()
-                await asyncio.gather(
-                    *(self._refresh_collection(key, generation) for key in batch)
-                )
-                # Events during a fetch re-mark the collection dirty for another pass.
-        finally:
-            if self._generation == generation:
-                self._refresh_task = None
-
-    async def wait_idle(self) -> None:
-        while self._refresh_task is not None:
-            await asyncio.shield(self._refresh_task)
-
-    async def stop(self, *, unsubscribe: bool = False) -> None:
+    async def stop(self) -> None:
         self._active = False
-        self._generation += 1
         self._dirty.clear()
-        self._on_error = None
-
-        task = self._refresh_task
-        self._refresh_task = None
-        handlers = self._handlers
         self._handlers = {}
-
-        error: Exception | None = None
-        if task is not None:
+        tasks = tuple(self._in_flight.values())
+        self._in_flight.clear()
+        for task in tasks:
             task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-
-        if unsubscribe and handlers and self._websockets_api.connected:
-            try:
-                await self._websockets_api.unsubscribe_from_events(handlers)
-            except Exception as exc:
-                error = exc
-
-        if error is not None:
-            raise error
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)

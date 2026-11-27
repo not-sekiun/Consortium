@@ -11,10 +11,7 @@ from consortium.client.interpreters.use_agent_template_interpreter import (
 )
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.autocompletes import Autocomplete
-from consortium.client.repl_interface.completion_store import (
-    CompletionCollection,
-    CompletionStore,
-)
+from consortium.client.repl_interface.completion_store import CompletionStore
 
 pytestmark = pytest.mark.anyio
 
@@ -92,15 +89,14 @@ async def test_generator_entry_displays_lists_only_in_generator_context(
             else:
                 assert output == ""
 
-            await session.completion_store.wait_idle()
-            resolutions = session.completion_store.get_resolutions(
-                [
-                    CompletionCollection.AGENT_GENERATORS,
-                    CompletionCollection.AGENT_TEMPLATES,
-                ]
-            )
-            assert resolutions[Autocomplete.AGENT_GENERATOR_ID] == ["gen-1"]
-            assert resolutions[Autocomplete.AGENT_TEMPLATE_ID] == ["tpl-1"]
+            assert await session.completion_store.get(
+                Autocomplete.AGENT_GENERATOR_ID
+            ) == ["gen-1"]
+            assert await session.completion_store.get(
+                Autocomplete.AGENT_TEMPLATE_ID
+            ) == ["tpl-1"]
+            rest_api.get_all_agents.assert_not_awaited()
+            rest_api.get_all_listeners.assert_not_awaited()
             base_module.print_error.assert_not_called()
             session.websockets_api.subscribe_to_events.assert_awaited_once()
 
@@ -110,7 +106,6 @@ async def test_generator_entry_displays_lists_only_in_generator_context(
             await interpreter._exit()
 
         session.websockets_api.unsubscribe_from_events.assert_not_awaited()
-        assert session.completion_store.is_active
         assert interpreter._event_handlers == {}
     finally:
         await session.completion_store.stop()

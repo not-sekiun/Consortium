@@ -33,10 +33,7 @@ from consortium.client.models.interpreter_signal_models import (
 from consortium.client.models.logging_models import LoggerType
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_interpreter import BaseConnectedInterpreter
-from consortium.client.repl_interface.completion_store import (
-    CompletionCollection,
-    CompletionStore,
-)
+from consortium.client.repl_interface.completion_store import CompletionStore
 
 pytestmark = pytest.mark.anyio
 
@@ -248,7 +245,7 @@ async def test_teardown_runs_remaining_steps_on_cancellation():
     ]
 
 
-def test_completion_error_logs_without_printing_for_background_session(monkeypatch):
+def test_completion_error_logs_and_prints(monkeypatch):
     session = ClientSession("user", "password", "localhost", 9999)
     print_error_mock = Mock()
     monkeypatch.setattr(session_module, "print_error", print_error_mock)
@@ -256,16 +253,11 @@ def test_completion_error_logs_without_printing_for_background_session(monkeypat
     sink_id = logger.add(lambda msg: records.append(msg.record), level="WARNING")
     error = RestAPIOperationError(503, "UNAVAILABLE", "Try later", None)
     try:
-        session._completion_data_error(CompletionCollection.ASSETS, error)
+        session._completion_data_error("assets", error)
         assert len(records) == 1
         assert records[0]["extra"]["logger_type"] == LoggerType.CLIENT_SESSION_LOGGER
         assert records[0]["extra"]["logger_name"] == str(session)
         assert "Failed to refresh assets completion data." in records[0]["message"]
-        print_error_mock.assert_not_called()
-
-        session.completion_store.add_change_listener(lambda _collection: None)
-        session._completion_data_error(CompletionCollection.ASSETS, error)
-        assert len(records) == 2
         print_error_mock.assert_called_once_with(
             "Failed to refresh assets completion data.",
             exc=error,

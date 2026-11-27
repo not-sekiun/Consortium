@@ -14,10 +14,7 @@ from consortium.client.exceptions.client_session_exceptions import (
 )
 from consortium.client.exceptions.rest_api_exceptions import RestAPINotLoggedInError
 from consortium.client.models.logging_models import LoggerType
-from consortium.client.repl_interface.completion_store import (
-    CompletionCollection,
-    CompletionStore,
-)
+from consortium.client.repl_interface.completion_store import CompletionStore
 from consortium.client.utils.printer_utils import print_error
 
 
@@ -55,20 +52,16 @@ class ClientSession:
         self.completion_store = CompletionStore(
             rest_api=self.rest_api,
             websockets_api=self.websockets_api,
+            on_error=self._completion_data_error,
         )
 
     def __str__(self) -> str:
         return f"'{self.name}' ({self.client_session_id})"
 
-    def _completion_data_error(
-        self, collection: CompletionCollection, exc: Exception
-    ) -> None:
-        message = f"Failed to refresh {collection.replace('_', ' ')} completion data."
-        if hasattr(self, "_logger"):
-            self._logger.warning("{}: {}", message, exc)
-        # Background sessions have no active interpreter listener, so avoid printing over another prompt.
-        if getattr(self.completion_store, "has_change_listeners", False):
-            print_error(message, exc=exc)
+    def _completion_data_error(self, label: str, exc: Exception) -> None:
+        message = f"Failed to refresh {label} completion data."
+        self._logger.warning("{}: {}", message, exc)
+        print_error(message, exc=exc)
 
     async def _teardown(self, rest_cleanup: Callable[[], Awaitable[None]]) -> None:
         errors: list[Exception] = []
@@ -120,7 +113,7 @@ class ClientSession:
                     remote_port=self.remote_port,
                 )
             await self.websockets_api.connect(rest_api=self.rest_api)
-            await self.completion_store.start(on_error=self._completion_data_error)
+            await self.completion_store.start()
         except BaseException as exc:
             try:
                 await self.close()
