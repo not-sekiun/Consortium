@@ -218,7 +218,7 @@ async def test_teardown_runs_all_steps_and_preserves_earlier_failures_in_notes(
 
     assert raised.value is rest_error
     assert not session.connected
-    session.completion_store.stop.assert_awaited_once_with(unsubscribe=False)
+    session.completion_store.stop.assert_awaited_once_with()
     session.websockets_api.close.assert_awaited_once()
     rest_cleanup.assert_awaited_once()
     assert raised.value.__notes__ == [
@@ -240,7 +240,7 @@ async def test_teardown_runs_remaining_steps_on_cancellation():
 
     assert raised.value is cancelled
     assert not session.connected
-    session.completion_store.stop.assert_awaited_once_with(unsubscribe=False)
+    session.completion_store.stop.assert_awaited_once_with()
     session.websockets_api.close.assert_awaited_once()
     session.rest_api.close.assert_awaited_once()
     assert raised.value.__notes__ == [
