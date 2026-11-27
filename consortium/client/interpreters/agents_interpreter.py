@@ -8,6 +8,7 @@ from consortium.client.commands.agents_interpreter_commands import (
 )
 from consortium.client.commands.core_commands import CORE_COMMANDS
 from consortium.client.models.interpreter_context_models import BaseInterpreterContext
+from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
@@ -18,9 +19,10 @@ if TYPE_CHECKING:
     from consortium.client.client_session import ClientSession
 
 
-COMBINED_AGENTS_INTERPRETER_CORE_COMMANDS = [
-    command for command in CORE_COMMANDS if command.name != "agents"
-] + AGENTS_INTERPRETER_COMMANDS
+COMBINED_AGENTS_INTERPRETER_CORE_COMMANDS: tuple[type[BaseCommand], ...] = (
+    *(command for command in CORE_COMMANDS if command.name != "agents"),
+    *AGENTS_INTERPRETER_COMMANDS,
+)
 
 
 class AgentsInterpreter(BaseConnectedInterpreter):

@@ -7,6 +7,7 @@ from consortium.client.commands.listeners_interpreter_commands import (
     LISTENERS_INTERPRETER_COMMANDS,
 )
 from consortium.client.models.interpreter_context_models import BaseInterpreterContext
+from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
@@ -19,9 +20,10 @@ if TYPE_CHECKING:
     from consortium.client.client_session import ClientSession
 
 
-COMBINED_LISTENERS_INTERPRETER_CORE_COMMANDS = [
-    command for command in CORE_COMMANDS if command.name != "listeners"
-] + LISTENERS_INTERPRETER_COMMANDS
+COMBINED_LISTENERS_INTERPRETER_CORE_COMMANDS: tuple[type[BaseCommand], ...] = (
+    *(command for command in CORE_COMMANDS if command.name != "listeners"),
+    *LISTENERS_INTERPRETER_COMMANDS,
+)
 
 
 class ListenersInterpreter(BaseConnectedInterpreter):

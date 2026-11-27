@@ -47,25 +47,26 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
 
         self._capability_command_names: set[str] = set()
 
+        interacted_command_names = {
+            command.name for command in INTERACT_AGENT_INTERPRETER_COMMANDS
+        }
+
         super().__init__(
             prompt=HTML(
                 "<b>Consortium (<ansired>Agents</ansired>: "
                 "<ansired>'{name}' ({agent_id})</ansired>)\n> </b>",
             ).format(name=agent["name"], agent_id=agent["agent_id"]),
             commands=(
-                [
+                *(
                     command
                     for command in COMBINED_AGENTS_INTERPRETER_CORE_COMMANDS
-                    if command.name
-                    not in [
-                        command.name for command in INTERACT_AGENT_INTERPRETER_COMMANDS
-                    ]
-                ]
-                + INTERACT_AGENT_INTERPRETER_COMMANDS
+                    if command.name not in interacted_command_names
+                ),
+                *INTERACT_AGENT_INTERPRETER_COMMANDS,
                 # Add back in the agents command since it's removed in the
                 # AGENTS_INTERPRETER_COMMANDS command list. This allows us to switch
                 # out of the context of this specific agent.
-                + [AgentsCommand()]
+                AgentsCommand,
             ),
             client_session=client_session,
             interpreter_context=interpreter_context,

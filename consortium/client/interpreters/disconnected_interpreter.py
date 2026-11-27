@@ -2,7 +2,7 @@ from prompt_toolkit import HTML
 
 from consortium.client.commands.core_commands import CORE_COMMANDS
 from consortium.client.commands.disconnected_interpreter_commands import (
-    SESSION_COMMAND,
+    SessionCommand,
 )
 from consortium.client.models.interpreter_context_models import BaseInterpreterContext
 from consortium.client.repl_interface.base_interpreter import (
@@ -21,12 +21,21 @@ class DisconnectedInterpreter(BaseDisconnectedInterpreter):
         # The core session command is replaced with the disconnected variant rather than
         # omitted outright: there is no current client session to fall back on here, so
         # its sub-commands take the client session ID they operate on.
-        combined_disconnected_interpreter_core_commands = [
-            command
-            for command in CORE_COMMANDS
-            if command.name
-            not in ("home", "listeners", "generators", "agents", SESSION_COMMAND.name)
-        ] + [SESSION_COMMAND]
+        combined_disconnected_interpreter_core_commands = (
+            *(
+                command
+                for command in CORE_COMMANDS
+                if command.name
+                not in (
+                    "home",
+                    "listeners",
+                    "generators",
+                    "agents",
+                    SessionCommand.name,
+                )
+            ),
+            SessionCommand,
+        )
         super().__init__(
             prompt=HTML("<b>Consortium\n> </b>"),
             commands=combined_disconnected_interpreter_core_commands,

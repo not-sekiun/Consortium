@@ -19,13 +19,14 @@ from consortium.client.commands.use_agent_template_interpreter_commands.agent_te
 from consortium.client.commands.use_agent_template_interpreter_commands.generator_create import (
     GeneratorCreateCommand,
 )
+from consortium.client.repl_interface.base_command import BaseCommand
 
-USE_AGENT_TEMPLATE_INTERPRETER_COMMANDS = [
-    GeneratorCreateCommand(),
-    AgentTemplateCommand(),
-    AgentTemplateOptionCommand(),
-    AgentTemplateResetOptionCommand(),
-    AgentTemplateSetOptionCommand(),
-    AgentTemplateUnsetOptionCommand(),
-    AgentTemplateUseCommand(),
-]
+USE_AGENT_TEMPLATE_INTERPRETER_COMMANDS: tuple[type[BaseCommand], ...] = (
+    GeneratorCreateCommand,
+    AgentTemplateCommand,
+    AgentTemplateOptionCommand,
+    AgentTemplateResetOptionCommand,
+    AgentTemplateSetOptionCommand,
+    AgentTemplateUnsetOptionCommand,
+    AgentTemplateUseCommand,
+)
