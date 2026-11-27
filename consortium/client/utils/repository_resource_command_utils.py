@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import io
 import os
 import pathlib
@@ -6,6 +7,7 @@ import uuid
 import zipfile
 from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import aclosing, contextmanager
+from dataclasses import dataclass
 from typing import IO
 
 from rich.progress import (
@@ -36,10 +38,11 @@ async def download_resource_stream_to_file(
     resource_stream: AsyncGenerator[bytes],
     output_file_path: pathlib.Path,
     total_size_bytes: int | None = None,
-) -> None:
+) -> str:
     temp_file_path = output_file_path.with_name(
         f".{output_file_path.name}.{uuid.uuid4().hex}.partial",
     )
+    md5_hash = hashlib.md5()
 
     try:
         async with aclosing(resource_stream):
@@ -51,9 +54,11 @@ async def download_resource_stream_to_file(
                     async for chunk in resource_stream:
                         progress.update(downloading_task, advance=len(chunk))
                         temp_file.write(chunk)
+                        md5_hash.update(chunk)
         # Overwriting the destination is the caller's decision: it is expected to have
         # confirmed the overwrite before starting the download.
         os.replace(temp_file_path, output_file_path)
+        return md5_hash.hexdigest()
     # `BaseException` rather than `Exception` so that the partial file is cleaned up
     # when the download is cancelled or interrupted too, not only when it errors.
     except BaseException:
@@ -256,3 +261,122 @@ async def archive_directory_to_file(
             report_total_size,
             report_progress,
         )
+
+
+@dataclass(frozen=True)
+class ChecksumVerificationResult:
+    expected: str | None
+    actual: str | None
+    matched: bool
+    skipped_reason: str | None = None
+    error: str | None = None
+
+
+def _compute_file_md5(file_path: pathlib.Path) -> str:
+    md5_hash = hashlib.md5()
+    with file_path.open("rb") as f:
+        while chunk := f.read(65536):
+            md5_hash.update(chunk)
+    return md5_hash.hexdigest()
+
+
+def compute_directory_zip_md5_candidates(
+    archive_file_path: pathlib.Path,
+) -> tuple[str, str]:
+    files: dict[str, str] = {}
+    all_dirs: set[str] = set()
+    non_empty_dirs: set[str] = set()
+
+    with zipfile.ZipFile(archive_file_path, "r") as zf:
+        for info in zf.infolist():
+            raw_name = info.filename
+            normalized = raw_name.replace("\\", "/")
+            while normalized.startswith("./"):
+                normalized = normalized[2:]
+            normalized = normalized.strip("/")
+            if not normalized or normalized == ".":
+                continue
+
+            if info.is_dir():
+                all_dirs.add(normalized)
+                parts = normalized.split("/")
+                for i in range(1, len(parts)):
+                    ancestor = "/".join(parts[:i])
+                    if ancestor:
+                        non_empty_dirs.add(ancestor)
+            else:
+                md5_hash = hashlib.md5()
+                with zf.open(info, "r") as f:
+                    while chunk := f.read(65536):
+                        md5_hash.update(chunk)
+                files[normalized] = md5_hash.hexdigest()
+                parts = normalized.split("/")
+                for i in range(1, len(parts)):
+                    ancestor = "/".join(parts[:i])
+                    if ancestor:
+                        non_empty_dirs.add(ancestor)
+
+    empty_dirs = all_dirs - non_empty_dirs
+
+    def _aggregate_dir_hash(separator: str) -> str:
+        entries = [
+            (p.replace("/", separator), digest, True) for p, digest in files.items()
+        ] + [(d.replace("/", separator), None, False) for d in empty_dirs]
+        entries.sort(key=lambda item: item[0])
+        overall = hashlib.md5()
+        for rel_path, digest, is_file in entries:
+            overall.update(rel_path.encode())
+            if is_file and digest is not None:
+                overall.update(digest.encode())
+        return overall.hexdigest()
+
+    return (_aggregate_dir_hash("/"), _aggregate_dir_hash("\\"))
+
+
+async def verify_downloaded_resource_checksum(
+    output_file_path: pathlib.Path,
+    expected_md5: str | None,
+    is_directory: bool,
+    downloaded_file_md5: str | None = None,
+) -> ChecksumVerificationResult:
+    if expected_md5 is None:
+        return ChecksumVerificationResult(
+            expected=None,
+            actual=downloaded_file_md5,
+            matched=False,
+            skipped_reason="Server did not provide an MD5 checksum",
+        )
+
+    expected = expected_md5.lower()
+    if not is_directory:
+        actual = (
+            downloaded_file_md5.lower()
+            if downloaded_file_md5 is not None
+            else await asyncio.to_thread(_compute_file_md5, output_file_path)
+        )
+        return ChecksumVerificationResult(
+            expected=expected,
+            actual=actual,
+            matched=(actual == expected),
+        )
+
+    try:
+        posix_digest, windows_digest = await asyncio.to_thread(
+            compute_directory_zip_md5_candidates,
+            output_file_path,
+        )
+    except zipfile.BadZipFile as exc:
+        return ChecksumVerificationResult(
+            expected=expected,
+            actual=None,
+            matched=False,
+            error=f"Downloaded archive is not a valid zip file: {exc}",
+        )
+
+    matched = expected in (posix_digest, windows_digest)
+    actual = expected if matched else posix_digest
+    return ChecksumVerificationResult(
+        expected=expected,
+        actual=actual,
+        matched=matched,
+    )
