@@ -69,6 +69,6 @@ class BaseConnectedCommand[TContext: ConnectedContext = ConnectedContext](
     async def run(self, context: TContext) -> InterpreterSignal: ...
 
 
-class BaseDisconnectedCommand(BaseCommand[DisconnectedContext]):
+class BaseDisconnectedCommand(BaseCommand[DisconnectedContext], ABC):
     @abstractmethod
     async def run(self, context: DisconnectedContext) -> InterpreterSignal: ...

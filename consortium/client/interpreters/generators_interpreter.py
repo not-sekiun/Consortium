@@ -2,7 +2,10 @@ from typing import TYPE_CHECKING
 
 from prompt_toolkit import HTML
 
-from consortium.client.commands.core_commands import CORE_COMMANDS
+from consortium.client.commands.core_commands import (
+    CONNECTED_CORE_COMMANDS,
+    GeneratorsCommand,
+)
 from consortium.client.commands.generators_interpreter_commands import (
     GENERATORS_INTERPRETER_COMMANDS,
 )
@@ -22,7 +25,11 @@ if TYPE_CHECKING:
     from consortium.client.client_session import ClientSession
 
 COMBINED_GENERATORS_INTERPRETER_CORE_COMMANDS: tuple[type[BaseCommand], ...] = (
-    *(command for command in CORE_COMMANDS if command.name != "generators"),
+    *(
+        command
+        for command in CONNECTED_CORE_COMMANDS
+        if command is not GeneratorsCommand
+    ),
     *GENERATORS_INTERPRETER_COMMANDS,
 )
 

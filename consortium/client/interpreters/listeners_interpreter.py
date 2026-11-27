@@ -2,7 +2,10 @@ from typing import TYPE_CHECKING
 
 from prompt_toolkit import HTML
 
-from consortium.client.commands.core_commands import CORE_COMMANDS
+from consortium.client.commands.core_commands import (
+    CONNECTED_CORE_COMMANDS,
+    ListenersCommand,
+)
 from consortium.client.commands.listeners_interpreter_commands import (
     LISTENERS_INTERPRETER_COMMANDS,
 )
@@ -21,7 +24,11 @@ if TYPE_CHECKING:
 
 
 COMBINED_LISTENERS_INTERPRETER_CORE_COMMANDS: tuple[type[BaseCommand], ...] = (
-    *(command for command in CORE_COMMANDS if command.name != "listeners"),
+    *(
+        command
+        for command in CONNECTED_CORE_COMMANDS
+        if command is not ListenersCommand
+    ),
     *LISTENERS_INTERPRETER_COMMANDS,
 )
 

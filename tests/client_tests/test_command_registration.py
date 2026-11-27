@@ -10,16 +10,16 @@ from consortium.client.client_websockets_events_api import WebsocketsEventsAPI
 from consortium.client.commands.agents_interpreter_commands import (
     AGENTS_INTERPRETER_COMMANDS,
 )
-from consortium.client.commands.core_commands import CORE_COMMANDS
-from consortium.client.commands.core_commands.help import HelpCommand
-from consortium.client.commands.disconnected_interpreter_commands import (
-    SessionCommand as DisconnectedSessionCommand,
+from consortium.client.commands.core_commands import (
+    CONNECTED_CORE_COMMANDS,
+    DISCONNECTED_CORE_COMMANDS,
+    UNIVERSAL_CORE_COMMANDS,
+    ConnectedSessionCommand,
+    DisconnectedSessionCommand,
 )
+from consortium.client.commands.core_commands.help import HelpCommand
 from consortium.client.commands.generators_interpreter_commands import (
     GENERATORS_INTERPRETER_COMMANDS,
-)
-from consortium.client.commands.home_interpreter_commands import (
-    SessionCommand as ConnectedSessionCommand,
 )
 from consortium.client.commands.interact_agent_interpreter_commands import (
     INTERACT_AGENT_INTERPRETER_COMMANDS,
@@ -343,7 +343,9 @@ async def test_interpreters_instantiate_commands_per_instance(interpreter_type):
 
 def test_command_packages_export_command_classes_not_singletons():
     command_groups = (
-        CORE_COMMANDS,
+        UNIVERSAL_CORE_COMMANDS,
+        CONNECTED_CORE_COMMANDS,
+        DISCONNECTED_CORE_COMMANDS,
         RESOURCE_MANAGEMENT_COMMANDS,
         AGENTS_INTERPRETER_COMMANDS,
         GENERATORS_INTERPRETER_COMMANDS,
@@ -358,6 +360,15 @@ def test_command_packages_export_command_classes_not_singletons():
         for command_cls in group:
             assert isinstance(command_cls, type)
             assert issubclass(command_cls, BaseCommand)
+
+
+def test_disconnected_interpreter_registers_disconnected_core_commands():
+    disconnected = _build_interpreter(DisconnectedInterpreter)
+
+    assert isinstance(disconnected.commands["session"], DisconnectedSessionCommand)
+    assert {"home", "agents", "generators", "listeners"}.isdisjoint(
+        disconnected.commands
+    )
 
 
 async def test_repeated_registration_reuses_names_and_removes_old_capabilities():
