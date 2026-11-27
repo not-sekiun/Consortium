@@ -2,7 +2,7 @@ from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 
 from rich.table import Table
 
-from consortium.client.models.context_models import ConnectedContext
+from consortium.client.models.context_models import UseListenerTemplateContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     InterpreterSignal,
@@ -18,7 +18,7 @@ from consortium.client.utils.formatter_utils import (
 from consortium.client.utils.printer_utils import console, print_error
 
 
-class ListenerTemplateOptionCommand(BaseConnectedCommand):
+class ListenerTemplateOptionCommand(BaseConnectedCommand[UseListenerTemplateContext]):
     name = "option"
     description = (
         "Manage the current listener template's options through its sub-commands"
@@ -84,11 +84,9 @@ class ListenerTemplateOptionCommand(BaseConnectedCommand):
 
     @staticmethod
     def _handle_list_sub_command(
-        context: ConnectedContext,
+        context: UseListenerTemplateContext,
     ) -> InterpreterSignal:
-        listener_template_options = context.interpreter_context.listener_template[
-            "options"
-        ]
+        listener_template_options = context.listener_template["options"]
 
         table = Table(title="Listener Template Options", highlight=True)
         table.add_column("Name")
@@ -111,9 +109,9 @@ class ListenerTemplateOptionCommand(BaseConnectedCommand):
     @staticmethod
     def _handle_info_sub_command(
         parsed_args: Namespace,
-        context: ConnectedContext,
+        context: UseListenerTemplateContext,
     ) -> InterpreterSignal:
-        listener_template = context.interpreter_context.listener_template
+        listener_template = context.listener_template
 
         try:
             option = listener_template["options"][parsed_args.option_name[0]]
@@ -142,7 +140,7 @@ class ListenerTemplateOptionCommand(BaseConnectedCommand):
 
     async def run(
         self,
-        context: ConnectedContext,
+        context: UseListenerTemplateContext,
     ) -> InterpreterSignal:
         parsed_args = context.parsed_args
 

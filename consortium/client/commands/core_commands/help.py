@@ -1,8 +1,11 @@
+from __future__ import annotations
+
 import argparse
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Self
 
 from rich.table import Table
 
-from consortium.client.models.command_info_model import CommandInfo
 from consortium.client.models.context_models import AnyContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
@@ -14,6 +17,9 @@ from consortium.client.repl_interface.base_command import (
 )
 from consortium.client.utils.formatter_utils import format_argparse_epilog
 from consortium.client.utils.printer_utils import console, print_error
+
+if TYPE_CHECKING:
+    from consortium.client.repl_interface.command_registry import CommandRegistry
 
 
 class HelpCommand(BaseCommand[AnyContext]):
@@ -32,6 +38,14 @@ class HelpCommand(BaseCommand[AnyContext]):
     )
     autocompletes = Autocomplete.COMMANDS
 
+    def __init__(self, command_registry: CommandRegistry) -> None:
+        self._command_registry = command_registry
+        super().__init__()
+
+    @classmethod
+    def from_registry(cls, command_registry: CommandRegistry) -> Self:
+        return cls(command_registry=command_registry)
+
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
         parser.add_argument(
             "command_name",
@@ -41,11 +55,14 @@ class HelpCommand(BaseCommand[AnyContext]):
         parser.add_argument("-v", "--verbose", action="count", default=0)
 
     @staticmethod
-    def _print_summarized_help_menu(commands_info: dict[str, CommandInfo]) -> None:
-        command_groups = {}
-        command_col_width = max(len(command.name) for command in commands_info.values())
+    def _print_summarized_help_menu(commands: Mapping[str, BaseCommand]) -> None:
+        if not commands:
+            return
+
+        command_groups: dict[str, list[BaseCommand]] = {}
+        command_col_width = max(len(command.name) for command in commands.values())
         max_description_length = max(
-            len(command.description) for command in commands_info.values()
+            len(command.description) for command in commands.values()
         )
         # Command column has 4 characters of padding, table borders and space.
         # Description column has 3 characters of padding, space on left and space and
@@ -56,7 +73,7 @@ class HelpCommand(BaseCommand[AnyContext]):
         )
 
         # Group commands by their specified group or default to "General Commands"
-        for _, command in commands_info.items():
+        for command in commands.values():
             # "General Commands" is the default group if no group is specified
             group = command.group or "General Commands"
             if group not in command_groups:
@@ -100,14 +117,15 @@ class HelpCommand(BaseCommand[AnyContext]):
         context: AnyContext,
     ) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        commands_info = context.interpreter_context.commands_info
+        commands = self._command_registry.commands
 
         if parsed_args.command_name:
-            if parsed_args.command_name in commands_info:
-                print(commands_info[parsed_args.command_name].summary)
+            command = commands.get(parsed_args.command_name)
+            if command is not None:
+                print(command.summary)
             else:
                 print_error(f"Invalid command: {parsed_args.command_name}")
         else:
-            self._print_summarized_help_menu(commands_info)
+            self._print_summarized_help_menu(commands)
 
         return ContinueSignal()

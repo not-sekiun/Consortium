@@ -3,6 +3,7 @@ from collections.abc import Callable
 
 from prompt_toolkit import ANSI, HTML, PromptSession, print_formatted_text
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
+from prompt_toolkit.history import History
 from prompt_toolkit.patch_stdout import patch_stdout
 
 from consortium.client.exceptions.client_interpreter_exceptions import (
@@ -24,11 +25,13 @@ class PromptReader:
         completer: CustomCompleter | None = None,
         toolbar_callback: Callable[[], HTML] | None = None,
         resource_commands: deque[str] | None = None,
+        history: History | None = None,
     ):
         self._prompt = prompt
         self._completer = completer
         self._toolbar_callback = toolbar_callback
         self._resource_commands = resource_commands
+        self._history = history
         self._prompt_session: PromptSession | None = None
 
     def _get_prompt_session(self) -> PromptSession:
@@ -36,6 +39,7 @@ class PromptReader:
             self._prompt_session = PromptSession(
                 message=self._prompt,
                 completer=self._completer,
+                history=self._history,
                 auto_suggest=AutoSuggestFromHistory(),
                 bottom_toolbar=self._toolbar_callback,
                 complete_while_typing=(

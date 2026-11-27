@@ -16,12 +16,12 @@ from consortium.client.exceptions.rest_api_exceptions import (
     InvalidServerRestAPILoginResponseError,
     RestAPIOperationError,
 )
-from consortium.client.models.interpreter_context_models import BaseInterpreterContext
 from consortium.client.models.interpreter_signal_models import (
     ExitClientSessionSignal,
     ExitClientSignal,
     SwitchHomeInterpreterSignal,
 )
+from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
@@ -297,7 +297,7 @@ def interpreter(monkeypatch, websocket=None):
         prompt="> ",
         commands=[],
         client_session=session,
-        interpreter_context=BaseInterpreterContext(),
+        repl_state=ReplState(),
     )
     instance.prompt_reader.read_complete_input = AsyncMock(return_value="command")
     instance._enter = AsyncMock()
@@ -335,7 +335,7 @@ def _listening_interpreter():
         prompt="> ",
         commands=[],
         client_session=session,
-        interpreter_context=SimpleNamespace(aliases={}, resource_commands=[]),
+        repl_state=ReplState(),
     )
     return instance, websocket
 
@@ -470,9 +470,6 @@ async def test_generators_interpreter_entry_lists_generators_and_templates(monke
     from consortium.client.interpreters.generators_interpreter import (
         GeneratorsInterpreter,
     )
-    from consortium.client.models.interpreter_context_models import (
-        BaseInterpreterContext,
-    )
 
     generators = [{"agent_generator_id": "gen-1", "parameters": {"host": "127.0.0.1"}}]
     templates = [{"agent_template_id": "tpl-1"}]
@@ -493,10 +490,7 @@ async def test_generators_interpreter_entry_lists_generators_and_templates(monke
     monkeypatch.setattr(generators_module, "display_all_agent_generators", Mock())
     monkeypatch.setattr(generators_module, "display_all_agent_templates", Mock())
 
-    instance = GeneratorsInterpreter(
-        client_session=session,
-        interpreter_context=BaseInterpreterContext(),
-    )
+    instance = GeneratorsInterpreter(client_session=session, repl_state=ReplState())
     try:
         await instance._enter()
 

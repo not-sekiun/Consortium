@@ -21,12 +21,7 @@ from consortium.client.interpreters.use_agent_template_interpreter import (
 from consortium.client.interpreters.use_listener_template_interpreter import (
     UseListenerTemplateInterpreter,
 )
-from consortium.client.models.interpreter_context_models import (
-    BaseInterpreterContext,
-    InteractAgentInterpreterContext,
-    UseAgentTemplateInterpreterContext,
-    UseListenerTemplateInterpreterContext,
-)
+from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.completion_store import CompletionStore
 
 
@@ -46,48 +41,49 @@ def session():
 
 
 @pytest.mark.parametrize(
-    ("interpreter_type", "context_factory"),
+    ("interpreter_type", "focus_kwargs_factory"),
     [
         (
             InteractAgentInterpreter,
-            lambda name, identifier: InteractAgentInterpreterContext(
-                agent={
+            lambda name, identifier: {
+                "agent": {
                     "name": name,
                     "agent_id": identifier,
                     "agent_type": {"agent_capabilities": {}},
                 }
-            ),
+            },
         ),
         (
             UseAgentTemplateInterpreter,
-            lambda name, identifier: UseAgentTemplateInterpreterContext(
-                agent_template={
+            lambda name, identifier: {
+                "agent_template": {
                     "name": name,
                     "agent_template_id": identifier,
                     "options": {},
                 }
-            ),
+            },
         ),
         (
             UseListenerTemplateInterpreter,
-            lambda name, identifier: UseListenerTemplateInterpreterContext(
-                listener_template={
+            lambda name, identifier: {
+                "listener_template": {
                     "name": name,
                     "listener_template_id": identifier,
                     "options": {},
                 }
-            ),
+            },
         ),
     ],
 )
 def test_dynamic_prompts_escape_xml_special_characters(
-    session, interpreter_type, context_factory
+    session, interpreter_type, focus_kwargs_factory
 ):
     name = "R&D <box> {1}"
     identifier = "id&<1>"
     interpreter = interpreter_type(
         client_session=session,
-        interpreter_context=context_factory(name, identifier),
+        repl_state=ReplState(),
+        **focus_kwargs_factory(name, identifier),
     )
 
     assert isinstance(interpreter.prompt_reader._prompt, HTML)
@@ -110,12 +106,9 @@ def test_dynamic_prompts_escape_xml_special_characters(
 )
 def test_static_interpreters_use_html_prompts(session, interpreter_type, expected_text):
     if interpreter_type is DisconnectedInterpreter:
-        interpreter = interpreter_type(interpreter_context=BaseInterpreterContext())
+        interpreter = interpreter_type(repl_state=ReplState())
     else:
-        interpreter = interpreter_type(
-            client_session=session,
-            interpreter_context=BaseInterpreterContext(),
-        )
+        interpreter = interpreter_type(client_session=session, repl_state=ReplState())
 
     assert isinstance(interpreter.prompt_reader._prompt, HTML)
     rendered = "".join(

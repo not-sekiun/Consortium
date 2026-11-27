@@ -1,7 +1,9 @@
+from argparse import Namespace
 from copy import deepcopy
 from typing import TYPE_CHECKING
 
 from prompt_toolkit import HTML
+from pydantic import JsonValue
 
 from consortium.client.commands.core_commands import GeneratorsCommand
 from consortium.client.commands.use_agent_template_interpreter_commands import (
@@ -10,9 +12,8 @@ from consortium.client.commands.use_agent_template_interpreter_commands import (
 from consortium.client.interpreters.generators_interpreter import (
     COMBINED_GENERATORS_INTERPRETER_CORE_COMMANDS,
 )
-from consortium.client.models.interpreter_context_models import (
-    UseAgentTemplateInterpreterContext,
-)
+from consortium.client.models.context_models import UseAgentTemplateContext
+from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.autocompletes import (
     Autocomplete,
     AutocompleteResolutions,
@@ -20,6 +21,7 @@ from consortium.client.repl_interface.autocompletes import (
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
+from consortium.client.repl_interface.parser import ParsedCommand
 
 if TYPE_CHECKING:
     from consortium.client.client_session import ClientSession
@@ -29,9 +31,10 @@ class UseAgentTemplateInterpreter(BaseConnectedInterpreter):
     def __init__(
         self,
         client_session: ClientSession,
-        interpreter_context: UseAgentTemplateInterpreterContext,
+        repl_state: ReplState,
+        agent_template: dict[str, JsonValue],
     ):
-        agent_template = interpreter_context.agent_template
+        self.agent_template = agent_template
         # Add a "value" key to the options to store the current value of the
         # option.
         for option in agent_template["options"].values():
@@ -60,11 +63,23 @@ class UseAgentTemplateInterpreter(BaseConnectedInterpreter):
                 GeneratorsCommand,
             ),
             client_session=client_session,
-            interpreter_context=interpreter_context,
+            repl_state=repl_state,
+        )
+
+    def _build_command_context(
+        self, parsed_command: ParsedCommand, parsed_args: Namespace
+    ) -> UseAgentTemplateContext:
+        return UseAgentTemplateContext(
+            command=parsed_command.command,
+            arguments=parsed_command.arguments,
+            parsed_args=parsed_args,
+            raw_input=parsed_command.raw_input,
+            client_session=self.client_session,
+            repl_state=self.repl_state,
+            agent_template=self.agent_template,
         )
 
     def get_autocomplete_resolutions(self) -> AutocompleteResolutions:
-        agent_template = self.interpreter_context.agent_template
         return super().get_autocomplete_resolutions() | {
-            Autocomplete.TEMPLATE_OPTION: list(agent_template["options"]),
+            Autocomplete.TEMPLATE_OPTION: list(self.agent_template["options"]),
         }

@@ -6,7 +6,7 @@ from consortium.client.commands.core_commands import CORE_COMMANDS
 from consortium.client.commands.generators_interpreter_commands import (
     GENERATORS_INTERPRETER_COMMANDS,
 )
-from consortium.client.models.interpreter_context_models import BaseInterpreterContext
+from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
@@ -31,7 +31,7 @@ class GeneratorsInterpreter(BaseConnectedInterpreter):
     def __init__(
         self,
         client_session: ClientSession,
-        interpreter_context: BaseInterpreterContext,
+        repl_state: ReplState,
     ):
         super().__init__(
             prompt=HTML(
@@ -39,7 +39,7 @@ class GeneratorsInterpreter(BaseConnectedInterpreter):
             ),
             commands=COMBINED_GENERATORS_INTERPRETER_CORE_COMMANDS,
             client_session=client_session,
-            interpreter_context=interpreter_context,
+            repl_state=repl_state,
         )
 
     async def on_enter(self) -> None:

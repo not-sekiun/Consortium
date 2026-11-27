@@ -177,5 +177,5 @@ def test_client_continues_without_aliases_when_loading_fails(aliases_path, capsy
         )
     )
 
-    assert client._aliases == {}
+    assert client._repl_state.aliases == {}
     assert "Failed to load client aliases" in capsys.readouterr().out

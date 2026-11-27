@@ -3,7 +3,7 @@ from argparse import Namespace
 from consortium.client.commands.listeners_interpreter_commands import (
     ListenerTemplateCommand as ListenersInterpreterListenerTemplateCommand,
 )
-from consortium.client.models.context_models import ConnectedContext
+from consortium.client.models.context_models import UseListenerTemplateContext
 from consortium.client.utils.formatter_utils import format_argparse_epilog
 
 
@@ -49,8 +49,8 @@ class ListenerTemplateCommand(ListenersInterpreterListenerTemplateCommand):
     @staticmethod
     def _resolve_listener_template_id(
         parsed_args: Namespace,
-        context: ConnectedContext,
+        context: UseListenerTemplateContext,
     ) -> str:
         if parsed_args.listener_template_id is not None:
             return parsed_args.listener_template_id
-        return context.interpreter_context.listener_template["listener_template_id"]
+        return context.listener_template["listener_template_id"]

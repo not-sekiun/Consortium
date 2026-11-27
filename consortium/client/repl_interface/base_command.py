@@ -1,5 +1,8 @@
+from __future__ import annotations
+
 from abc import ABC, abstractmethod
 from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
+from typing import TYPE_CHECKING, Self
 
 from consortium.client.models.context_models import (
     AnyContext,
@@ -12,10 +15,11 @@ from consortium.client.repl_interface.autocompletes import (
     normalize_autocompletes,
 )
 
+if TYPE_CHECKING:
+    from consortium.client.repl_interface.command_registry import CommandRegistry
 
-class BaseCommand[
-    TContext: (ConnectedContext, DisconnectedContext, AnyContext) = AnyContext
-](ABC):
+
+class BaseCommand[TContext: AnyContext = AnyContext](ABC):
     name: str
     description: str = ""
     epilog: str = ""
@@ -40,6 +44,10 @@ class BaseCommand[
         # there stay untouched until an interpreter resolves them.
         cls.autocompletes = normalize_autocompletes(cls.autocompletes)
 
+    @classmethod
+    def from_registry(cls, command_registry: CommandRegistry) -> Self:
+        return cls()
+
     @property
     def summary(self) -> str:
         return f"description: {self.description}\n{self.parser.format_usage()}"
@@ -54,9 +62,11 @@ class BaseCommand[
     async def run(self, context: TContext) -> InterpreterSignal: ...
 
 
-class BaseConnectedCommand(BaseCommand[ConnectedContext], ABC):
+class BaseConnectedCommand[TContext: ConnectedContext = ConnectedContext](
+    BaseCommand[TContext], ABC
+):
     @abstractmethod
-    async def run(self, context: ConnectedContext) -> InterpreterSignal: ...
+    async def run(self, context: TContext) -> InterpreterSignal: ...
 
 
 class BaseDisconnectedCommand(BaseCommand[DisconnectedContext]):

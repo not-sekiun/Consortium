@@ -1,6 +1,6 @@
 from argparse import ArgumentParser
 
-from consortium.client.models.context_models import ConnectedContext
+from consortium.client.models.context_models import UseAgentTemplateContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     InterpreterSignal,
@@ -23,7 +23,7 @@ from consortium.client.utils.printer_utils import (
 )
 
 
-class AgentTemplateSetOptionCommand(BaseConnectedCommand):
+class AgentTemplateSetOptionCommand(BaseConnectedCommand[UseAgentTemplateContext]):
     name = "set"
     description = "Set the current agent template's option to a specific value"
     epilog = format_value_type_specification_epilog()
@@ -61,10 +61,10 @@ class AgentTemplateSetOptionCommand(BaseConnectedCommand):
 
     async def run(
         self,
-        context: ConnectedContext,
+        context: UseAgentTemplateContext,
     ) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        agent_template_options = context.interpreter_context.agent_template["options"]
+        agent_template_options = context.agent_template["options"]
 
         option_name = parsed_args.option_name[0]
         option_values = parsed_args.option_values

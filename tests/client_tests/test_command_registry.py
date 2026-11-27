@@ -4,7 +4,6 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from consortium.client.models.alias_models import Alias
-from consortium.client.models.command_info_model import CommandInfo
 from consortium.client.models.interpreter_signal_models import ContinueSignal
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseCommand
@@ -34,50 +33,37 @@ class _Command(BaseCommand):
         return ContinueSignal()
 
 
-async def test_register_and_unregister_keep_commands_info_and_completions_in_sync():
+async def test_register_and_unregister_keep_commands_and_completions_in_sync():
     registry = CommandRegistry()
-    commands_info = registry.commands_info
     command = _Command()
 
     registry.register(command)
 
     assert isinstance(registry.commands, dict)
-    assert isinstance(commands_info, dict)
     assert registry.commands == {"inspect": command}
-    assert commands_info == {
-        "inspect": CommandInfo(
-            name="inspect",
-            description="Inspect a value",
-            group="Test Commands",
-            summary=command.summary,
-        )
-    }
     assert registry.build_completions_dict({Autocomplete.AGENT_ID: ["agent-1"]}) == {
         "inspect": {"inspect": None, "target": {"agent-1": None}}
     }
 
     registry.unregister("inspect")
     assert registry.commands == {}
-    assert commands_info == {}
     assert registry.build_completions_dict() == {}
     with pytest.raises(KeyError):
         registry.unregister("inspect")
 
 
-async def test_replacing_command_updates_existing_dicts_in_place():
+async def test_replacing_command_updates_existing_dict_in_place():
     original = _Command()
     registry = CommandRegistry([original])
     commands = registry.commands
-    commands_info = registry.commands_info
 
     replacement = _Command()
     replacement.description = "Replacement description"
     registry.register(replacement)
 
     assert commands is registry.commands
-    assert commands_info is registry.commands_info
     assert commands["inspect"] is replacement
-    assert commands_info["inspect"].description == "Replacement description"
+    assert commands["inspect"].description == "Replacement description"
 
 
 async def test_parse_input_string_and_dispatch_builds_context_and_runs_command():
@@ -154,12 +140,36 @@ async def test_register_instantiates_command_classes_per_registry():
     assert isinstance(first.commands["inspect"], _Command)
     assert isinstance(second.commands["inspect"], _Command)
     assert first.commands["inspect"] is not second.commands["inspect"]
-    assert first.commands_info["inspect"].name == "inspect"
+    assert first.commands["inspect"].name == "inspect"
 
     previous = first.commands["inspect"]
     first.register(_Command)
     assert isinstance(first.commands["inspect"], _Command)
     assert first.commands["inspect"] is not previous
+
+
+async def test_register_passes_registry_to_from_registry():
+    seen = []
+
+    class _RegistryAwareCommand(BaseCommand):
+        name = "aware"
+
+        def __init__(self, command_registry):
+            self.command_registry = command_registry
+            seen.append(command_registry)
+            super().__init__()
+
+        @classmethod
+        def from_registry(cls, command_registry):
+            return cls(command_registry)
+
+        async def run(self, context):
+            return ContinueSignal()
+
+    registry = CommandRegistry([_RegistryAwareCommand])
+
+    assert seen == [registry]
+    assert registry.commands["aware"].command_registry is registry
 
 
 @pytest.mark.parametrize("invalid", [object, "inspect", 123])

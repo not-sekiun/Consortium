@@ -1,6 +1,6 @@
 from argparse import ArgumentParser
 
-from consortium.client.models.context_models import ConnectedContext
+from consortium.client.models.context_models import UseListenerTemplateContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     InterpreterSignal,
@@ -14,7 +14,9 @@ from consortium.client.utils.options_utils import OptionType
 from consortium.client.utils.printer_utils import print_error, print_success
 
 
-class ListenerTemplateUnsetOptionCommand(BaseConnectedCommand):
+class ListenerTemplateUnsetOptionCommand(
+    BaseConnectedCommand[UseListenerTemplateContext]
+):
     name = "unset"
     description = "Unset the current listener template's option to an empty value"
     epilog = format_argparse_epilog(
@@ -33,11 +35,9 @@ class ListenerTemplateUnsetOptionCommand(BaseConnectedCommand):
             nargs=1,
         )
 
-    async def run(self, context: ConnectedContext) -> InterpreterSignal:
+    async def run(self, context: UseListenerTemplateContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        listener_template_options = context.interpreter_context.listener_template[
-            "options"
-        ]
+        listener_template_options = context.listener_template["options"]
         option_name = parsed_args.option_name[0]
 
         try:

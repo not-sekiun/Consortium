@@ -30,12 +30,12 @@ from consortium.client.models.context_models import (
     ConnectedContext,
     DisconnectedContext,
 )
-from consortium.client.models.interpreter_context_models import BaseInterpreterContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     InterpreterSignal,
     SwitchHomeInterpreterSignal,
 )
+from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
@@ -77,12 +77,12 @@ def _interpreter(command: BaseCommand, connected: bool = False) -> _BaseInterpre
             prompt="> ",
             commands=[command],
             client_session=session,
-            interpreter_context=BaseInterpreterContext(),
+            repl_state=ReplState(),
         )
     return BaseDisconnectedInterpreter(
         prompt="> ",
         commands=[command],
-        interpreter_context=BaseInterpreterContext(),
+        repl_state=ReplState(),
     )
 
 
@@ -96,7 +96,7 @@ def _input(command: str, arguments: list[str]) -> ParsedCommand:
 
 def _parse(interpreter: _BaseInterpreter, raw_input: str) -> ParsedCommand:
     return interpreter.command_registry.parse_input_string(
-        raw_input, interpreter.interpreter_context.aliases
+        raw_input, interpreter.repl_state.aliases
     )
 
 
@@ -127,7 +127,7 @@ async def test_dispatch_parses_once_and_supplies_the_execution_context(connected
     assert context.arguments is parsed_command.arguments
     assert context.raw_input == parsed_command.raw_input
     assert context.parsed_args.value == 42
-    assert context.interpreter_context is interpreter.interpreter_context
+    assert context.repl_state is interpreter.repl_state
     if connected:
         assert context.client_session is interpreter.client_session
     assert isinstance(signal, SwitchHomeInterpreterSignal)
@@ -138,9 +138,7 @@ async def test_alias_input_is_tokenized_parsed_and_dispatched(connected):
     command = _InspectCommand()
     command.run = AsyncMock(return_value=SwitchHomeInterpreterSignal())
     interpreter = _interpreter(command=command, connected=connected)
-    interpreter.interpreter_context.aliases["short"] = Alias(
-        command="inspect", is_global=False
-    )
+    interpreter.repl_state.aliases["short"] = Alias(command="inspect", is_global=False)
     raw_input = "short '42'"
 
     parsed_command = _parse(interpreter, raw_input)
@@ -198,9 +196,7 @@ async def test_argument_content_survives_alias_expansion_and_dispatch(
     command = _TextCommand()
     command.run = AsyncMock(return_value=ContinueSignal())
     interpreter = _interpreter(command)
-    interpreter.interpreter_context.aliases["short"] = Alias(
-        command="text", is_global=False
-    )
+    interpreter.repl_state.aliases["short"] = Alias(command="text", is_global=False)
 
     parsed_command = _parse(interpreter, raw_input)
     await _dispatch(interpreter, parsed_command)

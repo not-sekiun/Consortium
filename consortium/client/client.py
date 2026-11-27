@@ -1,5 +1,3 @@
-from collections import deque
-
 import consortium.client.client_config as client_config_module
 import consortium.client.client_singletons as client_singletons
 from consortium.client.client_session import ClientSession
@@ -23,12 +21,6 @@ from consortium.client.interpreters.disconnected_interpreter import (
     DisconnectedInterpreter,
 )
 from consortium.client.models.client_models import ClientConfig
-from consortium.client.models.interpreter_context_models import (
-    BaseInterpreterContext,
-    InteractAgentInterpreterContext,
-    UseAgentTemplateInterpreterContext,
-    UseListenerTemplateInterpreterContext,
-)
 from consortium.client.models.interpreter_signal_models import (
     ExitClientSessionSignal,
     ExitClientSignal,
@@ -42,6 +34,7 @@ from consortium.client.models.interpreter_signal_models import (
     SwitchUseAgentTemplateInterpreterSignal,
     SwitchUseListenerTemplateInterpreterSignal,
 )
+from consortium.client.models.repl_state_model import ReplState
 from consortium.client.utils.banner_command_utils import display_banner
 from consortium.client.utils.config_utils import load_aliases_from_json_file
 from consortium.client.utils.environment_utils import (
@@ -61,20 +54,13 @@ class Client:
         self._client_sessions_service = client_singletons.client_sessions_service
         self._client_config = client_config
         try:
-            self._aliases = load_aliases_from_json_file(
+            aliases = load_aliases_from_json_file(
                 path=client_config_module.ALIASES_JSON_FILE
             )
         except ConfigLoadError as exc:
             print_error(f"Failed to load client aliases. {exc}")
-            self._aliases = {}
-        self._resource_commands = deque()
-
-    @property
-    def _base_interpreter_context(self) -> BaseInterpreterContext:
-        return BaseInterpreterContext(
-            aliases=self._aliases,
-            resource_commands=self._resource_commands,
-        )
+            aliases = {}
+        self._repl_state = ReplState(aliases=aliases)
 
     @with_spinner()
     async def _connect(self) -> ClientSession | None:
@@ -102,12 +88,7 @@ class Client:
         return client_session
 
     async def _run_disconnected_interpreter(self) -> InterpreterSignal:
-        return await DisconnectedInterpreter(
-            interpreter_context=BaseInterpreterContext(
-                aliases=self._aliases,
-                resource_commands=self._resource_commands,
-            ),
-        ).run()
+        return await DisconnectedInterpreter(repl_state=self._repl_state).run()
 
     async def _handle_client_session(
         self,
@@ -115,10 +96,7 @@ class Client:
     ) -> InterpreterSignal:
         interpreter = HomeInterpreter(
             client_session=client_session,
-            interpreter_context=BaseInterpreterContext(
-                aliases=self._aliases,
-                resource_commands=self._resource_commands,
-            ),
+            repl_state=self._repl_state,
         )
 
         while True:
@@ -134,61 +112,40 @@ class Client:
                 case SwitchHomeInterpreterSignal():
                     interpreter = HomeInterpreter(
                         client_session=client_session,
-                        interpreter_context=BaseInterpreterContext(
-                            aliases=self._aliases,
-                            resource_commands=self._resource_commands,
-                        ),
+                        repl_state=self._repl_state,
                     )
                 case SwitchListenersInterpreterSignal():
                     interpreter = ListenersInterpreter(
                         client_session=client_session,
-                        interpreter_context=BaseInterpreterContext(
-                            aliases=self._aliases,
-                            resource_commands=self._resource_commands,
-                        ),
+                        repl_state=self._repl_state,
                     )
                 case SwitchAgentsInterpreterSignal():
                     interpreter = AgentsInterpreter(
                         client_session=client_session,
-                        interpreter_context=BaseInterpreterContext(
-                            aliases=self._aliases,
-                            resource_commands=self._resource_commands,
-                        ),
+                        repl_state=self._repl_state,
                     )
                 case SwitchGeneratorsInterpreterSignal():
                     interpreter = GeneratorsInterpreter(
                         client_session=client_session,
-                        interpreter_context=BaseInterpreterContext(
-                            aliases=self._aliases,
-                            resource_commands=self._resource_commands,
-                        ),
+                        repl_state=self._repl_state,
                     )
                 case SwitchUseAgentTemplateInterpreterSignal():
                     interpreter = UseAgentTemplateInterpreter(
                         client_session=client_session,
-                        interpreter_context=UseAgentTemplateInterpreterContext(
-                            aliases=self._aliases,
-                            resource_commands=self._resource_commands,
-                            agent_template=interpreter_signal.agent_template,
-                        ),
+                        repl_state=self._repl_state,
+                        agent_template=interpreter_signal.agent_template,
                     )
                 case SwitchUseListenerTemplateInterpreterSignal():
                     interpreter = UseListenerTemplateInterpreter(
                         client_session=client_session,
-                        interpreter_context=UseListenerTemplateInterpreterContext(
-                            aliases=self._aliases,
-                            resource_commands=self._resource_commands,
-                            listener_template=interpreter_signal.listener_template,
-                        ),
+                        repl_state=self._repl_state,
+                        listener_template=interpreter_signal.listener_template,
                     )
                 case SwitchInteractAgentInterpreterSignal():
                     interpreter = InteractAgentInterpreter(
                         client_session=client_session,
-                        interpreter_context=InteractAgentInterpreterContext(
-                            aliases=self._aliases,
-                            resource_commands=self._resource_commands,
-                            agent=interpreter_signal.agent,
-                        ),
+                        repl_state=self._repl_state,
+                        agent=interpreter_signal.agent,
                     )
                 case _:
                     raise AssertionError(

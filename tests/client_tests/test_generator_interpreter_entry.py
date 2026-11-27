@@ -9,10 +9,7 @@ from consortium.client.interpreters.generators_interpreter import GeneratorsInte
 from consortium.client.interpreters.use_agent_template_interpreter import (
     UseAgentTemplateInterpreter,
 )
-from consortium.client.models.interpreter_context_models import (
-    BaseInterpreterContext,
-    UseAgentTemplateInterpreterContext,
-)
+from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.completion_store import (
     CompletionCollection,
@@ -67,12 +64,15 @@ async def test_generator_entry_displays_lists_only_in_generator_context(
         completion_store=CompletionStore(rest_api, websockets_api),
     )
     monkeypatch.setattr(base_module, "print_error", Mock())
-    context = (
-        BaseInterpreterContext()
+    interpreter = (
+        GeneratorsInterpreter(client_session=session, repl_state=ReplState())
         if shows_listing
-        else UseAgentTemplateInterpreterContext(agent_template=templates[0])
+        else UseAgentTemplateInterpreter(
+            client_session=session,
+            repl_state=ReplState(),
+            agent_template=templates[0],
+        )
     )
-    interpreter = interpreter_type(client_session=session, interpreter_context=context)
 
     try:
         await interpreter._enter()

@@ -1,6 +1,6 @@
 from argparse import ArgumentParser
 
-from consortium.client.models.context_models import ConnectedContext
+from consortium.client.models.context_models import UseAgentTemplateContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     InterpreterSignal,
@@ -14,7 +14,7 @@ from consortium.client.utils.formatter_utils import format_argparse_epilog
 from consortium.client.utils.printer_utils import print_error, print_info
 
 
-class AgentTemplateUseCommand(BaseConnectedCommand):
+class AgentTemplateUseCommand(BaseConnectedCommand[UseAgentTemplateContext]):
     name = "use"
     description = "Use an agent template to create a new agent generator by switching to its context"
     epilog = format_argparse_epilog(
@@ -35,11 +35,11 @@ class AgentTemplateUseCommand(BaseConnectedCommand):
 
     async def run(
         self,
-        context: ConnectedContext,
+        context: UseAgentTemplateContext,
     ) -> InterpreterSignal:
         parsed_args = context.parsed_args
         rest_api = context.client_session.rest_api
-        current_agent_template = context.interpreter_context.agent_template
+        current_agent_template = context.agent_template
 
         if (
             parsed_args.agent_template_id[0]

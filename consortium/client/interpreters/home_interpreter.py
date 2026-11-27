@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 from prompt_toolkit import HTML
 
 from consortium.client.commands.core_commands import CORE_COMMANDS
-from consortium.client.models.interpreter_context_models import BaseInterpreterContext
+from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
@@ -16,7 +16,7 @@ class HomeInterpreter(BaseConnectedInterpreter):
     def __init__(
         self,
         client_session: ClientSession,
-        interpreter_context: BaseInterpreterContext,
+        repl_state: ReplState,
     ):
         # The session command this interpreter used to own is a core command now, so the
         # home interpreter is left with nothing but the core commands.
@@ -24,5 +24,5 @@ class HomeInterpreter(BaseConnectedInterpreter):
             prompt=HTML("<b>Consortium (Home)\n> </b>"),
             commands=CORE_COMMANDS,
             client_session=client_session,
-            interpreter_context=interpreter_context,
+            repl_state=repl_state,
         )

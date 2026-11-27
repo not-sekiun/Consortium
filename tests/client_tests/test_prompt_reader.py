@@ -6,6 +6,7 @@ from unittest.mock import Mock
 import pytest
 from prompt_toolkit import HTML
 from prompt_toolkit.application import create_app_session
+from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
@@ -84,6 +85,7 @@ async def test_minimal_prompt_reader_defaults_optional_features_off(terminal):
     factory.assert_called_once()
     assert factory.call_args.kwargs["message"] == "> "
     assert factory.call_args.kwargs["completer"] is None
+    assert factory.call_args.kwargs["history"] is None
     assert factory.call_args.kwargs["bottom_toolbar"] is None
     assert factory.call_args.kwargs["complete_while_typing"] is False
     assert state == {"patched": False, "patch_count": 1}
@@ -175,3 +177,20 @@ async def test_real_pipe_input_reads_multiline_and_the_following_command():
 
         assert await reader.read_complete_input() == 'echo "first\nsecond"'
         assert await reader.read_complete_input() == "help"
+
+
+async def test_shared_history_persists_across_prompt_readers():
+    history = InMemoryHistory()
+    with (
+        create_pipe_input() as pipe,
+        create_app_session(input=pipe, output=DummyOutput()),
+    ):
+        first = PromptReader(prompt="> ", history=history)
+        second = PromptReader(prompt="> ", history=history)
+
+        pipe.send_text("agents\n")
+        assert await first.read_complete_input() == "agents"
+
+        pipe.send_text("\x1b[A\n")
+        assert await second.read_complete_input() == "agents"
+        assert history.get_strings() == ["agents"]

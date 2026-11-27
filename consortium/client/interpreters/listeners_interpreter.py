@@ -6,7 +6,7 @@ from consortium.client.commands.core_commands import CORE_COMMANDS
 from consortium.client.commands.listeners_interpreter_commands import (
     LISTENERS_INTERPRETER_COMMANDS,
 )
-from consortium.client.models.interpreter_context_models import BaseInterpreterContext
+from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
@@ -30,7 +30,7 @@ class ListenersInterpreter(BaseConnectedInterpreter):
     def __init__(
         self,
         client_session: ClientSession,
-        interpreter_context: BaseInterpreterContext,
+        repl_state: ReplState,
     ):
         super().__init__(
             prompt=HTML(
@@ -38,7 +38,7 @@ class ListenersInterpreter(BaseConnectedInterpreter):
             ),
             commands=COMBINED_LISTENERS_INTERPRETER_CORE_COMMANDS,
             client_session=client_session,
-            interpreter_context=interpreter_context,
+            repl_state=repl_state,
         )
 
     async def on_enter(self) -> None:

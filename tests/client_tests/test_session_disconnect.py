@@ -25,12 +25,12 @@ from consortium.client.models.context_models import (
     ConnectedContext,
     DisconnectedContext,
 )
-from consortium.client.models.interpreter_context_models import BaseInterpreterContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     ExitClientSessionSignal,
     ExitClientSignal,
 )
+from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_interpreter import BaseConnectedInterpreter
 
 pytestmark = pytest.mark.anyio
@@ -103,7 +103,7 @@ async def test_disconnect_reports_logout_failure_and_selects_the_correct_signal(
         "arguments": arguments,
         "raw_input": "session " + " ".join(arguments),
         "parsed_args": command.parse_arguments(arguments),
-        "interpreter_context": BaseInterpreterContext(),
+        "repl_state": ReplState(),
     }
     if context_type == "disconnected":
         context = DisconnectedContext(**context_args)
@@ -149,7 +149,7 @@ async def test_current_session_logout_failure_exits_the_interpreter_without_anot
         prompt="> ",
         commands=[command],
         client_session=session,
-        interpreter_context=BaseInterpreterContext(),
+        repl_state=ReplState(),
     )
     interpreter.prompt_reader.read_complete_input = AsyncMock(
         return_value="session disconnect"
@@ -181,7 +181,7 @@ async def test_exit_continues_other_session_cleanup_after_logout_failure(service
         raw_input="exit",
         parsed_args=command.parse_arguments([]),
         client_session=failing,
-        interpreter_context=BaseInterpreterContext(),
+        repl_state=ReplState(),
     )
 
     signal = await command.run(context)

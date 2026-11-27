@@ -1,7 +1,7 @@
 import copy
 from argparse import ArgumentParser
 
-from consortium.client.models.context_models import ConnectedContext
+from consortium.client.models.context_models import UseAgentTemplateContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     InterpreterSignal,
@@ -14,7 +14,7 @@ from consortium.client.utils.formatter_utils import format_argparse_epilog
 from consortium.client.utils.printer_utils import print_error, print_success
 
 
-class AgentTemplateResetOptionCommand(BaseConnectedCommand):
+class AgentTemplateResetOptionCommand(BaseConnectedCommand[UseAgentTemplateContext]):
     name = "reset"
     description = "Reset the current agent template's option to its default value"
     epilog = format_argparse_epilog(
@@ -33,9 +33,9 @@ class AgentTemplateResetOptionCommand(BaseConnectedCommand):
             nargs=1,
         )
 
-    async def run(self, context: ConnectedContext) -> InterpreterSignal:
+    async def run(self, context: UseAgentTemplateContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        agent_template_options = context.interpreter_context.agent_template["options"]
+        agent_template_options = context.agent_template["options"]
         option_name = parsed_args.option_name[0]
 
         try:

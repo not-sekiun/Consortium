@@ -19,12 +19,7 @@ from consortium.client.interpreters.use_agent_template_interpreter import (
 from consortium.client.interpreters.use_listener_template_interpreter import (
     UseListenerTemplateInterpreter,
 )
-from consortium.client.models.interpreter_context_models import (
-    BaseInterpreterContext,
-    InteractAgentInterpreterContext,
-    UseAgentTemplateInterpreterContext,
-    UseListenerTemplateInterpreterContext,
-)
+from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.completion_store import (
     CompletionCollection,
@@ -88,32 +83,38 @@ def session(monkeypatch):
     )
 
 
-def _context(interpreter_type):
+def _build_interpreter(interpreter_type, session):
     if interpreter_type is InteractAgentInterpreter:
-        return InteractAgentInterpreterContext(
+        return InteractAgentInterpreter(
+            client_session=session,
+            repl_state=ReplState(),
             agent={
                 "name": "agent",
                 "agent_id": "agent",
                 "agent_type": {"agent_capabilities": {}},
-            }
+            },
         )
     if interpreter_type is UseAgentTemplateInterpreter:
-        return UseAgentTemplateInterpreterContext(
+        return UseAgentTemplateInterpreter(
+            client_session=session,
+            repl_state=ReplState(),
             agent_template={
                 "name": "template",
                 "agent_template_id": "template",
                 "options": {},
-            }
+            },
         )
     if interpreter_type is UseListenerTemplateInterpreter:
-        return UseListenerTemplateInterpreterContext(
+        return UseListenerTemplateInterpreter(
+            client_session=session,
+            repl_state=ReplState(),
             listener_template={
                 "name": "template",
                 "listener_template_id": "template",
                 "options": {},
-            }
+            },
         )
-    return BaseInterpreterContext()
+    return interpreter_type(client_session=session, repl_state=ReplState())
 
 
 @pytest.mark.parametrize(
@@ -143,9 +144,7 @@ async def test_completion_fetch_failures_do_not_block_interpreter_entry(
     error = RestAPIOperationError(503, "UNAVAILABLE", "Try later", None)
     for method in failing_methods:
         getattr(session.rest_api, method).side_effect = error
-    interpreter = interpreter_type(
-        client_session=session, interpreter_context=_context(interpreter_type)
-    )
+    interpreter = _build_interpreter(interpreter_type, session)
 
     await asyncio.wait_for(interpreter._enter(), timeout=1)
     await interpreter.client_session.completion_store.wait_idle()
@@ -171,9 +170,7 @@ async def test_slow_optional_loading_leaves_interpreter_usable_and_cleans_up(ses
             cancelled.set()
 
     session.rest_api.get_all_assets.side_effect = fetch
-    interpreter = HomeInterpreter(
-        client_session=session, interpreter_context=BaseInterpreterContext()
-    )
+    interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
 
     await asyncio.wait_for(interpreter._enter(), timeout=1)
     await fetching.wait()
@@ -185,9 +182,7 @@ async def test_slow_optional_loading_leaves_interpreter_usable_and_cleans_up(ses
 
 
 async def test_interaction_agent_ids_follow_registration_and_deletion(session):
-    interpreter = InteractAgentInterpreter(
-        client_session=session, interpreter_context=_context(InteractAgentInterpreter)
-    )
+    interpreter = _build_interpreter(InteractAgentInterpreter, session)
     await interpreter._enter()
     await interpreter.client_session.completion_store.wait_idle()
     assert {
@@ -223,9 +218,7 @@ async def test_interaction_agent_ids_follow_registration_and_deletion(session):
 async def test_initial_lists_always_fetch_fresh_on_entry(
     session, interpreter_type, fetch_methods
 ):
-    first = interpreter_type(
-        client_session=session, interpreter_context=_context(interpreter_type)
-    )
+    first = _build_interpreter(interpreter_type, session)
     await first._enter()
     await first.client_session.completion_store.wait_idle()
     await first._exit()
@@ -233,9 +226,7 @@ async def test_initial_lists_always_fetch_fresh_on_entry(
     for method in fetch_methods:
         getattr(session.rest_api, method).reset_mock()
 
-    second = interpreter_type(
-        client_session=session, interpreter_context=_context(interpreter_type)
-    )
+    second = _build_interpreter(interpreter_type, session)
     await second._enter()
 
     for method in fetch_methods:
@@ -247,18 +238,14 @@ async def test_initial_lists_always_fetch_fresh_on_entry(
 
 async def test_session_snapshots_survive_navigation_and_failed_reload(session):
     session.rest_api.get_all_assets.return_value = [{"resource_id": "existing"}]
-    first = HomeInterpreter(
-        client_session=session, interpreter_context=BaseInterpreterContext()
-    )
+    first = HomeInterpreter(client_session=session, repl_state=ReplState())
     await first._enter()
     await first.client_session.completion_store.wait_idle()
     await first._exit()
     session.rest_api.get_all_assets.side_effect = RestAPIOperationError(
         503, "UNAVAILABLE", "Try later", None
     )
-    second = HomeInterpreter(
-        client_session=session, interpreter_context=BaseInterpreterContext()
-    )
+    second = HomeInterpreter(client_session=session, repl_state=ReplState())
 
     await second._enter()
     await second.client_session.completion_store.wait_idle()
@@ -343,8 +330,6 @@ async def test_session_snapshots_survive_navigation_and_failed_reload(session):
 def test_interpreters_infer_completion_collections_from_commands(
     session, interpreter_type, expected
 ):
-    interpreter = interpreter_type(
-        client_session=session, interpreter_context=_context(interpreter_type)
-    )
+    interpreter = _build_interpreter(interpreter_type, session)
 
     assert set(interpreter.completion_collections) == expected
