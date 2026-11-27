@@ -36,7 +36,10 @@ from consortium.client.repl_interface.autocompletes import (
 )
 from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.command_registry import CommandRegistry
-from consortium.client.repl_interface.completion_store import CompletionCollection
+from consortium.client.repl_interface.completion_store import (
+    CompletionCollection,
+    get_collections_for_autocompletes,
+)
 from consortium.client.repl_interface.custom_completer import CustomCompleter
 from consortium.client.repl_interface.parser import ParsedCommand
 from consortium.client.repl_interface.prompt_reader import PromptMessage, PromptReader
@@ -59,6 +62,8 @@ class _BaseInterpreter(ABC):
     ):
         self.interpreter_context = interpreter_context
         self.command_registry = CommandRegistry(commands)
+        # `interpreter_context.commands_info` is context specifically for the help
+        # command
         self.interpreter_context.commands_info = self.command_registry.commands_info
         self.completer = CustomCompleter(
             completions_dict=self.command_registry.build_completions_dict(),
@@ -195,15 +200,9 @@ class _BaseInterpreter(ABC):
                     print_error("Failed to clean up interpreter.", exc=error)
 
 
-# Every connected interpreter gets repository resource commands and their completions
-# here so no connected interpreter can omit server-wide resource management.
+# Every connected interpreter registers repository resource commands here so no
+# connected interpreter can omit server-wide resource management.
 class BaseConnectedInterpreter(_BaseInterpreter):
-    completion_collections: tuple[CompletionCollection, ...] = (
-        CompletionCollection.ASSETS,
-        CompletionCollection.ARTIFACTS,
-        CompletionCollection.PAYLOADS,
-    )
-
     def __init__(
         self,
         prompt: PromptMessage,
@@ -224,6 +223,13 @@ class BaseConnectedInterpreter(_BaseInterpreter):
                 if command.name not in registered_command_names
             ],
             interpreter_context=interpreter_context,
+        )
+
+    # Inferred from registered commands so subscriptions cannot drift from completions.
+    @property
+    def completion_collections(self) -> tuple[CompletionCollection, ...]:
+        return get_collections_for_autocompletes(
+            self.command_registry.get_autocompletes()
         )
 
     def _get_bottom_toolbar(self) -> HTML:

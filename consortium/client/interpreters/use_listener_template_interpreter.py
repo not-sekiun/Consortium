@@ -9,7 +9,6 @@ from consortium.client.commands.use_listener_template_interpreter_commands impor
 )
 from consortium.client.interpreters.listeners_interpreter import (
     COMBINED_LISTENERS_INTERPRETER_CORE_COMMANDS,
-    LISTENERS_COMPLETION_COLLECTIONS,
 )
 from consortium.client.models.interpreter_context_models import (
     UseListenerTemplateInterpreterContext,
@@ -27,8 +26,6 @@ if TYPE_CHECKING:
 
 
 class UseListenerTemplateInterpreter(BaseConnectedInterpreter):
-    completion_collections = LISTENERS_COMPLETION_COLLECTIONS
-
     def __init__(
         self,
         client_session: ClientSession,
