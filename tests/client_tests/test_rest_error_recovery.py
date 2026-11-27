@@ -168,6 +168,9 @@ async def test_startup_connection_handles_all_rest_errors(monkeypatch, error):
 async def test_startup_banner_error_does_not_abort_the_client(monkeypatch):
     client = object.__new__(Client)
     session = Mock()
+    client._client_sessions_service = SimpleNamespace(
+        get_all_client_sessions=Mock(return_value=[])
+    )
     client._connect = AsyncMock(return_value=session)
     client._handle_client_session = AsyncMock(return_value=ExitClientSignal())
     display_banner_mock = AsyncMock(
@@ -186,3 +189,46 @@ async def test_startup_banner_error_does_not_abort_the_client(monkeypatch):
     assert isinstance(
         client_module.print_error.call_args.kwargs["exc"], RestAPIProtocolError
     )
+
+
+async def test_client_run_disconnects_connected_sessions_on_unexpected_error(
+    monkeypatch,
+):
+    client = object.__new__(Client)
+    failing_session = SimpleNamespace(
+        client_session_id="failing", connected=True, rest_api=Mock()
+    )
+    healthy_session = SimpleNamespace(
+        client_session_id="healthy", connected=True, rest_api=Mock()
+    )
+    disconnected_session = SimpleNamespace(
+        client_session_id="disconnected", connected=False, rest_api=Mock()
+    )
+    removed = []
+
+    async def remove_session(*, client_session_id):
+        removed.append(client_session_id)
+        if client_session_id == "failing":
+            raise RestAPIOperationError(503, "UNAVAILABLE", "Logout failed", None)
+
+    client._client_sessions_service = SimpleNamespace(
+        get_all_client_sessions=Mock(
+            return_value=[failing_session, healthy_session, disconnected_session]
+        ),
+        remove_client_session_by_client_session_id=AsyncMock(
+            side_effect=remove_session
+        ),
+    )
+    client._connect = AsyncMock(return_value=healthy_session)
+    client._handle_client_session = AsyncMock(side_effect=TypeError("boom"))
+    monkeypatch.setattr(client_module, "display_banner", AsyncMock())
+    monkeypatch.setattr(client_module, "print_error", Mock())
+    monkeypatch.setattr(
+        client_module, "print_containerized_working_directory_notice", Mock()
+    )
+
+    with pytest.raises(TypeError, match="boom"):
+        await client.run()
+
+    assert removed == ["failing", "healthy"]
+    client_module.print_error.assert_called_once()

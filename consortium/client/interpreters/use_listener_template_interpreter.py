@@ -41,9 +41,11 @@ class UseListenerTemplateInterpreter(BaseConnectedInterpreter):
             option["value"] = deepcopy(option["default_value"])
         super().__init__(
             prompt=HTML(
-                f"<b>Consortium (<ansiblue>Listeners</ansiblue>: "
-                f"<ansiblue>{listener_template['name']} "
-                f"({listener_template['listener_template_id']})</ansiblue>)\n> </b>",
+                "<b>Consortium (<ansiblue>Listeners</ansiblue>: "
+                "<ansiblue>{name} ({listener_template_id})</ansiblue>)\n> </b>",
+            ).format(
+                name=listener_template["name"],
+                listener_template_id=listener_template["listener_template_id"],
             ),
             commands=(
                 [
