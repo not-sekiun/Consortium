@@ -31,8 +31,7 @@ class HelpCommand(BaseCommand[AnyContext]):
         """
         Examples:
           help  # Displays the help menu listing all available commands.
-          help  -v  # Displays the help menu listing all available commands and sub command summary.
-          help  -vv  # Displays the help menu listing all available commands and an expanded sub command help menu.
+          help -v  # Displays the help menu listing all available commands and subcommand summaries.
           help banner
         """,
     )
@@ -55,19 +54,15 @@ class HelpCommand(BaseCommand[AnyContext]):
         parser.add_argument(
             "-v",
             "--verbose",
-            action="count",
-            default=0,
-            help=(
-                "Increase help verbosity (-v for subcommand summaries, "
-                "-vv for expanded subcommand help)."
-            ),
+            action="store_true",
+            help="Include subcommand summaries in the help output.",
         )
 
     @staticmethod
-    def _get_subcommand_parsers(
+    def _get_subcommand_summaries(
         parser: argparse.ArgumentParser,
-    ) -> list[tuple[str, str, argparse.ArgumentParser]]:
-        subcommands: list[tuple[str, str, argparse.ArgumentParser]] = []
+    ) -> list[tuple[str, str]]:
+        subcommands: list[tuple[str, str]] = []
         seen_parsers: set[int] = set()
         for action in parser._actions:
             if not isinstance(action, argparse._SubParsersAction):
@@ -88,46 +83,33 @@ class HelpCommand(BaseCommand[AnyContext]):
                 summary = (
                     help_by_name.get(subcommand_name) or subparser.description or ""
                 )
-                subcommands.append((subcommand_name, summary, subparser))
+                subcommands.append((subcommand_name, summary))
         return subcommands
-
-    @classmethod
-    def _print_expanded_subcommand_help(
-        cls,
-        command: BaseCommand,
-        subcommands: list[tuple[str, str, argparse.ArgumentParser]],
-    ) -> None:
-        for subcommand_name, _, subparser in subcommands:
-            console.rule(f"[bold]{command.name} {subcommand_name}[/bold]", align="left")
-            print(subparser.format_help().rstrip())
-            print()
 
     @classmethod
     def _print_summarized_help_menu(
         cls,
         commands: Mapping[str, BaseCommand],
-        verbose: int = 0,
+        verbose: bool = False,
     ) -> None:
         if not commands:
             return
 
-        subcommands_by_command: dict[
-            str, list[tuple[str, str, argparse.ArgumentParser]]
-        ] = (
+        subcommands_by_command: dict[str, list[tuple[str, str]]] = (
             {
-                name: cls._get_subcommand_parsers(command.parser)
+                name: cls._get_subcommand_summaries(command.parser)
                 for name, command in commands.items()
             }
-            if verbose >= 1
+            if verbose
             else {}
         )
 
         command_names = [command.name for command in commands.values()]
         descriptions = [command.description for command in commands.values()]
-        if verbose >= 1:
+        if verbose:
             for subcommands in subcommands_by_command.values():
-                for subcommand_name, subcommand_summary, _ in subcommands:
-                    command_names.append(f"  {subcommand_name}")
+                for subcommand_name, subcommand_summary in subcommands:
+                    command_names.append(f"  - {subcommand_name}")
                     descriptions.append(subcommand_summary)
 
         command_col_width = max(len(name) for name in command_names)
@@ -161,10 +143,6 @@ class HelpCommand(BaseCommand[AnyContext]):
         if agent_capability_commands is not None:
             del command_groups["Agent Capability Commands"]
 
-        ordered_commands_with_subcommands: list[
-            tuple[BaseCommand, list[tuple[str, str, argparse.ArgumentParser]]]
-        ] = []
-
         # Sort the command groups and iterate over them to print each group table
         for group_name, group_commands in dict(sorted(command_groups.items())).items():
             table = Table(title=group_name)
@@ -174,10 +152,9 @@ class HelpCommand(BaseCommand[AnyContext]):
             for command in sorted(group_commands, key=lambda command: command.name):
                 table.add_row(command.name, command.description)
                 subcommands = subcommands_by_command.get(command.name, [])
-                if verbose >= 1 and subcommands:
-                    for subcommand_name, subcommand_summary, _ in subcommands:
-                        table.add_row(f"  {subcommand_name}", subcommand_summary)
-                    ordered_commands_with_subcommands.append((command, subcommands))
+                if verbose and subcommands:
+                    for subcommand_name, subcommand_summary in subcommands:
+                        table.add_row(f"  - {subcommand_name}", subcommand_summary)
             console.print(table, "")
 
         # If agent capability commands exist, print them in a separate section with
@@ -193,15 +170,10 @@ class HelpCommand(BaseCommand[AnyContext]):
             ):
                 table.add_row(command.name, command.description)
                 subcommands = subcommands_by_command.get(command.name, [])
-                if verbose >= 1 and subcommands:
-                    for subcommand_name, subcommand_summary, _ in subcommands:
-                        table.add_row(f"  {subcommand_name}", subcommand_summary)
-                    ordered_commands_with_subcommands.append((command, subcommands))
+                if verbose and subcommands:
+                    for subcommand_name, subcommand_summary in subcommands:
+                        table.add_row(f"  - {subcommand_name}", subcommand_summary)
             console.print(table, "")
-
-        if verbose >= 2:
-            for command, subcommands in ordered_commands_with_subcommands:
-                cls._print_expanded_subcommand_help(command, subcommands)
 
     async def run(
         self,
@@ -215,15 +187,10 @@ class HelpCommand(BaseCommand[AnyContext]):
             command = commands.get(parsed_args.command_name)
             if command is None:
                 print_error(f"Invalid command: {parsed_args.command_name}")
-            elif verbose == 0:
+            elif not verbose:
                 print(command.summary)
             else:
                 print(command.parser.format_help().rstrip())
-                if verbose >= 2:
-                    subcommands = self._get_subcommand_parsers(command.parser)
-                    if subcommands:
-                        print()
-                        self._print_expanded_subcommand_help(command, subcommands)
         else:
             self._print_summarized_help_menu(commands, verbose=verbose)
 
