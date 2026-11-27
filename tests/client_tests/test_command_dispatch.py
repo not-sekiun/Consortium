@@ -5,6 +5,7 @@ import pytest
 
 from consortium.client.client_session import ClientSession
 from consortium.client.commands.core_commands.exec import ExecCommand
+from consortium.client.commands.core_commands.rc import RcCommand
 from consortium.client.commands.generators_interpreter_commands.generator_update import (
     GeneratorUpdateCommand,
 )
@@ -225,6 +226,7 @@ async def test_dispatch_does_not_swallow_an_exit_from_execution():
     ("command_factory", "arguments", "error"),
     [
         (ExecCommand, [], "shell_command"),
+        (RcCommand, [], "resource_file"),
         (SessionCommand, ["connect", "-c"], "expected one argument"),
         (SessionCommand, ["connect", "-c", "-u", "operator"], "expected one argument"),
     ],

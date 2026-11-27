@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING, Any
 
-from prompt_toolkit import ANSI
+from prompt_toolkit import HTML
 
 from consortium.client.client_websockets_events_api import EventHandler
 from consortium.client.commands.agents_interpreter_commands import (
@@ -12,7 +12,6 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
 from consortium.client.utils.agent_command_utils import display_all_agents
-from consortium.client.utils.formatter_utils import format_rich_text_as_ansi
 from consortium.client.utils.printer_utils import print_success
 
 if TYPE_CHECKING:
@@ -31,11 +30,7 @@ class AgentsInterpreter(BaseConnectedInterpreter):
         interpreter_context: BaseInterpreterContext,
     ):
         super().__init__(
-            prompt=ANSI(
-                format_rich_text_as_ansi(
-                    "[bold white]Consortium ([bold red]Agents[bold white])\n> ",
-                ),
-            ),
+            prompt=HTML("<b>Consortium (<ansired>Agents</ansired>)\n> </b>"),
             commands=COMBINED_AGENTS_INTERPRETER_CORE_COMMANDS,
             client_session=client_session,
             interpreter_context=interpreter_context,

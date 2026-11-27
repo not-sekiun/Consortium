@@ -1,4 +1,4 @@
-from prompt_toolkit import ANSI
+from prompt_toolkit import HTML
 
 from consortium.client.commands.core_commands import CORE_COMMANDS
 from consortium.client.commands.disconnected_interpreter_commands import (
@@ -11,7 +11,6 @@ from consortium.client.repl_interface.base_interpreter import (
 from consortium.client.utils.client_session_command_utils import (
     display_all_client_sessions,
 )
-from consortium.client.utils.formatter_utils import format_rich_text_as_ansi
 
 
 class DisconnectedInterpreter(BaseDisconnectedInterpreter):
@@ -29,7 +28,7 @@ class DisconnectedInterpreter(BaseDisconnectedInterpreter):
             not in ("home", "listeners", "generators", "agents", SESSION_COMMAND.name)
         ] + [SESSION_COMMAND]
         super().__init__(
-            prompt=ANSI(format_rich_text_as_ansi("[bold white]Consortium\n> ")),
+            prompt=HTML("<b>Consortium\n> </b>"),
             commands=combined_disconnected_interpreter_core_commands,
             interpreter_context=interpreter_context,
         )

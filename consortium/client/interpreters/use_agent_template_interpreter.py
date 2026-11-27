@@ -41,9 +41,11 @@ class UseAgentTemplateInterpreter(BaseConnectedInterpreter):
             option["value"] = deepcopy(option["default_value"])
         super().__init__(
             prompt=HTML(
-                f"<b>Consortium (<ansigreen>Generators</ansigreen>: "
-                f"<ansigreen>'{agent_template['name']}' "
-                f"({agent_template['agent_template_id']})</ansigreen>)\n> </b>",
+                "<b>Consortium (<ansigreen>Generators</ansigreen>: "
+                "<ansigreen>'{name}' ({agent_template_id})</ansigreen>)\n> </b>",
+            ).format(
+                name=agent_template["name"],
+                agent_template_id=agent_template["agent_template_id"],
             ),
             commands=(
                 [

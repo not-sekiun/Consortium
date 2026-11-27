@@ -49,10 +49,9 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
 
         super().__init__(
             prompt=HTML(
-                f"<b>Consortium (<ansired>Agents</ansired>: "
-                f"<ansired>'{agent['name']}' "
-                f"({agent['agent_id']})</ansired>)\n> </b>",
-            ),
+                "<b>Consortium (<ansired>Agents</ansired>: "
+                "<ansired>'{name}' ({agent_id})</ansired>)\n> </b>",
+            ).format(name=agent["name"], agent_id=agent["agent_id"]),
             commands=(
                 [
                     command

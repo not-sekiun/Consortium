@@ -34,7 +34,6 @@ class RcCommand(BaseCommand[AnyContext]):
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
         parser.add_argument(
             "resource_file",
-            nargs="?",
             help="File path of the resource file to run commands from.",
         )
 

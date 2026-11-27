@@ -47,6 +47,7 @@ from consortium.client.utils.config_utils import load_aliases_from_json_file
 from consortium.client.utils.environment_utils import (
     print_containerized_working_directory_notice,
 )
+from consortium.client.utils.lifecycle_utils import complete_cleanup
 from consortium.client.utils.printer_utils import (
     print_error,
     print_info,
@@ -195,74 +196,77 @@ class Client:
                         f"signal '{interpreter_signal}' is not supported."
                     )
 
+    async def _disconnect_all_sessions(self) -> None:
+        for client_session in list(
+            self._client_sessions_service.get_all_client_sessions()
+        ):
+            if not client_session.connected:
+                continue
+            try:
+                await self._client_sessions_service.remove_client_session_by_client_session_id(
+                    client_session_id=client_session.client_session_id
+                )
+            except Exception as exc:
+                print_error(
+                    f"Error disconnecting client session {client_session}.", exc=exc
+                )
+
     async def run(self) -> None:
-        client_session = await self._connect()
         try:
-            await display_banner(
-                rest_api=client_session.rest_api
-                if client_session is not None
-                else None,
-            )
-        except RestAPIError as exc:
-            print_error("Failed to display startup banner.", exc=exc)
-        print_containerized_working_directory_notice()
+            client_session = await self._connect()
+            try:
+                await display_banner(
+                    rest_api=client_session.rest_api
+                    if client_session is not None
+                    else None,
+                )
+            except RestAPIError as exc:
+                print_error("Failed to display startup banner.", exc=exc)
+            print_containerized_working_directory_notice()
 
-        # Run the initial interpreter. Either we run a special disconnected interpreter
-        # that can run independently of any client session in the case where a
-        # connection failed, or we run the client session's own interpreter loop for a
-        # successful initial connection.
-        if client_session is None:
-            interpreter_signal = await self._run_disconnected_interpreter()
-        else:
-            interpreter_signal = await self._handle_client_session(
-                client_session=client_session,
-            )
+            # Run the initial interpreter. Either we run a special disconnected interpreter
+            # that can run independently of any client session in the case where a
+            # connection failed, or we run the client session's own interpreter loop for a
+            # successful initial connection.
+            if client_session is None:
+                interpreter_signal = await self._run_disconnected_interpreter()
+            else:
+                interpreter_signal = await self._handle_client_session(
+                    client_session=client_session,
+                )
 
-        # Based on successive client session return statuses decide whether to continue
-        # running client sessions or not.
-        while True:
-            match interpreter_signal:
-                case ExitClientSignal():
-                    return
-                case ExitClientSessionSignal():
-                    interpreter_signal = await self._run_disconnected_interpreter()
-                case SwitchClientSessionSignal() as previous_interpreter_signal:
-                    try:
-                        # The client connection switched to has no guarantee of being
-                        # valid
-                        interpreter_signal = await self._handle_client_session(
-                            client_session=previous_interpreter_signal.client_session
-                        )
-                    except RestAPIError as exc:
-                        print_error(
-                            f"Failed to switch to client session "
-                            f"{previous_interpreter_signal.client_session}.",
-                            exc=exc,
-                        )
-                        print_info(
-                            "Switching to disconnected interpreter due to error raised "
-                            + "while switching client sessions..."
-                        )
+            # Based on successive client session return statuses decide whether to continue
+            # running client sessions or not.
+            while True:
+                match interpreter_signal:
+                    case ExitClientSignal():
+                        return
+                    case ExitClientSessionSignal():
                         interpreter_signal = await self._run_disconnected_interpreter()
-                    # # Catch any fatal errors raised by the client session. If a fatal error
-                    # # occurs in any of the interpreters it is already printed. We catch it
-                    # # here and kill the session.
-                    # except Exception as exc:
-                    #     print_error(
-                    #         f"Unhandled exception occurred while switching to client "
-                    #         f"session {return_status.data['client_session']}.",
-                    #         exc=exc
-                    #     )
-                    #     console.print_exception(show_locals=True)
-                    #     print_info("Removing the faulty client session...")
-                    #     self._client_sessions_service.remove_client_session_by_client_session_id(
-                    #         client_session_id=return_status.data[
-                    #             "client_session"
-                    #         ].client_session_id,
-                    #     )
-                    #     return_status = await DisconnectedInterpreter().run()
-                case _:
-                    raise AssertionError(
-                        "Failed to handle return signal from interpreter. The return "
-                        f"signal '{interpreter_signal}' is not supported."
-                    )
+                    case SwitchClientSessionSignal() as previous_interpreter_signal:
+                        try:
+                            # The client connection switched to has no guarantee of being
+                            # valid
+                            interpreter_signal = await self._handle_client_session(
+                                client_session=previous_interpreter_signal.client_session
+                            )
+                        except RestAPIError as exc:
+                            print_error(
+                                f"Failed to switch to client session "
+                                f"{previous_interpreter_signal.client_session}.",
+                                exc=exc,
+                            )
+                            print_info(
+                                "Switching to disconnected interpreter due to error raised "
+                                + "while switching client sessions..."
+                            )
+                            interpreter_signal = (
+                                await self._run_disconnected_interpreter()
+                            )
+                    case _:
+                        raise AssertionError(
+                            "Failed to handle return signal from interpreter. The return "
+                            f"signal '{interpreter_signal}' is not supported."
+                        )
+        finally:
+            await complete_cleanup(self._disconnect_all_sessions())
