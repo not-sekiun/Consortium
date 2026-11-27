@@ -9,6 +9,7 @@ from prompt_toolkit.document import Document
 
 import consortium.client.client_session as session_module
 import consortium.client.interpreters.agents_interpreter as agents_module
+import consortium.client.repl_interface.base_interpreter as base_interpreter_module
 from consortium.client.client_session import ClientSession
 from consortium.client.exceptions.rest_api_exceptions import RestAPIOperationError
 from consortium.client.interpreters.agents_interpreter import AgentsInterpreter
@@ -515,3 +516,74 @@ async def test_interpreters_infer_completion_collections_from_commands(
     interpreter = _build_interpreter(interpreter_type, session)
 
     assert set(interpreter.completion_collections) == expected
+
+
+async def test_enter_and_loop_skip_redundant_autocomplete_rebuilds_until_sessions_change(
+    session, monkeypatch
+):
+    sessions = [SimpleNamespace(client_session_id="sess-1")]
+    monkeypatch.setattr(
+        base_interpreter_module,
+        "_client_sessions_service",
+        SimpleNamespace(get_all_client_sessions=lambda: list(sessions)),
+    )
+    await session.connect()
+    await session.completion_store.wait_idle()
+
+    interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
+    interpreter.refresh_autocomplete = Mock(wraps=interpreter.refresh_autocomplete)
+
+    await interpreter._enter()
+    interpreter.refresh_autocomplete.assert_called_once()
+    assert _completions_for(interpreter, "session info ") == {"sess-1"}
+
+    interpreter.refresh_autocomplete.reset_mock()
+    await interpreter._loop()
+    await interpreter._loop()
+    interpreter.refresh_autocomplete.assert_not_called()
+
+    sessions.append(SimpleNamespace(client_session_id="sess-2"))
+    await interpreter._loop()
+    interpreter.refresh_autocomplete.assert_called_once()
+    assert _completions_for(interpreter, "session info ") == {"sess-1", "sess-2"}
+
+    interpreter.refresh_autocomplete.reset_mock()
+    await interpreter._loop()
+    interpreter.refresh_autocomplete.assert_not_called()
+
+    await interpreter._exit()
+
+
+async def test_interact_agent_interpreter_enter_refreshes_once_with_capabilities_and_store(
+    session,
+):
+    session.rest_api.get_all_assets.return_value = [{"resource_id": "asset-1"}]
+    await session.connect()
+    await session.completion_store.wait_idle()
+
+    interpreter = InteractAgentInterpreter(
+        client_session=session,
+        repl_state=ReplState(),
+        agent={
+            "name": "agent",
+            "agent_id": "agent",
+            "agent_type": {
+                "agent_capabilities": {
+                    "whoami": {
+                        "name": "whoami",
+                        "description": "Print current user",
+                        "options": {},
+                    }
+                }
+            },
+        },
+    )
+    interpreter.refresh_autocomplete = Mock(wraps=interpreter.refresh_autocomplete)
+
+    await interpreter._enter()
+
+    interpreter.refresh_autocomplete.assert_called_once()
+    assert "whoami" in _completions_for(interpreter, "")
+    assert _completions_for(interpreter, "asset info ") == {"asset-1"}
+
+    await interpreter._exit()
