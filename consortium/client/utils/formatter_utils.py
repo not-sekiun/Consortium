@@ -1,11 +1,23 @@
 import textwrap
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import ValidationError
 from rich.console import Console
 
-from consortium.framework._core.utils import _format_validation_error_location
+
+def _format_validation_error_location(location: Sequence[str | int]) -> str:
+    formatted_location = ""
+    for entry in location:
+        if isinstance(entry, int):
+            formatted_location += f"[{entry}]"
+        elif formatted_location:
+            formatted_location += f".{entry}"
+        else:
+            formatted_location = entry
+
+    return formatted_location
 
 
 # Collapses a pydantic `ValidationError` into a compact, readable multi line string. This

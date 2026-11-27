@@ -10,6 +10,7 @@ from consortium.client.client_config import (
     CLIENT_CONFIG_JSON_FILE,
     CONSORTIUM_ROOT,
     LOGGING_CONFIG_JSON_FILE,
+    get_client_release,
 )
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
 from consortium.client.models.client_models import ClientConfig
@@ -39,6 +40,7 @@ async def _start_client(arguments: argparse.Namespace) -> None:
             model=LoggingConfigModel,
             description="logging configuration",
         )
+        get_client_release()
     except ConfigLoadError as exc:
         print(f"Failed to start client. {exc}")
         return

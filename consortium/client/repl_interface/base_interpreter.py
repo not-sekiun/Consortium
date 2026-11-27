@@ -336,7 +336,7 @@ class BaseConnectedInterpreter(_BaseInterpreter):
 class BaseDisconnectedInterpreter(_BaseInterpreter):
     def _get_bottom_toolbar(self) -> HTML:
         return HTML(
-            "<b><ansired> DISCONNECTED </ansired></b><b> Use the 'connect' "
+            "<b><ansired> DISCONNECTED </ansired></b><b> Use the 'session connect' "
             "command to connect to a server</b>"
         )
 

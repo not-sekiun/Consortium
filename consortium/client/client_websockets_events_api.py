@@ -16,7 +16,7 @@ from consortium.client.exceptions.websockets_api_exceptions import (
     EventTypeNotSubscribedError,
     InvalidEventTypeError,
     InvalidServerWebsocketAPIResponseError,
-    SeverWebsocketsAPIErrorResponseError,
+    ServerWebsocketsAPIErrorResponseError,
     WebsocketsAPIAlreadyConnectedError,
     WebsocketsAPIFailedToConnectError,
     WebsocketsAPIFailedToObtainTicketError,
@@ -381,7 +381,7 @@ class WebsocketsEventsAPI:
                     pending.exception()
                 self._pending_response = None
             if not response["success"]:
-                raise SeverWebsocketsAPIErrorResponseError(
+                raise ServerWebsocketsAPIErrorResponseError(
                     error_message="\n".join(
                         f"{error['code']}: {error['message']}"
                         for error in response["errors"]

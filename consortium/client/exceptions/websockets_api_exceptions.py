@@ -69,7 +69,7 @@ class InvalidServerWebsocketAPIResponseError(WebsocketsAPIError):
         )
 
 
-class SeverWebsocketsAPIErrorResponseError(WebsocketsAPIError):
+class ServerWebsocketsAPIErrorResponseError(WebsocketsAPIError):
     def __init__(self, error_message: str):
         super().__init__(
             "Failed to perform the requested operation over the server's websockets "
