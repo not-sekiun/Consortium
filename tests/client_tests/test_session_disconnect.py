@@ -4,7 +4,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from loguru import logger
 
+import consortium.client.client_session as session_module
 import consortium.client.commands.core_commands.client_session as command_module
 import consortium.client.commands.core_commands.exit as exit_module
 import consortium.client.repl_interface.base_interpreter as interpreter_module
@@ -28,9 +30,13 @@ from consortium.client.models.interpreter_signal_models import (
     ExitClientSessionSignal,
     ExitClientSignal,
 )
+from consortium.client.models.logging_models import LoggerType
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_interpreter import BaseConnectedInterpreter
-from consortium.client.repl_interface.completion_store import CompletionStore
+from consortium.client.repl_interface.completion_store import (
+    CompletionCollection,
+    CompletionStore,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -192,3 +198,77 @@ async def test_exit_continues_other_session_cleanup_after_logout_failure(service
         assert not session.rest_api.logged_in
         assert session.rest_api._session is None
         session._http_session.close.assert_awaited_once()
+
+
+@pytest.mark.parametrize("method_name", ["close", "disconnect"])
+async def test_teardown_runs_all_steps_and_preserves_earlier_failures_in_notes(
+    method_name,
+):
+    session = _session()
+    stop_error = RuntimeError("stop failed")
+    ws_error = OSError("socket close failed")
+    rest_error = RestAPIOperationError(503, "UNAVAILABLE", "rest failed", None)
+    session.completion_store.stop = AsyncMock(side_effect=stop_error)
+    session.websockets_api.close = AsyncMock(side_effect=ws_error)
+    rest_cleanup = AsyncMock(side_effect=rest_error)
+    setattr(session.rest_api, method_name, rest_cleanup)
+
+    with pytest.raises(RestAPIOperationError) as raised:
+        await getattr(session, method_name)()
+
+    assert raised.value is rest_error
+    assert not session.connected
+    session.completion_store.stop.assert_awaited_once_with(unsubscribe=False)
+    session.websockets_api.close.assert_awaited_once()
+    rest_cleanup.assert_awaited_once()
+    assert raised.value.__notes__ == [
+        f"Earlier session teardown step also failed: {stop_error}",
+        f"Earlier session teardown step also failed: {ws_error}",
+    ]
+
+
+async def test_teardown_runs_remaining_steps_on_cancellation():
+    session = _session()
+    stop_error = RuntimeError("stop failed")
+    cancelled = asyncio.CancelledError("cancelled")
+    session.completion_store.stop = AsyncMock(side_effect=stop_error)
+    session.websockets_api.close = AsyncMock(side_effect=cancelled)
+    session.rest_api.close = AsyncMock()
+
+    with pytest.raises(asyncio.CancelledError) as raised:
+        await session.close()
+
+    assert raised.value is cancelled
+    assert not session.connected
+    session.completion_store.stop.assert_awaited_once_with(unsubscribe=False)
+    session.websockets_api.close.assert_awaited_once()
+    session.rest_api.close.assert_awaited_once()
+    assert raised.value.__notes__ == [
+        f"Earlier session teardown step also failed: {stop_error}",
+    ]
+
+
+def test_completion_error_logs_without_printing_for_background_session(monkeypatch):
+    session = ClientSession("user", "password", "localhost", 9999)
+    print_error_mock = Mock()
+    monkeypatch.setattr(session_module, "print_error", print_error_mock)
+    records = []
+    sink_id = logger.add(lambda msg: records.append(msg.record), level="WARNING")
+    error = RestAPIOperationError(503, "UNAVAILABLE", "Try later", None)
+    try:
+        session._completion_data_error(CompletionCollection.ASSETS, error)
+        assert len(records) == 1
+        assert records[0]["extra"]["logger_type"] == LoggerType.CLIENT_SESSION_LOGGER
+        assert records[0]["extra"]["logger_name"] == str(session)
+        assert "Failed to refresh assets completion data." in records[0]["message"]
+        print_error_mock.assert_not_called()
+
+        session.completion_store.add_change_listener(lambda _collection: None)
+        session._completion_data_error(CompletionCollection.ASSETS, error)
+        assert len(records) == 2
+        print_error_mock.assert_called_once_with(
+            "Failed to refresh assets completion data.",
+            exc=error,
+        )
+    finally:
+        logger.remove(sink_id)
