@@ -154,5 +154,5 @@ async def get_public_ip(*, timeout_seconds: float = 5.0) -> str | None:
             async with session.get("https://api.ipify.org") as response:
                 response.raise_for_status()
                 return await response.text()
-    except (aiohttp.ClientError, TimeoutError):
+    except aiohttp.ClientError, TimeoutError:
         return None
