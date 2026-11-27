@@ -53,6 +53,10 @@ async def test_generator_entry_displays_lists_only_in_generator_context(
         get_all_assets=AsyncMock(return_value=[]),
         get_all_artifacts=AsyncMock(return_value=[]),
         get_all_payloads=AsyncMock(return_value=[]),
+        get_all_agents=AsyncMock(return_value=[]),
+        get_all_agent_tasks=AsyncMock(return_value=[]),
+        get_all_listeners=AsyncMock(return_value=[]),
+        get_all_listener_templates=AsyncMock(return_value=[]),
         get_all_agent_generators=AsyncMock(return_value=generators),
         get_all_agent_templates=AsyncMock(return_value=templates),
     )
@@ -64,6 +68,7 @@ async def test_generator_entry_displays_lists_only_in_generator_context(
         completion_store=CompletionStore(rest_api, websockets_api),
     )
     monkeypatch.setattr(base_module, "print_error", Mock())
+    await session.completion_store.start()
     interpreter = (
         GeneratorsInterpreter(client_session=session, repl_state=ReplState())
         if shows_listing
@@ -75,34 +80,37 @@ async def test_generator_entry_displays_lists_only_in_generator_context(
     )
 
     try:
-        await interpreter._enter()
+        try:
+            await interpreter._enter()
 
-        output = capsys.readouterr().out
-        if shows_listing:
-            assert "Agent Generators" in output
-            assert "GenOne" in output
-            assert "Agent Templates" in output
-            assert "TplOne" in output
-        else:
-            assert output == ""
+            output = capsys.readouterr().out
+            if shows_listing:
+                assert "Agent Generators" in output
+                assert "GenOne" in output
+                assert "Agent Templates" in output
+                assert "TplOne" in output
+            else:
+                assert output == ""
 
-        await interpreter.client_session.completion_store.wait_idle()
-        resolutions = interpreter.client_session.completion_store.get_resolutions(
-            [
-                CompletionCollection.AGENT_GENERATORS,
-                CompletionCollection.AGENT_TEMPLATES,
-            ]
-        )
-        assert resolutions[Autocomplete.AGENT_GENERATOR_ID] == ["gen-1"]
-        assert resolutions[Autocomplete.AGENT_TEMPLATE_ID] == ["tpl-1"]
-        base_module.print_error.assert_not_called()
-        session.websockets_api.subscribe_to_events.assert_awaited_once()
+            await session.completion_store.wait_idle()
+            resolutions = session.completion_store.get_resolutions(
+                [
+                    CompletionCollection.AGENT_GENERATORS,
+                    CompletionCollection.AGENT_TEMPLATES,
+                ]
+            )
+            assert resolutions[Autocomplete.AGENT_GENERATOR_ID] == ["gen-1"]
+            assert resolutions[Autocomplete.AGENT_TEMPLATE_ID] == ["tpl-1"]
+            base_module.print_error.assert_not_called()
+            session.websockets_api.subscribe_to_events.assert_awaited_once()
 
-        await interpreter._loop()
-        assert capsys.readouterr().out == ""
+            await interpreter._loop()
+            assert capsys.readouterr().out == ""
+        finally:
+            await interpreter._exit()
+
+        session.websockets_api.unsubscribe_from_events.assert_not_awaited()
+        assert session.completion_store.is_active
+        assert interpreter._event_handlers == {}
     finally:
-        await interpreter._exit()
-
-    session.websockets_api.unsubscribe_from_events.assert_awaited_once()
-    assert not interpreter.client_session.completion_store.is_active
-    assert interpreter._event_handlers == {}
+        await session.completion_store.stop()
