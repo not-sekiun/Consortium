@@ -358,3 +358,70 @@ def test_get_collections_for_autocompletes_maps_store_sentinels_and_ignores_loca
         CompletionCollection.AGENT_GENERATORS,
         CompletionCollection.ASSETS,
     )
+
+
+async def test_start_defaults_to_all_collections(completion):
+    store, rest, events = completion
+    await store.start()
+    await store.wait_idle()
+
+    rest.get_all_assets.assert_awaited_once()
+    rest.get_all_artifacts.assert_awaited_once()
+    rest.get_all_payloads.assert_awaited_once()
+    rest.get_all_agents.assert_awaited_once()
+    rest.get_all_agent_tasks.assert_awaited_once()
+    rest.get_all_listeners.assert_awaited_once()
+    rest.get_all_listener_templates.assert_awaited_once()
+    rest.get_all_agent_generators.assert_awaited_once()
+    rest.get_all_agent_templates.assert_awaited_once()
+    assert {
+        "ASSET_CREATED",
+        "AGENT_REGISTERED",
+        "LISTENER_CREATED",
+    } <= events.handlers.keys()
+    await store.stop()
+
+
+async def test_change_listeners_receive_updates_until_removed(completion):
+    store, rest, events = completion
+    listener = Mock()
+    store.add_change_listener(listener)
+    store.add_change_listener(listener)
+
+    await store.start([CompletionCollection.ASSETS])
+    await store.wait_idle()
+    listener.assert_called_once_with(CompletionCollection.ASSETS)
+
+    listener.reset_mock()
+    store.remove_change_listener(listener)
+    store.remove_change_listener(listener)
+    rest.get_all_assets.return_value = [{"resource_id": "asset-2"}]
+    await events.emit("ASSET_CREATED")
+    await store.wait_idle()
+    listener.assert_not_called()
+    await store.stop()
+
+
+async def test_stop_without_unsubscribe_cancels_refresh_without_unsubscribing(
+    completion,
+):
+    store, rest, events = completion
+    fetching = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def fetch():
+        fetching.set()
+        try:
+            await asyncio.Future()
+        finally:
+            cancelled.set()
+
+    rest.get_all_agents.side_effect = fetch
+    await store.start([CompletionCollection.AGENTS])
+    await fetching.wait()
+
+    await store.stop(unsubscribe=False)
+
+    assert not store.is_active
+    assert cancelled.is_set()
+    assert "AGENT_REGISTERED" in events.handlers

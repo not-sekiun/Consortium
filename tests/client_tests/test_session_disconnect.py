@@ -30,6 +30,7 @@ from consortium.client.models.interpreter_signal_models import (
 )
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_interpreter import BaseConnectedInterpreter
+from consortium.client.repl_interface.completion_store import CompletionStore
 
 pytestmark = pytest.mark.anyio
 
@@ -59,7 +60,7 @@ def _session(logout_error=None):
     session.connected = True
     session.rest_api = rest
     session.websockets_api = websocket
-    session.completion_store = None
+    session.completion_store = CompletionStore(rest, websocket)
     session._http_session = http_session
     return session
 

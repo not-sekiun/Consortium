@@ -214,6 +214,7 @@ class BaseConnectedInterpreter(_BaseInterpreter):
     ):
         self.client_session = client_session
         self._event_handlers: dict[str, EventHandler] = {}
+        self._completion_collections: tuple[CompletionCollection, ...] | None = None
 
         commands_list = list(commands)
         registered_command_names = {command.name for command in commands_list}
@@ -230,12 +231,22 @@ class BaseConnectedInterpreter(_BaseInterpreter):
             repl_state=repl_state,
         )
 
-    # Inferred from registered commands so subscriptions cannot drift from completions.
+    def register_command(self, command: CommandSpec, *, refresh: bool = True) -> None:
+        self._completion_collections = None
+        super().register_command(command, refresh=refresh)
+
+    def unregister_command(self, name: str, *, refresh: bool = True) -> None:
+        self._completion_collections = None
+        super().unregister_command(name, refresh=refresh)
+
+    # Inferred from registered commands and cached until commands change.
     @property
     def completion_collections(self) -> tuple[CompletionCollection, ...]:
-        return get_collections_for_autocompletes(
-            self.command_registry.get_autocompletes()
-        )
+        if self._completion_collections is None:
+            self._completion_collections = get_collections_for_autocompletes(
+                self.command_registry.get_autocompletes()
+            )
+        return self._completion_collections
 
     def _get_bottom_toolbar(self) -> HTML:
         # format() escapes values, so names containing markup cannot break the HTML.
@@ -269,26 +280,18 @@ class BaseConnectedInterpreter(_BaseInterpreter):
             )
         )
 
-    def _completion_data_changed(self, _collection: CompletionCollection) -> None:
-        self.refresh_autocomplete()
-
-    def _completion_data_error(
-        self, collection: CompletionCollection, exc: Exception
-    ) -> None:
-        print_error(
-            f"Failed to refresh {collection.replace('_', ' ')} completion data.",
-            exc=exc,
-        )
+    def _completion_data_changed(self, collection: CompletionCollection) -> None:
+        if collection in self.completion_collections:
+            self.refresh_autocomplete()
 
     def get_event_handlers(self) -> dict[str, EventHandler]:
         return {}
 
     async def _enter(self) -> None:
-        await self.client_session.completion_store.start(
-            self.completion_collections,
-            on_change=self._completion_data_changed,
-            on_error=self._completion_data_error,
+        self.client_session.completion_store.add_change_listener(
+            self._completion_data_changed
         )
+        self.refresh_autocomplete()
         event_handlers = self.get_event_handlers()
         if event_handlers:
             await self.client_session.websockets_api.subscribe_to_events(event_handlers)
@@ -300,7 +303,12 @@ class BaseConnectedInterpreter(_BaseInterpreter):
         await run_cleanup_steps(
             super()._exit,
             self._unsubscribe_event_handlers,
-            self.client_session.completion_store.stop,
+            self._remove_completion_listener,
+        )
+
+    async def _remove_completion_listener(self) -> None:
+        self.client_session.completion_store.remove_change_listener(
+            self._completion_data_changed
         )
 
     async def _unsubscribe_event_handlers(self) -> None:

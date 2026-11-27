@@ -155,12 +155,27 @@ class CompletionStore:
         self._refresh_task: asyncio.Task[None] | None = None
         self._on_change: Callable[[CompletionCollection], None] | None = None
         self._on_error: Callable[[CompletionCollection, Exception], None] | None = None
+        self._change_listeners: list[Callable[[CompletionCollection], None]] = []
         self._active = False
         self._generation = 0
 
     @property
     def is_active(self) -> bool:
         return self._active
+
+    def add_change_listener(
+        self, listener: Callable[[CompletionCollection], None]
+    ) -> None:
+        if listener not in self._change_listeners:
+            self._change_listeners.append(listener)
+
+    def remove_change_listener(
+        self, listener: Callable[[CompletionCollection], None]
+    ) -> None:
+        try:
+            self._change_listeners.remove(listener)
+        except ValueError:
+            pass
 
     def get_resolutions(
         self, collections: Iterable[CompletionCollection]
@@ -186,7 +201,7 @@ class CompletionStore:
 
     async def start(
         self,
-        collections: Iterable[CompletionCollection],
+        collections: Iterable[CompletionCollection] = tuple(CompletionCollection),
         on_change: Callable[[CompletionCollection], None] | None = None,
         on_error: Callable[[CompletionCollection, Exception], None] | None = None,
     ) -> None:
@@ -242,6 +257,8 @@ class CompletionStore:
                     self._snapshots[key] = snapshot
                     if self._on_change is not None:
                         self._on_change(key)
+                    for listener in tuple(self._change_listeners):
+                        listener(key)
                 # Events during a fetch re-mark the collection dirty for another pass.
         finally:
             if self._generation == generation:
@@ -251,7 +268,7 @@ class CompletionStore:
         while self._refresh_task is not None:
             await asyncio.shield(self._refresh_task)
 
-    async def stop(self) -> None:
+    async def stop(self, *, unsubscribe: bool = True) -> None:
         self._active = False
         self._generation += 1
         self._dirty.clear()
@@ -268,7 +285,7 @@ class CompletionStore:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
-        if handlers and self._websockets_api.connected:
+        if unsubscribe and handlers and self._websockets_api.connected:
             try:
                 await self._websockets_api.unsubscribe_from_events(handlers)
             except Exception as exc:

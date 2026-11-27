@@ -131,7 +131,7 @@ async def test_closed_rest_transport_can_reconnect(rest_transport, monkeypatch):
     assert session.closed
 
 
-@pytest.mark.parametrize("failure_phase", ["rest", "websocket"])
+@pytest.mark.parametrize("failure_phase", ["rest", "websocket", "completion_store"])
 @pytest.mark.parametrize("error_type", [RuntimeError, asyncio.CancelledError])
 async def test_partial_session_connection_rolls_back_both_transports(
     monkeypatch, failure_phase, error_type
@@ -139,9 +139,20 @@ async def test_partial_session_connection_rolls_back_both_transports(
     rest = SimpleNamespace(
         connect=AsyncMock(), close=AsyncMock(), json_web_token="token"
     )
-    websocket = SimpleNamespace(connect=AsyncMock(), close=AsyncMock())
+    websocket = SimpleNamespace(
+        connect=AsyncMock(),
+        close=AsyncMock(),
+        subscribe_to_events=AsyncMock(),
+        unsubscribe_from_events=AsyncMock(),
+        connected=False,
+    )
     cause = error_type("failed")
-    (rest if failure_phase == "rest" else websocket).connect.side_effect = cause
+    if failure_phase == "rest":
+        rest.connect.side_effect = cause
+    elif failure_phase == "websocket":
+        websocket.connect.side_effect = cause
+    else:
+        websocket.subscribe_to_events.side_effect = cause
     monkeypatch.setattr(session_module, "RestAPI", Mock(return_value=rest))
     monkeypatch.setattr(
         session_module, "WebsocketsEventsAPI", Mock(return_value=websocket)
@@ -152,7 +163,58 @@ async def test_partial_session_connection_rolls_back_both_transports(
     assert raised.value is cause
     rest.close.assert_awaited_once()
     websocket.close.assert_awaited_once()
+    assert not session.completion_store.is_active
     assert not session.connected
+
+
+async def test_session_connect_starts_completion_store_and_disconnect_stops_it(
+    monkeypatch,
+):
+    rest = SimpleNamespace(
+        connect=AsyncMock(),
+        close=AsyncMock(),
+        disconnect=AsyncMock(),
+        json_web_token="token",
+        **{
+            method: AsyncMock(return_value=[])
+            for method in (
+                "get_all_assets",
+                "get_all_artifacts",
+                "get_all_payloads",
+                "get_all_agents",
+                "get_all_agent_tasks",
+                "get_all_listeners",
+                "get_all_listener_templates",
+                "get_all_agent_generators",
+                "get_all_agent_templates",
+            )
+        },
+    )
+    websocket = SimpleNamespace(
+        connect=AsyncMock(),
+        close=AsyncMock(),
+        subscribe_to_events=AsyncMock(),
+        unsubscribe_from_events=AsyncMock(),
+        connected=True,
+    )
+    monkeypatch.setattr(session_module, "RestAPI", Mock(return_value=rest))
+    monkeypatch.setattr(
+        session_module, "WebsocketsEventsAPI", Mock(return_value=websocket)
+    )
+    session = ClientSession("user", "password", "localhost", 9999)
+
+    await session.connect()
+    assert session.connected
+    assert session.completion_store.is_active
+    websocket.subscribe_to_events.assert_awaited_once()
+    await session.completion_store.wait_idle()
+
+    await session.disconnect()
+    assert not session.connected
+    assert not session.completion_store.is_active
+    websocket.unsubscribe_from_events.assert_not_awaited()
+    websocket.close.assert_awaited_once()
+    rest.disconnect.assert_awaited_once()
 
 
 async def test_session_disconnect_attempts_both_transports_and_registry_removes_failed_logout():
@@ -160,6 +222,7 @@ async def test_session_disconnect_attempts_both_transports_and_registry_removes_
     session.client_session_id = "session"
     session.connected = True
     error = RestAPIOperationError(503, "UNAVAILABLE", "Unavailable", None)
+    session.completion_store = SimpleNamespace(stop=AsyncMock())
     session.websockets_api = SimpleNamespace(
         close=AsyncMock(side_effect=OSError("socket close failed"))
     )
@@ -171,6 +234,7 @@ async def test_session_disconnect_attempts_both_transports_and_registry_removes_
     assert raised.value is error
     assert service.get_all_client_sessions() == []
     assert not session.connected
+    session.completion_store.stop.assert_awaited_once_with(unsubscribe=False)
     session.rest_api.disconnect.assert_awaited_once()
 
 
@@ -322,9 +386,20 @@ def _listening_interpreter():
     websocket = create_autospec(WebsocketsEventsAPI, instance=True)
     websocket.connected = True
     rest_api = SimpleNamespace(
-        get_all_assets=AsyncMock(return_value=[]),
-        get_all_artifacts=AsyncMock(return_value=[]),
-        get_all_payloads=AsyncMock(return_value=[]),
+        **{
+            method: AsyncMock(return_value=[])
+            for method in (
+                "get_all_assets",
+                "get_all_artifacts",
+                "get_all_payloads",
+                "get_all_agents",
+                "get_all_agent_tasks",
+                "get_all_listeners",
+                "get_all_listener_templates",
+                "get_all_agent_generators",
+                "get_all_agent_templates",
+            )
+        }
     )
     session = SimpleNamespace(
         rest_api=rest_api,
@@ -359,57 +434,81 @@ async def test_interpreter_cleanup_runs_after_every_exit(monkeypatch, phase):
 
 async def test_subscriptions_and_exit_hook_all_get_cleanup_after_unsubscribe_failure():
     instance, websocket = _listening_interpreter()
-    websocket.unsubscribe_from_events.side_effect = [OSError("failed"), None]
-    instance.on_exit = AsyncMock()
-    await instance._enter()
-    await instance.client_session.completion_store.wait_idle()
-    with pytest.raises(OSError):
-        await instance._exit()
-    assert websocket.unsubscribe_from_events.await_count == 2
-    instance.on_exit.assert_awaited_once()
-    assert not instance.client_session.completion_store.is_active
-    assert instance._event_handlers == {}
+    store = instance.client_session.completion_store
+    await store.start()
+    await store.wait_idle()
+    try:
+        websocket.unsubscribe_from_events.side_effect = OSError("failed")
+        instance.on_exit = AsyncMock()
+        await instance._enter()
+        assert instance._completion_data_changed in store._change_listeners
+        with pytest.raises(OSError):
+            await instance._exit()
+        assert websocket.unsubscribe_from_events.await_count == 1
+        instance.on_exit.assert_awaited_once()
+        assert store.is_active
+        assert instance._completion_data_changed not in store._change_listeners
+        assert instance._event_handlers == {}
+    finally:
+        websocket.unsubscribe_from_events.side_effect = None
+        await store.stop()
 
 
 async def test_exit_hook_runs_before_session_resources_are_released():
     instance, websocket = _listening_interpreter()
     store = instance.client_session.completion_store
-    seen = {}
-
-    async def on_exit():
-        seen["unsubscribed"] = websocket.unsubscribe_from_events.await_count
-        seen["store_active"] = store.is_active
-
-    instance.on_exit = on_exit
-    await instance._enter()
+    await store.start()
     await store.wait_idle()
-    await instance._exit()
-    assert seen == {"unsubscribed": 0, "store_active": True}
-    assert websocket.unsubscribe_from_events.await_count == 2
+    try:
+        seen = {}
+
+        async def on_exit():
+            seen["unsubscribed"] = websocket.unsubscribe_from_events.await_count
+            seen["listener_attached"] = (
+                instance._completion_data_changed in store._change_listeners
+            )
+
+        instance.on_exit = on_exit
+        await instance._enter()
+        await instance._exit()
+        assert seen == {"unsubscribed": 0, "listener_attached": True}
+        assert websocket.unsubscribe_from_events.await_count == 1
+        assert store.is_active
+        assert instance._completion_data_changed not in store._change_listeners
+    finally:
+        await store.stop()
 
 
 async def test_exit_raises_every_cleanup_failure(monkeypatch):
     instance, websocket = _listening_interpreter()
-    hook_error = RuntimeError("hook failed")
-    unsubscribe_error = OSError("unsubscribe failed")
-    instance.on_exit = AsyncMock(side_effect=hook_error)
-    websocket.unsubscribe_from_events.side_effect = [unsubscribe_error, None]
-    await instance._enter()
-    await instance.client_session.completion_store.wait_idle()
-    with pytest.raises(ExceptionGroup) as raised:
-        await instance._exit()
-    assert raised.value.exceptions == (hook_error, unsubscribe_error)
-    assert not instance.client_session.completion_store.is_active
+    store = instance.client_session.completion_store
+    await store.start()
+    await store.wait_idle()
+    try:
+        hook_error = RuntimeError("hook failed")
+        unsubscribe_error = OSError("unsubscribe failed")
+        instance.on_exit = AsyncMock(side_effect=hook_error)
+        websocket.unsubscribe_from_events.side_effect = unsubscribe_error
+        await instance._enter()
+        with pytest.raises(ExceptionGroup) as raised:
+            await instance._exit()
+        assert raised.value.exceptions == (hook_error, unsubscribe_error)
+        assert store.is_active
+        assert instance._completion_data_changed not in store._change_listeners
 
-    monkeypatch.setattr(interpreter_module, "print_error", Mock())
-    instance._run_repl_loop = AsyncMock(return_value=SwitchHomeInterpreterSignal())
-    await instance._enter()
-    websocket.unsubscribe_from_events.side_effect = [unsubscribe_error, None]
-    await instance.run()
-    reported = [
-        call.kwargs["exc"] for call in interpreter_module.print_error.call_args_list
-    ]
-    assert reported == [hook_error, unsubscribe_error]
+        monkeypatch.setattr(interpreter_module, "print_error", Mock())
+        instance._run_repl_loop = AsyncMock(return_value=SwitchHomeInterpreterSignal())
+        await instance._enter()
+        websocket.unsubscribe_from_events.side_effect = unsubscribe_error
+        await instance.run()
+        reported = [
+            call.kwargs["exc"] for call in interpreter_module.print_error.call_args_list
+        ]
+        assert reported == [hook_error, unsubscribe_error]
+        assert instance._completion_data_changed not in store._change_listeners
+    finally:
+        websocket.unsubscribe_from_events.side_effect = None
+        await store.stop()
 
 
 @pytest.mark.parametrize("phase", ["prompt", "operation"])

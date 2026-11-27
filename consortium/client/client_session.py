@@ -10,7 +10,11 @@ from consortium.client.exceptions.client_session_exceptions import (
     ClientSessionNotConnectedError,
 )
 from consortium.client.exceptions.rest_api_exceptions import RestAPINotLoggedInError
-from consortium.client.repl_interface.completion_store import CompletionStore
+from consortium.client.repl_interface.completion_store import (
+    CompletionCollection,
+    CompletionStore,
+)
+from consortium.client.utils.printer_utils import print_error
 
 
 class ClientSession:
@@ -49,6 +53,14 @@ class ClientSession:
     def __str__(self) -> str:
         return f"'{self.name}' ({self.client_session_id})"
 
+    def _completion_data_error(
+        self, collection: CompletionCollection, exc: Exception
+    ) -> None:
+        print_error(
+            f"Failed to refresh {collection.replace('_', ' ')} completion data.",
+            exc=exc,
+        )
+
     async def connect(self):
         if self.connected:
             raise ClientSessionAlreadyConnectedError
@@ -61,6 +73,7 @@ class ClientSession:
                     remote_port=self.remote_port,
                 )
             await self.websockets_api.connect(rest_api=self.rest_api)
+            await self.completion_store.start(on_error=self._completion_data_error)
         except BaseException as exc:
             try:
                 await self.close()
@@ -72,22 +85,29 @@ class ClientSession:
         self.connected = True
 
     async def close(self) -> None:
+        # Skip websocket unsubscribes since the socket is closed immediately after.
         try:
-            await self.websockets_api.close()
+            await self.completion_store.stop(unsubscribe=False)
         finally:
             try:
-                await self.rest_api.close()
+                await self.websockets_api.close()
             finally:
-                self.connected = False
+                try:
+                    await self.rest_api.close()
+                finally:
+                    self.connected = False
 
     async def disconnect(self) -> None:
         if not self.connected:
             raise ClientSessionNotConnectedError
 
         try:
-            await self.websockets_api.close()
+            await self.completion_store.stop(unsubscribe=False)
         finally:
             try:
-                await self.rest_api.disconnect()
+                await self.websockets_api.close()
             finally:
-                self.connected = False
+                try:
+                    await self.rest_api.disconnect()
+                finally:
+                    self.connected = False
