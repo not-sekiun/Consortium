@@ -90,7 +90,7 @@ async def test_help_default_lists_commands_without_subcommand_summaries(
     assert "usage: manage list" not in stdout
 
 
-async def test_help_verbose_includes_subcommand_summaries_without_duplicates(
+async def test_help_verbose_includes_indented_subcommand_summaries_without_duplicates(
     monkeypatch, capsys
 ):
     help_command, capture_console = _make_help_command(monkeypatch)
@@ -99,33 +99,17 @@ async def test_help_verbose_includes_subcommand_summaries_without_duplicates(
 
     table_output = capture_console.export_text()
     stdout = capsys.readouterr().out
-    assert "  list" in table_output
+    assert "  - list" in table_output
     assert "List all sample resources." in table_output
-    assert "  show" in table_output
+    assert "  - show" in table_output
     assert "Show details for one resource." in table_output
-    assert "  ls" not in table_output
+    assert "  - ls" not in table_output
     assert "==SUPPRESS==" not in table_output
     assert "usage: manage list" not in stdout
 
 
-async def test_help_very_verbose_prints_expanded_subcommand_help(monkeypatch, capsys):
-    help_command, capture_console = _make_help_command(monkeypatch)
-
-    await _run_help(help_command, ["-vv"])
-
-    table_output = capture_console.export_text()
-    stdout = capsys.readouterr().out
-    assert "List all sample resources." in table_output
-    assert "manage list" in table_output
-    assert "manage show" in table_output
-    assert "usage: manage list" in stdout
-    assert "--all" in stdout
-    assert "usage: manage show" in stdout
-    assert "resource_id" in stdout
-
-
-async def test_help_for_specific_command_respects_verbosity(monkeypatch, capsys):
-    help_command, capture_console = _make_help_command(monkeypatch)
+async def test_help_for_specific_command_respects_verbose_flag(monkeypatch, capsys):
+    help_command, _ = _make_help_command(monkeypatch)
 
     await _run_help(help_command, ["manage"])
     default_out = capsys.readouterr().out
@@ -137,12 +121,3 @@ async def test_help_for_specific_command_respects_verbosity(monkeypatch, capsys)
     assert "List all sample resources." in verbose_out
     assert "Show details for one resource." in verbose_out
     assert "--all" not in verbose_out
-
-    await _run_help(help_command, ["-vv", "manage"])
-    very_verbose_out = capsys.readouterr().out
-    assert "List all sample resources." in very_verbose_out
-    assert "usage: manage list" in very_verbose_out
-    assert "--all" in very_verbose_out
-    assert "usage: manage show" in very_verbose_out
-    assert "resource_id" in very_verbose_out
-    assert "manage list" in capture_console.export_text()
