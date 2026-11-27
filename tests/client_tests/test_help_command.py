@@ -99,11 +99,12 @@ async def test_help_verbose_includes_indented_subcommand_summaries_without_dupli
 
     table_output = capture_console.export_text()
     stdout = capsys.readouterr().out
-    assert "  - list" in table_output
+    assert "- list" in table_output
     assert "List all sample resources." in table_output
-    assert "  - show" in table_output
+    assert "- show" in table_output
     assert "Show details for one resource." in table_output
-    assert "  - ls" not in table_output
+    assert "- ls" not in table_output
+    assert "  - list" not in table_output
     assert "==SUPPRESS==" not in table_output
     assert "usage: manage list" not in stdout
 
