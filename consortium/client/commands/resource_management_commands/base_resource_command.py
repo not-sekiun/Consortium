@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-import pathlib
-import shutil
-import tempfile
+import uuid
+import zipfile
 from abc import ABC, abstractmethod
 from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 from collections.abc import AsyncGenerator
@@ -17,6 +16,11 @@ from consortium.client.models.interpreter_signal_models import (
     InterpreterSignal,
 )
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
+from consortium.client.utils.archive_utils import (
+    UnsafeArchiveError,
+    extract_zip_archive_to_directory,
+    resolve_download_output_path,
+)
 from consortium.client.utils.formatter_utils import (
     format_argparse_epilog,
     format_datetime_as_human_readable_str,
@@ -27,9 +31,11 @@ from consortium.client.utils.printer_utils import (
     print_error,
     print_info,
     print_success,
+    print_warning,
 )
 from consortium.client.utils.repository_resource_command_utils import (
     download_resource_stream_to_file,
+    verify_downloaded_resource_checksum,
 )
 
 if TYPE_CHECKING:
@@ -139,6 +145,11 @@ class BaseRepositoryResourceCommand(BaseConnectedCommand, ABC):
                 f"(disabled by default). Does not decompress {self.resource_plural} explicitly marked "
                 "as files even if they are zip archives."
             ),
+            action="store_true",
+        )
+        parser_download.add_argument(
+            "--skip-checksum",
+            help="Skip MD5 checksum verification after downloading (disabled by default).",
             action="store_true",
         )
 
@@ -333,49 +344,97 @@ class BaseRepositoryResourceCommand(BaseConnectedCommand, ABC):
         resource_id = parsed_args.resource_id[0]
         resource = await self._get_resource_by_id(rest_api, resource_id)
 
-        output_file_path = pathlib.Path(
-            parsed_args.output
-            if parsed_args.output
-            else (
-                str(resource["name"])
-                if not resource["is_directory"]
-                else str(resource["name"]) + ".zip"
-            ),
-        ).resolve()
+        should_decompress = bool(resource["is_directory"] and parsed_args.decompress)
+        output_path = resolve_download_output_path(
+            resource_name=str(resource["name"]),
+            resource_id=str(resource["resource_id"]),
+            is_directory=bool(resource["is_directory"]),
+            output_arg=parsed_args.output,
+            decompress=should_decompress,
+        )
 
-        if output_file_path.exists():
-            if output_file_path.is_dir():
+        if output_path.exists():
+            if output_path.is_dir():
                 print_error(
-                    f"Cannot download {self.name} to '{output_file_path}' because a "
+                    f"Cannot download {self.name} to '{output_path}' because a "
                     f"directory already exists at that path"
                 )
                 return ContinueSignal()
             if not parsed_args.overwrite:
                 print_error(
-                    f"Cannot download {self.name} to '{output_file_path}' because a file "
+                    f"Cannot download {self.name} to '{output_path}' because a file "
                     f"already exists at that path (use -w/--overwrite to overwrite "
                     f"it)"
                 )
                 return ContinueSignal()
 
-        print_info(
-            f"Downloading {self.name} {'directory' if resource['is_directory'] else 'file'} "
-            f"'{resource['name']}' ({resource['resource_id']}) to '{output_file_path}'..."
+        download_file_path = (
+            output_path.with_name(f".{output_path.name}.{uuid.uuid4().hex}.zip")
+            if should_decompress
+            else output_path
         )
-        await download_resource_stream_to_file(
-            resource_stream=self._download_resource_by_id(rest_api, resource_id),
-            output_file_path=output_file_path,
-            total_size_bytes=resource["size"],
-        )
-        print_success(f"Finished downloading {self.name}")
 
-        if resource["is_directory"] and parsed_args.decompress:
-            print_info(f"Decompressing {self.name} directory: '{output_file_path}'")
-            with tempfile.TemporaryDirectory() as temp_dir:
-                shutil.unpack_archive(output_file_path, temp_dir)
-                output_file_path.unlink()
-                shutil.move(temp_dir, output_file_path)
-            print_success(f"Finished decompressing {self.name}")
+        try:
+            print_info(
+                f"Downloading {self.name} {'directory' if resource['is_directory'] else 'file'} "
+                f"'{resource['name']}' ({resource['resource_id']}) to '{output_path}'..."
+            )
+            downloaded_md5 = await download_resource_stream_to_file(
+                resource_stream=self._download_resource_by_id(rest_api, resource_id),
+                output_file_path=download_file_path,
+                total_size_bytes=resource["size"],
+            )
+            print_success(f"Finished downloading {self.name}")
+
+            if not parsed_args.skip_checksum:
+                result = await verify_downloaded_resource_checksum(
+                    output_file_path=download_file_path,
+                    expected_md5=resource.get("md5_checksum"),
+                    is_directory=bool(resource["is_directory"]),
+                    downloaded_file_md5=downloaded_md5
+                    if not resource["is_directory"]
+                    else None,
+                )
+                if result.skipped_reason is not None:
+                    print_warning(
+                        f"Skipping MD5 checksum verification for {self.name} "
+                        f"'{resource['name']}' ({resource['resource_id']}): "
+                        f"{result.skipped_reason}."
+                    )
+                elif result.error is not None:
+                    print_warning(
+                        f"Could not verify MD5 checksum for {self.name} "
+                        f"'{resource['name']}' ({resource['resource_id']}): "
+                        f"{result.error}. Keeping downloaded {self.name}."
+                    )
+                elif not result.matched:
+                    print_warning(
+                        f"MD5 checksum mismatch for {self.name} '{resource['name']}' "
+                        f"({resource['resource_id']}): expected {result.expected}, "
+                        f"got {result.actual}. Keeping downloaded {self.name} at "
+                        f"'{output_path}'."
+                    )
+                else:
+                    print_success(f"Verified MD5 checksum ({result.actual})")
+
+            if should_decompress:
+                print_info(f"Decompressing {self.name} directory to '{output_path}'...")
+                try:
+                    await extract_zip_archive_to_directory(
+                        archive_file_path=download_file_path,
+                        output_directory_path=output_path,
+                        overwrite_existing_file=parsed_args.overwrite,
+                    )
+                except (UnsafeArchiveError, zipfile.BadZipFile) as exc:
+                    print_error(
+                        f"Failed to decompress {self.name} '{resource['name']}' "
+                        f"({resource['resource_id']}): {exc}"
+                    )
+                    return ContinueSignal()
+                print_success(f"Finished decompressing {self.name} to '{output_path}'")
+        finally:
+            if should_decompress:
+                download_file_path.unlink(missing_ok=True)
 
         return ContinueSignal()
 

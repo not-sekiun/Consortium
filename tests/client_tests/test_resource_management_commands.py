@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import io
 import pathlib
+import zipfile
 from argparse import Namespace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -344,7 +346,10 @@ async def test_resource_commands_missing_resolutions_and_mutations():
 
 
 @pytest.mark.anyio
-async def test_resource_download_and_asset_upload(tmp_path: pathlib.Path):
+async def test_resource_download_and_asset_upload(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.chdir(tmp_path)
     cmd = AssetCommand()
     rest_api = AsyncMock()
     context = _make_context(rest_api)
@@ -360,6 +365,7 @@ async def test_resource_download_and_asset_upload(tmp_path: pathlib.Path):
         "name": "sample.bin",
         "size": 13,
         "is_directory": False,
+        "md5_checksum": "d41d8cd98f00b204e9800998ecf8427e",
     }
 
     target_file = tmp_path / "sample.bin"
@@ -369,6 +375,7 @@ async def test_resource_download_and_asset_upload(tmp_path: pathlib.Path):
         output=str(target_file),
         overwrite=False,
         decompress=False,
+        skip_checksum=False,
     )
     await cmd.run(context)
     assert target_file.read_bytes() == b"payload-bytes"
@@ -430,3 +437,267 @@ async def test_resource_download_and_asset_upload(tmp_path: pathlib.Path):
     )
     await cmd.run(context)
     assert rest_api.upload_asset.call_args.kwargs["is_directory"] is True
+
+
+@pytest.mark.parametrize(
+    "command_cls",
+    [AssetCommand, ArtifactCommand, PayloadCommand],
+)
+def test_download_parser_skip_checksum(command_cls):
+    cmd = command_cls()
+    parsed = cmd.parser.parse_args(["download", "123", "--skip-checksum"])
+    assert parsed.skip_checksum is True
+
+
+@pytest.mark.anyio
+async def test_file_download_checksum_handling(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    cmd = AssetCommand()
+    rest_api = AsyncMock()
+    context = _make_context(rest_api)
+
+    async def stream_file():
+        yield b"hello"
+
+    rest_api.download_asset_by_resource_id = MagicMock(
+        side_effect=lambda resource_id: stream_file()
+    )
+    expected_hello_md5 = "5d41402abc4b2a76b9719d911017c592"
+
+    # 1. Matching MD5
+    rest_api.get_asset_by_resource_id.return_value = {
+        "resource_id": "a1",
+        "name": "file.txt",
+        "size": 5,
+        "is_directory": False,
+        "md5_checksum": expected_hello_md5,
+    }
+    context.parsed_args = Namespace(
+        sub_command="download",
+        resource_id=["a1"],
+        output=None,
+        overwrite=True,
+        decompress=False,
+        skip_checksum=False,
+    )
+    await cmd.run(context)
+    out = capsys.readouterr().out
+    assert (tmp_path / "file.txt").read_bytes() == b"hello"
+    assert f"Verified MD5 checksum ({expected_hello_md5})" in out
+    assert "[!]" not in out
+
+    # 2. Mismatched MD5 keeps file and warns with expected & actual digests
+    rest_api.get_asset_by_resource_id.return_value = {
+        "resource_id": "a1",
+        "name": "file.txt",
+        "size": 5,
+        "is_directory": False,
+        "md5_checksum": "00000000000000000000000000000000",
+    }
+    await cmd.run(context)
+    out = capsys.readouterr().out
+    assert (tmp_path / "file.txt").read_bytes() == b"hello"
+    assert "MD5 checksum mismatch" in out
+    assert "00000000000000000000000000000000" in out
+    assert expected_hello_md5 in out
+
+    # 3. Skip checksum with mismatch emits no warning
+    context.parsed_args.skip_checksum = True
+    await cmd.run(context)
+    out = capsys.readouterr().out
+    assert (tmp_path / "file.txt").exists()
+    assert "[!]" not in out
+    assert "Verified MD5 checksum" not in out
+
+    # 4. None MD5 keeps file and warns that checksum was not provided
+    context.parsed_args.skip_checksum = False
+    rest_api.get_asset_by_resource_id.return_value = {
+        "resource_id": "a1",
+        "name": "file.txt",
+        "size": 5,
+        "is_directory": False,
+        "md5_checksum": None,
+    }
+    await cmd.run(context)
+    out = capsys.readouterr().out
+    assert (tmp_path / "file.txt").exists()
+    assert "Skipping MD5 checksum verification" in out
+
+
+@pytest.mark.anyio
+async def test_directory_download_and_decompress(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys
+):
+    from consortium.server.objects.repository_objects import RepositoryDirectory
+
+    monkeypatch.chdir(tmp_path)
+    src_dir = tmp_path / "src_dir"
+    src_dir.mkdir()
+    (src_dir / "test.txt").write_bytes(b"content")
+    expected_dir_md5 = RepositoryDirectory(src_dir).compute_md5_checksum()
+
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.write(src_dir / "test.txt", arcname="test.txt")
+    zip_bytes = zip_buf.getvalue()
+
+    cmd = AssetCommand()
+    rest_api = AsyncMock()
+    context = _make_context(rest_api)
+
+    async def stream_zip():
+        yield zip_bytes
+
+    rest_api.download_asset_by_resource_id = MagicMock(
+        side_effect=lambda resource_id: stream_zip()
+    )
+
+    # Directory download without decompress writes dir1.zip and verifies directory MD5
+    rest_api.get_asset_by_resource_id.return_value = {
+        "resource_id": "d1",
+        "name": "dir1",
+        "size": len(zip_bytes),
+        "is_directory": True,
+        "md5_checksum": expected_dir_md5,
+    }
+    context.parsed_args = Namespace(
+        sub_command="download",
+        resource_id=["d1"],
+        output=None,
+        overwrite=True,
+        decompress=False,
+        skip_checksum=False,
+    )
+    await cmd.run(context)
+    out = capsys.readouterr().out
+    assert (tmp_path / "dir1.zip").exists()
+    assert f"Verified MD5 checksum ({expected_dir_md5})" in out
+
+    # Directory download WITH decompress extracts to dir1, removes temp zip, verifies MD5
+    (tmp_path / "dir1.zip").unlink()
+    context.parsed_args.decompress = True
+    context.parsed_args.overwrite = True
+    await cmd.run(context)
+    out = capsys.readouterr().out
+    assert not (tmp_path / "dir1.zip").exists()
+    assert not list(tmp_path.glob(".*.zip"))
+    assert (tmp_path / "dir1").is_dir()
+    assert (tmp_path / "dir1" / "test.txt").read_bytes() == b"content"
+    assert f"Verified MD5 checksum ({expected_dir_md5})" in out
+
+    # Existing destination directory refuses download even with --overwrite
+    rest_api.download_asset_by_resource_id.reset_mock()
+    await cmd.run(context)
+    out = " ".join(capsys.readouterr().out.split())
+    rest_api.download_asset_by_resource_id.assert_not_called()
+    assert "directory already exists" in out
+
+
+@pytest.mark.anyio
+async def test_directory_download_zip_slip(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    cmd = AssetCommand()
+    rest_api = AsyncMock()
+    context = _make_context(rest_api)
+
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("../evil.txt", "evil")
+    zip_bytes = zip_buf.getvalue()
+
+    async def stream_zip():
+        yield zip_bytes
+
+    rest_api.download_asset_by_resource_id = MagicMock(
+        side_effect=lambda resource_id: stream_zip()
+    )
+    rest_api.get_asset_by_resource_id.return_value = {
+        "resource_id": "d2",
+        "name": "dir2",
+        "size": len(zip_bytes),
+        "is_directory": True,
+        "md5_checksum": None,
+    }
+    context.parsed_args = Namespace(
+        sub_command="download",
+        resource_id=["d2"],
+        output=None,
+        overwrite=True,
+        decompress=True,
+        skip_checksum=True,
+    )
+    await cmd.run(context)
+    out = " ".join(capsys.readouterr().out.split())
+    assert "Failed to decompress asset" in out
+    assert not (tmp_path / "dir2").exists()
+    assert not (tmp_path / "evil.txt").exists()
+    assert not list(tmp_path.glob(".*"))
+
+
+@pytest.mark.parametrize(
+    ("command_cls", "get_method", "download_method"),
+    [
+        (AssetCommand, "get_asset_by_resource_id", "download_asset_by_resource_id"),
+        (
+            ArtifactCommand,
+            "get_artifact_by_resource_id",
+            "download_artifact_by_resource_id",
+        ),
+        (
+            PayloadCommand,
+            "get_payload_by_resource_id",
+            "download_payload_by_resource_id",
+        ),
+    ],
+)
+@pytest.mark.anyio
+async def test_all_resource_commands_share_download_checksum_and_decompress(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+    command_cls,
+    get_method: str,
+    download_method: str,
+):
+    from consortium.server.objects.repository_objects import RepositoryDirectory
+
+    monkeypatch.chdir(tmp_path)
+    src_dir = tmp_path / "source"
+    src_dir.mkdir()
+    (src_dir / "nested.txt").write_bytes(b"ok")
+    expected_dir_md5 = RepositoryDirectory(src_dir).compute_md5_checksum()
+
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.write(src_dir / "nested.txt", arcname="nested.txt")
+    zip_bytes = zip_buf.getvalue()
+
+    async def stream_zip():
+        yield zip_bytes
+
+    rest_api = AsyncMock()
+    getattr(rest_api, get_method).return_value = {
+        "resource_id": "r1",
+        "name": "bundle",
+        "size": len(zip_bytes),
+        "is_directory": True,
+        "md5_checksum": expected_dir_md5,
+    }
+    setattr(
+        rest_api,
+        download_method,
+        MagicMock(side_effect=lambda resource_id: stream_zip()),
+    )
+
+    cmd = command_cls()
+    parsed = cmd.parse_arguments(["download", "r1", "--decompress"])
+    context = _make_context(rest_api, parsed_args=parsed)
+    await cmd.run(context)
+    out = capsys.readouterr().out
+    assert f"Verified MD5 checksum ({expected_dir_md5})" in out
+    assert (tmp_path / "bundle" / "nested.txt").read_bytes() == b"ok"
+    assert not (tmp_path / "bundle.zip").exists()
