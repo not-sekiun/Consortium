@@ -154,14 +154,22 @@ class Client:
                     )
 
     async def _disconnect_all_sessions(self) -> None:
-        for client_session in list(
-            self._client_sessions_service.get_all_client_sessions()
-        ):
-            if not client_session.connected:
-                continue
+        connected_sessions = [
+            client_session
+            for client_session in self._client_sessions_service.get_all_client_sessions()
+            if client_session.connected
+        ]
+        if not connected_sessions:
+            return
+
+        print_info("Disconnecting all client sessions...")
+        for client_session in connected_sessions:
             try:
                 await self._client_sessions_service.remove_client_session_by_client_session_id(
                     client_session_id=client_session.client_session_id
+                )
+                print_success(
+                    f"Disconnected client session {client_session}",
                 )
             except Exception as exc:
                 print_error(

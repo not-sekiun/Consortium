@@ -6,11 +6,12 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from loguru import logger
 
+import consortium.client.client as client_module
 import consortium.client.client_session as session_module
 import consortium.client.commands.core_commands.client_session as command_module
-import consortium.client.commands.core_commands.exit as exit_module
 import consortium.client.repl_interface.base_interpreter as interpreter_module
 import consortium.client.utils.client_session_command_utils as helper_module
+from consortium.client.client import Client
 from consortium.client.client_rest_api import RestAPI
 from consortium.client.client_session import ClientSession
 from consortium.client.client_sessions_service import ClientSessionsService
@@ -73,7 +74,6 @@ def service(monkeypatch):
     service = ClientSessionsService()
     monkeypatch.setattr(helper_module, "client_sessions_service", service)
     monkeypatch.setattr(command_module, "client_sessions_service", service)
-    monkeypatch.setattr(exit_module, "client_sessions_service", service)
     monkeypatch.setattr(interpreter_module, "_client_sessions_service", service)
     monkeypatch.setattr(helper_module, "print_error", Mock())
     monkeypatch.setattr(helper_module, "print_success", Mock())
@@ -169,32 +169,54 @@ async def test_current_session_logout_failure_exits_the_interpreter_without_anot
     assert helper_module.print_error.call_args.kwargs["exc"] is error
 
 
-async def test_exit_continues_other_session_cleanup_after_logout_failure(service):
-    failing = _session(
-        RestAPIOperationError(503, "UNAVAILABLE", "Logout unavailable", None)
-    )
-    healthy = _session()
-    for session in (failing, healthy):
-        service._client_sessions[str(session.client_session_id)] = session
+async def test_exit_command_only_emits_exit_signal(service):
+    session = _session()
+    service._client_sessions[str(session.client_session_id)] = session
     command = ExitCommand()
     context = ConnectedContext(
         command="exit",
         arguments=[],
         raw_input="exit",
         parsed_args=command.parse_arguments([]),
-        client_session=failing,
+        client_session=session,
         repl_state=ReplState(),
     )
 
     signal = await command.run(context)
 
     assert isinstance(signal, ExitClientSignal)
+    assert session.connected
+    assert str(session.client_session_id) in service._client_sessions
+    session.rest_api.logout.assert_not_awaited()
+    session._http_session.close.assert_not_awaited()
+
+
+async def test_client_disconnect_all_sessions_continues_after_logout_failure(
+    service, monkeypatch
+):
+    failing = _session(
+        RestAPIOperationError(503, "UNAVAILABLE", "Logout unavailable", None)
+    )
+    healthy = _session()
+    for session in (failing, healthy):
+        service._client_sessions[str(session.client_session_id)] = session
+    client = object.__new__(Client)
+    client._client_sessions_service = service
+    monkeypatch.setattr(client_module, "print_info", Mock())
+    monkeypatch.setattr(client_module, "print_success", Mock())
+    monkeypatch.setattr(client_module, "print_error", Mock())
+
+    await client._disconnect_all_sessions()
+
+    assert service.get_all_client_sessions() == []
     for session in (failing, healthy):
         assert not session.connected
         assert not session.websockets_api.connected
         assert not session.rest_api.logged_in
         assert session.rest_api._session is None
         session._http_session.close.assert_awaited_once()
+    client_module.print_error.assert_called_once()
+    client_module.print_success.assert_called_once()
 
 
 @pytest.mark.parametrize("method_name", ["close", "disconnect"])

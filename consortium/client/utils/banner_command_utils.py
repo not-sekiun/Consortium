@@ -2,11 +2,12 @@ import random
 
 from rich.text import Text
 
-from consortium.client.client_config import CLIENT_RELEASE
+from consortium.client.client_config import get_client_release
 from consortium.client.client_rest_api import RestAPI
 from consortium.client.utils.formatter_utils import format_role_str_with_color
 from consortium.client.utils.printer_utils import console
 
+# ASCII variant
 _LOGO_BANNER = Text.from_ansi(
     """
 \x1b[2;90m    CONSORTIUMCONSORTIUMCONSORTIUMCONSORTIUMCONSORTIUMCONSORTIUM    \x1b[0m
@@ -102,14 +103,15 @@ async def display_banner(
             f"({format_role_str_with_color(role=own_user['role'])}[bold white])"
         )
 
+    client_release = get_client_release()
     random_banner_art = random.choice(_BANNER_ART)
     author_banner = (
         "[bold white]    Author             : Sekiun (https://github.com/not-sekiun)"
     )
     client_version_banner = (
         f"[bold white]    Client Release     : "
-        f"[bold cyan]v{CLIENT_RELEASE.version} "
-        f"[bold white]({CLIENT_RELEASE.codename})"
+        f"[bold cyan]v{client_release.version} "
+        f"[bold white]({client_release.codename})"
     )
     server_version_banner = (
         f"[bold white]    Server Release     : {server_release_formatted_string}"

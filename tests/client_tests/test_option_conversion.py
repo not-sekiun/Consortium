@@ -134,3 +134,21 @@ def test_scalar_type_precedence_still_applies_to_values(option_type):
         "setting",
         expected,
     )
+
+
+def test_dictionary_type_override_warning_reports_resolved_type(monkeypatch):
+    warnings = []
+    monkeypatch.setattr(
+        "consortium.client.utils.options_utils.print_warning", warnings.append
+    )
+
+    name, result = _convert(
+        OptionType.DICTIONARY_VALUE_OPTION,
+        ["http", "eighty:str"],
+        value_type="int",
+    )
+
+    assert (name, result) == ("setting", {"http": "eighty"})
+    assert len(warnings) == 1
+    assert "user supplied type 'str'" in warnings[0]
+    assert "user supplied type 'eighty'" not in warnings[0]

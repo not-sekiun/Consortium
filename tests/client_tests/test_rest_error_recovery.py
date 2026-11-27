@@ -139,6 +139,7 @@ def test_bottom_toolbars_reflect_connected_and_disconnected_modes(interpreter):
     assert "localhost:9999" in connected._get_bottom_toolbar().value
     assert "operator" in connected._get_bottom_toolbar().value
     assert "DISCONNECTED" in disconnected._get_bottom_toolbar().value
+    assert "session connect" in disconnected._get_bottom_toolbar().value
 
 
 @pytest.mark.parametrize(

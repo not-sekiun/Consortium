@@ -10,7 +10,7 @@ from consortium.client.client_websockets_events_api import WebsocketsEventsAPI
 from consortium.client.exceptions.websockets_api_exceptions import (
     EventHandlerNotSubscribedError,
     InvalidServerWebsocketAPIResponseError,
-    SeverWebsocketsAPIErrorResponseError,
+    ServerWebsocketsAPIErrorResponseError,
     WebsocketsAPIReceiverError,
 )
 
@@ -251,7 +251,7 @@ async def test_bulk_subscription_failure_rolls_back_prior_acquisitions(connectio
             "errors": [{"code": "REJECTED", "message": "Rejected"}],
         }
     )
-    with pytest.raises(SeverWebsocketsAPIErrorResponseError):
+    with pytest.raises(ServerWebsocketsAPIErrorResponseError):
         await asyncio.wait_for(operation, 1)
     assert socket.sent.empty()
     assert api._event_handlers == {"EXISTING": [existing]}

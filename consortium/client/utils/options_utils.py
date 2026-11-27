@@ -272,7 +272,7 @@ def _handle_dictionary_value_option_parameter(
                 f"'{key_string}' is not of the expected type "
                 f"'{option_json_data['value_type']}' for option "
                 f"'{option_json_data['name']}'. However, the value was still set as "
-                f"the user supplied type '{dict_value_string}'.",
+                f"the user supplied type '{dict_value_type}'.",
             )
 
         new_agent_generator_parameter[key_string] = dict_value

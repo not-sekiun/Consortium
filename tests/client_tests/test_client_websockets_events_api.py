@@ -25,7 +25,7 @@ from consortium.client.exceptions.rest_api_exceptions import RestAPIOperationErr
 from consortium.client.exceptions.websockets_api_exceptions import (
     EventHandlerNotSubscribedError,
     EventTypeNotSubscribedError,
-    SeverWebsocketsAPIErrorResponseError,
+    ServerWebsocketsAPIErrorResponseError,
     WebsocketsAPIFailedToConnectError,
     WebsocketsAPIFailedToObtainTicketError,
     WebsocketsAPITicketRejectedError,
@@ -367,7 +367,7 @@ async def test_subscribe_to_events_rolls_back_local_mutations_on_wire_failure(
     }
     socket.error_reply()
 
-    with pytest.raises(SeverWebsocketsAPIErrorResponseError):
+    with pytest.raises(ServerWebsocketsAPIErrorResponseError):
         await asyncio.wait_for(batch, 1)
 
     assert socket.sent.empty()

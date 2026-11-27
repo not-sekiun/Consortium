@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 import consortium.client.client as client_module
+import consortium.client.client_config as client_config_module
 import consortium.client.start_client as start_client_module
 from consortium.client.client import Client
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
@@ -179,3 +180,47 @@ def test_client_continues_without_aliases_when_loading_fails(aliases_path, capsy
 
     assert client._repl_state.aliases == {}
     assert "Failed to load client aliases" in capsys.readouterr().out
+
+
+def test_client_release_is_loaded_lazily_and_cached(tmp_path, monkeypatch):
+    release_path = tmp_path / "release.json"
+    release_path.write_text(
+        json.dumps(
+            {
+                "version": "1.2.3",
+                "codename": "TestRelease",
+                "datetime_released": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(client_config_module, "RELEASE_JSON_FILE", release_path)
+    monkeypatch.setattr(client_config_module, "_cached_client_release", None)
+
+    assert not hasattr(client_config_module, "CLIENT_RELEASE")
+
+    first = client_config_module.get_client_release()
+    release_path.unlink()
+    second = client_config_module.get_client_release()
+
+    assert first is second
+    assert first.version == "1.2.3"
+    assert first.codename == "TestRelease"
+
+
+@pytest.mark.anyio
+async def test_startup_reports_invalid_release_file(
+    startup, tmp_path, monkeypatch, capsys
+):
+    arguments, client_factory, logger = startup
+    missing_release = tmp_path / "missing_release.json"
+    monkeypatch.setattr(client_config_module, "RELEASE_JSON_FILE", missing_release)
+    monkeypatch.setattr(client_config_module, "_cached_client_release", None)
+
+    await start_client_module._start_client(arguments)
+
+    client_factory.assert_not_called()
+    logger.remove.assert_not_called()
+    output = capsys.readouterr().out
+    assert "Failed to start client" in output
+    assert "client release metadata" in output
