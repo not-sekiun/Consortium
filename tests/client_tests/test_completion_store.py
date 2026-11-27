@@ -256,7 +256,7 @@ async def test_listener_parameters_and_template_ids_share_the_store(completion):
         "LISTENER_UPDATED",
         "LISTENER_REMOVED",
     } <= events.handlers.keys()
-    await store.stop()
+    await store.stop(unsubscribe=True)
     assert events.handlers == {}
 
 
@@ -266,6 +266,8 @@ async def test_agent_and_task_lifecycle_subscriptions_are_complete(completion):
     await store.wait_idle()
     assert {
         "AGENT_REGISTERED",
+        "AGENT_UPDATED",
+        "AGENT_DEREGISTERED",
         "AGENT_DELETED",
         "AGENT_TASKED",
         "TASK_DELETED",
@@ -276,6 +278,19 @@ async def test_agent_and_task_lifecycle_subscriptions_are_complete(completion):
     assert store.get_resolutions([CompletionCollection.AGENTS])[
         Autocomplete.AGENT_ID
     ] == ["new"]
+    rest.get_all_agents.return_value = []
+    await events.emit("AGENT_DEREGISTERED")
+    await store.wait_idle()
+    assert (
+        store.get_resolutions([CompletionCollection.AGENTS])[Autocomplete.AGENT_ID]
+        == []
+    )
+    rest.get_all_agents.return_value = [{"agent_id": "returned"}]
+    await events.emit("AGENT_REGISTERED")
+    await store.wait_idle()
+    assert store.get_resolutions([CompletionCollection.AGENTS])[
+        Autocomplete.AGENT_ID
+    ] == ["returned"]
     rest.get_all_agents.return_value = []
     await events.emit("AGENT_DELETED")
     await store.wait_idle()
@@ -301,14 +316,13 @@ async def test_stopping_cancels_refresh_unsubscribes_and_ignores_stale_handlers(
             cancelled.set()
 
     rest.get_all_agents.side_effect = fetch
-    on_change = Mock()
+    change_listener = Mock()
     on_error = Mock()
-    await store.start(
-        [CompletionCollection.AGENTS], on_change=on_change, on_error=on_error
-    )
+    store.add_change_listener(change_listener)
+    await store.start([CompletionCollection.AGENTS], on_error=on_error)
     stale_handler = events.handlers["AGENT_REGISTERED"]
     await fetching.wait()
-    await store.stop()
+    await store.stop(unsubscribe=True)
 
     assert not store.is_active
     assert cancelled.is_set()
@@ -316,7 +330,7 @@ async def test_stopping_cancels_refresh_unsubscribes_and_ignores_stale_handlers(
     await stale_handler({"type": "AGENT_REGISTERED"})
     await store.wait_idle()
     rest.get_all_agents.assert_awaited_once()
-    on_change.assert_not_called()
+    change_listener.assert_not_called()
     on_error.assert_not_called()
 
 
@@ -385,8 +399,10 @@ async def test_start_defaults_to_all_collections(completion):
 async def test_change_listeners_receive_updates_until_removed(completion):
     store, rest, events = completion
     listener = Mock()
+    assert not store.has_change_listeners
     store.add_change_listener(listener)
     store.add_change_listener(listener)
+    assert store.has_change_listeners
 
     await store.start([CompletionCollection.ASSETS])
     await store.wait_idle()
@@ -395,6 +411,7 @@ async def test_change_listeners_receive_updates_until_removed(completion):
     listener.reset_mock()
     store.remove_change_listener(listener)
     store.remove_change_listener(listener)
+    assert not store.has_change_listeners
     rest.get_all_assets.return_value = [{"resource_id": "asset-2"}]
     await events.emit("ASSET_CREATED")
     await store.wait_idle()
@@ -420,8 +437,65 @@ async def test_stop_without_unsubscribe_cancels_refresh_without_unsubscribing(
     await store.start([CompletionCollection.AGENTS])
     await fetching.wait()
 
-    await store.stop(unsubscribe=False)
+    await store.stop()
 
     assert not store.is_active
     assert cancelled.is_set()
     assert "AGENT_REGISTERED" in events.handlers
+
+
+async def test_dirty_collections_refresh_concurrently(completion):
+    store, rest, _ = completion
+    assets_started = asyncio.Event()
+    artifacts_started = asyncio.Event()
+
+    async def fetch_assets():
+        assets_started.set()
+        await artifacts_started.wait()
+        return [{"resource_id": "asset"}]
+
+    async def fetch_artifacts():
+        artifacts_started.set()
+        await assets_started.wait()
+        return [{"resource_id": "artifact"}]
+
+    rest.get_all_assets.side_effect = fetch_assets
+    rest.get_all_artifacts.side_effect = fetch_artifacts
+    await store.start([CompletionCollection.ASSETS, CompletionCollection.ARTIFACTS])
+    await asyncio.wait_for(store.wait_idle(), timeout=1.0)
+
+    resolutions = store.get_resolutions(
+        [CompletionCollection.ASSETS, CompletionCollection.ARTIFACTS]
+    )
+    assert resolutions[Autocomplete.ASSET_ID] == ["asset"]
+    assert resolutions[Autocomplete.ARTIFACT_ID] == ["artifact"]
+    await store.stop()
+
+
+async def test_stop_cancels_all_concurrent_in_flight_fetches(completion):
+    store, rest, _ = completion
+    started = set()
+    both_started = asyncio.Event()
+    cancelled = set()
+
+    def make_fetch(name):
+        async def fetch():
+            started.add(name)
+            if len(started) == 2:
+                both_started.set()
+            try:
+                await asyncio.Future()
+            finally:
+                cancelled.add(name)
+
+        return fetch
+
+    rest.get_all_assets.side_effect = make_fetch("assets")
+    rest.get_all_artifacts.side_effect = make_fetch("artifacts")
+    await store.start([CompletionCollection.ASSETS, CompletionCollection.ARTIFACTS])
+    await asyncio.wait_for(both_started.wait(), timeout=1.0)
+
+    await store.stop()
+
+    assert not store.is_active
+    assert cancelled == {"assets", "artifacts"}

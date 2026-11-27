@@ -83,7 +83,7 @@ _COLLECTIONS: dict[CompletionCollection, _CollectionSpec] = {
         "agent_id",
         lambda api: api.get_all_agents(),
         Autocomplete.AGENT_ID,
-        ("AGENT_REGISTERED", "AGENT_UPDATED", "AGENT_DELETED"),
+        ("AGENT_REGISTERED", "AGENT_UPDATED", "AGENT_DEREGISTERED", "AGENT_DELETED"),
     ),
     CompletionCollection.TASKS: _CollectionSpec(
         "task_id",
@@ -153,7 +153,6 @@ class CompletionStore:
         self._dirty: dict[CompletionCollection, None] = {}
         self._handlers: dict[str, EventHandler] = {}
         self._refresh_task: asyncio.Task[None] | None = None
-        self._on_change: Callable[[CompletionCollection], None] | None = None
         self._on_error: Callable[[CompletionCollection, Exception], None] | None = None
         self._change_listeners: list[Callable[[CompletionCollection], None]] = []
         self._active = False
@@ -162,6 +161,10 @@ class CompletionStore:
     @property
     def is_active(self) -> bool:
         return self._active
+
+    @property
+    def has_change_listeners(self) -> bool:
+        return bool(self._change_listeners)
 
     def add_change_listener(
         self, listener: Callable[[CompletionCollection], None]
@@ -202,16 +205,14 @@ class CompletionStore:
     async def start(
         self,
         collections: Iterable[CompletionCollection] = tuple(CompletionCollection),
-        on_change: Callable[[CompletionCollection], None] | None = None,
         on_error: Callable[[CompletionCollection, Exception], None] | None = None,
     ) -> None:
         if self._active or self._handlers or self._refresh_task is not None:
-            await self.stop()
+            await self.stop(unsubscribe=True)
 
         keys = tuple(dict.fromkeys(collections))
         self._generation += 1
         generation = self._generation
-        self._on_change = on_change
         self._on_error = on_error
         self._handlers = {
             event_type: self._make_event_handler(key, generation)
@@ -223,7 +224,6 @@ class CompletionStore:
                 await self._websockets_api.subscribe_to_events(self._handlers)
         except BaseException:
             self._handlers = {}
-            self._on_change = None
             self._on_error = None
             raise
 
@@ -235,30 +235,35 @@ class CompletionStore:
         if self._active and self._refresh_task is None:
             self._refresh_task = asyncio.create_task(self._refresh(self._generation))
 
+    async def _refresh_collection(
+        self, key: CompletionCollection, generation: int
+    ) -> None:
+        spec = _COLLECTIONS[key]
+        try:
+            rows = await spec.fetch(self._rest_api)
+            snapshot = spec.build_resolutions(rows)
+        except Exception as exc:
+            if (
+                self._active
+                and self._generation == generation
+                and self._on_error is not None
+            ):
+                self._on_error(key, exc)
+            return
+
+        if self._active and self._generation == generation:
+            self._snapshots[key] = snapshot
+            for listener in tuple(self._change_listeners):
+                listener(key)
+
     async def _refresh(self, generation: int) -> None:
         try:
             while self._dirty and self._active and self._generation == generation:
-                key = next(iter(self._dirty))
-                del self._dirty[key]
-                spec = _COLLECTIONS[key]
-                try:
-                    rows = await spec.fetch(self._rest_api)
-                    snapshot = spec.build_resolutions(rows)
-                except Exception as exc:
-                    if (
-                        self._active
-                        and self._generation == generation
-                        and self._on_error is not None
-                    ):
-                        self._on_error(key, exc)
-                    continue
-
-                if self._active and self._generation == generation:
-                    self._snapshots[key] = snapshot
-                    if self._on_change is not None:
-                        self._on_change(key)
-                    for listener in tuple(self._change_listeners):
-                        listener(key)
+                batch = tuple(self._dirty)
+                self._dirty.clear()
+                await asyncio.gather(
+                    *(self._refresh_collection(key, generation) for key in batch)
+                )
                 # Events during a fetch re-mark the collection dirty for another pass.
         finally:
             if self._generation == generation:
@@ -268,11 +273,10 @@ class CompletionStore:
         while self._refresh_task is not None:
             await asyncio.shield(self._refresh_task)
 
-    async def stop(self, *, unsubscribe: bool = True) -> None:
+    async def stop(self, *, unsubscribe: bool = False) -> None:
         self._active = False
         self._generation += 1
         self._dirty.clear()
-        self._on_change = None
         self._on_error = None
 
         task = self._refresh_task
