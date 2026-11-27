@@ -34,6 +34,7 @@ tools/defaults.txt
 CLAUDE.md
 AGENTS.md
 .env
+.agents/
 
 site/
 .cache/
