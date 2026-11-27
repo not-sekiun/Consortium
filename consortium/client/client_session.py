@@ -67,15 +67,14 @@ class ClientSession:
         if hasattr(self, "_logger"):
             self._logger.warning("{}: {}", message, exc)
         # Background sessions have no active interpreter listener, so avoid printing over another prompt.
-        if getattr(self.completion_store, "_change_listeners", None):
+        if getattr(self.completion_store, "has_change_listeners", False):
             print_error(message, exc=exc)
 
     async def _teardown(self, rest_cleanup: Callable[[], Awaitable[None]]) -> None:
         errors: list[Exception] = []
         interrupt: BaseException | None = None
         steps = (
-            # Skip websocket unsubscribes since the socket is closed immediately after.
-            lambda: self.completion_store.stop(unsubscribe=False),
+            self.completion_store.stop,
             self.websockets_api.close,
             rest_cleanup,
         )

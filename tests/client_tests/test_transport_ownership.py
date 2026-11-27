@@ -235,7 +235,7 @@ async def test_session_disconnect_attempts_both_transports_and_registry_removes_
     assert raised.value is error
     assert service.get_all_client_sessions() == []
     assert not session.connected
-    session.completion_store.stop.assert_awaited_once_with(unsubscribe=False)
+    session.completion_store.stop.assert_awaited_once_with()
     session.rest_api.disconnect.assert_awaited_once()
 
 

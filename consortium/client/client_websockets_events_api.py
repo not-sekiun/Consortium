@@ -188,42 +188,15 @@ class WebsocketsEventsAPI:
         self,
         event_type: str,
         event_handler: EventHandler,
-    ):
-        async with self._subscription_lock:
-            handlers = self._event_handlers.get(event_type)
-            if handlers is not None:
-                handlers.append(event_handler)
-                return
-            self._event_handlers[event_type] = [event_handler]
-            try:
-                await self._send_and_recv_message(
-                    action="subscribe", events=[event_type]
-                )
-            except BaseException:
-                self._event_handlers.pop(event_type, None)
-                raise
+    ) -> None:
+        await self.subscribe_to_events({event_type: event_handler})
 
     async def unsubscribe_from_event(
         self,
         event_type: str,
         event_handler: EventHandler | None,
     ) -> None:
-        async with self._subscription_lock:
-            handlers = self._event_handlers.get(event_type)
-            if handlers is None:
-                raise EventTypeNotSubscribedError(event_type=event_type)
-            if event_handler is not None and event_handler not in handlers:
-                raise EventHandlerNotSubscribedError(event_type=event_type)
-            if event_handler is not None and len(handlers) > 1:
-                handlers.remove(event_handler)
-                return
-            try:
-                if self.connected:
-                    await self._send_and_recv_message(
-                        action="unsubscribe", events=[event_type]
-                    )
-            finally:
-                self._event_handlers.pop(event_type, None)
+        await self.unsubscribe_from_events({event_type: event_handler})
 
     async def subscribe_to_events(
         self,
