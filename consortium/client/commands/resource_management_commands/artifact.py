@@ -6,9 +6,7 @@ from typing import TYPE_CHECKING
 from pydantic import JsonValue
 from rich.table import Table
 
-from consortium.client.commands.resource_management_commands.base_resource_command import (
-    BaseRepositoryResourceCommand,
-)
+from consortium.client.commands.base_commands import BaseRepositoryResourceCommand
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.utils.agent_command_utils import display_agent_info
 from consortium.client.utils.formatter_utils import format_argparse_epilog

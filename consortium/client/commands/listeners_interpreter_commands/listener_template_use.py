@@ -1,55 +1,38 @@
-from argparse import ArgumentParser
+from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
+from consortium.client.commands.base_commands import BaseTemplateUseCommand
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
     InterpreterSignal,
     SwitchUseListenerTemplateInterpreterSignal,
 )
 from consortium.client.repl_interface.autocompletes import Autocomplete
-from consortium.client.repl_interface.base_command import (
-    BaseConnectedCommand,
-)
-from consortium.client.utils.formatter_utils import format_argparse_epilog
-from consortium.client.utils.printer_utils import print_info
+
+if TYPE_CHECKING:
+    from consortium.client.client_rest_api import RestAPI
 
 
-class ListenerTemplateUseCommand(BaseConnectedCommand):
-    name = "use"
+class ListenerTemplateUseCommand[TContext: ConnectedContext = ConnectedContext](
+    BaseTemplateUseCommand[TContext]
+):
     description = (
         "Use a listener template to create a new listener by switching to its context"
     )
-    epilog = format_argparse_epilog(
-        """
-        Examples:
-          use 123e4567-e89b-12d3-a456-426614174000
-        """,
-    )
     group = "Listener Template Management Commands"
     autocompletes = Autocomplete.LISTENER_TEMPLATE_ID
+    template_kind = "listener template"
+    template_id_arg = "listener_template_id"
 
-    def configure_parser(self, parser: ArgumentParser) -> None:
-        parser.add_argument(
-            "listener_template_id",
-            help="Listener template ID of the listener template to use.",
-            nargs=1,
-        )
-
-    async def run(
+    async def _get_template_by_id(
         self,
-        context: ConnectedContext,
-    ) -> InterpreterSignal:
-        parsed_args = context.parsed_args
-        rest_api = context.client_session.rest_api
+        rest_api: RestAPI,
+        template_id: str,
+    ) -> dict[str, Any]:
+        return await rest_api.get_listener_template_by_listener_template_id(
+            listener_template_id=template_id,
+        )
 
-        listener_template = (
-            await rest_api.get_listener_template_by_listener_template_id(
-                parsed_args.listener_template_id[0],
-            )
-        )
-        print_info(
-            f"Using listener template: '{listener_template['name']}' "
-            f"({listener_template['listener_template_id']})",
-        )
-        return SwitchUseListenerTemplateInterpreterSignal(
-            listener_template=listener_template,
-        )
+    def _build_switch_signal(self, template: dict[str, Any]) -> InterpreterSignal:
+        return SwitchUseListenerTemplateInterpreterSignal(listener_template=template)

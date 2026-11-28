@@ -9,9 +9,7 @@ from prompt_toolkit.completion import PathCompleter
 from pydantic import JsonValue
 from rich.table import Table
 
-from consortium.client.commands.resource_management_commands.base_resource_command import (
-    BaseRepositoryResourceCommand,
-)
+from consortium.client.commands.base_commands import BaseRepositoryResourceCommand
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,

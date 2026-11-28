@@ -1,6 +1,7 @@
 import asyncio
 import textwrap
 from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
+from collections import defaultdict
 from typing import Any
 
 from rich.console import Group
@@ -257,39 +258,45 @@ class TaskCommand(BaseConnectedCommand):
             for agent_capability in agent["agent_type"]["agent_capabilities"].values()
         }
 
-    @staticmethod
+    _COMPLETED_TASK_STATES = frozenset({"SUCCEEDED", "FAILED", "ERRORED"})
+
+    @classmethod
     async def _get_tasks_to_list(
+        cls,
         rest_api: RestAPI,
-        agent_id: str,
+        agent_id: str | None,
         display_queued: bool,
         display_running: bool,
         display_completed: bool,
     ) -> list[dict[str, Any]]:
-        agent_tasks = []
         if not display_queued and not display_running and not display_completed:
-            agent_tasks = await rest_api.get_all_agent_tasks_by_agent_id(
-                agent_id=agent_id,
-            )
-        else:
+            return await rest_api.get_all_agent_tasks(agent_id=agent_id)
+
+        if not display_completed:
+            tasks_by_id: dict[str, dict[str, Any]] = {}
             if display_queued:
-                agent_tasks.extend(
-                    await rest_api.get_all_queued_tasks_by_agent_id(
-                        agent_id=agent_id,
-                    )
-                )
+                for task in await rest_api.get_all_agent_tasks(
+                    agent_id=agent_id,
+                    status="QUEUED",
+                ):
+                    tasks_by_id[task["task_id"]] = task
             if display_running:
-                agent_tasks.extend(
-                    await rest_api.get_all_running_agent_tasks_by_agent_id(
-                        agent_id=agent_id,
-                    )
-                )
-            if display_completed:
-                agent_tasks.extend(
-                    await rest_api.get_all_completed_tasks_by_agent_id(
-                        agent_id=agent_id,
-                    )
-                )
-        return agent_tasks
+                for task in await rest_api.get_all_agent_tasks(
+                    agent_id=agent_id,
+                    status="RUNNING",
+                ):
+                    tasks_by_id[task["task_id"]] = task
+            return list(tasks_by_id.values())
+
+        allowed_states: set[str] = set(cls._COMPLETED_TASK_STATES)
+        if display_queued:
+            allowed_states.add("QUEUED")
+        if display_running:
+            allowed_states.add("RUNNING")
+
+        # Completed covers three terminal states, so fetch once and filter locally.
+        tasks = await rest_api.get_all_agent_tasks(agent_id=agent_id)
+        return [task for task in tasks if task["status"]["state"] in allowed_states]
 
     @staticmethod
     def _list_tasks(
@@ -387,25 +394,34 @@ class TaskCommand(BaseConnectedCommand):
 
         if parsed_args.agent_id is None:
             all_agents = await rest_api.get_all_agents()
+            if not all_agents:
+                print_info("No tasks to list. No agents found.")
+                return ContinueSignal()
+
+            all_tasks = await self._get_tasks_to_list(
+                rest_api=rest_api,
+                agent_id=None,
+                display_queued=parsed_args.queued,
+                display_running=parsed_args.running,
+                display_completed=parsed_args.completed,
+            )
+            tasks_by_agent_id: dict[str, list[dict[str, Any]]] = defaultdict(list)
+            for task in all_tasks:
+                tasks_by_agent_id[task["agent_id"]].append(task)
+
             agents_with_no_tasks = []
             for agent in all_agents:
-                agent_tasks = await self._get_tasks_to_list(
-                    rest_api=rest_api,
-                    agent_id=agent["agent_id"],
-                    display_queued=parsed_args.queued,
-                    display_running=parsed_args.running,
-                    display_completed=parsed_args.completed,
-                )
-                commands_to_required_arguments_map = (
-                    await self._compute_agent_commands_to_required_arguments_map(
-                        agent=agent,
-                    )
-                )
+                agent_tasks = tasks_by_agent_id.get(agent["agent_id"], [])
                 if not agent_tasks:
                     agents_with_no_tasks.append(
                         f"'{agent['name']}' ({agent['agent_id']})"
                     )
                 else:
+                    commands_to_required_arguments_map = (
+                        await self._compute_agent_commands_to_required_arguments_map(
+                            agent=agent,
+                        )
+                    )
                     self._list_tasks(
                         agent_id=agent["agent_id"],
                         agent_name=agent["name"],
@@ -423,8 +439,6 @@ class TaskCommand(BaseConnectedCommand):
                         "    ",
                     )
                 )
-            if not all_agents:
-                print_info("No tasks to list. No agents found.")
         else:
             agent = await rest_api.get_agent_by_agent_id(agent_id=parsed_args.agent_id)
             commands_to_required_arguments_map = (
