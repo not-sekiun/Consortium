@@ -3,7 +3,7 @@
     "created": "2026-10-02",
     "base_commit": "149f5f88a76327a6566a3f132c029277d7fff57e",
     "effort": "high",
-    "note": "Resumable. Pick first non-done chunk; reset stale in_progress to todo. One sequential reviewer per chunk. Write findings, verify artifact, then mark done with reviewed_commit and reviewed_at. Static review only; do not run tests/lint.",
+    "note": "Original static review complete. Chunk inventory, reviewed commits and severity_counts below describe the 2026-10-02 review. Final remediation and validation are recorded separately in remediation and SUMMARY.md.",
     "chunks": [
         {
             "id": "A-repl-machinery",
@@ -92,5 +92,46 @@
         "med": 13,
         "high": 1,
         "low": 3
+    },
+    "remediation": {
+        "status": "requested_scope_complete",
+        "finalized_at": "2026-11-25",
+        "branch": "review/code-review-fixes",
+        "application_commit": "6115adbdd44070072f01f9a5703b7670784e441e",
+        "working_tree_additions": [
+            "Adapted generator-entry listing regressions",
+            "Final review documentation"
+        ],
+        "implemented_findings": [
+            "A1",
+            "A2",
+            "A3",
+            "A4",
+            "A5",
+            "A6",
+            "B1",
+            "B2",
+            "B3",
+            "B4",
+            "B5",
+            "B6",
+            "B7",
+            "C1",
+            "C2",
+            "C3"
+        ],
+        "deferred_findings": {
+            "C4": {
+                "severity": "med",
+                "reason": "Credential and authentication-response diagnostics were explicitly excluded from the implementation scope."
+            }
+        },
+        "remaining_severity_counts": {
+            "high": 0,
+            "med": 1,
+            "low": 0
+        },
+        "validation_file": "validation-2026-11-25.json",
+        "summary_file": "SUMMARY.md"
     }
 }

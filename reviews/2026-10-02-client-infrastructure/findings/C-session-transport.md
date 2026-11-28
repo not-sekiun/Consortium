@@ -4,15 +4,33 @@ Reviewed at commit 149f5f88a76327a6566a3f132c029277d7fff57e on 2026-10-02. Effor
 
 Files: exact C-session-transport scope in ../progress.json, 17 files and 1,996 LOC. Client, BaseInterpreter and selected websocket connection methods were inspected only to confirm ownership and error-handling connections.
 
-## Findings
+## Final status (2026-11-25)
 
-**Status update, 2026-11-19 at `166ea518`:** C1-C4 remain open. The configuration-loading
-design note below is partially addressed by `8fa8b6b3`: `utils/config_utils.py` centralizes
-client/logging/alias JSON validation and maps file, encoding, JSON and schema failures to
-`ConfigLoadError`. Startup uses it and reports those errors. Import-time release metadata
-loading and the broader composition-root changes remain separate work. This progress
-does not close session cleanup, HTTP response ownership, REST error or credential-logging
-findings. No tests or lint were run for this status reconciliation.
+The following disposition supersedes earlier status notes. See the
+[final summary](../SUMMARY.md) for implementation details, regression links, the
+478-test result and scoped live-server validation.
+
+| Finding | Final disposition |
+| --- | --- |
+| C1 | Implemented: transport rollback and independent local cleanup |
+| C2 | Implemented: response/stream ownership |
+| C3 | Implemented: preferred shared REST boundary and recovery |
+| C4 | Deferred: credential and authentication-response diagnostics |
+
+C3 uses the preferred refactor from `a2d435b2`: login fields and JSON decoding are
+validated, while successful JSON values are returned without endpoint-specific root-shape
+validation. HTTP 204 or an explicit zero content length returns `None`; HTTP 202 JSON
+null responses are valid. Local `close()` is idempotent; `ClientSession.disconnect()`
+requires a connected session following `6115adbd`.
+
+C4 remains applicable to the final code: password representations and DEBUG logging of
+login/ticket response bodies have not been redacted. It is explicitly deferred.
+
+## Original finding evidence (2026-10-02)
+
+The defect descriptions, suggested fixes, line numbers and static verification limits
+below describe the original reviewed snapshot. Implemented rows above are closed by the
+final implementation; design suggestions below are not an additional pending work list.
 
 ### C1 [SEV: med] Session acquisition and release depend on successful authentication and remote cleanup
 
@@ -50,7 +68,7 @@ findings. No tests or lint were run for this status reconciliation.
 - **Fix:** Redact the password from repr and introduce explicit redaction or suppression of sensitive response fields at the common logging boundary. Prefer method, endpoint, status and request timing as routine transport diagnostics, with body logging controlled deliberately. Keep login/ticket credentials out of any opt-in body log as well. Do not distribute ad hoc redaction responsibilities across interpreters and commands.
 - **Confidence / verification:** High for password representation and the normal ticket logging path. Logging is conditional on DEBUG being enabled. The authentication implementation's one-use/expiry semantics bound the ticket risk, but do not remove the diagnostic design cost.
 
-## Design notes
+## Original design notes (historical)
 
 - **Use an explicit composition root for session ownership.** The module-global ClientSessionsService is captured by Client (`client_singletons.py:1-3`, `client.py:65-69`) and separately by BaseInterpreter (`base_interpreter.py:54`, 319-345). This creates hidden shared state and requires global replacement to construct isolated clients. Build the service at startup and pass it through Client and the interpreter runtime/context introduced in A1. A service-level close-all operation would give the application one shutdown boundary; `_start_client()` currently only awaits `Client.run()` (`start_client.py:128`), and `Client.run()` has no final cleanup boundary (`client.py:275-338`). Normal exit command behavior is excluded, so this note does not claim that the existing exit command fails to clean up.
 
@@ -62,7 +80,7 @@ findings. No tests or lint were run for this status reconciliation.
 
 - **Avoid pulling implementation-private formatting across architectural layers.** Client validation rendering imports `_format_validation_error_location` from the framework's private core (`formatter_utils.py:8, 22`) while explicitly trying to stay independent of server formatting. If shared formatting is retained, give it a small neutral public utility home; otherwise keep a tiny local implementation. This is an incremental dependency improvement, not a reason to introduce another service.
 
-## Notes
+## Original review notes (2026-10-02)
 
 All 17 primary files were read. No files under consortium/client/commands were read, including registration modules. No component, documentation, script, data or test_agents directory was inspected, and no files outside the project were read. The operating system paths mentioned by environment_utils were reviewed as source strings only; their files were not accessed. Existing A/B lifecycle and event findings were cross-referenced rather than repeated. Minor formatter behavior and container-detection policy were not elevated above the requested infrastructure design focus.
 
