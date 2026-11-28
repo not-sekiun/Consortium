@@ -31,17 +31,18 @@ from consortium.client.commands.listeners_interpreter_commands.listener_template
 from consortium.client.commands.listeners_interpreter_commands.listener_update import (
     ListenerUpdateCommand,
 )
+from consortium.client.repl_interface.base_command import BaseCommand
 
-LISTENERS_INTERPRETER_COMMANDS = [
-    ListenerCancelCommand(),
-    ListenerDeleteCommand(),
-    ListenerInfoCommand(),
-    ListenerTemplateCommand(),
-    ListenerListCommand(),
-    ListenerDescribeCommand(),
-    ListenerRenameCommand(),
-    ListenerUpdateCommand(),
-    ListenerStartCommand(),
-    ListenerStopCommand(),
-    ListenerTemplateUseCommand(),
-]
+LISTENERS_INTERPRETER_COMMANDS: tuple[type[BaseCommand], ...] = (
+    ListenerCancelCommand,
+    ListenerDeleteCommand,
+    ListenerInfoCommand,
+    ListenerTemplateCommand,
+    ListenerListCommand,
+    ListenerDescribeCommand,
+    ListenerRenameCommand,
+    ListenerUpdateCommand,
+    ListenerStartCommand,
+    ListenerStopCommand,
+    ListenerTemplateUseCommand,
+)

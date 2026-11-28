@@ -3,10 +3,10 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-import consortium.client.commands.home_interpreter_commands.client_session as session_module
+import consortium.client.commands.core_commands.client_session as session_module
 from consortium.client.client_session import ClientSession
-from consortium.client.commands.home_interpreter_commands.client_session import (
-    SessionCommand,
+from consortium.client.commands.core_commands.client_session import (
+    ConnectedSessionCommand,
 )
 from consortium.client.models.interpreter_signal_models import ContinueSignal
 
@@ -33,7 +33,7 @@ def command(tmp_path, monkeypatch, connection_details):
     config_path = tmp_path / "client.json"
     config_path.write_text(json.dumps(connection_details), encoding="utf-8")
     monkeypatch.setattr(session_module, "CLIENT_CONFIG_JSON_FILE", config_path)
-    command = SessionCommand()
+    command = ConnectedSessionCommand()
     command._connect = AsyncMock(return_value=Mock(spec=ClientSession))
     return command
 

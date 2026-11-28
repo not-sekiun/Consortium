@@ -34,6 +34,7 @@ tools/defaults.txt
 CLAUDE.md
 AGENTS.md
 .env
+.agents/
 
 site/
 .cache/
@@ -46,3 +47,5 @@ test_agents/
 /TODO.md
 /HANDOFF*.md
 PROBLEMS.md
+/.scratch
+.pytest_tmp/

@@ -5,8 +5,8 @@ from prompt_toolkit.completion import Completer
 
 
 # Sentinels standing in for values that are only known at runtime. Commands declare
-# them like any other completion token and the interpreter that owns the data expands
-# them just before handing the completions dictionary to the completer.
+# them like any other completion token and the completer resolves only the active branch
+# on demand when completions are requested.
 class Autocomplete(Enum):
     COMMANDS = auto()
     CLIENT_SESSION_ID = auto()
@@ -23,6 +23,8 @@ class Autocomplete(Enum):
     ASSET_ID = auto()
     ARTIFACT_ID = auto()
     PAYLOAD_ID = auto()
+    USER_ID = auto()
+    USER_ACCOUNT_ID = auto()
     # The options of whichever template the current interpreter is scoped to
     TEMPLATE_OPTION = auto()
 
@@ -44,18 +46,18 @@ type AutocompleteSpec = (
     | None
 )
 
-# Runtime values a sentinel expands into. Either a plain iterable of values, in which
-# case every value shares the subtree declared underneath the sentinel, or a mapping of
-# value to a per value subtree which is merged in on top of that shared subtree.
-type AutocompleteResolutions = Mapping[
-    Autocomplete, Iterable[str] | Mapping[str, AutocompleteSpec]
-]
+# Runtime values a single sentinel resolves into: either plain tokens sharing the
+# declared subtree, or a mapping from token to a per-token dependent subtree.
+type AutocompleteResolutionValue = Iterable[str] | Mapping[str, AutocompleteSpec]
+type AutocompleteResolutions = Mapping[Autocomplete, AutocompleteResolutionValue]
 
 
 # Expand the shorthand a command declares into the nested dictionary form the completer
 # expects. Idempotent, so re-normalizing an already normalized tree is a no-op (which
 # matters because subclasses inherit an already normalized attribute).
-def normalize_autocompletes(autocompletes: AutocompleteSpec) -> AutocompleteDict | None:
+def normalize_autocompletes(
+    autocompletes: AutocompleteSpec,
+) -> AutocompleteDict | Completer | None:
     match autocompletes:
         case None | Completer():
             return autocompletes
@@ -75,7 +77,9 @@ def normalize_autocompletes(autocompletes: AutocompleteSpec) -> AutocompleteDict
             )
 
 
-def _normalize_chain(chain: Sequence[AutocompleteSpec]) -> AutocompleteDict | None:
+def _normalize_chain(
+    chain: Sequence[AutocompleteSpec],
+) -> AutocompleteDict | Completer | None:
     normalized = None
     # Built from the tail backwards so that each token in the chain points at the
     # remainder of the chain
@@ -94,48 +98,26 @@ def _normalize_chain(chain: Sequence[AutocompleteSpec]) -> AutocompleteDict | No
     return normalized
 
 
-# Recursively walk a normalized tree and replace every sentinel key with the runtime
-# values it resolves to. Each value points at the same resolved subtree that was
-# declared underneath the sentinel, so `[Autocomplete.LISTENER_ID, "--force"]` offers
-# `--force` after any listener ID. Sentinels with no resolution expand to nothing,
-# which is what allows a completions dictionary to be built before the interpreter has
-# fetched anything.
-def resolve_autocompletes(
-    autocompletes: AutocompleteDict | Completer | None,
+# Expand only the top-level keys of a single node without recursing into child branches.
+def expand_autocomplete_node(
+    node: AutocompleteDict,
     resolutions: AutocompleteResolutions,
-) -> AutocompleteDict | Completer | None:
-    if not isinstance(autocompletes, dict):
-        return autocompletes
-
-    resolved: AutocompleteDict = {}
-    for key, subtree in autocompletes.items():
-        # Resolved once per sentinel rather than once per value so that every value the
-        # sentinel expands into shares the exact same subtree object
-        resolved_subtree = resolve_autocompletes(
-            autocompletes=subtree,
-            resolutions=resolutions,
-        )
-
+) -> AutocompleteDict:
+    expanded: AutocompleteDict = {}
+    for key, declared_subtree in node.items():
         if not isinstance(key, Autocomplete):
-            resolved[key] = resolved_subtree
+            expanded[key] = declared_subtree
             continue
-
-        for value, dependent_subtree in _as_value_map(
-            values=resolutions.get(key),
-        ).items():
-            resolved[value] = _merge_subtrees(
-                dependent_subtree=resolve_autocompletes(
-                    autocompletes=normalize_autocompletes(dependent_subtree),
-                    resolutions=resolutions,
-                ),
-                declared_subtree=resolved_subtree,
+        for value, dependent_subtree in _as_value_map(resolutions.get(key)).items():
+            expanded[value] = _merge_subtrees(
+                dependent_subtree=normalize_autocompletes(dependent_subtree),
+                declared_subtree=declared_subtree,
             )
-
-    return resolved
+    return expanded
 
 
 def _as_value_map(
-    values: Iterable[str] | Mapping[str, AutocompleteSpec] | None,
+    values: AutocompleteResolutionValue | None,
 ) -> Mapping[str, AutocompleteSpec]:
     if values is None:
         return {}

@@ -1,6 +1,6 @@
 from argparse import ArgumentParser
 
-from consortium.client.models.context_models import ConnectedContext
+from consortium.client.models.context_models import InteractAgentContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     InterpreterSignal,
@@ -12,7 +12,7 @@ from consortium.client.utils.formatter_utils import format_argparse_epilog
 
 
 # Paired with `rename`: both act on an agent that already exists.
-class AgentDescribeCommand(BaseConnectedCommand):
+class AgentDescribeCommand(BaseConnectedCommand[InteractAgentContext]):
     name = "describe"
     description = (
         "Set the description of the current agent, or a specific agent by its ID"
@@ -42,7 +42,7 @@ class AgentDescribeCommand(BaseConnectedCommand):
             nargs=1,
         )
 
-    async def run(self, context: ConnectedContext) -> InterpreterSignal:
+    async def run(self, context: InteractAgentContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
         rest_api = context.client_session.rest_api
 
@@ -50,7 +50,7 @@ class AgentDescribeCommand(BaseConnectedCommand):
             rest_api=rest_api,
             agent_id=parsed_args.agent_id
             if parsed_args.agent_id
-            else context.interpreter_context.agent["agent_id"],
+            else context.agent["agent_id"],
             description=parsed_args.description[0],
         )
 

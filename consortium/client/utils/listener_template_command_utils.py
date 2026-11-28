@@ -7,6 +7,7 @@ from consortium.client.utils.formatter_utils import (
     format_list_as_multi_line_bulleted_string,
 )
 from consortium.client.utils.printer_utils import console
+from consortium.client.utils.ui_utils import add_table_row
 
 
 def display_all_listener_templates(
@@ -17,7 +18,8 @@ def display_all_listener_templates(
     table.add_column("Listener Type")
     table.add_column("Name")
     for listener_template in all_listener_templates:
-        table.add_row(
+        add_table_row(
+            table,
             listener_template["listener_template_id"],
             listener_template["listener_type"]["name"],
             listener_template["name"],
@@ -35,32 +37,38 @@ async def display_listener_template_info(
     table = Table(title="Listener Template Information", highlight=True)
     table.add_column("Information")
     table.add_column("Data")
-    table.add_row(
+    add_table_row(
+        table,
         "Listener Template ID",
         listener_template["listener_template_id"],
     )
-    table.add_row(
+    add_table_row(
+        table,
         "Label",
         listener_template["label"],
     )
-    table.add_row("Name", listener_template["name"])
-    table.add_row("Description", listener_template["description"])
-    table.add_row("Version", listener_template["version"])
-    table.add_row(
+    add_table_row(table, "Name", listener_template["name"])
+    add_table_row(table, "Description", listener_template["description"])
+    add_table_row(table, "Version", listener_template["version"])
+    add_table_row(
+        table,
         "Compatible Framework Version",
         listener_template["compatible_framework_version"],
     )
-    table.add_row(
+    add_table_row(
+        table,
         "Authors",
         format_list_as_multi_line_bulleted_string(
             input_list=listener_template["authors"]
         ),
     )
-    table.add_row(
+    add_table_row(
+        table,
         "Listener Type",
         listener_template["listener_type"]["name"],
     )
-    table.add_row(
+    add_table_row(
+        table,
         "Compatible Agent Types",
         format_list_as_multi_line_bulleted_string(
             input_list=listener_template["listener_type"][

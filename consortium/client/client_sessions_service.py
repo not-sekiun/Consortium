@@ -94,15 +94,16 @@ class ClientSessionsService:
             client_session_id=client_session_id,
         )
 
-        await client_session.disconnect()
+        try:
+            await client_session.disconnect()
+        finally:
+            self._client_sessions.pop(str(client_session.client_session_id), None)
 
         self._logger.debug(
             f"Disconnected client session: {client_session!r}",
         )
 
-        removed_client_session = self._client_sessions.pop(
-            str(client_session.client_session_id)
-        )
+        removed_client_session = client_session
         self._logger.debug(
             f"Removed client session: {removed_client_session!r}",
         )

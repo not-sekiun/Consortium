@@ -1,6 +1,8 @@
-import inspect
+from __future__ import annotations
+
 from abc import ABC, abstractmethod
 from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
+from typing import TYPE_CHECKING, Self
 
 from consortium.client.models.context_models import (
     AnyContext,
@@ -13,10 +15,11 @@ from consortium.client.repl_interface.autocompletes import (
     normalize_autocompletes,
 )
 
+if TYPE_CHECKING:
+    from consortium.client.repl_interface.command_registry import CommandRegistry
 
-class BaseCommand[
-    TContext: (ConnectedContext, DisconnectedContext, AnyContext) = AnyContext
-](ABC):
+
+class BaseCommand[TContext: AnyContext = AnyContext](ABC):
     name: str
     description: str = ""
     epilog: str = ""
@@ -34,22 +37,20 @@ class BaseCommand[
         )
         self.configure_parser(self.parser)
 
-    # When implementations of this BaseCommand abstract base class are created the
-    # summary is automatically created as a class attribute to reflect the
-    # implementation's parser.
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
-        # Guard clause to prevent the firing of the init subclass logic for
-        # `BaseConnectedCommand` and `BaseDisconnectedCommand`
-        if ABC in cls.__bases__ or inspect.isabstract(cls):
-            return
-
-        cls.summary = f"description: {cls.description}\n{cls().parser.format_usage()}"
-
         # Normalize autocompletes to the standard nested dictionary format terminated
         # by `None` expected by autocompletion dictionaries. Any runtime sentinels in
         # there stay untouched until an interpreter resolves them.
         cls.autocompletes = normalize_autocompletes(cls.autocompletes)
+
+    @classmethod
+    def from_registry(cls, command_registry: CommandRegistry) -> Self:
+        return cls()
+
+    @property
+    def summary(self) -> str:
+        return f"description: {self.description}\n{self.parser.format_usage()}"
 
     def configure_parser(self, parser: ArgumentParser) -> None:
         return None
@@ -61,11 +62,13 @@ class BaseCommand[
     async def run(self, context: TContext) -> InterpreterSignal: ...
 
 
-class BaseConnectedCommand(BaseCommand[ConnectedContext], ABC):
+class BaseConnectedCommand[TContext: ConnectedContext = ConnectedContext](
+    BaseCommand[TContext], ABC
+):
     @abstractmethod
-    async def run(self, context: ConnectedContext) -> InterpreterSignal: ...
+    async def run(self, context: TContext) -> InterpreterSignal: ...
 
 
-class BaseDisconnectedCommand(BaseCommand[DisconnectedContext]):
+class BaseDisconnectedCommand(BaseCommand[DisconnectedContext], ABC):
     @abstractmethod
     async def run(self, context: DisconnectedContext) -> InterpreterSignal: ...

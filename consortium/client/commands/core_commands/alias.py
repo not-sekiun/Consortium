@@ -22,6 +22,7 @@ from consortium.client.utils.printer_utils import (
     print_info,
     print_success,
 )
+from consortium.client.utils.ui_utils import add_table_row, confirm_yes_no
 
 
 class AliasCommand(BaseCommand[AnyContext]):
@@ -93,13 +94,13 @@ class AliasCommand(BaseCommand[AnyContext]):
         table.add_column("Global")
 
         for alias_name, alias in aliases.items():
-            table.add_row(alias_name, alias.command, str(alias.is_global))
+            add_table_row(table, alias_name, alias.command, str(alias.is_global))
 
         console.print(table)
 
         return ContinueSignal()
 
-    def _handle_set_sub_command(
+    async def _handle_set_sub_command(
         self, parsed_args, aliases: dict[str, Alias]
     ) -> InterpreterSignal:
         alias = parsed_args.alias[0]
@@ -107,12 +108,9 @@ class AliasCommand(BaseCommand[AnyContext]):
         is_global = parsed_args.is_global
 
         if alias in aliases:
-            response = (
-                input(f"Alias '{alias}' already exists. Overwrite? [y/N]: ")
-                .strip()
-                .lower()
-            )
-            if response != "y":
+            if not await confirm_yes_no(
+                f"Alias '{alias}' already exists. Overwrite? [y/N]: "
+            ):
                 print_info(f"Did not overwrite alias '{alias}'")
                 return ContinueSignal()
 
@@ -197,18 +195,18 @@ class AliasCommand(BaseCommand[AnyContext]):
         parsed_args = context.parsed_args
 
         if parsed_args.sub_command == "list":
-            return self._handle_list_sub_command(context.interpreter_context.aliases)
+            return self._handle_list_sub_command(context.repl_state.aliases)
         elif parsed_args.sub_command == "load":
             return self._handle_load_sub_command(
-                parsed_args, context.interpreter_context.aliases
+                parsed_args, context.repl_state.aliases
             )
         elif parsed_args.sub_command == "set":
-            return self._handle_set_sub_command(
-                parsed_args, context.interpreter_context.aliases
+            return await self._handle_set_sub_command(
+                parsed_args, context.repl_state.aliases
             )
         elif parsed_args.sub_command == "unset":
             return self._handle_unset_sub_command(
-                parsed_args, context.interpreter_context.aliases
+                parsed_args, context.repl_state.aliases
             )
         else:
             raise AssertionError(f"Unknown alias sub-command {parsed_args.sub_command}")

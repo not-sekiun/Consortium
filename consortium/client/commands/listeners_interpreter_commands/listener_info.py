@@ -1,6 +1,7 @@
 from argparse import ArgumentParser
 
 from rich.table import Table
+from rich.text import Text
 
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
@@ -21,6 +22,7 @@ from consortium.client.utils.formatter_utils import (
     format_listener_state_string_with_color,
 )
 from consortium.client.utils.printer_utils import console
+from consortium.client.utils.ui_utils import add_table_row
 
 
 class ListenerInfoCommand(BaseConnectedCommand):
@@ -82,20 +84,23 @@ class ListenerInfoCommand(BaseConnectedCommand):
         table = Table(title="Listener Information", highlight=True)
         table.add_column("Information")
         table.add_column("Data")
-        table.add_row(
+        add_table_row(
+            table,
             "Listener ID",
             listener["listener_id"],
         )
-        table.add_row("Name", listener["name"])
-        table.add_row("Description", listener["description"])
-        table.add_row("Endpoint", listener["endpoint"])
-        table.add_row(
+        add_table_row(table, "Name", listener["name"])
+        add_table_row(table, "Description", listener["description"])
+        add_table_row(table, "Endpoint", listener["endpoint"])
+        add_table_row(
+            table,
             "Listener Type",
             listener["listener_type"]["name"],
         )
         # Imprecise wording for this row but improves UX by hiding technical
         # implementation details
-        table.add_row(
+        add_table_row(
+            table,
             "Compatible Agent Types",
             format_list_as_multi_line_bulleted_string(
                 input_list=listener["listener_type"][
@@ -103,28 +108,29 @@ class ListenerInfoCommand(BaseConnectedCommand):
                 ]
             ),
         )
-        table.add_row(
-            "Status",
-            format_listener_state_string_with_color(listener["status"]["state"])
-            + (
-                "(" + listener["status"]["error"]["message"] + ")"
-                if listener["status"]["error"]
-                else ""
-            ),
+        status_text = Text.from_markup(
+            format_listener_state_string_with_color(listener["status"]["state"]),
+            emoji=False,
         )
-        table.add_row(
+        if listener["status"]["error"]:
+            status_text.append(f"({listener['status']['error']['message']})")
+        add_table_row(table, "Status", status_text)
+        add_table_row(
+            table,
             "Parameters",
             format_dict_as_multi_line_key_value_string(
                 input_dict=listener["parameters"]
             ),
         )
-        table.add_row(
+        add_table_row(
+            table,
             "Datetime Created",
             format_datetime_as_human_readable_str(
                 datetime_str=listener["datetime_created"], include_elapsed_time=True
             ),
         )
-        table.add_row(
+        add_table_row(
+            table,
             "Connected Agents",
             format_list_as_multi_line_bulleted_string(
                 input_list=[
@@ -133,7 +139,8 @@ class ListenerInfoCommand(BaseConnectedCommand):
                 ],
             ),
         )
-        table.add_row(
+        add_table_row(
+            table,
             "Creating Listener Template",
             f"'{listener['creating_listener_template']['name']}' "
             f"({listener['creating_listener_template']['listener_template_id']})",

@@ -1,0 +1,483 @@
+from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
+from typing import Any
+
+from rich.table import Table
+from rich.text import Text
+
+from consortium.client.exceptions.rest_api_exceptions import RestAPIError
+from consortium.client.models.context_models import ConnectedContext
+from consortium.client.models.interpreter_signal_models import (
+    ContinueSignal,
+    InterpreterSignal,
+)
+from consortium.client.repl_interface.autocompletes import Autocomplete
+from consortium.client.repl_interface.base_command import BaseConnectedCommand
+from consortium.client.utils.formatter_utils import (
+    format_argparse_epilog,
+    format_role_str_with_color,
+)
+from consortium.client.utils.printer_utils import console, print_error, print_success
+from consortium.client.utils.ui_utils import add_table_row
+
+
+class UserAccountCommand(BaseConnectedCommand):
+    name = "user_account"
+    description = "Manage user accounts through its sub-commands"
+    epilog = format_argparse_epilog(
+        """
+        Examples:
+          user_account list
+          user_account info
+          user_account info 123e4567-e89b-12d3-a456-426614174000 -p
+          user_account create alice secretpass OPERATOR
+          user_account update -u new_username
+          user_account update -o oldpass -p newpass
+          user_account update 123e4567-e89b-12d3-a456-426614174000 -r ADMIN
+          user_account delete 123e4567-e89b-12d3-a456-426614174000
+          user_account logout 123e4567-e89b-12d3-a456-426614174000
+
+        Notes:
+          Every sub-command carries its own help, for example:
+            user_account update --help
+        """,
+    )
+    autocompletes = {
+        "list": None,
+        "info": Autocomplete.USER_ACCOUNT_ID,
+        "create": None,
+        "update": Autocomplete.USER_ACCOUNT_ID,
+        "delete": Autocomplete.USER_ACCOUNT_ID,
+        "logout": Autocomplete.USER_ACCOUNT_ID,
+    }
+
+    def configure_parser(self, parser: ArgumentParser) -> None:
+        subparsers = parser.add_subparsers(
+            help="Available sub-commands", dest="sub_command", required=True
+        )
+
+        parser_list = subparsers.add_parser(
+            "list",
+            help="List all user accounts along with their essential information.",
+            formatter_class=RawDescriptionHelpFormatter,
+            epilog=format_argparse_epilog(
+                """
+                Examples:
+                  user_account list
+                  user_account list -p  # Displays passwords
+                """,
+            ),
+        )
+        parser_list.add_argument(
+            "-p",
+            "--password",
+            help="Display passwords of the user accounts.",
+            action="store_true",
+            default=False,
+        )
+
+        parser_info = subparsers.add_parser(
+            "info",
+            help=(
+                "Display information for the current user's account, or for a specific "
+                "user account by its ID."
+            ),
+            formatter_class=RawDescriptionHelpFormatter,
+            epilog=format_argparse_epilog(
+                """
+                Examples:
+                  user_account info  # Displays information for the current user's account if the ID is not specified.
+                  user_account info -p  # Displays password
+                  user_account info 123e4567-e89b-12d3-a456-426614174000
+                """,
+            ),
+        )
+        parser_info.add_argument(
+            "user_account_id",
+            help=(
+                "ID of the user account to display information for (defaults to the "
+                "current user's account if not provided)."
+            ),
+            nargs="?",
+            default=None,
+        )
+        parser_info.add_argument(
+            "-p",
+            "--password",
+            help="Display the password of the user account.",
+            action="store_true",
+            default=False,
+        )
+
+        parser_create = subparsers.add_parser(
+            "create",
+            help="Create a new user account.",
+            formatter_class=RawDescriptionHelpFormatter,
+            epilog=format_argparse_epilog(
+                """
+                Examples:
+                  user_account create alice secretpass OPERATOR
+                  user_account create bob secretpass ADMIN
+                  user_account create viewer secretpass SPECTATOR
+                """,
+            ),
+        )
+        parser_create.add_argument(
+            "username",
+            help="Username for the new user account.",
+        )
+        parser_create.add_argument(
+            "password",
+            help="Password for the new user account.",
+        )
+        parser_create.add_argument(
+            "role",
+            help="Role to assign to the new user account (e.g., ADMIN, OPERATOR, SPECTATOR).",
+        )
+
+        parser_update = subparsers.add_parser(
+            "update",
+            help=(
+                "Update the current user's account, or a specific user account by its "
+                "ID."
+            ),
+            formatter_class=RawDescriptionHelpFormatter,
+            epilog=format_argparse_epilog(
+                """
+                Examples:
+                  user_account update -u new_username
+                  user_account update -o oldpass -p newpass
+                  user_account update 123e4567-e89b-12d3-a456-426614174000 -u alice -r ADMIN
+                  user_account update 123e4567-e89b-12d3-a456-426614174000 -p newpass
+
+                Notes:
+                  When updating your own account without specifying a user account ID,
+                  --old-password is required alongside --password, and --role cannot be
+                  changed.
+                """,
+            ),
+        )
+        parser_update.add_argument(
+            "user_account_id",
+            help=(
+                "ID of the user account to update (defaults to the current user's "
+                "account if not provided)."
+            ),
+            nargs="?",
+            default=None,
+        )
+        parser_update.add_argument(
+            "-u",
+            "--username",
+            help="New username for the user account.",
+            default=None,
+        )
+        parser_update.add_argument(
+            "-p",
+            "--password",
+            help="New password for the user account.",
+            default=None,
+        )
+        parser_update.add_argument(
+            "-o",
+            "--old-password",
+            help=(
+                "Current password (required when changing your own password without "
+                "specifying a user account ID)."
+            ),
+            default=None,
+        )
+        parser_update.add_argument(
+            "-r",
+            "--role",
+            help=(
+                "New role for the user account (requires specifying a user account ID; "
+                "e.g., ADMIN, OPERATOR, SPECTATOR)."
+            ),
+            default=None,
+        )
+
+        parser_delete = subparsers.add_parser(
+            "delete",
+            help="Delete a user account by its ID.",
+            formatter_class=RawDescriptionHelpFormatter,
+            epilog=format_argparse_epilog(
+                """
+                Examples:
+                  user_account delete 123e4567-e89b-12d3-a456-426614174000
+                """,
+            ),
+        )
+        parser_delete.add_argument(
+            "user_account_id",
+            help="ID of the user account to delete.",
+        )
+
+        parser_logout = subparsers.add_parser(
+            "logout",
+            help="Force log out all active sessions for a user account by its ID.",
+            formatter_class=RawDescriptionHelpFormatter,
+            epilog=format_argparse_epilog(
+                """
+                Examples:
+                  user_account logout 123e4567-e89b-12d3-a456-426614174000
+                """,
+            ),
+        )
+        parser_logout.add_argument(
+            "user_account_id",
+            help="ID of the user account to log out.",
+        )
+
+    @staticmethod
+    def _invalidate_user_accounts_completion(context: ConnectedContext) -> None:
+        # User accounts do not yet emit websocket lifecycle events, so mark the
+        # cached completion source dirty after local mutations.
+        completion_store = getattr(context.client_session, "completion_store", None)
+        if completion_store is not None:
+            completion_store.invalidate(Autocomplete.USER_ACCOUNT_ID)
+
+    @staticmethod
+    def _sync_session_credentials(
+        context: ConnectedContext,
+        updated_account: dict[str, Any],
+    ) -> None:
+        client_session = context.client_session
+        rest_api = client_session.rest_api
+        username = str(updated_account["username"])
+        password = str(updated_account["password"])
+        client_session.username = username
+        client_session.password = password
+        rest_api.username = username
+        rest_api.password = password
+
+    @staticmethod
+    async def _handle_list_sub_command(
+        parsed_args: Namespace,
+        context: ConnectedContext,
+    ) -> InterpreterSignal:
+        accounts = await context.client_session.rest_api.get_all_user_accounts()
+
+        table = Table(title="User Accounts", highlight=True)
+        table.add_column("User Account ID")
+        table.add_column("Username")
+        if parsed_args.password:
+            table.add_column("Password")
+        table.add_column("Role")
+        for account in accounts:
+            row: list[Any] = [
+                account["user_account_id"],
+                account["username"],
+            ]
+            if parsed_args.password:
+                row.append(Text(str(account["password"])))
+            row.append(
+                Text.from_markup(
+                    format_role_str_with_color(role=str(account["role"])),
+                    emoji=False,
+                )
+            )
+            add_table_row(table, *row)
+        console.print(table, "")
+
+        return ContinueSignal()
+
+    @staticmethod
+    async def _handle_info_sub_command(
+        parsed_args: Namespace,
+        context: ConnectedContext,
+    ) -> InterpreterSignal:
+        rest_api = context.client_session.rest_api
+        if parsed_args.user_account_id is None:
+            account = await rest_api.get_own_user_account()
+        else:
+            account = await rest_api.get_user_account_by_user_account_id(
+                user_account_id=parsed_args.user_account_id,
+            )
+
+        table = Table(title="User Account Information", highlight=True)
+        table.add_column("Information")
+        table.add_column("Data")
+        add_table_row(table, "User Account ID", account["user_account_id"])
+        add_table_row(table, "Username", account["username"])
+        add_table_row(
+            table,
+            "Password",
+            Text(str(account["password"])) if parsed_args.password else "********",
+        )
+        add_table_row(
+            table,
+            "Role",
+            Text.from_markup(
+                format_role_str_with_color(role=str(account["role"])),
+                emoji=False,
+            ),
+        )
+        console.print(table, "")
+
+        return ContinueSignal()
+
+    @classmethod
+    async def _handle_create_sub_command(
+        cls,
+        parsed_args: Namespace,
+        context: ConnectedContext,
+    ) -> InterpreterSignal:
+        account = await context.client_session.rest_api.create_user_account(
+            username=parsed_args.username,
+            password=parsed_args.password,
+            role=parsed_args.role,
+        )
+        cls._invalidate_user_accounts_completion(context)
+        print_success(
+            f"Created user account '{account['username']}' "
+            f"({account['user_account_id']}) with role '{account['role']}'"
+        )
+
+        return ContinueSignal()
+
+    @classmethod
+    async def _handle_update_sub_command(
+        cls,
+        parsed_args: Namespace,
+        context: ConnectedContext,
+    ) -> InterpreterSignal:
+        rest_api = context.client_session.rest_api
+        if (
+            parsed_args.user_account_id is not None
+            and parsed_args.old_password is not None
+        ):
+            print_error(
+                "--old-password is only used when updating your own account "
+                "without specifying a user account ID."
+            )
+            return ContinueSignal()
+
+        if (
+            parsed_args.username is None
+            and parsed_args.password is None
+            and parsed_args.role is None
+        ):
+            if parsed_args.old_password is not None:
+                print_error("--password is required when --old-password is provided.")
+            else:
+                print_error(
+                    "At least one field to update must be specified "
+                    "(--username, --password, or --role)."
+                )
+            return ContinueSignal()
+
+        if parsed_args.user_account_id is None:
+            if parsed_args.role is not None:
+                print_error(
+                    "Cannot update role when updating your own account without "
+                    "specifying a user account ID."
+                )
+                return ContinueSignal()
+            if parsed_args.password is not None and parsed_args.old_password is None:
+                print_error(
+                    "--old-password is required when updating your own password."
+                )
+                return ContinueSignal()
+            if parsed_args.old_password is not None and parsed_args.password is None:
+                print_error("--password is required when --old-password is provided.")
+                return ContinueSignal()
+
+            updated_account = await rest_api.update_own_user_account(
+                username=parsed_args.username,
+                old_password=parsed_args.old_password,
+                new_password=parsed_args.password,
+            )
+            cls._sync_session_credentials(context, updated_account)
+        else:
+            updated_account = await rest_api.update_user_account_by_user_account_id(
+                user_account_id=parsed_args.user_account_id,
+                username=parsed_args.username,
+                password=parsed_args.password,
+                role=parsed_args.role,
+            )
+            # If an admin updated their own account by ID, sync local session
+            # credentials so the toolbar, session info, and reconnects stay accurate.
+            if parsed_args.username is not None or parsed_args.password is not None:
+                try:
+                    own_account = await rest_api.get_own_user_account()
+                except RestAPIError:
+                    own_account = None
+                if isinstance(own_account, dict) and str(
+                    own_account.get("user_account_id")
+                ) == str(updated_account["user_account_id"]):
+                    cls._sync_session_credentials(context, updated_account)
+
+        print_success(
+            f"Updated user account '{updated_account['username']}' "
+            f"({updated_account['user_account_id']})"
+        )
+
+        return ContinueSignal()
+
+    @classmethod
+    async def _handle_delete_sub_command(
+        cls,
+        parsed_args: Namespace,
+        context: ConnectedContext,
+    ) -> InterpreterSignal:
+        await context.client_session.rest_api.delete_user_account_by_user_account_id(
+            user_account_id=parsed_args.user_account_id,
+        )
+        cls._invalidate_user_accounts_completion(context)
+        print_success(f"Deleted user account '{parsed_args.user_account_id}'")
+
+        return ContinueSignal()
+
+    @staticmethod
+    async def _handle_logout_sub_command(
+        parsed_args: Namespace,
+        context: ConnectedContext,
+    ) -> InterpreterSignal:
+        await context.client_session.rest_api.logout_user_account_by_user_account_id(
+            user_account_id=parsed_args.user_account_id,
+        )
+        print_success(
+            f"Logged out all active sessions for user account "
+            f"'{parsed_args.user_account_id}'"
+        )
+
+        return ContinueSignal()
+
+    async def run(self, context: ConnectedContext) -> InterpreterSignal:
+        parsed_args = context.parsed_args
+
+        match parsed_args.sub_command:
+            case "list":
+                return await self._handle_list_sub_command(
+                    parsed_args=parsed_args,
+                    context=context,
+                )
+            case "info":
+                return await self._handle_info_sub_command(
+                    parsed_args=parsed_args,
+                    context=context,
+                )
+            case "create":
+                return await self._handle_create_sub_command(
+                    parsed_args=parsed_args,
+                    context=context,
+                )
+            case "update":
+                return await self._handle_update_sub_command(
+                    parsed_args=parsed_args,
+                    context=context,
+                )
+            case "delete":
+                return await self._handle_delete_sub_command(
+                    parsed_args=parsed_args,
+                    context=context,
+                )
+            case "logout":
+                return await self._handle_logout_sub_command(
+                    parsed_args=parsed_args,
+                    context=context,
+                )
+            case _:
+                raise AssertionError(
+                    f"Unknown user_account sub-command '{parsed_args.sub_command}'"
+                )
