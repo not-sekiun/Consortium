@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any
 from prompt_toolkit import HTML
 from pydantic import JsonValue
 from rich.panel import Panel
+from rich.text import Text
 
 from consortium.client.client_websockets_events_api import EventHandler
 from consortium.client.commands.core_commands.agents import AgentsCommand
@@ -130,21 +131,25 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
         if agent_id == self.agent["agent_id"] and task["event_log"]["entries"]:
             print_info(f"{message}")
 
-            events_summary_lines = []
-            for entry in task["event_log"]["entries"]:
-                sequence = entry["sequence"]
-                event_type = entry["event_type"]
-                message = entry["message"]
-
-                events_summary_lines.append(
-                    f"[dim white][{sequence}][/] "
-                    f"{format_agent_task_event_type_string_with_color(event_type_str=event_type)}: "
-                    f"{message}"
+            events_summary_text = Text()
+            for idx, entry in enumerate(task["event_log"]["entries"]):
+                if idx > 0:
+                    events_summary_text.append("\n")
+                events_summary_text.append(f"[{entry['sequence']}]", style="dim white")
+                events_summary_text.append(" ")
+                events_summary_text.append_text(
+                    Text.from_markup(
+                        format_agent_task_event_type_string_with_color(
+                            event_type_str=entry["event_type"]
+                        ),
+                        emoji=False,
+                    )
                 )
+                events_summary_text.append(f": {entry['message']}")
 
             console.print(
                 Panel(
-                    "\n".join(events_summary_lines),
+                    events_summary_text,
                     title=f"Events summary ({len(task['event_log']['entries'])}/{task['event_log']['total_count']} entries displayed)",
                     title_align="left",
                     expand=False,

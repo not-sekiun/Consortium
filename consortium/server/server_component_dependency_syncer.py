@@ -15,6 +15,7 @@ from typing import NoReturn
 import tomlkit
 from rich.console import Console
 from rich.panel import Panel
+from rich.text import Text
 from tomlkit.exceptions import ParseError
 
 _console = Console(emoji=False)
@@ -90,10 +91,13 @@ def _read_toml_file(path: pathlib.Path) -> tomlkit.TOMLDocument | None:
         try:
             return tomlkit.parse(f.read())
         except ParseError as exc:
-            _console.print(
-                "[bold red]Failed to run server pre-flight checks, startup aborted. "
-                f"Could not parse '{path}':[/]\n {exc}"
+            error_text = Text(
+                "Failed to run server pre-flight checks, startup aborted. "
+                f"Could not parse '{path}':",
+                style="bold red",
             )
+            error_text.append(f"\n {exc}")
+            _console.print(error_text)
             return None
 
 
@@ -329,10 +333,12 @@ async def _uv_lock() -> tuple[int, str]:
 
 
 def _fatal(message: str, uv_output: str) -> None:
-    _console.print(
-        f"[bold red]Failed to run server pre-flight checks, startup aborted. "
-        f"{message}:[/]\n {uv_output.strip()}"
+    error_text = Text(
+        f"Failed to run server pre-flight checks, startup aborted. {message}:",
+        style="bold red",
     )
+    error_text.append(f"\n {uv_output.strip()}")
+    _console.print(error_text)
 
 
 async def _lock_with_degradation(
@@ -441,8 +447,8 @@ def _print_failure_report(failures: list[_ComponentSyncFailure]) -> None:
     )
     for failure in sorted(failures, key=lambda f: f.member):
         panel = Panel(
-            failure.detail,
-            title=f"[bold white]{failure.member} ({failure.reason})[/]",
+            Text(failure.detail),
+            title=Text(f"{failure.member} ({failure.reason})", style="bold white"),
             expand=False,
             style="red",
         )
@@ -467,7 +473,9 @@ async def _restart_into_server() -> NoReturn:
             uv_path, "run", "consortium.py", "server"
         )
     except OSError as exc:
-        _console.print(f"[bold red]Failed to launch server process:[/]\n {exc}")
+        error_text = Text("Failed to launch server process:", style="bold red")
+        error_text.append(f"\n {exc}")
+        _console.print(error_text)
         sys.exit(1)
     # Ignore SIGINT ourselves for the duration of the wait. The server is in the
     # same foreground process group and receives the same Ctrl-C directly, so it

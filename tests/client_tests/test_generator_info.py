@@ -181,3 +181,45 @@ async def test_generator_info_renders_build_step_errors_panel(monkeypatch):
     assert "Agent Generator Build Step Errors" in output
     assert "(#2) Compile:" in output
     assert "Compiler failed with exit code 1" in output
+
+
+async def test_generator_info_errors_panel_renders_markup_literals(monkeypatch):
+    adversarial = "[/][bold red]pwn[/] :smile: C:\\Temp\\"
+    build_steps = [
+        {
+            "name": f"Compile {adversarial}",
+            "description": "Compile payload",
+            "status": {
+                "state": "ERRORED",
+                "error": {"message": f"Err {adversarial}"},
+            },
+            "datetime_started": "2026-11-25T00:05:10+00:00",
+            "time_elapsed_in_seconds": 5,
+        },
+    ]
+    agent_generator = _make_agent_generator(
+        build_steps=build_steps,
+        status={"state": "ERRORED", "error": {"message": adversarial}},
+    )
+    rest_api = SimpleNamespace(
+        get_agent_generator_by_agent_generator_id=AsyncMock(
+            return_value=agent_generator
+        ),
+    )
+    console = Console(
+        file=StringIO(),
+        width=200,
+        height=50,
+        record=True,
+        emoji=False,
+        legacy_windows=False,
+    )
+    monkeypatch.setattr(generator_info_module, "console", console)
+
+    await GeneratorInfoCommand().run(_make_context(rest_api))
+
+    output = console.export_text()
+    assert f"(#1) Compile {adversarial}:" in output
+    assert f"Err {adversarial}" in output
+    assert "C:\\Temp\\\\" not in output
+    assert "😄" not in output
