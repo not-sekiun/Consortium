@@ -2,6 +2,7 @@ from argparse import ArgumentParser
 
 from rich.panel import Panel
 from rich.table import Table
+from rich.text import Text
 
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
@@ -23,6 +24,7 @@ from consortium.client.utils.formatter_utils import (
     format_seconds_as_human_readable_str,
 )
 from consortium.client.utils.printer_utils import console
+from consortium.client.utils.ui_utils import add_table_row
 
 
 class GeneratorInfoCommand(BaseConnectedCommand):
@@ -103,12 +105,16 @@ class GeneratorInfoCommand(BaseConnectedCommand):
             if build_step["time_elapsed_in_seconds"]:
                 total_time_elapsed += build_step["time_elapsed_in_seconds"]
 
-            build_steps_table.add_row(
+            add_table_row(
+                build_steps_table,
                 str(index),
                 build_step["name"],
                 build_step["description"],
-                format_agent_generator_state_string_with_color(
-                    build_step["status"]["state"]
+                Text.from_markup(
+                    format_agent_generator_state_string_with_color(
+                        build_step["status"]["state"]
+                    ),
+                    emoji=False,
                 ),
                 format_datetime_as_human_readable_str(
                     datetime_str=build_step["datetime_started"],
@@ -150,43 +156,46 @@ class GeneratorInfoCommand(BaseConnectedCommand):
         )
         agent_generator_info_table.add_column("Information")
         agent_generator_info_table.add_column("Data")
-        agent_generator_info_table.add_row(
+        add_table_row(
+            agent_generator_info_table,
             "Agent Generator ID",
             agent_generator["agent_generator_id"],
         )
-        agent_generator_info_table.add_row("Name", agent_generator["name"])
-        agent_generator_info_table.add_row(
-            "Description", agent_generator["description"]
+        add_table_row(agent_generator_info_table, "Name", agent_generator["name"])
+        add_table_row(
+            agent_generator_info_table, "Description", agent_generator["description"]
         )
-        agent_generator_info_table.add_row(
+        add_table_row(
+            agent_generator_info_table,
             "Agent Type",
             agent_generator["agent_type"]["name"],
         )
-        agent_generator_info_table.add_row(
+        add_table_row(
+            agent_generator_info_table,
             "Compatible Listener Types",
             format_list_as_multi_line_bulleted_string(
                 input_list=list(agent_generator["compatible_listener_types"]),
             ),
         )
-        agent_generator_info_table.add_row(
-            "Status",
+        status_text = Text.from_markup(
             format_agent_generator_state_string_with_color(
                 state_str=agent_generator["status"]["state"],
-            )
-            + (
-                " (" + agent_generator["status"]["error"]["message"] + ")"
-                if agent_generator["status"]["error"]
-                else ""
             ),
+            emoji=False,
         )
-        agent_generator_info_table.add_row(
+        if agent_generator["status"]["error"]:
+            status_text.append(f" ({agent_generator['status']['error']['message']})")
+        add_table_row(agent_generator_info_table, "Status", status_text)
+        add_table_row(
+            agent_generator_info_table,
             "Datetime Created",
             format_datetime_as_human_readable_str(
                 datetime_str=agent_generator["datetime_created"],
                 include_elapsed_time=True,
             ),
         )
-        agent_generator_info_table.add_row(
+        add_table_row(
+            agent_generator_info_table,
             "Datetime Started",
             format_datetime_as_human_readable_str(
                 datetime_str=build_steps[0]["datetime_started"],
@@ -195,19 +204,22 @@ class GeneratorInfoCommand(BaseConnectedCommand):
             if build_steps and build_steps[0]["datetime_started"]
             else "",
         )
-        agent_generator_info_table.add_row(
+        add_table_row(
+            agent_generator_info_table,
             "Total Build Time Elapsed",
             format_seconds_as_human_readable_str(
                 seconds=total_time_elapsed,
             ),
         )
-        agent_generator_info_table.add_row(
+        add_table_row(
+            agent_generator_info_table,
             "Parameters",
             format_dict_as_multi_line_key_value_string(
                 input_dict=agent_generator["parameters"]
             ),
         )
-        agent_generator_info_table.add_row(
+        add_table_row(
+            agent_generator_info_table,
             "Creating Agent Template",
             f"'{agent_generator['creating_agent_template']['name']}' "
             f"{agent_generator['creating_agent_template']['agent_template_id']}",

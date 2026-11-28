@@ -1,6 +1,7 @@
 from typing import Any
 
 from rich.table import Table
+from rich.text import Text
 
 from consortium.client.client_rest_api import RestAPI
 from consortium.client.utils.formatter_utils import (
@@ -12,6 +13,7 @@ from consortium.client.utils.formatter_utils import (
     format_mitre_attack_technique,
 )
 from consortium.client.utils.printer_utils import console, print_success
+from consortium.client.utils.ui_utils import add_table_row
 
 
 async def describe_agent(
@@ -56,7 +58,8 @@ def display_all_agents(all_agents: list[dict[str, Any]]) -> None:
     table.add_column("Last Checked In")
     table.add_column("Status")
     for agent in all_agents:
-        table.add_row(
+        add_table_row(
+            table,
             str(agent["agent_id"]),
             str(agent["agent_type"]["name"]),
             str(agent["name"]),
@@ -64,8 +67,11 @@ def display_all_agents(all_agents: list[dict[str, Any]]) -> None:
             format_datetime_as_human_readable_str(
                 agent["datetime_last_checked_in"], include_elapsed_time=True
             ),
-            format_agent_status_string_with_color(
-                status_str=agent["status"],
+            Text.from_markup(
+                format_agent_status_string_with_color(
+                    status_str=agent["status"],
+                ),
+                emoji=False,
             ),
         )
     console.print(table, "")
@@ -82,15 +88,17 @@ def display_agent_info(
     agent_info_table = Table(title="Agent Information", highlight=True)
     agent_info_table.add_column("Information")
     agent_info_table.add_column("Data")
-    agent_info_table.add_row(
+    add_table_row(
+        agent_info_table,
         "Agent ID",
         agent["agent_id"],
     )
-    agent_info_table.add_row("Name", str(agent["name"]))
-    agent_info_table.add_row("Description", str(agent["description"]))
-    agent_info_table.add_row("Endpoint", str(agent["endpoint"]))
-    agent_info_table.add_row("Agent Type", str(agent["agent_type"]["name"]))
-    agent_info_table.add_row(
+    add_table_row(agent_info_table, "Name", str(agent["name"]))
+    add_table_row(agent_info_table, "Description", str(agent["description"]))
+    add_table_row(agent_info_table, "Endpoint", str(agent["endpoint"]))
+    add_table_row(agent_info_table, "Agent Type", str(agent["agent_type"]["name"]))
+    add_table_row(
+        agent_info_table,
         "Agent Capabilities",
         format_dict_as_multi_line_key_value_string(
             input_dict={
@@ -102,57 +110,63 @@ def display_agent_info(
             display_value_as_repr=False,
         ),
     )
-    agent_info_table.add_row("User", str(agent["user"]))
-    agent_info_table.add_row("Running As Admin", str(agent["is_admin"]))
-    agent_info_table.add_row("Operating System", str(agent["os"]))
-    agent_info_table.add_row("System Version", str(agent["version"]))
-    agent_info_table.add_row("System Arch", str(agent["arch"]))
-    agent_info_table.add_row("Process ID", str(agent["pid"]))
-    agent_info_table.add_row("System Locale", str(agent["locale"]))
-    agent_info_table.add_row("Remote IP", str(agent["remote_ip"]))
-    agent_info_table.add_row("Local IP", str(agent["local_ip"]))
-    agent_info_table.add_row("Hostname", str(agent["hostname"]))
-    agent_info_table.add_row(
+    add_table_row(agent_info_table, "User", str(agent["user"]))
+    add_table_row(agent_info_table, "Running As Admin", str(agent["is_admin"]))
+    add_table_row(agent_info_table, "Operating System", str(agent["os"]))
+    add_table_row(agent_info_table, "System Version", str(agent["version"]))
+    add_table_row(agent_info_table, "System Arch", str(agent["arch"]))
+    add_table_row(agent_info_table, "Process ID", str(agent["pid"]))
+    add_table_row(agent_info_table, "System Locale", str(agent["locale"]))
+    add_table_row(agent_info_table, "Remote IP", str(agent["remote_ip"]))
+    add_table_row(agent_info_table, "Local IP", str(agent["local_ip"]))
+    add_table_row(agent_info_table, "Hostname", str(agent["hostname"]))
+    add_table_row(
+        agent_info_table,
         "First Checked In",
         format_datetime_as_human_readable_str(
             datetime_str=agent["datetime_first_checked_in"],
             include_elapsed_time=True,
         ),
     )
-    agent_info_table.add_row(
+    add_table_row(
+        agent_info_table,
         "Last Checked In",
         format_datetime_as_human_readable_str(
             datetime_str=agent["datetime_last_checked_in"],
             include_elapsed_time=True,
         ),
     )
-    if agent["status"] == "ORPHANED":
-        hint = (
-            " [bold magenta](This agent's listener is not currently running. "
-            "It may reconnect when the listener becomes available)."
-        )
-    elif agent["status"] == "UNREACHABLE":
-        hint = (
-            " [bold red](This agent's listener has been deleted. "
-            "It will no longer be able to check in)."
-        )
-    else:
-        hint = ""
-    agent_info_table.add_row(
-        "Status",
+    status_text = Text.from_markup(
         format_agent_status_string_with_color(
             status_str=agent["status"],
-        )
-        + hint,
+        ),
+        emoji=False,
     )
-    agent_info_table.add_row(
+    if agent["status"] == "ORPHANED":
+        status_text.append(" ")
+        status_text.append(
+            "(This agent's listener is not currently running. "
+            "It may reconnect when the listener becomes available).",
+            style="bold magenta",
+        )
+    elif agent["status"] == "UNREACHABLE":
+        status_text.append(" ")
+        status_text.append(
+            "(This agent's listener has been deleted. "
+            "It will no longer be able to check in).",
+            style="bold red",
+        )
+    add_table_row(agent_info_table, "Status", status_text)
+    add_table_row(
+        agent_info_table,
         "Connected Listener",
         f"'{agent['connected_listener']['name']}' "
         f"({agent['connected_listener']['listener_id']})"
         if agent["connected_listener"] is not None
         else None,
     )
-    agent_info_table.add_row(
+    add_table_row(
+        agent_info_table,
         "Agent Data",
         format_dict_as_multi_line_key_value_string(agent["agent_data"]),
     )
@@ -180,24 +194,32 @@ def display_agent_info(
             sorted(agent["agent_type"]["agent_capabilities"].items())
         )
         for capability_name, capability in sorted_agent_capabilities.items():
-            agent_capabilities_info_table.add_row(
+            mitre_techniques_cell = (
+                Text.from_markup(
+                    format_list_as_multi_line_bulleted_string(
+                        list(
+                            map(
+                                format_mitre_attack_technique,
+                                capability["mitre_attack_techniques"],
+                            )
+                        )
+                    ),
+                    emoji=False,
+                )
+                if capability["mitre_attack_techniques"]
+                else Text("N/A", style="dim white")
+            )
+            add_table_row(
+                agent_capabilities_info_table,
                 capability_name,
                 str(capability["requires_admin"]),
                 format_list_as_single_line_comma_separated_string(
                     capability["supported_oses"]
                 ),
-                format_list_as_multi_line_bulleted_string(
-                    list(
-                        map(
-                            format_mitre_attack_technique,
-                            capability["mitre_attack_techniques"],
-                        )
-                    )
-                )
-                if capability["mitre_attack_techniques"]
-                else "[dim white]N/A[/]",
+                mitre_techniques_cell,
             )
-            agent_capabilities_description_table.add_row(
+            add_table_row(
+                agent_capabilities_description_table,
                 capability_name,
                 capability["description"],
             )

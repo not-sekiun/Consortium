@@ -29,6 +29,7 @@ from consortium.client.utils.repository_resource_command_utils import (
     archive_directory_to_file,
     report_resource_upload_progress,
 )
+from consortium.client.utils.ui_utils import add_table_row
 
 if TYPE_CHECKING:
     from consortium.client.client_rest_api import RestAPI
@@ -152,7 +153,7 @@ class AssetCommand(BaseRepositoryResourceCommand):
                 f"{user_account['username']} with role '{user_account['role']}' "
                 f"[account no longer exists]"
             )
-        table.add_row("Uploaded By", uploaded_by)
+        add_table_row(table, "Uploaded By", uploaded_by)
 
     async def _handle_extra_sub_command(
         self, sub_command: str, parsed_args: Namespace, context: ConnectedContext

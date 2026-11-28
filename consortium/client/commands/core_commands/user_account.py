@@ -17,6 +17,7 @@ from consortium.client.utils.formatter_utils import (
     format_role_str_with_color,
 )
 from consortium.client.utils.printer_utils import console, print_error, print_success
+from consortium.client.utils.ui_utils import add_table_row
 
 
 class UserAccountCommand(BaseConnectedCommand):
@@ -263,14 +264,19 @@ class UserAccountCommand(BaseConnectedCommand):
             table.add_column("Password")
         table.add_column("Role")
         for account in accounts:
-            row: list[Text | str] = [
-                Text(str(account["user_account_id"])),
-                Text(str(account["username"])),
+            row: list[Any] = [
+                account["user_account_id"],
+                account["username"],
             ]
             if parsed_args.password:
                 row.append(Text(str(account["password"])))
-            row.append(format_role_str_with_color(role=str(account["role"])))
-            table.add_row(*row)
+            row.append(
+                Text.from_markup(
+                    format_role_str_with_color(role=str(account["role"])),
+                    emoji=False,
+                )
+            )
+            add_table_row(table, *row)
         console.print(table, "")
 
         return ContinueSignal()
@@ -291,13 +297,21 @@ class UserAccountCommand(BaseConnectedCommand):
         table = Table(title="User Account Information", highlight=True)
         table.add_column("Information")
         table.add_column("Data")
-        table.add_row("User Account ID", Text(str(account["user_account_id"])))
-        table.add_row("Username", Text(str(account["username"])))
-        table.add_row(
+        add_table_row(table, "User Account ID", account["user_account_id"])
+        add_table_row(table, "Username", account["username"])
+        add_table_row(
+            table,
             "Password",
             Text(str(account["password"])) if parsed_args.password else "********",
         )
-        table.add_row("Role", format_role_str_with_color(role=str(account["role"])))
+        add_table_row(
+            table,
+            "Role",
+            Text.from_markup(
+                format_role_str_with_color(role=str(account["role"])),
+                emoji=False,
+            ),
+        )
         console.print(table, "")
 
         return ContinueSignal()

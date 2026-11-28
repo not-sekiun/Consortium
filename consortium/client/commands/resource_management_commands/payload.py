@@ -16,6 +16,7 @@ from consortium.client.utils.formatter_utils import (
     format_dict_as_multi_line_bulleted_key_value_string,
 )
 from consortium.client.utils.printer_utils import console
+from consortium.client.utils.ui_utils import add_table_row
 
 if TYPE_CHECKING:
     from consortium.client.client_rest_api import RestAPI
@@ -87,7 +88,8 @@ class PayloadCommand(BaseRepositoryResourceCommand):
         self, table: Table, resource: dict[str, JsonValue]
     ) -> None:
         data = resource["data"]
-        table.add_row(
+        add_table_row(
+            table,
             "Build Parameters",
             format_dict_as_multi_line_bulleted_key_value_string(
                 input_dict=data["build_parameters"]
@@ -105,28 +107,40 @@ class PayloadCommand(BaseRepositoryResourceCommand):
             unresolved_table = Table(title="Agent Template (Summary)", highlight=True)
             unresolved_table.add_column("Information")
             unresolved_table.add_column("Data")
-            unresolved_table.add_row(
-                "Template Label", str(agent_template_reference["label"])
+            add_table_row(
+                unresolved_table,
+                "Template Label",
+                str(agent_template_reference["label"]),
             )
-            unresolved_table.add_row(
-                "Template Name", str(agent_template_reference["name"])
+            add_table_row(
+                unresolved_table,
+                "Template Name",
+                str(agent_template_reference["name"]),
             )
-            unresolved_table.add_row("Status", "Agent template no longer exists")
+            add_table_row(unresolved_table, "Status", "Agent template no longer exists")
             console.print(unresolved_table, "")
         elif not parsed_args.verbose:
             summary_table = Table(title="Agent Template (Summary)", highlight=True)
             summary_table.add_column("Information")
             summary_table.add_column("Data")
-            summary_table.add_row(
-                "Agent Type", str(resolved_agent_template["agent_type"]["name"])
+            add_table_row(
+                summary_table,
+                "Agent Type",
+                str(resolved_agent_template["agent_type"]["name"]),
             )
-            summary_table.add_row(
-                "Template ID", str(resolved_agent_template["agent_template_id"])
+            add_table_row(
+                summary_table,
+                "Template ID",
+                str(resolved_agent_template["agent_template_id"]),
             )
-            summary_table.add_row(
-                "Template Label", str(resolved_agent_template["label"])
+            add_table_row(
+                summary_table,
+                "Template Label",
+                str(resolved_agent_template["label"]),
             )
-            summary_table.add_row("Template Name", str(resolved_agent_template["name"]))
+            add_table_row(
+                summary_table, "Template Name", str(resolved_agent_template["name"])
+            )
             console.print(summary_table, "")
         else:
             display_agent_template_info(agent_template=resolved_agent_template)
@@ -137,7 +151,8 @@ class PayloadCommand(BaseRepositoryResourceCommand):
                 options_table.add_column("Option Type")
                 options_table.add_column("Description")
                 for option_name, option in options.items():
-                    options_table.add_row(
+                    add_table_row(
+                        options_table,
                         str(option_name),
                         str(option.get("option_type", "")),
                         str(option.get("description", "")),
