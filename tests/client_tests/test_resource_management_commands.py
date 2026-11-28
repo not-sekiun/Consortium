@@ -365,7 +365,7 @@ async def test_resource_download_and_asset_upload(
         "name": "sample.bin",
         "size": 13,
         "is_directory": False,
-        "md5_checksum": "d41d8cd98f00b204e9800998ecf8427e",
+        "md5_checksum": "022556c2a8c324cb78791db5f1dc213e",
     }
 
     target_file = tmp_path / "sample.bin"
@@ -701,3 +701,185 @@ async def test_all_resource_commands_share_download_checksum_and_decompress(
     assert f"Verified MD5 checksum ({expected_dir_md5})" in out
     assert (tmp_path / "bundle" / "nested.txt").read_bytes() == b"ok"
     assert not (tmp_path / "bundle.zip").exists()
+
+
+@pytest.mark.parametrize(
+    ("command_cls", "expected_phrase"),
+    [
+        (AssetCommand, "an asset directory"),
+        (ArtifactCommand, "an artifact directory"),
+        (PayloadCommand, "a payload directory"),
+    ],
+)
+def test_download_epilog_uses_correct_article(command_cls, expected_phrase: str):
+    cmd = command_cls()
+    download_parser = cmd.parser._subparsers._group_actions[0].choices["download"]
+    assert expected_phrase in (download_parser.epilog or "")
+
+
+@pytest.mark.anyio
+async def test_decompress_corrupt_zip_does_not_claim_kept_and_cleans_up(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    cmd = AssetCommand()
+    rest_api = AsyncMock()
+    context = _make_context(rest_api)
+
+    async def stream_bad_zip():
+        yield b"not a zip archive"
+
+    rest_api.download_asset_by_resource_id = MagicMock(
+        side_effect=lambda resource_id: stream_bad_zip()
+    )
+    rest_api.get_asset_by_resource_id.return_value = {
+        "resource_id": "d_bad",
+        "name": "corrupt_dir",
+        "size": 17,
+        "is_directory": True,
+        "md5_checksum": "00000000000000000000000000000000",
+    }
+    context.parsed_args = Namespace(
+        sub_command="download",
+        resource_id=["d_bad"],
+        output=None,
+        overwrite=True,
+        decompress=True,
+        skip_checksum=False,
+    )
+    await cmd.run(context)
+    out = " ".join(capsys.readouterr().out.split())
+    assert "Could not verify MD5 checksum" in out
+    assert "Keeping downloaded" not in out
+    assert "Failed to decompress asset" in out
+    assert not (tmp_path / "corrupt_dir").exists()
+    assert not list(tmp_path.glob(".*"))
+
+
+@pytest.mark.anyio
+async def test_decompress_checksum_mismatch_warns_and_extracts(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("hello.txt", "world")
+    zip_bytes = zip_buf.getvalue()
+
+    async def stream_zip():
+        yield zip_bytes
+
+    cmd = AssetCommand()
+    rest_api = AsyncMock()
+    rest_api.download_asset_by_resource_id = MagicMock(
+        side_effect=lambda resource_id: stream_zip()
+    )
+    rest_api.get_asset_by_resource_id.return_value = {
+        "resource_id": "d_mis",
+        "name": "mismatch_dir",
+        "size": len(zip_bytes),
+        "is_directory": True,
+        "md5_checksum": "00000000000000000000000000000000",
+    }
+    context = _make_context(
+        rest_api,
+        parsed_args=Namespace(
+            sub_command="download",
+            resource_id=["d_mis"],
+            output=None,
+            overwrite=False,
+            decompress=True,
+            skip_checksum=False,
+        ),
+    )
+    await cmd.run(context)
+    out = " ".join(capsys.readouterr().out.split())
+    assert "MD5 checksum mismatch" in out
+    assert "Proceeding to decompress" in out
+    assert (tmp_path / "mismatch_dir" / "hello.txt").read_bytes() == b"world"
+
+
+@pytest.mark.anyio
+async def test_download_sanitizes_traversal_resource_name(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+):
+    work_dir = tmp_path / "cwd"
+    work_dir.mkdir()
+    monkeypatch.chdir(work_dir)
+
+    async def stream_file():
+        yield b"safe"
+
+    cmd = AssetCommand()
+    rest_api = AsyncMock()
+    rest_api.download_asset_by_resource_id = MagicMock(
+        side_effect=lambda resource_id: stream_file()
+    )
+    rest_api.get_asset_by_resource_id.return_value = {
+        "resource_id": "r_trav",
+        "name": "../../escaped.txt",
+        "size": 4,
+        "is_directory": False,
+        "md5_checksum": None,
+    }
+    context = _make_context(
+        rest_api,
+        parsed_args=Namespace(
+            sub_command="download",
+            resource_id=["r_trav"],
+            output=None,
+            overwrite=False,
+            decompress=False,
+            skip_checksum=True,
+        ),
+    )
+    await cmd.run(context)
+    assert (work_dir / "escaped.txt").read_bytes() == b"safe"
+    assert not (tmp_path / "escaped.txt").exists()
+
+
+@pytest.mark.anyio
+async def test_download_refuses_dangling_symlink_without_overwrite(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.chdir(tmp_path)
+    link_path = tmp_path / "dangling.bin"
+    try:
+        link_path.symlink_to(tmp_path / "missing_target")
+    except OSError:
+        pytest.skip("Symlink creation requires elevated privileges on this platform")
+
+    async def stream_file():
+        yield b"data"
+
+    cmd = AssetCommand()
+    rest_api = AsyncMock()
+    rest_api.download_asset_by_resource_id = MagicMock(
+        side_effect=lambda resource_id: stream_file()
+    )
+    rest_api.get_asset_by_resource_id.return_value = {
+        "resource_id": "r_sym",
+        "name": "dangling.bin",
+        "size": 4,
+        "is_directory": False,
+        "md5_checksum": None,
+    }
+    context = _make_context(
+        rest_api,
+        parsed_args=Namespace(
+            sub_command="download",
+            resource_id=["r_sym"],
+            output=str(link_path),
+            overwrite=False,
+            decompress=False,
+            skip_checksum=True,
+        ),
+    )
+    await cmd.run(context)
+    rest_api.download_asset_by_resource_id.assert_not_called()
+    assert link_path.is_symlink()
+
+    context.parsed_args.overwrite = True
+    await cmd.run(context)
+    assert not link_path.is_symlink()
+    assert link_path.read_bytes() == b"data"

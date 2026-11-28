@@ -3,8 +3,10 @@ import hashlib
 import io
 import os
 import pathlib
+import stat
 import uuid
 import zipfile
+import zlib
 from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import aclosing, contextmanager
 from dataclasses import dataclass
@@ -297,7 +299,12 @@ def compute_directory_zip_md5_candidates(
             if not normalized or normalized == ".":
                 continue
 
-            if info.is_dir():
+            is_dir = (
+                info.is_dir()
+                or raw_name.endswith("\\")
+                or stat.S_ISDIR(info.external_attr >> 16)
+            )
+            if is_dir:
                 all_dirs.add(normalized)
                 parts = normalized.split("/")
                 for i in range(1, len(parts)):
@@ -365,7 +372,7 @@ async def verify_downloaded_resource_checksum(
             compute_directory_zip_md5_candidates,
             output_file_path,
         )
-    except zipfile.BadZipFile as exc:
+    except (zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError) as exc:
         return ChecksumVerificationResult(
             expected=expected,
             actual=None,
@@ -374,7 +381,12 @@ async def verify_downloaded_resource_checksum(
         )
 
     matched = expected in (posix_digest, windows_digest)
-    actual = expected if matched else posix_digest
+    if matched:
+        actual = expected
+    elif posix_digest == windows_digest:
+        actual = posix_digest
+    else:
+        actual = f"{posix_digest} (posix) / {windows_digest} (windows)"
     return ChecksumVerificationResult(
         expected=expected,
         actual=actual,

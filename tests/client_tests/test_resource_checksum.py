@@ -1,6 +1,8 @@
 import hashlib
 import pathlib
 import shutil
+import zipfile
+import zlib
 
 import pytest
 
@@ -188,3 +190,48 @@ async def test_verify_downloaded_resource_checksum_corrupt_zip(tmp_path: pathlib
     )
     assert res.matched is False
     assert res.error is not None
+
+
+@pytest.mark.anyio
+async def test_compute_directory_zip_md5_handles_backslash_dir_entry(
+    tmp_path: pathlib.Path,
+):
+    src_dir = tmp_path / "src"
+    (src_dir / "empty_win").mkdir(parents=True)
+    server_md5 = RepositoryDirectory(src_dir).compute_md5_checksum()
+
+    archive_file = tmp_path / "backslash_dir.zip"
+    with zipfile.ZipFile(archive_file, "w") as zf:
+        info = zipfile.ZipInfo("empty_win\\")
+        info.filename = "empty_win\\"
+        zf.writestr(info, "")
+
+    res = await verify_downloaded_resource_checksum(
+        archive_file,
+        server_md5,
+        is_directory=True,
+    )
+    assert res.matched is True
+
+
+@pytest.mark.anyio
+async def test_verify_downloaded_resource_checksum_handles_zlib_error(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+):
+    archive_file = tmp_path / "valid_header.zip"
+    with zipfile.ZipFile(archive_file, "w") as zf:
+        zf.writestr("a.txt", "hello")
+
+    def _raise_zlib(*_args, **_kwargs):
+        raise zlib.error("corrupt deflate stream")
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", _raise_zlib)
+
+    res = await verify_downloaded_resource_checksum(
+        archive_file,
+        "1234567890abcdef1234567890abcdef",
+        is_directory=True,
+    )
+    assert res.matched is False
+    assert res.error is not None
+    assert "corrupt deflate stream" in res.error
