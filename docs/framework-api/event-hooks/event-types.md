@@ -89,6 +89,7 @@ Subscribe to a single event:
 ```python
 from consortium.framework.event_hooks import BaseEventHook, EventType
 
+
 class EventHook(BaseEventHook):
     event_types = {EventType.AGENT_REGISTERED}
 ```

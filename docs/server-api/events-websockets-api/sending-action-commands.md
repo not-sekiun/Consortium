@@ -154,10 +154,14 @@ async def main() -> None:
     ticket = get_ticket(jwt, TICKET_URL)
 
     async with websockets.connect(f"{EVENTS_API_URL}?ticket={ticket}") as ws:
-        await ws.send(json.dumps({
-            "action": "subscribe",
-            "events": ["START_SERVER", "STOP_SERVER"],
-        }))
+        await ws.send(
+            json.dumps(
+                {
+                    "action": "subscribe",
+                    "events": ["START_SERVER", "STOP_SERVER"],
+                }
+            )
+        )
         response = json.loads(await ws.recv())
 
         if not response["success"]:
@@ -179,10 +183,14 @@ if __name__ == "__main__":
 ## Unsubscribing from Events
 
 ```py title="unsubscribe_example.py"
-await ws.send(json.dumps({
-    "action": "unsubscribe",
-    "events": ["START_SERVER"],
-}))
+await ws.send(
+    json.dumps(
+        {
+            "action": "unsubscribe",
+            "events": ["START_SERVER"],
+        }
+    )
+)
 response = json.loads(await ws.recv())
 
 if response["success"]:
@@ -323,10 +331,14 @@ async def listen(jwt: str, handlers: dict[str, EventHandler]) -> None:
     ticket = get_ticket(jwt, TICKET_URL)
 
     async with websockets.connect(f"{EVENTS_API_URL}?ticket={ticket}") as ws:
-        await ws.send(json.dumps({
-            "action": "subscribe",
-            "events": list(handlers.keys()),
-        }))
+        await ws.send(
+            json.dumps(
+                {
+                    "action": "subscribe",
+                    "events": list(handlers.keys()),
+                }
+            )
+        )
         await ws.recv()  # discard subscription response
 
         async for raw_message in ws:
@@ -343,10 +355,13 @@ async def listen(jwt: str, handlers: dict[str, EventHandler]) -> None:
 
 async def main() -> None:
     jwt = get_jwt(USERNAME, PASSWORD, AUTHORIZATION_URL)
-    await listen(jwt, {
-        "START_SERVER": on_start_server,
-        "STOP_SERVER": on_stop_server,
-    })
+    await listen(
+        jwt,
+        {
+            "START_SERVER": on_start_server,
+            "STOP_SERVER": on_stop_server,
+        },
+    )
 
 
 if __name__ == "__main__":

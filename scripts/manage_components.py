@@ -1718,7 +1718,7 @@ def main() -> None:
             break
         try:
             actions[choice]()
-        except (KeyboardInterrupt, EOFError):
+        except KeyboardInterrupt, EOFError:
             console.print("\n[yellow]Cancelled. Back to the main menu.[/yellow]")
 
     console.print("[green]Done.[/green]")
@@ -1727,5 +1727,5 @@ def main() -> None:
 if __name__ == "__main__":
     try:
         main()
-    except (KeyboardInterrupt, EOFError):
+    except KeyboardInterrupt, EOFError:
         console.print("\n[yellow]Component manager aborted.[/yellow]")

@@ -58,12 +58,14 @@ authenticate and build a session that automatically attaches the token to every 
 ```py title="authorized_client.py"
 import requests
 
-USERNAME = "admin" # (1)
+USERNAME = "admin"  # (1)
 PASSWORD = "admin"
 BASE_URL = "http://localhost:9999"
 
 
-def make_authorized_session(username: str, password: str, base_url: str) -> requests.Session:
+def make_authorized_session(
+    username: str, password: str, base_url: str
+) -> requests.Session:
     response = requests.post(
         f"{base_url}/api/login",
         data={"username": username, "password": password},
@@ -79,7 +81,7 @@ def make_authorized_session(username: str, password: str, base_url: str) -> requ
 def main() -> None:
     session = make_authorized_session(USERNAME, PASSWORD, BASE_URL)
 
-    agents = session.get(f"{BASE_URL}/api/agents/all").json() # (2)
+    agents = session.get(f"{BASE_URL}/api/agents/all").json()  # (2)
     print(agents)
 
 
