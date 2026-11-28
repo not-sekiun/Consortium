@@ -176,7 +176,7 @@ def main() -> int:
     for path in target_files:
         try:
             content = path.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, FileNotFoundError):
+        except UnicodeDecodeError, FileNotFoundError:
             continue
 
         if already_has_header(content):

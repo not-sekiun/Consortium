@@ -27,9 +27,11 @@ long-poll read and send the returned message; the agent polls again after proces
 ```python
 async def _handle_check_in(self, message, writer):
     try:
-        task_message = await self.connected_agents_service.get_next_task_message_sequential(
-            agent_id=message["agent_id"],
-            timeout=30.0,
+        task_message = (
+            await self.connected_agents_service.get_next_task_message_sequential(
+                agent_id=message["agent_id"],
+                timeout=30.0,
+            )
         )
     except AgentNotFoundError:
         writer.write(b'{"error": "unauthorized"}\n')

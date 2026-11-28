@@ -23,7 +23,6 @@ from consortium.framework.listeners import BaseListener
 
 
 class Listener(BaseListener):
-
     async def on_running(self) -> None:
         local_host = self.parameters["local_host"]
         local_port = self.parameters["local_port"]

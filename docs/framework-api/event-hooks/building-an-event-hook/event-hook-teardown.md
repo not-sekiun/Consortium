@@ -11,8 +11,7 @@ import json
 async def on_teardown(self) -> None:
     summary_path = self.root_directory / "last_session_summary.json"
     summary = {
-        str(event_type): count
-        for event_type, count in self.environment.counts.items()
+        str(event_type): count for event_type, count in self.environment.counts.items()
     }
     with summary_path.open("w") as f:
         json.dump(summary, f, indent=2)

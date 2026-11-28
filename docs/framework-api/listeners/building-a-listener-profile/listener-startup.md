@@ -16,7 +16,6 @@ from consortium.framework.listeners import BaseListener
 
 
 class Listener(BaseListener):
-
     async def on_started(self) -> None:
         local_host = self.parameters["local_host"]
         local_port = self.parameters["local_port"]
@@ -28,8 +27,7 @@ class Listener(BaseListener):
             raise ListenerStartError(
                 f"Cannot bind to {local_host}:{local_port}: {exc}",
             ) from None
-        self.logger.info("TCP JSON Listener ready on {}:{}.", local_host,
-                         local_port)
+        self.logger.info("TCP JSON Listener ready on {}:{}.", local_host, local_port)
 ```
 
 ## self.parameters

@@ -89,7 +89,6 @@ from consortium.server.exceptions.object_exceptions.agent_object_exceptions impo
 
 
 class Listener(BaseListener):
-
     async def on_started(self) -> None:
         local_host = self.parameters["local_host"]
         local_port = self.parameters["local_port"]
@@ -177,9 +176,11 @@ class Listener(BaseListener):
 
     async def _handle_check_in(self, message, writer):
         try:
-            task_message = await self.connected_agents_service.get_next_task_message_sequential(
-                agent_id=message.get("agent_id", ""),
-                timeout=30.0,
+            task_message = (
+                await self.connected_agents_service.get_next_task_message_sequential(
+                    agent_id=message.get("agent_id", ""),
+                    timeout=30.0,
+                )
             )
         except AgentNotFoundError:
             writer.write(b'{"error": "unauthorized"}\n')
@@ -198,7 +199,7 @@ class Listener(BaseListener):
                 message=message.get("message", ""),
                 data=message.get("data", {}),
             )
-        except (AgentNotFoundError, KeyError):
+        except AgentNotFoundError, KeyError:
             writer.write(b'{"error": "unauthorized"}\n')
             await writer.drain()
             return

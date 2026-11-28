@@ -121,17 +121,18 @@ async def test_get_all_tasks_filters_by_agent_and_status(admin_client, mock_agen
         test_response=await admin_client.get(f"/api/tasks/all?agent_id={agent_id}"),
         expected_json_schema=ALL_TASKS_JSON_SCHEMA,
         expected_status_code=200,
-        validator_function=lambda response: {
-            task["task_id"] for task in response.json()
-        }
-        == {queued_task["task_id"], succeeded_task["task_id"]},
+        validator_function=lambda response: (
+            {task["task_id"] for task in response.json()}
+            == {queued_task["task_id"], succeeded_task["task_id"]}
+        ),
     )
     validate_response(
         test_response=await admin_client.get("/api/tasks/all?status=QUEUED"),
         expected_json_schema=ALL_TASKS_JSON_SCHEMA,
         expected_status_code=200,
-        validator_function=lambda response: queued_task["task_id"]
-        in {task["task_id"] for task in response.json()},
+        validator_function=lambda response: (
+            queued_task["task_id"] in {task["task_id"] for task in response.json()}
+        ),
     )
     validate_response(
         test_response=await admin_client.get(
@@ -139,10 +140,9 @@ async def test_get_all_tasks_filters_by_agent_and_status(admin_client, mock_agen
         ),
         expected_json_schema=ALL_TASKS_JSON_SCHEMA,
         expected_status_code=200,
-        validator_function=lambda response: {
-            task["task_id"] for task in response.json()
-        }
-        == {succeeded_task["task_id"]},
+        validator_function=lambda response: (
+            {task["task_id"] for task in response.json()} == {succeeded_task["task_id"]}
+        ),
     )
 
     await admin_client.delete(f"/api/tasks/{queued_task['task_id']}")

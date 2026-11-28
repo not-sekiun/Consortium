@@ -69,7 +69,9 @@ def test_extended_help_after_double_dash_is_a_positional_value(parser, capsys):
 
 
 def test_extended_help_restores_epilog_when_rendering_fails(parser, monkeypatch):
-    monkeypatch.setattr(parser, "print_help", Mock(side_effect=RuntimeError("rendering")))
+    monkeypatch.setattr(
+        parser, "print_help", Mock(side_effect=RuntimeError("rendering"))
+    )
 
     with pytest.raises(RuntimeError, match="rendering"):
         parser.parse_args(["--help-full"])
