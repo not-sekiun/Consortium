@@ -4,7 +4,26 @@ Reviewed at commit 149f5f88a76327a6566a3f132c029277d7fff57e on 2026-10-02. Effor
 
 Files: exact A-repl-machinery scope in ../progress.json, 15 files and 1,392 LOC. HomeInterpreter, AgentsInterpreter and ClientSession were inspected only to confirm lifecycle connections. Project-local Pydantic implementation was inspected to verify deque validation semantics without execution.
 
-## Findings
+## Final status (2026-11-25)
+
+The following disposition supersedes earlier status notes. See the
+[final summary](../SUMMARY.md) for implementation details, regression links, the
+478-test result and scoped live-server validation.
+
+| Finding | Final disposition |
+| --- | --- |
+| A1 | Implemented: shared dataclass context identity |
+| A2 | Implemented: cleanup after partial entry and abnormal exit |
+| A3 | Implemented: optional background completion views |
+| A4 | Implemented: metadata from registered instances |
+| A5 | Implemented: shared execution/completion scanner |
+| A6 | Implemented: explicit custom completer delegation |
+
+## Original finding evidence (2026-10-02)
+
+The defect descriptions, suggested fixes, line numbers and static verification limits
+below describe the original reviewed snapshot. Implemented rows above are closed by the
+final implementation; design suggestions below are not an additional pending work list.
 
 ### A1 [SEV: med] Shared execution state is reconstructed as interpreter-local validated containers
 
@@ -17,9 +36,10 @@ fresh defaults through `default_factory`, so `commands_info` stays interpreter-l
 `tests/client_tests/test_interpreter_contexts.py` (added in `9949e75e`) covers shared
 queue/alias references, fresh defaults and selected-resource identity across signals and
 contexts. `test_command_dispatch.py` covers identity through connected/disconnected
-dispatch. These tests were read, not run; they do not constitute an end-to-end navigation
-test. The original evidence below is historical. A separate runtime wrapper/service
-injection remains an optional design improvement, not a requirement to close this defect.
+dispatch. These focused tests pass in the final client suite recorded in SUMMARY.md. The
+separate live headless navigation run is recorded there as well. The original evidence
+below is historical. A separate runtime wrapper/service injection remains an optional
+design improvement, not a requirement to close this defect.
 
 - **File:** consortium/client/client.py:68-76, 180-198, 210-267; consortium/client/models/interpreter_context_models.py:9-20; consortium/client/repl_interface/base_interpreter.py:112-122.
 - **Category:** design
@@ -39,6 +59,10 @@ injection remains an optional design improvement, not a requirement to close thi
 
 ### A3 [SEV: med] Optional completion data controls interpreter availability, and entry errors lose their cause
 
+**Status: implemented and tested, finalized 2026-11-25.** C3 first preserved entry error reporting;
+the completion-state branch subsequently moved optional REST snapshots into scoped
+background views. Fetch failures retain prior or empty data and no longer gate entry.
+
 - **File:** consortium/client/repl_interface/base_interpreter.py:323-359, 408-421, 461-473; consortium/client/client.py:200-203, 299-316.
 - **Category:** error-handling
 - **What:** Every connected interpreter entry synchronously fetches all assets, artifacts and payloads before presenting the prompt. A completion feature therefore becomes a dependency of every interpreter, including Home and workflows unrelated to those collections. The outer `RestAPIOperationError` handler handles only 401; any other REST status from entry is swallowed, followed by the generic "REPL loop broke out" assertion. Client's session-switch handler expects a `RestAPIOperationError`, so this assertion also bypasses the existing recovery path and hides the useful server error.
@@ -57,7 +81,7 @@ injection remains an optional design improvement, not a requirement to close thi
 
 ### A5 [SEV: med] The input layer has incompatible token rules and silently loses valid argument content
 
-**Status: implemented in the working tree on `166ea518`, 2026-11-19; verification pending.**
+**Status: implemented in `14070dd4`, 2026-11-19; regression-tested with C3.**
 Execution and completion now share `scan_tokens`, which retains decoded values, source
 spans and unfinished quote state. Empty quoted tokens are preserved. Only unquoted space,
 tab, newline and carriage return separate tokens; other whitespace is literal. Single
@@ -80,7 +104,7 @@ Central argparse handling from `dev` remains unchanged.
 
 Added `test_lexer.py`, quoted/escaped completion coverage in `test_custom_completer.py`,
 and alias-to-dispatch argument-preservation cases in `test_command_dispatch.py`.
-Tests and lint have not been run, per AGENTS.md. The original finding below is historical.
+Tests and lint pass in the client validation recorded in SUMMARY.md. The original finding below is historical.
 
 - **File:** consortium/client/repl_interface/lexer.py:22-50; consortium/client/repl_interface/custom_completer.py:22-49, 59-68; consortium/client/repl_interface/base_interpreter.py:129-169.
 - **Category:** design
@@ -91,7 +115,7 @@ Tests and lint have not been run, per AGENTS.md. The original finding below is h
 
 ### A6 [SEV: low] Declared custom completers are normalized successfully but bypassed at dispatch
 
-**Status: implemented in the working tree on `166ea518`, 2026-11-19; verification pending.**
+**Status: implemented in `14070dd4`, 2026-11-19; regression-tested with C3.**
 Traversal now distinguishes dictionary branches, explicit `Completer` leaves and the
 fallback path provider. A custom provider receives the remaining raw document with its
 cursor and trailing text intact; its completion objects and metadata are forwarded.
@@ -102,7 +126,7 @@ return annotations now include `Completer`.
 
 `test_custom_completer.py` covers direct/nested providers, runtime sentinel expansion,
 cursor offsets, metadata preservation, async delegation/closure and fallback behavior.
-Tests and lint have not been run. The original finding below is historical.
+Tests and lint pass in the client validation recorded in SUMMARY.md. The original finding below is historical.
 
 - **File:** consortium/client/repl_interface/autocompletes.py:30-44, 58-61, 103-108; consortium/client/repl_interface/custom_completer.py:29-57, 66-68.
 - **Category:** design
@@ -111,7 +135,7 @@ Tests and lint have not been run. The original finding below is historical.
 - **Fix:** Have traversal identify the active completion provider and its remaining input, distinguishing dictionary navigation, an explicit completer and the default path fallback. Preserve the separate choice of whether completion should open while typing. Include `Completer` in the resolved completion-tree type to keep the public declaration and runtime contracts aligned.
 - **Confidence / verification:** High for the adapter control flow; bounded severity because current command use of custom completers is outside scope.
 
-## Design notes
+## Original design notes (historical)
 
 - **Keep the useful boundaries.** Typed navigation signals keep command results separate from Client's interpreter construction (`interpreter_signal_models.py:6-54`, `client.py:203-273`). Declarative autocomplete sentinels already separate declarations from runtime values (`autocompletes.py:7-52`). The `_enter`/`_loop`/`_exit` wrappers centralize family-wide behavior without requiring every hook to call `super()` (`base_interpreter.py:244-259`). Improve lifecycle ownership around those boundaries rather than replacing them wholesale.
 - **Make runtime ownership explicit before splitting more classes.** A Client-owned shared state object addresses A1; a session-owned event/completion provider would reduce interpreter setup work in A2/A3. Pass the session service into this machinery instead of capturing a singleton at module import (`base_interpreter.py:54`, 222-227, 319-345). This gives a concrete way to construct isolated interpreters without changing a global service.
@@ -120,7 +144,7 @@ Tests and lint have not been run. The original finding below is historical.
 - **Clarify parsing responsibility.** `BaseCommand` owns an argparse parser but exposes only `run(context)` (`base_command.py:28-35`, 54-58). A common parse/execute wrapper could centralize help and usage-error behavior if implementations duplicate it. Because command implementations are excluded, duplication or uncaught argparse `SystemExit` is not asserted as a finding.
 - **Update lifecycle comments with the ownership change.** The base entry comment says Home has no websocket message loop (`base_interpreter.py:461-466`), while Home now starts it (`home_interpreter.py:31-32`). This is a small example of the maintenance cost of distributing the ownership rules across subclasses, not a separate defect.
 
-## Notes
+## Original review notes (2026-10-02)
 
 No files under consortium/client/commands were read, including registration modules. Imports naming those modules were read only as part of allowed infrastructure. No command-specific behavior, server authorization defect or existing custom-completer adoption is claimed. Event snapshot races and transport internals belong to the subsequent chunks. Project-local dependency source was inspected only for A1 with explicit reviewer coordination.
 

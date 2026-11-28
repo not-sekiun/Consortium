@@ -4,7 +4,27 @@ Reviewed at commit 149f5f88a76327a6566a3f132c029277d7fff57e on 2026-10-02. Effor
 
 Files: exact B-interpreter-events scope in ../progress.json, 12 files and 1,932 LOC. BaseInterpreter, BaseCommand, context/metadata models, ClientSession and selected REST API declarations were inspected only to confirm scoped connections.
 
-## Findings
+## Final status (2026-11-25)
+
+The following disposition supersedes earlier status notes. See the
+[final summary](../SUMMARY.md) for implementation details, regression links, the
+478-test result and scoped live-server validation.
+
+| Finding | Final disposition |
+| --- | --- |
+| B1 | Implemented: session-owned receiver |
+| B2 | Implemented: failure supervision and callback isolation |
+| B3 | Implemented: interpreter-local capability registration |
+| B4 | Implemented: snapshot/event reconciliation |
+| B5 | Implemented: interaction agent lifecycle updates |
+| B6 | Implemented: separate identifier/value conversion |
+| B7 | Implemented: callback membership validation |
+
+## Original finding evidence (2026-10-02)
+
+The defect descriptions, suggested fixes, line numbers and static verification limits
+below describe the original reviewed snapshot. Implemented rows above are closed by the
+final implementation; design suggestions below are not an additional pending work list.
 
 ### B2 [SEV: high] A failed event callback silently kills the receiver and can freeze navigation
 
@@ -69,7 +89,7 @@ Files: exact B-interpreter-events scope in ../progress.json, 12 files and 1,932 
 - **Fix:** Validate membership for every non-None callback before deciding whether removing it requires a wire unsubscribe. Returning an opaque local subscription handle or cleanup callback can later make registration and release symmetric without making callers reconstruct handler identity.
 - **Confidence / verification:** High from branch ordering. No currently mispaired command caller is asserted; this is a bounded infrastructure API defect.
 
-## Design notes
+## Original design notes (historical)
 
 - **Keep declarative handler maps, consolidate ownership.** `_get_event_handlers()` is already a useful source of subscription declarations. The repeated start/stop/subscribe/unsubscribe wrappers in Agents, Generators, Listeners and Interact show that transport lifecycle belongs below the interpreter layer. A connection-owned receiver plus a scoped subscription collection addresses B1/B2 and composes with A2's cleanup guarantee. There is no need for another interpreter inheritance layer.
 - **Separate the completion provider from presentation.** Listener and generator handlers refetch two entire collections for every create/remove event, then rebuild completion, while Agents applies deltas (`listeners_interpreter.py:107-118`, `generators_interpreter.py:99-110`, `agents_interpreter.py:71-105`). An explicit provider can choose delta updates or a coalesced refresh according to event data, own snapshot reconciliation, and expose read-only IDs. Entry banners and selected-resource output remain interpreter responsibilities. Template interpreters currently inherit a whole collection interpreter and override its listing function with a no-op (`use_agent_template_interpreter.py:26,68-76`, `use_listener_template_interpreter.py:26,68-76`); a shared provider would remove that inheritance pressure incrementally.
@@ -77,7 +97,7 @@ Files: exact B-interpreter-events scope in ../progress.json, 12 files and 1,932 
 - **Keep conversion separate from rendering.** `options_utils.py` already centralizes scalar parsing, which is useful. Its conversion functions also print warnings claiming a value was set before the conversion has returned (`112-123`, `148-161`, `270-284`). A later list/dictionary value can still fail. Return conversion diagnostics alongside the value or accept an optional warning sink, letting the caller decide when to show them. This is a bounded design improvement rather than an asserted persistence bug in excluded commands.
 - **Avoid a registry framework.** A small local command binding map with one registration method is enough for B3. Keep existing declarative command lists and typed interpreter signals; do not replace this closed set with plugin discovery. Subscription handles, command bindings and cache providers should each own one existing invariant, not introduce mandatory quotas, ownership checks or configuration systems.
 
-## Notes
+## Original review notes (2026-10-02)
 
 All 12 scoped files were read. No files under consortium/client/commands were read, including registration modules and the capability factory. Domain utility implementations, server implementation and templates were deferred. Imports naming excluded modules were read only as part of allowed infrastructure. Existing A findings were cross-referenced rather than repeated.
 

@@ -1,0 +1,62 @@
+{
+    "date": "2026-11-25",
+    "client_suite": {
+        "application_commit": "6115adbdd44070072f01f9a5703b7670784e441e",
+        "includes_working_tree_generator_entry_tests": true,
+        "passed": 478,
+        "failed": 0,
+        "result": "passed",
+        "runner": ".venv/Scripts/python.exe .scratch/client-review-tools/run_client_tests.py tests/client_tests",
+        "protected_paths_guarded": true
+    },
+    "static_checks": {
+        "changed_files_offline_precommit": "passed",
+        "client_source_and_tests_ruff": "passed",
+        "new_test_ruff_format": "passed"
+    },
+    "live_server": {
+        "application_commit": "292d7687",
+        "exception_rename_6115adbd_exercised": false,
+        "transport": "Real FastAPI/Uvicorn on loopback with real REST and websocket clients",
+        "state": "Isolated project-local state, synthetic reference metadata and inert tests/api_tests/mocks components",
+        "headless_driver": "tools/headless_client_driver.py via local harness",
+        "headless_dispatched_commands": 120,
+        "interpreter_visits": 18,
+        "interpreter_types": [
+            "AgentsInterpreter",
+            "GeneratorsInterpreter",
+            "HomeInterpreter",
+            "InteractAgentInterpreter",
+            "ListenersInterpreter",
+            "UseAgentTemplateInterpreter",
+            "UseListenerTemplateInterpreter"
+        ],
+        "completion_errors": [],
+        "completion_and_resource_checks": [
+            "Initial resource IDs reach the real completer",
+            "Asset upload/download bytes match; create/delete websocket events refresh completion",
+            "Listener create/update/delete and parameter suggestions follow real websocket events",
+            "Generator start/stop/cancel accept real HTTP 202 null responses; create/delete refresh IDs",
+            "Task creation/deletion updates task ID suggestions",
+            "Agent registration/deletion refreshes interaction completions; capability commands remain registered",
+            "Every view unsubscribes and cancels cleanly; session closes both transports"
+        ],
+        "recovery_checks": [
+            "Rejected credentials preserve typed error and close local transports",
+            "Real HTTP 404 returns to the prompt and subsequent commands succeed",
+            "Real HTTP 401 removes the session and returns a navigation signal without crashing",
+            "Server shutdown wakes an idle prompt, removes the failed session, and cancels completion work",
+            "Connection refusal preserves its cause and releases the HTTP session"
+        ],
+        "final_run_result": "passed",
+        "server_exit_code": 0,
+        "fixed_crash": "Session info handles null release dates without passing None to datetime.fromisoformat.",
+        "local_transcript_directory": ".scratch/live-client-smoke-20261125"
+    },
+    "limits": [
+        "Live smoke preceded exception rename 6115adbd; final client suite covers that rename.",
+        "No full backend suite or exhaustive command/security audit.",
+        "No user-created components, real remote agents, production state or external services exercised.",
+        "C4 remains deferred; this record does not certify credential redaction."
+    ]
+}
