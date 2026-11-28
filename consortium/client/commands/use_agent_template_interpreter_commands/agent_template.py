@@ -4,48 +4,19 @@ from consortium.client.commands.generators_interpreter_commands import (
     AgentTemplateCommand as GeneratorsInterpreterAgentTemplateCommand,
 )
 from consortium.client.models.context_models import UseAgentTemplateContext
-from consortium.client.utils.formatter_utils import format_argparse_epilog
 
 
-# Only the `info` sub-parser's arguments differ from the generators interpreter's
-# template command, so the sub-commands themselves are handled by the inherited
-# handlers.
-class AgentTemplateCommand(GeneratorsInterpreterAgentTemplateCommand):
-    epilog = format_argparse_epilog(
-        """
-        Examples:
-          template list
-          template info
-          template info 123e4567-e89b-12d3-a456-426614174000
+class AgentTemplateCommand(
+    GeneratorsInterpreterAgentTemplateCommand[UseAgentTemplateContext]
+):
+    epilog = GeneratorsInterpreterAgentTemplateCommand._SCOPED_EPILOG
+    template_id_nargs = "?"
+    use_current_template = True
 
-        Notes:
-          Every sub-command carries its own help, for example:
-            template info --help
-        """,
-    )
-    # An agent template is already being used in this interpreter, so the sub-commands
-    # that take an agent template ID fall back to it rather than requiring one.
-    agent_template_id_nargs = "?"
-    info_help = (
-        "Display information about the current agent template, or about a specific "
-        "agent template by its ID."
-    )
-    info_agent_template_id_help = (
-        "ID of the agent template to display information for (defaults to the current "
-        "agent template if not provided)."
-    )
-    info_epilog = format_argparse_epilog(
-        """
-        Examples:
-          template info  # Displays detailed information for the currently selected agent template being used if the agent template ID is not specified.
-          template info 123e4567-e89b-12d3-a456-426614174000
-        """,
-    )
-
-    # Information about the current agent template is always retrieved from the server
-    # rather than from the cached info because options may have changed
-    @staticmethod
-    def _resolve_agent_template_id(
+    # Always retrieve template info from the server rather than cached state because
+    # options may have changed.
+    def _resolve_template_id(
+        self,
         parsed_args: Namespace,
         context: UseAgentTemplateContext,
     ) -> str:

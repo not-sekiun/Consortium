@@ -346,7 +346,19 @@ class RestAPI:
             json={"command": command, "arguments": arguments},
         )
 
-    async def get_all_agent_tasks(self) -> list[dict[str, JsonValue]]:
+    async def get_all_agent_tasks(
+        self,
+        agent_id: str | None = None,
+        status: Literal["QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "ERRORED"]
+        | None = None,
+    ) -> list[dict[str, JsonValue]]:
+        params: dict[str, str] = {}
+        if agent_id is not None:
+            params["agent_id"] = agent_id
+        if status is not None:
+            params["status"] = status
+        if params:
+            return await self._get("/tasks/all", params=params)
         return await self._get("/tasks/all")
 
     async def get_agent_task_by_task_id(
@@ -359,41 +371,6 @@ class RestAPI:
             f"/tasks/{task_id}",
             params=self._build_event_log_params(limit, offset),
         )
-
-    async def get_all_agent_tasks_by_agent_id(
-        self,
-        agent_id: str,
-    ) -> list[dict[str, JsonValue]]:
-        return await self._get("/tasks/all", params={"agent_id": agent_id})
-
-    async def get_all_queued_tasks_by_agent_id(
-        self,
-        agent_id: str,
-    ) -> list[dict[str, JsonValue]]:
-        return await self._get(
-            "/tasks/all",
-            params={"agent_id": agent_id, "status": "QUEUED"},
-        )
-
-    async def get_all_running_agent_tasks_by_agent_id(
-        self,
-        agent_id: str,
-    ) -> list[dict[str, JsonValue]]:
-        return await self._get(
-            "/tasks/all",
-            params={"agent_id": agent_id, "status": "RUNNING"},
-        )
-
-    async def get_all_completed_tasks_by_agent_id(
-        self,
-        agent_id: str,
-    ) -> list[dict[str, JsonValue]]:
-        tasks = await self.get_all_agent_tasks_by_agent_id(agent_id)
-        return [
-            task
-            for task in tasks
-            if task["status"]["state"] in {"SUCCEEDED", "FAILED", "ERRORED"}
-        ]
 
     async def delete_task_by_task_id(self, task_id: str) -> None:
         await self._delete(f"/tasks/{task_id}")

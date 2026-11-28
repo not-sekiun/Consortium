@@ -1,20 +1,20 @@
-from argparse import ArgumentParser
+from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
+from consortium.client.commands.base_commands import BaseTemplateCreateCommand
 from consortium.client.models.context_models import UseAgentTemplateContext
-from consortium.client.models.interpreter_signal_models import (
-    ContinueSignal,
-    InterpreterSignal,
-)
-from consortium.client.repl_interface.base_command import (
-    BaseConnectedCommand,
-)
 from consortium.client.utils.formatter_utils import format_argparse_epilog
-from consortium.client.utils.printer_utils import print_success
+
+if TYPE_CHECKING:
+    from consortium.client.client_rest_api import RestAPI
 
 
-class GeneratorCreateCommand(BaseConnectedCommand[UseAgentTemplateContext]):
-    name = "create"
-    description = "Create an agent generator from the current agent template and start it (use --no-start to skip starting)"
+class GeneratorCreateCommand(BaseTemplateCreateCommand[UseAgentTemplateContext]):
+    description = (
+        "Create an agent generator from the current agent template and start it "
+        "(use --no-start to skip starting)"
+    )
     epilog = format_argparse_epilog(
         """
         Examples:
@@ -25,61 +25,33 @@ class GeneratorCreateCommand(BaseConnectedCommand[UseAgentTemplateContext]):
         """,
     )
     group = "Agent Generator Management Commands"
+    template_id_key = "agent_template_id"
+    resource_kind = "agent generator"
+    resource_id_key = "agent_generator_id"
 
-    def configure_parser(self, parser: ArgumentParser) -> None:
-        parser.add_argument(
-            "-n",
-            "--name",
-            help=(
-                "Name to give the created agent generator (defaults to a randomly "
-                "generated one)."
-            ),
-            nargs="?",
-        )
-        parser.add_argument(
-            "-d",
-            "--description",
-            help="Description to give the created agent generator.",
-            nargs="?",
-            default="",
-        )
-        parser.add_argument(
-            "--no-start",
-            help="Create the agent generator without starting it.",
-            action="store_true",
-            default=False,
+    def _get_template(self, context: UseAgentTemplateContext) -> dict[str, Any]:
+        return context.agent_template
+
+    async def _create_resource(
+        self,
+        rest_api: RestAPI,
+        template_id: str,
+        option_values: dict[str, Any],
+        name: str | None,
+        description: str,
+    ) -> dict[str, Any]:
+        return await rest_api.create_agent_generator_through_agent_template_by_agent_template_id(
+            agent_template_id=template_id,
+            agent_template_option_values=option_values,
+            name=name,
+            description=description,
         )
 
-    async def run(self, context: UseAgentTemplateContext) -> InterpreterSignal:
-        parsed_args = context.parsed_args
-        rest_api = context.client_session.rest_api
-        agent_template_id = context.agent_template["agent_template_id"]
-        agent_template_options = context.agent_template["options"]
-
-        agent_template_option_values = {}
-        for option_name, option in agent_template_options.items():
-            agent_template_option_values[option_name] = option["value"]
-        # The name and description are sent separately from the option values: they
-        # are the created agent generator's display metadata rather than agent
-        # template options, so an agent template that declares its own option called
-        # `name` or `description` still sets that option through `set` as normal. A
-        # name of `None` means none was given, leaving the server to generate one.
-        agent_generator = await rest_api.create_agent_generator_through_agent_template_by_agent_template_id(
-            agent_template_id=agent_template_id,
-            agent_template_option_values=agent_template_option_values,
-            name=parsed_args.name,
-            description=parsed_args.description,
+    async def _start_resource(
+        self,
+        rest_api: RestAPI,
+        resource_id: str,
+    ) -> None:
+        await rest_api.start_agent_generator_by_agent_generator_id(
+            agent_generator_id=resource_id,
         )
-        if parsed_args.no_start:
-            print_success(
-                f"Created agent generator: '{agent_generator['name']}' ({agent_generator['agent_generator_id']})",
-            )
-        else:
-            _ = await rest_api.start_agent_generator_by_agent_generator_id(
-                agent_generator_id=agent_generator["agent_generator_id"],
-            )
-            print_success(
-                f"Created and started agent generator: '{agent_generator['name']}' ({agent_generator['agent_generator_id']})",
-            )
-
-        return ContinueSignal()
