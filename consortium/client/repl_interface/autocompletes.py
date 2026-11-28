@@ -23,6 +23,8 @@ class Autocomplete(Enum):
     ASSET_ID = auto()
     ARTIFACT_ID = auto()
     PAYLOAD_ID = auto()
+    USER_ID = auto()
+    USER_ACCOUNT_ID = auto()
     # The options of whichever template the current interpreter is scoped to
     TEMPLATE_OPTION = auto()
 

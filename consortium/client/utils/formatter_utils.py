@@ -5,6 +5,7 @@ from typing import Any
 
 from pydantic import ValidationError
 from rich.console import Console
+from rich.markup import escape
 
 
 def _format_validation_error_location(location: Sequence[str | int]) -> str:
@@ -307,7 +308,7 @@ def format_role_str_with_color(role: str) -> str:
         "SPECTATOR": "[bold cyan]SPECTATOR[/]",
     }
 
-    return role_str_to_colored_role_str_map.get(role, role)
+    return role_str_to_colored_role_str_map.get(role, escape(role))
 
 
 def format_agent_status_string_with_color(

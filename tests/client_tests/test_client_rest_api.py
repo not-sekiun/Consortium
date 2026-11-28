@@ -286,8 +286,11 @@ async def test_downloads_yield_resource_bytes_without_json_decoding(transport):
     ("method", "arguments"),
     [
         ("logout", []),
+        ("logout_user_by_user_id", ["user-1"]),
+        ("logout_user_account_by_user_account_id", ["ua-1"]),
         ("delete_task_by_task_id", ["task"]),
         ("delete_listener_by_listener_id", ["listener"]),
+        ("delete_user_account_by_user_account_id", ["ua-1"]),
     ],
 )
 async def test_204_empty_responses_return_none_without_json_decoding(
@@ -366,6 +369,74 @@ async def test_cancellation_is_not_wrapped(transport, operation, phase):
         await _perform(api, session, operation)
 
     assert raised.value is cancelled
+
+
+async def test_user_and_user_account_rest_api_requests(transport):
+    api, session, response = transport
+    _authenticate(api, session)
+    response.json.return_value = {"ok": True}
+
+    await api.update_own_user_display_name("Alice")
+    session.request.assert_called_with(
+        "PATCH",
+        "http://localhost:9999/api/users/me",
+        json={"display_name": "Alice"},
+    )
+
+    await api.update_user_display_name_by_user_id("u1", "Bob")
+    session.request.assert_called_with(
+        "PATCH",
+        "http://localhost:9999/api/users/u1",
+        json={"display_name": "Bob"},
+    )
+
+    await api.get_all_user_accounts()
+    session.request.assert_called_with(
+        "GET", "http://localhost:9999/api/user-accounts/all"
+    )
+
+    await api.get_own_user_account()
+    session.request.assert_called_with(
+        "GET", "http://localhost:9999/api/user-accounts/me"
+    )
+
+    await api.get_user_account_by_user_account_id("ua1")
+    session.request.assert_called_with(
+        "GET", "http://localhost:9999/api/user-accounts/ua1"
+    )
+
+    response.status = 201
+    await api.create_user_account("alice", "pw", "OPERATOR")
+    session.request.assert_called_with(
+        "POST",
+        "http://localhost:9999/api/user-accounts",
+        json={"username": "alice", "password": "pw", "role": "OPERATOR"},
+    )
+
+    response.status = 200
+    await api.update_own_user_account(
+        username="alice2", old_password="old", new_password="new"
+    )
+    session.request.assert_called_with(
+        "PATCH",
+        "http://localhost:9999/api/user-accounts/me",
+        json={
+            "username": "alice2",
+            "password": {"old_password": "old", "new_password": "new"},
+        },
+    )
+
+    with pytest.raises(ValueError, match="old_password and new_password"):
+        await api.update_own_user_account(old_password="old")
+
+    await api.update_user_account_by_user_account_id(
+        "ua1", username="alice3", role="ADMIN"
+    )
+    session.request.assert_called_with(
+        "PATCH",
+        "http://localhost:9999/api/user-accounts/ua1",
+        json={"username": "alice3", "role": "ADMIN"},
+    )
 
 
 async def _perform(api: RestAPI, session: Mock, operation: str) -> None:

@@ -93,6 +93,8 @@ async def session(monkeypatch):
                 "get_all_listener_templates",
                 "get_all_agent_generators",
                 "get_all_agent_templates",
+                "get_all_users_info",
+                "get_all_user_accounts",
             )
         },
     )
@@ -454,5 +456,22 @@ async def test_interact_agent_interpreter_resolves_capabilities_and_store_on_dem
 
     assert await _completions_for(interpreter, "asset info ") == {"asset-1"}
     session.rest_api.get_all_assets.assert_awaited_once()
+
+    await interpreter._exit()
+
+
+async def test_home_interpreter_completes_user_and_user_account_ids_on_demand(session):
+    session.rest_api.get_all_users_info.return_value = [{"user_id": "user-1"}]
+    session.rest_api.get_all_user_accounts.return_value = [{"user_account_id": "ua-1"}]
+    await session.connect()
+
+    interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
+    await interpreter._enter()
+    session.rest_api.get_all_users_info.assert_not_awaited()
+    session.rest_api.get_all_user_accounts.assert_not_awaited()
+
+    assert await _completions_for(interpreter, "user info ") == {"user-1"}
+    assert await _completions_for(interpreter, "user_account update ") == {"ua-1"}
+    assert await _completions_for(interpreter, "server ") == {"config", "release"}
 
     await interpreter._exit()

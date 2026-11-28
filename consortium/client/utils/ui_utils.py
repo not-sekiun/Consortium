@@ -2,13 +2,35 @@ import asyncio
 import math
 from contextlib import suppress
 from functools import wraps
+from typing import Any
 
 from prompt_toolkit import PromptSession
 from prompt_toolkit.patch_stdout import patch_stdout
+from rich.console import ConsoleRenderable, RichCast
 from rich.live import Live
+from rich.markup import escape
 from rich.spinner import Spinner
+from rich.style import StyleType
+from rich.table import Table
 
 from consortium.client.utils.printer_utils import console
+
+
+def add_table_row(
+    table: Table,
+    *cells: Any,
+    style: StyleType | None = None,
+    end_section: bool = False,
+) -> None:
+    # Escape plain values so unsanitized data cannot inject Rich markup or raise
+    # MarkupError; pre-built Rich renderables (e.g. Text.from_markup) pass through.
+    sanitized_cells = (
+        cell
+        if cell is None or isinstance(cell, (ConsoleRenderable, RichCast))
+        else escape(str(cell))
+        for cell in cells
+    )
+    table.add_row(*sanitized_cells, style=style, end_section=end_section)
 
 
 async def confirm_yes_no(prompt: str) -> bool:

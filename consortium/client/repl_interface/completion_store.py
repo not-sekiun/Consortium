@@ -98,6 +98,19 @@ _SOURCES: tuple[_Source, ...] = (
         "agent_template_id",
         Autocomplete.AGENT_TEMPLATE_ID,
     ),
+    _Source(
+        "users",
+        lambda rest_api: rest_api.get_all_users_info(),
+        "user_id",
+        Autocomplete.USER_ID,
+        ("USER_LOGGED_IN", "USER_LOGGED_OUT"),
+    ),
+    _Source(
+        "user accounts",
+        lambda rest_api: rest_api.get_all_user_accounts(),
+        "user_account_id",
+        Autocomplete.USER_ACCOUNT_ID,
+    ),
 )
 
 _SENTINEL_TO_SOURCE: dict[Autocomplete, _Source] = {
@@ -148,6 +161,11 @@ class CompletionStore:
     @staticmethod
     def manages(sentinel: Autocomplete) -> bool:
         return sentinel in _SENTINEL_TO_SOURCE
+
+    def invalidate(self, sentinel: Autocomplete) -> None:
+        source = _SENTINEL_TO_SOURCE.get(sentinel)
+        if self._active and source is not None:
+            self._dirty.add(source)
 
     async def get(self, sentinel: Autocomplete) -> Any:
         source = _SENTINEL_TO_SOURCE[sentinel]
