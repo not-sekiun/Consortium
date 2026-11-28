@@ -1,9 +1,11 @@
 from rich.table import Table
+from rich.text import Text
 
 from consortium.client.utils.formatter_utils import (
     format_agent_task_event_type_string_with_color,
     format_datetime_as_human_readable_str,
 )
+from consortium.client.utils.ui_utils import add_table_row
 
 
 # Shared builder for the event log entries table. Event logs are now attached to tasks,
@@ -25,10 +27,14 @@ def create_event_log_table(
     event_log_table.add_column("Message")
     event_log_table.add_column("Datetime Reported")
     for entry in entries:
-        event_log_table.add_row(
+        add_table_row(
+            event_log_table,
             str(entry["sequence"]),
-            format_agent_task_event_type_string_with_color(
-                event_type_str=entry["event_type"]
+            Text.from_markup(
+                format_agent_task_event_type_string_with_color(
+                    event_type_str=entry["event_type"]
+                ),
+                emoji=False,
             ),
             entry["message"],
             format_datetime_as_human_readable_str(

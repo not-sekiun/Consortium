@@ -255,6 +255,23 @@ async def test_user_account_read_and_password_masking(monkeypatch):
     )
     assert "top-secret-password" in capture.export_text()
 
+    # Passwords with emoji shortcodes or trailing backslashes stay literal
+    literal_account = {
+        "user_account_id": "22222222-2222-4222-8222-222222222222",
+        "username": "alice",
+        "password": "secret:smile:value\\",
+        "role": "OPERATOR",
+    }
+    capture = _capture_console(monkeypatch, user_account_module)
+    rest_api.get_all_user_accounts.return_value = [literal_account]
+    rest_api.get_own_user_account.return_value = literal_account
+    await cmd.run(_make_context(rest_api, cmd.parse_arguments(["list", "-p"])))
+    await cmd.run(_make_context(rest_api, cmd.parse_arguments(["info", "-p"])))
+    literal_out = capture.export_text()
+    assert literal_out.count("secret:smile:value\\") == 2
+    assert "😄" not in literal_out
+    assert "secret:smile:value\\\\" not in literal_out
+
 
 async def test_user_account_create_delete_logout_and_invalidation(capsys):
     cmd = UserAccountCommand()

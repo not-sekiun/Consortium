@@ -38,6 +38,7 @@ from consortium.client.utils.repository_resource_command_utils import (
     download_resource_stream_to_file,
     verify_downloaded_resource_checksum,
 )
+from consortium.client.utils.ui_utils import add_table_row
 
 if TYPE_CHECKING:
     from consortium.client.client_rest_api import RestAPI
@@ -279,7 +280,8 @@ class BaseRepositoryResourceCommand(BaseConnectedCommand, ABC):
         table.add_column("Datetime Created")
         for resource in resources:
             size = resource["size"]
-            table.add_row(
+            add_table_row(
+                table,
                 str(resource["resource_id"]),
                 str(resource["name"]),
                 self._format_list_extra_column(resource),
@@ -306,32 +308,37 @@ class BaseRepositoryResourceCommand(BaseConnectedCommand, ABC):
         table = Table(title=f"{self.name.capitalize()} Information", highlight=True)
         table.add_column("Information")
         table.add_column("Data")
-        table.add_row("Resource ID", str(resource["resource_id"]))
-        table.add_row("Name", str(resource["name"]))
-        table.add_row("Description", str(resource["description"]))
-        table.add_row(
+        add_table_row(table, "Resource ID", str(resource["resource_id"]))
+        add_table_row(table, "Name", str(resource["name"]))
+        add_table_row(table, "Description", str(resource["description"]))
+        add_table_row(
+            table,
             "Size",
             f"{size} B ({format_size_bytes_as_human_readable_str(size_bytes=size)})"
             if size is not None
             else "N/A",
         )
-        table.add_row("Exists on Disk", str(resource["exists_on_disk"]))
-        table.add_row("MD5 Checksum", str(resource["md5_checksum"]))
-        table.add_row(
+        add_table_row(table, "Exists on Disk", str(resource["exists_on_disk"]))
+        add_table_row(table, "MD5 Checksum", str(resource["md5_checksum"]))
+        add_table_row(
+            table,
             "Datetime Created",
             format_datetime_as_human_readable_str(
                 datetime_str=str(resource["datetime_created"]),
                 include_elapsed_time=True,
             ),
         )
-        table.add_row(
+        add_table_row(
+            table,
             "Datetime Modified",
             format_datetime_as_human_readable_str(
                 datetime_str=str(resource["datetime_modified"]),
                 include_elapsed_time=True,
             ),
         )
-        table.add_row("Type", "DIRECTORY" if resource["is_directory"] else "FILE")
+        add_table_row(
+            table, "Type", "DIRECTORY" if resource["is_directory"] else "FILE"
+        )
         self._add_extra_info_rows(table, resource)
         console.print(table, "")
 

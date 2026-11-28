@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 from argparse import Namespace
+from io import StringIO
 from types import SimpleNamespace
 from typing import get_args
 from unittest.mock import AsyncMock
 
 import pytest
+from rich.console import Console
 
+import consortium.client.commands.base_commands.base_template_commands as base_template_commands_module
 from consortium.client.commands.generators_interpreter_commands.agent_template import (
     AgentTemplateCommand as GeneratorsAgentTemplateCommand,
 )
@@ -719,3 +722,48 @@ def test_scoped_template_and_use_commands_specialize_context_type(
     command_cls, expected_context
 ):
     assert get_args(command_cls.__orig_bases__[0]) == (expected_context,)
+
+
+async def test_option_list_and_info_render_backslashes_and_emoji_shortcodes_literally(
+    monkeypatch,
+):
+    capture = Console(
+        file=StringIO(),
+        record=True,
+        width=200,
+        height=50,
+        force_terminal=True,
+        color_system="truecolor",
+        legacy_windows=False,
+    )
+    monkeypatch.setattr(base_template_commands_module, "console", capture)
+
+    template = _agent_template()
+    template["options"]["output_dir"] = {
+        "name": "output_dir",
+        "option_type": OptionType.SINGLE_VALUE_OPTION,
+        "value_type": "str",
+        "description": "Path with :smile: and [/][bold red]tag[/]",
+        "required": True,
+        "default_value": "C:\\Temp\\",
+        "value": "C:\\Temp\\",
+    }
+    cmd = AgentTemplateOptionCommand()
+    rest_api = AsyncMock()
+
+    await cmd.run(
+        _context(rest_api, cmd.parse_arguments(["list"]), agent_template=template)
+    )
+    await cmd.run(
+        _context(
+            rest_api,
+            cmd.parse_arguments(["info", "output_dir"]),
+            agent_template=template,
+        )
+    )
+
+    output = capture.export_text()
+    assert "C:\\Temp\\" in output
+    assert "C:\\Temp\\\\" not in output
+    assert "Path with :smile: and [/][bold red]tag[/]" in output
+    assert "😄" not in output

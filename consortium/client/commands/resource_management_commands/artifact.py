@@ -11,6 +11,7 @@ from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.utils.agent_command_utils import display_agent_info
 from consortium.client.utils.formatter_utils import format_argparse_epilog
 from consortium.client.utils.printer_utils import print_warning
+from consortium.client.utils.ui_utils import add_table_row
 
 if TYPE_CHECKING:
     from consortium.client.client_rest_api import RestAPI
@@ -80,7 +81,8 @@ class ArtifactCommand(BaseRepositoryResourceCommand):
         self, table: Table, resource: dict[str, JsonValue]
     ) -> None:
         agent = resource["data"]["agent"]
-        table.add_row(
+        add_table_row(
+            table,
             "Produced By Agent",
             f"{agent['name']} ({agent['agent_id']}) of type '{agent['agent_type']}'"
             if agent

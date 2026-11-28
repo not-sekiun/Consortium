@@ -17,6 +17,7 @@ from consortium.client.repl_interface.base_command import (
 )
 from consortium.client.utils.formatter_utils import format_argparse_epilog
 from consortium.client.utils.printer_utils import console, print_error
+from consortium.client.utils.ui_utils import add_table_row
 
 if TYPE_CHECKING:
     from consortium.client.repl_interface.command_registry import CommandRegistry
@@ -150,11 +151,11 @@ class HelpCommand(BaseCommand[AnyContext]):
             table.add_column("Description", width=description_col_width)
             # Sort each group's commands by name before adding to the table
             for command in sorted(group_commands, key=lambda command: command.name):
-                table.add_row(command.name, command.description)
+                add_table_row(table, command.name, command.description)
                 subcommands = subcommands_by_command.get(command.name, [])
                 if verbose and subcommands:
                     for subcommand_name, subcommand_summary in subcommands:
-                        table.add_row(f"- {subcommand_name}", subcommand_summary)
+                        add_table_row(table, f"- {subcommand_name}", subcommand_summary)
             console.print(table, "")
 
         # If agent capability commands exist, print them in a separate section with
@@ -168,11 +169,11 @@ class HelpCommand(BaseCommand[AnyContext]):
             for command in sorted(
                 agent_capability_commands, key=lambda command: command.name
             ):
-                table.add_row(command.name, command.description)
+                add_table_row(table, command.name, command.description)
                 subcommands = subcommands_by_command.get(command.name, [])
                 if verbose and subcommands:
                     for subcommand_name, subcommand_summary in subcommands:
-                        table.add_row(f"- {subcommand_name}", subcommand_summary)
+                        add_table_row(table, f"- {subcommand_name}", subcommand_summary)
             console.print(table, "")
 
     async def run(

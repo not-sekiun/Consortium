@@ -8,12 +8,19 @@ from prompt_toolkit import PromptSession
 from prompt_toolkit.patch_stdout import patch_stdout
 from rich.console import ConsoleRenderable, RichCast
 from rich.live import Live
-from rich.markup import escape
 from rich.spinner import Spinner
 from rich.style import StyleType
 from rich.table import Table
+from rich.text import Text
 
 from consortium.client.utils.printer_utils import console
+
+
+def _to_literal_table_cell(value: Any, *, highlight: bool) -> Text:
+    text = Text(str(value))
+    if highlight:
+        console.highlighter.highlight(text)
+    return text
 
 
 def add_table_row(
@@ -22,12 +29,12 @@ def add_table_row(
     style: StyleType | None = None,
     end_section: bool = False,
 ) -> None:
-    # Escape plain values so unsanitized data cannot inject Rich markup or raise
-    # MarkupError; pre-built Rich renderables (e.g. Text.from_markup) pass through.
+    # Wrap plain values in literal Text so Rich neither parses markup nor expands
+    # emoji shortcodes or doubles trailing backslashes; preserve Rich renderables.
     sanitized_cells = (
         cell
         if cell is None or isinstance(cell, (ConsoleRenderable, RichCast))
-        else escape(str(cell))
+        else _to_literal_table_cell(cell, highlight=table.highlight)
         for cell in cells
     )
     table.add_row(*sanitized_cells, style=style, end_section=end_section)

@@ -17,7 +17,7 @@ from rich.console import Console
 from rich.panel import Panel
 from tomlkit.exceptions import ParseError
 
-_console = Console()
+_console = Console(emoji=False)
 
 _IS_WINDOWS = sys.platform == "win32"
 

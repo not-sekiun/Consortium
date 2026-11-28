@@ -22,7 +22,7 @@ from consortium.client.utils.printer_utils import (
     print_info,
     print_success,
 )
-from consortium.client.utils.ui_utils import confirm_yes_no
+from consortium.client.utils.ui_utils import add_table_row, confirm_yes_no
 
 
 class AliasCommand(BaseCommand[AnyContext]):
@@ -94,7 +94,7 @@ class AliasCommand(BaseCommand[AnyContext]):
         table.add_column("Global")
 
         for alias_name, alias in aliases.items():
-            table.add_row(alias_name, alias.command, str(alias.is_global))
+            add_table_row(table, alias_name, alias.command, str(alias.is_global))
 
         console.print(table)
 

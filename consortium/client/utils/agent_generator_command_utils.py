@@ -2,11 +2,13 @@ from math import floor
 from typing import Any
 
 from rich.table import Table
+from rich.text import Text
 
 from consortium.client.utils.formatter_utils import (
     format_agent_generator_state_string_with_color,
 )
 from consortium.client.utils.printer_utils import console
+from consortium.client.utils.ui_utils import add_table_row
 
 
 def display_all_agent_generators(
@@ -28,13 +30,17 @@ def display_all_agent_generators(
 
         # Handle agent generator having an empty list of build steps edge case
         if total_build_steps == 0:
-            table.add_row(
+            add_table_row(
+                table,
                 agent_generator["agent_generator_id"],
                 agent_generator["agent_type"]["name"],
                 agent_generator["name"],
                 f"[{progress_bar_length * empty_chr}] 0/0: N/A (N/A)",
-                format_agent_generator_state_string_with_color(
-                    agent_generator["status"]["state"]
+                Text.from_markup(
+                    format_agent_generator_state_string_with_color(
+                        agent_generator["status"]["state"]
+                    ),
+                    emoji=False,
                 ),
             )
             continue
@@ -53,16 +59,31 @@ def display_all_agent_generators(
         )
         # Cap at total so the last completed step shows N/N, not (N+1)/N
         current_step_display = min(completed_build_steps + 1, total_build_steps)
-        table.add_row(
+        build_progress_text = Text(
+            f"{progress_bar_str} "
+            f"{current_step_display}/{total_build_steps}: "
+            f"{current_build_step['name']} ("
+        )
+        build_progress_text.append_text(
+            Text.from_markup(
+                format_agent_generator_state_string_with_color(
+                    current_build_step["status"]["state"]
+                ),
+                emoji=False,
+            )
+        )
+        build_progress_text.append(")")
+        add_table_row(
+            table,
             agent_generator["agent_generator_id"],
             agent_generator["agent_type"]["name"],
             agent_generator["name"],
-            f"{progress_bar_str} "
-            f"{current_step_display}/{total_build_steps}: "
-            f"{current_build_step['name']} "
-            f"({format_agent_generator_state_string_with_color(current_build_step['status']['state'])})",
-            format_agent_generator_state_string_with_color(
-                agent_generator["status"]["state"],
+            build_progress_text,
+            Text.from_markup(
+                format_agent_generator_state_string_with_color(
+                    agent_generator["status"]["state"],
+                ),
+                emoji=False,
             ),
         )
     console.print(table, "")

@@ -6,6 +6,7 @@ from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 from typing import TYPE_CHECKING, Any
 
 from rich.table import Table
+from rich.text import Text
 
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
@@ -31,6 +32,7 @@ from consortium.client.utils.printer_utils import (
     print_info,
     print_success,
 )
+from consortium.client.utils.ui_utils import add_table_row
 
 if TYPE_CHECKING:
     from consortium.client.client_rest_api import RestAPI
@@ -312,7 +314,8 @@ class BaseTemplateOptionCommand[TContext: ConnectedContext = ConnectedContext](
         table.add_column("Required")
         table.add_column("Current Value")
         for option_name, option in sorted(template_options.items()):
-            table.add_row(
+            add_table_row(
+                table,
                 option_name,
                 option["option_type"],
                 option["description"],
@@ -347,11 +350,11 @@ class BaseTemplateOptionCommand[TContext: ConnectedContext = ConnectedContext](
         table.add_column("Information", footer="[bold yellow]Current Value[/]")
         table.add_column(
             "Data",
-            footer=str(option["value"]) if option["value"] is not None else "",
+            footer=Text(str(option["value"])) if option["value"] is not None else "",
         )
         for key, value in option.items():
             if key != "value":
-                table.add_row(format_snake_case_to_title(key), str(value))
+                add_table_row(table, format_snake_case_to_title(key), str(value))
         console.print(table, "")
 
         return ContinueSignal()

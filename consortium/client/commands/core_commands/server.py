@@ -1,7 +1,6 @@
 from argparse import ArgumentParser, RawDescriptionHelpFormatter
 
 from rich.table import Table
-from rich.text import Text
 
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
@@ -15,6 +14,7 @@ from consortium.client.utils.formatter_utils import (
     format_list_as_multi_line_bulleted_string,
 )
 from consortium.client.utils.printer_utils import console
+from consortium.client.utils.ui_utils import add_table_row
 
 
 class ServerCommand(BaseConnectedCommand):
@@ -78,37 +78,36 @@ class ServerCommand(BaseConnectedCommand):
         table = Table(title="Server Configuration", highlight=True)
         table.add_column("Information")
         table.add_column("Data")
-        table.add_row("Local Host", Text(str(config["local_host"])))
-        table.add_row("Local Port", Text(str(config["local_port"])))
-        table.add_row(
+        add_table_row(table, "Local Host", config["local_host"])
+        add_table_row(table, "Local Port", config["local_port"])
+        add_table_row(
+            table,
             "Remote Host Whitelist",
-            Text(format_list_as_multi_line_bulleted_string(whitelist))
+            format_list_as_multi_line_bulleted_string(whitelist)
             if whitelist
             else "None",
         )
-        table.add_row(
+        add_table_row(
+            table,
             "Remote Host Blacklist",
-            Text(format_list_as_multi_line_bulleted_string(blacklist))
+            format_list_as_multi_line_bulleted_string(blacklist)
             if blacklist
             else "None",
         )
-        table.add_row(
+        add_table_row(
+            table,
             "Server Header",
-            Text(str(config["server_header"]))
-            if config["server_header"] is not None
-            else "None",
+            config["server_header"] if config["server_header"] is not None else "None",
         )
-        table.add_row(
+        add_table_row(
+            table,
             "SSL Keyfile",
-            Text(str(config["ssl_keyfile"]))
-            if config["ssl_keyfile"] is not None
-            else "None",
+            config["ssl_keyfile"] if config["ssl_keyfile"] is not None else "None",
         )
-        table.add_row(
+        add_table_row(
+            table,
             "SSL Certfile",
-            Text(str(config["ssl_certfile"]))
-            if config["ssl_certfile"] is not None
-            else "None",
+            config["ssl_certfile"] if config["ssl_certfile"] is not None else "None",
         )
         console.print(table, "")
 
@@ -123,9 +122,10 @@ class ServerCommand(BaseConnectedCommand):
         table = Table(title="Server Release Information", highlight=True)
         table.add_column("Information")
         table.add_column("Data")
-        table.add_row("Version", Text(str(release["version"])))
-        table.add_row("Codename", Text(str(release["codename"])))
-        table.add_row(
+        add_table_row(table, "Version", release["version"])
+        add_table_row(table, "Codename", release["codename"])
+        add_table_row(
+            table,
             "Datetime Released",
             format_datetime_as_human_readable_str(
                 datetime_str=str(release["datetime_released"]),

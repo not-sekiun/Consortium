@@ -7,6 +7,7 @@ from typing import Any
 from rich.console import Group
 from rich.live import Live
 from rich.table import Table
+from rich.text import Text
 
 from consortium.client.client_rest_api import RestAPI
 from consortium.client.models.context_models import ConnectedContext
@@ -33,7 +34,7 @@ from consortium.client.utils.printer_utils import (
     print_success,
     print_warning,
 )
-from consortium.client.utils.ui_utils import confirm_yes_no
+from consortium.client.utils.ui_utils import add_table_row, confirm_yes_no
 
 
 class TaskCommand(BaseConnectedCommand):
@@ -305,14 +306,18 @@ class TaskCommand(BaseConnectedCommand):
         agent_tasks: list[dict[str, Any]],
         commands_to_required_arguments_map: dict[str, list[str]],
     ) -> None:
-        table = Table(title=f"Tasks For '{agent_name}' ({agent_id})", highlight=True)
+        table = Table(
+            title=Text(f"Tasks For '{agent_name}' ({agent_id})"),
+            highlight=True,
+        )
         table.add_column("Task ID")
         table.add_column("Command")
         table.add_column("Required Arguments")
         table.add_column("Status")
         table.add_column("Datetime Started")
         for agent_task in agent_tasks:
-            table.add_row(
+            add_table_row(
+                table,
                 agent_task["task_id"],
                 str(agent_task["command"]),
                 format_dict_as_single_line_key_value_string(
@@ -325,8 +330,11 @@ class TaskCommand(BaseConnectedCommand):
                         )
                     }
                 ),
-                format_agent_task_status_string_with_color(
-                    status_str=agent_task["status"]["state"],
+                Text.from_markup(
+                    format_agent_task_status_string_with_color(
+                        status_str=agent_task["status"]["state"],
+                    ),
+                    emoji=False,
                 ),
                 format_datetime_as_human_readable_str(
                     datetime_str=agent_task["datetime_started"]
