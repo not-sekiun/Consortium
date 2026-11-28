@@ -12,10 +12,18 @@ class UnsafeArchiveError(ValueError):
 
 
 def sanitize_default_resource_filename(resource_name: str, resource_id: str) -> str:
+    if "\x00" in resource_name:
+        return resource_id
     candidate = pathlib.PureWindowsPath(resource_name).name
     if candidate in ("", ".", ".."):
         return resource_id
     return candidate
+
+
+def _normalize_output_path(path: pathlib.Path) -> pathlib.Path:
+    if path.name in ("", ".", ".."):
+        return path.resolve()
+    return path.parent.resolve() / path.name
 
 
 def resolve_download_output_path(
@@ -26,11 +34,11 @@ def resolve_download_output_path(
     decompress: bool,
 ) -> pathlib.Path:
     if output_arg:
-        return pathlib.Path(output_arg).resolve()
+        return _normalize_output_path(pathlib.Path(output_arg))
     safe_name = sanitize_default_resource_filename(resource_name, resource_id)
     if is_directory and not decompress:
-        return pathlib.Path(f"{safe_name}.zip").resolve()
-    return pathlib.Path(safe_name).resolve()
+        return _normalize_output_path(pathlib.Path(f"{safe_name}.zip"))
+    return _normalize_output_path(pathlib.Path(safe_name))
 
 
 def validate_zip_member_path(
@@ -64,17 +72,29 @@ def validate_zip_member_path(
             f"Archive member '{member_name}' contains parent traversal"
         )
 
-    stripped = normalized.strip("/")
-    if stripped in ("", "."):
+    if not parts:
         return None
 
     resolved_dest = destination_dir.resolve()
     target = (resolved_dest / pathlib.PurePosixPath(normalized)).resolve()
+    if target == resolved_dest:
+        return None
     if not target.is_relative_to(resolved_dest):
         raise UnsafeArchiveError(
             f"Archive member '{member_name}' escapes destination directory"
         )
     return target
+
+
+def _is_zip_dir_entry(info: zipfile.ZipInfo) -> bool:
+    mode = info.external_attr >> 16
+    normalized = info.filename.replace("\\", "/")
+    return (
+        info.is_dir()
+        or info.filename.endswith("\\")
+        or stat.S_ISDIR(mode)
+        or normalized.endswith("/.")
+    )
 
 
 def _validate_zip_info(
@@ -98,10 +118,10 @@ def _extract_zip_archive_sync(
     output_directory_path: pathlib.Path,
     overwrite_existing_file: bool = False,
 ) -> None:
-    output_dir = output_directory_path.resolve()
+    output_dir = _normalize_output_path(output_directory_path)
     if output_dir.is_dir():
         raise FileExistsError(f"Destination '{output_dir}' is an existing directory")
-    if output_dir.exists() and not overwrite_existing_file:
+    if (output_dir.exists() or output_dir.is_symlink()) and not overwrite_existing_file:
         raise FileExistsError(f"Destination '{output_dir}' already exists")
 
     staging_dir = pathlib.Path(
@@ -121,18 +141,41 @@ def _extract_zip_archive_sync(
             for info, target in pairs:
                 if target is None:
                     continue
-                if info.is_dir() or info.filename.endswith("\\"):
-                    target.mkdir(parents=True, exist_ok=True)
+                if _is_zip_dir_entry(info):
+                    if target.exists() and not target.is_dir():
+                        raise UnsafeArchiveError(
+                            f"Archive member '{info.filename}' conflicts with an existing file"
+                        )
+                    try:
+                        target.mkdir(parents=True, exist_ok=True)
+                    except (FileExistsError, NotADirectoryError) as exc:
+                        raise UnsafeArchiveError(
+                            f"Archive member '{info.filename}' conflicts with an existing file"
+                        ) from exc
                 else:
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    with zf.open(info, "r") as src, target.open("wb") as dst:
-                        shutil.copyfileobj(src, dst)
+                    try:
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                    except (FileExistsError, NotADirectoryError) as exc:
+                        raise UnsafeArchiveError(
+                            f"Archive member '{info.filename}' conflicts with an existing file"
+                        ) from exc
+                    if target.exists() and target.is_dir():
+                        raise UnsafeArchiveError(
+                            f"Archive member '{info.filename}' conflicts with an existing directory"
+                        )
+                    try:
+                        with zf.open(info, "r") as src, target.open("wb") as dst:
+                            shutil.copyfileobj(src, dst)
+                    except IsADirectoryError as exc:
+                        raise UnsafeArchiveError(
+                            f"Archive member '{info.filename}' conflicts with an existing directory"
+                        ) from exc
 
         if output_dir.is_dir():
             raise FileExistsError(
                 f"Destination '{output_dir}' is an existing directory"
             )
-        if output_dir.exists():
+        if output_dir.exists() or output_dir.is_symlink():
             if not overwrite_existing_file:
                 raise FileExistsError(f"Destination '{output_dir}' already exists")
             output_dir.unlink()

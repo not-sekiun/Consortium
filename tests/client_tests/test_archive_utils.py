@@ -31,6 +31,7 @@ def test_sanitize_default_resource_filename():
     assert sanitize_default_resource_filename("", "res123") == "res123"
     assert sanitize_default_resource_filename(".", "res123") == "res123"
     assert sanitize_default_resource_filename("..", "res123") == "res123"
+    assert sanitize_default_resource_filename("evil\x00.txt", "res123") == "res123"
 
 
 def test_resolve_download_output_path(tmp_path):
@@ -61,6 +62,8 @@ def test_validate_zip_member_path(tmp_path):
     assert validate_zip_member_path("", dest) is None
     assert validate_zip_member_path("./", dest) is None
     assert validate_zip_member_path(".", dest) is None
+    assert validate_zip_member_path("./.", dest) is None
+    assert validate_zip_member_path("././", dest) is None
 
     with pytest.raises(UnsafeArchiveError):
         validate_zip_member_path("/", dest)
@@ -202,3 +205,69 @@ async def test_extract_bad_zip(tmp_path):
         await extract_zip_archive_to_directory(zip_path, out_dir)
     assert not out_dir.exists()
     assert not list(tmp_path.glob(".*.extract"))
+
+
+@pytest.mark.anyio
+async def test_extract_dot_and_unix_dir_mode_entries(tmp_path):
+    zip_path = tmp_path / "edge.zip"
+    out_dir = tmp_path / "extracted"
+    dir_mode = stat.S_IFDIR << 16
+    entries = [
+        ("./.", b"", False, None),
+        ("sub/.", b"", False, None),
+        ("unixdir", b"", False, dir_mode),
+        ("unixdir/file.txt", b"ok", False, None),
+    ]
+    create_test_zip(zip_path, entries)
+
+    await extract_zip_archive_to_directory(zip_path, out_dir)
+    assert (out_dir / "sub").is_dir()
+    assert (out_dir / "unixdir").is_dir()
+    assert (out_dir / "unixdir" / "file.txt").read_bytes() == b"ok"
+
+
+@pytest.mark.anyio
+async def test_extract_rejects_file_directory_collisions(tmp_path):
+    zip_path = tmp_path / "collision.zip"
+    out_dir = tmp_path / "extracted"
+
+    create_test_zip(
+        zip_path,
+        [("foo", b"data", False, None), ("foo/bar.txt", b"nested", False, None)],
+    )
+    with pytest.raises(UnsafeArchiveError):
+        await extract_zip_archive_to_directory(zip_path, out_dir)
+    assert not out_dir.exists()
+
+    create_test_zip(
+        zip_path,
+        [("foo/", b"", True, None), ("foo", b"data", False, None)],
+    )
+    with pytest.raises(UnsafeArchiveError):
+        await extract_zip_archive_to_directory(zip_path, out_dir)
+    assert not out_dir.exists()
+
+
+@pytest.mark.anyio
+async def test_extract_dangling_symlink_overwrite_behavior(tmp_path):
+    zip_path = tmp_path / "test.zip"
+    create_test_zip(zip_path, [("file.txt", b"new", False, None)])
+
+    link_path = tmp_path / "dangling"
+    try:
+        link_path.symlink_to(tmp_path / "missing_target")
+    except OSError:
+        pytest.skip("Symlink creation requires elevated privileges on this platform")
+
+    with pytest.raises(FileExistsError):
+        await extract_zip_archive_to_directory(
+            zip_path, link_path, overwrite_existing_file=False
+        )
+    assert link_path.is_symlink()
+
+    await extract_zip_archive_to_directory(
+        zip_path, link_path, overwrite_existing_file=True
+    )
+    assert not link_path.is_symlink()
+    assert link_path.is_dir()
+    assert (link_path / "file.txt").read_bytes() == b"new"

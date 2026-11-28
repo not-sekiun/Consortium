@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 import zipfile
+import zlib
 from abc import ABC, abstractmethod
 from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 from collections.abc import AsyncGenerator
@@ -110,7 +111,7 @@ class BaseRepositoryResourceCommand(BaseConnectedCommand, ABC):
                 f"""
                 Examples:
                   {self.name} download 123e4567-e89b-12d3-a456-426614174000
-                  {self.name} download 123e4567-e89b-12d3-a456-426614174000 --decompress  # Automatically decompresses the {self.name} if it is a {self.name} directory.
+                  {self.name} download 123e4567-e89b-12d3-a456-426614174000 --decompress  # Automatically decompresses the {self.name} if it is {self.resource_article} {self.name} directory.
                 """,
             ),
         )
@@ -353,7 +354,7 @@ class BaseRepositoryResourceCommand(BaseConnectedCommand, ABC):
             decompress=should_decompress,
         )
 
-        if output_path.exists():
+        if output_path.exists() or output_path.is_symlink():
             if output_path.is_dir():
                 print_error(
                     f"Cannot download {self.name} to '{output_path}' because a "
@@ -402,18 +403,34 @@ class BaseRepositoryResourceCommand(BaseConnectedCommand, ABC):
                         f"{result.skipped_reason}."
                     )
                 elif result.error is not None:
-                    print_warning(
-                        f"Could not verify MD5 checksum for {self.name} "
-                        f"'{resource['name']}' ({resource['resource_id']}): "
-                        f"{result.error}. Keeping downloaded {self.name}."
-                    )
+                    if should_decompress:
+                        print_warning(
+                            f"Could not verify MD5 checksum for {self.name} "
+                            f"'{resource['name']}' ({resource['resource_id']}): "
+                            f"{result.error}."
+                        )
+                    else:
+                        print_warning(
+                            f"Could not verify MD5 checksum for {self.name} "
+                            f"'{resource['name']}' ({resource['resource_id']}): "
+                            f"{result.error}. Keeping downloaded {self.name} at "
+                            f"'{output_path}'."
+                        )
                 elif not result.matched:
-                    print_warning(
-                        f"MD5 checksum mismatch for {self.name} '{resource['name']}' "
-                        f"({resource['resource_id']}): expected {result.expected}, "
-                        f"got {result.actual}. Keeping downloaded {self.name} at "
-                        f"'{output_path}'."
-                    )
+                    if should_decompress:
+                        print_warning(
+                            f"MD5 checksum mismatch for {self.name} '{resource['name']}' "
+                            f"({resource['resource_id']}): expected {result.expected}, "
+                            f"got {result.actual}. Proceeding to decompress to "
+                            f"'{output_path}'."
+                        )
+                    else:
+                        print_warning(
+                            f"MD5 checksum mismatch for {self.name} '{resource['name']}' "
+                            f"({resource['resource_id']}): expected {result.expected}, "
+                            f"got {result.actual}. Keeping downloaded {self.name} at "
+                            f"'{output_path}'."
+                        )
                 else:
                     print_success(f"Verified MD5 checksum ({result.actual})")
 
@@ -425,7 +442,14 @@ class BaseRepositoryResourceCommand(BaseConnectedCommand, ABC):
                         output_directory_path=output_path,
                         overwrite_existing_file=parsed_args.overwrite,
                     )
-                except (UnsafeArchiveError, zipfile.BadZipFile) as exc:
+                except (
+                    UnsafeArchiveError,
+                    zipfile.BadZipFile,
+                    zlib.error,
+                    RuntimeError,
+                    NotImplementedError,
+                    OSError,
+                ) as exc:
                     print_error(
                         f"Failed to decompress {self.name} '{resource['name']}' "
                         f"({resource['resource_id']}): {exc}"
