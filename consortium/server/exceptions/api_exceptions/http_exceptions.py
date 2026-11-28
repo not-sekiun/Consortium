@@ -10,6 +10,21 @@ class HTTPError(BaseAPIError):
     code = "HTTP_ERROR"
 
 
+class BadRequestError(HTTPError):
+    status_code = 400
+    code = "BAD_REQUEST_ERROR"
+
+    def __init__(
+        self,
+        message: str = "The request could not be understood due to malformed syntax.",
+        detail: dict[str, JsonValue] | None = None,
+    ) -> None:
+        super().__init__(
+            message=message,
+            detail=detail,
+        )
+
+
 class ForbiddenError(HTTPError):
     status_code = 403
     code = "FORBIDDEN_ERROR"

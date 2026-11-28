@@ -6,6 +6,9 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 
 import consortium.server.server_singletons as server_singletons
+from consortium.server.exceptions.api_exceptions.http_exceptions import (
+    BadRequestError,
+)
 from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
     UserAccountAuthenticationError,
 )
@@ -28,6 +31,7 @@ _users_service = server_singletons.users_service
     "",
     responses={
         200: {"model": JSONWebTokenModel},
+        400: {"model": BadRequestError().to_pydantic_model()},
     },
     # This allows us to use the type annotations in the function signature because
     # Response is not a valid Pydantic model.

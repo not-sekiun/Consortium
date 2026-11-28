@@ -1,6 +1,9 @@
 import httpx
 import pytest
 
+from tests.api_tests.common_json_response_schemas import (
+    BAD_REQUEST_ERROR_JSON_SCHEMA,
+)
 from tests.api_tests.framework_components_json_response_schemas import (
     JSON_WEB_TOKEN_JSON_SCHEMA,
 )
@@ -89,3 +92,32 @@ async def test_all_user_roles_can_login(app):
                 expected_status_code=200,
             )
             await client.post("/api/logout")
+
+
+async def test_login_with_malformed_multipart_returns_400_authenticated_and_401_unauthenticated(
+    app, admin_client
+):
+    """POST /api/login declares 400 and returns 400 when authenticated, bare 401 otherwise."""
+    responses = app.openapi()["paths"]["/api/login"]["post"]["responses"]
+    assert "400" in responses
+
+    validate_response(
+        test_response=await admin_client.post(
+            "/api/login",
+            headers={"Content-Type": "multipart/form-data"},
+            content=b"not-a-valid-multipart-body",
+        ),
+        expected_json_schema=BAD_REQUEST_ERROR_JSON_SCHEMA,
+        expected_status_code=400,
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/login",
+            headers={"Content-Type": "multipart/form-data"},
+            content=b"not-a-valid-multipart-body",
+        )
+        assert response.status_code == 401
+        assert not response.content

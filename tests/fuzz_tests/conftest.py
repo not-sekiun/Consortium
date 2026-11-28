@@ -7,7 +7,6 @@ import pytest
 import schemathesis
 import schemathesis.python.asgi as schemathesis_asgi
 from anyio.from_thread import BlockingPortal, start_blocking_portal
-from starlette_testclient import TestClient
 
 import consortium.server.server_singletons as server_singletons
 from consortium.server.models.logging_models import LoggingConfigModel
@@ -26,26 +25,19 @@ from consortium.server.services.repository_service import RepositoryService
 # to the event loop that started them. It therefore behaves exactly like tests/api_tests:
 # ONE event loop must run startup, every request and shutdown.
 #
-# Schemathesis' stock ASGI integration is incompatible with that: its ASGI transport wraps
-# every generated example in `with starlette_testclient.TestClient(app) as client: ...`,
-# and entering that context manager runs the ASGI lifespan (a full server startup AND
-# shutdown) on a throwaway per-request loop. That produced a second, duplicate startup
-# (DuplicatePluginLabelError, "username 'admin' already in use") and a cross-loop
-# "attached to a different loop" crash on shutdown. See `patch_schemathesis_asgi_client`
-# below for how both problems are removed.
+# Schemathesis' ASGI client starts an ASGI lifespan on its own portal on `__enter__`.
+# Patching `get_client` and `_get_portal` keeps every request on `fuzz_portal` without
+# triggering a duplicate server startup.
 
 
-class _NoLifespanTestClient(TestClient):
-    # The server lifespan is driven exactly once, by hand, on the shared portal (see
-    # `fuzz_server`). Entering/exiting the test client must therefore be inert: running the
-    # lifespan here would start the whole server a second time and tear it down on the
-    # wrong loop. Individual request calls do not need the context to be entered; they use
-    # `self.portal` (set below) to reach the already-running server.
+class _NoLifespanTestClient(schemathesis_asgi.ASGIClient):
+    # Lifespan is driven once on `fuzz_portal` in `fuzz_server`; leave `adapter.entered`
+    # False so `_ASGIAdapter.send` never starts a second lifespan.
     def __enter__(self) -> _NoLifespanTestClient:
         return self
 
     def __exit__(self, *args: Any) -> None:
-        return None
+        self.close()
 
 
 @pytest.fixture(scope="session")
@@ -59,20 +51,18 @@ def fuzz_portal() -> Iterator[BlockingPortal]:
 
 @pytest.fixture(scope="session")
 def patch_schemathesis_asgi_client(fuzz_portal: BlockingPortal) -> Iterator[None]:
-    # Redirect Schemathesis' ASGI client factory to our lifespan-free client, pinned to the
-    # shared portal so schema loading and every generated request run on the one loop the
-    # server was started on. Restored at session end for cleanliness even though this suite
-    # runs on its own.
+    # Route Schemathesis' ASGI requests through `fuzz_portal` without starting a lifespan.
     original_get_client = schemathesis_asgi.get_client
+    original_get_portal = schemathesis_asgi._get_portal
 
-    def get_client(app: object) -> _NoLifespanTestClient:
-        client = _NoLifespanTestClient(app)
-        client.portal = fuzz_portal
-        return client
+    def get_client(app: Any, **kwargs: Any) -> _NoLifespanTestClient:
+        return _NoLifespanTestClient(app, **kwargs)
 
     schemathesis_asgi.get_client = get_client
+    schemathesis_asgi._get_portal = lambda: fuzz_portal
     yield
     schemathesis_asgi.get_client = original_get_client
+    schemathesis_asgi._get_portal = original_get_portal
 
 
 @pytest.fixture(scope="session")

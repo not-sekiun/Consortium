@@ -14,6 +14,21 @@ INVALID_UUID_ERROR_JSON_SCHEMA = {
     },
     "required": ["error"],
 }
+BAD_REQUEST_ERROR_JSON_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "error": {
+            "type": "object",
+            "properties": {
+                "code": {"type": "string", "enum": ["BAD_REQUEST_ERROR"]},
+                "message": {"type": "string"},
+                "detail": {"type": ["object", "null"]},
+            },
+            "required": ["code", "message", "detail"],
+        },
+    },
+    "required": ["error"],
+}
 FORBIDDEN_ERROR_JSON_SCHEMA = {
     "type": "object",
     "properties": {

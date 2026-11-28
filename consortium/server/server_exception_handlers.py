@@ -7,6 +7,7 @@ from consortium.server.exceptions.api_exceptions.base_api_exception import (
     BaseAPIError,
 )
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
+    BadRequestError,
     ForbiddenError,
     InternalServerError,
     MethodNotAllowedError,
@@ -41,6 +42,7 @@ def register_server_exception_handlers(app: FastAPI) -> None:
         # message, in keeping with every other entry here, so a caller cannot map out the
         # server's limits by tripping them.
         error_code_map = {
+            400: BadRequestError(),
             403: ForbiddenError(),
             404: NotFoundError(),
             405: MethodNotAllowedError(),
