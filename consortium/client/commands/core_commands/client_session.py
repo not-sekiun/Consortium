@@ -1,3 +1,4 @@
+from abc import ABC, abstractmethod
 from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 
 import consortium.client.client_singletons as client_singletons
@@ -11,7 +12,11 @@ from consortium.client.exceptions.client_sessions_service_exceptions import (
 )
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
 from consortium.client.models.client_models import ClientConfig
-from consortium.client.models.context_models import AnyContext, ConnectedContext
+from consortium.client.models.context_models import (
+    AnyContext,
+    ConnectedContext,
+    DisconnectedContext,
+)
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     ExitClientSessionSignal,
@@ -19,7 +24,11 @@ from consortium.client.models.interpreter_signal_models import (
     SwitchClientSessionSignal,
 )
 from consortium.client.repl_interface.autocompletes import Autocomplete
-from consortium.client.repl_interface.base_command import BaseCommand
+from consortium.client.repl_interface.base_command import (
+    BaseCommand,
+    BaseConnectedCommand,
+    BaseDisconnectedCommand,
+)
 from consortium.client.utils.client_session_command_utils import (
     describe_client_session,
     disconnect_client_session,
@@ -39,28 +48,11 @@ from consortium.client.utils.ui_utils import with_spinner
 client_sessions_service = client_singletons.client_sessions_service
 
 
-# Client sessions are managed from anywhere in the client, connected or not, so this
-# command is typed against both context types and registered as a core command. The
-# disconnected interpreter registers its own variant of it in place of this one.
-class SessionCommand(BaseCommand[AnyContext]):
+class _BaseSessionCommand[TContext: AnyContext = AnyContext](
+    BaseCommand[TContext], ABC
+):
     name = "session"
     description = "Manage client sessions through its sub-commands"
-    epilog = format_argparse_epilog(
-        """
-        Examples:
-          session connect
-          session list
-          session interact 123e4567-e89b-12d3-a456-426614174000
-          session info
-          session rename 123e4567-e89b-12d3-a456-426614174000 "New name"
-          session describe 123e4567-e89b-12d3-a456-426614174000 "New description"
-          session disconnect
-
-        Notes:
-          Every sub-command carries its own help, for example:
-            session connect --help
-        """,
-    )
     autocompletes = {
         "connect": None,
         "disconnect": Autocomplete.CLIENT_SESSION_ID,
@@ -70,72 +62,21 @@ class SessionCommand(BaseCommand[AnyContext]):
         "describe": Autocomplete.CLIENT_SESSION_ID,
         "rename": Autocomplete.CLIENT_SESSION_ID,
     }
-    # Help and examples for every sub-command that takes a client session ID, declared
-    # as class attributes so that the disconnected interpreter's variant of this command
-    # can require that ID rather than defaulting to the current client session without
-    # having to redeclare every sub-parser. `client_session_id_nargs` of `None` is
-    # argparse's own default of a single required positional.
-    client_session_id_nargs: str | None = "?"
-    disconnect_help = (
-        "Disconnect the current client session, or a specific client session by its ID."
-    )
-    disconnect_client_session_id_help = (
-        "ID of the client session to disconnect (defaults to the current client "
-        "session if not provided)."
-    )
-    disconnect_epilog = format_argparse_epilog(
-        """
-        Examples:
-          session disconnect  # Disconnects the current client session if the client session ID is not specified.
-          session disconnect 123e4567-e89b-12d3-a456-426614174000
-        """,
-    )
-    info_help = (
-        "Display information for the current client session, or for a specific client "
-        "session by its ID."
-    )
-    info_client_session_id_help = (
-        "ID of the client session to display information for (defaults to the current "
-        "client session if not provided)."
-    )
-    info_epilog = format_argparse_epilog(
-        """
-        Examples:
-          session info  # Displays information for the current client session if the client session ID is not specified.
-          session info -p  # Displays password
-          session info 123e4567-e89b-12d3-a456-426614174000
-        """,
-    )
-    describe_help = (
-        "Set the description of the current client session, or of a specific client "
-        "session by its ID."
-    )
-    describe_client_session_id_help = (
-        "ID of the client session whose description should be changed (defaults to the "
-        "current client session if not provided)."
-    )
-    describe_epilog = format_argparse_epilog(
-        """
-        Examples:
-          session describe "New description"  # Changes the description of the current client session if the client session ID is not specified.
-          session describe 123e4567-e89b-12d3-a456-426614174000 "New description"
-        """,
-    )
-    rename_help = (
-        "Set the name of the current client session, or of a specific client session "
-        "by its ID."
-    )
-    rename_client_session_id_help = (
-        "ID of the client session to rename (defaults to the current client session if "
-        "not provided)."
-    )
-    rename_epilog = format_argparse_epilog(
-        """
-        Examples:
-          session rename "New name"  # Renames the current client session if the client session ID is not specified.
-          session rename 123e4567-e89b-12d3-a456-426614174000 "New name"
-        """,
-    )
+    # Sub-command ID help/nargs are class attributes so connected and disconnected
+    # variants share the same sub-parser setup while differing on required IDs.
+    client_session_id_nargs: str | None
+    disconnect_help: str
+    disconnect_client_session_id_help: str
+    disconnect_epilog: str
+    info_help: str
+    info_client_session_id_help: str
+    info_epilog: str
+    describe_help: str
+    describe_client_session_id_help: str
+    describe_epilog: str
+    rename_help: str
+    rename_client_session_id_help: str
+    rename_epilog: str
 
     def configure_parser(self, parser: ArgumentParser) -> None:
         subparsers = parser.add_subparsers(
@@ -189,7 +130,6 @@ class SessionCommand(BaseCommand[AnyContext]):
             "-p", "--password", help="Password of the account to login with."
         )
 
-        # disconnect sub-command
         parser_disconnect = subparsers.add_parser(
             "disconnect",
             help=self.disconnect_help,
@@ -203,7 +143,6 @@ class SessionCommand(BaseCommand[AnyContext]):
             default=None,
         )
 
-        # info sub-command
         parser_info = subparsers.add_parser(
             "info",
             help=self.info_help,
@@ -224,7 +163,6 @@ class SessionCommand(BaseCommand[AnyContext]):
             default=False,
         )
 
-        # interact sub-command
         parser_interact = subparsers.add_parser(
             "interact",
             help="Interact with a client session by its ID.",
@@ -241,7 +179,6 @@ class SessionCommand(BaseCommand[AnyContext]):
             help="ID of the client session to interact with.",
         )
 
-        # list sub-command
         subparsers.add_parser(
             "list",
             help="List all client sessions along with their essential information.",
@@ -254,7 +191,6 @@ class SessionCommand(BaseCommand[AnyContext]):
             ),
         )
 
-        # describe sub-command
         parser_describe = subparsers.add_parser(
             "describe",
             help=self.describe_help,
@@ -272,7 +208,6 @@ class SessionCommand(BaseCommand[AnyContext]):
             help="New description for the client session.",
         )
 
-        # rename sub-command
         parser_rename = subparsers.add_parser(
             "rename",
             help=self.rename_help,
@@ -290,18 +225,15 @@ class SessionCommand(BaseCommand[AnyContext]):
             help="New name for the client session.",
         )
 
-    # The client session ID every sub-command that takes one operates on. When it is
-    # omitted the client session of the current interpreter is used, which is why the
-    # disconnected interpreter's variant of this command requires it outright: a
-    # disconnected context carries no client session to fall back on.
-    @staticmethod
+    @abstractmethod
     def _resolve_client_session_id(
+        self,
         parsed_args: Namespace,
-        context: AnyContext,
-    ) -> str:
-        if parsed_args.client_session_id is not None:
-            return parsed_args.client_session_id
-        return str(context.client_session.client_session_id)
+        context: TContext,
+    ) -> str: ...
+
+    @abstractmethod
+    def _current_client_session(self, context: TContext) -> ClientSession | None: ...
 
     @with_spinner()
     async def _connect(
@@ -378,7 +310,7 @@ class SessionCommand(BaseCommand[AnyContext]):
     async def _handle_disconnect_sub_command(
         self,
         parsed_args: Namespace,
-        context: AnyContext,
+        context: TContext,
     ) -> InterpreterSignal:
         client_session_id = self._resolve_client_session_id(
             parsed_args=parsed_args,
@@ -388,9 +320,10 @@ class SessionCommand(BaseCommand[AnyContext]):
         await disconnect_client_session(client_session_id=client_session_id)
 
         # Only the interpreter whose own client session was just disconnected has to be
-        # torn down, every other client session can be disconnected in place.
-        if isinstance(context, ConnectedContext) and client_session_id == str(
-            context.client_session.client_session_id
+        # torn down; every other client session can be disconnected in place.
+        current_session = self._current_client_session(context)
+        if current_session is not None and client_session_id == str(
+            current_session.client_session_id
         ):
             return ExitClientSessionSignal()
 
@@ -399,7 +332,7 @@ class SessionCommand(BaseCommand[AnyContext]):
     async def _handle_info_sub_command(
         self,
         parsed_args: Namespace,
-        context: AnyContext,
+        context: TContext,
     ) -> InterpreterSignal:
         await display_client_session_info(
             client_session_id=self._resolve_client_session_id(
@@ -411,10 +344,10 @@ class SessionCommand(BaseCommand[AnyContext]):
 
         return ContinueSignal()
 
-    @staticmethod
     async def _handle_interact_sub_command(
+        self,
         parsed_args: Namespace,
-        context: AnyContext,
+        context: TContext,
     ) -> InterpreterSignal:
         try:
             client_session = (
@@ -426,10 +359,7 @@ class SessionCommand(BaseCommand[AnyContext]):
             print_error(str(exc))
             return ContinueSignal()
 
-        if (
-            isinstance(context, ConnectedContext)
-            and client_session is context.client_session
-        ):
+        if client_session is self._current_client_session(context):
             print_error(f"Already interacting with client session: {client_session}")
             return ContinueSignal()
 
@@ -445,7 +375,7 @@ class SessionCommand(BaseCommand[AnyContext]):
     async def _handle_describe_sub_command(
         self,
         parsed_args: Namespace,
-        context: AnyContext,
+        context: TContext,
     ) -> InterpreterSignal:
         describe_client_session(
             client_session_id=self._resolve_client_session_id(
@@ -460,7 +390,7 @@ class SessionCommand(BaseCommand[AnyContext]):
     async def _handle_rename_sub_command(
         self,
         parsed_args: Namespace,
-        context: AnyContext,
+        context: TContext,
     ) -> InterpreterSignal:
         rename_client_session(
             client_session_id=self._resolve_client_session_id(
@@ -474,7 +404,7 @@ class SessionCommand(BaseCommand[AnyContext]):
 
     async def run(
         self,
-        context: AnyContext,
+        context: TContext,
     ) -> InterpreterSignal:
         parsed_args = context.parsed_args
 
@@ -514,3 +444,166 @@ class SessionCommand(BaseCommand[AnyContext]):
                 raise AssertionError(
                     f"Unknown session sub-command '{parsed_args.sub_command}'",
                 )
+
+
+class ConnectedSessionCommand(
+    _BaseSessionCommand[ConnectedContext], BaseConnectedCommand
+):
+    epilog = format_argparse_epilog(
+        """
+        Examples:
+          session connect
+          session list
+          session interact 123e4567-e89b-12d3-a456-426614174000
+          session info
+          session rename 123e4567-e89b-12d3-a456-426614174000 "New name"
+          session describe 123e4567-e89b-12d3-a456-426614174000 "New description"
+          session disconnect
+
+        Notes:
+          Every sub-command carries its own help, for example:
+            session connect --help
+        """,
+    )
+    client_session_id_nargs = "?"
+    disconnect_help = (
+        "Disconnect the current client session, or a specific client session by its ID."
+    )
+    disconnect_client_session_id_help = (
+        "ID of the client session to disconnect (defaults to the current client "
+        "session if not provided)."
+    )
+    disconnect_epilog = format_argparse_epilog(
+        """
+        Examples:
+          session disconnect  # Disconnects the current client session if the client session ID is not specified.
+          session disconnect 123e4567-e89b-12d3-a456-426614174000
+        """,
+    )
+    info_help = (
+        "Display information for the current client session, or for a specific client "
+        "session by its ID."
+    )
+    info_client_session_id_help = (
+        "ID of the client session to display information for (defaults to the current "
+        "client session if not provided)."
+    )
+    info_epilog = format_argparse_epilog(
+        """
+        Examples:
+          session info  # Displays information for the current client session if the client session ID is not specified.
+          session info -p  # Displays password
+          session info 123e4567-e89b-12d3-a456-426614174000
+        """,
+    )
+    describe_help = (
+        "Set the description of the current client session, or of a specific client "
+        "session by its ID."
+    )
+    describe_client_session_id_help = (
+        "ID of the client session whose description should be changed (defaults to the "
+        "current client session if not provided)."
+    )
+    describe_epilog = format_argparse_epilog(
+        """
+        Examples:
+          session describe "New description"  # Changes the description of the current client session if the client session ID is not specified.
+          session describe 123e4567-e89b-12d3-a456-426614174000 "New description"
+        """,
+    )
+    rename_help = (
+        "Set the name of the current client session, or of a specific client session "
+        "by its ID."
+    )
+    rename_client_session_id_help = (
+        "ID of the client session to rename (defaults to the current client session if "
+        "not provided)."
+    )
+    rename_epilog = format_argparse_epilog(
+        """
+        Examples:
+          session rename "New name"  # Renames the current client session if the client session ID is not specified.
+          session rename 123e4567-e89b-12d3-a456-426614174000 "New name"
+        """,
+    )
+
+    def _resolve_client_session_id(
+        self,
+        parsed_args: Namespace,
+        context: ConnectedContext,
+    ) -> str:
+        if parsed_args.client_session_id is not None:
+            return parsed_args.client_session_id
+        return str(context.client_session.client_session_id)
+
+    def _current_client_session(self, context: ConnectedContext) -> ClientSession:
+        return context.client_session
+
+
+class DisconnectedSessionCommand(
+    _BaseSessionCommand[DisconnectedContext], BaseDisconnectedCommand
+):
+    epilog = format_argparse_epilog(
+        """
+        Examples:
+          session connect
+          session list
+          session interact 123e4567-e89b-12d3-a456-426614174000
+          session info 123e4567-e89b-12d3-a456-426614174000
+          session rename 123e4567-e89b-12d3-a456-426614174000 "New name"
+          session describe 123e4567-e89b-12d3-a456-426614174000 "New description"
+          session disconnect 123e4567-e89b-12d3-a456-426614174000
+
+        Notes:
+          Every sub-command carries its own help, for example:
+            session connect --help
+        """,
+    )
+    # There is no current session while disconnected, so every sub-command that acts on
+    # a session requires its ID explicitly.
+    client_session_id_nargs = None
+    disconnect_help = "Disconnect a client session by its ID."
+    disconnect_client_session_id_help = "ID of the client session to disconnect."
+    disconnect_epilog = format_argparse_epilog(
+        """
+        Examples:
+          session disconnect 123e4567-e89b-12d3-a456-426614174000
+        """,
+    )
+    info_help = "Display information for a client session by its ID."
+    info_client_session_id_help = "ID of the client session to display information for."
+    info_epilog = format_argparse_epilog(
+        """
+        Examples:
+          session info 123e4567-e89b-12d3-a456-426614174000
+          session info 123e4567-e89b-12d3-a456-426614174000 -p  # Displays password
+        """,
+    )
+    describe_help = "Set the description of a client session by its ID."
+    describe_client_session_id_help = (
+        "ID of the client session whose description should be changed."
+    )
+    describe_epilog = format_argparse_epilog(
+        """
+        Examples:
+          session describe 123e4567-e89b-12d3-a456-426614174000 "New description"
+        """,
+    )
+    rename_help = "Set the name of a client session by its ID."
+    rename_client_session_id_help = "ID of the client session to rename."
+    rename_epilog = format_argparse_epilog(
+        """
+        Examples:
+          session rename 123e4567-e89b-12d3-a456-426614174000 "New name"
+        """,
+    )
+
+    def _resolve_client_session_id(
+        self,
+        parsed_args: Namespace,
+        context: DisconnectedContext,
+    ) -> str:
+        return parsed_args.client_session_id
+
+    def _current_client_session(self, context: DisconnectedContext) -> None:
+        return None

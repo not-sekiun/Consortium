@@ -1,0 +1,75 @@
+from argparse import Namespace
+from collections.abc import Callable, Iterable
+
+from consortium.client.models.alias_models import Alias
+from consortium.client.models.context_models import AnyContext
+from consortium.client.models.interpreter_signal_models import (
+    ContinueSignal,
+    InterpreterSignal,
+)
+from consortium.client.repl_interface.alias_expander import expand_aliases
+from consortium.client.repl_interface.autocompletes import AutocompleteDict
+from consortium.client.repl_interface.base_command import BaseCommand
+from consortium.client.repl_interface.lexer import tokenize
+from consortium.client.repl_interface.parser import ParsedCommand, parse
+from consortium.client.utils.printer_utils import print_error
+
+type ContextFactory = Callable[[ParsedCommand, Namespace], AnyContext]
+type CommandSpec = BaseCommand | type[BaseCommand]
+
+
+class CommandRegistry:
+    def __init__(self, commands: Iterable[CommandSpec] = ()):
+        self._commands: dict[str, BaseCommand] = {}
+        for command in commands:
+            self.register(command)
+
+    @property
+    def commands(self) -> dict[str, BaseCommand]:
+        return self._commands
+
+    def register(self, command: CommandSpec) -> None:
+        if isinstance(command, type):
+            if not issubclass(command, BaseCommand):
+                raise TypeError(
+                    f"Expected BaseCommand instance or subclass, got {command!r}"
+                )
+            command = command.from_registry(self)
+        elif not isinstance(command, BaseCommand):
+            raise TypeError(
+                f"Expected BaseCommand instance or subclass, got {type(command).__name__}"
+            )
+        self._commands[command.name] = command
+
+    def unregister(self, name: str) -> None:
+        del self._commands[name]
+
+    def get_autocompletes_root(self) -> AutocompleteDict:
+        return {name: command.autocompletes for name, command in self._commands.items()}
+
+    @staticmethod
+    def parse_input_string(
+        input_string: str, aliases: dict[str, Alias] | None = None
+    ) -> ParsedCommand:
+        tokenized_string = tokenize(input_string=input_string)
+        if aliases:
+            tokenized_string.tokens = expand_aliases(
+                tokens=tokenized_string.tokens, aliases=aliases
+            )
+        return parse(tokenized_string=tokenized_string)
+
+    async def dispatch(
+        self, parsed_command: ParsedCommand, context_factory: ContextFactory
+    ) -> InterpreterSignal:
+        command = self._commands.get(parsed_command.command)
+        if command is None:
+            print_error(f"Command '{parsed_command.command}' not found")
+            return ContinueSignal()
+
+        try:
+            parsed_args = command.parse_arguments(parsed_command.arguments)
+        except SystemExit:
+            # argparse exits on --help or invalid input; execution exits propagate.
+            return ContinueSignal()
+
+        return await command.run(context=context_factory(parsed_command, parsed_args))

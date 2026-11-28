@@ -11,7 +11,7 @@ class ParsedCommand:
 
 
 def parse(tokenized_string: TokenizedString) -> ParsedCommand:
-    if tokenized_string.raw_input.strip() != "" and tokenized_string.tokens:
+    if tokenized_string.tokens:
         return ParsedCommand(
             command=tokenized_string.tokens[0],
             arguments=tokenized_string.tokens[1:],

@@ -1,8 +1,18 @@
 import re
 from argparse import ArgumentParser
+from collections.abc import Iterable
+from copy import deepcopy
 from typing import Any
 
-from consortium.client.models.context_models import ConnectedContext
+from prompt_toolkit.completion import (
+    CompleteEvent,
+    Completer,
+    Completion,
+    WordCompleter,
+)
+from prompt_toolkit.document import Document
+
+from consortium.client.models.context_models import InteractAgentContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     InterpreterSignal,
@@ -11,6 +21,8 @@ from consortium.client.repl_interface.argparse_actions import ExtendedHelpAction
 from consortium.client.repl_interface.base_command import (
     BaseConnectedCommand,
 )
+from consortium.client.repl_interface.custom_completer import CustomCompleter
+from consortium.client.repl_interface.lexer import Token, scan_tokens
 from consortium.client.utils.formatter_utils import (
     format_object_as_rich_ansi_highlight_str,
     format_rich_text_as_ansi,
@@ -25,6 +37,10 @@ from consortium.client.utils.printer_utils import (
     print_error,
     print_info,
 )
+
+_RESERVED_OPTION_NAMES = frozenset({"help", "value_type", "help_full"})
+_VALUE_TYPE_CHOICES = ("str", "int", "float", "bool")
+_UNSET = object()
 
 
 def _escape_percent_signs(text: str) -> str:
@@ -66,15 +82,18 @@ def _normalize_option_name(name: str) -> str:
 def _generate_abbreviated_flags_from_option_name_list(
     option_name_list: list[str],
     reserved_flags: set[str] | None = None,
-) -> dict[str, str]:
+) -> dict[str, str | None]:
     if reserved_flags is None:
         reserved_flags = set()
 
-    flags = {}
-    conflicts = []
+    flags: dict[str, str | None] = {}
+    conflicts: list[str] = []
 
     # Assign single-letter flags where possible on the first pass.
     for name in option_name_list:
+        if not name:
+            flags[name] = None
+            continue
         candidate_flag = f"-{name[0].lower()}"
         if (
             candidate_flag not in flags.values()
@@ -87,20 +106,18 @@ def _generate_abbreviated_flags_from_option_name_list(
     # Resolve conflicts on the second pass by finding the next available flag.
     for name in conflicts:
         assigned = False
-        for index in range(1, len(name)):
-            candidate_flag = f"-{name[: index + 1].lower()}"
-            existing_flag_suffixes = [v[1:] for v in flags.values()]
-            reserved_flag_suffixes = [v[1:] for v in reserved_flags]
+        for length in range(1, len(name) + 1):
+            candidate_flag = f"-{name[:length].lower()}"
             if (
-                name[: index + 1].lower() not in existing_flag_suffixes
-                and name[: index + 1].lower() not in reserved_flag_suffixes
+                candidate_flag not in flags.values()
+                and candidate_flag not in reserved_flags
             ):
                 flags[name] = candidate_flag
                 assigned = True
                 break
         if not assigned:
-            # Fallback: use full name as flag
-            flags[name] = f"-{name.lower()}"
+            # Leave unflagged when every prefix collides with existing/reserved flags.
+            flags[name] = None
 
     return flags
 
@@ -162,35 +179,138 @@ def _determine_positional_options(
     return positional_options
 
 
+class _AgentCapabilityCompleter(Completer):
+    def __init__(
+        self,
+        flag_names: list[str],
+        single_value_flags: set[str],
+        multi_value_flags: set[str],
+        flag_choices: dict[str, tuple[str, ...]],
+        positional_choices: list[tuple[str, ...]],
+        last_positional_is_multi: bool,
+    ) -> None:
+        self._flag_names = tuple(flag_names)
+        self._single_value_flags = frozenset(single_value_flags)
+        self._multi_value_flags = frozenset(multi_value_flags)
+        self._flag_choices = flag_choices
+        self._positional_choices = positional_choices
+        self._last_positional_is_multi = last_positional_is_multi
+
+    def _candidates_for_document(
+        self, document: Document
+    ) -> tuple[Token, tuple[str, ...]]:
+        text_before_cursor = document.text_before_cursor
+        tokens = scan_tokens(text_before_cursor)
+        if tokens and tokens[-1].end == len(text_before_cursor):
+            active_token = tokens.pop()
+        else:
+            active_token = Token(
+                "",
+                len(text_before_cursor),
+                len(text_before_cursor),
+            )
+
+        current_flag: str | None = None
+        remaining_flag_values: int | None = None
+        positional_index = 0
+        after_double_dash = False
+
+        for token in tokens:
+            value = token.value
+            if not after_double_dash and value == "--":
+                after_double_dash = True
+                current_flag = None
+                remaining_flag_values = None
+            elif not after_double_dash and value.startswith("-"):
+                flag_key = value.split("=", 1)[0]
+                if "=" in value:
+                    current_flag = None
+                    remaining_flag_values = None
+                elif flag_key in self._single_value_flags:
+                    current_flag = flag_key
+                    remaining_flag_values = 1
+                elif flag_key in self._multi_value_flags:
+                    current_flag = flag_key
+                    remaining_flag_values = None
+                else:
+                    current_flag = None
+                    remaining_flag_values = None
+            elif current_flag is not None:
+                if remaining_flag_values is not None:
+                    remaining_flag_values -= 1
+                    if remaining_flag_values == 0:
+                        current_flag = None
+                        remaining_flag_values = None
+            else:
+                positional_index += 1
+
+        if not after_double_dash and active_token.value.startswith("-"):
+            return active_token, self._flag_names
+
+        if current_flag is not None:
+            return active_token, self._flag_choices.get(current_flag, ())
+
+        if positional_index < len(self._positional_choices):
+            return active_token, self._positional_choices[positional_index]
+
+        if (
+            self._last_positional_is_multi
+            and self._positional_choices
+            and self._positional_choices[-1]
+        ):
+            return active_token, self._positional_choices[-1]
+
+        return active_token, self._flag_names
+
+    def get_completions(
+        self, document: Document, complete_event: CompleteEvent
+    ) -> Iterable[Completion]:
+        active_token, candidates = self._candidates_for_document(document)
+        if not candidates:
+            return
+        word_completer = WordCompleter(
+            list(candidates), ignore_case=True, sentence=True
+        )
+        token_document = Document(active_token.value)
+        for completion in word_completer.get_completions(
+            token_document, complete_event
+        ):
+            yield CustomCompleter._encode_completion(completion, active_token, document)
+
+
 # Command objects need to be constructed dynamically based on the agent capabilities
 # that are present.
 def construct_agent_capability_command(
     agent_capability: dict[str, Any],
-) -> BaseConnectedCommand:
-    class AgentCapabilityCommand(BaseConnectedCommand):
-        name = agent_capability["name"]
+    invocation_name: str | None = None,
+) -> BaseConnectedCommand[InteractAgentContext]:
+    capability_name = agent_capability["name"]
+
+    class AgentCapabilityCommand(BaseConnectedCommand[InteractAgentContext]):
+        name = invocation_name if invocation_name is not None else capability_name
         description = agent_capability["description"]
         epilog = format_value_type_specification_epilog()
         group = "Agent Capability Commands"
 
-        # Mapping from original option names to normalized option names
-        _original_to_normalized_name_map: dict[str, str] = {}
-        # Set of original option names that are positional arguments
-        _positional_option_names: set[str] = set()
-        # Set of original option names that are toggleable flags
-        _flag_toggle_option_names: set[str] = set()
-
         def configure_parser(self, parser: ArgumentParser) -> None:
+            # Store per-instance parsing state so instances never share containers.
+            self._original_to_normalized_name_map: dict[str, str] = {}
+            self._positional_option_names: set[str] = set()
+            self._flag_toggle_option_names: set[str] = set()
+
             options = dict(sorted(agent_capability["options"].items()))
 
             # Build the normalized name mapping and handle potential collisions
             normalized_names: dict[str, str] = {}  # normalized -> original
             for original_name in options.keys():
                 normalized = _normalize_option_name(original_name)
-                # Handle collisions by appending a counter
+                # Handle collisions against existing names and built-in argparse dests.
                 base_normalized = normalized
                 counter = 1
-                while normalized in normalized_names:
+                while (
+                    normalized in normalized_names
+                    or normalized in _RESERVED_OPTION_NAMES
+                ):
                     normalized = f"{base_normalized}_{counter}"
                     counter += 1
                 normalized_names[normalized] = original_name
@@ -214,8 +334,17 @@ def construct_agent_capability_command(
             ]
             abbreviated_flags = _generate_abbreviated_flags_from_option_name_list(
                 non_positional_normalized_names,
-                reserved_flags={"-t"},
+                reserved_flags={"-h", "-t"},
             )
+
+            positional_choices: list[tuple[str, ...]] = []
+            flag_names: list[str] = []
+            single_value_flags: set[str] = {"--value-type", "-t"}
+            multi_value_flags: set[str] = set()
+            flag_choices: dict[str, tuple[str, ...]] = {
+                "--value-type": _VALUE_TYPE_CHOICES,
+                "-t": _VALUE_TYPE_CHOICES,
+            }
 
             # First, add positional arguments in order
             for original_name in positional_option_names:
@@ -234,22 +363,24 @@ def construct_agent_capability_command(
                     # as we can reasonably do, we let the server handle more validation.
                     nargs = "*"
 
-                # Determine argparse type
-                argparse_type = str
-                if _is_single_value_option(option):
-                    if option.get("value_type") == "int":
-                        argparse_type = int
-                    elif option.get("value_type") == "float":
-                        argparse_type = float
-
-                # Positionals have no default values
+                # Always parse as str so inline :type and -t reach options_utils.
                 parser.add_argument(
                     normalized_name,
                     help=_escape_percent_signs(text=option["description"]),
                     nargs=nargs,
-                    type=argparse_type,
+                    type=str,
                     metavar=original_name.upper(),
                 )
+
+                if option["option_type"] in (
+                    OptionType.CHOICE_VALUE_OPTION,
+                    OptionType.TOGGLEABLE_CHOICES_VALUE_OPTION,
+                ):
+                    positional_choices.append(
+                        tuple(str(v) for v in option["available_values"])
+                    )
+                else:
+                    positional_choices.append(())
 
             # Then, add non-positional arguments as flags
             for normalized_name, original_name in normalized_names.items():
@@ -257,6 +388,14 @@ def construct_agent_capability_command(
                     continue  # Already added as positional
 
                 option = options[original_name]
+                short_flag = abbreviated_flags[normalized_name]
+                long_flag = f"--{normalized_name}"
+                option_flags = (
+                    (short_flag, long_flag) if short_flag is not None else (long_flag,)
+                )
+                flag_names.append(long_flag)
+                if short_flag is not None:
+                    flag_names.append(short_flag)
 
                 # Check for special case single value option non-positional arguments
                 # that accept a boolean and have a default value. For convenience these
@@ -271,8 +410,7 @@ def construct_agent_capability_command(
                     store_action = "store_false" if default else "store_true"
 
                     parser.add_argument(
-                        abbreviated_flags[normalized_name],
-                        f"--{normalized_name}",
+                        *option_flags,
                         help=_escape_percent_signs(text=option["description"])
                         + _construct_help_default_str(value=default),
                         action=store_action,
@@ -290,29 +428,32 @@ def construct_agent_capability_command(
                         if default is None and option["required"]
                         else _construct_help_default_str(value=default)
                     )
+                    single_value_flags.update(option_flags)
+                    if option["option_type"] == OptionType.CHOICE_VALUE_OPTION:
+                        choices = tuple(str(v) for v in option["available_values"])
+                        for flag in option_flags:
+                            flag_choices[flag] = choices
                 else:
                     nargs = "*"
-                    default = None
                     help_default = ""
+                    multi_value_flags.update(option_flags)
+                    if (
+                        option["option_type"]
+                        == OptionType.TOGGLEABLE_CHOICES_VALUE_OPTION
+                    ):
+                        choices = tuple(str(v) for v in option["available_values"])
+                        for flag in option_flags:
+                            flag_choices[flag] = choices
 
-                # Determine argparse type
-                argparse_type = str
-                if _is_single_value_option(option):
-                    value_type = option.get("value_type")
-                    if value_type == "int":
-                        argparse_type = int
-                    elif value_type == "float":
-                        argparse_type = float
-
+                # Always parse as str and use _UNSET so unpassed defaults bypass -t.
                 parser.add_argument(
-                    abbreviated_flags[normalized_name],
-                    f"--{normalized_name}",
+                    *option_flags,
                     help=_escape_percent_signs(text=option["description"])
                     + help_default,
                     nargs=nargs,
-                    type=argparse_type,
+                    type=str,
                     required=option["required"],
-                    default=default,
+                    default=_UNSET,
                     metavar=original_name.upper(),
                 )
 
@@ -334,13 +475,26 @@ def construct_agent_capability_command(
                 ),
                 action=ExtendedHelpAction,
                 epilog=format_value_type_specification_with_examples_epilog(
-                    example_prefix=f"{agent_capability['name']} --<option>",
+                    example_prefix=f"{self.name} --<option>",
                 ),
+            )
+
+            flag_names.extend(["--value-type", "-t", "--help-full"])
+            last_positional_is_multi = bool(
+                positional_option_names
+            ) and _is_multi_value_option(options[positional_option_names[-1]])
+            self.autocompletes = _AgentCapabilityCompleter(
+                flag_names=flag_names,
+                single_value_flags=single_value_flags,
+                multi_value_flags=multi_value_flags,
+                flag_choices=flag_choices,
+                positional_choices=positional_choices,
+                last_positional_is_multi=last_positional_is_multi,
             )
 
         async def run(
             self,
-            context: ConnectedContext,
+            context: InteractAgentContext,
         ) -> InterpreterSignal:
             parsed_args = context.parsed_args
             client_rest_api_connection = context.client_session.rest_api
@@ -359,15 +513,26 @@ def construct_agent_capability_command(
 
                 # Get the value(s) from parsed args using normalized (`parsed_args`
                 # attribute) name
-                option_value = getattr(parsed_args, normalized_name, None)
+                option_value = getattr(parsed_args, normalized_name, _UNSET)
 
                 # Check if the option is a toggleable flag
                 if original_name in self._flag_toggle_option_names:
                     arguments[original_name] = bool(option_value)
                     continue
 
-                # Skip if no value was provided (None means flag wasn't used)
+                # Unpassed flag: keep single-value default directly without -t override.
+                if option_value is _UNSET:
+                    if (
+                        _is_single_value_option(option)
+                        and option.get("default_value") is not None
+                    ):
+                        arguments[original_name] = deepcopy(option["default_value"])
+                    continue
+
+                # Flag passed with no value (nargs="?"); fall back to default if any.
                 if option_value is None:
+                    if option.get("default_value") is not None:
+                        arguments[original_name] = deepcopy(option["default_value"])
                     continue
 
                 # Handle empty list case
@@ -381,30 +546,7 @@ def construct_agent_capability_command(
                     else:
                         # For flagged arguments with empty list, use default if available
                         if option.get("default_value") is not None:
-                            arguments[original_name] = option["default_value"]
-                        continue
-
-                # For single value options where argparse already converted the type
-                # and no value-type flag was specified, use the value directly
-                if (
-                    _is_single_value_option(option)
-                    and value_type_flag is None
-                    and option.get("value_type") in ("int", "float")
-                    and not isinstance(option_value, str)
-                    and not isinstance(option_value, list)
-                ):
-                    arguments[original_name] = option_value
-                    continue
-
-                # Handle list from positional with nargs=1
-                if isinstance(option_value, list) and len(option_value) == 1:
-                    if (
-                        _is_single_value_option(option)
-                        and value_type_flag is None
-                        and option.get("value_type") in ("int", "float")
-                        and not isinstance(option_value[0], str)
-                    ):
-                        arguments[original_name] = option_value[0]
+                            arguments[original_name] = deepcopy(option["default_value"])
                         continue
 
                 # Convert to list of strings for options_utils processing
@@ -428,13 +570,13 @@ def construct_agent_capability_command(
                     return ContinueSignal()
 
             task = await client_rest_api_connection.task_agent_by_agent_id(
-                agent_id=context.interpreter_context.agent["agent_id"],
-                command=self.name,
+                agent_id=context.agent["agent_id"],
+                command=capability_name,
                 arguments=arguments,
             )
             print_info(
-                f"Tasked agent '{context.interpreter_context.agent['name']}' "
-                f"({context.interpreter_context.agent['agent_id']}) with task "
+                f"Tasked agent '{context.agent['name']}' "
+                f"({context.agent['agent_id']}) with task "
                 f"'{task['command']}' ({task['task_id']}).",
             )
 

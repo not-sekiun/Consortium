@@ -10,8 +10,8 @@ from consortium.client.models.context_models import (
     ConnectedContext,
     DisconnectedContext,
 )
-from consortium.client.models.interpreter_context_models import BaseInterpreterContext
 from consortium.client.models.interpreter_signal_models import ContinueSignal
+from consortium.client.models.repl_state_model import ReplState
 
 pytestmark = pytest.mark.anyio
 
@@ -40,7 +40,7 @@ def context_factory(request):
             "arguments": [],
             "parsed_args": parsed_args,
             "raw_input": "alias load",
-            "interpreter_context": BaseInterpreterContext(aliases=aliases),
+            "repl_state": ReplState(aliases=aliases),
         }
         if request.param:
             return ConnectedContext(
@@ -56,17 +56,17 @@ async def test_alias_load_reloads_default_and_preserves_shared_mapping(
 ):
     command = AliasCommand()
     aliases = {"old": Alias(command="home", is_global=False)}
-    other_interpreter = BaseInterpreterContext(aliases=aliases)
+    repl_state = ReplState(aliases=aliases)
     context = context_factory(command.parse_arguments(["load"]), aliases)
 
     signal = await command.run(context)
 
     assert isinstance(signal, ContinueSignal)
-    assert context.interpreter_context.aliases is aliases
-    assert other_interpreter.aliases is aliases
+    assert context.repl_state.aliases is aliases
+    assert repl_state.aliases is aliases
     assert aliases == {"loaded": Alias(command="help", is_global=False)}
-    next_interpreter = BaseInterpreterContext(aliases=aliases)
-    assert next_interpreter.aliases == aliases
+    next_repl_state = ReplState(aliases=aliases)
+    assert next_repl_state.aliases == aliases
 
 
 async def test_alias_load_custom_file_does_not_write_default(

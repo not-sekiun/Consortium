@@ -1,16 +1,30 @@
 import uuid
 
 from rich.table import Table
+from rich.text import Text
 
 import consortium.client.client_singletons as client_singletons
+from consortium.client.exceptions.client_session_exceptions import (
+    BaseClientSessionError,
+)
 from consortium.client.exceptions.client_sessions_service_exceptions import (
     ClientSessionNotFoundError,
+)
+from consortium.client.exceptions.rest_api_exceptions import (
+    RestAPIError,
+    RestAPIOperationError,
 )
 from consortium.client.utils.formatter_utils import (
     format_datetime_as_human_readable_str,
     format_role_str_with_color,
 )
-from consortium.client.utils.printer_utils import console, print_error, print_success
+from consortium.client.utils.printer_utils import (
+    console,
+    print_error,
+    print_error_detail,
+    print_success,
+)
+from consortium.client.utils.ui_utils import add_table_row
 
 client_sessions_service = client_singletons.client_sessions_service
 
@@ -31,6 +45,11 @@ async def disconnect_client_session(client_session_id: str | uuid.UUID) -> None:
         )
     except ClientSessionNotFoundError as exc:
         print_error(str(exc))
+    except (BaseClientSessionError, OSError) as exc:
+        print_error(
+            f"Removed local client session '{client_session_id}', but disconnect failed.",
+            exc=exc,
+        )
 
 
 def describe_client_session(
@@ -64,7 +83,8 @@ def display_all_client_sessions() -> None:
     table.add_column("Remote Host")
     table.add_column("Remote Port")
     for client_session in client_sessions_service.get_all_client_sessions():
-        table.add_row(
+        add_table_row(
+            table,
             str(client_session.client_session_id),
             str(client_session.name),
             str(client_session.username),
@@ -88,25 +108,55 @@ async def display_client_session_info(
         print_error(str(exc))
         return
 
-    own_user_info = await client_session.rest_api.get_own_user_info()
-    server_release = await client_session.rest_api.get_server_release()
+    try:
+        own_user_info = await client_session.rest_api.get_own_user_info()
+        server_release = await client_session.rest_api.get_server_release()
+    except RestAPIError as exc:
+        print_error(
+            f"Failed to retrieve information for client session '{client_session_id}'.",
+            exc=exc,
+        )
+        if isinstance(exc, RestAPIOperationError) and exc.detail:
+            print_error_detail(exc.detail)
+        return
+    release_description = f"v{server_release['version']} ({server_release['codename']})"
+    if server_release["datetime_released"] is None:
+        release_description += " (release date unknown)"
+    else:
+        release_description += (
+            " released "
+            f"{format_datetime_as_human_readable_str(datetime_str=server_release['datetime_released'])}"
+        )
 
     table = Table(title="Client Session Information", highlight=True)
     table.add_column("Information")
     table.add_column("Data")
-    table.add_row(
+    add_table_row(
+        table,
         "Client Session ID",
         str(client_session.client_session_id),
     )
-    table.add_row("Name", client_session.name)
-    table.add_row("Description", client_session.description)
-    table.add_row("Username", client_session.username)
-    table.add_row("Password", client_session.password if show_password else "********")
-    table.add_row("Remote Host", client_session.remote_host)
-    table.add_row("Remote Port", str(client_session.remote_port))
-    table.add_row("Role", format_role_str_with_color(role=own_user_info["role"]))
-    table.add_row("Connected", str(client_session.connected))
-    table.add_row(
+    add_table_row(table, "Name", client_session.name)
+    add_table_row(table, "Description", client_session.description)
+    add_table_row(table, "Username", client_session.username)
+    add_table_row(
+        table,
+        "Password",
+        Text(str(client_session.password)) if show_password else "********",
+    )
+    add_table_row(table, "Remote Host", client_session.remote_host)
+    add_table_row(table, "Remote Port", str(client_session.remote_port))
+    add_table_row(
+        table,
+        "Role",
+        Text.from_markup(
+            format_role_str_with_color(role=str(own_user_info["role"])),
+            emoji=False,
+        ),
+    )
+    add_table_row(table, "Connected", str(client_session.connected))
+    add_table_row(
+        table,
         "Datetime Connected",
         format_datetime_as_human_readable_str(
             datetime_str=client_session.datetime_connected,
@@ -115,11 +165,7 @@ async def display_client_session_info(
         if client_session.datetime_connected is not None
         else "N/A",  # The else block should technically never fire
     )
-    table.add_row(
-        "Server Release",
-        f"v{server_release['version']} ({server_release['codename']}) released "
-        f"{format_datetime_as_human_readable_str(datetime_str=server_release['datetime_released'])}",
-    )
+    add_table_row(table, "Server Release", release_description)
     console.print(table, "")
 
 

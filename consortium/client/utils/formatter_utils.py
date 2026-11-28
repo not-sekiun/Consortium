@@ -1,11 +1,24 @@
 import textwrap
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import ValidationError
 from rich.console import Console
+from rich.markup import escape
 
-from consortium.framework._core.utils import _format_validation_error_location
+
+def _format_validation_error_location(location: Sequence[str | int]) -> str:
+    formatted_location = ""
+    for entry in location:
+        if isinstance(entry, int):
+            formatted_location += f"[{entry}]"
+        elif formatted_location:
+            formatted_location += f".{entry}"
+        else:
+            formatted_location = entry
+
+    return formatted_location
 
 
 # Collapses a pydantic `ValidationError` into a compact, readable multi line string. This
@@ -29,7 +42,7 @@ def format_validation_error(exc: ValidationError) -> str:
 
 # Exports rich formatted text with color markup codes as ANSI escape sequences.
 def format_rich_text_as_ansi(text: str) -> str:
-    console = Console()
+    console = Console(emoji=False)
     with console.capture() as capture:
         console.print(text, end="")
     return capture.get()
@@ -38,9 +51,9 @@ def format_rich_text_as_ansi(text: str) -> str:
 # Applies rich's default highlight styling, used everywhere in the client, to the given
 # text and exports it as ANSI escape sequences.
 def format_object_as_rich_ansi_highlight_str(value: Any) -> str:
-    console = Console()
+    console = Console(emoji=False)
     with console.capture() as capture:
-        console.print(value, end="", highlight=True)
+        console.print(value, end="", highlight=True, markup=False)
     return capture.get()
 
 
@@ -68,7 +81,7 @@ def format_listener_state_string_with_color(
         "COMPLETED": "[bold cyan]COMPLETED[/]",
     }
 
-    return state_string_to_colored_state_string_map.get(state_str, state_str)
+    return state_string_to_colored_state_string_map.get(state_str, escape(state_str))
 
 
 # Format the color of agent generator component status strings to be rendered by rich's
@@ -87,7 +100,7 @@ def format_agent_generator_state_string_with_color(
         "COMPLETED": "[bold green]COMPLETED[/]",
     }
 
-    return state_string_to_colored_state_string_map.get(state_str, state_str)
+    return state_string_to_colored_state_string_map.get(state_str, escape(state_str))
 
 
 def format_agent_task_progress_status_string_with_color(
@@ -98,7 +111,7 @@ def format_agent_task_progress_status_string_with_color(
         "FAILURE": "[bold red]FAILURE[/]",
     }
 
-    return state_string_to_colored_state_string_map.get(status_str, status_str)
+    return state_string_to_colored_state_string_map.get(status_str, escape(status_str))
 
 
 def format_agent_task_status_string_with_color(
@@ -112,7 +125,7 @@ def format_agent_task_status_string_with_color(
         "ERRORED": "[bold red]ERRORED[/]",
     }
 
-    return state_string_to_colored_state_string_map.get(status_str, status_str)
+    return state_string_to_colored_state_string_map.get(status_str, escape(status_str))
 
 
 def format_snake_case_to_title(snake_case_str: str) -> str:
@@ -168,10 +181,17 @@ def format_list_as_single_line_comma_separated_string(input_list: list) -> str:
 
 
 def format_mitre_attack_technique(mitre_attack_technique: dict[str, Any]) -> str:
+    tactics = escape(
+        format_list_as_single_line_comma_separated_string(
+            [tactic.upper() for tactic in mitre_attack_technique["tactics"]]
+        )
+    )
+    technique_id = escape(str(mitre_attack_technique["mitre_attack_technique_id"]))
+    name = escape(str(mitre_attack_technique["name"]))
     return (
-        f"[bold blue]({format_list_as_single_line_comma_separated_string([tactic.upper() for tactic in mitre_attack_technique['tactics']])})[/] "
-        f"[bold yellow]{mitre_attack_technique['mitre_attack_technique_id']}:[/] "
-        f"[bold green]{mitre_attack_technique['name']}[/]"
+        f"[bold blue]({tactics})[/] "
+        f"[bold yellow]{technique_id}:[/] "
+        f"[bold green]{name}[/]"
     )
 
 
@@ -295,7 +315,7 @@ def format_role_str_with_color(role: str) -> str:
         "SPECTATOR": "[bold cyan]SPECTATOR[/]",
     }
 
-    return role_str_to_colored_role_str_map.get(role, role)
+    return role_str_to_colored_role_str_map.get(role, escape(role))
 
 
 def format_agent_status_string_with_color(
@@ -308,7 +328,9 @@ def format_agent_status_string_with_color(
         "UNREACHABLE": "[bold red]UNREACHABLE[/]",
     }
 
-    return status_string_to_colored_status_string_map.get(status_str, status_str)
+    return status_string_to_colored_status_string_map.get(
+        status_str, escape(status_str)
+    )
 
 
 def format_agent_task_event_type_string_with_color(
@@ -323,5 +345,5 @@ def format_agent_task_event_type_string_with_color(
         "ERROR": "[bold red]ERROR[/]",
     }
     return event_type_string_to_colored_event_type_map.get(
-        event_type_str, event_type_str
+        event_type_str, escape(event_type_str)
     )

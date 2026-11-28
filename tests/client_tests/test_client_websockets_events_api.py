@@ -6,7 +6,11 @@ ticket presents as an intermittent server side rejection rather than as the clie
 it is.
 """
 
+import asyncio
+import json
 import urllib.parse
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from aiohttp import ClientConnectionError
@@ -19,6 +23,9 @@ import consortium.client.client_websockets_events_api as websockets_events_api_m
 from consortium.client.client_websockets_events_api import WebsocketsEventsAPI
 from consortium.client.exceptions.rest_api_exceptions import RestAPIOperationError
 from consortium.client.exceptions.websockets_api_exceptions import (
+    EventHandlerNotSubscribedError,
+    EventTypeNotSubscribedError,
+    ServerWebsocketsAPIErrorResponseError,
     WebsocketsAPIFailedToConnectError,
     WebsocketsAPIFailedToObtainTicketError,
     WebsocketsAPITicketRejectedError,
@@ -222,3 +229,222 @@ async def test_a_handshake_that_fails_for_any_other_reason_is_not_blamed_on_the_
 
     with pytest.raises(WebsocketsAPIFailedToConnectError):
         await events_api.connect(rest_api=_FakeRestAPI())
+
+
+class _FakeControlSocket:
+    def __init__(self):
+        self.incoming = asyncio.Queue()
+        self.sent = asyncio.Queue()
+        self.closed = False
+
+    async def recv(self):
+        frame = await self.incoming.get()
+        if isinstance(frame, BaseException):
+            raise frame
+        return json.dumps(frame)
+
+    async def send(self, frame):
+        await self.sent.put(json.loads(frame))
+
+    async def close(self):
+        self.closed = True
+
+    def reply(self, data=None):
+        self.incoming.put_nowait(
+            {"type": "response", "success": True, "message": "OK", "data": data}
+        )
+
+    def error_reply(self, code="REJECTED", message="Rejected"):
+        self.incoming.put_nowait(
+            {
+                "type": "response",
+                "success": False,
+                "errors": [{"code": code, "message": message}],
+            }
+        )
+
+
+@pytest.fixture
+async def connected_events_api(monkeypatch):
+    socket = _FakeControlSocket()
+    monkeypatch.setattr(
+        websockets_events_api_module.websockets,
+        "connect",
+        AsyncMock(return_value=socket),
+    )
+    api = WebsocketsEventsAPI(remote_host="127.0.0.1", remote_port=9999)
+    await api.connect(
+        SimpleNamespace(
+            issue_websocket_ticket=AsyncMock(return_value={"ticket": "ticket"})
+        )
+    )
+    try:
+        yield api, socket
+    finally:
+        await api.close()
+
+
+async def test_subscribe_to_events_batches_new_events_into_one_message(
+    connected_events_api,
+):
+    api, socket = connected_events_api
+    h1, h2, h3 = AsyncMock(), AsyncMock(), AsyncMock()
+
+    operation = asyncio.create_task(
+        api.subscribe_to_events({"EV_ONE": h1, "EV_TWO": h2, "EV_THREE": h3})
+    )
+    sent = await asyncio.wait_for(socket.sent.get(), 1)
+    assert sent == {"action": "subscribe", "events": ["EV_ONE", "EV_TWO", "EV_THREE"]}
+    # Handlers must be registered before ack so early events are not dropped.
+    assert api._event_handlers == {"EV_ONE": [h1], "EV_TWO": [h2], "EV_THREE": [h3]}
+    socket.reply()
+    await asyncio.wait_for(operation, 1)
+    assert socket.sent.empty()
+
+
+async def test_subscribe_to_events_only_sends_unsubscribed_events(
+    connected_events_api,
+):
+    api, socket = connected_events_api
+    h1, h2, h3 = AsyncMock(), AsyncMock(), AsyncMock()
+
+    first = asyncio.create_task(api.subscribe_to_event("EV_ONE", h1))
+    assert await asyncio.wait_for(socket.sent.get(), 1) == {
+        "action": "subscribe",
+        "events": ["EV_ONE"],
+    }
+    socket.reply()
+    await asyncio.wait_for(first, 1)
+
+    batch = asyncio.create_task(api.subscribe_to_events({"EV_ONE": h2, "EV_TWO": h3}))
+    assert await asyncio.wait_for(socket.sent.get(), 1) == {
+        "action": "subscribe",
+        "events": ["EV_TWO"],
+    }
+    socket.reply()
+    await asyncio.wait_for(batch, 1)
+    assert socket.sent.empty()
+    assert api._event_handlers == {"EV_ONE": [h1, h2], "EV_TWO": [h3]}
+
+
+async def test_subscribe_to_events_skips_wire_when_empty_or_all_subscribed(
+    connected_events_api,
+):
+    api, socket = connected_events_api
+    h1, h2 = AsyncMock(), AsyncMock()
+
+    await api.subscribe_to_events({})
+    assert socket.sent.empty()
+
+    first = asyncio.create_task(api.subscribe_to_event("EV_ONE", h1))
+    await socket.sent.get()
+    socket.reply()
+    await asyncio.wait_for(first, 1)
+
+    await api.subscribe_to_events({"EV_ONE": h2})
+    assert socket.sent.empty()
+    assert api._event_handlers == {"EV_ONE": [h1, h2]}
+
+
+async def test_subscribe_to_events_rolls_back_local_mutations_on_wire_failure(
+    connected_events_api,
+):
+    api, socket = connected_events_api
+    h1, h2, h3 = AsyncMock(), AsyncMock(), AsyncMock()
+
+    first = asyncio.create_task(api.subscribe_to_event("EV_ONE", h1))
+    await socket.sent.get()
+    socket.reply()
+    await asyncio.wait_for(first, 1)
+
+    # Include both a shared handler (same callback as pre-existing) and new events.
+    batch = asyncio.create_task(
+        api.subscribe_to_events({"EV_ONE": h1, "EV_TWO": h2, "EV_THREE": h3})
+    )
+    assert await asyncio.wait_for(socket.sent.get(), 1) == {
+        "action": "subscribe",
+        "events": ["EV_TWO", "EV_THREE"],
+    }
+    socket.error_reply()
+
+    with pytest.raises(ServerWebsocketsAPIErrorResponseError):
+        await asyncio.wait_for(batch, 1)
+
+    assert socket.sent.empty()
+    assert api._event_handlers == {"EV_ONE": [h1]}
+
+
+async def test_unsubscribe_from_events_batches_only_last_handler_removals(
+    connected_events_api,
+):
+    api, socket = connected_events_api
+    h1, h2, h3, h4 = AsyncMock(), AsyncMock(), AsyncMock(), AsyncMock()
+
+    sub1 = asyncio.create_task(
+        api.subscribe_to_events({"EV_SHARED": h1, "EV_TWO": h3, "EV_THREE": h4})
+    )
+    await socket.sent.get()
+    socket.reply()
+    await asyncio.wait_for(sub1, 1)
+    await api.subscribe_to_events({"EV_SHARED": h2})
+
+    unsub = asyncio.create_task(
+        api.unsubscribe_from_events({"EV_SHARED": h1, "EV_TWO": h3, "EV_THREE": None})
+    )
+    assert await asyncio.wait_for(socket.sent.get(), 1) == {
+        "action": "unsubscribe",
+        "events": ["EV_TWO", "EV_THREE"],
+    }
+    socket.reply()
+    await asyncio.wait_for(unsub, 1)
+    assert socket.sent.empty()
+    assert api._event_handlers == {"EV_SHARED": [h2]}
+
+
+async def test_unsubscribe_from_events_skips_wire_when_empty_or_shared_only(
+    connected_events_api,
+):
+    api, socket = connected_events_api
+    h1, h2 = AsyncMock(), AsyncMock()
+
+    await api.unsubscribe_from_events({})
+    assert socket.sent.empty()
+
+    sub = asyncio.create_task(api.subscribe_to_events({"EV_SHARED": h1}))
+    await socket.sent.get()
+    socket.reply()
+    await asyncio.wait_for(sub, 1)
+    await api.subscribe_to_events({"EV_SHARED": h2})
+
+    await api.unsubscribe_from_events({"EV_SHARED": h1})
+    assert socket.sent.empty()
+    assert api._event_handlers == {"EV_SHARED": [h2]}
+
+
+async def test_unsubscribe_from_events_processes_valid_entries_and_raises_first_error(
+    connected_events_api,
+):
+    api, socket = connected_events_api
+    h1, h2 = AsyncMock(), AsyncMock()
+
+    sub = asyncio.create_task(api.subscribe_to_events({"EV_ONE": h1, "EV_TWO": h2}))
+    await socket.sent.get()
+    socket.reply()
+    await asyncio.wait_for(sub, 1)
+
+    unsub = asyncio.create_task(
+        api.unsubscribe_from_events({"NOT_SUBSCRIBED": h1, "EV_ONE": h2, "EV_TWO": h2})
+    )
+    assert await asyncio.wait_for(socket.sent.get(), 1) == {
+        "action": "unsubscribe",
+        "events": ["EV_TWO"],
+    }
+    socket.reply()
+
+    with pytest.raises(EventTypeNotSubscribedError):
+        await asyncio.wait_for(unsub, 1)
+    assert api._event_handlers == {"EV_ONE": [h1]}
+
+    with pytest.raises(EventHandlerNotSubscribedError):
+        await api.unsubscribe_from_events({"EV_ONE": h2})
+    assert api._event_handlers == {"EV_ONE": [h1]}

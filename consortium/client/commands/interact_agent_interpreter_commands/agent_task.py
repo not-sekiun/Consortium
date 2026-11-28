@@ -3,7 +3,7 @@ from argparse import Namespace
 from consortium.client.commands.agents_interpreter_commands import (
     TaskCommand as TaskAgentsInterpreterCommand,
 )
-from consortium.client.models.context_models import ConnectedContext
+from consortium.client.models.context_models import InteractAgentContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     InterpreterSignal,
@@ -49,7 +49,7 @@ class TaskCommand(TaskAgentsInterpreterCommand):
     async def _handle_list_sub_command(
         self,
         parsed_args: Namespace,
-        context: ConnectedContext,
+        context: InteractAgentContext,
     ) -> InterpreterSignal:
         rest_api = context.client_session.rest_api
 
@@ -58,7 +58,7 @@ class TaskCommand(TaskAgentsInterpreterCommand):
                 agent_id=parsed_args.agent_id,
             )
         else:
-            agent = context.interpreter_context.agent
+            agent = context.agent
 
         agent_tasks = await self._get_tasks_to_list(
             rest_api=rest_api,

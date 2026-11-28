@@ -1,0 +1,451 @@
+import asyncio
+from unittest.mock import AsyncMock, MagicMock, Mock
+
+import aiohttp
+import pytest
+
+from consortium.client.client_rest_api import RestAPI
+from consortium.client.exceptions.rest_api_exceptions import (
+    InvalidRestAPICredentialsError,
+    InvalidServerRestAPILoginResponseError,
+    RestAPIAuthenticationError,
+    RestAPIConnectionError,
+    RestAPINotLoggedInError,
+    RestAPIOperationError,
+    RestAPIProtocolError,
+)
+
+pytestmark = pytest.mark.anyio
+PATH = "/assets/all"
+
+
+@pytest.fixture(scope="session")
+def anyio_backend():
+    return "asyncio"
+
+
+@pytest.fixture
+def transport(monkeypatch):
+    response = MagicMock(spec=aiohttp.ClientResponse)
+    response.status = 200
+    response.reason = "OK"
+    response.content_length = None
+    response.json = AsyncMock(return_value={})
+    response.__aenter__.return_value = response
+    session = Mock(closed=False)
+    session.headers = {}
+
+    async def close():
+        session.closed = True
+
+    session.close = AsyncMock(side_effect=close)
+    session.request.return_value = response
+    session_factory = Mock(return_value=session)
+    monkeypatch.setattr(aiohttp, "ClientSession", session_factory)
+    api = RestAPI("user", "password", "localhost", 9999)
+    session_factory.assert_not_called()
+    return api, session, response
+
+
+def _authenticate(api: RestAPI, session: Mock) -> None:
+    api.logged_in = True
+    api.json_web_token = "token"
+    api._session = session
+
+
+def test_login_response_error_has_no_diamond_inheritance():
+    assert issubclass(InvalidServerRestAPILoginResponseError, RestAPIProtocolError)
+    assert not issubclass(
+        InvalidServerRestAPILoginResponseError, RestAPIAuthenticationError
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        None,
+        [],
+        "text",
+        {},
+        {"token_type": "bearer"},
+        {"token_type": "bearer", "access_token": None},
+        {"token_type": "bearer", "access_token": ""},
+        {"token_type": "bearer", "access_token": 42},
+        {"token_type": "other", "access_token": "token"},
+    ],
+)
+async def test_invalid_login_shapes_are_protocol_errors(transport, body):
+    api, session, response = transport
+    response.json.return_value = body
+
+    with pytest.raises(InvalidServerRestAPILoginResponseError) as raised:
+        await api.connect()
+
+    assert isinstance(raised.value, RestAPIProtocolError)
+    assert not isinstance(raised.value, RestAPIAuthenticationError)
+    assert "HTTP 200:" in str(raised.value)
+    assert not api.logged_in
+    assert api.json_web_token is None
+    assert api._session is None
+    assert session.headers == {}
+
+
+async def test_login_validates_tokens_before_authenticating(transport):
+    api, session, response = transport
+    response.json.return_value = {"token_type": "bearer", "access_token": "token"}
+
+    await api.connect()
+
+    assert api.logged_in
+    assert api.json_web_token == "token"
+    assert session.headers == {"Authorization": "Bearer token"}
+
+
+async def test_login_401_remains_a_credentials_error(transport):
+    api, _, response = transport
+    response.status = 401
+
+    with pytest.raises(InvalidRestAPICredentialsError):
+        await api.connect()
+
+    response.json.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("method_name", "args", "is_stream"),
+    [
+        ("get_all_assets", (), False),
+        ("get_asset_by_resource_id", ("asset",), False),
+        ("download_asset_by_resource_id", ("asset",), True),
+        ("download_artifact_by_resource_id", ("artifact",), True),
+        ("download_payload_by_resource_id", ("payload",), True),
+    ],
+)
+async def test_all_authenticated_endpoints_require_login(
+    transport, method_name, args, is_stream
+):
+    api, session, _ = transport
+
+    with pytest.raises(RestAPINotLoggedInError):
+        if is_stream:
+            async for _chunk in getattr(api, method_name)(*args):
+                pass
+        else:
+            await getattr(api, method_name)(*args)
+
+    session.request.assert_not_called()
+
+
+@pytest.mark.parametrize("operation", ["login", "request", "download"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        None,
+        [],
+        "text",
+        {},
+        {"error": "upstream unavailable"},
+        {"error": []},
+        {"error": {}},
+        {"error": {"code": []}},
+        {"error": {"code": "UPSTREAM", "message": 42}},
+    ],
+)
+async def test_malformed_http_errors_preserve_status(transport, operation, body):
+    api, session, response = transport
+    response.status = 503
+    response.json.return_value = body
+
+    with pytest.raises(RestAPIOperationError) as raised:
+        await _perform(api, session, operation)
+
+    assert raised.value.status_code == 503
+    assert "HTTP 503 (UNEXPECTED_ERROR_RESPONSE):" in str(raised.value)
+    assert raised.value.detail == {"response_body": body}
+
+
+@pytest.mark.parametrize("detail", [None, {"reason": "busy"}, ["one"], "busy"])
+async def test_server_error_details_are_preserved(transport, detail):
+    api, session, response = transport
+    response.status = 409
+    response.json.return_value = {
+        "error": {"code": "CONFLICT", "message": "Try later", "detail": detail}
+    }
+
+    with pytest.raises(RestAPIOperationError) as raised:
+        await _perform(api, session, "request")
+
+    assert raised.value.status_code == 409
+    assert str(raised.value) == (
+        "Failed to make REST API request. HTTP 409 (CONFLICT): Try later"
+    )
+    assert raised.value.detail == detail
+
+
+async def test_error_detail_is_optional(transport):
+    api, session, response = transport
+    response.status = 500
+    response.json.return_value = {"error": {"code": "FAILED", "message": "Failed"}}
+
+    with pytest.raises(RestAPIOperationError) as raised:
+        await _perform(api, session, "request")
+
+    assert raised.value.detail is None
+
+
+@pytest.mark.parametrize("operation", ["request", "download"])
+async def test_expired_sessions_keep_the_401_recovery_contract(transport, operation):
+    api, session, response = transport
+    response.status = 401
+
+    with pytest.raises(RestAPIOperationError) as raised:
+        await _perform(api, session, operation)
+
+    assert raised.value.status_code == 401
+    assert "HTTP 401 (UNAUTHORIZED_ERROR):" in str(raised.value)
+    response.json.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("operation", "status"),
+    [
+        ("login", 200),
+        ("request", 200),
+        ("login", 502),
+        ("request", 502),
+        ("download", 502),
+    ],
+)
+@pytest.mark.parametrize("invalid_body", ["json", "content_type", "encoding"])
+async def test_decoding_failures_are_classified_at_the_boundary(
+    transport, operation, status, invalid_body
+):
+    api, session, response = transport
+    response.status = status
+    cause = {
+        "json": ValueError("invalid JSON"),
+        "content_type": aiohttp.ContentTypeError(Mock(), ()),
+        "encoding": UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid"),
+    }[invalid_body]
+    response.json.side_effect = cause
+
+    if status >= 400:
+        error_type = RestAPIOperationError
+    elif operation == "login":
+        error_type = InvalidServerRestAPILoginResponseError
+    else:
+        error_type = RestAPIProtocolError
+
+    with pytest.raises(error_type) as raised:
+        await _perform(api, session, operation)
+
+    if status >= 400:
+        assert raised.value.status_code == status
+    else:
+        assert raised.value.__cause__ is cause
+        assert "http://localhost:9999/api/" in str(raised.value)
+        assert f"HTTP {status}:" in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "method_name",
+    [
+        "start_agent_generator_by_agent_generator_id",
+        "stop_agent_generator_by_agent_generator_id",
+        "cancel_agent_generator_by_agent_generator_id",
+    ],
+)
+async def test_generator_lifecycle_202_null_responses_succeed(transport, method_name):
+    api, session, response = transport
+    _authenticate(api, session)
+    response.status = 202
+    response.json.return_value = None
+
+    assert await getattr(api, method_name)("generator") is None
+
+
+async def test_downloads_yield_resource_bytes_without_json_decoding(transport):
+    api, session, response = transport
+    _authenticate(api, session)
+
+    async def chunks(size):
+        assert size == 1024
+        yield b"first"
+        yield b"second"
+
+    response.content.iter_chunked = chunks
+
+    assert [chunk async for chunk in api.download_asset_by_resource_id("asset")] == [
+        b"first",
+        b"second",
+    ]
+    response.json.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("method", "arguments"),
+    [
+        ("logout", []),
+        ("logout_user_by_user_id", ["user-1"]),
+        ("logout_user_account_by_user_account_id", ["ua-1"]),
+        ("delete_task_by_task_id", ["task"]),
+        ("delete_listener_by_listener_id", ["listener"]),
+        ("delete_user_account_by_user_account_id", ["ua-1"]),
+    ],
+)
+async def test_204_empty_responses_return_none_without_json_decoding(
+    transport, method, arguments
+):
+    api, session, response = transport
+    _authenticate(api, session)
+    response.status = 204
+    response.json.return_value = None
+
+    assert await getattr(api, method)(*arguments) is None
+    response.json.assert_not_awaited()
+
+
+@pytest.mark.parametrize("operation", ["login", "request", "download"])
+@pytest.mark.parametrize("phase", ["request", "body"])
+@pytest.mark.parametrize(
+    "cause_type",
+    [aiohttp.ClientConnectionError, aiohttp.ClientPayloadError, TimeoutError],
+)
+async def test_transport_failures_keep_their_cause(
+    transport, operation, phase, cause_type
+):
+    api, session, response = transport
+    cause = cause_type("connection lost")
+    if phase == "request":
+        response.__aenter__.side_effect = cause
+    elif operation == "download":
+
+        async def chunks(_size):
+            yield b"partial"
+            raise cause
+
+        response.content.iter_chunked = chunks
+    else:
+        response.json.side_effect = cause
+
+    with pytest.raises(RestAPIConnectionError) as raised:
+        await _perform(api, session, operation)
+
+    expected_method = "POST" if operation == "login" else "GET"
+    expected_path = {
+        "login": "/login",
+        "request": PATH,
+        "download": "/assets/download/asset",
+    }[operation]
+    assert raised.value.__cause__ is cause
+    assert not isinstance(raised.value, RestAPIAuthenticationError)
+    assert str(raised.value) == (
+        "Failed to make REST API request. "
+        f"{expected_method} http://localhost:9999/api{expected_path}: "
+        "REST API transport failed or timed out."
+    )
+    if operation == "login":
+        session.close.assert_awaited_once()
+
+
+@pytest.mark.parametrize("operation", ["login", "request", "download"])
+@pytest.mark.parametrize("phase", ["request", "body"])
+async def test_cancellation_is_not_wrapped(transport, operation, phase):
+    api, session, response = transport
+    cancelled = asyncio.CancelledError()
+    if phase == "request":
+        response.__aenter__.side_effect = cancelled
+    elif operation == "download":
+
+        async def chunks(_size):
+            yield b"partial"
+            raise cancelled
+
+        response.content.iter_chunked = chunks
+    else:
+        response.json.side_effect = cancelled
+
+    with pytest.raises(asyncio.CancelledError) as raised:
+        await _perform(api, session, operation)
+
+    assert raised.value is cancelled
+
+
+async def test_user_and_user_account_rest_api_requests(transport):
+    api, session, response = transport
+    _authenticate(api, session)
+    response.json.return_value = {"ok": True}
+
+    await api.update_own_user_display_name("Alice")
+    session.request.assert_called_with(
+        "PATCH",
+        "http://localhost:9999/api/users/me",
+        json={"display_name": "Alice"},
+    )
+
+    await api.update_user_display_name_by_user_id("u1", "Bob")
+    session.request.assert_called_with(
+        "PATCH",
+        "http://localhost:9999/api/users/u1",
+        json={"display_name": "Bob"},
+    )
+
+    await api.get_all_user_accounts()
+    session.request.assert_called_with(
+        "GET", "http://localhost:9999/api/user-accounts/all"
+    )
+
+    await api.get_own_user_account()
+    session.request.assert_called_with(
+        "GET", "http://localhost:9999/api/user-accounts/me"
+    )
+
+    await api.get_user_account_by_user_account_id("ua1")
+    session.request.assert_called_with(
+        "GET", "http://localhost:9999/api/user-accounts/ua1"
+    )
+
+    response.status = 201
+    await api.create_user_account("alice", "pw", "OPERATOR")
+    session.request.assert_called_with(
+        "POST",
+        "http://localhost:9999/api/user-accounts",
+        json={"username": "alice", "password": "pw", "role": "OPERATOR"},
+    )
+
+    response.status = 200
+    await api.update_own_user_account(
+        username="alice2", old_password="old", new_password="new"
+    )
+    session.request.assert_called_with(
+        "PATCH",
+        "http://localhost:9999/api/user-accounts/me",
+        json={
+            "username": "alice2",
+            "password": {"old_password": "old", "new_password": "new"},
+        },
+    )
+
+    with pytest.raises(ValueError, match="old_password and new_password"):
+        await api.update_own_user_account(old_password="old")
+
+    await api.update_user_account_by_user_account_id(
+        "ua1", username="alice3", role="ADMIN"
+    )
+    session.request.assert_called_with(
+        "PATCH",
+        "http://localhost:9999/api/user-accounts/ua1",
+        json={"username": "alice3", "role": "ADMIN"},
+    )
+
+
+async def _perform(api: RestAPI, session: Mock, operation: str) -> None:
+    if operation == "login":
+        await api.connect()
+    elif operation == "request":
+        _authenticate(api, session)
+        await api._make_api_request("GET", PATH)
+    else:
+        _authenticate(api, session)
+        async for _chunk in api.download_asset_by_resource_id("asset"):
+            pass

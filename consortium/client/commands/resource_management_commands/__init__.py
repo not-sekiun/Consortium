@@ -7,12 +7,11 @@ from consortium.client.commands.resource_management_commands.asset import (
 from consortium.client.commands.resource_management_commands.payload import (
     PayloadCommand,
 )
+from consortium.client.repl_interface.base_command import BaseCommand
 
-# Repository resources (assets, artifacts and payloads) are server wide rather than
-# scoped to any one interpreter, so these commands are registered by every connected
-# interpreter in the same way the core commands are.
-RESOURCE_MANAGEMENT_COMMANDS = [
-    AssetCommand(),
-    ArtifactCommand(),
-    PayloadCommand(),
-]
+# Repository resources are server wide, so every connected interpreter registers these.
+RESOURCE_MANAGEMENT_COMMANDS: tuple[type[BaseCommand], ...] = (
+    AssetCommand,
+    ArtifactCommand,
+    PayloadCommand,
+)

@@ -220,7 +220,7 @@ class ComponentLoaderService[Component: ComponentMetadata]:
             # A file whose bytes are not valid UTF-8 is not a valid TOML file, so it is
             # reported through the same error rather than leaking a raw
             # `UnicodeDecodeError` out of the loader.
-            except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+            except tomllib.TOMLDecodeError, UnicodeDecodeError:
                 raise self._component_exceptions.invalid_pyproject_file_toml(
                     component_directory=str(component_directory),
                 ) from None
