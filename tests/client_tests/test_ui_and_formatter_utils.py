@@ -1,5 +1,7 @@
 import asyncio
 from io import StringIO
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import BaseModel, ValidationError, model_validator
@@ -9,9 +11,11 @@ from rich.styled import Styled
 from rich.table import Table
 from rich.text import Text
 
+import consortium.client.interpreters.interact_agent_interpreter as interact_agent_module
 import consortium.client.utils.agent_command_utils as agent_command_utils
 import consortium.client.utils.agent_generator_command_utils as agent_generator_command_utils
 import consortium.client.utils.agent_task_command_utils as agent_task_command_utils
+import consortium.client.utils.banner_command_utils as banner_command_utils
 import consortium.client.utils.formatter_utils as formatter_utils
 import consortium.client.utils.listener_command_utils as listener_command_utils
 import consortium.client.utils.printer_utils as printer_utils
@@ -369,3 +373,64 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(monkeyp
     assert "\x1b[1;31mERRORED" in styled_output
     assert "\x1b[1;31mERROR" in styled_output
     assert "\x1b[1;34m(EXECUTION)" in styled_output
+
+
+async def test_banner_and_task_completed_panel_render_markup_literals(monkeypatch):
+    adversarial = "[/][bold red]pwn[/] :smile: C:\\Temp\\"
+    capture = Console(
+        file=StringIO(),
+        record=True,
+        width=200,
+        height=60,
+        force_terminal=True,
+        color_system="truecolor",
+        emoji=False,
+        legacy_windows=False,
+    )
+    monkeypatch.setattr(banner_command_utils, "console", capture)
+    monkeypatch.setattr(interact_agent_module, "console", capture)
+    monkeypatch.setattr(printer_utils, "console", capture)
+
+    rest_api = SimpleNamespace(
+        username=adversarial,
+        get_server_release=AsyncMock(
+            return_value={"version": "1.0", "codename": adversarial}
+        ),
+        get_all_listeners=AsyncMock(return_value=[]),
+        get_own_user_info=AsyncMock(return_value={"role": "ADMIN"}),
+        get_all_agents=AsyncMock(return_value=[]),
+    )
+    await banner_command_utils.display_banner(rest_api=rest_api)
+
+    interpreter = object.__new__(interact_agent_module.InteractAgentInterpreter)
+    interpreter.agent = {"agent_id": "agent-1"}
+    await interpreter._agent_task_completed_event_handler(
+        {
+            "message": f"Task done {adversarial}",
+            "data": {
+                "agent_id": "agent-1",
+                "task": {
+                    "event_log": {
+                        "total_count": 1,
+                        "entries": [
+                            {
+                                "sequence": 1,
+                                "event_type": "SUCCESS",
+                                "message": f"Output {adversarial}",
+                            }
+                        ],
+                    }
+                },
+            },
+        }
+    )
+
+    plain_output = capture.export_text(clear=False)
+    styled_output = capture.export_text(styles=True)
+    assert f"'{adversarial}'" in plain_output
+    assert f"({adversarial})" in plain_output
+    assert f"Output {adversarial}" in plain_output
+    assert "C:\\Temp\\\\" not in plain_output
+    assert "😄" not in plain_output
+    assert "\x1b[1;31mADMIN" in styled_output
+    assert "\x1b[1;32mSUCCESS" in styled_output

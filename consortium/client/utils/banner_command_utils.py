@@ -75,10 +75,9 @@ async def display_banner(
     if rest_api is None:
         number_of_active_listeners = "N/A"
         number_of_online_agents = "N/A"
-        server_release_formatted_string = "N/A"
-        connection_status_banner = (
-            "[bold white]    Connection Status  : [bold red]Disconnected"
-        )
+        server_version_banner = Text("    Server Release     : N/A", style="bold white")
+        connection_status_banner = Text("    Connection Status  : ", style="bold white")
+        connection_status_banner.append("Disconnected", style="bold red")
     else:
         server_release = await rest_api.get_server_release()
         listeners = [
@@ -91,31 +90,35 @@ async def display_banner(
 
         number_of_active_listeners = str(len(listeners))
         number_of_online_agents = str(len(agents))
-        server_release_formatted_string = (
-            f"[bold cyan]v{server_release['version']} "
-            f"[bold white]({server_release['codename']})"
+        server_version_banner = Text("    Server Release     : ", style="bold white")
+        server_version_banner.append(
+            f"v{server_release['version']} ", style="bold cyan"
+        )
+        server_version_banner.append(
+            f"({server_release['codename']})", style="bold white"
         )
 
-        connection_status_banner = (
-            "    Connection Status  : "
-            f"[bold green]Connected[bold white] as "
-            f"'{rest_api.username}' "
-            f"({format_role_str_with_color(role=own_user['role'])}[bold white])"
+        connection_status_banner = Text("    Connection Status  : ")
+        connection_status_banner.append("Connected", style="bold green")
+        connection_status_banner.append(
+            f" as '{rest_api.username}' (", style="bold white"
         )
+        connection_status_banner.append_text(
+            Text.from_markup(
+                format_role_str_with_color(role=str(own_user["role"])),
+                emoji=False,
+            )
+        )
+        connection_status_banner.append(")", style="bold white")
 
     client_release = get_client_release()
     random_banner_art = random.choice(_BANNER_ART)
     author_banner = (
         "[bold white]    Author             : Sekiun (https://github.com/not-sekiun)"
     )
-    client_version_banner = (
-        f"[bold white]    Client Release     : "
-        f"[bold cyan]v{client_release.version} "
-        f"[bold white]({client_release.codename})"
-    )
-    server_version_banner = (
-        f"[bold white]    Server Release     : {server_release_formatted_string}"
-    )
+    client_version_banner = Text("    Client Release     : ", style="bold white")
+    client_version_banner.append(f"v{client_release.version} ", style="bold cyan")
+    client_version_banner.append(f"({client_release.codename})", style="bold white")
     info_banner = (
         "[bold white]    Server Information : "
         f"[bold cyan]{number_of_active_listeners} [bold white]active [bold magenta]listener[bold white](s) | "

@@ -137,14 +137,19 @@ class GeneratorInfoCommand(BaseConnectedCommand):
         ]
         build_step_errors_panel = None
         if errored_build_steps:
-            build_step_errors_string = "\n\n".join(
-                f"[bold white](#{build_step_num}) "
-                f"{build_step['name']}:[/]\n"
-                f"{build_step['status']['error']['message']}"
-                for build_step_num, build_step in errored_build_steps
-            )
+            build_step_errors_text = Text()
+            for idx, (build_step_num, build_step) in enumerate(errored_build_steps):
+                if idx > 0:
+                    build_step_errors_text.append("\n\n")
+                build_step_errors_text.append(
+                    f"(#{build_step_num}) {build_step['name']}:",
+                    style="bold white",
+                )
+                build_step_errors_text.append(
+                    f"\n{build_step['status']['error']['message']}"
+                )
             build_step_errors_panel = Panel(
-                build_step_errors_string,
+                build_step_errors_text,
                 title="Agent Generator Build Step Errors",
                 title_align="left",
                 expand=False,
