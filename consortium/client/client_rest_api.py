@@ -166,6 +166,14 @@ class RestAPI:
     async def logout(self) -> None:
         await self._post("/logout")
 
+    async def logout_user_by_user_id(self, user_id: str) -> None:
+        await self._post(f"/logout/user/{user_id}")
+
+    async def logout_user_account_by_user_account_id(
+        self, user_account_id: str
+    ) -> None:
+        await self._post(f"/logout/user-account/{user_account_id}")
+
     async def issue_websocket_ticket(self) -> dict[str, JsonValue]:
         return await self._post("/ws/ticket")
 
@@ -383,6 +391,87 @@ class RestAPI:
 
     async def get_all_users_info(self) -> list[dict[str, JsonValue]]:
         return await self._get("/users/all")
+
+    async def update_own_user_display_name(
+        self, display_name: str
+    ) -> dict[str, JsonValue]:
+        return await self._patch(
+            "/users/me",
+            json={"display_name": display_name},
+        )
+
+    async def update_user_display_name_by_user_id(
+        self,
+        user_id: str,
+        display_name: str,
+    ) -> dict[str, JsonValue]:
+        return await self._patch(
+            f"/users/{user_id}",
+            json={"display_name": display_name},
+        )
+
+    async def get_all_user_accounts(self) -> list[dict[str, JsonValue]]:
+        return await self._get("/user-accounts/all")
+
+    async def get_own_user_account(self) -> dict[str, JsonValue]:
+        return await self._get("/user-accounts/me")
+
+    async def get_user_account_by_user_account_id(
+        self, user_account_id: str
+    ) -> dict[str, JsonValue]:
+        return await self._get(f"/user-accounts/{user_account_id}")
+
+    async def create_user_account(
+        self,
+        username: str,
+        password: str,
+        role: str,
+    ) -> dict[str, JsonValue]:
+        return await self._post(
+            "/user-accounts",
+            json={"username": username, "password": password, "role": role},
+        )
+
+    async def update_own_user_account(
+        self,
+        username: str | None = None,
+        old_password: str | None = None,
+        new_password: str | None = None,
+    ) -> dict[str, JsonValue]:
+        if (old_password is None) != (new_password is None):
+            raise ValueError(
+                "Both old_password and new_password must be provided together."
+            )
+        payload: dict[str, JsonValue] = {}
+        if username is not None:
+            payload["username"] = username
+        if old_password is not None and new_password is not None:
+            payload["password"] = {
+                "old_password": old_password,
+                "new_password": new_password,
+            }
+        return await self._patch("/user-accounts/me", json=payload)
+
+    async def update_user_account_by_user_account_id(
+        self,
+        user_account_id: str,
+        username: str | None = None,
+        password: str | None = None,
+        role: str | None = None,
+    ) -> dict[str, JsonValue]:
+        payload: dict[str, JsonValue] = {}
+        if username is not None:
+            payload["username"] = username
+        if password is not None:
+            payload["password"] = password
+        if role is not None:
+            payload["role"] = role
+        return await self._patch(f"/user-accounts/{user_account_id}", json=payload)
+
+    async def delete_user_account_by_user_account_id(
+        self, user_account_id: str
+    ) -> None:
+        await self._delete(f"/user-accounts/{user_account_id}")
 
     async def get_all_assets(self) -> list[dict[str, JsonValue]]:
         return await self._get("/assets/all")

@@ -491,7 +491,8 @@ class TaskCommand(BaseConnectedCommand):
         if limit and limit > 100:
             print_warning(
                 f"Displaying {limit} log entries (> 100) may cause "
-                f"[bold red]performance issues[/] during live updates for the server and client."
+                f"[bold red]performance issues[/] during live updates for the server and client.",
+                markup=True,
             )
             if not await confirm_yes_no("Continue anyway? [y/N]: "):
                 print_info("Watch cancelled.")

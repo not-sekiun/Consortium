@@ -50,6 +50,8 @@ def _make_rest():
         get_all_listener_templates=AsyncMock(return_value=[]),
         get_all_agent_generators=AsyncMock(return_value=[]),
         get_all_agent_templates=AsyncMock(return_value=[]),
+        get_all_users_info=AsyncMock(return_value=[]),
+        get_all_user_accounts=AsyncMock(return_value=[]),
     )
 
 
@@ -347,6 +349,33 @@ async def test_stop_cancels_all_in_flight_fetches_and_ignores_stale_handlers(
 def test_manages_distinguishes_store_sentinels_from_local_sentinels():
     assert CompletionStore.manages(Autocomplete.ASSET_ID)
     assert CompletionStore.manages(Autocomplete.LISTENER_ID_WITH_PARAMETERS)
+    assert CompletionStore.manages(Autocomplete.USER_ID)
+    assert CompletionStore.manages(Autocomplete.USER_ACCOUNT_ID)
     assert not CompletionStore.manages(Autocomplete.COMMANDS)
     assert not CompletionStore.manages(Autocomplete.CLIENT_SESSION_ID)
     assert not CompletionStore.manages(Autocomplete.TEMPLATE_OPTION)
+
+
+async def test_user_and_user_account_completion_sources(completion):
+    store, rest, events, _ = completion
+    rest.get_all_users_info.return_value = [{"user_id": "user-1"}]
+    rest.get_all_user_accounts.return_value = [{"user_account_id": "ua-1"}]
+    await store.start()
+    assert {"USER_LOGGED_IN", "USER_LOGGED_OUT"} <= events.handlers.keys()
+
+    assert await store.get(Autocomplete.USER_ID) == ["user-1"]
+    rest.get_all_users_info.return_value = [
+        {"user_id": "user-1"},
+        {"user_id": "user-2"},
+    ]
+    await events.emit("USER_LOGGED_IN", {"user_id": "user-2"})
+    assert await store.get(Autocomplete.USER_ID) == ["user-1", "user-2"]
+
+    assert await store.get(Autocomplete.USER_ACCOUNT_ID) == ["ua-1"]
+    rest.get_all_user_accounts.return_value = [
+        {"user_account_id": "ua-1"},
+        {"user_account_id": "ua-2"},
+    ]
+    store.invalidate(Autocomplete.USER_ACCOUNT_ID)
+    assert await store.get(Autocomplete.USER_ACCOUNT_ID) == ["ua-1", "ua-2"]
+    await store.stop()

@@ -366,9 +366,18 @@ def test_disconnected_interpreter_registers_disconnected_core_commands():
     disconnected = _build_interpreter(DisconnectedInterpreter)
 
     assert isinstance(disconnected.commands["session"], DisconnectedSessionCommand)
-    assert {"home", "agents", "generators", "listeners"}.isdisjoint(
-        disconnected.commands
-    )
+    assert {
+        "home",
+        "agents",
+        "generators",
+        "listeners",
+        "server",
+        "user",
+        "user_account",
+    }.isdisjoint(disconnected.commands)
+
+    home = _build_interpreter(HomeInterpreter)
+    assert {"server", "user", "user_account"} <= set(home.commands)
 
 
 async def test_repeated_registration_reuses_names_and_removes_old_capabilities():
