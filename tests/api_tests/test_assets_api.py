@@ -4,6 +4,7 @@ import zipfile
 import pytest
 
 from tests.api_tests.common_json_response_schemas import (
+    BAD_REQUEST_ERROR_JSON_SCHEMA,
     FORBIDDEN_ERROR_JSON_SCHEMA,
     INVALID_UUID_ERROR_JSON_SCHEMA,
 )
@@ -394,4 +395,22 @@ async def test_upload_directory_asset_with_non_archive_extension_returns_415(
         ),
         expected_json_schema=DIRECTORY_FILE_NOT_ARCHIVE_ERROR_JSON_SCHEMA,
         expected_status_code=415,
+    )
+
+
+async def test_upload_asset_with_malformed_multipart_returns_400_and_is_documented(
+    app, admin_client
+):
+    """POST /api/assets/upload with boundary-less multipart returns 400 and declares 400 in OpenAPI."""
+    responses = app.openapi()["paths"]["/api/assets/upload"]["post"]["responses"]
+    assert "400" in responses
+
+    validate_response(
+        test_response=await admin_client.post(
+            "/api/assets/upload",
+            headers={"Content-Type": "multipart/form-data"},
+            content=b"not-a-valid-multipart-body",
+        ),
+        expected_json_schema=BAD_REQUEST_ERROR_JSON_SCHEMA,
+        expected_status_code=400,
     )

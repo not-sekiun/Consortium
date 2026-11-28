@@ -14,6 +14,7 @@ from consortium.server.exceptions.api_exceptions import (
     repository_api_exceptions as api_excs,
 )
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
+    BadRequestError,
     ForbiddenError,
     InternalServerError,
     MethodNotAllowedError,
@@ -141,6 +142,7 @@ router.add_api_route(
     methods=["POST"],
     responses={
         200: {"model": AssetModel},
+        400: {"model": BadRequestError().to_pydantic_model()},
         415: {"model": AssetUploadArchiveFormatErrorResponse},
     },
     name="Upload Asset",

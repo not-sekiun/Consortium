@@ -15,7 +15,7 @@ repos:
       - id: pretty-format-json
         args: ["--autofix", "--no-sort-keys", "--indent=4"]
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.14.8
+    rev: v0.17.6
     hooks:
       - id: ruff-check
         args: ["--fix"]
