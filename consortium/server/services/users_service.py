@@ -33,6 +33,10 @@ class UsersService:
     def __repr__(self) -> str:
         return "UsersService()"
 
+    def has_active_session(self, user_id: str | uuid.UUID) -> bool:
+        """Returns whether an active session exists for the given user ID."""
+        return normalize_uuid(value=user_id) in self._users
+
     @log_and_propagate_error_on_service_method
     def get_user_by_user_id(self, user_id: str | uuid.UUID) -> User:
         """Returns a currently logged-in user by their user ID.
@@ -185,3 +189,26 @@ class UsersService:
         )
         self._logger.info("User logged out: {}", deleted_user)
         self._logger.debug("- {!r}", deleted_user)
+
+    @log_and_propagate_error_on_service_method
+    def logout_users_by_user_account_id(
+        self,
+        user_account_id: str | uuid.UUID,
+    ) -> list[User]:
+        """Revokes all active sessions belonging to a user account.
+
+        Args:
+            user_account_id: The ID of the user account whose sessions to revoke.
+
+        Returns:
+            The list of revoked user sessions.
+        """
+        normalized_account_id = normalize_uuid(value=user_account_id)
+        revoked_users = [
+            user
+            for user in self.get_all_users()
+            if str(user.user_account.user_account_id) == normalized_account_id
+        ]
+        for user in revoked_users:
+            self.logout_user_by_user_id(user_id=user.user_id)
+        return revoked_users

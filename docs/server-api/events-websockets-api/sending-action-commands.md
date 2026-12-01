@@ -60,7 +60,11 @@ Key behaviors:
 
 ## Server Responses
 
-Every action command receives exactly one response.
+While the connection remains authorized, every action command receives exactly one
+response. If the server detects session or permission revocation, it closes the
+connection with code `1008` instead of sending a JSON response. See
+[Session and permission revocation](authentication.md#session-and-permission-revocation).
+
 See [Server Messages](server-messages.md)
 for the full schema. Check the `success` field to determine whether the command
 succeeded.
@@ -96,12 +100,15 @@ succeeded.
 
 ## Error Codes
 
-| Code                                | When it occurs                                                   |
-|-------------------------------------|------------------------------------------------------------------|
-| `INVALID_MESSAGE_FORMAT_ERROR`      | The action command JSON is malformed or missing required fields. |
-| `INVALID_EVENT_TYPE_ERROR`          | An event string does not match any known event type.             |
-| `ALREADY_SUBSCRIBED_TO_EVENT_ERROR` | `subscribe` was called for an event already subscribed to.       |
-| `NOT_SUBSCRIBED_TO_EVENT_ERROR`     | `unsubscribe` was called for an event not subscribed to.         |
+| Code                           | When it occurs                                                   |
+|--------------------------------|------------------------------------------------------------------|
+| `INVALID_MESSAGE_FORMAT_ERROR` | The action command JSON is malformed or missing required fields. |
+| `INVALID_EVENT_TYPE_ERROR`     | An event string does not match any known event type.             |
+
+!!! note
+    `subscribe` and `unsubscribe` are idempotent: subscribing to an event you are
+    already subscribed to, or unsubscribing from an event you are not subscribed to,
+    succeeds as a no-op.
 
 !!! warning
     `subscribe` and `unsubscribe` validate **all** events in the list before applying

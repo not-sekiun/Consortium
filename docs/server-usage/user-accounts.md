@@ -47,3 +47,17 @@ three roles shipped by default provide the following broad levels of access:
 
 The exact permissions granted by each role, and how to customize roles or define your own,
 are covered in [Roles and Permissions](roles-and-permissions.md).
+
+## Session revocation
+
+Deleting a user account through the API immediately revokes all of its active sessions.
+Changing its role does the same, including promotions. Existing access tokens are then
+rejected with `401`; after a role change, the user must log in again to continue.
+
+Updating only the username or password, or submitting the role the account already has,
+leaves existing sessions active.
+
+Existing events WebSocket connections detect revocation on their next send or receive
+and close with code `1008`. See
+[Session and permission revocation](../server-api/events-websockets-api/authentication.md#session-and-permission-revocation)
+for the connection lifecycle.

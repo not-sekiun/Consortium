@@ -189,6 +189,28 @@ running the server with the `-d` or `--debug` flag.
 uv run consortium.py server -d
 ```
 
+## Session and permission revocation
+
+An accepted connection remains usable only while its session is active and its role
+grants `USE_EVENTS_WEBSOCKET`. The server checks both immediately after accepting the
+connection, whenever it receives a client message, and before sending each event or
+action response.
+
+Logging out revokes that session. Deleting an account or changing its role revokes all
+of that account's sessions, including role promotions. Removing `USE_EVENTS_WEBSOCKET`
+from a role, or deleting the role, also prevents existing connections using that role
+from continuing.
+
+When a check fails, the server removes the connection's subscriptions and closes it
+with code `1008` (policy violation), without processing the received action or sending
+the queued frame. An idle connection can remain open until the next incoming message
+or queued outgoing frame triggers a check.
+
+To reconnect, the account must have the required permission. Log in again if the session
+was revoked, obtain a fresh ticket, and recreate the subscriptions. See
+[User Accounts](../../server-usage/user-accounts.md#session-revocation) for which account
+updates revoke sessions.
+
 ## Putting it all together
 
 All together, the script to receive a JSON Web Token, exchange it for a ticket, and then

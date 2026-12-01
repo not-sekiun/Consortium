@@ -19,7 +19,9 @@ from consortium.server.exceptions.service_exceptions.user_accounts_service_excep
 )
 from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.services.authorization_service import AuthorizationService
+from consortium.server.services.events_service import EventsService
 from consortium.server.services.user_accounts_service import UserAccountsService
+from consortium.server.services.users_service import UsersService
 
 # A username carrying non-ASCII characters. Used to pin the explicit UTF-8 encoding on
 # both the read and the write path: under a non-UTF-8 locale default this round trip
@@ -55,13 +57,20 @@ def user_accounts_file(tmp_path: pathlib.Path) -> pathlib.Path:
 
 
 @pytest.fixture
+def users_service() -> UsersService:
+    return UsersService(events_service=EventsService())
+
+
+@pytest.fixture
 def service(
     user_accounts_file: pathlib.Path,
     authorization_service: AuthorizationService,
+    users_service: UsersService,
 ) -> UserAccountsService:
     return UserAccountsService(
         user_accounts_json_file=user_accounts_file,
         authorization_service=authorization_service,
+        users_service=users_service,
     )
 
 
@@ -858,6 +867,7 @@ def test_write_user_accounts_encodes_utf8_regardless_of_locale(
     reader = UserAccountsService(
         user_accounts_json_file=user_accounts_file,
         authorization_service=authorization_service,
+        users_service=UsersService(events_service=EventsService()),
     )
     read_user_accounts = reader.read_user_accounts_from_user_accounts_file(
         user_accounts_filepath=user_accounts_file,

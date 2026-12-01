@@ -3,6 +3,7 @@ import json
 import pathlib
 import uuid
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from loguru import logger
 from pydantic import ValidationError
@@ -37,6 +38,9 @@ from consortium.server.utils import (
     wrap_filesystem_errors,
 )
 
+if TYPE_CHECKING:
+    from consortium.server.services.users_service import UsersService
+
 # This module reports every filesystem fault through `UserAccountsFileSystemError`, so the
 # error type is bound once here rather than repeated at each call site. Decoding and
 # encoding failures are caught separately at the two call sites: they describe the file's
@@ -52,9 +56,11 @@ class UserAccountsService:
         self,
         user_accounts_json_file: pathlib.Path,
         authorization_service: AuthorizationService,
+        users_service: UsersService,
     ) -> None:
         self._user_accounts_json_file = user_accounts_json_file
         self._authorization_service = authorization_service
+        self._users_service = users_service
         self._user_accounts = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
@@ -191,6 +197,10 @@ class UserAccountsService:
         unlogged. Submitting an account's own username is therefore accepted rather than
         reported as a conflict.
 
+        Changing the role revokes all active sessions for the account, including role
+        promotions. Updating only the username or password, or submitting the current
+        role, leaves existing sessions active.
+
         Args:
             user_account_id: The ID of the user account to update.
             username: The new username. When `None`, the username is not changed.
@@ -282,6 +292,9 @@ class UserAccountsService:
                     old_role,
                     role,
                 )
+                self._users_service.logout_users_by_user_account_id(
+                    user_account_id=user_account.user_account_id,
+                )
 
         return user_account
 
@@ -291,6 +304,8 @@ class UserAccountsService:
         user_account_id: str | uuid.UUID,
     ) -> None:
         """Deletes a user account from the in-memory registry.
+
+        All active sessions for the account are revoked.
 
         Args:
             user_account_id: The ID of the user account to delete.
@@ -303,6 +318,9 @@ class UserAccountsService:
         )
         deleted_user_account = self._user_accounts.pop(
             str(user_account.user_account_id)
+        )
+        self._users_service.logout_users_by_user_account_id(
+            user_account_id=deleted_user_account.user_account_id,
         )
         self._logger.info("Deleted user account: {}", deleted_user_account)
         self._logger.debug("- {!r}", deleted_user_account)
