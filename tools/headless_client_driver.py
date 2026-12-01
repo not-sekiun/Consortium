@@ -266,7 +266,7 @@ def _feed_commands(
 
         if auto_exit and last_command != "exit":
             submit("exit")
-    except (_ClientExited, EOFError, OSError):
+    except _ClientExited, EOFError, OSError:
         # The client may exit before all queued commands are consumed, either by
         # tearing down the pipe under the feeder or by returning while the feeder is
         # still working. The caller detects both through the unset delivered event.

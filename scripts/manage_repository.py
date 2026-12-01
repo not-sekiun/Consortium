@@ -317,7 +317,7 @@ def load_metadata(repository_path: pathlib.Path) -> dict:
             data = json.load(handle)
     except FileNotFoundError:
         return {}
-    except (json.JSONDecodeError, OSError):
+    except json.JSONDecodeError, OSError:
         console.print(
             f"[yellow]Warning: could not parse {metadata_path}. "
             "Treating it as empty.[/yellow]",
@@ -685,7 +685,7 @@ def render_metadata(display_name: str, item: dict) -> None:
     else:
         try:
             rendered = json.dumps(data, indent=2, default=str)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             rendered = str(data)
         console.print(
             Panel(rendered, title="Domain data", border_style="blue", expand=False),
@@ -1043,5 +1043,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (KeyboardInterrupt, EOFError):
+    except KeyboardInterrupt, EOFError:
         console.print("\n[yellow]Repository manager aborted.[/yellow]")
