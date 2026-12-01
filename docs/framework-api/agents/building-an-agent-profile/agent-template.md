@@ -24,8 +24,8 @@ class AgentTemplate(BaseAgentTemplate):
     compatible_framework_version = ">=0.1.0"
     authors = {"Your Name"}
 
-    agent_generator = AgentGenerator   # class that builds the payload -- not an instance
-    agent_type      = AgentType        # capabilities the generated agent exposes
+    agent_generator = AgentGenerator  # class that builds the payload -- not an instance
+    agent_type = AgentType  # capabilities the generated agent exposes
     compatible_listener_types = {"tcp_json"}
 ```
 
@@ -102,7 +102,7 @@ separately from `parameters`:
 
 ```python
 generator = agent_template.create_agent_generator(
-    name="Recon dropper build",        # omit or pass None for a generated name
+    name="Recon dropper build",  # omit or pass None for a generated name
     description="for the file server",
     parameters={"remote_host": "10.0.0.5", "remote_port": 8443},
 )
@@ -136,7 +136,7 @@ class AgentTemplate(BaseAgentTemplate):
     authors = {"Your Name"}
 
     agent_generator = AgentGenerator
-    agent_type      = AgentType
+    agent_type = AgentType
     compatible_listener_types = {"tcp_json"}
 
     options = {

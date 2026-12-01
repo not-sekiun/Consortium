@@ -145,7 +145,9 @@ class DownloadFile(BaseAgentCapability):
                     downloaded += response.payload.size
                     self.event_logger.update_progress(
                         message=f"Downloading {file_path.name}",
-                        percent_complete=downloaded / file_size * 100 if file_size else 0,
+                        percent_complete=downloaded / file_size * 100
+                        if file_size
+                        else 0,
                     )
                 case "end_of_file":
                     self.event_logger.artifact(message=f"Downloaded '{file_path.name}'")

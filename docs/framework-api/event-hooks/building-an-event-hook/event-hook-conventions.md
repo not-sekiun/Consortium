@@ -32,9 +32,7 @@ def _format_summary(counts: dict) -> str:
 ```python
 # Enrich event data with a live lookup
 listeners = self.services.listeners_service.get_all_listeners()
-active_listener_count = sum(
-    1 for l in listeners if l.status.state == "RUNNING"
-)
+active_listener_count = sum(1 for l in listeners if l.status.state == "RUNNING")
 ```
 
 The getter above is synchronous. Other service methods, including lifecycle changes

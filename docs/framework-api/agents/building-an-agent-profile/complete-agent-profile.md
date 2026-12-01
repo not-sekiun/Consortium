@@ -14,6 +14,7 @@ from consortium.framework.agents import (
 )
 from consortium.framework.options import SingleValueOption
 
+
 class InfoCapability(BaseAgentCapability):
     name = "info"
     description = "Return basic system information from the agent."
@@ -90,7 +91,7 @@ class BuildScript(BaseAgentGeneratorBuildStep):
         template = (self.root_directory / "agent_source" / "agent.py").read_text()
         source = template.replace(
             'REMOTE_HOST = "127.0.0.1"',
-            f'REMOTE_HOST = {repr(parameters["remote_host"])}',
+            f"REMOTE_HOST = {repr(parameters['remote_host'])}",
         ).replace(
             "REMOTE_PORT = 4444",
             f"REMOTE_PORT = {repr(parameters['remote_port'])}",

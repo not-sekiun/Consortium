@@ -14,14 +14,14 @@ from .listener_type import ListenerType
 
 
 class ListenerTemplate(BaseListenerTemplate):
-    label = "consortium.listeners.tcp_json"    # unique dotted identifier
-    name = "TCP JSON Listener"                 # human-readable display name
+    label = "consortium.listeners.tcp_json"  # unique dotted identifier
+    name = "TCP JSON Listener"  # human-readable display name
     description = "..."
     version = "0.1.0"
     compatible_framework_version = ">=0.1.0"
     authors = {"Your Name"}
 
-    listener      = Listener      # class to instantiate -- not an instance
+    listener = Listener  # class to instantiate -- not an instance
     listener_type = ListenerType  # transport family tag -- not an instance
 ```
 
@@ -133,7 +133,7 @@ separately from `parameters`:
 
 ```python
 listener = listener_template.create_listener(
-    name="Edge TCP listener",          # omit or pass None for a generated name
+    name="Edge TCP listener",  # omit or pass None for a generated name
     description="external perimeter",
     parameters={"local_host": "0.0.0.0", "local_port": 8443},
 )

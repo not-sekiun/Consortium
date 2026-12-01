@@ -53,7 +53,7 @@ class DownloadCapability(BaseAgentCapability):
     }
 
     async def on_launch(
-            self, task_message: TaskLaunchMessageModel
+        self, task_message: TaskLaunchMessageModel
     ) -> TaskLaunchMessageModel:
         # Remove destination before sending -- it is a server-side concern only
         task_message.arguments.pop("destination", None)
@@ -181,7 +181,7 @@ existing `task_output_message` to wrap, or `message` and `data` keyword argument
 ```python
 return Success(message="Command completed.", data={"stdout": output})
 return Failure(message="Agent returned non-zero exit code.", data={"exit_code": 1})
-return Failure(task_output_message=header)   # wrap an existing message model
+return Failure(task_output_message=header)  # wrap an existing message model
 ```
 
 ## What lives on self
@@ -205,7 +205,7 @@ and `ANY`. The class attributes `SupportedOS.DESKTOP` and `SupportedOS.MOBILE` a
 pre-built convenience sets:
 
 ```python
-supported_oses = SupportedOS.DESKTOP                        # {WINDOWS, LINUX, MACOS}
-supported_oses = SupportedOS.MOBILE                         # {ANDROID, IOS}
-supported_oses = {SupportedOS.WINDOWS, SupportedOS.LINUX}   # explicit set
+supported_oses = SupportedOS.DESKTOP  # {WINDOWS, LINUX, MACOS}
+supported_oses = SupportedOS.MOBILE  # {ANDROID, IOS}
+supported_oses = {SupportedOS.WINDOWS, SupportedOS.LINUX}  # explicit set
 ```

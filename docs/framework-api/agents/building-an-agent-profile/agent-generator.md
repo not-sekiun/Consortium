@@ -27,7 +27,7 @@ class BuildScript(BaseAgentGeneratorBuildStep):
 
         source = source.replace(
             'REMOTE_HOST = "127.0.0.1"',
-            f'REMOTE_HOST = {repr(parameters["remote_host"])}',
+            f"REMOTE_HOST = {repr(parameters['remote_host'])}",
         ).replace(
             "REMOTE_PORT = 4444",
             f"REMOTE_PORT = {repr(parameters['remote_port'])}",
@@ -94,14 +94,17 @@ to it in one step and read from it in the next:
 ```python
 class CompileStep(BaseAgentGeneratorBuildStep):
     name = "Compile"
+
     async def build(self, parameters):
         # ... compile the binary ...
-        self.environment.binary_path = output_path   # set for next step
+        self.environment.binary_path = output_path  # set for next step
+
 
 class SignStep(BaseAgentGeneratorBuildStep):
     name = "Sign"
+
     async def build(self, parameters):
-        binary = self.environment.binary_path        # read from previous step
+        binary = self.environment.binary_path  # read from previous step
 ```
 
 ## AgentGenerator
@@ -124,8 +127,8 @@ class AgentGenerator(BaseAgentGenerator):
 
     async def on_started(self) -> None:
         if (
-                self.parameters["format"] == "executable"
-                and shutil.which("pyinstaller") is None
+            self.parameters["format"] == "executable"
+            and shutil.which("pyinstaller") is None
         ):
             raise AgentGeneratorStartError(
                 "format='executable' requires PyInstaller, but it was not found on PATH."
