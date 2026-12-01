@@ -339,20 +339,26 @@ async def restore_default_user_accounts_after_test(
     admin_client, operator_client, spectator_client
 ):
     yield
-    all_response = await admin_client.get("/api/user-accounts/all")
-    for ua in all_response.json():
-        await admin_client.delete(f"/api/user-accounts/{ua['user_account_id']}")
+    # Restore through the service directly so self-deletion of the admin account
+    # during a test (or during cleanup) does not leave teardown unable to recreate
+    # the default accounts after session revocation.
+    user_accounts_service = server_singletons.user_accounts_service
+    for ua in list(user_accounts_service.get_all_user_accounts()):
+        user_accounts_service.delete_user_account_by_user_account_id(
+            user_account_id=ua.user_account_id,
+        )
     for username, password, role in [
         ("admin", "admin", "ADMIN"),
         ("operator", "operator", "OPERATOR"),
         ("spectator", "spectator", "SPECTATOR"),
     ]:
-        await admin_client.post(
-            "/api/user-accounts",
-            json={"username": username, "password": password, "role": role},
+        user_accounts_service.create_user_account(
+            username=username,
+            password=password,
+            role=role,
         )
-    # Re-login each client to get new JWTs linked to the newly created UserAccount
-    # UUIDs. Login is idempotent so no logout is required first.
+    user_accounts_service.write_framework_user_accounts()
+
     for client, username, password in [
         (admin_client, "admin", "admin"),
         (operator_client, "operator", "operator"),
@@ -361,10 +367,10 @@ async def restore_default_user_accounts_after_test(
         response = await client.post(
             "/api/login", data={"username": username, "password": password}
         )
-        if response.status_code == 200:
-            client.headers["Authorization"] = (
-                f"Bearer {response.json()['access_token']}"
-            )
+        assert response.status_code == 200, (
+            f"Re-login failed for {username}: {response.text}"
+        )
+        client.headers["Authorization"] = f"Bearer {response.json()['access_token']}"
 
 
 @pytest.fixture(scope="session", autouse=True)

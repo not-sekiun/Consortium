@@ -38,10 +38,10 @@ from consortium.server.services.websocket_tickets_service import (
 if TYPE_CHECKING:
     from consortium.server.server import Server
 
+
 # This service is first to instantiate because it registers a default sink pre-config
 # such that every other service below it can log messages that are properly formatted
 logging_service = LoggingService()
-
 
 # This service is instantiated early because nearly every other service relies on it to
 # retrieve important Consortium related directory paths. Construction only resolves
@@ -53,13 +53,9 @@ paths_service = PathsService()
 
 # The authorization service is instantiated immediately after paths_service
 # so that role permissions are available as early as possible for the user accounts
-# service
+# service.
 authorization_service = AuthorizationService(
     role_permissions_json_file=paths_service.role_permissions_json_file
-)
-user_accounts_service = UserAccountsService(
-    user_accounts_json_file=paths_service.user_accounts_json_file,
-    authorization_service=authorization_service,
 )
 
 # The event hooks, listener profiles, agent profiles, and plugins services need the
@@ -68,17 +64,28 @@ user_accounts_service = UserAccountsService(
 # we instantiate the server release service first.
 release_service = ReleaseService(release_json_file=paths_service.release_json_file)
 
-# The event hooks, listeners, agent generators, agents, and users services need the
-# events service to be dependency injected into them so we instantiate the events
-# service first.
+# The event hooks, listeners, agent generators, agents, user accounts service and users
+# services need the events service to be dependency injected into them so we
+# instantiate the events service first.
 events_service = EventsService()
+
+users_service = UsersService(events_service=events_service)
+user_accounts_service = UserAccountsService(
+    user_accounts_json_file=paths_service.user_accounts_json_file,
+    authorization_service=authorization_service,
+    users_service=users_service,
+)
 
 # Serves accepted events websocket connections (the receive loop, the client action
 # message contract and per connection event subscriptions). It is deliberately NOT
 # added to the `Services` dataclass in `consortium.server.utils`: that dataclass is what
 # plugins and components are handed, and this is server internal websocket transport
 # rather than a capability those should be reaching for.
-events_websocket_service = EventsWebsocketService(events_service=events_service)
+events_websocket_service = EventsWebsocketService(
+    events_service=events_service,
+    users_service=users_service,
+    authorization_service=authorization_service,
+)
 
 # Issues and redeems the short-lived, single-use tickets that authenticate websocket
 # handshakes: an already-authenticated caller trades its access token for a ticket, which
@@ -173,7 +180,6 @@ artifacts_service = ArtifactsService(
     ),
     agents_service=agents_service,
 )
-users_service = UsersService(events_service=events_service)
 
 # The plugins service needs to be instantiated last so that the loaded plugins have
 # access to all the other services.
