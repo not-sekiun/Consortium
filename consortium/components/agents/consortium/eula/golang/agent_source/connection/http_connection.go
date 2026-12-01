@@ -102,3 +102,44 @@ func (c *Connection) GetTaskMessageFromListener() (taskLaunchMessage, error) {
 	}
 	return task, nil
 }
+
+
+func (c *Connection) GetTaskInputMessageFromListener() (taskLaunchMessage, error) {
+	resp, err := http.Get(c.listenerBaseUrl + c.tasksUrlPaths[rand.Intn(len(c.tasksUrlPaths))])
+	if err != nil {
+		return taskLaunchMessage{}, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return taskLaunchMessage{}, fmt.Errorf("Invalid response: %s", resp.Status)
+	}
+
+	var task taskLaunchMessage
+	err = json.NewDecoder(resp.Body).Decode(&task)
+	if err != nil {
+		return taskLaunchMessage{}, err
+	}
+	return task, nil
+}
+
+
+
+func (c *Connection) PostTaskMessageToListener(success bool, message string, data map[string]any) error {
+	jsonData, err := json.Marshal(taskOutputMessage{
+		Success: success,
+		Message: message,
+		Data:    data,
+	})
+
+	if err != nil {
+		return err
+	}
+
+	_, err = http.Post(c.listenerBaseUrl+c.resultsUrlPaths[rand.Intn(len(c.tasksUrlPaths))], "application/json", bytes.NewBuffer(jsonData))
+	if err != nil {
+		return err
+	}
+
+	return nil
+}

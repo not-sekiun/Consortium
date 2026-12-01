@@ -149,11 +149,12 @@ These are mostly the "limits are opt-in policy at the boundary" items — delibe
 ## Remaining work
 
 1. **Q2-E:** candidate-graph reload/resolve with rollback, preserving the previous usable state.
-2. **Q2-D:** revoke sessions and live sockets on account deletion, role downgrade or permission
-   revocation, including the handshake/logout races described in `Q2-PLAN.md`.
-3. **Q2-A:** opt-in password hashing and uniform verification work, after resolving how the
+2. **Q2-A:** opt-in password hashing and uniform verification work, after resolving how the
    intentional password-in-response feature interacts with hashing and `log_secrets`.
 
+Q2-D (session revocation on account delete/role change and live per-send/per-receive session +
+permission checks on events websockets, plus handshake-race check) is implemented on the working
+tree (see `Q2-PLAN.md`).
 Q1 #6 remains on hold, Q2-F awaits a trust-boundary decision, and Q4 remains deferred.
 The shared UUID helper is implemented; changing `normalize_uuid` behavior is still deferred.
 Peer ownership restrictions remain closed as by-design, and the facade clarification is done.

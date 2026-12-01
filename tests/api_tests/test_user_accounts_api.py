@@ -249,10 +249,7 @@ async def test_update_user_account_by_user_account_id(admin_client, client):
                 ),
                 expected_json_schema=USER_ACCOUNT_JSON_SCHEMA,
                 expected_status_code=200,
-                validator_function=lambda r,
-                u=new_username,
-                p=new_password,
-                ro=new_role: (
+                validator_function=lambda r, u=new_username, p=new_password, ro=new_role: (
                     r.json()["username"] == u
                     and r.json()["password"] == p
                     and r.json()["role"] == ro
@@ -358,8 +355,12 @@ async def test_update_own_user_account_wrong_old_password(admin_client):
 @pytest.mark.usefixtures("restore_default_user_accounts_after_test")
 async def test_delete_user_account_by_user_account_id(admin_client, client):
     if client == admin_client:
+        own_id = (await admin_client.get("/api/user-accounts/me")).json()[
+            "user_account_id"
+        ]
         all_ids = await get_all_user_account_ids(admin_client)
-        for ua_id in all_ids:
+        other_ids = [ua_id for ua_id in all_ids if ua_id != own_id]
+        for ua_id in other_ids:
             validate_response(
                 test_response=await client.delete(f"/api/user-accounts/{ua_id}"),
                 expected_status_code=204,
@@ -369,6 +370,15 @@ async def test_delete_user_account_by_user_account_id(admin_client, client):
                 expected_json_schema=USER_ACCOUNT_NOT_FOUND_ERROR_JSON_SCHEMA,
                 expected_status_code=404,
             )
+        # Deleting the caller's own account revokes their session immediately.
+        validate_response(
+            test_response=await client.delete(f"/api/user-accounts/{own_id}"),
+            expected_status_code=204,
+        )
+        validate_response(
+            test_response=await client.get(f"/api/user-accounts/{own_id}"),
+            expected_status_code=401,
+        )
     else:
         all_ids = await get_all_user_account_ids(admin_client)
         for ua_id in all_ids:

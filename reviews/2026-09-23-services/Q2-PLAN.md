@@ -34,7 +34,7 @@ Lesson for A: any new config flag (`hash_passwords_at_rest`) must be wired throu
 | 1 | B Repository concurrency lock | D-files med (unsynced shared state) | implemented (`9bbf99c4`, `c60487a8`) |
 | 1 | C Repository partial-failure reconcile | D-files med (partial failure) | implemented (`9bbf99c4`, `c60487a8`) |
 | 2 | E Reload/resolve ordering + rollback | G med, F-listeners med, C-codeloading med | planned |
-| 3 | D Session/socket revocation on delete/downgrade | A-auth-reverify med (+ low frame cap) | planned |
+| 3 | D Session/socket revocation on delete/downgrade | A-auth-reverify med (+ low frame cap) | implemented (uncommitted; per-send/per-receive session + permission checks in `events_websocket_service.py`, account delete/role-change session revocation in `users_service.py` + `user_accounts_service.py`, wired in `server_singletons.py`; tests in `test_events_websocket_revocation.py`, `test_websocket_revocation_e2e.py`) |
 | 4 | A Password hashing (opt-in) + constant-time compare | A-auth HIGH; A-auth med; E-api low | planned; **1 open decision** (password-in-response vs hashing/`log_secrets`) |
 | - | F Arbitrary source-path ingest confinement | D-files med | **deferred** (trust ruling) |
 

@@ -256,20 +256,34 @@ async def test_subscribe_to_multiple_invalid_events_returns_one_error_per_event(
     assert codes == {"INVALID_EVENT_TYPE_ERROR"}
 
 
-async def test_subscribe_twice_to_same_event_returns_already_subscribed_error(
-    ws, admin_client
-):
+async def test_subscribe_twice_to_same_event_is_idempotent(ws, admin_client):
     await _open_with_ticket(ws, admin_client)
 
     event = str(EventType.PAYLOAD_CREATED)
+    other_event = str(EventType.PAYLOAD_UPDATED)
     await ws.send_json({"action": "subscribe", "events": [event]})
     await ws.receive_json()  # first subscribe succeeds
 
-    await ws.send_json({"action": "subscribe", "events": [event]})
+    # Subscribing again (alone or alongside a new event) silently succeeds without
+    # registering a duplicate handler.
+    await ws.send_json({"action": "subscribe", "events": [event, other_event]})
     response = await ws.receive_json()
 
-    assert response["success"] is False
-    assert response["errors"][0]["code"] == "ALREADY_SUBSCRIBED_TO_EVENT_ERROR"
+    assert response["success"] is True
+
+    await ws.send_json({"action": "get_subscribed_events"})
+    sub_response = await ws.receive_json()
+    assert sorted(sub_response["data"]) == sorted([event, other_event])
+
+    await server_singletons.events_service.trigger_event(
+        event_type=EventType.PAYLOAD_CREATED,
+        message="delivered once",
+        data={},
+    )
+    event_msg = await ws.receive_json()
+    assert event_msg["type"] == "event"
+    assert event_msg["message"] == "delivered once"
+    assert ws._from_app.empty()
 
 
 async def test_subscribe_action_rejects_duplicate_events_without_closing_connection(
@@ -323,29 +337,37 @@ async def test_unsubscribe_from_invalid_event_type_returns_error(ws, admin_clien
     assert response["errors"][0]["code"] == "INVALID_EVENT_TYPE_ERROR"
 
 
-async def test_unsubscribe_from_not_subscribed_event_returns_error(ws, admin_client):
+async def test_unsubscribe_from_not_subscribed_event_is_idempotent(ws, admin_client):
     await _open_with_ticket(ws, admin_client)
 
+    subscribed_event = str(EventType.ASSET_CREATED)
+    unsubscribed_event = str(EventType.USER_LOGGED_OUT)
+    await ws.send_json({"action": "subscribe", "events": [subscribed_event]})
+    await ws.receive_json()
+
     await ws.send_json(
-        {"action": "unsubscribe", "events": [str(EventType.USER_LOGGED_OUT)]}
+        {"action": "unsubscribe", "events": [subscribed_event, unsubscribed_event]}
     )
     response = await ws.receive_json()
 
-    assert response["success"] is False
-    assert response["errors"][0]["code"] == "NOT_SUBSCRIBED_TO_EVENT_ERROR"
+    assert response["success"] is True
+
+    await ws.send_json({"action": "get_subscribed_events"})
+    sub_response = await ws.receive_json()
+    assert sub_response["data"] == []
 
 
-async def test_unsubscribe_from_multiple_not_subscribed_events_returns_multiple_errors(
+async def test_unsubscribe_from_multiple_invalid_events_returns_multiple_errors(
     ws, admin_client
 ):
     await _open_with_ticket(ws, admin_client)
 
-    events = [str(EventType.ASSET_CREATED), str(EventType.ASSET_DELETED)]
-    await ws.send_json({"action": "unsubscribe", "events": events})
+    await ws.send_json({"action": "unsubscribe", "events": ["BAD_1", "BAD_2"]})
     response = await ws.receive_json()
 
     assert response["success"] is False
     assert len(response["errors"]) == 2
+    assert {e["code"] for e in response["errors"]} == {"INVALID_EVENT_TYPE_ERROR"}
 
 
 async def test_unsubscribe_action_rejects_duplicate_events_without_closing_connection(
