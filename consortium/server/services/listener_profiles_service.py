@@ -3,7 +3,6 @@ import uuid
 
 from loguru import logger
 
-import consortium.server.server_singletons as server_singletons
 from consortium.framework._core.framework_exceptions.listener_templates_framework_exceptions import (
     ListenerTemplatesFrameworkError,
 )
@@ -14,14 +13,11 @@ from consortium.server.exceptions.service_exceptions.listener_profiles_service_e
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.c2_profile_objects import ListenerProfile
-from consortium.server.services.component_loader_services.listener_profile_loader_service import (
-    ListenerProfileLoaderService,
-)
+from consortium.server.services.c2_types_service import C2TypesService
 from consortium.server.services.component_registry_services.listener_profile_registry_service import (
     ListenerProfileRegistryService,
 )
 from consortium.server.services.paths_service import PathsService
-from consortium.server.services.release_service import ReleaseService
 from consortium.server.utils import (
     log_and_propagate_error_on_service_method,
     wrap_filesystem_errors,
@@ -34,18 +30,13 @@ from consortium.server.utils import (
 class ListenerProfilesService:
     def __init__(
         self,
-        release_service: ReleaseService,
         paths_service: PathsService,
+        listener_profile_registry_service: ListenerProfileRegistryService,
+        c2_types_service: C2TypesService,
     ) -> None:
         self._listeners_directory = paths_service.listeners_directory
-        self._listener_profile_loader_service = ListenerProfileLoaderService(
-            release_service=release_service,
-            paths_service=paths_service,
-        )
-        self._listener_profile_registry_service = ListenerProfileRegistryService(
-            component_loader_service=self._listener_profile_loader_service,
-            component_framework_directory=self._listeners_directory,
-        )
+        self._listener_profile_registry_service = listener_profile_registry_service
+        self._c2_types_service = c2_types_service
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
@@ -194,7 +185,7 @@ class ListenerProfilesService:
         listener_profile = await self._listener_profile_registry_service.load_component(
             component=listener_profile,
         )
-        server_singletons.c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles(
+        self._c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles(
             listener_profile
         )
         self._logger.debug("Loaded listener profile: {}", listener_profile)
@@ -259,7 +250,7 @@ class ListenerProfilesService:
                 str(directory),
             )
         else:
-            server_singletons.c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles(
+            self._c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles(
                 listener_profile
             )
         self._logger.debug("Loaded listener profile: {}", listener_profile)
@@ -347,7 +338,7 @@ class ListenerProfilesService:
                 listener_profile_id,
             )
         else:
-            server_singletons.c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles(
+            self._c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles(
                 listener_profile
             )
         self._logger.info("Reloaded listener profile: {}", listener_profile)

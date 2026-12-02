@@ -4,8 +4,9 @@ import json
 import pathlib
 import sys
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import jsonschema
 import packaging.requirements as requirements
@@ -40,6 +41,9 @@ from consortium.server.exceptions.service_exceptions.components_service_exceptio
 )
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.release_service import ReleaseService
+
+if TYPE_CHECKING:
+    from consortium.server.server_services import ComponentServices
 
 
 # A per-domain set of exception classes raised across the component loading and registry
@@ -117,9 +121,15 @@ class ComponentLoaderService[Component: ComponentMetadata]:
     # so domain errors are raised directly instead of being remapped downstream.
     _component_exceptions: ComponentLoadingExceptions = ComponentLoadingExceptions()
 
-    def __init__(self, release_service: ReleaseService, paths_service: PathsService):
+    def __init__(
+        self,
+        release_service: ReleaseService,
+        paths_service: PathsService,
+        get_component_services: Callable[[], ComponentServices],
+    ) -> None:
         self._consortium_root = paths_service.consortium_root
         self._release = release_service.release
+        self._get_component_services = get_component_services
 
     @staticmethod
     def _get_manifest_json_file_path(
@@ -399,9 +409,11 @@ class ComponentLoaderService[Component: ComponentMetadata]:
                 component_directory=str(component_directory),
                 entry_point_symbol=component_symbol,
             )
+        component_services = self._get_component_services()
+        previous_services = getattr(component_class, "_services", None)
+        component_class._services = component_services
         try:
             component_object = component_class()
-            return component_object
         # Same reasoning as import: domain errors raised during instantiation are
         # precise and meaningful, not loader failures, so they must not be wrapped.
         except self._component_framework_error as exc:
@@ -411,6 +423,10 @@ class ComponentLoaderService[Component: ComponentMetadata]:
                 component_directory=str(component_directory),
                 internal_error_message=str(exc),
             ) from None
+        finally:
+            component_class._services = previous_services
+        component_object._services = component_services
+        return component_object
 
     @staticmethod
     def _assemble_component(

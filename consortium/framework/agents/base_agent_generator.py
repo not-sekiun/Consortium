@@ -6,11 +6,11 @@ from typing import TYPE_CHECKING, Any, final, get_type_hints
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
-import consortium.server.server_singletons as server_singletons
 from consortium.framework._core.components import (
     ComponentLifeCycle,
     ComponentLifeCycleExceptions,
     ComponentLifeCyclePhase,
+    ComponentServicesMixin,
     State,
 )
 from consortium.framework._core.event_logging.event_log import EventLog
@@ -45,7 +45,6 @@ from consortium.framework.signal_exceptions import (
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.utils import (
-    construct_services_dataclass,
     generate_random_human_readable_name,
     utc_now,
 )
@@ -64,7 +63,7 @@ class _BaseAgentGeneratorBuildStepModel(BaseModel):
     description: str
 
 
-class BaseAgentGeneratorBuildStep(ComponentLifeCycle):
+class BaseAgentGeneratorBuildStep(ComponentServicesMixin, ComponentLifeCycle):
     """A single step in an agent generator's build pipeline.
 
     Subclasses implement build() to perform one discrete stage of the agent creation
@@ -141,7 +140,6 @@ class BaseAgentGeneratorBuildStep(ComponentLifeCycle):
                 )
 
         cls.root_directory = pathlib.Path(resolve_component_filepath(cls)).parent
-        cls.services = construct_services_dataclass(server_singletons=server_singletons)
 
         expected_attrs_and_types_map = get_type_hints(cls)
 
@@ -370,7 +368,7 @@ class _BaseAgentGeneratorModel(BaseModel):
     agent_generator_build_steps: list[type[BaseAgentGeneratorBuildStep]]
 
 
-class BaseAgentGenerator(ComponentLifeCycle):
+class BaseAgentGenerator(ComponentServicesMixin, ComponentLifeCycle):
     """Orchestrates a pipeline of build steps to produce a deployable agent payload.
 
     Subclasses declare a list of BaseAgentGeneratorBuildStep classes that are
@@ -435,12 +433,6 @@ class BaseAgentGenerator(ComponentLifeCycle):
             parameters: Key-value configuration values passed to each build step. Must
                 satisfy the options declared by the owning agent template.
         """
-        # See starred Claude code conversation "circular import in agent framework"
-        # for framework registry module fix
-        from consortium.server.services.agent_templates_payloads_service import (
-            AgentTemplatesPayloadsService,
-        )
-
         if parameters is None:
             parameters = {}
         # An agent generator that was not given an explicit name gets a generated one.
@@ -480,9 +472,6 @@ class BaseAgentGenerator(ComponentLifeCycle):
 
         self.agent_generator_id = uuid.uuid4()
         # self.creating_agent_template is set per instance by the creating template
-        self.agent_templates_payload_service = AgentTemplatesPayloadsService(
-            agent_template_id=self.creating_agent_template.agent_template_id,
-        )
         self.agent_generator_build_steps: list[BaseAgentGeneratorBuildStep] = [
             agent_generator_build_step(
                 agent_templates_payload_service=self.agent_templates_payload_service
@@ -512,7 +501,6 @@ class BaseAgentGenerator(ComponentLifeCycle):
             )
 
         cls.root_directory = pathlib.Path(resolve_component_filepath(cls)).parent
-        cls.services = construct_services_dataclass(server_singletons=server_singletons)
 
         if not hasattr(cls, "agent_generator_build_steps"):
             raise MissingAgentGeneratorConfigurationParameterError(
@@ -561,6 +549,17 @@ class BaseAgentGenerator(ComponentLifeCycle):
             f"description={self.description!r}, "
             f"parameters={self.parameters!r}"
             f")"
+        )
+
+    @property
+    def agent_templates_payload_service(self) -> AgentTemplatesPayloadsService:
+        from consortium.server.services.agent_templates_payloads_service import (
+            AgentTemplatesPayloadsService,
+        )
+
+        return AgentTemplatesPayloadsService(
+            agent_template_id=self.creating_agent_template.agent_template_id,
+            payloads_service=self.services.payloads_service,
         )
 
     @property

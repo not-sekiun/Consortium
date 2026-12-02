@@ -3,7 +3,6 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from pydantic import UUID4
 
-import consortium.server.server_singletons as server_singletons
 from consortium.server.exceptions.api_exceptions import (
     agents_api_exceptions as api_excs,
 )
@@ -33,6 +32,7 @@ from consortium.server.models.union_response_models import (
 from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.server_dependencies import (
     AuthorizeUserRequest,
+    Services,
 )
 from consortium.server.utils import MAX_EVENT_LOG_LIMIT, clamp_event_log_limit
 
@@ -47,8 +47,6 @@ router = APIRouter(
     tags=["Agents"],
 )
 
-_agents_service = server_singletons.agents_service
-
 _agent_not_found_error = api_excs.AgentNotFoundError.from_consortium_exception(
     consortium_exception=svc_excs.AgentNotFoundError(agent_id="string"),
 )
@@ -61,9 +59,13 @@ _agent_not_found_error = api_excs.AgentNotFoundError.from_consortium_exception(
     },
 )
 async def get_all_agents(
+    services: Services,
     _: Annotated[None, Depends(AuthorizeUserRequest(UserPermissions.READ_ALL_AGENTS))],
 ):
-    return [AgentModel(**agent.to_json()) for agent in _agents_service.get_all_agents()]
+    return [
+        AgentModel(**agent.to_json())
+        for agent in services.agents_service.get_all_agents()
+    ]
 
 
 @router.get(
@@ -76,12 +78,15 @@ async def get_all_agents(
 )
 async def get_agent_by_agent_id(
     agent_id: UUID4,
+    services: Services,
     _: Annotated[
         None, Depends(AuthorizeUserRequest(UserPermissions.READ_AGENT_BY_AGENT_ID))
     ],
 ):
     try:
-        return AgentModel(**_agents_service.get_agent_by_agent_id(agent_id).to_json())
+        return AgentModel(
+            **services.agents_service.get_agent_by_agent_id(agent_id).to_json()
+        )
     except svc_excs.AgentNotFoundError as exc:
         raise api_excs.AgentNotFoundError.from_consortium_exception(
             consortium_exception=exc
@@ -99,6 +104,7 @@ async def get_agent_by_agent_id(
 async def task_agent_by_agent_id(
     agent_id: UUID4,
     agent_task_request_body: AgentTaskRequestBodyModel,
+    services: Services,
     _: Annotated[
         None, Depends(AuthorizeUserRequest(UserPermissions.TASK_AGENT_BY_AGENT_ID))
     ],
@@ -123,7 +129,7 @@ async def task_agent_by_agent_id(
     arguments = agent_task_request_body.arguments
 
     try:
-        task = await _agents_service.task_agent_by_agent_id(
+        task = await services.agents_service.task_agent_by_agent_id(
             agent_id=agent_id, command=command, arguments=arguments
         )
     except svc_excs.AgentNotFoundError as exc:
@@ -164,6 +170,7 @@ async def task_agent_by_agent_id(
 )
 async def update_agent_by_agent_id(
     agent_id: UUID4,
+    services: Services,
     _: Annotated[
         None, Depends(AuthorizeUserRequest(UserPermissions.UPDATE_AGENT_BY_AGENT_ID))
     ],
@@ -173,7 +180,7 @@ async def update_agent_by_agent_id(
     description = update_agent_request_body.description
 
     try:
-        agent = _agents_service.update_agent_by_agent_id(
+        agent = services.agents_service.update_agent_by_agent_id(
             agent_id=agent_id, name=name, description=description
         )
     except svc_excs.AgentNotFoundError as exc:
@@ -195,12 +202,13 @@ async def update_agent_by_agent_id(
 )
 async def delete_agent_by_agent_id(
     agent_id: UUID4,
+    services: Services,
     _: Annotated[
         None, Depends(AuthorizeUserRequest(UserPermissions.DELETE_AGENT_BY_AGENT_ID))
     ],
 ) -> None:
     try:
-        await _agents_service.delete_agent_by_agent_id(agent_id=agent_id)
+        await services.agents_service.delete_agent_by_agent_id(agent_id=agent_id)
     except svc_excs.AgentNotFoundError as exc:
         raise api_excs.AgentNotFoundError.from_consortium_exception(
             consortium_exception=exc

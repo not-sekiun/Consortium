@@ -6,15 +6,16 @@ from collections.abc import Iterator
 import httpx
 import pytest
 
-import consortium.server.server_singletons as server_singletons
 from consortium.framework.agents.agent_message_models import RegistrationMessageModel
 from consortium.server.api import login_api, websockets_api
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.server import Server
+from consortium.server.server_services import ServerServices, build_server_services
 from consortium.server.services import websocket_tickets_service as tickets_module
-from consortium.server.services.repository_service import RepositoryService
+from consortium.server.services.logging_service import LoggingService
+from consortium.server.services.paths_service import PathsService
 from tests.api_tests.websocket_helpers import FakeClock, WebSocketSession
 
 _MOCK_LISTENER_LABELS = {"consortium.listeners.mock_1", "consortium.listeners.mock_2"}
@@ -70,8 +71,8 @@ def disable_rate_limiters() -> Iterator[None]:
         api_module.limiter.enabled = True
 
 
-@pytest.fixture(scope="session", autouse=True)
-def configure_logging():
+@pytest.fixture(scope="session")
+def logging_service() -> LoggingService:
     consortium_root = pathlib.Path(__file__).parents[2]
     log_file = str(
         consortium_root
@@ -80,7 +81,8 @@ def configure_logging():
         / "logs"
         / "{time:YYYY-MM-DDTHH-mm-ss}.test.log"
     )
-    server_singletons.logging_service.configure_default_logging(
+    service = LoggingService()
+    service.configure_default_logging(
         logging_config=LoggingConfigModel(
             level="WARNING",
             log_file=log_file,
@@ -89,52 +91,31 @@ def configure_logging():
             colorize=True,
         )
     )
+    return service
 
 
-# assets_service, artifacts_service and payloads_service in server_singletons.py are
-# module-level singletons pointed at the real ./data/server/{assets,artifacts,payloads}
-# directories, and _server_startup_procedure loads their repository metadata on
-# startup. Since `app` is a single session-scoped fixture shared by every api_tests
-# module, the redirect must happen before `app` starts the server (see the `app`
-# fixture's dependency below) so no test run ever touches the real data directories.
 @pytest.fixture(scope="session")
-def throwaway_repositories(
+async def app(
+    logging_service: LoggingService,
     tmp_path_factory: pytest.TempPathFactory,
-) -> Iterator[None]:
-    services_and_temp_names = [
-        (server_singletons.assets_service, "assets_repo"),
-        (server_singletons.artifacts_service, "artifacts_repo"),
-        (server_singletons.payloads_service, "payloads_repo"),
-    ]
-
-    original_repository_services = {
-        id(service): service._repository_service
-        for service, _ in services_and_temp_names
-    }
-    throwaway_directories = []
-    for service, temp_name in services_and_temp_names:
-        directory = tmp_path_factory.mktemp(temp_name)
-        throwaway_directories.append(directory)
-        service._repository_service = RepositoryService(
-            repository_directory_path=directory
-        )
-        service.repository_directory_path = directory
-
-    yield
-
-    for service, _ in services_and_temp_names:
-        original_repository_service = original_repository_services[id(service)]
-        service._repository_service = original_repository_service
-        service.repository_directory_path = (
-            original_repository_service.repository_directory_path
-        )
-    for directory in throwaway_directories:
-        shutil.rmtree(directory, ignore_errors=True)
-
-
-@pytest.fixture(scope="session")
-async def app(configure_logging, throwaway_repositories, disable_rate_limiters):
+    disable_rate_limiters,
+):
     """Initialize the FastAPI app once for the entire test session."""
+    default_paths = PathsService()
+    server_data_directory = tmp_path_factory.mktemp("api_server_data")
+    shutil.copy2(
+        default_paths.user_accounts_json_file,
+        server_data_directory / "user_accounts.json",
+    )
+    shutil.copy2(
+        default_paths.role_permissions_json_file,
+        server_data_directory / "role_permissions.json",
+    )
+
+    server_services = build_server_services(
+        logging_service=logging_service,
+        paths_service=PathsService(server_data_directory=server_data_directory),
+    )
     server = Server(
         server_config=ServerConfigModel(
             local_host="0.0.0.0",
@@ -142,13 +123,18 @@ async def app(configure_logging, throwaway_repositories, disable_rate_limiters):
             remote_host_whitelist=[],
             remote_host_blacklist=[],
             server_header=None,
-        )
+        ),
+        services=server_services,
     )
-    server_singletons.server = server
     await server._server_startup_procedure()
     yield server._app
     await server._server_shutdown_procedure()
-    server_singletons.server = None
+    shutil.rmtree(server_data_directory, ignore_errors=True)
+
+
+@pytest.fixture(scope="session")
+def services(app) -> ServerServices:
+    return app.state.services
 
 
 @pytest.fixture(scope="session")
@@ -209,22 +195,20 @@ def client(admin_client, operator_client, spectator_client, request):
 
 
 @pytest.fixture(scope="session")
-async def load_mock_listener_profiles(app):
+async def load_mock_listener_profiles(app, services: ServerServices):
     mock_root = pathlib.Path(__file__).parent / "mocks"
     for folder in ("mock_listener_1", "mock_listener_2"):
-        await server_singletons.listener_profiles_service.load_listener_profile_from_directory(
+        await services.listener_profiles_service.load_listener_profile_from_directory(
             directory=mock_root / folder,
         )
 
 
 @pytest.fixture(scope="session")
-async def load_mock_agent_profiles(app):
+async def load_mock_agent_profiles(app, services: ServerServices):
     mock_root = pathlib.Path(__file__).parent / "mocks"
     for folder in ("mock_agent_1", "mock_agent_2"):
-        await (
-            server_singletons.agent_profiles_service.load_agent_profile_from_directory(
-                directory=mock_root / folder,
-            )
+        await services.agent_profiles_service.load_agent_profile_from_directory(
+            directory=mock_root / folder,
         )
 
 
@@ -285,7 +269,10 @@ async def delete_listeners_after_test(admin_client):
 
 @pytest.fixture
 async def mock_agent(
-    admin_client, load_mock_listener_profiles, load_mock_agent_profiles
+    admin_client,
+    services: ServerServices,
+    load_mock_listener_profiles,
+    load_mock_agent_profiles,
 ):
     # Find the mock_1 listener template and create a listener from its default options.
     templates_response = await admin_client.get("/api/listener-templates/all")
@@ -309,7 +296,7 @@ async def mock_agent(
     listener_id = create_response.json()["listener_id"]
 
     # Register an agent directly via the service; no listener start is required.
-    agent = server_singletons.agents_service.register_agent(
+    agent = services.agents_service.register_agent(
         listener_id=listener_id,
         registration_message=RegistrationMessageModel(agent_type="mock_alpha"),
         name="test-agent",
@@ -320,7 +307,7 @@ async def mock_agent(
 
     # Deregister the agent before deleting the listener to avoid orphan state.
     try:
-        server_singletons.agents_service.deregister_agent_by_agent_id(agent_id=agent_id)
+        services.agents_service.deregister_agent_by_agent_id(agent_id=agent_id)
     except Exception:
         pass
     await admin_client.delete(f"/api/listeners/{listener_id}")
@@ -336,13 +323,13 @@ async def delete_agent_generators_after_test(admin_client):
 
 @pytest.fixture
 async def restore_default_user_accounts_after_test(
-    admin_client, operator_client, spectator_client
+    admin_client, operator_client, spectator_client, services: ServerServices
 ):
     yield
     # Restore through the service directly so self-deletion of the admin account
     # during a test (or during cleanup) does not leave teardown unable to recreate
     # the default accounts after session revocation.
-    user_accounts_service = server_singletons.user_accounts_service
+    user_accounts_service = services.user_accounts_service
     for ua in list(user_accounts_service.get_all_user_accounts()):
         user_accounts_service.delete_user_account_by_user_account_id(
             user_account_id=ua.user_account_id,
@@ -448,7 +435,9 @@ def ticket_clock(monkeypatch):
 
 
 @pytest.fixture
-async def spectator_role_without_events_websocket_permission(spectator_client):
+async def spectator_role_without_events_websocket_permission(
+    spectator_client, services: ServerServices
+):
     """Strips USE_EVENTS_WEBSOCKET from the spectator's role for the test's duration.
 
     All three default roles hold the permission, so a role that lacks it has to be
@@ -458,7 +447,7 @@ async def spectator_role_without_events_websocket_permission(spectator_client):
     """
     role = (await spectator_client.get("/api/users/me")).json()["role"]
     permission = str(UserPermissions.USE_EVENTS_WEBSOCKET)
-    authorization_service = server_singletons.authorization_service
+    authorization_service = services.authorization_service
 
     authorization_service.remove_permission_from_role(
         role=role,

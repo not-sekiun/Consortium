@@ -1,0 +1,292 @@
+from dataclasses import dataclass
+
+from consortium.server.models.repository_models import (
+    PersistentArtifactDataModel,
+    PersistentAssetDataModel,
+    PersistentPayloadDataModel,
+)
+from consortium.server.services.agent_generators_service import AgentGeneratorsService
+from consortium.server.services.agent_profiles_service import AgentProfilesService
+from consortium.server.services.agent_templates_service import AgentTemplatesService
+from consortium.server.services.agents_service import AgentsService
+from consortium.server.services.artifacts_service import ArtifactsService
+from consortium.server.services.assets_service import AssetsService
+from consortium.server.services.authorization_service import AuthorizationService
+from consortium.server.services.c2_types_service import C2TypesService
+from consortium.server.services.component_loader_services.agent_profile_loader_service import (
+    AgentProfileLoaderService,
+)
+from consortium.server.services.component_loader_services.listener_profile_loader_service import (
+    ListenerProfileLoaderService,
+)
+from consortium.server.services.component_registry_services.agent_profile_registry_service import (
+    AgentProfileRegistryService,
+)
+from consortium.server.services.component_registry_services.listener_profile_registry_service import (
+    ListenerProfileRegistryService,
+)
+from consortium.server.services.event_hooks_service import EventHooksService
+from consortium.server.services.events_service import EventsService
+from consortium.server.services.events_websocket_service import EventsWebsocketService
+from consortium.server.services.listener_profiles_service import ListenerProfilesService
+from consortium.server.services.listener_templates_service import (
+    ListenerTemplatesService,
+)
+from consortium.server.services.listeners_service import ListenersService
+from consortium.server.services.logging_service import LoggingService
+from consortium.server.services.paths_service import PathsService
+from consortium.server.services.payloads_service import PayloadsService
+from consortium.server.services.plugins_service import PluginsService
+from consortium.server.services.release_service import ReleaseService
+from consortium.server.services.repository_service import RepositoryService
+from consortium.server.services.task_runtime_service import TaskRuntimeService
+from consortium.server.services.tasks_service import TasksService
+from consortium.server.services.user_accounts_service import UserAccountsService
+from consortium.server.services.users_service import UsersService
+from consortium.server.services.websocket_tickets_service import (
+    WebsocketTicketsService,
+)
+
+
+@dataclass(frozen=True)
+class ComponentServices:
+    logging_service: LoggingService | None
+    authorization_service: AuthorizationService
+    paths_service: PathsService
+    release_service: ReleaseService
+    events_service: EventsService
+    event_hooks_service: EventHooksService
+    agent_profiles_service: AgentProfilesService
+    agent_templates_service: AgentTemplatesService
+    agent_generators_service: AgentGeneratorsService
+    listener_profiles_service: ListenerProfilesService
+    listener_templates_service: ListenerTemplatesService
+    listeners_service: ListenersService
+    c2_types_service: C2TypesService
+    tasks_service: TasksService
+    agents_service: AgentsService
+    payloads_service: PayloadsService
+    assets_service: AssetsService
+    artifacts_service: ArtifactsService
+    user_accounts_service: UserAccountsService
+    users_service: UsersService
+    plugins_service: PluginsService
+
+
+@dataclass(frozen=True)
+class ServerServices:
+    logging_service: LoggingService
+    paths_service: PathsService
+    authorization_service: AuthorizationService
+    release_service: ReleaseService
+    events_service: EventsService
+    users_service: UsersService
+    user_accounts_service: UserAccountsService
+    events_websocket_service: EventsWebsocketService
+    websocket_tickets_service: WebsocketTicketsService
+    event_hooks_service: EventHooksService
+    agent_profiles_service: AgentProfilesService
+    agent_templates_service: AgentTemplatesService
+    agent_generators_service: AgentGeneratorsService
+    listener_profiles_service: ListenerProfilesService
+    listener_templates_service: ListenerTemplatesService
+    listeners_service: ListenersService
+    c2_types_service: C2TypesService
+    task_runtime_service: TaskRuntimeService
+    tasks_service: TasksService
+    payloads_service: PayloadsService
+    agents_service: AgentsService
+    assets_service: AssetsService
+    artifacts_service: ArtifactsService
+    plugins_service: PluginsService
+
+    def to_component_services(self) -> ComponentServices:
+        return ComponentServices(
+            logging_service=self.logging_service,
+            authorization_service=self.authorization_service,
+            paths_service=self.paths_service,
+            release_service=self.release_service,
+            events_service=self.events_service,
+            event_hooks_service=self.event_hooks_service,
+            agent_profiles_service=self.agent_profiles_service,
+            agent_templates_service=self.agent_templates_service,
+            agent_generators_service=self.agent_generators_service,
+            listener_profiles_service=self.listener_profiles_service,
+            listener_templates_service=self.listener_templates_service,
+            listeners_service=self.listeners_service,
+            c2_types_service=self.c2_types_service,
+            tasks_service=self.tasks_service,
+            agents_service=self.agents_service,
+            payloads_service=self.payloads_service,
+            assets_service=self.assets_service,
+            artifacts_service=self.artifacts_service,
+            user_accounts_service=self.user_accounts_service,
+            users_service=self.users_service,
+            plugins_service=self.plugins_service,
+        )
+
+
+def build_server_services(
+    logging_service: LoggingService,
+    paths_service: PathsService,
+) -> ServerServices:
+    component_services: ComponentServices | None = None
+
+    def get_component_services() -> ComponentServices:
+        if component_services is None:
+            raise RuntimeError(
+                "Component services accessed before build_server_services() finished."
+            )
+        return component_services
+
+    authorization_service = AuthorizationService(
+        role_permissions_json_file=paths_service.role_permissions_json_file,
+    )
+    release_service = ReleaseService(
+        release_json_file=paths_service.release_json_file,
+    )
+    events_service = EventsService()
+    users_service = UsersService(
+        events_service=events_service,
+        authorization_service=authorization_service,
+        logging_service=logging_service,
+    )
+    user_accounts_service = UserAccountsService(
+        user_accounts_json_file=paths_service.user_accounts_json_file,
+        authorization_service=authorization_service,
+        users_service=users_service,
+        logging_service=logging_service,
+    )
+    events_websocket_service = EventsWebsocketService(
+        events_service=events_service,
+        users_service=users_service,
+        authorization_service=authorization_service,
+    )
+    websocket_tickets_service = WebsocketTicketsService()
+    event_hooks_service = EventHooksService(
+        events_service=events_service,
+        release_service=release_service,
+        paths_service=paths_service,
+        get_component_services=get_component_services,
+    )
+
+    agent_profile_loader_service = AgentProfileLoaderService(
+        release_service=release_service,
+        paths_service=paths_service,
+        get_component_services=get_component_services,
+    )
+    agent_profile_registry_service = AgentProfileRegistryService(
+        component_loader_service=agent_profile_loader_service,
+        component_framework_directory=paths_service.agents_directory,
+    )
+    listener_profile_loader_service = ListenerProfileLoaderService(
+        release_service=release_service,
+        paths_service=paths_service,
+        get_component_services=get_component_services,
+    )
+    listener_profile_registry_service = ListenerProfileRegistryService(
+        component_loader_service=listener_profile_loader_service,
+        component_framework_directory=paths_service.listeners_directory,
+    )
+
+    c2_types_service = C2TypesService(
+        listener_profile_registry_service=listener_profile_registry_service,
+        agent_profile_registry_service=agent_profile_registry_service,
+    )
+    agent_profiles_service = AgentProfilesService(
+        paths_service=paths_service,
+        agent_profile_registry_service=agent_profile_registry_service,
+        c2_types_service=c2_types_service,
+    )
+    agent_templates_service = AgentTemplatesService(
+        agent_profiles_service=agent_profiles_service,
+    )
+    agent_generators_service = AgentGeneratorsService(
+        agent_templates_service=agent_templates_service,
+        events_service=events_service,
+    )
+    listener_profiles_service = ListenerProfilesService(
+        paths_service=paths_service,
+        listener_profile_registry_service=listener_profile_registry_service,
+        c2_types_service=c2_types_service,
+    )
+    listener_templates_service = ListenerTemplatesService(
+        listener_profiles_service=listener_profiles_service,
+    )
+    listeners_service = ListenersService(
+        listener_templates_service=listener_templates_service,
+        events_service=events_service,
+    )
+
+    task_runtime_service = TaskRuntimeService()
+    tasks_service = TasksService(
+        events_service=events_service,
+        task_runtime_service=task_runtime_service,
+    )
+    payloads_service = PayloadsService(
+        events_service=events_service,
+        repository_service=RepositoryService(
+            repository_directory_path=paths_service.payloads_directory,
+            data_model=PersistentPayloadDataModel,
+        ),
+        agent_templates_service=agent_templates_service,
+    )
+    agents_service = AgentsService(
+        events_service=events_service,
+        tasks_service=tasks_service,
+        task_runtime_service=task_runtime_service,
+        listeners_service=listeners_service,
+        payloads_service=payloads_service,
+        c2_types_service=c2_types_service,
+        get_component_services=get_component_services,
+    )
+    assets_service = AssetsService(
+        events_service=events_service,
+        repository_service=RepositoryService(
+            repository_directory_path=paths_service.assets_directory,
+            data_model=PersistentAssetDataModel,
+        ),
+        user_accounts_service=user_accounts_service,
+    )
+    artifacts_service = ArtifactsService(
+        events_service=events_service,
+        repository_service=RepositoryService(
+            repository_directory_path=paths_service.artifacts_directory,
+            data_model=PersistentArtifactDataModel,
+        ),
+        agents_service=agents_service,
+    )
+    plugins_service = PluginsService(
+        release_service=release_service,
+        paths_service=paths_service,
+        get_component_services=get_component_services,
+    )
+
+    server_services = ServerServices(
+        logging_service=logging_service,
+        paths_service=paths_service,
+        authorization_service=authorization_service,
+        release_service=release_service,
+        events_service=events_service,
+        users_service=users_service,
+        user_accounts_service=user_accounts_service,
+        events_websocket_service=events_websocket_service,
+        websocket_tickets_service=websocket_tickets_service,
+        event_hooks_service=event_hooks_service,
+        agent_profiles_service=agent_profiles_service,
+        agent_templates_service=agent_templates_service,
+        agent_generators_service=agent_generators_service,
+        listener_profiles_service=listener_profiles_service,
+        listener_templates_service=listener_templates_service,
+        listeners_service=listeners_service,
+        c2_types_service=c2_types_service,
+        task_runtime_service=task_runtime_service,
+        tasks_service=tasks_service,
+        payloads_service=payloads_service,
+        agents_service=agents_service,
+        assets_service=assets_service,
+        artifacts_service=artifacts_service,
+        plugins_service=plugins_service,
+    )
+    component_services = server_services.to_component_services()
+    return server_services

@@ -9,13 +9,12 @@ import os
 import pathlib
 import random
 import socket
-import types
 import uuid
 from collections.abc import Callable, Coroutine
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+import jwt
 from loguru import logger
 from pydantic import BaseModel, RootModel, ValidationError, create_model
 
@@ -30,44 +29,23 @@ from consortium.server.exceptions.object_exceptions.base_object_exception import
 from consortium.server.exceptions.service_exceptions.base_service_exception import (
     BaseServiceError,
 )
+from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
+    UserAccessTokenNotFoundError,
+)
 from consortium.server.models.logging_models import LoggerType
+from consortium.server.server_jwt_config import (
+    JSON_WEB_TOKEN_ALGORITHMS,
+    JSON_WEB_TOKEN_SECRET_KEY,
+)
 
 if TYPE_CHECKING:
+    from fastapi import Request
     from fastapi.routing import APIRoute
     from loguru import Logger
 
     from consortium.server.exceptions.api_exceptions.base_api_exception import (
         BaseAPIError,
     )
-    from consortium.server.services.agent_generators_service import (
-        AgentGeneratorsService,
-    )
-    from consortium.server.services.agent_profiles_service import AgentProfilesService
-    from consortium.server.services.agent_templates_service import AgentTemplatesService
-    from consortium.server.services.agents_service import AgentsService
-    from consortium.server.services.artifacts_service import ArtifactsService
-    from consortium.server.services.assets_service import AssetsService
-    from consortium.server.services.authorization_service import AuthorizationService
-    from consortium.server.services.c2_types_service import C2TypesService
-    from consortium.server.services.event_hooks_service import EventHooksService
-    from consortium.server.services.events_service import EventsService
-    from consortium.server.services.listener_profiles_service import (
-        ListenerProfilesService,
-    )
-    from consortium.server.services.listener_templates_service import (
-        ListenerTemplatesService,
-    )
-    from consortium.server.services.listeners_service import ListenersService
-    from consortium.server.services.logging_service import LoggingService
-    from consortium.server.services.paths_service import (
-        PathsService,
-    )
-    from consortium.server.services.payloads_service import PayloadsService
-    from consortium.server.services.plugins_service import PluginsService
-    from consortium.server.services.release_service import ReleaseService
-    from consortium.server.services.tasks_service import TasksService
-    from consortium.server.services.user_accounts_service import UserAccountsService
-    from consortium.server.services.users_service import UsersService
 
 
 def format_validation_error(exc: ValidationError) -> str:
@@ -262,59 +240,6 @@ def log_and_propagate_error_on_service_method(func) -> Callable:
         return async_wrapper
     else:
         return sync_wrapper
-
-
-@dataclass(frozen=True)
-class Services:
-    logging_service: LoggingService | None
-    authorization_service: AuthorizationService
-    paths_service: PathsService
-    release_service: ReleaseService
-    events_service: EventsService
-    event_hooks_service: EventHooksService
-    agent_profiles_service: AgentProfilesService
-    agent_templates_service: AgentTemplatesService
-    agent_generators_service: AgentGeneratorsService
-    listener_profiles_service: ListenerProfilesService
-    listener_templates_service: ListenerTemplatesService
-    listeners_service: ListenersService
-    c2_types_service: C2TypesService
-    tasks_service: TasksService
-    agents_service: AgentsService
-    payloads_service: PayloadsService
-    assets_service: AssetsService
-    artifacts_service: ArtifactsService
-    user_accounts_service: UserAccountsService
-    users_service: UsersService
-    plugins_service: PluginsService
-
-
-def construct_services_dataclass(
-    server_singletons: types.ModuleType,
-) -> Services:
-    return Services(
-        authorization_service=server_singletons.authorization_service,
-        logging_service=server_singletons.logging_service,
-        paths_service=server_singletons.paths_service,
-        release_service=server_singletons.release_service,
-        events_service=server_singletons.events_service,
-        event_hooks_service=server_singletons.event_hooks_service,
-        agent_profiles_service=server_singletons.agent_profiles_service,
-        agent_templates_service=server_singletons.agent_templates_service,
-        agent_generators_service=server_singletons.agent_generators_service,
-        listener_profiles_service=server_singletons.listener_profiles_service,
-        listener_templates_service=server_singletons.listener_templates_service,
-        listeners_service=server_singletons.listeners_service,
-        c2_types_service=server_singletons.c2_types_service,
-        tasks_service=server_singletons.tasks_service,
-        agents_service=server_singletons.agents_service,
-        payloads_service=server_singletons.payloads_service,
-        assets_service=server_singletons.assets_service,
-        artifacts_service=server_singletons.artifacts_service,
-        user_accounts_service=server_singletons.user_accounts_service,
-        users_service=server_singletons.users_service,
-        plugins_service=server_singletons.plugins_service,
-    )
 
 
 MAX_EVENT_LOG_LIMIT = 1000
@@ -594,3 +519,31 @@ async def get_container_networking_warnings(
         )
 
     return warnings
+
+
+def is_user_logged_in(request: Request) -> bool:
+    try:
+        # If the Authorization header is not present, KeyError is thrown. The header
+        # is in lowercase within the headers dictionary of the request object.
+        auth_header = request.headers["authorization"]
+        if not auth_header.startswith("Bearer "):
+            return False
+        encoded_json_web_token = auth_header[7:]
+        decoded_json_web_token = jwt.decode(
+            jwt=encoded_json_web_token,
+            key=JSON_WEB_TOKEN_SECRET_KEY,
+            algorithms=JSON_WEB_TOKEN_ALGORITHMS,
+        )
+        access_token = decoded_json_web_token["sub"]
+        _ = request.app.state.services.users_service.get_user_by_access_token(
+            access_token
+        )
+        return True
+    except (
+        KeyError,
+        IndexError,
+        ValueError,
+        jwt.exceptions.InvalidTokenError,
+        UserAccessTokenNotFoundError,
+    ):
+        return False

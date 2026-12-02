@@ -1,9 +1,8 @@
 import uuid
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-import consortium.server.server_singletons as _ss
 from consortium.framework.agents.agent_message_models import (
     RegistrationMessageModel,
     TaskOutputMessageModel,
@@ -26,9 +25,10 @@ def mock_agents_service():
 
 @pytest.fixture
 def service(listener_id, mock_agents_service):
-    with patch.object(_ss, "agents_service", mock_agents_service):
-        svc = ConnectedAgentsService(listener_id=listener_id)
-    return svc
+    return ConnectedAgentsService(
+        listener_id=listener_id,
+        agents_service=mock_agents_service,
+    )
 
 
 def _make_connected_agent(listener_id):

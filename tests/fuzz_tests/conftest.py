@@ -8,11 +8,12 @@ import schemathesis
 import schemathesis.python.asgi as schemathesis_asgi
 from anyio.from_thread import BlockingPortal, start_blocking_portal
 
-import consortium.server.server_singletons as server_singletons
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
-from consortium.server.services.repository_service import RepositoryService
+from consortium.server.server_services import build_server_services
+from consortium.server.services.logging_service import LoggingService
+from consortium.server.services.paths_service import PathsService
 
 # This package fuzzes the REST API framework in complete isolation from tests/api_tests.
 # It stands up its own Server instance and drives it entirely in-memory (no socket is ever
@@ -70,7 +71,8 @@ def fuzz_server(
     tmp_path_factory: pytest.TempPathFactory,
     fuzz_portal: BlockingPortal,
 ) -> Iterator[tuple[Any, str]]:
-    server_singletons.logging_service.configure_default_logging(
+    logging_service = LoggingService()
+    logging_service.configure_default_logging(
         logging_config=LoggingConfigModel(
             level="ERROR",
             log_file=None,
@@ -80,19 +82,24 @@ def fuzz_server(
         )
     )
 
-    # Point the assets and artifacts repositories at throwaway temp directories before
-    # startup loads their metadata so fuzzing (including the unguarded asset upload
-    # endpoint) never reads from or writes to the real ./data/server directories.
-    assets_directory = tmp_path_factory.mktemp("fuzz_assets_repo")
-    artifacts_directory = tmp_path_factory.mktemp("fuzz_artifacts_repo")
-    server_singletons.assets_service._repository_service = RepositoryService(
-        repository_directory_path=assets_directory
+    # Point the server data directory at a throwaway temp directory seeded with the
+    # default accounts and role permissions so fuzzing (including the unguarded asset
+    # upload endpoint) never reads from or writes to the real ./data/server directory.
+    default_paths = PathsService()
+    server_data_directory = tmp_path_factory.mktemp("fuzz_server_data")
+    shutil.copy2(
+        default_paths.user_accounts_json_file,
+        server_data_directory / "user_accounts.json",
     )
-    server_singletons.assets_service.repository_directory_path = assets_directory
-    server_singletons.artifacts_service._repository_service = RepositoryService(
-        repository_directory_path=artifacts_directory
+    shutil.copy2(
+        default_paths.role_permissions_json_file,
+        server_data_directory / "role_permissions.json",
     )
-    server_singletons.artifacts_service.repository_directory_path = artifacts_directory
+
+    services = build_server_services(
+        logging_service=logging_service,
+        paths_service=PathsService(server_data_directory=server_data_directory),
+    )
 
     server = Server(
         server_config=ServerConfigModel(
@@ -101,19 +108,24 @@ def fuzz_server(
             remote_host_whitelist=[],
             remote_host_blacklist=[],
             server_header=None,
-        )
+        ),
+        services=services,
     )
-    server_singletons.server = server
 
     async def _start_and_authenticate() -> str:
         await server._server_startup_procedure()
         # The auth middleware guards every route (including /openapi.json), so a bearer
         # token is required both to load the schema and to make authorized fuzz requests.
-        # `login_user` schedules a background task via `asyncio.create_task`, so it must run
+        # `create_user` schedules a background task via `asyncio.create_task`, so it must run
         # inside a coroutine on the portal loop where a loop is running.
-        user = server_singletons.users_service.login_user(
-            username="admin",
-            password="admin",
+        user_account = (
+            services.user_accounts_service.authenticate_user_account_credentials(
+                username="admin",
+                password="admin",
+            )
+        )
+        user = services.users_service.create_user(
+            user_account=user_account,
         )
         return user.json_web_token.to_json()["access_token"]
 
@@ -124,9 +136,7 @@ def fuzz_server(
 
     with contextlib.suppress(Exception):
         fuzz_portal.call(server._server_shutdown_procedure)
-    server_singletons.server = None
-    shutil.rmtree(assets_directory, ignore_errors=True)
-    shutil.rmtree(artifacts_directory, ignore_errors=True)
+    shutil.rmtree(server_data_directory, ignore_errors=True)
 
 
 @pytest.fixture(scope="session")

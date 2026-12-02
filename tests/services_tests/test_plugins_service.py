@@ -27,6 +27,7 @@ def plugins_service(release_service):
             plugins_directory=_MOCK_PLUGINS,
             consortium_root=_CONSORTIUM_ROOT,
         ),
+        get_component_services=MagicMock(),
     )
 
 
@@ -38,6 +39,7 @@ def plugins_service_with_mock_registry(release_service):
             plugins_directory=_MOCK_PLUGINS,
             consortium_root=_CONSORTIUM_ROOT,
         ),
+        get_component_services=MagicMock(),
     )
     mock_registry = MagicMock()
     mock_registry.get_all_components.return_value = []

@@ -7,13 +7,15 @@ from pydantic import ValidationError
 
 import consortium.server.server_component_dependency_syncer as server_component_dependency_syncer
 import consortium.server.server_reloader as server_reloader
-import consortium.server.server_singletons as server_singletons
 from consortium.server.exceptions.service_exceptions.logging_service_exceptions import (
     LoggingServiceError,
 )
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
+from consortium.server.server_services import build_server_services
+from consortium.server.services.logging_service import LoggingService
+from consortium.server.services.paths_service import PathsService
 from consortium.server.utils import format_validation_error
 
 
@@ -134,10 +136,9 @@ async def _start_server(arguments: argparse.Namespace) -> None:
         if not path.is_absolute():
             server_config.ssl_certfile = str(consortium_root / path)
 
+    logging_service = LoggingService()
     try:
-        server_singletons.logging_service.configure_default_logging(
-            logging_config=logging_config
-        )
+        logging_service.configure_default_logging(logging_config=logging_config)
     # The logging service wraps loguru's own errors, so an invalid rotation or
     # retention value arrives here as a `SinkConfigurationError` and an unopenable log
     # file path as a `SinkFileSystemError`. Both are caught through their common base so
@@ -150,10 +151,13 @@ async def _start_server(arguments: argparse.Namespace) -> None:
         )
         return
 
-    # Create server and create a reference to it in the server singletons module before
-    # starting it
-    server_singletons.server = Server(server_config=server_config)
-    await server_singletons.server.start_server()
+    paths_service = PathsService()
+    services = build_server_services(
+        logging_service=logging_service,
+        paths_service=paths_service,
+    )
+    server = Server(server_config=server_config, services=services)
+    await server.start_server()
 
 
 def main(arguments: argparse.Namespace) -> None:

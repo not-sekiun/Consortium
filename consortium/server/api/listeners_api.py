@@ -3,7 +3,6 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from pydantic import UUID4
 
-import consortium.server.server_singletons as server_singletons
 from consortium.framework._core.framework_exceptions import (
     listeners_framework_exceptions,
 )
@@ -29,6 +28,7 @@ from consortium.server.models.union_response_models import (
 from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.server_dependencies import (
     AuthorizeUserRequest,
+    Services,
 )
 from consortium.server.utils import MAX_EVENT_LOG_LIMIT, clamp_event_log_limit
 
@@ -42,9 +42,6 @@ router = APIRouter(
     },
     tags=["Listeners"],
 )
-
-_listeners_service = server_singletons.listeners_service
-_listener_templates_service = server_singletons.listener_templates_service
 
 _listener_not_found_error = api_excs.ListenerNotFoundError.from_consortium_exception(
     consortium_exceptions.ListenerNotFoundError(listener_id="<listener_id>"),
@@ -72,6 +69,7 @@ _listener_not_running_error = (
     },
 )
 async def get_all_listeners(
+    services: Services,
     _: Annotated[
         None,
         Depends(AuthorizeUserRequest(UserPermissions.READ_ALL_LISTENERS)),
@@ -82,7 +80,7 @@ async def get_all_listeners(
     # page a specific listener's event log via limit/offset.
     return [
         ListenerModel(**listener.to_json(include_event_log_entries=False))
-        for listener in _listeners_service.get_all_listeners()
+        for listener in services.listeners_service.get_all_listeners()
     ]
 
 
@@ -98,6 +96,7 @@ async def get_all_listeners(
 )
 async def get_listener_by_listener_id(
     listener_id: UUID4,
+    services: Services,
     _: Annotated[
         None,
         Depends(
@@ -123,9 +122,9 @@ async def get_listener_by_listener_id(
 ) -> ListenerModel:
     try:
         return ListenerModel(
-            **_listeners_service.get_listener_by_listener_id(listener_id).to_json(
-                limit=clamp_event_log_limit(limit), offset=offset
-            ),
+            **services.listeners_service.get_listener_by_listener_id(
+                listener_id
+            ).to_json(limit=clamp_event_log_limit(limit), offset=offset),
         )
     except consortium_exceptions.ListenerNotFoundError as exc:
         raise api_excs.ListenerNotFoundError.from_consortium_exception(
@@ -147,13 +146,14 @@ async def get_listener_by_listener_id(
 )
 async def start_listener_by_listener_id(
     listener_id: UUID4,
+    services: Services,
     _: Annotated[
         None,
         Depends(AuthorizeUserRequest(UserPermissions.START_LISTENER_BY_LISTENER_ID)),
     ],
 ) -> ListenerModel:
     try:
-        listener = await _listeners_service.start_listener_by_listener_id(
+        listener = await services.listeners_service.start_listener_by_listener_id(
             listener_id=listener_id
         )
     except listeners_framework_exceptions.ListenerStartError as exc:
@@ -191,13 +191,14 @@ async def start_listener_by_listener_id(
 )
 async def stop_listener_by_listener_id(
     listener_id: UUID4,
+    services: Services,
     _: Annotated[
         None,
         Depends(AuthorizeUserRequest(UserPermissions.STOP_LISTENER_BY_LISTENER_ID)),
     ],
 ) -> ListenerModel:
     try:
-        listener = await _listeners_service.stop_listener_by_listener_id(
+        listener = await services.listeners_service.stop_listener_by_listener_id(
             listener_id=listener_id
         )
     except listeners_framework_exceptions.ListenerStopError as exc:
@@ -237,13 +238,14 @@ async def stop_listener_by_listener_id(
 )
 async def cancel_listener_by_listener_id(
     listener_id: UUID4,
+    services: Services,
     _: Annotated[
         None,
         Depends(AuthorizeUserRequest(UserPermissions.CANCEL_LISTENER_BY_LISTENER_ID)),
     ],
 ) -> ListenerModel:
     try:
-        listener = await _listeners_service.cancel_listener_by_listener_id(
+        listener = await services.listeners_service.cancel_listener_by_listener_id(
             listener_id=listener_id
         )
     except consortium_exceptions.ListenerNotFoundError as exc:
@@ -276,6 +278,7 @@ async def cancel_listener_by_listener_id(
 )
 async def update_listener_by_listener_id(
     listener_id: UUID4,
+    services: Services,
     _: Annotated[
         None,
         Depends(
@@ -291,7 +294,7 @@ async def update_listener_by_listener_id(
     parameters = update_listener_request_body.parameters
 
     try:
-        listener = _listeners_service.update_listener_by_listener_id(
+        listener = services.listeners_service.update_listener_by_listener_id(
             listener_id=listener_id,
             name=name,
             description=description,
@@ -331,13 +334,16 @@ async def update_listener_by_listener_id(
 )
 async def delete_listener_by_listener_id(
     listener_id: UUID4,
+    services: Services,
     _: Annotated[
         None,
         Depends(AuthorizeUserRequest(UserPermissions.DELETE_LISTENER_BY_LISTENER_ID)),
     ],
 ) -> None:
     try:
-        _listeners_service.remove_listener_by_listener_id(listener_id=listener_id)
+        services.listeners_service.remove_listener_by_listener_id(
+            listener_id=listener_id
+        )
     except consortium_exceptions.ListenerNotFoundError as exc:
         raise api_excs.ListenerNotFoundError.from_consortium_exception(
             consortium_exception=exc,

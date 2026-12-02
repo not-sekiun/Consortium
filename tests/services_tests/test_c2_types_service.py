@@ -10,9 +10,13 @@ from consortium.server.exceptions.service_exceptions.c2_types_service_exceptions
     ListenerTypeNotFoundError,
     UnresolvableAgentTypeReferenceError,
 )
-from consortium.server.services.agent_profiles_service import AgentProfilesService
 from consortium.server.services.c2_types_service import C2TypesService
-from consortium.server.services.listener_profiles_service import ListenerProfilesService
+from consortium.server.services.component_registry_services.agent_profile_registry_service import (
+    AgentProfileRegistryService,
+)
+from consortium.server.services.component_registry_services.listener_profile_registry_service import (
+    ListenerProfileRegistryService,
+)
 
 # ---------------------------------------------------------------------------
 # Minimal concrete types for testing
@@ -70,12 +74,12 @@ def _make_agent_profile(
 
 @pytest.fixture
 def listener_profiles_service() -> MagicMock:
-    return MagicMock(spec=ListenerProfilesService)
+    return MagicMock(spec=ListenerProfileRegistryService)
 
 
 @pytest.fixture
 def agent_profiles_service() -> MagicMock:
-    return MagicMock(spec=AgentProfilesService)
+    return MagicMock(spec=AgentProfileRegistryService)
 
 
 @pytest.fixture
@@ -84,8 +88,8 @@ def service(
     agent_profiles_service: MagicMock,
 ) -> C2TypesService:
     return C2TypesService(
-        listener_profiles_service=listener_profiles_service,
-        agent_profiles_service=agent_profiles_service,
+        listener_profile_registry_service=listener_profiles_service,
+        agent_profile_registry_service=agent_profiles_service,
     )
 
 
@@ -106,7 +110,7 @@ def test_repr(service: C2TypesService):
 def test_get_all_listener_types_empty(
     service: C2TypesService, listener_profiles_service: MagicMock
 ):
-    listener_profiles_service.get_all_listener_profiles.return_value = []
+    listener_profiles_service.get_all_components.return_value = []
     result = service.get_all_listener_types()
     assert result == []
 
@@ -116,7 +120,7 @@ def test_get_all_listener_types_deduplicates(
 ):
     t = _ListenerTypeA()
     profiles = [_make_listener_profile(t), _make_listener_profile(t)]
-    listener_profiles_service.get_all_listener_profiles.return_value = profiles
+    listener_profiles_service.get_all_components.return_value = profiles
     result = service.get_all_listener_types()
     assert len(result) == 1
     assert result[0] is t
@@ -127,7 +131,7 @@ def test_get_all_listener_types_multiple(
 ):
     ta, tb = _ListenerTypeA(), _ListenerTypeB()
     profiles = [_make_listener_profile(ta), _make_listener_profile(tb)]
-    listener_profiles_service.get_all_listener_profiles.return_value = profiles
+    listener_profiles_service.get_all_components.return_value = profiles
     result = service.get_all_listener_types()
     assert len(result) == 2
 
@@ -141,7 +145,7 @@ def test_get_listener_type_by_name_success(
     service: C2TypesService, listener_profiles_service: MagicMock
 ):
     t = _ListenerTypeA()
-    listener_profiles_service.get_all_listener_profiles.return_value = [
+    listener_profiles_service.get_all_components.return_value = [
         _make_listener_profile(t)
     ]
     found = service.get_listener_type_by_name("type_a")
@@ -151,7 +155,7 @@ def test_get_listener_type_by_name_success(
 def test_get_listener_type_by_name_not_found_raises(
     service: C2TypesService, listener_profiles_service: MagicMock
 ):
-    listener_profiles_service.get_all_listener_profiles.return_value = []
+    listener_profiles_service.get_all_components.return_value = []
     with pytest.raises(ListenerTypeNotFoundError):
         service.get_listener_type_by_name("nonexistent")
 
@@ -164,7 +168,7 @@ def test_get_listener_type_by_name_not_found_raises(
 def test_get_all_agent_types_empty(
     service: C2TypesService, agent_profiles_service: MagicMock
 ):
-    agent_profiles_service.get_all_agent_profiles.return_value = []
+    agent_profiles_service.get_all_components.return_value = []
     result = service.get_all_agent_types()
     assert result == []
 
@@ -177,7 +181,7 @@ def test_get_all_agent_types_deduplicates(
         _make_agent_profile(at, set()),
         _make_agent_profile(at, set()),
     ]
-    agent_profiles_service.get_all_agent_profiles.return_value = profiles
+    agent_profiles_service.get_all_components.return_value = profiles
     result = service.get_all_agent_types()
     assert len(result) == 1
 
@@ -191,7 +195,7 @@ def test_get_agent_type_by_name_success(
     service: C2TypesService, agent_profiles_service: MagicMock
 ):
     at = _AgentTypeX()
-    agent_profiles_service.get_all_agent_profiles.return_value = [
+    agent_profiles_service.get_all_components.return_value = [
         _make_agent_profile(at, set())
     ]
     found = service.get_agent_type_by_name("agent_x")
@@ -201,7 +205,7 @@ def test_get_agent_type_by_name_success(
 def test_get_agent_type_by_name_not_found_raises(
     service: C2TypesService, agent_profiles_service: MagicMock
 ):
-    agent_profiles_service.get_all_agent_profiles.return_value = []
+    agent_profiles_service.get_all_components.return_value = []
     with pytest.raises(AgentTypeNotFoundError):
         service.get_agent_type_by_name("nonexistent")
 
@@ -216,7 +220,7 @@ def test_get_compatible_listener_types_from_agent_type_name_returns_names(
 ):
     at = _AgentTypeX()
     profiles = [_make_agent_profile(at, {"type_a", "type_b"})]
-    agent_profiles_service.get_all_agent_profiles.return_value = profiles
+    agent_profiles_service.get_all_components.return_value = profiles
     result = service.get_compatible_listener_types_from_agent_type_name("agent_x")
     assert set(result) == {"type_a", "type_b"}
 
@@ -229,7 +233,7 @@ def test_get_compatible_listener_types_reads_the_template_not_the_agent_type(
     at = _AgentTypeX()
     assert not hasattr(at, "compatible_listener_types")
 
-    agent_profiles_service.get_all_agent_profiles.return_value = [
+    agent_profiles_service.get_all_components.return_value = [
         _make_agent_profile(at, {"type_a"})
     ]
     assert service.get_compatible_listener_types_from_agent_type_name("agent_x") == [
@@ -243,7 +247,7 @@ def test_get_compatible_listener_types_unions_across_templates(
     # One agent type can be declared by more than one template, each with its own
     # compatible listener types. The result is the union of all of them.
     at = _AgentTypeX()
-    agent_profiles_service.get_all_agent_profiles.return_value = [
+    agent_profiles_service.get_all_components.return_value = [
         _make_agent_profile(at, {"type_a"}),
         _make_agent_profile(at, {"type_b"}),
     ]
@@ -256,7 +260,7 @@ def test_get_compatible_listener_types_from_agent_type_name_no_match(
 ):
     at = _AgentTypeX()
     profiles = [_make_agent_profile(at, {"type_a"})]
-    agent_profiles_service.get_all_agent_profiles.return_value = profiles
+    agent_profiles_service.get_all_components.return_value = profiles
     result = service.get_compatible_listener_types_from_agent_type_name("agent_y")
     assert result == []
 
@@ -271,7 +275,7 @@ def test_get_compatible_listener_types_from_agent_type_name_deduplicates(
         _make_agent_profile(at, {"type_a", "type_b"}),
         _make_agent_profile(at, {"type_a"}),
     ]
-    agent_profiles_service.get_all_agent_profiles.return_value = profiles
+    agent_profiles_service.get_all_components.return_value = profiles
     result = service.get_compatible_listener_types_from_agent_type_name("agent_x")
     assert len(result) == len(set(result))
     assert set(result) == {"type_a", "type_b"}
@@ -288,7 +292,7 @@ def test_get_registered_compatible_agent_types_from_listener_type_name(
     t = _ListenerTypeA()
     t.registered_compatible_agent_types = {"agent_x", "agent_y"}
     profiles = [_make_listener_profile(t)]
-    listener_profiles_service.get_all_listener_profiles.return_value = profiles
+    listener_profiles_service.get_all_components.return_value = profiles
     result = service.get_registered_compatible_agent_types_from_listener_type_name(
         "type_a"
     )
@@ -298,7 +302,7 @@ def test_get_registered_compatible_agent_types_from_listener_type_name(
 def test_get_registered_compatible_agent_types_from_listener_type_name_no_match(
     service: C2TypesService, listener_profiles_service: MagicMock
 ):
-    listener_profiles_service.get_all_listener_profiles.return_value = []
+    listener_profiles_service.get_all_components.return_value = []
     result = service.get_registered_compatible_agent_types_from_listener_type_name(
         "type_a"
     )
@@ -314,7 +318,7 @@ def test_is_agent_type_registered_true(
     service: C2TypesService, agent_profiles_service: MagicMock
 ):
     at = _AgentTypeX()
-    agent_profiles_service.get_all_agent_profiles.return_value = [
+    agent_profiles_service.get_all_components.return_value = [
         _make_agent_profile(at, set())
     ]
     assert service.is_agent_type_registered("agent_x") is True
@@ -323,7 +327,7 @@ def test_is_agent_type_registered_true(
 def test_is_agent_type_registered_false(
     service: C2TypesService, agent_profiles_service: MagicMock
 ):
-    agent_profiles_service.get_all_agent_profiles.return_value = []
+    agent_profiles_service.get_all_components.return_value = []
     assert service.is_agent_type_registered("agent_x") is False
 
 
@@ -336,7 +340,7 @@ def test_is_listener_type_registered_true(
     service: C2TypesService, listener_profiles_service: MagicMock
 ):
     t = _ListenerTypeA()
-    listener_profiles_service.get_all_listener_profiles.return_value = [
+    listener_profiles_service.get_all_components.return_value = [
         _make_listener_profile(t)
     ]
     assert service.is_listener_type_registered("type_a") is True
@@ -345,7 +349,7 @@ def test_is_listener_type_registered_true(
 def test_is_listener_type_registered_false(
     service: C2TypesService, listener_profiles_service: MagicMock
 ):
-    listener_profiles_service.get_all_listener_profiles.return_value = []
+    listener_profiles_service.get_all_components.return_value = []
     assert service.is_listener_type_registered("type_a") is False
 
 
@@ -361,10 +365,10 @@ def test_are_c2_types_compatible_returns_true(
 ):
     lt = _ListenerTypeA()
     at = _AgentTypeX()
-    listener_profiles_service.get_all_listener_profiles.return_value = [
+    listener_profiles_service.get_all_components.return_value = [
         _make_listener_profile(lt)
     ]
-    agent_profiles_service.get_all_agent_profiles.return_value = [
+    agent_profiles_service.get_all_components.return_value = [
         _make_agent_profile(at, {"type_a"})
     ]
     assert service.are_c2_types_compatible("agent_x", "type_a") is True
@@ -384,10 +388,10 @@ def test_are_c2_types_compatible_matches_on_name_not_identity(
     assert declared is not resolved
     assert declared != resolved
 
-    listener_profiles_service.get_all_listener_profiles.return_value = [
+    listener_profiles_service.get_all_components.return_value = [
         _make_listener_profile(resolved)
     ]
-    agent_profiles_service.get_all_agent_profiles.return_value = [
+    agent_profiles_service.get_all_components.return_value = [
         _make_agent_profile(at, {declared.name})
     ]
     assert service.are_c2_types_compatible("agent_x", "type_a") is True
@@ -399,11 +403,11 @@ def test_are_c2_types_compatible_true_for_one_of_several_declared(
     agent_profiles_service: MagicMock,
 ):
     at = _AgentTypeX()
-    listener_profiles_service.get_all_listener_profiles.return_value = [
+    listener_profiles_service.get_all_components.return_value = [
         _make_listener_profile(_ListenerTypeA()),
         _make_listener_profile(_ListenerTypeB()),
     ]
-    agent_profiles_service.get_all_agent_profiles.return_value = [
+    agent_profiles_service.get_all_components.return_value = [
         _make_agent_profile(at, {"type_a", "type_b"})
     ]
     assert service.are_c2_types_compatible("agent_x", "type_a") is True
@@ -416,11 +420,11 @@ def test_are_c2_types_compatible_false_for_undeclared_listener_type(
     agent_profiles_service: MagicMock,
 ):
     at = _AgentTypeX()
-    listener_profiles_service.get_all_listener_profiles.return_value = [
+    listener_profiles_service.get_all_components.return_value = [
         _make_listener_profile(_ListenerTypeA()),
         _make_listener_profile(_ListenerTypeB()),
     ]
-    agent_profiles_service.get_all_agent_profiles.return_value = [
+    agent_profiles_service.get_all_components.return_value = [
         _make_agent_profile(at, {"type_a"})
     ]
     assert service.are_c2_types_compatible("agent_x", "type_b") is False
@@ -433,10 +437,10 @@ def test_are_c2_types_compatible_returns_false(
 ):
     lt = _ListenerTypeA()
     at = _AgentTypeX()
-    listener_profiles_service.get_all_listener_profiles.return_value = [
+    listener_profiles_service.get_all_components.return_value = [
         _make_listener_profile(lt)
     ]
-    agent_profiles_service.get_all_agent_profiles.return_value = [
+    agent_profiles_service.get_all_components.return_value = [
         _make_agent_profile(at, set())
     ]
     assert service.are_c2_types_compatible("agent_x", "type_a") is False
@@ -448,10 +452,10 @@ def test_are_c2_types_compatible_missing_agent_type_raises(
     agent_profiles_service: MagicMock,
 ):
     lt = _ListenerTypeA()
-    listener_profiles_service.get_all_listener_profiles.return_value = [
+    listener_profiles_service.get_all_components.return_value = [
         _make_listener_profile(lt)
     ]
-    agent_profiles_service.get_all_agent_profiles.return_value = []
+    agent_profiles_service.get_all_components.return_value = []
     with pytest.raises(AgentTypeNotFoundError):
         service.are_c2_types_compatible("missing_agent", "type_a")
 
@@ -462,8 +466,8 @@ def test_are_c2_types_compatible_missing_listener_type_raises(
     agent_profiles_service: MagicMock,
 ):
     at = _AgentTypeX()
-    listener_profiles_service.get_all_listener_profiles.return_value = []
-    agent_profiles_service.get_all_agent_profiles.return_value = [
+    listener_profiles_service.get_all_components.return_value = []
+    agent_profiles_service.get_all_components.return_value = [
         _make_agent_profile(at, set())
     ]
     with pytest.raises(ListenerTypeNotFoundError):
@@ -482,8 +486,8 @@ def test_resolve_registered_compatible_agent_types_no_listener_profiles(
 ):
     # When no explicit profiles are passed and get_all_listener_profiles returns empty
     # the function takes the early return path (no listener profiles to resolve)
-    listener_profiles_service.get_all_listener_profiles.return_value = []
-    agent_profiles_service.get_all_agent_profiles.return_value = []
+    listener_profiles_service.get_all_components.return_value = []
+    agent_profiles_service.get_all_components.return_value = []
     # Should not raise
     service._resolve_registered_compatible_agent_types_for_listener_profiles()
 
@@ -500,10 +504,8 @@ def test_resolve_registered_compatible_agent_types_populates_reverse_index(
     listener_profile = _make_listener_profile(lt)
     agent_profile = _make_agent_profile(at, {"type_a"})
 
-    listener_profiles_service.get_all_listener_profiles.return_value = [
-        listener_profile
-    ]
-    agent_profiles_service.get_all_agent_profiles.return_value = [agent_profile]
+    listener_profiles_service.get_all_components.return_value = [listener_profile]
+    agent_profiles_service.get_all_components.return_value = [agent_profile]
 
     service._resolve_registered_compatible_agent_types_for_listener_profiles(
         listener_profile
@@ -520,7 +522,7 @@ def test_resolve_registered_compatible_agent_types_populates_reverse_index(
 def test_resolve_agent_type_references_no_profiles(
     service: C2TypesService, agent_profiles_service: MagicMock
 ):
-    agent_profiles_service.get_all_agent_profiles.return_value = []
+    agent_profiles_service.get_all_components.return_value = []
     # Should not raise
     service._resolve_agent_type_references()
 
@@ -541,7 +543,7 @@ def test_resolve_agent_type_references_duplicate_agent_type_name_raises(
     p2 = _make_agent_profile(at2, set())
     p2.agent_template.__str__ = lambda self: "template_2"
 
-    agent_profiles_service.get_all_agent_profiles.return_value = [p1, p2]
+    agent_profiles_service.get_all_components.return_value = [p1, p2]
     with pytest.raises(DuplicateAgentTypeNameError):
         service._resolve_agent_type_references()
 
@@ -556,7 +558,7 @@ def test_resolve_agent_type_references_resolves_to_an_agent_type_instance(
     p_real = _make_agent_profile(at, set())
     p_ref = _make_agent_profile("agent_x", set())
 
-    agent_profiles_service.get_all_agent_profiles.return_value = [p_real, p_ref]
+    agent_profiles_service.get_all_components.return_value = [p_real, p_ref]
     service._resolve_agent_type_references()
 
     assert isinstance(p_ref.agent_type, BaseAgentType)
@@ -574,7 +576,7 @@ def test_resolve_agent_type_references_shares_the_referenced_instance(
     p_real = _make_agent_profile(at, set())
     p_ref = _make_agent_profile("agent_x", set())
 
-    agent_profiles_service.get_all_agent_profiles.return_value = [p_real, p_ref]
+    agent_profiles_service.get_all_components.return_value = [p_real, p_ref]
     service._resolve_agent_type_references()
 
     assert p_ref.agent_type is at
@@ -589,7 +591,7 @@ def test_resolve_agent_type_references_deduplicates_after_resolution(
     p_real = _make_agent_profile(at, set())
     p_ref = _make_agent_profile("agent_x", set())
 
-    agent_profiles_service.get_all_agent_profiles.return_value = [p_real, p_ref]
+    agent_profiles_service.get_all_components.return_value = [p_real, p_ref]
     service._resolve_agent_type_references()
 
     assert service.get_all_agent_types() == [at]
@@ -605,7 +607,7 @@ def test_resolve_agent_type_references_resolves_profile_and_template(
     p_real = _make_agent_profile(at, set())
     p_ref = _make_agent_profile("agent_x", set())
 
-    agent_profiles_service.get_all_agent_profiles.return_value = [p_real, p_ref]
+    agent_profiles_service.get_all_components.return_value = [p_real, p_ref]
     service._resolve_agent_type_references()
 
     assert p_ref.agent_type is at
@@ -618,7 +620,7 @@ def test_resolve_agent_type_references_leaves_resolved_profiles_alone(
     at = _AgentTypeX()
     p_real = _make_agent_profile(at, set())
 
-    agent_profiles_service.get_all_agent_profiles.return_value = [p_real]
+    agent_profiles_service.get_all_components.return_value = [p_real]
     service._resolve_agent_type_references()
 
     assert p_real.agent_type is at
@@ -633,7 +635,7 @@ def test_resolve_agent_type_references_is_idempotent(
     p_real = _make_agent_profile(at, set())
     p_ref = _make_agent_profile("agent_x", set())
 
-    agent_profiles_service.get_all_agent_profiles.return_value = [p_real, p_ref]
+    agent_profiles_service.get_all_components.return_value = [p_real, p_ref]
     service._resolve_agent_type_references()
     service._resolve_agent_type_references()
 
@@ -648,6 +650,6 @@ def test_resolve_agent_type_references_unresolvable_string_raises(
     p_ref.agent_template = MagicMock()
     p_ref.agent_template.compatible_listener_types = set()
 
-    agent_profiles_service.get_all_agent_profiles.return_value = [p_ref]
+    agent_profiles_service.get_all_components.return_value = [p_ref]
     with pytest.raises(UnresolvableAgentTypeReferenceError):
         service._resolve_agent_type_references()

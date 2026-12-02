@@ -1,7 +1,6 @@
 from fastapi import APIRouter
 from fastapi.responses import FileResponse
 
-import consortium.server.server_singletons as server_singletons
 from consortium.server.api.repository_apis._repository_api_factory import (
     create_delete_resource_by_resource_id_endpoint,
     create_download_resource_by_resource_id_endpoint,
@@ -41,7 +40,9 @@ router = APIRouter(
     tags=["Payloads"],
 )
 
-_payloads_service = server_singletons.payloads_service
+
+def _get_payloads_service(services):
+    return services.payloads_service
 
 
 _resource_not_found_error = (
@@ -58,7 +59,8 @@ _invalid_uuid_error = InvalidUUIDError(
 router.add_api_route(
     path="/all",
     endpoint=create_get_all_resources_endpoint(
-        get_all_resources_handler=_payloads_service.get_all_payloads,
+        get_service=_get_payloads_service,
+        get_all_resources_method_name="get_all_payloads",
         get_all_resources_permission=UserPermissions.READ_ALL_PAYLOADS,
         response_model_class=PayloadModel,
     ),
@@ -71,7 +73,8 @@ router.add_api_route(
 router.add_api_route(
     path="/{resource_id}",
     endpoint=create_get_resource_by_resource_id_endpoint(
-        get_resource_by_resource_id_handler=_payloads_service.get_payload_by_resource_id,
+        get_service=_get_payloads_service,
+        get_resource_by_resource_id_method_name="get_payload_by_resource_id",
         get_resource_by_resource_id_permission=UserPermissions.READ_PAYLOAD_BY_PAYLOAD_ID,
         response_model_class=PayloadModel,
     ),
@@ -90,7 +93,8 @@ router.add_api_route(
 router.add_api_route(
     path="/{resource_id}",
     endpoint=create_delete_resource_by_resource_id_endpoint(
-        delete_resource_by_resource_id_handler=_payloads_service.delete_payload_by_resource_id,
+        get_service=_get_payloads_service,
+        delete_resource_by_resource_id_method_name="delete_payload_by_resource_id",
         delete_resource_by_resource_id_permission=UserPermissions.DELETE_PAYLOAD_BY_PAYLOAD_ID,
     ),
     status_code=204,
@@ -109,7 +113,8 @@ router.add_api_route(
 router.add_api_route(
     path="/{resource_id}",
     endpoint=create_update_resource_by_resource_id_endpoint(
-        update_resource_by_resource_id_handler=_payloads_service.update_payload_by_resource_id,
+        get_service=_get_payloads_service,
+        update_resource_by_resource_id_method_name="update_payload_by_resource_id",
         update_resource_by_resource_id_permission=UserPermissions.UPDATE_PAYLOAD_BY_PAYLOAD_ID,
         response_model_class=PayloadModel,
     ),
@@ -126,7 +131,8 @@ router.add_api_route(
 router.add_api_route(
     path="/download/{resource_id}",
     endpoint=create_download_resource_by_resource_id_endpoint(
-        get_resource_by_resource_id_handler=_payloads_service.get_payload_by_resource_id,
+        get_service=_get_payloads_service,
+        get_resource_by_resource_id_method_name="get_payload_by_resource_id",
         download_resource_by_resource_id_permission=UserPermissions.DOWNLOAD_PAYLOADS,
     ),
     methods=["GET"],
