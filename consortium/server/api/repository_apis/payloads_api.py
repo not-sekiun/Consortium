@@ -28,6 +28,7 @@ from consortium.server.models.union_response_models import (
     RequestValidationErrorResponse,
 )
 from consortium.server.objects.user_account_objects import UserPermissions
+from consortium.server.server_dependencies import requires
 
 router = APIRouter(
     prefix="/api/payloads",
@@ -61,10 +62,10 @@ router.add_api_route(
     endpoint=create_get_all_resources_endpoint(
         get_service=_get_payloads_service,
         get_all_resources_method_name="get_all_payloads",
-        get_all_resources_permission=UserPermissions.READ_ALL_PAYLOADS,
         response_model_class=PayloadModel,
     ),
     methods=["GET"],
+    dependencies=[requires(UserPermissions.READ_ALL_PAYLOADS)],
     responses={
         200: {"model": list[PayloadModel]},
     },
@@ -75,10 +76,10 @@ router.add_api_route(
     endpoint=create_get_resource_by_resource_id_endpoint(
         get_service=_get_payloads_service,
         get_resource_by_resource_id_method_name="get_payload_by_resource_id",
-        get_resource_by_resource_id_permission=UserPermissions.READ_PAYLOAD_BY_PAYLOAD_ID,
         response_model_class=PayloadModel,
     ),
     methods=["GET"],
+    dependencies=[requires(UserPermissions.READ_PAYLOAD_BY_PAYLOAD_ID)],
     responses={
         200: {"model": PayloadModel},
         404: {
@@ -95,8 +96,8 @@ router.add_api_route(
     endpoint=create_delete_resource_by_resource_id_endpoint(
         get_service=_get_payloads_service,
         delete_resource_by_resource_id_method_name="delete_payload_by_resource_id",
-        delete_resource_by_resource_id_permission=UserPermissions.DELETE_PAYLOAD_BY_PAYLOAD_ID,
     ),
+    dependencies=[requires(UserPermissions.DELETE_PAYLOAD_BY_PAYLOAD_ID)],
     status_code=204,
     responses={
         204: {},
@@ -115,10 +116,10 @@ router.add_api_route(
     endpoint=create_update_resource_by_resource_id_endpoint(
         get_service=_get_payloads_service,
         update_resource_by_resource_id_method_name="update_payload_by_resource_id",
-        update_resource_by_resource_id_permission=UserPermissions.UPDATE_PAYLOAD_BY_PAYLOAD_ID,
         response_model_class=PayloadModel,
     ),
     methods=["PATCH"],
+    dependencies=[requires(UserPermissions.UPDATE_PAYLOAD_BY_PAYLOAD_ID)],
     responses={
         200: {"model": PayloadModel},
         404: {
@@ -133,9 +134,9 @@ router.add_api_route(
     endpoint=create_download_resource_by_resource_id_endpoint(
         get_service=_get_payloads_service,
         get_resource_by_resource_id_method_name="get_payload_by_resource_id",
-        download_resource_by_resource_id_permission=UserPermissions.DOWNLOAD_PAYLOADS,
     ),
     methods=["GET"],
+    dependencies=[requires(UserPermissions.DOWNLOAD_PAYLOADS)],
     response_class=FileResponse,
     responses={
         404: {

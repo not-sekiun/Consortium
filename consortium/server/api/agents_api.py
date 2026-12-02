@@ -1,6 +1,4 @@
-from typing import Annotated
-
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from pydantic import UUID4
 
 from consortium.server.exceptions.api_exceptions import (
@@ -31,9 +29,9 @@ from consortium.server.models.union_response_models import (
 )
 from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.server_dependencies import (
-    AuthorizeUserRequest,
     EventLogPagination,
     Services,
+    requires,
 )
 
 router = APIRouter(
@@ -54,13 +52,13 @@ _agent_not_found_error = api_excs.AgentNotFoundError.from_consortium_exception(
 
 @router.get(
     "/all",
+    dependencies=[requires(UserPermissions.READ_ALL_AGENTS)],
     responses={
         200: {"model": list[AgentModel]},
     },
 )
 async def get_all_agents(
     services: Services,
-    _: Annotated[None, Depends(AuthorizeUserRequest(UserPermissions.READ_ALL_AGENTS))],
 ):
     return [
         AgentModel(**agent.to_json())
@@ -70,6 +68,7 @@ async def get_all_agents(
 
 @router.get(
     "/{agent_id}",
+    dependencies=[requires(UserPermissions.READ_AGENT_BY_AGENT_ID)],
     responses={
         200: {"model": AgentModel},
         404: {"model": _agent_not_found_error.to_pydantic_model()},
@@ -79,9 +78,6 @@ async def get_all_agents(
 async def get_agent_by_agent_id(
     agent_id: UUID4,
     services: Services,
-    _: Annotated[
-        None, Depends(AuthorizeUserRequest(UserPermissions.READ_AGENT_BY_AGENT_ID))
-    ],
 ):
     try:
         return AgentModel(
@@ -95,6 +91,7 @@ async def get_agent_by_agent_id(
 
 @router.post(
     "/{agent_id}/tasks",
+    dependencies=[requires(UserPermissions.TASK_AGENT_BY_AGENT_ID)],
     responses={
         200: {"model": TaskModel},
         404: {"model": _agent_not_found_error.to_pydantic_model()},
@@ -105,9 +102,6 @@ async def task_agent_by_agent_id(
     agent_id: UUID4,
     agent_task_request_body: AgentTaskRequestBodyModel,
     services: Services,
-    _: Annotated[
-        None, Depends(AuthorizeUserRequest(UserPermissions.TASK_AGENT_BY_AGENT_ID))
-    ],
     event_log_pagination: EventLogPagination,
 ) -> TaskModel:
     command = agent_task_request_body.command
@@ -152,6 +146,7 @@ async def task_agent_by_agent_id(
 
 @router.patch(
     "/{agent_id}",
+    dependencies=[requires(UserPermissions.UPDATE_AGENT_BY_AGENT_ID)],
     responses={
         200: {"model": AgentModel},
         404: {"model": _agent_not_found_error.to_pydantic_model()},
@@ -161,9 +156,6 @@ async def task_agent_by_agent_id(
 async def update_agent_by_agent_id(
     agent_id: UUID4,
     services: Services,
-    _: Annotated[
-        None, Depends(AuthorizeUserRequest(UserPermissions.UPDATE_AGENT_BY_AGENT_ID))
-    ],
     update_agent_request_body: UpdateAgentRequestBodyModel,
 ) -> AgentModel:
     name = update_agent_request_body.name
@@ -183,6 +175,7 @@ async def update_agent_by_agent_id(
 
 @router.delete(
     "/{agent_id}",
+    dependencies=[requires(UserPermissions.DELETE_AGENT_BY_AGENT_ID)],
     status_code=204,
     responses={
         204: {},
@@ -193,9 +186,6 @@ async def update_agent_by_agent_id(
 async def delete_agent_by_agent_id(
     agent_id: UUID4,
     services: Services,
-    _: Annotated[
-        None, Depends(AuthorizeUserRequest(UserPermissions.DELETE_AGENT_BY_AGENT_ID))
-    ],
 ) -> None:
     try:
         await services.agents_service.delete_agent_by_agent_id(agent_id=agent_id)

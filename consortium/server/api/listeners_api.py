@@ -1,6 +1,4 @@
-from typing import Annotated
-
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from pydantic import UUID4
 
 from consortium.framework._core.framework_exceptions import (
@@ -27,9 +25,9 @@ from consortium.server.models.union_response_models import (
 )
 from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.server_dependencies import (
-    AuthorizeUserRequest,
     EventLogPagination,
     Services,
+    requires,
 )
 
 router = APIRouter(
@@ -64,16 +62,13 @@ _listener_not_running_error = (
 
 @router.get(
     "/all",
+    dependencies=[requires(UserPermissions.READ_ALL_LISTENERS)],
     responses={
         200: {"model": list[ListenerModel]},
     },
 )
 async def get_all_listeners(
     services: Services,
-    _: Annotated[
-        None,
-        Depends(AuthorizeUserRequest(UserPermissions.READ_ALL_LISTENERS)),
-    ],
 ) -> list[ListenerModel]:
     # Collection responses omit per-resource event log entries so the total response
     # stays bounded regardless of how many listeners exist. Use the detail endpoint to
@@ -86,6 +81,7 @@ async def get_all_listeners(
 
 @router.get(
     "/{listener_id}",
+    dependencies=[requires(UserPermissions.READ_LISTENER_BY_LISTENER_ID)],
     responses={
         200: {"model": ListenerModel},
         404: {
@@ -97,12 +93,6 @@ async def get_all_listeners(
 async def get_listener_by_listener_id(
     listener_id: UUID4,
     services: Services,
-    _: Annotated[
-        None,
-        Depends(
-            AuthorizeUserRequest(UserPermissions.READ_LISTENER_BY_LISTENER_ID),
-        ),
-    ],
     event_log_pagination: EventLogPagination,
 ) -> ListenerModel:
     try:
@@ -122,6 +112,7 @@ async def get_listener_by_listener_id(
 
 @router.post(
     "/{listener_id}/start",
+    dependencies=[requires(UserPermissions.START_LISTENER_BY_LISTENER_ID)],
     status_code=202,
     responses={
         202: {"model": ListenerModel},
@@ -135,10 +126,6 @@ async def get_listener_by_listener_id(
 async def start_listener_by_listener_id(
     listener_id: UUID4,
     services: Services,
-    _: Annotated[
-        None,
-        Depends(AuthorizeUserRequest(UserPermissions.START_LISTENER_BY_LISTENER_ID)),
-    ],
 ) -> ListenerModel:
     try:
         listener = await services.listeners_service.start_listener_by_listener_id(
@@ -167,6 +154,7 @@ async def start_listener_by_listener_id(
 
 @router.post(
     "/{listener_id}/stop",
+    dependencies=[requires(UserPermissions.STOP_LISTENER_BY_LISTENER_ID)],
     status_code=202,
     responses={
         202: {"model": ListenerModel},
@@ -180,10 +168,6 @@ async def start_listener_by_listener_id(
 async def stop_listener_by_listener_id(
     listener_id: UUID4,
     services: Services,
-    _: Annotated[
-        None,
-        Depends(AuthorizeUserRequest(UserPermissions.STOP_LISTENER_BY_LISTENER_ID)),
-    ],
 ) -> ListenerModel:
     try:
         listener = await services.listeners_service.stop_listener_by_listener_id(
@@ -212,6 +196,7 @@ async def stop_listener_by_listener_id(
 
 @router.post(
     "/{listener_id}/cancel",
+    dependencies=[requires(UserPermissions.CANCEL_LISTENER_BY_LISTENER_ID)],
     status_code=202,
     responses={
         202: {"model": ListenerModel},
@@ -227,10 +212,6 @@ async def stop_listener_by_listener_id(
 async def cancel_listener_by_listener_id(
     listener_id: UUID4,
     services: Services,
-    _: Annotated[
-        None,
-        Depends(AuthorizeUserRequest(UserPermissions.CANCEL_LISTENER_BY_LISTENER_ID)),
-    ],
 ) -> ListenerModel:
     try:
         listener = await services.listeners_service.cancel_listener_by_listener_id(
@@ -255,6 +236,7 @@ async def cancel_listener_by_listener_id(
 
 @router.patch(
     "/{listener_id}",
+    dependencies=[requires(UserPermissions.UPDATE_LISTENER_BY_LISTENER_ID)],
     responses={
         200: {"model": ListenerModel},
         404: {
@@ -267,14 +249,6 @@ async def cancel_listener_by_listener_id(
 async def update_listener_by_listener_id(
     listener_id: UUID4,
     services: Services,
-    _: Annotated[
-        None,
-        Depends(
-            AuthorizeUserRequest(
-                UserPermissions.UPDATE_LISTENER_BY_LISTENER_ID,
-            ),
-        ),
-    ],
     update_listener_request_body: UpdateListenerRequestBodyModel,
 ) -> ListenerModel:
     name = update_listener_request_body.name
@@ -310,6 +284,7 @@ async def update_listener_by_listener_id(
 
 @router.delete(
     "/{listener_id}",
+    dependencies=[requires(UserPermissions.DELETE_LISTENER_BY_LISTENER_ID)],
     status_code=204,
     responses={
         204: {},
@@ -323,10 +298,6 @@ async def update_listener_by_listener_id(
 async def delete_listener_by_listener_id(
     listener_id: UUID4,
     services: Services,
-    _: Annotated[
-        None,
-        Depends(AuthorizeUserRequest(UserPermissions.DELETE_LISTENER_BY_LISTENER_ID)),
-    ],
 ) -> None:
     try:
         services.listeners_service.remove_listener_by_listener_id(

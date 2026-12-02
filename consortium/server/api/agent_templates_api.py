@@ -1,6 +1,4 @@
-from typing import Annotated
-
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from pydantic import UUID4
 
 from consortium.framework._core.framework_exceptions import (
@@ -28,8 +26,8 @@ from consortium.server.models.union_response_models import (
 )
 from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.server_dependencies import (
-    AuthorizeUserRequest,
     Services,
+    requires,
 )
 
 router = APIRouter(
@@ -54,6 +52,7 @@ _agent_template_not_found_error = (
 
 @router.post(
     "/{agent_template_id}",
+    dependencies=[requires(UserPermissions.CREATE_AGENT_GENERATOR)],
     status_code=201,
     responses={
         201: {"model": AgentGeneratorModel},
@@ -65,10 +64,6 @@ async def create_agent_generator_through_agent_template_by_agent_template_id(
     agent_template_id: UUID4,
     create_agent_generator_request_body: CreateAgentGeneratorRequestBodyModel,
     services: Services,
-    _: Annotated[
-        None,
-        Depends(AuthorizeUserRequest(UserPermissions.CREATE_AGENT_GENERATOR)),
-    ],
 ) -> AgentGeneratorModel:
     try:
         agent_generator = services.agent_generators_service.create_agent_generator_from_agent_template_by_agent_template_id(
@@ -109,18 +104,13 @@ async def create_agent_generator_through_agent_template_by_agent_template_id(
 
 @router.get(
     "/all",
+    dependencies=[requires(UserPermissions.READ_ALL_AGENT_TEMPLATES)],
     responses={
         200: {"model": list[AgentTemplateModel]},
     },
 )
 async def get_all_agent_templates(
     services: Services,
-    _: Annotated[
-        None,
-        Depends(
-            AuthorizeUserRequest(UserPermissions.READ_ALL_AGENT_TEMPLATES),
-        ),
-    ],
 ) -> list[AgentTemplateModel]:
     return [
         AgentTemplateModel(**agent_template.to_json())
@@ -130,6 +120,7 @@ async def get_all_agent_templates(
 
 @router.get(
     "/{agent_template_id}",
+    dependencies=[requires(UserPermissions.READ_AGENT_TEMPLATE_BY_AGENT_TEMPLATE_ID)],
     responses={
         200: {"model": AgentTemplateModel},
         404: {"model": _agent_template_not_found_error.to_pydantic_model()},
@@ -139,14 +130,6 @@ async def get_all_agent_templates(
 async def get_agent_template_by_agent_template_id(
     agent_template_id: UUID4,
     services: Services,
-    _: Annotated[
-        None,
-        Depends(
-            AuthorizeUserRequest(
-                UserPermissions.READ_AGENT_TEMPLATE_BY_AGENT_TEMPLATE_ID,
-            ),
-        ),
-    ],
 ) -> AgentTemplateModel:
     try:
         agent_template = (

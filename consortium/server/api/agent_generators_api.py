@@ -1,6 +1,4 @@
-from typing import Annotated
-
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from pydantic import UUID4
 
 from consortium.framework._core.framework_exceptions import (
@@ -32,9 +30,9 @@ from consortium.server.models.union_response_models import (
 )
 from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.server_dependencies import (
-    AuthorizeUserRequest,
     EventLogPagination,
     Services,
+    requires,
 )
 
 router = APIRouter(
@@ -72,16 +70,13 @@ _invalid_uuid_error = InvalidUUIDError(
 
 @router.get(
     "/all",
+    dependencies=[requires(UserPermissions.READ_ALL_AGENT_GENERATORS)],
     responses={
         200: {"model": AgentGeneratorModel},
     },
 )
 async def get_all_agent_generators(
     services: Services,
-    _: Annotated[
-        None,
-        Depends(AuthorizeUserRequest(UserPermissions.READ_ALL_AGENT_GENERATORS)),
-    ],
 ) -> list[AgentGeneratorModel]:
     # Collection responses omit per-resource event log entries so the total response
     # stays bounded regardless of how many generators exist. Use the detail endpoint to
@@ -94,6 +89,7 @@ async def get_all_agent_generators(
 
 @router.get(
     "/{agent_generator_id}",
+    dependencies=[requires(UserPermissions.READ_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID)],
     responses={
         200: {"model": AgentGeneratorModel},
         404: {"model": _agent_generator_not_found_error.to_pydantic_model()},
@@ -103,14 +99,6 @@ async def get_all_agent_generators(
 async def get_agent_generator_by_agent_generator_id(
     agent_generator_id: UUID4,
     services: Services,
-    _: Annotated[
-        None,
-        Depends(
-            AuthorizeUserRequest(
-                UserPermissions.READ_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID,
-            ),
-        ),
-    ],
     event_log_pagination: EventLogPagination,
 ) -> AgentGeneratorModel:
     try:
@@ -130,6 +118,9 @@ async def get_agent_generator_by_agent_generator_id(
 
 @router.post(
     "/{agent_generator_id}/start",
+    dependencies=[
+        requires(UserPermissions.START_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID)
+    ],
     responses={
         202: {},
         404: {"model": _agent_generator_not_found_error.to_pydantic_model()},
@@ -141,14 +132,6 @@ async def get_agent_generator_by_agent_generator_id(
 async def start_agent_generator_by_agent_generator_id(
     agent_generator_id: UUID4,
     services: Services,
-    _: Annotated[
-        None,
-        Depends(
-            AuthorizeUserRequest(
-                UserPermissions.START_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID,
-            ),
-        ),
-    ],
 ) -> None:
     try:
         await services.agent_generators_service.start_agent_generator_by_agent_generator_id(
@@ -177,6 +160,7 @@ async def start_agent_generator_by_agent_generator_id(
 
 @router.post(
     "/{agent_generator_id}/stop",
+    dependencies=[requires(UserPermissions.STOP_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID)],
     responses={
         202: {},
         404: {"model": _agent_generator_not_found_error.to_pydantic_model()},
@@ -188,14 +172,6 @@ async def start_agent_generator_by_agent_generator_id(
 async def stop_agent_generator_by_agent_generator_id(
     agent_generator_id: UUID4,
     services: Services,
-    _: Annotated[
-        None,
-        Depends(
-            AuthorizeUserRequest(
-                UserPermissions.STOP_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID,
-            ),
-        ),
-    ],
 ) -> None:
     try:
         await services.agent_generators_service.stop_agent_generator_by_agent_generator_id(
@@ -222,6 +198,9 @@ async def stop_agent_generator_by_agent_generator_id(
 
 @router.post(
     "/{agent_generator_id}/cancel",
+    dependencies=[
+        requires(UserPermissions.CANCEL_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID)
+    ],
     responses={
         202: {},
         404: {"model": _agent_generator_not_found_error.to_pydantic_model()},
@@ -233,14 +212,6 @@ async def stop_agent_generator_by_agent_generator_id(
 async def cancel_agent_generator_by_agent_generator_id(
     agent_generator_id: UUID4,
     services: Services,
-    _: Annotated[
-        None,
-        Depends(
-            AuthorizeUserRequest(
-                UserPermissions.CANCEL_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID,
-            ),
-        ),
-    ],
 ) -> None:
     try:
         await services.agent_generators_service.cancel_agent_generator_by_agent_generator_id(
@@ -263,6 +234,9 @@ async def cancel_agent_generator_by_agent_generator_id(
 
 @router.patch(
     "/{agent_generator_id}",
+    dependencies=[
+        requires(UserPermissions.UPDATE_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID)
+    ],
     responses={
         200: {"model": AgentGeneratorModel},
         404: {"model": _agent_generator_not_found_error.to_pydantic_model()},
@@ -273,14 +247,6 @@ async def cancel_agent_generator_by_agent_generator_id(
 async def update_agent_generator_by_agent_generator_id(
     agent_generator_id: UUID4,
     services: Services,
-    _: Annotated[
-        None,
-        Depends(
-            AuthorizeUserRequest(
-                UserPermissions.UPDATE_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID,
-            ),
-        ),
-    ],
     update_agent_generator_request_body: UpdateAgentGeneratorRequestBodyModel,
 ) -> AgentGeneratorModel:
     name = update_agent_generator_request_body.name
@@ -318,6 +284,9 @@ async def update_agent_generator_by_agent_generator_id(
 
 @router.delete(
     "/{agent_generator_id}",
+    dependencies=[
+        requires(UserPermissions.DELETE_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID)
+    ],
     status_code=204,
     responses={
         204: {},
@@ -329,14 +298,6 @@ async def update_agent_generator_by_agent_generator_id(
 async def delete_agent_generator_by_agent_generator_id(
     agent_generator_id: UUID4,
     services: Services,
-    _: Annotated[
-        None,
-        Depends(
-            AuthorizeUserRequest(
-                UserPermissions.DELETE_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID,
-            ),
-        ),
-    ],
 ) -> None:
     try:
         services.agent_generators_service.remove_agent_generator_by_agent_generator_id(
