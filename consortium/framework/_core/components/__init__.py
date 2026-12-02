@@ -8,6 +8,9 @@ from consortium.framework._core.components.component_metadata import (
     ComponentMetadataExceptions,
     ComponentMetadataModel,
 )
+from consortium.framework._core.components.component_services_mixin import (
+    ComponentServicesMixin,
+)
 from consortium.framework._core.components.component_status import State
 
 __all__ = [
@@ -18,4 +21,5 @@ __all__ = [
     "ComponentMetadata",
     "ComponentMetadataExceptions",
     "ComponentMetadataModel",
+    "ComponentServicesMixin",
 ]

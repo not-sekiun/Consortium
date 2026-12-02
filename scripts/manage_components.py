@@ -286,29 +286,12 @@ def get_metadata_fields() -> tuple[str, ...]:
         return METADATA_FIELDS
 
 
-_framework_bootstrapped = False
-
-
 def ensure_import_root() -> None:
     # Make the project root importable so component entry-point modules resolve
-    # to their dotted paths under the consortium package. Also pre-load the full
-    # server module tree once: several framework modules import server_singletons
-    # at module level (which in turn imports every service), so importing a
-    # component cold triggers circular-import errors unless the tree is fully
-    # cached first. Mirrors what the test conftests do.
-    global _framework_bootstrapped
+    # to their dotted paths under the consortium package.
     root = str(PROJECT_ROOT)
     if root not in sys.path:
         sys.path.insert(0, root)
-    if not _framework_bootstrapped:
-        _framework_bootstrapped = True
-        try:
-            importlib.import_module("consortium.server.server_singletons")
-        except Exception:
-            # If the tree cannot be pre-loaded, component imports may still fail
-            # with circular-import errors; those surface per component in the
-            # info view rather than crashing the manager.
-            pass
 
 
 def validate_manifest(manifest_path: pathlib.Path) -> tuple[dict | None, str | None]:

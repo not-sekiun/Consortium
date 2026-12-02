@@ -8,11 +8,11 @@ from typing import get_type_hints
 
 from pydantic import ConfigDict, JsonValue
 
-import consortium.server.server_singletons as server_singletons
 from consortium.framework._core.components import (
     ComponentMetadata,
     ComponentMetadataExceptions,
     ComponentMetadataModel,
+    ComponentServicesMixin,
 )
 from consortium.framework._core.framework_exceptions.listener_templates_framework_exceptions import (
     DuplicateListenerTemplateOptionNameError,
@@ -50,7 +50,6 @@ from consortium.framework.options import (
 from consortium.framework.signal_exceptions.options_signal_exceptions import (
     OptionValueValidationError as OptionValueValidationSignalError,
 )
-from consortium.server.utils import construct_services_dataclass
 
 type Options = (
     SingleValueOption
@@ -72,7 +71,7 @@ class _ListenerTemplateMetadataModel(ComponentMetadataModel):
     ) = None
 
 
-class BaseListenerTemplate(ComponentMetadata, ABC):
+class BaseListenerTemplate(ComponentServicesMixin, ComponentMetadata, ABC):
     """Abstract base class for listener templates that govern listener creation.
 
     A listener template declares the configuration schema (options, validating function),
@@ -117,7 +116,6 @@ class BaseListenerTemplate(ComponentMetadata, ABC):
             resolve_component_filepath(cls),
         ).parents[0]
         cls.registered_compatible_agent_types = set()
-        cls.services = construct_services_dataclass(server_singletons=server_singletons)
 
         cls._validate_metadata()
 
@@ -309,6 +307,7 @@ class BaseListenerTemplate(ComponentMetadata, ABC):
         # Bind the instance to this template so shared listener classes do not overwrite
         # each other's template and listener type.
         listener.creating_listener_template = self
+        listener._services = self._services
         return listener
 
     def to_json(self) -> dict[str, JsonValue]:

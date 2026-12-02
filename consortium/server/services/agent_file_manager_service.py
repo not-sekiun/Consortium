@@ -3,7 +3,6 @@ from typing import TYPE_CHECKING
 
 from loguru import logger
 
-from consortium.server import server_singletons as server_singletons
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.utils import log_and_propagate_error_on_service_method
 
@@ -15,10 +14,17 @@ if TYPE_CHECKING:
     from consortium.server.objects.agent_objects import Agent
     from consortium.server.objects.artifact_objects import Artifact
     from consortium.server.objects.asset_objects import Asset
+    from consortium.server.services.artifacts_service import ArtifactsService
+    from consortium.server.services.assets_service import AssetsService
 
 
 class AgentFileManagerService:
-    def __init__(self, agent: Agent):
+    def __init__(
+        self,
+        agent: Agent,
+        assets_service: AssetsService,
+        artifacts_service: ArtifactsService,
+    ) -> None:
         # The agent file manager service is the agent-facing facade over the shared
         # assets and artifacts services. Assets are the pool of uploaded files an agent
         # may read; artifacts are the files and directories an agent produces. Every
@@ -29,8 +35,8 @@ class AgentFileManagerService:
         # are unscoped, so any agent can read every asset and artifact. Ownership is
         # attribution only, per the authorization model in AGENTS.md.
         self._agent = agent
-        self._assets_service = server_singletons.assets_service
-        self._artifacts_service = server_singletons.artifacts_service
+        self._assets_service = assets_service
+        self._artifacts_service = artifacts_service
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )

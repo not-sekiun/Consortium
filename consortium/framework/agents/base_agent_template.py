@@ -7,11 +7,11 @@ from typing import get_type_hints
 
 from pydantic import ConfigDict, JsonValue
 
-import consortium.server.server_singletons as server_singletons
 from consortium.framework._core.components import (
     ComponentMetadata,
     ComponentMetadataExceptions,
     ComponentMetadataModel,
+    ComponentServicesMixin,
 )
 from consortium.framework._core.framework_exceptions.agent_templates_framework_exceptions import (
     AgentTemplateOptionNotFoundError,
@@ -49,7 +49,6 @@ from consortium.framework.options import (
 from consortium.framework.signal_exceptions.options_signal_exceptions import (
     OptionValueValidationError as OptionValueValidationSignalError,
 )
-from consortium.server.utils import construct_services_dataclass
 
 type Options = (
     SingleValueOption
@@ -76,7 +75,7 @@ class _AgentTemplateMetadataModel(ComponentMetadataModel):
     )
 
 
-class BaseAgentTemplate(ComponentMetadata):
+class BaseAgentTemplate(ComponentServicesMixin, ComponentMetadata):
     """Abstract base class for agent templates that govern agent generator creation.
 
     An agent template declares the configuration schema (options, validating function),
@@ -125,7 +124,6 @@ class BaseAgentTemplate(ComponentMetadata):
             resolve_component_filepath(cls),
         ).parents[0]
         cls.compatible_listener_types = cls.compatible_listener_types or set()
-        cls.services = construct_services_dataclass(server_singletons=server_singletons)
 
         cls._validate_metadata()
 
@@ -267,18 +265,30 @@ class BaseAgentTemplate(ComponentMetadata):
                     detail=exc.detail,
                 ) from None
 
-        # Bind this template before construction so __init__ (which builds the
-        # per-template payload service) sees the right template, then pin it on the
-        # instance. create_agent_generator is synchronous, so the transient class
-        # binding cannot interleave; the instance attribute is what every later read
-        # resolves, so shared generator classes no longer overwrite each other.
-        self.agent_generator.creating_agent_template = self
-        agent_generator = self.agent_generator(
-            name=name,
-            description=description,
-            parameters=parameters,
+        # Bind this template and services before construction so __init__ sees the
+        # right bindings, then restore the class attributes and pin them on the instance
+        # and its build steps.
+        previous_creating_agent_template = getattr(
+            self.agent_generator, "creating_agent_template", None
         )
+        previous_services = getattr(self.agent_generator, "_services", None)
+        self.agent_generator.creating_agent_template = self
+        self.agent_generator._services = self._services
+        try:
+            agent_generator = self.agent_generator(
+                name=name,
+                description=description,
+                parameters=parameters,
+            )
+        finally:
+            self.agent_generator.creating_agent_template = (
+                previous_creating_agent_template
+            )
+            self.agent_generator._services = previous_services
         agent_generator.creating_agent_template = self
+        agent_generator._services = self._services
+        for step in agent_generator.agent_generator_build_steps:
+            step._services = self._services
         return agent_generator
 
     def to_json(self) -> dict[str, JsonValue]:

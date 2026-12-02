@@ -3,7 +3,6 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from pydantic import UUID4
 
-import consortium.server.server_singletons as server_singletons
 from consortium.framework._core.framework_exceptions import (
     listener_templates_framework_exceptions,
 )
@@ -28,7 +27,10 @@ from consortium.server.models.union_response_models import (
     RequestValidationErrorResponse,
 )
 from consortium.server.objects.user_account_objects import UserPermissions
-from consortium.server.server_dependencies import AuthorizeUserRequest
+from consortium.server.server_dependencies import (
+    AuthorizeUserRequest,
+    Services,
+)
 
 router = APIRouter(
     prefix="/api/listener-templates",
@@ -40,9 +42,6 @@ router = APIRouter(
     },
     tags=["Listener Templates"],
 )
-
-_listener_templates_service = server_singletons.listener_templates_service
-_listeners_service = server_singletons.listeners_service
 
 _listener_template_not_found_error = (
     api_excs.ListenerTemplateNotFoundError.from_consortium_exception(
@@ -58,6 +57,7 @@ _listener_template_not_found_error = (
     responses={200: {"model": list[ListenerTemplateModel]}},
 )
 async def get_all_listener_templates(
+    services: Services,
     _: Annotated[
         None,
         Depends(AuthorizeUserRequest(UserPermissions.READ_ALL_LISTENER_TEMPLATES)),
@@ -65,7 +65,7 @@ async def get_all_listener_templates(
 ):
     return [
         ListenerTemplateModel(**listener_template.to_json())
-        for listener_template in _listener_templates_service.get_all_listener_templates()
+        for listener_template in services.listener_templates_service.get_all_listener_templates()
     ]
 
 
@@ -79,6 +79,7 @@ async def get_all_listener_templates(
 )
 async def get_listener_template_by_listener_template_id(
     listener_template_id: UUID4,
+    services: Services,
     _: Annotated[
         None,
         Depends(
@@ -89,10 +90,8 @@ async def get_listener_template_by_listener_template_id(
     ],
 ):
     try:
-        listener_template = (
-            _listener_templates_service.get_listener_template_by_listener_template_id(
-                listener_template_id=listener_template_id,
-            )
+        listener_template = services.listener_templates_service.get_listener_template_by_listener_template_id(
+            listener_template_id=listener_template_id,
         )
     except svc_excs.ListenerTemplateNotFoundError as exc:
         raise api_excs.ListenerTemplateNotFoundError.from_consortium_exception(
@@ -114,10 +113,11 @@ async def get_listener_template_by_listener_template_id(
 async def create_listener_through_listener_template_by_listener_template_id(
     listener_template_id: UUID4,
     create_listener_request_body: CreateListenerRequestBodyModel,
+    services: Services,
     _: Annotated[None, Depends(AuthorizeUserRequest(UserPermissions.CREATE_LISTENER))],
 ) -> ListenerModel:
     try:
-        listener = _listeners_service.create_listener_from_listener_template_by_listener_template_id(
+        listener = services.listeners_service.create_listener_from_listener_template_by_listener_template_id(
             listener_template_id=listener_template_id,
             parameters=create_listener_request_body.options,
             name=create_listener_request_body.name,

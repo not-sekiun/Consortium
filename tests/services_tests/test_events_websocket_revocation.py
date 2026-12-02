@@ -14,6 +14,7 @@ from consortium.server.services.events_service import EventsService
 from consortium.server.services.events_websocket_service import (
     EventsWebsocketService,
 )
+from consortium.server.services.logging_service import LoggingService
 from consortium.server.services.user_accounts_service import UserAccountsService
 from consortium.server.services.users_service import UsersService
 
@@ -103,9 +104,14 @@ def _build_stack(tmp_path: pathlib.Path):
     accounts_file = tmp_path / "user_accounts.json"
 
     events_service = EventsService()
+    logging_service = LoggingService()
     authorization_service = AuthorizationService(role_permissions_json_file=role_file)
     authorization_service.load_server_role_permissions()
-    users_service = UsersService(events_service=events_service)
+    users_service = UsersService(
+        events_service=events_service,
+        authorization_service=authorization_service,
+        logging_service=logging_service,
+    )
     events_websocket_service = EventsWebsocketService(
         events_service=events_service,
         users_service=users_service,
@@ -115,6 +121,7 @@ def _build_stack(tmp_path: pathlib.Path):
         user_accounts_json_file=accounts_file,
         authorization_service=authorization_service,
         users_service=users_service,
+        logging_service=logging_service,
     )
     return (
         events_service,
@@ -126,7 +133,9 @@ def _build_stack(tmp_path: pathlib.Path):
 
 
 def _attach_session(users_service: UsersService, user_account) -> User:
-    user = User(user_account=user_account)
+    user = User(
+        user_account=user_account,
+    )
     users_service._users[str(user.user_id)] = user
     return user
 
@@ -221,7 +230,7 @@ async def test_receive_blocks_logged_out_session_before_handling_or_replying(
     task = await _open_and_subscribe(ws_service, user, ws, EventType.LISTENER_CREATED)
     responses_before = len(ws.sent_json)
 
-    users_service.logout_user_by_user_id(user.user_id)
+    users_service.delete_user_by_user_id(user.user_id)
     await ws.push_json(
         {"action": "subscribe", "events": [str(EventType.ASSET_CREATED)]}
     )
@@ -277,7 +286,8 @@ async def test_role_change_invalidates_socket_while_non_role_updates_keep_it_ali
     assert ws.closed_codes == []
     assert not task.done()
 
-    # Changing the account's role revokes the session; next send closes the socket.
+    # Changing the account's role updates user.role via the shared reference; next send
+    # closes the socket because SPECTATOR lacks USE_EVENTS_WEBSOCKET.
     accounts_service.update_user_account_by_user_account_id(
         account.user_account_id,
         role="SPECTATOR",

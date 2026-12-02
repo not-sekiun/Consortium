@@ -1,7 +1,6 @@
 from fastapi import APIRouter
 from fastapi.responses import FileResponse
 
-import consortium.server.server_singletons as server_singletons
 from consortium.server.api.repository_apis._repository_api_factory import (
     create_delete_resource_by_resource_id_endpoint,
     create_download_resource_by_resource_id_endpoint,
@@ -38,7 +37,10 @@ router = APIRouter(
     tags=["Artifacts"],
 )
 
-_artifacts_service = server_singletons.artifacts_service
+
+def _get_artifacts_service(services):
+    return services.artifacts_service
+
 
 _resource_not_found_error = (
     api_excs.RepositoryResourceNotFoundError.from_consortium_exception(
@@ -50,7 +52,8 @@ _resource_not_found_error = (
 router.add_api_route(
     path="/all",
     endpoint=create_get_all_resources_endpoint(
-        get_all_resources_handler=_artifacts_service.get_all_artifacts,
+        get_service=_get_artifacts_service,
+        get_all_resources_method_name="get_all_artifacts",
         get_all_resources_permission=UserPermissions.READ_ALL_ARTIFACTS,
         response_model_class=ArtifactModel,
     ),
@@ -63,7 +66,8 @@ router.add_api_route(
 router.add_api_route(
     path="/{resource_id}",
     endpoint=create_delete_resource_by_resource_id_endpoint(
-        delete_resource_by_resource_id_handler=_artifacts_service.delete_artifact_by_resource_id,
+        get_service=_get_artifacts_service,
+        delete_resource_by_resource_id_method_name="delete_artifact_by_resource_id",
         delete_resource_by_resource_id_permission=UserPermissions.DELETE_ARTIFACT_BY_ARTIFACT_ID,
     ),
     status_code=204,
@@ -80,7 +84,8 @@ router.add_api_route(
 router.add_api_route(
     path="/{resource_id}",
     endpoint=create_get_resource_by_resource_id_endpoint(
-        get_resource_by_resource_id_handler=_artifacts_service.get_artifact_by_resource_id,
+        get_service=_get_artifacts_service,
+        get_resource_by_resource_id_method_name="get_artifact_by_resource_id",
         get_resource_by_resource_id_permission=UserPermissions.READ_ARTIFACT_BY_ARTIFACT_ID,
         response_model_class=ArtifactModel,
     ),
@@ -97,7 +102,8 @@ router.add_api_route(
 router.add_api_route(
     path="/{resource_id}",
     endpoint=create_update_resource_by_resource_id_endpoint(
-        update_resource_by_resource_id_handler=_artifacts_service.update_artifact_by_resource_id,
+        get_service=_get_artifacts_service,
+        update_resource_by_resource_id_method_name="update_artifact_by_resource_id",
         update_resource_by_resource_id_permission=UserPermissions.UPDATE_ARTIFACT_BY_ARTIFACT_ID,
         response_model_class=ArtifactModel,
     ),
@@ -114,7 +120,8 @@ router.add_api_route(
 router.add_api_route(
     path="/download/{resource_id}",
     endpoint=create_download_resource_by_resource_id_endpoint(
-        get_resource_by_resource_id_handler=_artifacts_service.get_artifact_by_resource_id,
+        get_service=_get_artifacts_service,
+        get_resource_by_resource_id_method_name="get_artifact_by_resource_id",
         download_resource_by_resource_id_permission=UserPermissions.DOWNLOAD_ARTIFACTS,
     ),
     methods=["GET"],

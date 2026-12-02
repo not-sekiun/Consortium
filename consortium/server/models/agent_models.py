@@ -11,9 +11,9 @@ from consortium.server.models.listener_and_agent_reference_models import (
 
 # `AgentStatus` lives here rather than alongside `Agent` in `agent_objects` because it
 # is the serialized vocabulary of an agent's state, shared by the object that computes
-# it and the model that exposes it. `agent_objects` reaches the whole framework and
-# `server_singletons` through its imports, so defining the enum there forced anything
-# wanting only the status vocabulary to drag all of that in with it.
+# it and the model that exposes it. `agent_objects` pulls in the framework and task
+# runtime, so defining the enum there forced anything wanting only the status vocabulary
+# to drag all of that in with it.
 class AgentStatus(StrEnum):
     # Capabilities are responsible for marking agents as ACTIVE or INACTIVE based on
     # whether the agent is connected or not. An agent can only be marked as ACTIVE or

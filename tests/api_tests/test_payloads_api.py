@@ -1,6 +1,5 @@
 import pytest
 
-import consortium.server.server_singletons as server_singletons
 from tests.api_tests.common_json_response_schemas import (
     FORBIDDEN_ERROR_JSON_SCHEMA,
     INVALID_UUID_ERROR_JSON_SCHEMA,
@@ -15,13 +14,13 @@ from tests.api_tests.utils import validate_response
 pytestmark = pytest.mark.anyio
 
 
-def _seed_payload(name: str, description: str) -> str:
+def _seed_payload(services, name: str, description: str) -> str:
     # No payload upload/create endpoint is exposed, so seed a payload directly on the
     # payloads repository (redirected to a throwaway directory for the test session)
     # with a `data` field that satisfies the persistent payload metadata contract. The
     # agent template reference does not need to resolve to a live template:
     # `resolved_agent_template` is nullable.
-    resource = server_singletons.payloads_service._repository_service.create_file(
+    resource = services.payloads_service._repository_service.create_file(
         content=b"payload content",
         name=name,
         description=description,
@@ -132,9 +131,11 @@ async def test_update_payload_by_invalid_uuid_returns_422(admin_client):
     )
 
 
-async def test_update_payload_updates_name_and_description(admin_client):
+async def test_update_payload_updates_name_and_description(admin_client, services):
     """PATCH /api/payloads/{id} updates the payload's name and description."""
-    payload_id = _seed_payload(name="original", description="original description")
+    payload_id = _seed_payload(
+        services=services, name="original", description="original description"
+    )
 
     response = await admin_client.patch(
         f"/api/payloads/{payload_id}",
@@ -152,9 +153,13 @@ async def test_update_payload_updates_name_and_description(admin_client):
     await admin_client.delete(f"/api/payloads/{payload_id}")
 
 
-async def test_update_payload_does_not_update_data_over_endpoint(admin_client):
+async def test_update_payload_does_not_update_data_over_endpoint(
+    admin_client, services
+):
     """PATCH /api/payloads/{id} ignores a `data` field: only name/description mutable."""
-    payload_id = _seed_payload(name="original", description="original description")
+    payload_id = _seed_payload(
+        services=services, name="original", description="original description"
+    )
 
     response = await admin_client.patch(
         f"/api/payloads/{payload_id}",

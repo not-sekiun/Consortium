@@ -15,14 +15,12 @@ class AgentTemplatesPayloadsService:
     def __init__(
         self,
         agent_template_id: str | uuid.UUID,
-    ):
-        # Importing here to avoid circular imports.
-        import consortium.server.server_singletons as server_singletons
-
+        payloads_service: PayloadsService,
+    ) -> None:
         # Not an isolation boundary: the bound template is stamped onto payloads this
         # facade creates, but reads and deletes resolve by ID across every template.
         # Ownership is attribution only, per the authorization model in AGENTS.md.
-        self._payloads_service = server_singletons.payloads_service
+        self._payloads_service = payloads_service
         self._agent_template_id = agent_template_id
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER

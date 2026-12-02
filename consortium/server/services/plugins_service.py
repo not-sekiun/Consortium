@@ -2,6 +2,8 @@ import asyncio
 import graphlib
 import pathlib
 import uuid
+from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from loguru import logger
 
@@ -29,16 +31,22 @@ from consortium.server.utils import (
     wrap_filesystem_errors,
 )
 
+if TYPE_CHECKING:
+    from consortium.server.server_services import ComponentServices
+
 
 class PluginsService:
     def __init__(
         self,
         release_service: ReleaseService,
         paths_service: PathsService,
-    ):
+        get_component_services: Callable[[], ComponentServices],
+    ) -> None:
         self._plugins_directory = paths_service.plugins_directory
         self._plugin_loader_service = PluginLoaderService(
-            paths_service=paths_service, release_service=release_service
+            release_service=release_service,
+            paths_service=paths_service,
+            get_component_services=get_component_services,
         )
         self._plugin_registry_service = PluginRegistryService(
             component_loader_service=self._plugin_loader_service,

@@ -20,6 +20,7 @@ from consortium.server.exceptions.service_exceptions.user_accounts_service_excep
 from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.services.authorization_service import AuthorizationService
 from consortium.server.services.events_service import EventsService
+from consortium.server.services.logging_service import LoggingService
 from consortium.server.services.user_accounts_service import UserAccountsService
 from consortium.server.services.users_service import UsersService
 
@@ -57,8 +58,20 @@ def user_accounts_file(tmp_path: pathlib.Path) -> pathlib.Path:
 
 
 @pytest.fixture
-def users_service() -> UsersService:
-    return UsersService(events_service=EventsService())
+def logging_service() -> LoggingService:
+    return LoggingService()
+
+
+@pytest.fixture
+def users_service(
+    authorization_service: AuthorizationService,
+    logging_service: LoggingService,
+) -> UsersService:
+    return UsersService(
+        events_service=EventsService(),
+        authorization_service=authorization_service,
+        logging_service=logging_service,
+    )
 
 
 @pytest.fixture
@@ -66,11 +79,13 @@ def service(
     user_accounts_file: pathlib.Path,
     authorization_service: AuthorizationService,
     users_service: UsersService,
+    logging_service: LoggingService,
 ) -> UserAccountsService:
     return UserAccountsService(
         user_accounts_json_file=user_accounts_file,
         authorization_service=authorization_service,
         users_service=users_service,
+        logging_service=logging_service,
     )
 
 
@@ -864,10 +879,16 @@ def test_write_user_accounts_encodes_utf8_regardless_of_locale(
     # Read back through a second service so both halves of the round trip agree on UTF-8.
     # It has to be a separate instance: reading into the service that already holds the
     # account would (correctly) fail the conflict check against the registered username.
+    logging_service = LoggingService()
     reader = UserAccountsService(
         user_accounts_json_file=user_accounts_file,
         authorization_service=authorization_service,
-        users_service=UsersService(events_service=EventsService()),
+        users_service=UsersService(
+            events_service=EventsService(),
+            authorization_service=authorization_service,
+            logging_service=logging_service,
+        ),
+        logging_service=logging_service,
     )
     read_user_accounts = reader.read_user_accounts_from_user_accounts_file(
         user_accounts_filepath=user_accounts_file,
@@ -1028,3 +1049,33 @@ def test_write_framework_user_accounts_propagates_filesystem_error(
     monkeypatch.setattr(pathlib.Path, "open", _raise_oserror)
     with pytest.raises(UserAccountsFileSystemError):
         service.write_framework_user_accounts()
+
+
+# ---------------------------------------------------------------------------
+# Session independence from account mutation mechanism
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_update_user_account_leaves_sessions_active_and_reflects_live_account_fields(
+    service: UserAccountsService,
+    users_service: UsersService,
+):
+    account = service.create_user_account(
+        username="operator",
+        password="password",
+        role="OPERATOR",
+    )
+    session = users_service.create_user(user_account=account)
+
+    service.update_user_account_by_user_account_id(
+        user_account_id=account.user_account_id,
+        username="operator-renamed",
+        password="new-password",
+        role="SPECTATOR",
+    )
+
+    assert users_service.has_active_session(user_id=session.user_id)
+    assert session.username == "operator-renamed"
+    assert session.role == "SPECTATOR"
+    assert session.to_json()["username"] == "operator-renamed"

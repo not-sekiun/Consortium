@@ -3,7 +3,6 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from pydantic import UUID4
 
-import consortium.server.server_singletons as server_singletons
 from consortium.framework._core.framework_exceptions import (
     agent_templates_framework_exceptions,
 )
@@ -28,7 +27,10 @@ from consortium.server.models.union_response_models import (
     RequestValidationErrorResponse,
 )
 from consortium.server.objects.user_account_objects import UserPermissions
-from consortium.server.server_dependencies import AuthorizeUserRequest
+from consortium.server.server_dependencies import (
+    AuthorizeUserRequest,
+    Services,
+)
 
 router = APIRouter(
     prefix="/api/agent-templates",
@@ -40,9 +42,6 @@ router = APIRouter(
     },
     tags=["Agent Templates"],
 )
-
-_agent_templates_service = server_singletons.agent_templates_service
-_agent_generators_service = server_singletons.agent_generators_service
 
 _agent_template_not_found_error = (
     api_excs.AgentTemplateNotFoundError.from_consortium_exception(
@@ -65,13 +64,14 @@ _agent_template_not_found_error = (
 async def create_agent_generator_through_agent_template_by_agent_template_id(
     agent_template_id: UUID4,
     create_agent_generator_request_body: CreateAgentGeneratorRequestBodyModel,
+    services: Services,
     _: Annotated[
         None,
         Depends(AuthorizeUserRequest(UserPermissions.CREATE_AGENT_GENERATOR)),
     ],
 ) -> AgentGeneratorModel:
     try:
-        agent_generator = _agent_generators_service.create_agent_generator_from_agent_template_by_agent_template_id(
+        agent_generator = services.agent_generators_service.create_agent_generator_from_agent_template_by_agent_template_id(
             agent_template_id=agent_template_id,
             parameters=create_agent_generator_request_body.options,
             name=create_agent_generator_request_body.name,
@@ -114,6 +114,7 @@ async def create_agent_generator_through_agent_template_by_agent_template_id(
     },
 )
 async def get_all_agent_templates(
+    services: Services,
     _: Annotated[
         None,
         Depends(
@@ -123,7 +124,7 @@ async def get_all_agent_templates(
 ) -> list[AgentTemplateModel]:
     return [
         AgentTemplateModel(**agent_template.to_json())
-        for agent_template in _agent_templates_service.get_all_agent_templates()
+        for agent_template in services.agent_templates_service.get_all_agent_templates()
     ]
 
 
@@ -137,6 +138,7 @@ async def get_all_agent_templates(
 )
 async def get_agent_template_by_agent_template_id(
     agent_template_id: UUID4,
+    services: Services,
     _: Annotated[
         None,
         Depends(
@@ -148,7 +150,7 @@ async def get_agent_template_by_agent_template_id(
 ) -> AgentTemplateModel:
     try:
         agent_template = (
-            _agent_templates_service.get_agent_template_by_agent_template_id(
+            services.agent_templates_service.get_agent_template_by_agent_template_id(
                 agent_template_id,
             )
         )

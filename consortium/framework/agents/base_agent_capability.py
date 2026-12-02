@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, get_type_hints
 
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
-import consortium.server.server_singletons as server_singletons
+from consortium.framework._core.components import ComponentServicesMixin
 from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityFatalError,
     DuplicateAgentCapabilityOptionNameError,
@@ -42,7 +42,6 @@ from consortium.server.objects.mitre_attack_objects import (
 from consortium.server.services.agent_file_manager_service import (
     AgentFileManagerService,
 )
-from consortium.server.utils import construct_services_dataclass
 
 if TYPE_CHECKING:
     from consortium.server.objects.agent_objects import Agent
@@ -115,7 +114,7 @@ class _BaseAgentCapabilityModel(BaseModel):
     validating_function: Callable[[dict[str, JsonValue]], None] | None
 
 
-class BaseAgentCapability(_AgentCommunicator):
+class BaseAgentCapability(ComponentServicesMixin, _AgentCommunicator):
     """Base class for all agent capabilities that define executable commands.
 
     Subclasses declare capability metadata as class attributes (name, description,
@@ -166,7 +165,11 @@ class BaseAgentCapability(_AgentCommunicator):
             agent: The agent instance this capability is executing against.
             task: The task record that tracks the execution lifecycle and event stream.
         """
-        self.agent_file_manager_service = AgentFileManagerService(agent=agent)
+        self.agent_file_manager_service = AgentFileManagerService(
+            agent=agent,
+            assets_service=self.services.assets_service,
+            artifacts_service=self.services.artifacts_service,
+        )
         self.environment = SimpleNamespace()
         super().__init__(agent=agent, task=task)
 
@@ -183,7 +186,6 @@ class BaseAgentCapability(_AgentCommunicator):
         cls.supported_oses = cls.supported_oses or {SupportedOS.ANY}
         cls.authors = cls.authors or set()
         cls.mitre_attack_techniques = cls.mitre_attack_techniques or set()
-        cls.services = construct_services_dataclass(server_singletons=server_singletons)
         try:
             _BaseAgentCapabilityModel(
                 name=cls.name,

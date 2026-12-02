@@ -34,6 +34,7 @@ def event_hooks_service(release_service, events_service):
             event_hooks_directory=_MOCK_EVENT_HOOKS,
             consortium_root=_CONSORTIUM_ROOT,
         ),
+        get_component_services=MagicMock(),
     )
 
 
@@ -46,6 +47,7 @@ def svc_with_mock_registry(release_service, events_service):
             event_hooks_directory=_MOCK_EVENT_HOOKS,
             consortium_root=_CONSORTIUM_ROOT,
         ),
+        get_component_services=MagicMock(),
     )
     mock_registry = MagicMock()
     mock_registry.get_all_components.return_value = []

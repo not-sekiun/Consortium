@@ -4,7 +4,6 @@ from fastapi import APIRouter, Depends
 from pydantic import UUID4
 
 import consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions
-import consortium.server.server_singletons as server_singletons
 from consortium.server.exceptions.api_exceptions import (
     user_accounts_api_exceptions as user_accounts_api_excs,
     users_api_exceptions as users_api_excs,
@@ -22,6 +21,7 @@ from consortium.server.exceptions.service_exceptions import (
 from consortium.server.objects.user_objects import User
 from consortium.server.server_dependencies import (
     AuthorizeUserRequest,
+    Services,
     UserPermissions,
     get_current_user,
 )
@@ -35,9 +35,6 @@ router = APIRouter(
     },
     tags=["Logout"],
 )
-
-_users_service = server_singletons.users_service
-_user_accounts_service = server_singletons.user_accounts_service
 
 _user_account_not_found_error = user_accounts_api_excs.UserAccountNotFoundError(
     user_account_id="<user_account_id>"
@@ -54,8 +51,9 @@ _invalid_user_uuid_error = InvalidUUIDError(
 @router.post("", responses={204: {}}, status_code=204)
 async def logout_from_server(
     user: Annotated[User, Depends(get_current_user)],
+    services: Services,
 ) -> None:
-    _users_service.logout_user_by_user_id(user_id=user.user_id)
+    services.users_service.delete_user_by_user_id(user_id=user.user_id)
 
 
 @router.post(
@@ -69,6 +67,7 @@ async def logout_from_server(
 )
 async def logout_user_account_by_user_account_id(
     user_account_id: UUID4,
+    services: Services,
     _: Annotated[
         None,
         Depends(
@@ -77,7 +76,7 @@ async def logout_user_account_by_user_account_id(
     ],
 ) -> None:
     try:
-        _user_accounts_service.get_user_account_by_user_account_id(
+        services.user_accounts_service.get_user_account_by_user_account_id(
             user_account_id=str(user_account_id)
         )
     except consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions.UserAccountIDNotFoundError:
@@ -85,9 +84,9 @@ async def logout_user_account_by_user_account_id(
             user_account_id=str(user_account_id)
         ) from None
 
-    for user in _users_service.get_all_users():
-        if str(user.user_account.user_account_id) == str(user_account_id):
-            _users_service.logout_user_by_user_id(user_id=user.user_id)
+    services.users_service.delete_users_by_user_account_id(
+        user_account_id=user_account_id,
+    )
 
 
 @router.post(
@@ -101,12 +100,13 @@ async def logout_user_account_by_user_account_id(
 )
 async def logout_user_by_user_id(
     user_id: UUID4,
+    services: Services,
     _: Annotated[
         None,
         Depends(AuthorizeUserRequest(UserPermissions.LOGOUT_USER_BY_USER_ID)),
     ],
 ) -> None:
     try:
-        _users_service.logout_user_by_user_id(user_id=str(user_id))
+        services.users_service.delete_user_by_user_id(user_id=str(user_id))
     except users_svc_excs.UserIDNotFoundError:
         raise users_api_excs.UserNotFoundError(user_id=str(user_id)) from None

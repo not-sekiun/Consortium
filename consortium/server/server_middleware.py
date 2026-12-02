@@ -1,30 +1,21 @@
 import json
 from http.client import responses
 
-import jwt
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from loguru import logger
 
-import consortium.server.server_singletons as server_singletons
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     InternalServerError,
     ServiceUnavailableError,
 )
-from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
-    UserAccessTokenNotFoundError,
-)
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.server_objects import ServerStatus
-from consortium.server.server_jwt_config import (
-    JSON_WEB_TOKEN_ALGORITHMS,
-    JSON_WEB_TOKEN_SECRET_KEY,
-)
+from consortium.server.utils import is_user_logged_in
 
 _rest_api_logger = logger.bind(
     logger_name="REST API", logger_type=LoggerType.REST_API_LOGGER
 )
-_users_service = server_singletons.users_service
 
 
 # This middleware checks if the server is in the process of shutting down and if so
@@ -34,7 +25,7 @@ async def check_if_server_is_shutting_down(
     request: Request,
     call_next,
 ) -> JSONResponse | Response:
-    if server_singletons.server.status == ServerStatus.SHUTTING_DOWN:
+    if request.app.state.server.status == ServerStatus.SHUTTING_DOWN:
         return JSONResponse(
             status_code=ServiceUnavailableError().status_code,
             content=ServiceUnavailableError().to_json(),
@@ -67,35 +58,7 @@ async def check_if_request_is_authenticated(request: Request, call_next) -> Resp
             return Response(status_code=405)
         return await call_next(request)
     else:
-        try:
-            # if the Authorization header is not present, `KeyError` is thrown. The
-            # header is in lowercase within the headers dictionary of the request object
-            auth_header = request.headers["authorization"]
-            if not auth_header.startswith("Bearer "):
-                return Response(status_code=401)
-            # format of the Authorization header is: Bearer <value>
-            encoded_json_web_token = auth_header[7:]
-            decoded_json_web_token = jwt.decode(
-                jwt=encoded_json_web_token,
-                key=JSON_WEB_TOKEN_SECRET_KEY,
-                algorithms=JSON_WEB_TOKEN_ALGORITHMS,
-            )
-            access_token = decoded_json_web_token["sub"]
-            # check if the user exists in the users service, ie if they are logged in or
-            # not. If they are not logged in, this call raises a
-            # `UserAccessTokenNotFoundError`
-            _ = _users_service.get_user_by_access_token(access_token)
-        # `KeyError`: Authorization header is not present
-        # `IndexError`: Authorization header is empty
-        # `UserAccessTokenNotFoundError`: User does not exist in the users service
-        # `jwt.exceptions.InvalidTokenError`: JSON Web Token is invalid, base exception
-        # for any failure on the decode call for a value
-        except (
-            KeyError,
-            IndexError,
-            UserAccessTokenNotFoundError,
-            jwt.exceptions.InvalidTokenError,
-        ):
+        if not is_user_logged_in(request=request):
             return Response(status_code=401)
         return await call_next(request)
 
@@ -106,14 +69,13 @@ async def check_if_request_is_authenticated(request: Request, call_next) -> Resp
 async def check_if_remote_host_is_allowed(request: Request, call_next) -> Response:
     # Note: an empty whitelist does not mean that no one is on the whitelist, rather it
     # means that everyone is permitted.
-    if server_singletons.server.server_config.remote_host_whitelist and (
-        request.client.host
-        not in server_singletons.server.server_config.remote_host_whitelist
+    server_config = request.app.state.server.server_config
+    if server_config.remote_host_whitelist and (
+        request.client.host not in server_config.remote_host_whitelist
     ):
         return Response(status_code=403)
-    if server_singletons.server.server_config.remote_host_blacklist and (
-        request.client.host
-        in server_singletons.server.server_config.remote_host_blacklist
+    if server_config.remote_host_blacklist and (
+        request.client.host in server_config.remote_host_blacklist
     ):
         return Response(status_code=403)
     return await call_next(request)

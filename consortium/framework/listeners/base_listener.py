@@ -6,11 +6,11 @@ from typing import TYPE_CHECKING, Any, get_type_hints
 from loguru import logger
 from pydantic import BaseModel, JsonValue, ValidationError
 
-import consortium.server.server_singletons as server_singletons
 from consortium.framework._core.components import (
     ComponentLifeCycle,
     ComponentLifeCycleExceptions,
     ComponentLifeCyclePhase,
+    ComponentServicesMixin,
 )
 from consortium.framework._core.event_logging.event_log import EventLog
 from consortium.framework._core.event_logging.event_logger import EventLogger
@@ -27,7 +27,6 @@ from consortium.framework._core.utils import resolve_validation_error_parameter
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.services.connected_agents_service import ConnectedAgentsService
 from consortium.server.utils import (
-    construct_services_dataclass,
     generate_random_human_readable_name,
     utc_now,
 )
@@ -47,7 +46,7 @@ class _BaseListenerParametersModel(BaseModel):
     parameters: dict[str, JsonValue]
 
 
-class BaseListener(ComponentLifeCycle):
+class BaseListener(ComponentServicesMixin, ComponentLifeCycle):
     """Base class for implementing custom listeners in the Consortium framework.
 
     Listeners manage the complete lifecycle of connected agents, including registration,
@@ -168,9 +167,6 @@ class BaseListener(ComponentLifeCycle):
         self.datetime_created: datetime = utc_now()
         self.listener_id: uuid.UUID = uuid.uuid4()
         self.environment: SimpleNamespace = SimpleNamespace()
-        self.connected_agents_service: ConnectedAgentsService = ConnectedAgentsService(
-            listener_id=self.listener_id,
-        )
         self.logger = logger.bind(
             logger_name=f"Listener - {self}",
             logger_type=LoggerType.LISTENER_LOGGER,
@@ -181,10 +177,6 @@ class BaseListener(ComponentLifeCycle):
         )
 
         super().__init__()
-
-    def __init_subclass__(cls, **kwargs):
-        cls.services = construct_services_dataclass(server_singletons=server_singletons)
-        super().__init_subclass__(**kwargs)
 
     def __str__(self) -> str:
         return f"'{self.name}' ({self.listener_id})"
@@ -197,6 +189,13 @@ class BaseListener(ComponentLifeCycle):
             f"endpoint={self.endpoint!r}, "
             f"parameters={self.parameters!r}"
             f")"
+        )
+
+    @property
+    def connected_agents_service(self) -> ConnectedAgentsService:
+        return ConnectedAgentsService(
+            listener_id=self.listener_id,
+            agents_service=self.services.agents_service,
         )
 
     @property

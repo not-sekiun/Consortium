@@ -2,15 +2,19 @@ import uuid
 
 from loguru import logger
 
-import consortium.server.server_singletons as server_singletons
 from consortium.framework.event_hooks.event_type import EventType
 from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
+    EmptyUserUsernameError,
+    InvalidUserRoleError,
     UserAccessTokenNotFoundError,
     UserIDNotFoundError,
 )
 from consortium.server.models.logging_models import LoggerType
+from consortium.server.models.user_account_models import UserAccountModel
 from consortium.server.objects.user_objects import User
+from consortium.server.services.authorization_service import AuthorizationService
 from consortium.server.services.events_service import EventsService
+from consortium.server.services.logging_service import LoggingService
 from consortium.server.utils import (
     log_and_propagate_error_on_service_method,
     normalize_uuid,
@@ -19,8 +23,15 @@ from consortium.server.utils import (
 
 
 class UsersService:
-    def __init__(self, events_service: EventsService) -> None:
+    def __init__(
+        self,
+        events_service: EventsService,
+        authorization_service: AuthorizationService,
+        logging_service: LoggingService,
+    ) -> None:
         self._events_service = events_service
+        self._authorization_service = authorization_service
+        self._logging_service = logging_service
         self._users = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
@@ -78,7 +89,7 @@ class UsersService:
             if str(user.json_web_token.subject) == access_token:
                 self._logger.debug(
                     "Retrieved user by access value '{}': {!r}",
-                    server_singletons.logging_service.secret(access_token),
+                    self._logging_service.secret(access_token),
                     user,
                 )
                 return user
@@ -97,6 +108,35 @@ class UsersService:
             len(all_users),
         )
         return all_users
+
+    @log_and_propagate_error_on_service_method
+    def get_users_by_user_account_id(
+        self,
+        user_account_id: str | uuid.UUID,
+    ) -> list[User]:
+        """Returns all currently logged-in users belonging to a user account.
+
+        Args:
+            user_account_id: The ID of the user account whose sessions to retrieve.
+
+        Returns:
+            A list of active user sessions belonging to the account.
+        """
+        normalized_account_id = normalize_uuid(value=user_account_id)
+        matching_users = [
+            user
+            for user in self.get_all_users()
+            if (
+                user.user_account_id is not None
+                and str(user.user_account_id) == normalized_account_id
+            )
+        ]
+        self._logger.debug(
+            "Retrieved users for user account ID '{}' ({} user(s) retrieved)",
+            normalized_account_id,
+            len(matching_users),
+        )
+        return matching_users
 
     @log_and_propagate_error_on_service_method
     def update_user_display_name_by_user_id(
@@ -129,27 +169,64 @@ class UsersService:
         return user
 
     @log_and_propagate_error_on_service_method
-    def login_user(self, username: str, password: str) -> User:
-        """Authenticates a user account and creates an active user session.
+    def create_user(
+        self,
+        username: str | None = None,
+        role: str | None = None,
+        user_account: UserAccountModel | None = None,
+        display_name: str | None = None,
+    ) -> User:
+        """Creates an active user session and registers it in the active users registry.
 
-        Emits a `USER_LOGGED_IN` event after successful login.
+        Account-backed sessions must pass `user_account` (and omit `username` and
+        `role`), whereas accountless sessions must pass `username` and `role` (and
+        omit `user_account`). Emits a `USER_LOGGED_IN` event after creating the session.
 
         Args:
-            username: The username of the account to authenticate.
-            password: The password of the account to authenticate.
+            username: The username for an accountless session. Must be non-empty.
+            role: The role assigned to an accountless session. Must be a registered
+                role.
+            user_account: Optional backing user account for an account-backed session.
+            display_name: Optional display name for the session. Defaults to
+                `username` when `None`.
 
         Returns:
             The newly created user session.
 
         Raises:
-            UserAccountAuthenticationError: If no account with the given username
-                exists, or if the password does not match.
+            ValueError: If both `user_account` and `username`/`role` are provided, or
+                if `user_account` is `None` without both `username` and `role`.
+            EmptyUserUsernameError: If the effective username is empty.
+            InvalidUserRoleError: If the effective role is not a registered role.
         """
-        user_account = server_singletons.user_accounts_service.authenticate_user_account_credentials(
-            username=username,
-            password=password,
-        )
-        user = User(user_account=user_account)
+        if user_account is not None:
+            if username is not None or role is not None:
+                raise ValueError(
+                    "Cannot specify `username` or `role` when `user_account` is provided.",
+                )
+            if not user_account.username:
+                raise EmptyUserUsernameError()
+            if user_account.role not in self._authorization_service.get_all_roles():
+                raise InvalidUserRoleError(role=user_account.role)
+            user = User(
+                user_account=user_account,
+                display_name=display_name,
+            )
+        else:
+            if username is None or role is None:
+                raise ValueError(
+                    "`username` and `role` are required when user_account is None.",
+                )
+            if not username:
+                raise EmptyUserUsernameError()
+            if role not in self._authorization_service.get_all_roles():
+                raise InvalidUserRoleError(role=role)
+            user = User(
+                username=username,
+                role=role,
+                display_name=display_name,
+            )
+
         self._users[str(user.user_id)] = user
 
         run_async_background_task(
@@ -165,10 +242,10 @@ class UsersService:
         return user
 
     @log_and_propagate_error_on_service_method
-    def logout_user_by_user_id(self, user_id: str | uuid.UUID) -> None:
+    def delete_user_by_user_id(self, user_id: str | uuid.UUID) -> None:
         """Ends a user session and removes it from the active users registry.
 
-        Emits a `USER_LOGGED_OUT` event after successful logout.
+        Emits a `USER_LOGGED_OUT` event after removing the session.
 
         Args:
             user_id: The ID of the user session to end.
@@ -191,7 +268,7 @@ class UsersService:
         self._logger.debug("- {!r}", deleted_user)
 
     @log_and_propagate_error_on_service_method
-    def logout_users_by_user_account_id(
+    def delete_users_by_user_account_id(
         self,
         user_account_id: str | uuid.UUID,
     ) -> list[User]:
@@ -203,12 +280,9 @@ class UsersService:
         Returns:
             The list of revoked user sessions.
         """
-        normalized_account_id = normalize_uuid(value=user_account_id)
-        revoked_users = [
-            user
-            for user in self.get_all_users()
-            if str(user.user_account.user_account_id) == normalized_account_id
-        ]
+        revoked_users = self.get_users_by_user_account_id(
+            user_account_id=user_account_id,
+        )
         for user in revoked_users:
-            self.logout_user_by_user_id(user_id=user.user_id)
+            self.delete_user_by_user_id(user_id=user.user_id)
         return revoked_users

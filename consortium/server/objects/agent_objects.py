@@ -1,6 +1,6 @@
 import asyncio
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from typing import TYPE_CHECKING, Any, get_type_hints
 
 from loguru import logger
@@ -32,7 +32,6 @@ from consortium.framework.signal_exceptions.agent_capabilties_signal_exception i
 from consortium.framework.signal_exceptions.options_signal_exceptions import (
     OptionValueValidationError as OptionValueValidationSignalError,
 )
-from consortium.server import server_singletons as server_singletons
 from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
     AgentCapabilityNotFoundError,
     AgentCapabilityOptionNotFoundError,
@@ -67,6 +66,11 @@ from consortium.server.utils import (
 )
 
 if TYPE_CHECKING:
+    from consortium.server.server_services import ComponentServices
+    from consortium.server.services.c2_types_service import C2TypesService
+    from consortium.server.services.events_service import EventsService
+    from consortium.server.services.listeners_service import ListenersService
+    from consortium.server.services.payloads_service import PayloadsService
     from consortium.server.services.task_runtime_service import TaskRuntimeService
     from consortium.server.services.tasks_service import TasksService
 
@@ -94,8 +98,13 @@ class _AgentParametersModel(BaseModel):
 class Agent:
     def __init__(
         self,
+        events_service: EventsService,
         tasks_service: TasksService,
         task_runtime_service: TaskRuntimeService,
+        listeners_service: ListenersService,
+        payloads_service: PayloadsService,
+        c2_types_service: C2TypesService,
+        get_component_services: Callable[[], ComponentServices],
         listener_id: str | uuid.UUID,
         payload_id: str | uuid.UUID | None = None,
         agent_type: str | None = None,
@@ -147,9 +156,7 @@ class Agent:
 
         # Check if the provided listener ID corresponds to an existing listener. This
         # will raise `ListenerNotFoundError` if it does not.
-        server_singletons.listeners_service.get_listener_by_listener_id(
-            listener_id=listener_id
-        )
+        listeners_service.get_listener_by_listener_id(listener_id=listener_id)
         # Store the listener ID privately we reference the listener via a property to
         # always get the latest state of the listener.
         self._listener_id = listener_id
@@ -167,7 +174,7 @@ class Agent:
             payload_id = normalize_uuid(value=payload_id)
 
             try:
-                payload = server_singletons.payloads_service.get_payload_by_resource_id(
+                payload = payloads_service.get_payload_by_resource_id(
                     resource_id=payload_id
                 )
                 self.agent_type = payload.agent_type
@@ -178,10 +185,8 @@ class Agent:
         # Attempt to resolve the agent type via the agent type if one was provided.
         if agent_type is not None:
             try:
-                self.agent_type = (
-                    server_singletons.c2_types_service.get_agent_type_by_name(
-                        agent_type_name=agent_type,
-                    )
+                self.agent_type = c2_types_service.get_agent_type_by_name(
+                    agent_type_name=agent_type,
                 )
             except AgentTypeNotFoundError:
                 raise AgentTypeResolutionError._due_to_agent_type_not_found_error(
@@ -211,8 +216,11 @@ class Agent:
         self.datetime_first_checked_in = utc_now()
         self.datetime_last_checked_in = utc_now()
 
+        self._events_service = events_service
         self._tasks_service = tasks_service
         self._task_runtime_service = task_runtime_service
+        self._listeners_service = listeners_service
+        self._get_component_services = get_component_services
         # By default, agents are considered ACTIVE when created. `self._status` is used
         # to track the reported status of the agent while the framework may
         # automatically infer other statuses such as ORPHANED or UNREACHABLE based on
@@ -261,7 +269,7 @@ class Agent:
             return None
 
         try:
-            return server_singletons.listeners_service.get_listener_by_listener_id(
+            return self._listeners_service.get_listener_by_listener_id(
                 listener_id=self._listener_id
             )
         except ListenerNotFoundError:
@@ -275,7 +283,7 @@ class Agent:
         if self._listener_id is None:
             return AgentStatus.UNREACHABLE
         try:
-            listener = server_singletons.listeners_service.get_listener_by_listener_id(
+            listener = self._listeners_service.get_listener_by_listener_id(
                 listener_id=self._listener_id
             )
         except ListenerNotFoundError:
@@ -1048,7 +1056,7 @@ class Agent:
 
             # Finally we fire the event to notify all event handlers that a task has
             # completed
-            await server_singletons.events_service.trigger_event(
+            await self._events_service.trigger_event(
                 event_type=EventType.AGENT_TASK_COMPLETED,
                 message=f"Agent {self} completed task {task} with status {task.status}",
                 data={
@@ -1107,7 +1115,7 @@ class Agent:
             )
             # Scheduled rather than awaited since a done callback cannot await.
             run_async_background_task(
-                coroutine=server_singletons.events_service.trigger_event(
+                coroutine=self._events_service.trigger_event(
                     event_type=EventType.AGENT_TASK_COMPLETED,
                     message=(
                         f"Agent {self} completed task {task} with status {task.status}"
@@ -1119,7 +1127,14 @@ class Agent:
                 )
             )
 
-        running_agent_capability = agent_capability(agent=self, task=task)
+        component_services = self._get_component_services()
+        previous_services = getattr(agent_capability, "_services", None)
+        agent_capability._services = component_services
+        try:
+            running_agent_capability = agent_capability(agent=self, task=task)
+        finally:
+            agent_capability._services = previous_services
+        running_agent_capability._services = component_services
         agent_capability_task = asyncio.create_task(
             _agent_capability_task_handler(
                 agent_capability=running_agent_capability,

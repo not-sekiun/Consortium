@@ -11,7 +11,6 @@ import urllib.parse
 
 import jwt
 
-import consortium.server.server_singletons as server_singletons
 from consortium.server.server_jwt_config import (
     JSON_WEB_TOKEN_ALGORITHMS,
     JSON_WEB_TOKEN_SECRET_KEY,
@@ -196,11 +195,11 @@ def access_token_of(client) -> str:
     )["sub"]
 
 
-def user_id_of(client) -> str:
+def user_id_of(client, services) -> str:
     # The ID of a logged-in client's session: the value tickets are bound to. Resolved
     # from the same access token the client authenticates its REST calls with, so a test
     # can mint a ticket for a client without going through the ticket endpoint.
-    user = server_singletons.users_service.get_user_by_access_token(
+    user = services.users_service.get_user_by_access_token(
         access_token_of(client),
     )
     return str(user.user_id)
@@ -221,7 +220,7 @@ async def open_with_ticket(ws, client) -> bool:
     return await ws.open(query_params={"ticket": await issue_ticket_over_http(client)})
 
 
-def outstanding_ticket_count() -> int:
+def outstanding_ticket_count(services) -> int:
     # Reaches into the ticket store so a test can assert that a rejected request minted
     # nothing at all, rather than only that it got an error response back.
-    return len(server_singletons.websocket_tickets_service._tickets)
+    return len(services.websocket_tickets_service._tickets)

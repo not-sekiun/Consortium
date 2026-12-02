@@ -6,6 +6,9 @@ Exception hierarchy:
         - [`UserNotFoundError`][consortium.server.exceptions.service_exceptions.users_service_exceptions.UserNotFoundError]
             - [`UserIDNotFoundError`][consortium.server.exceptions.service_exceptions.users_service_exceptions.UserIDNotFoundError]
             - [`UserAccessTokenNotFoundError`][consortium.server.exceptions.service_exceptions.users_service_exceptions.UserAccessTokenNotFoundError]
+        - [`UserManagementError`][consortium.server.exceptions.service_exceptions.users_service_exceptions.UserManagementError]
+            - [`EmptyUserUsernameError`][consortium.server.exceptions.service_exceptions.users_service_exceptions.EmptyUserUsernameError]
+            - [`InvalidUserRoleError`][consortium.server.exceptions.service_exceptions.users_service_exceptions.InvalidUserRoleError]
 """
 
 from consortium.server.exceptions.service_exceptions.base_service_exception import (
@@ -73,4 +76,38 @@ class UserAccessTokenNotFoundError(UserNotFoundError):
                 "Failed to find the requested user. No user found with the provided "
                 "access token."
             ),
+        )
+
+
+class UserManagementError(UsersServiceError):
+    """Raised when creating or updating a user session fails validation."""
+
+    code = "USER_MANAGEMENT_ERROR"
+
+
+class EmptyUserUsernameError(UserManagementError):
+    """Raised when attempting to create a user session with an empty username."""
+
+    code = "EMPTY_USER_USERNAME_ERROR"
+
+    def __init__(self) -> None:
+        super().__init__(
+            message=(
+                "Failed to create user session. The username cannot be an empty string."
+            ),
+        )
+
+
+class InvalidUserRoleError(UserManagementError):
+    """Raised when attempting to create a user session with an unrecognised role."""
+
+    code = "INVALID_USER_ROLE_ERROR"
+
+    def __init__(self, role: str) -> None:
+        super().__init__(
+            message=(
+                f"Failed to create user session. The role '{role}' is not a valid "
+                "user role."
+            ),
+            detail={"role": role},
         )

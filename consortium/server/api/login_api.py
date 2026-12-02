@@ -5,7 +5,6 @@ from fastapi.security import OAuth2PasswordRequestForm
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
-import consortium.server.server_singletons as server_singletons
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     BadRequestError,
 )
@@ -13,6 +12,7 @@ from consortium.server.exceptions.service_exceptions.user_accounts_service_excep
     UserAccountAuthenticationError,
 )
 from consortium.server.models.user_models import JSONWebTokenModel
+from consortium.server.server_dependencies import Services
 
 router = APIRouter(
     prefix="/api/login",
@@ -22,9 +22,6 @@ router = APIRouter(
     tags=["Login"],
 )
 limiter = Limiter(key_func=get_remote_address)
-
-_user_accounts_service = server_singletons.user_accounts_service
-_users_service = server_singletons.users_service
 
 
 @router.post(
@@ -41,11 +38,17 @@ _users_service = server_singletons.users_service
 async def login_to_server(
     request: Request,  # Declaring request here is necessary for the rate limiter
     form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
+    services: Services,
 ) -> JSONWebTokenModel | Response:
     try:
-        user = _users_service.login_user(
-            username=form_data.username,
-            password=form_data.password,
+        user_account = (
+            services.user_accounts_service.authenticate_user_account_credentials(
+                username=form_data.username,
+                password=form_data.password,
+            )
+        )
+        user = services.users_service.create_user(
+            user_account=user_account,
         )
         # Note: That if an already logged in user attempts to login again we return
         # another new JWT

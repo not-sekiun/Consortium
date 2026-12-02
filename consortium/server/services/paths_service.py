@@ -26,27 +26,32 @@ class PathsService:
     Attributes:
         consortium_root: The project root directory, resolved as the ancestor three
             levels above this service's module file.
+        server_data_directory: The directory holding mutable server state (config,
+            accounts, permissions, logs, assets, artifacts, and payloads). Defaults to
+            `data/server` under `consortium_root`.
         release_json_file: The release metadata JSON file under `data`. Its existence
             is validated by `_run_preflight_path_validations`.
-        server_config_json_file: The server configuration JSON file under `data/server`.
-            Not preflight-validated by this service: it is read directly by
-            `start_server.py` before this service is usable, so kept here only so
-            plugins and components have a single place to resolve it.
+        server_config_json_file: The server configuration JSON file under
+            `server_data_directory`. Not preflight-validated by this service: it is read
+            directly by `start_server.py` before this service is usable, so kept here
+            only so plugins and components have a single place to resolve it.
         logging_config_json_file: The logging configuration JSON file under
-            `data/server`. Not preflight-validated by this service, for the same reason
-            as `server_config_json_file` above.
-        user_accounts_json_file: The user accounts JSON file under `data/server`. Its
-            existence is validated by `_run_preflight_path_validations`.
-        role_permissions_json_file: The role permissions JSON file under `data/server`.
-            Its existence is validated by `_run_preflight_path_validations`.
-        server_logs_directory: The directory under `data/server` where server log files
-            are written.
-        assets_directory: The directory under `data/server` where asset resources are
-            stored.
-        artifacts_directory: The directory under `data/server` where artifact resources
-            are stored.
-        payloads_directory: The directory under `data/server` where payload resources
-            are stored.
+            `server_data_directory`. Not preflight-validated by this service, for the
+            same reason as `server_config_json_file` above.
+        user_accounts_json_file: The user accounts JSON file under
+            `server_data_directory`. Its existence is validated by
+            `_run_preflight_path_validations`.
+        role_permissions_json_file: The role permissions JSON file under
+            `server_data_directory`. Its existence is validated by
+            `_run_preflight_path_validations`.
+        server_logs_directory: The directory under `server_data_directory` where server
+            log files are written.
+        assets_directory: The directory under `server_data_directory` where asset
+            resources are stored.
+        artifacts_directory: The directory under `server_data_directory` where artifact
+            resources are stored.
+        payloads_directory: The directory under `server_data_directory` where payload
+            resources are stored.
         components_directory: The `consortium/components` directory holding user-created
             components that extend the framework.
         listeners_directory: The listeners subdirectory of the components directory.
@@ -72,7 +77,7 @@ class PathsService:
             directory.
     """
 
-    def __init__(self):
+    def __init__(self, server_data_directory: pathlib.Path | None = None) -> None:
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
@@ -94,6 +99,12 @@ class PathsService:
                 pathlib.Path(__file__).resolve().parents[3]
             )
 
+        self.server_data_directory: pathlib.Path = (
+            server_data_directory
+            if server_data_directory is not None
+            else self.consortium_root / "data" / "server"
+        )
+
         # Data file paths
         self.release_json_file: pathlib.Path = (
             self.consortium_root / "data" / "release.json"
@@ -102,33 +113,27 @@ class PathsService:
         # service is usable. Kept as an attribute regardless so plugins and components
         # have a single place to resolve it.
         self.server_config_json_file: pathlib.Path = (
-            self.consortium_root / "data" / "server" / "server_config.json"
+            self.server_data_directory / "server_config.json"
         )
         # Not preflight-validated here, for the same reason as server_config_json_file
         # above: read directly by start_server.py before this service is usable.
         self.logging_config_json_file: pathlib.Path = (
-            self.consortium_root / "data" / "server" / "logging_config.json"
+            self.server_data_directory / "logging_config.json"
         )
         self.user_accounts_json_file: pathlib.Path = (
-            self.consortium_root / "data" / "server" / "user_accounts.json"
+            self.server_data_directory / "user_accounts.json"
         )
         self.role_permissions_json_file: pathlib.Path = (
-            self.consortium_root / "data" / "server" / "role_permissions.json"
+            self.server_data_directory / "role_permissions.json"
         )
 
         # Data directory paths
-        self.server_logs_directory: pathlib.Path = (
-            self.consortium_root / "data" / "server" / "logs"
-        )
-        self.assets_directory: pathlib.Path = (
-            self.consortium_root / "data" / "server" / "assets"
-        )
+        self.server_logs_directory: pathlib.Path = self.server_data_directory / "logs"
+        self.assets_directory: pathlib.Path = self.server_data_directory / "assets"
         self.artifacts_directory: pathlib.Path = (
-            self.consortium_root / "data" / "server" / "artifacts"
+            self.server_data_directory / "artifacts"
         )
-        self.payloads_directory: pathlib.Path = (
-            self.consortium_root / "data" / "server" / "payloads"
-        )
+        self.payloads_directory: pathlib.Path = self.server_data_directory / "payloads"
 
         # Component directory paths
         self.components_directory: pathlib.Path = (
@@ -143,10 +148,8 @@ class PathsService:
 
         # Construction is deliberately side-effect free beyond resolving paths.
         # `_run_preflight_path_validations` is called by the server at boot instead (see
-        # `Server._server_startup_procedure`), not here, because
-        # `server_singletons.py` constructs `PathsService()` at import time: running
-        # filesystem validation from `__init__` would make importing this module able to
-        # abort the process.
+        # `Server._server_startup_procedure`), not here, so constructing `PathsService()`
+        # never aborts the process before startup checks run.
         self._logger.debug("Started {}", self)
 
     def __str__(self):

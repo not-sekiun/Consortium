@@ -37,11 +37,17 @@ from consortium.server.models.request_body_models import (
 )
 from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.objects.user_objects import User
-from consortium.server.server_dependencies import AuthorizeUserRequest, get_current_user
+from consortium.server.server_dependencies import (
+    AuthorizeUserRequest,
+    Services,
+    get_current_user,
+)
+from consortium.server.server_services import ServerServices
 
 
 def create_get_all_resources_endpoint(
-    get_all_resources_handler: Callable[[], list],
+    get_service: Callable[[ServerServices], Any],
+    get_all_resources_method_name: str,
     get_all_resources_permission: UserPermissions,
     response_model_class: type[RepositoryResourceModel] = RepositoryResourceModel,
 ) -> Callable:
@@ -50,6 +56,7 @@ def create_get_all_resources_endpoint(
     # return type annotation is declared in a path operation alongside a
     # `response_model` type parameter or `responses` dictionary parameter.
     async def get_all_repository_resources(
+        services: Services,
         _: Annotated[
             None,
             Depends(
@@ -57,6 +64,10 @@ def create_get_all_resources_endpoint(
             ),
         ],
     ):
+        get_all_resources_handler = getattr(
+            get_service(services),
+            get_all_resources_method_name,
+        )
         return [
             response_model_class.model_validate(repository_resource.to_json())
             for repository_resource in get_all_resources_handler()
@@ -66,12 +77,14 @@ def create_get_all_resources_endpoint(
 
 
 def create_get_resource_by_resource_id_endpoint(
-    get_resource_by_resource_id_handler: Callable[[str], Any],
+    get_service: Callable[[ServerServices], Any],
+    get_resource_by_resource_id_method_name: str,
     get_resource_by_resource_id_permission: UserPermissions,
     response_model_class: type[RepositoryResourceModel] = RepositoryResourceModel,
 ) -> Callable:
     async def get_repository_resource_by_resource_id(
         resource_id: UUID4,
+        services: Services,
         _: Annotated[
             None,
             Depends(
@@ -79,6 +92,10 @@ def create_get_resource_by_resource_id_endpoint(
             ),
         ],
     ):
+        get_resource_by_resource_id_handler = getattr(
+            get_service(services),
+            get_resource_by_resource_id_method_name,
+        )
         try:
             repository_resource = get_resource_by_resource_id_handler(str(resource_id))
         except svc_excs.ResourceNotFoundError as exc:
@@ -92,7 +109,8 @@ def create_get_resource_by_resource_id_endpoint(
 
 
 def create_download_resource_by_resource_id_endpoint(
-    get_resource_by_resource_id_handler: Callable[[str], Any],
+    get_service: Callable[[ServerServices], Any],
+    get_resource_by_resource_id_method_name: str,
     download_resource_by_resource_id_permission: UserPermissions,
 ) -> Callable:
     # Define this function synchronously because calling `shutil.make_archive()` in an
@@ -100,6 +118,7 @@ def create_download_resource_by_resource_id_endpoint(
     # endpoint should be run in a threadpool.
     def download_resource_by_resource_id(
         resource_id: UUID4,
+        services: Services,
         _: Annotated[
             None,
             Depends(
@@ -109,6 +128,10 @@ def create_download_resource_by_resource_id_endpoint(
             ),
         ],
     ) -> FileResponse:
+        get_resource_by_resource_id_handler = getattr(
+            get_service(services),
+            get_resource_by_resource_id_method_name,
+        )
         try:
             repository_resource = get_resource_by_resource_id_handler(str(resource_id))
         except svc_excs.ResourceNotFoundError as exc:
@@ -170,12 +193,14 @@ def create_download_resource_by_resource_id_endpoint(
 
 
 def create_upload_resource_endpoint(
-    create_file_handler: Callable[..., Any],
-    create_directory_handler: Callable[..., Any],
+    get_service: Callable[[ServerServices], Any],
+    create_file_method_name: str,
+    create_directory_method_name: str,
     upload_resource_permission: UserPermissions,
     response_model_class: type[RepositoryResourceModel] = RepositoryResourceModel,
 ) -> Callable:
     async def upload_repository_resource(
+        services: Services,
         _: Annotated[
             None,
             Depends(
@@ -190,6 +215,9 @@ def create_upload_resource_endpoint(
         uploading_user: Annotated[User, Depends(get_current_user)],
         upload_asset_request_body: Annotated[UploadAssetRequestBodyModel, Form()],
     ):
+        service = get_service(services)
+        create_file_handler = getattr(service, create_file_method_name)
+        create_directory_handler = getattr(service, create_directory_method_name)
         file = upload_asset_request_body.file
         name = upload_asset_request_body.name
         description = upload_asset_request_body.description
@@ -248,7 +276,7 @@ def create_upload_resource_endpoint(
                     archive_file_format=file_format_to_format_string[file_extension],
                     name=name if name else file.filename,
                     description=description if description else "",
-                    user_account_id=uploading_user.user_account.user_account_id,
+                    user_account_id=uploading_user.user_account_id,
                 )
                 if inspect.isawaitable(resource):
                     resource = await resource
@@ -259,7 +287,7 @@ def create_upload_resource_endpoint(
                 content=file.file,
                 name=name if name else file.filename,
                 description=description if description else "",
-                user_account_id=uploading_user.user_account.user_account_id,
+                user_account_id=uploading_user.user_account_id,
             )
             if inspect.isawaitable(resource):
                 resource = await resource
@@ -270,7 +298,8 @@ def create_upload_resource_endpoint(
 
 
 def create_update_resource_by_resource_id_endpoint(
-    update_resource_by_resource_id_handler: Callable[..., Any],
+    get_service: Callable[[ServerServices], Any],
+    update_resource_by_resource_id_method_name: str,
     update_resource_by_resource_id_permission: UserPermissions,
     response_model_class: type[RepositoryResourceModel] = RepositoryResourceModel,
 ) -> Callable:
@@ -280,6 +309,7 @@ def create_update_resource_by_resource_id_endpoint(
     # from the request body.
     async def update_repository_resource_by_resource_id(
         resource_id: UUID4,
+        services: Services,
         _: Annotated[
             None,
             Depends(
@@ -288,6 +318,10 @@ def create_update_resource_by_resource_id_endpoint(
         ],
         update_repository_resource_request_body: UpdateRepositoryResourceRequestBodyModel,
     ):
+        update_resource_by_resource_id_handler = getattr(
+            get_service(services),
+            update_resource_by_resource_id_method_name,
+        )
         try:
             repository_resource = update_resource_by_resource_id_handler(
                 resource_id=str(resource_id),
@@ -306,11 +340,13 @@ def create_update_resource_by_resource_id_endpoint(
 
 
 def create_delete_resource_by_resource_id_endpoint(
-    delete_resource_by_resource_id_handler: Callable[[str], None],
+    get_service: Callable[[ServerServices], Any],
+    delete_resource_by_resource_id_method_name: str,
     delete_resource_by_resource_id_permission: UserPermissions,
 ) -> Callable:
     async def delete_repository_resource_by_resource_id(
         resource_id: UUID4,
+        services: Services,
         _: Annotated[
             None,
             Depends(
@@ -320,6 +356,10 @@ def create_delete_resource_by_resource_id_endpoint(
             ),
         ],
     ):
+        delete_resource_by_resource_id_handler = getattr(
+            get_service(services),
+            delete_resource_by_resource_id_method_name,
+        )
         try:
             result = delete_resource_by_resource_id_handler(str(resource_id))
             if inspect.isawaitable(result):

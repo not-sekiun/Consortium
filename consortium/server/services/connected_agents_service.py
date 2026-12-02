@@ -21,6 +21,7 @@ from consortium.server.utils import (
 
 if TYPE_CHECKING:
     from consortium.server.objects.agent_objects import Agent
+    from consortium.server.services.agents_service import AgentsService
 
 
 class ConnectedAgentsService:
@@ -35,12 +36,13 @@ class ConnectedAgentsService:
     results.
     """
 
-    def __init__(self, listener_id: uuid.UUID):
-        # Importing here to avoid circular imports.
-        import consortium.server.server_singletons as server_singletons
-
+    def __init__(
+        self,
+        listener_id: uuid.UUID,
+        agents_service: AgentsService,
+    ) -> None:
         self._listener_id = listener_id
-        self._agents_service = server_singletons.agents_service
+        self._agents_service = agents_service
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )

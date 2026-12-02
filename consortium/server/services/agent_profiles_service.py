@@ -3,7 +3,6 @@ import uuid
 
 from loguru import logger
 
-import consortium.server.server_singletons as server_singletons
 from consortium.framework._core.framework_exceptions.agent_templates_framework_exceptions import (
     AgentTemplatesFrameworkError,
 )
@@ -14,14 +13,11 @@ from consortium.server.exceptions.service_exceptions.agent_profiles_service_exce
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.c2_profile_objects import AgentProfile
-from consortium.server.services.component_loader_services.agent_profile_loader_service import (
-    AgentProfileLoaderService,
-)
+from consortium.server.services.c2_types_service import C2TypesService
 from consortium.server.services.component_registry_services.agent_profile_registry_service import (
     AgentProfileRegistryService,
 )
 from consortium.server.services.paths_service import PathsService
-from consortium.server.services.release_service import ReleaseService
 from consortium.server.utils import (
     log_and_propagate_error_on_service_method,
     normalize_uuid,
@@ -35,18 +31,13 @@ from consortium.server.utils import (
 class AgentProfilesService:
     def __init__(
         self,
-        release_service: ReleaseService,
         paths_service: PathsService,
+        agent_profile_registry_service: AgentProfileRegistryService,
+        c2_types_service: C2TypesService,
     ) -> None:
         self._agents_directory = paths_service.agents_directory
-        self._agent_profile_loader_service = AgentProfileLoaderService(
-            paths_service=paths_service,
-            release_service=release_service,
-        )
-        self._agent_profile_registry_service = AgentProfileRegistryService(
-            component_loader_service=self._agent_profile_loader_service,
-            component_framework_directory=self._agents_directory,
-        )
+        self._agent_profile_registry_service = agent_profile_registry_service
+        self._c2_types_service = c2_types_service
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
@@ -204,8 +195,8 @@ class AgentProfilesService:
         agent_profile = await self._agent_profile_registry_service.load_component(
             component=agent_profile,
         )
-        server_singletons.c2_types_service._resolve_agent_type_references()
-        server_singletons.c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles()
+        self._c2_types_service._resolve_agent_type_references()
+        self._c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles()
         self._logger.debug("Loaded agent profile: {}", agent_profile)
 
     @log_and_propagate_error_on_service_method
@@ -275,8 +266,8 @@ class AgentProfilesService:
                 str(directory),
             )
         else:
-            server_singletons.c2_types_service._resolve_agent_type_references()
-            server_singletons.c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles()
+            self._c2_types_service._resolve_agent_type_references()
+            self._c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles()
         self._logger.debug("Loaded agent profile: {}", agent_profile)
         return agent_profile
 
@@ -302,7 +293,7 @@ class AgentProfilesService:
                 component_id=agent_profile_id,
             )
         )
-        server_singletons.c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles()
+        self._c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles()
         self._logger.info("Unloaded agent profile: {}", agent_profile)
         self._logger.debug("Unloaded agent profile: {!r}", agent_profile)
 
@@ -377,8 +368,8 @@ class AgentProfilesService:
                 agent_profile_id,
             )
         else:
-            server_singletons.c2_types_service._resolve_agent_type_references()
-            server_singletons.c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles()
+            self._c2_types_service._resolve_agent_type_references()
+            self._c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles()
         self._logger.info("Reloaded agent profile: {}", agent_profile)
         self._logger.debug("Reloaded agent profile: {!r}", agent_profile)
         return agent_profile

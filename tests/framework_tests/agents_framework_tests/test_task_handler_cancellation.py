@@ -1,5 +1,6 @@
 import asyncio
 import uuid
+from unittest.mock import MagicMock
 
 import pytest
 from loguru import logger
@@ -10,7 +11,6 @@ from consortium.framework.agents.agent_message_models import (
 )
 from consortium.framework.agents.agent_outcomes import Failure, Success
 from consortium.framework.event_hooks.event_type import EventType
-from consortium.server import server_singletons
 from consortium.server.objects.agent_objects import Agent
 from consortium.server.objects.task_objects import Task, TaskState
 from consortium.server.services.task_runtime_service import TaskRuntimeService
@@ -102,14 +102,8 @@ class _FailingCapability(_StubCapability):
 
 
 @pytest.fixture
-def events_service(monkeypatch):
-    recording_events_service = _RecordingEventsService()
-    # The handler reaches the events service through the singletons module rather than
-    # through the agent, so it has to be replaced there.
-    monkeypatch.setattr(
-        server_singletons, "events_service", recording_events_service, raising=False
-    )
-    return recording_events_service
+def events_service():
+    return _RecordingEventsService()
 
 
 @pytest.fixture
@@ -122,20 +116,24 @@ def warnings_and_errors():
     logger.remove(sink_id)
 
 
-def _make_agent() -> Agent:
+def _make_agent(events_service=None) -> Agent:
     # A bare instance wired with only what the handler and record store need. A fully
     # constructed Agent requires a configured listener, payload and agent type.
+    if events_service is None:
+        events_service = _RecordingEventsService()
     task_runtime_service = TaskRuntimeService()
     tasks_service = TasksService(
-        events_service=_RecordingEventsService(),
+        events_service=events_service,
         task_runtime_service=task_runtime_service,
     )
     agent = Agent.__new__(Agent)
     agent.agent_id = uuid.uuid4()
     agent.name = "mock-agent"
     agent.logger = logger
+    agent._events_service = events_service
     agent._tasks_service = tasks_service
     agent._task_runtime_service = task_runtime_service
+    agent._get_component_services = lambda: MagicMock()
     agent._outbox_activity = asyncio.Condition()
     agent._new_task_started_event = asyncio.Event()
     return agent
@@ -167,7 +165,7 @@ async def _settle(handler: asyncio.Task) -> None:
 async def test_capability_that_propagates_cancellation_keeps_the_teardown_outcome(
     events_service,
 ):
-    agent = _make_agent()
+    agent = _make_agent(events_service=events_service)
     task, handler = await _start(agent, _PropagatingCapability)
 
     agent._tasks_service._error_pending_tasks_for_agent(
@@ -186,7 +184,7 @@ async def test_capability_that_propagates_cancellation_keeps_the_teardown_outcom
 async def test_capability_that_swallows_cancellation_cannot_overwrite_teardown(
     events_service,
 ):
-    agent = _make_agent()
+    agent = _make_agent(events_service=events_service)
     task, handler = await _start(agent, _SwallowingCapability)
 
     agent._tasks_service._error_pending_tasks_for_agent(
@@ -253,7 +251,7 @@ async def test_capability_that_swallows_cancellation_then_raises_does_not_double
 async def test_deleting_a_task_stops_a_capability_that_swallows_cancellation(
     events_service,
 ):
-    agent = _make_agent()
+    agent = _make_agent(events_service=events_service)
     task, handler = await _start(agent, _SwallowingCapability)
 
     await agent._tasks_service.delete_task_by_task_id(task_id=task.task_id)
@@ -270,7 +268,7 @@ async def test_deleting_a_task_stops_a_capability_that_swallows_cancellation(
 
 
 async def test_handler_completing_normally_transitions_and_announces(events_service):
-    agent = _make_agent()
+    agent = _make_agent(events_service=events_service)
     task, handler = await _start(agent, _ImmediateCapability)
 
     await _settle(handler)
@@ -287,7 +285,7 @@ async def test_handler_completing_normally_transitions_and_announces(events_serv
 
 
 async def test_handler_reports_a_deliberate_failure_as_failed(events_service):
-    agent = _make_agent()
+    agent = _make_agent(events_service=events_service)
     task, handler = await _start(agent, _FailingCapability)
 
     await _settle(handler)
@@ -299,7 +297,7 @@ async def test_handler_reports_a_deliberate_failure_as_failed(events_service):
 async def test_completion_that_lands_before_a_delete_still_announces(events_service):
     # The handler finished and the task genuinely succeeded, so the completion is
     # factually true even though the operator deleted the record immediately after.
-    agent = _make_agent()
+    agent = _make_agent(events_service=events_service)
     task, handler = await _start(agent, _ImmediateCapability)
     await _settle(handler)
 

@@ -16,7 +16,7 @@ class UserModel(BaseModel):
     username: str
     display_name: str
     role: str = Field(examples=["string"])
-    user_account: UserAccountReferenceModel
+    user_account: UserAccountReferenceModel | None = None
     datetime_connected: datetime = Field(
         default_factory=utc_now,
         examples=["string"],

@@ -1,5 +1,6 @@
 import uuid
 
+import httpx
 import pytest
 
 from tests.api_tests.common_json_response_schemas import (
@@ -506,3 +507,126 @@ async def test_update_user_account_by_id_with_duplicate_username(admin_client):
         expected_json_schema=USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR_JSON_SCHEMA,
         expected_status_code=409,
     )
+
+
+@pytest.mark.usefixtures("restore_default_user_accounts_after_test")
+async def test_update_own_password_keeps_current_session_and_revokes_other_sessions(
+    app,
+    services,
+    operator_client,
+):
+    """PATCH /api/user-accounts/me password change keeps caller active and revokes peers."""
+    operator_account = services.user_accounts_service.get_user_account_by_username(
+        username="operator",
+    )
+    second_session = services.users_service.create_user(user_account=operator_account)
+    second_client = httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        headers={
+            "Authorization": (
+                f"Bearer {second_session.json_web_token.to_json()['access_token']}"
+            ),
+        },
+    )
+    try:
+        assert (await second_client.get("/api/users/me")).status_code == 200
+
+        patch_response = await operator_client.patch(
+            "/api/user-accounts/me",
+            json={
+                "password": {
+                    "old_password": "operator",
+                    "new_password": uuid.uuid4().hex,
+                },
+            },
+        )
+        assert patch_response.status_code == 200
+        assert (await operator_client.get("/api/users/me")).status_code == 200
+        assert (await second_client.get("/api/users/me")).status_code == 401
+    finally:
+        await second_client.aclose()
+
+
+@pytest.mark.usefixtures("restore_default_user_accounts_after_test")
+async def test_update_other_user_account_password_revokes_all_target_sessions(
+    admin_client,
+    operator_client,
+):
+    """PATCH /api/user-accounts/{id} password change revokes all sessions of target."""
+    operator_account = (await operator_client.get("/api/user-accounts/me")).json()
+    patch_response = await admin_client.patch(
+        f"/api/user-accounts/{operator_account['user_account_id']}",
+        json={"password": uuid.uuid4().hex},
+    )
+    assert patch_response.status_code == 200
+    assert (await operator_client.get("/api/users/me")).status_code == 401
+
+
+@pytest.mark.usefixtures("restore_default_user_accounts_after_test")
+async def test_update_own_username_keeps_session_and_updates_user_view(
+    operator_client,
+):
+    """PATCH /api/user-accounts/me username change keeps session and updates /users/me."""
+    new_username = f"operator-{uuid.uuid4().hex[:8]}"
+    patch_response = await operator_client.patch(
+        "/api/user-accounts/me",
+        json={"username": new_username},
+    )
+    assert patch_response.status_code == 200
+    me_response = await operator_client.get("/api/users/me")
+    assert me_response.status_code == 200
+    assert me_response.json()["username"] == new_username
+    assert me_response.json()["user_account"]["username"] == new_username
+
+
+@pytest.mark.usefixtures("restore_default_user_accounts_after_test")
+async def test_update_user_account_role_revokes_all_target_sessions(
+    admin_client,
+    operator_client,
+):
+    """PATCH /api/user-accounts/{id} role change revokes all sessions of target."""
+    operator_account = (await operator_client.get("/api/user-accounts/me")).json()
+    patch_response = await admin_client.patch(
+        f"/api/user-accounts/{operator_account['user_account_id']}",
+        json={"role": "SPECTATOR"},
+    )
+    assert patch_response.status_code == 200
+    assert (await operator_client.get("/api/users/me")).status_code == 401
+
+
+@pytest.mark.usefixtures("restore_default_user_accounts_after_test")
+async def test_update_own_unchanged_password_leaves_peer_sessions_active(
+    app,
+    services,
+    operator_client,
+):
+    """PATCH /api/user-accounts/me with unchanged password leaves peer sessions active."""
+    operator_account = services.user_accounts_service.get_user_account_by_username(
+        username="operator",
+    )
+    second_session = services.users_service.create_user(user_account=operator_account)
+    second_client = httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        headers={
+            "Authorization": (
+                f"Bearer {second_session.json_web_token.to_json()['access_token']}"
+            ),
+        },
+    )
+    try:
+        patch_response = await operator_client.patch(
+            "/api/user-accounts/me",
+            json={
+                "password": {
+                    "old_password": "operator",
+                    "new_password": "operator",
+                },
+            },
+        )
+        assert patch_response.status_code == 200
+        assert (await operator_client.get("/api/users/me")).status_code == 200
+        assert (await second_client.get("/api/users/me")).status_code == 200
+    finally:
+        await second_client.aclose()

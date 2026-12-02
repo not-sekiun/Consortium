@@ -3,7 +3,6 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from pydantic import UUID4
 
-import consortium.server.server_singletons as server_singletons
 from consortium.server.exceptions.api_exceptions import (
     user_accounts_api_exceptions as api_excs,
 )
@@ -34,7 +33,11 @@ from consortium.server.models.union_response_models import (
 from consortium.server.models.user_account_models import UserAccountModel
 from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.objects.user_objects import User
-from consortium.server.server_dependencies import AuthorizeUserRequest, get_current_user
+from consortium.server.server_dependencies import (
+    AuthorizeUserRequest,
+    Services,
+    get_current_user,
+)
 
 router = APIRouter(
     prefix="/api/user-accounts",
@@ -46,9 +49,6 @@ router = APIRouter(
     },
     tags=["User Accounts"],
 )
-
-_user_accounts_service = server_singletons.user_accounts_service
-_users_service = server_singletons.users_service
 
 _user_account_not_found_error = api_excs.UserAccountNotFoundError(
     user_account_id="<user_account_id>",
@@ -64,6 +64,21 @@ _invalid_uuid_error = InvalidUUIDError(
 )
 
 
+def _revoke_other_account_sessions(
+    users_service,
+    user_account_id,
+    excluded_user_id,
+) -> None:
+    for active_user in users_service.get_users_by_user_account_id(
+        user_account_id=user_account_id,
+    ):
+        if active_user.user_id == excluded_user_id:
+            continue
+        users_service.delete_user_by_user_id(
+            user_id=active_user.user_id,
+        )
+
+
 @router.get(
     "/all",
     responses={
@@ -71,28 +86,47 @@ _invalid_uuid_error = InvalidUUIDError(
     },
 )
 async def get_all_user_accounts(
+    services: Services,
     _: Annotated[
         None,
         Depends(AuthorizeUserRequest(UserPermissions.READ_ALL_USER_ACCOUNTS)),
     ],
 ) -> list[UserAccountModel]:
-    return _user_accounts_service.get_all_user_accounts()
+    return services.user_accounts_service.get_all_user_accounts()
 
 
 @router.get(
     "/me",
     responses={
         200: {"model": UserAccountModel},
+        404: {
+            "model": _user_account_not_found_error.to_pydantic_model(),
+        },
     },
 )
 async def get_own_user_account(
     user: Annotated[User, Depends(get_current_user)],
+    services: Services,
     _: Annotated[
         None,
         Depends(AuthorizeUserRequest(UserPermissions.READ_OWN_USER_ACCOUNT)),
     ],
 ) -> UserAccountModel:
-    return user.user_account
+    # The current session is a user session that is not backed by a user account. User
+    # sessions can be created independently of any user account or be linked to an
+    # existing server user account (`users_service.create_user`). This is intentional
+    # as it allows plugins to implement custom login flows.
+    if user.user_account_id is None:
+        raise api_excs.UserAccountNotFoundError(user_account_id="")
+    user_account_id = str(user.user_account_id)
+    try:
+        return services.user_accounts_service.get_user_account_by_user_account_id(
+            user_account_id=user_account_id,
+        )
+    except svc_excs.UserAccountIDNotFoundError:
+        raise api_excs.UserAccountNotFoundError(
+            user_account_id=user_account_id,
+        ) from None
 
 
 @router.get(
@@ -109,6 +143,7 @@ async def get_own_user_account(
 )
 async def get_user_account_by_user_account_id(
     user_account_id: UUID4,
+    services: Services,
     _: Annotated[
         None,
         Depends(
@@ -117,7 +152,7 @@ async def get_user_account_by_user_account_id(
     ],
 ) -> UserAccountModel:
     try:
-        return _user_accounts_service.get_user_account_by_user_account_id(
+        return services.user_accounts_service.get_user_account_by_user_account_id(
             user_account_id=str(user_account_id),
         )
     except svc_excs.UserAccountIDNotFoundError:
@@ -139,6 +174,7 @@ async def get_user_account_by_user_account_id(
 )
 async def create_user_account(
     create_user_account_request_body: CreateUserAccountRequestBodyModel,
+    services: Services,
     _: Annotated[
         None,
         Depends(AuthorizeUserRequest(UserPermissions.CREATE_USER_ACCOUNT)),
@@ -149,7 +185,7 @@ async def create_user_account(
     role = create_user_account_request_body.role
 
     try:
-        new_user_account = _user_accounts_service.create_user_account(
+        new_user_account = services.user_accounts_service.create_user_account(
             username=username,
             password=password,
             role=role,
@@ -171,7 +207,7 @@ async def create_user_account(
             consortium_exception=exc,
         ) from None
     try:
-        _user_accounts_service.write_framework_user_accounts()
+        services.user_accounts_service.write_framework_user_accounts()
     except svc_excs.UserAccountsFileError:
         raise InternalServerError() from None
 
@@ -192,17 +228,22 @@ async def create_user_account(
 async def update_own_user_account(
     request_data: UpdateOwnUserAccountRequestDataModel,
     user: Annotated[User, Depends(get_current_user)],
+    services: Services,
     _: Annotated[
         None,
         Depends(AuthorizeUserRequest(UserPermissions.UPDATE_OWN_USER_ACCOUNT)),
     ],
 ) -> UserAccountModel:
     # It is possible for the user account to not be found if it was deleted while the
-    # user was logged in.
-    user_account_id = str(user.user_account.user_account_id)
+    # user was logged in, or for a user session to not have a backing account.
+    if user.user_account_id is None:
+        raise api_excs.UserAccountNotFoundError(user_account_id="")
+    user_account_id = str(user.user_account_id)
     try:
-        user_account = _user_accounts_service.get_user_account_by_user_account_id(
-            user_account_id=user_account_id,
+        user_account = (
+            services.user_accounts_service.get_user_account_by_user_account_id(
+                user_account_id=user_account_id,
+            )
         )
     except svc_excs.UserAccountIDNotFoundError:
         raise api_excs.UserAccountNotFoundError(
@@ -211,10 +252,14 @@ async def update_own_user_account(
     if request_data.password is not None:
         if request_data.password.old_password != user_account.password:
             raise api_excs.UserAccountAuthenticationError()
+    password_changed = (
+        request_data.password is not None
+        and request_data.password.new_password != user_account.password
+    )
 
     try:
         updated_user_account = (
-            _user_accounts_service.update_user_account_by_user_account_id(
+            services.user_accounts_service.update_user_account_by_user_account_id(
                 user_account_id=user_account_id,
                 username=request_data.username,
                 password=request_data.password.new_password
@@ -235,9 +280,16 @@ async def update_own_user_account(
             consortium_exception=exc,
         ) from None
 
+    if password_changed:
+        _revoke_other_account_sessions(
+            users_service=services.users_service,
+            user_account_id=updated_user_account.user_account_id,
+            excluded_user_id=user.user_id,
+        )
+
     # Write the updated user accounts data to disk.
     try:
-        _user_accounts_service.write_framework_user_accounts()
+        services.user_accounts_service.write_framework_user_accounts()
     except svc_excs.UserAccountsFileError:
         raise InternalServerError() from None
 
@@ -257,6 +309,8 @@ async def update_own_user_account(
 async def update_user_account_by_user_account_id(
     user_account_id: UUID4,
     request_data: UpdateUserAccountByUserAccountIDRequestDataModel,
+    user: Annotated[User, Depends(get_current_user)],
+    services: Services,
     _: Annotated[
         None,
         Depends(
@@ -267,8 +321,28 @@ async def update_user_account_by_user_account_id(
     ],
 ) -> UserAccountModel:
     try:
+        existing_user_account = (
+            services.user_accounts_service.get_user_account_by_user_account_id(
+                user_account_id=str(user_account_id),
+            )
+        )
+    except svc_excs.UserAccountIDNotFoundError:
+        raise api_excs.UserAccountNotFoundError(
+            user_account_id=str(user_account_id),
+        ) from None
+
+    role_changed = (
+        request_data.role is not None
+        and request_data.role != existing_user_account.role
+    )
+    password_changed = (
+        request_data.password is not None
+        and request_data.password != existing_user_account.password
+    )
+
+    try:
         updated_user_account = (
-            _user_accounts_service.update_user_account_by_user_account_id(
+            services.user_accounts_service.update_user_account_by_user_account_id(
                 user_account_id=str(user_account_id),
                 username=request_data.username,
                 password=request_data.password,
@@ -296,9 +370,20 @@ async def update_user_account_by_user_account_id(
             user_account_id=str(user_account_id),
         ) from None
 
+    if role_changed:
+        services.users_service.delete_users_by_user_account_id(
+            user_account_id=updated_user_account.user_account_id,
+        )
+    elif password_changed:
+        _revoke_other_account_sessions(
+            users_service=services.users_service,
+            user_account_id=updated_user_account.user_account_id,
+            excluded_user_id=user.user_id,
+        )
+
     # Write the updated user accounts data to disk.
     try:
-        _user_accounts_service.write_framework_user_accounts()
+        services.user_accounts_service.write_framework_user_accounts()
     except svc_excs.UserAccountsFileError:
         raise InternalServerError() from None
 
@@ -318,6 +403,7 @@ async def update_user_account_by_user_account_id(
 )
 async def delete_user_account_by_user_account_id(
     user_account_id: UUID4,
+    services: Services,
     _: Annotated[
         None,
         Depends(
@@ -328,7 +414,7 @@ async def delete_user_account_by_user_account_id(
     ],
 ) -> None:
     try:
-        _user_accounts_service.delete_user_account_by_user_account_id(
+        services.user_accounts_service.delete_user_account_by_user_account_id(
             user_account_id=str(user_account_id),
         )
     except svc_excs.UserAccountIDNotFoundError:
@@ -338,6 +424,6 @@ async def delete_user_account_by_user_account_id(
 
     # Write the updated user accounts data to disk.
     try:
-        _user_accounts_service.write_framework_user_accounts()
+        services.user_accounts_service.write_framework_user_accounts()
     except svc_excs.UserAccountsFileError:
         raise InternalServerError() from None

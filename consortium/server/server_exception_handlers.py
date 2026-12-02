@@ -18,7 +18,7 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
 from consortium.server.exceptions.api_exceptions.pydantic_validation_api_exceptions import (
     InvalidUUIDError,
 )
-from consortium.server.server_dependencies import is_user_logged_in
+from consortium.server.utils import is_user_logged_in
 
 
 # There isn't a good way to add exception handlers from a separate file, so this is a

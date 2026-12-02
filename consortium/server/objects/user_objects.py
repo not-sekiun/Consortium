@@ -34,21 +34,55 @@ class JSONWebToken:
 
 
 class User:
-    def __init__(self, user_account: UserAccountModel):
-        self.user_account = user_account
+    def __init__(
+        self,
+        username: str | None = None,
+        role: str | None = None,
+        user_account: UserAccountModel | None = None,
+        display_name: str | None = None,
+    ) -> None:
+        if user_account is not None:
+            if username is not None or role is not None:
+                raise ValueError(
+                    "Cannot specify username or role when user_account is provided.",
+                )
+            self.user_account: UserAccountModel | None = user_account
+            self._username: str | None = None
+            self._role: str | None = None
+        else:
+            if username is None or role is None:
+                raise ValueError(
+                    "username and role are required when user_account is None.",
+                )
+            self.user_account = None
+            self._username = username
+            self._role = role
+
         self.user_id = uuid.uuid4()
-        self.display_name = user_account.username
+        self.display_name = display_name if display_name is not None else self.username
         self.datetime_connected = utc_now()
         self.datetime_last_active = self.datetime_connected
         self.json_web_token = JSONWebToken()
 
     @property
     def username(self) -> str:
-        return self.user_account.username
+        if self.user_account is not None:
+            return self.user_account.username
+        assert self._username is not None
+        return self._username
 
     @property
     def role(self) -> str:
-        return self.user_account.role
+        if self.user_account is not None:
+            return self.user_account.role
+        assert self._role is not None
+        return self._role
+
+    @property
+    def user_account_id(self) -> uuid.UUID | None:
+        if self.user_account is not None:
+            return self.user_account.user_account_id
+        return None
 
     def to_json(self):
         return {
@@ -56,10 +90,14 @@ class User:
             "username": self.username,
             "display_name": self.display_name,
             "role": self.role,
-            "user_account": {
-                "user_account_id": str(self.user_account.user_account_id),
-                "username": self.user_account.username,
-            },
+            "user_account": (
+                {
+                    "user_account_id": str(self.user_account.user_account_id),
+                    "username": self.user_account.username,
+                }
+                if self.user_account is not None
+                else None
+            ),
             "datetime_connected": self.datetime_connected,
             "datetime_last_active": self.datetime_last_active,
         }
@@ -68,4 +106,11 @@ class User:
         return f"'{self.username}' ({self.user_id})"
 
     def __repr__(self) -> str:
-        return f"User(user_account={self.user_account!r})"
+        return (
+            f"User("
+            f"username={self.username!r}, "
+            f"role={self.role!r}, "
+            f"user_account={self.user_account!r}, "
+            f"display_name={self.display_name!r}"
+            f")"
+        )

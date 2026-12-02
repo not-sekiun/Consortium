@@ -1,6 +1,6 @@
 import uuid
-from collections.abc import AsyncGenerator
-from typing import Any
+from collections.abc import AsyncGenerator, Callable
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
@@ -18,7 +18,10 @@ from consortium.server.exceptions.service_exceptions.agents_service_exceptions i
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.agent_objects import Agent
 from consortium.server.objects.task_objects import Task
+from consortium.server.services.c2_types_service import C2TypesService
 from consortium.server.services.events_service import EventsService
+from consortium.server.services.listeners_service import ListenersService
+from consortium.server.services.payloads_service import PayloadsService
 from consortium.server.services.task_runtime_service import TaskRuntimeService
 from consortium.server.services.tasks_service import TasksService
 from consortium.server.utils import (
@@ -28,6 +31,9 @@ from consortium.server.utils import (
     utc_now,
 )
 
+if TYPE_CHECKING:
+    from consortium.server.server_services import ComponentServices
+
 
 class AgentsService:
     def __init__(
@@ -35,10 +41,18 @@ class AgentsService:
         events_service: EventsService,
         tasks_service: TasksService,
         task_runtime_service: TaskRuntimeService,
-    ):
+        listeners_service: ListenersService,
+        payloads_service: PayloadsService,
+        c2_types_service: C2TypesService,
+        get_component_services: Callable[[], ComponentServices],
+    ) -> None:
         self._events_service = events_service
         self._tasks_service = tasks_service
         self._task_runtime_service = task_runtime_service
+        self._listeners_service = listeners_service
+        self._payloads_service = payloads_service
+        self._c2_types_service = c2_types_service
+        self._get_component_services = get_component_services
         self._agents = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
@@ -149,8 +163,13 @@ class AgentsService:
             agent_data = registration_message.agent_data
 
         agent = Agent(
+            events_service=self._events_service,
             tasks_service=self._tasks_service,
             task_runtime_service=self._task_runtime_service,
+            listeners_service=self._listeners_service,
+            payloads_service=self._payloads_service,
+            c2_types_service=self._c2_types_service,
+            get_component_services=self._get_component_services,
             listener_id=listener_id,
             payload_id=payload_id,
             agent_type=agent_type,

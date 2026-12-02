@@ -1,6 +1,5 @@
 import pytest
 
-import consortium.server.server_singletons as server_singletons
 from tests.api_tests.common_json_response_schemas import (
     FORBIDDEN_ERROR_JSON_SCHEMA,
     INVALID_UUID_ERROR_JSON_SCHEMA,
@@ -109,11 +108,11 @@ async def test_update_artifact_by_invalid_uuid_returns_422(admin_client):
     )
 
 
-async def test_update_artifact_updates_name_and_description(admin_client):
+async def test_update_artifact_updates_name_and_description(admin_client, services):
     """PATCH /api/artifacts/{id} updates the artifact's name and description."""
     # No artifact upload endpoint is exposed, so seed one through the service. The
     # artifacts repository is redirected to a throwaway directory for the test session.
-    artifact = await server_singletons.artifacts_service.create_artifact_file(
+    artifact = await services.artifacts_service.create_artifact_file(
         content=b"artifact content",
         name="original",
         description="original description",
@@ -136,9 +135,11 @@ async def test_update_artifact_updates_name_and_description(admin_client):
     await admin_client.delete(f"/api/artifacts/{artifact_id}")
 
 
-async def test_update_artifact_does_not_update_data_over_endpoint(admin_client):
+async def test_update_artifact_does_not_update_data_over_endpoint(
+    admin_client, services
+):
     """PATCH /api/artifacts/{id} ignores a `data` field: only name/description mutable."""
-    artifact = await server_singletons.artifacts_service.create_artifact_file(
+    artifact = await services.artifacts_service.create_artifact_file(
         content=b"artifact content",
         name="original",
         description="original description",

@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 from loguru import logger
 from pydantic import ValidationError
 
-import consortium.server.server_singletons as server_singletons
 from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
     EmptyUserAccountPasswordError,
     EmptyUserAccountUsernameError,
@@ -30,6 +29,7 @@ from consortium.server.models.user_account_models import (
     UserAccountModel,
 )
 from consortium.server.services.authorization_service import AuthorizationService
+from consortium.server.services.logging_service import LoggingService
 from consortium.server.utils import (
     atomic_write_bytes,
     format_validation_error,
@@ -57,10 +57,12 @@ class UserAccountsService:
         user_accounts_json_file: pathlib.Path,
         authorization_service: AuthorizationService,
         users_service: UsersService,
+        logging_service: LoggingService,
     ) -> None:
         self._user_accounts_json_file = user_accounts_json_file
         self._authorization_service = authorization_service
         self._users_service = users_service
+        self._logging_service = logging_service
         self._user_accounts = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
@@ -197,9 +199,9 @@ class UserAccountsService:
         unlogged. Submitting an account's own username is therefore accepted rather than
         reported as a conflict.
 
-        Changing the role revokes all active sessions for the account, including role
-        promotions. Updating only the username or password, or submitting the current
-        role, leaves existing sessions active.
+        This method only mutates the account fields and does not revoke active
+        sessions; callers compose session revocation via `UsersService` according to
+        their own policy.
 
         Args:
             user_account_id: The ID of the user account to update.
@@ -279,8 +281,8 @@ class UserAccountsService:
             self._logger.info(
                 "Updated password for user account {} from '{}' to '{}'",
                 user_account,
-                server_singletons.logging_service.secret(old_password),
-                server_singletons.logging_service.secret(password),
+                self._logging_service.secret(old_password),
+                self._logging_service.secret(password),
             )
         if role is not None:
             if role != user_account.role:
@@ -291,9 +293,6 @@ class UserAccountsService:
                     user_account,
                     old_role,
                     role,
-                )
-                self._users_service.logout_users_by_user_account_id(
-                    user_account_id=user_account.user_account_id,
                 )
 
         return user_account
@@ -319,7 +318,7 @@ class UserAccountsService:
         deleted_user_account = self._user_accounts.pop(
             str(user_account.user_account_id)
         )
-        self._users_service.logout_users_by_user_account_id(
+        self._users_service.delete_users_by_user_account_id(
             user_account_id=deleted_user_account.user_account_id,
         )
         self._logger.info("Deleted user account: {}", deleted_user_account)

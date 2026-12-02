@@ -48,6 +48,7 @@ def plugin_loader(mock_release_service):
     return PluginLoaderService(
         release_service=mock_release_service,
         paths_service=make_mock_paths_service(consortium_root=_CONSORTIUM_ROOT),
+        get_component_services=MagicMock(),
     )
 
 
@@ -56,6 +57,7 @@ def event_hook_loader(mock_release_service):
     return EventHookLoaderService(
         release_service=mock_release_service,
         paths_service=make_mock_paths_service(consortium_root=_CONSORTIUM_ROOT),
+        get_component_services=MagicMock(),
     )
 
 
@@ -245,6 +247,7 @@ def test_scan_directory_contains_unexpected_error_per_component(
     loader = PluginLoaderService(
         release_service=mock_release_service,
         paths_service=make_mock_paths_service(consortium_root=_CONSORTIUM_ROOT),
+        get_component_services=MagicMock(),
     )
     target = _MOCK_PLUGINS / "mock_plugin_valid"
 

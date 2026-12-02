@@ -14,7 +14,6 @@ the socket side of these tests."""
 import httpx
 import pytest
 
-import consortium.server.server_singletons as server_singletons
 from consortium.framework.event_hooks.event_type import EventType
 from consortium.server.services.websocket_tickets_service import (
     TICKET_TIME_TO_LIVE_SECONDS,
@@ -71,7 +70,9 @@ async def cold_login(app):
 # ---------------------------------------------------------------------------
 
 
-async def test_full_browser_handshake_from_login_to_event_delivery(ws, cold_login):
+async def test_full_browser_handshake_from_login_to_event_delivery(
+    ws, cold_login, services
+):
     """The whole chain from a cold start: login -> ticket -> ticketed handshake -> event.
 
     Nothing here reuses a pre-authenticated fixture. A fresh client logs in for a JWT,
@@ -96,7 +97,7 @@ async def test_full_browser_handshake_from_login_to_event_delivery(ws, cold_logi
     subscribe_response = await ws.receive_json()
     assert subscribe_response["success"] is True
 
-    await server_singletons.events_service.trigger_event(
+    await services.events_service.trigger_event(
         event_type=event_type,
         message="cold start handshake",
         data={"key": "value"},
@@ -210,6 +211,7 @@ async def test_a_handshake_with_no_credentials_at_all_is_rejected(
 async def test_authorization_follows_the_tickets_own_user_not_the_presenter(
     ws_factory,
     cold_login,
+    services,
     spectator_role_without_events_websocket_permission,
 ):
     """Authorization on the handshake follows the identity bound into the ticket.
@@ -234,10 +236,10 @@ async def test_authorization_follows_the_tickets_own_user_not_the_presenter(
     redeemed ticket to one specific user and to nobody else.
     """
     spectator_client, _token = await cold_login("spectator", "spectator")
-    outstanding_tickets_before = outstanding_ticket_count()
+    outstanding_tickets_before = outstanding_ticket_count(services=services)
 
-    stripped_user_ticket = server_singletons.websocket_tickets_service.issue_ticket(
-        user_id=user_id_of(spectator_client),
+    stripped_user_ticket = services.websocket_tickets_service.issue_ticket(
+        user_id=user_id_of(spectator_client, services=services),
     )
     stripped_connection = ws_factory()
     accepted = await stripped_connection.open(
@@ -250,8 +252,8 @@ async def test_authorization_follows_the_tickets_own_user_not_the_presenter(
     # Positive guard: a ticket for a permitted identity, under the same stripped-permission
     # conditions, is accepted on the same handshake path.
     admin_client, _admin_token = await cold_login("admin", "admin")
-    permitted_user_ticket = server_singletons.websocket_tickets_service.issue_ticket(
-        user_id=user_id_of(admin_client),
+    permitted_user_ticket = services.websocket_tickets_service.issue_ticket(
+        user_id=user_id_of(admin_client, services=services),
     )
     permitted_connection = ws_factory()
     assert await permitted_connection.open(
@@ -261,10 +263,10 @@ async def test_authorization_follows_the_tickets_own_user_not_the_presenter(
     # Both tickets minted above were redeemed by the handshake (the rejected one is
     # consumed on redemption, before the permission check refuses it), so the store is left
     # exactly as it was found.
-    assert outstanding_ticket_count() == outstanding_tickets_before
+    assert outstanding_ticket_count(services=services) == outstanding_tickets_before
 
 
-async def test_a_redeemed_ticket_resolves_to_exactly_its_own_user(cold_login):
+async def test_a_redeemed_ticket_resolves_to_exactly_its_own_user(cold_login, services):
     """A redeemed ticket resolves to the one user it was issued for and to nobody else.
 
     This is the direct-at-the-service counterpart to the socket test above: it pins the
@@ -276,7 +278,7 @@ async def test_a_redeemed_ticket_resolves_to_exactly_its_own_user(cold_login):
     own_user = (await client.get("/api/users/me")).json()
 
     ticket = (await client.post(TICKET_PATH)).json()["ticket"]
-    redeemed_user_id = server_singletons.websocket_tickets_service.redeem_ticket(
+    redeemed_user_id = services.websocket_tickets_service.redeem_ticket(
         ticket=ticket,
     )
 
@@ -284,14 +286,14 @@ async def test_a_redeemed_ticket_resolves_to_exactly_its_own_user(cold_login):
     # sessions with, and it must resolve back to the caller and to nobody else.
     assert redeemed_user_id == own_user["user_id"]
 
-    redeemed_user = server_singletons.users_service.get_user_by_user_id(
+    redeemed_user = services.users_service.get_user_by_user_id(
         user_id=redeemed_user_id,
     )
     assert str(redeemed_user.user_id) == own_user["user_id"]
     assert redeemed_user.username == own_user["username"]
 
 
-async def test_two_users_tickets_resolve_to_two_different_users(cold_login):
+async def test_two_users_tickets_resolve_to_two_different_users(cold_login, services):
     """Two different users' tickets resolve to two different users.
 
     Complements the single-user resolution test: it is not enough that a ticket resolves
@@ -309,13 +311,11 @@ async def test_two_users_tickets_resolve_to_two_different_users(cold_login):
     operator_ticket = (await operator_client.post(TICKET_PATH)).json()["ticket"]
     assert admin_ticket != operator_ticket
 
-    admin_resolved = server_singletons.users_service.get_user_by_user_id(
-        user_id=server_singletons.websocket_tickets_service.redeem_ticket(
-            ticket=admin_ticket
-        ),
+    admin_resolved = services.users_service.get_user_by_user_id(
+        user_id=services.websocket_tickets_service.redeem_ticket(ticket=admin_ticket),
     )
-    operator_resolved = server_singletons.users_service.get_user_by_user_id(
-        user_id=server_singletons.websocket_tickets_service.redeem_ticket(
+    operator_resolved = services.users_service.get_user_by_user_id(
+        user_id=services.websocket_tickets_service.redeem_ticket(
             ticket=operator_ticket
         ),
     )

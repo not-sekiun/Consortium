@@ -3,7 +3,6 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from pydantic import UUID4
 
-import consortium.server.server_singletons as server_singletons
 from consortium.server.exceptions.api_exceptions import users_api_exceptions as api_excs
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     ForbiddenError,
@@ -22,7 +21,11 @@ from consortium.server.models.union_response_models import (
 from consortium.server.models.user_models import UserModel
 from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.objects.user_objects import User
-from consortium.server.server_dependencies import AuthorizeUserRequest, get_current_user
+from consortium.server.server_dependencies import (
+    AuthorizeUserRequest,
+    Services,
+    get_current_user,
+)
 
 router = APIRouter(
     prefix="/api/users",
@@ -34,8 +37,6 @@ router = APIRouter(
     },
     tags=["Users"],
 )
-
-_users_service = server_singletons.users_service
 
 _user_not_found_error = api_excs.UserNotFoundError(user_id="<user_id>")
 
@@ -58,12 +59,15 @@ async def get_own_user(
     },
 )
 async def get_all_users(
+    services: Services,
     _: Annotated[
         None,
         Depends(AuthorizeUserRequest(UserPermissions.READ_ALL_USERS)),
     ],
 ) -> list[UserModel]:
-    return [UserModel(**user.to_json()) for user in _users_service.get_all_users()]
+    return [
+        UserModel(**user.to_json()) for user in services.users_service.get_all_users()
+    ]
 
 
 @router.get(
@@ -76,13 +80,14 @@ async def get_all_users(
 )
 async def get_user_by_user_id(
     user_id: UUID4,
+    services: Services,
     _: Annotated[
         None,
         Depends(AuthorizeUserRequest(UserPermissions.READ_USER_BY_USER_ID)),
     ],
 ) -> UserModel:
     try:
-        user = _users_service.get_user_by_user_id(str(user_id))
+        user = services.users_service.get_user_by_user_id(user_id=str(user_id))
     except svc_excs.UserIDNotFoundError:
         raise api_excs.UserNotFoundError(
             user_id=str(user_id),
@@ -101,6 +106,7 @@ async def get_user_by_user_id(
 async def update_own_display_name(
     update_display_name_request_body: UpdateDisplayNameRequestBodyModel,
     user: Annotated[User, Depends(get_current_user)],
+    services: Services,
     _: Annotated[
         None,
         Depends(AuthorizeUserRequest(UserPermissions.UPDATE_OWN_USER)),
@@ -109,7 +115,7 @@ async def update_own_display_name(
     display_name = update_display_name_request_body.display_name
 
     try:
-        updated_user = _users_service.update_user_display_name_by_user_id(
+        updated_user = services.users_service.update_user_display_name_by_user_id(
             user_id=str(user.user_id),
             display_name=display_name,
         )
@@ -119,7 +125,7 @@ async def update_own_display_name(
             user_id=str(user.user_id),
         ) from None
 
-    return updated_user
+    return UserModel(**updated_user.to_json())
 
 
 @router.patch(
@@ -133,6 +139,7 @@ async def update_own_display_name(
 async def update_user_display_name_by_user_id(
     user_id: UUID4,
     update_display_name_request_body: UpdateDisplayNameRequestBodyModel,
+    services: Services,
     _: Annotated[
         None,
         Depends(AuthorizeUserRequest(UserPermissions.UPDATE_USER_BY_USER_ID)),
@@ -141,7 +148,7 @@ async def update_user_display_name_by_user_id(
     display_name = update_display_name_request_body.display_name
 
     try:
-        user = _users_service.update_user_display_name_by_user_id(
+        user = services.users_service.update_user_display_name_by_user_id(
             user_id=str(user_id),
             display_name=display_name,
         )

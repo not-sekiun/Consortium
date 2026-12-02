@@ -1,5 +1,7 @@
 import pathlib
 import uuid
+from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from loguru import logger
 
@@ -29,6 +31,9 @@ from consortium.server.utils import (
     wrap_filesystem_errors,
 )
 
+if TYPE_CHECKING:
+    from consortium.server.server_services import ComponentServices
+
 
 class EventHooksService:
     def __init__(
@@ -36,12 +41,14 @@ class EventHooksService:
         events_service: EventsService,
         release_service: ReleaseService,
         paths_service: PathsService,
+        get_component_services: Callable[[], ComponentServices],
     ) -> None:
         self._event_hooks_directory = paths_service.event_hooks_directory
         self._events_service = events_service
         self._event_hook_loader_service = EventHookLoaderService(
-            paths_service=paths_service,
             release_service=release_service,
+            paths_service=paths_service,
+            get_component_services=get_component_services,
         )
         self._event_hook_registry_service = EventHookRegistryService(
             component_loader_service=self._event_hook_loader_service,

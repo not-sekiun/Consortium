@@ -1,7 +1,6 @@
 from fastapi import APIRouter
 from fastapi.responses import FileResponse
 
-import consortium.server.server_singletons as server_singletons
 from consortium.server.api.repository_apis._repository_api_factory import (
     create_delete_resource_by_resource_id_endpoint,
     create_download_resource_by_resource_id_endpoint,
@@ -41,7 +40,10 @@ router = APIRouter(
     tags=["Assets"],
 )
 
-_assets_service = server_singletons.assets_service
+
+def _get_assets_service(services):
+    return services.assets_service
+
 
 _resource_not_found_error = (
     api_excs.RepositoryResourceNotFoundError.from_consortium_exception(
@@ -53,7 +55,8 @@ _resource_not_found_error = (
 router.add_api_route(
     path="/all",
     endpoint=create_get_all_resources_endpoint(
-        get_all_resources_handler=_assets_service.get_all_assets,
+        get_service=_get_assets_service,
+        get_all_resources_method_name="get_all_assets",
         get_all_resources_permission=UserPermissions.READ_ALL_ASSETS,
         response_model_class=AssetModel,
     ),
@@ -66,7 +69,8 @@ router.add_api_route(
 router.add_api_route(
     path="/{resource_id}",
     endpoint=create_get_resource_by_resource_id_endpoint(
-        get_resource_by_resource_id_handler=_assets_service.get_asset_by_resource_id,
+        get_service=_get_assets_service,
+        get_resource_by_resource_id_method_name="get_asset_by_resource_id",
         get_resource_by_resource_id_permission=UserPermissions.READ_ASSET_BY_ASSET_ID,
         response_model_class=AssetModel,
     ),
@@ -83,7 +87,8 @@ router.add_api_route(
 router.add_api_route(
     path="/{resource_id}",
     endpoint=create_delete_resource_by_resource_id_endpoint(
-        delete_resource_by_resource_id_handler=_assets_service.delete_asset_by_resource_id,
+        get_service=_get_assets_service,
+        delete_resource_by_resource_id_method_name="delete_asset_by_resource_id",
         delete_resource_by_resource_id_permission=UserPermissions.DELETE_ASSET_BY_ASSET_ID,
     ),
     methods=["DELETE"],
@@ -100,7 +105,8 @@ router.add_api_route(
 router.add_api_route(
     path="/{resource_id}",
     endpoint=create_update_resource_by_resource_id_endpoint(
-        update_resource_by_resource_id_handler=_assets_service.update_asset_by_resource_id,
+        get_service=_get_assets_service,
+        update_resource_by_resource_id_method_name="update_asset_by_resource_id",
         update_resource_by_resource_id_permission=UserPermissions.UPDATE_ASSET_BY_ASSET_ID,
         response_model_class=AssetModel,
     ),
@@ -117,7 +123,8 @@ router.add_api_route(
 router.add_api_route(
     path="/download/{resource_id}",
     endpoint=create_download_resource_by_resource_id_endpoint(
-        get_resource_by_resource_id_handler=_assets_service.get_asset_by_resource_id,
+        get_service=_get_assets_service,
+        get_resource_by_resource_id_method_name="get_asset_by_resource_id",
         download_resource_by_resource_id_permission=UserPermissions.DOWNLOAD_ASSETS,
     ),
     methods=["GET"],
@@ -134,8 +141,9 @@ router.add_api_route(
 router.add_api_route(
     path="/upload",
     endpoint=create_upload_resource_endpoint(
-        create_file_handler=_assets_service.create_asset_file,
-        create_directory_handler=_assets_service.create_asset_directory,
+        get_service=_get_assets_service,
+        create_file_method_name="create_asset_file",
+        create_directory_method_name="create_asset_directory",
         upload_resource_permission=UserPermissions.UPLOAD_ASSETS,
         response_model_class=AssetModel,
     ),

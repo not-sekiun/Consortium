@@ -1,9 +1,8 @@
 import uuid
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-import consortium.server.server_singletons as _ss
 from consortium.server.services.agent_file_manager_service import (
     AgentFileManagerService,
 )
@@ -30,11 +29,11 @@ def mock_artifacts_service():
 
 @pytest.fixture
 def service(mock_agent, mock_assets_service, mock_artifacts_service):
-    with (
-        patch.object(_ss, "assets_service", mock_assets_service),
-        patch.object(_ss, "artifacts_service", mock_artifacts_service),
-    ):
-        svc = AgentFileManagerService(agent=mock_agent)
+    svc = AgentFileManagerService(
+        agent=mock_agent,
+        assets_service=mock_assets_service,
+        artifacts_service=mock_artifacts_service,
+    )
     return svc, mock_assets_service, mock_artifacts_service
 
 

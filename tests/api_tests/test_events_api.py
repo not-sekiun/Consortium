@@ -6,7 +6,6 @@ import json
 import httpx
 import pytest
 
-import consortium.server.server_singletons as server_singletons
 from consortium.framework.event_hooks.event_type import EventType
 from consortium.server.services.websocket_tickets_service import (
     TICKET_TIME_TO_LIVE_SECONDS,
@@ -86,12 +85,12 @@ async def test_handshake_ignores_any_authorization_header_it_is_given(
     assert ws.close_code == 1008
 
 
-async def test_connect_with_a_ticket_for_an_unknown_user_id_is_rejected(ws):
+async def test_connect_with_a_ticket_for_an_unknown_user_id_is_rejected(ws, services):
     # A ticket that redeems fine but whose user ID matches no logged-in session: the user
     # lookup after redemption is what has to reject this, not the redemption. The tickets
     # service never validates the ID it is handed, so this is the shape a ticket issued
     # just before its session logged out would take.
-    ticket = server_singletons.websocket_tickets_service.issue_ticket(
+    ticket = services.websocket_tickets_service.issue_ticket(
         user_id=_UNKNOWN_USER_ID,
     )
 
@@ -256,7 +255,7 @@ async def test_subscribe_to_multiple_invalid_events_returns_one_error_per_event(
     assert codes == {"INVALID_EVENT_TYPE_ERROR"}
 
 
-async def test_subscribe_twice_to_same_event_is_idempotent(ws, admin_client):
+async def test_subscribe_twice_to_same_event_is_idempotent(ws, admin_client, services):
     await _open_with_ticket(ws, admin_client)
 
     event = str(EventType.PAYLOAD_CREATED)
@@ -275,7 +274,7 @@ async def test_subscribe_twice_to_same_event_is_idempotent(ws, admin_client):
     sub_response = await ws.receive_json()
     assert sorted(sub_response["data"]) == sorted([event, other_event])
 
-    await server_singletons.events_service.trigger_event(
+    await services.events_service.trigger_event(
         event_type=EventType.PAYLOAD_CREATED,
         message="delivered once",
         data={},
@@ -445,14 +444,14 @@ async def test_message_without_action_field_returns_format_error(ws, admin_clien
 # ---------------------------------------------------------------------------
 
 
-async def test_subscribed_client_receives_triggered_event(ws, admin_client):
+async def test_subscribed_client_receives_triggered_event(ws, admin_client, services):
     await _open_with_ticket(ws, admin_client)
 
     event_type = EventType.ARTIFACT_CREATED
     await ws.send_json({"action": "subscribe", "events": [str(event_type)]})
     await ws.receive_json()  # consume subscribe success
 
-    await server_singletons.events_service.trigger_event(
+    await services.events_service.trigger_event(
         event_type=event_type,
         message="test trigger",
         data={"key": "value"},
@@ -466,7 +465,9 @@ async def test_subscribed_client_receives_triggered_event(ws, admin_client):
     assert event_msg["data"] == {"key": "value"}
 
 
-async def test_client_does_not_receive_events_it_did_not_subscribe_to(ws, admin_client):
+async def test_client_does_not_receive_events_it_did_not_subscribe_to(
+    ws, admin_client, services
+):
     await _open_with_ticket(ws, admin_client)
 
     # Subscribe to one event type
@@ -476,7 +477,7 @@ async def test_client_does_not_receive_events_it_did_not_subscribe_to(ws, admin_
     await ws.receive_json()
 
     # Trigger a DIFFERENT event type
-    await server_singletons.events_service.trigger_event(
+    await services.events_service.trigger_event(
         event_type=EventType.ARTIFACT_DELETED,
         message="different event",
         data={},
@@ -486,7 +487,9 @@ async def test_client_does_not_receive_events_it_did_not_subscribe_to(ws, admin_
     assert ws._from_app.empty()
 
 
-async def test_after_unsubscribe_client_no_longer_receives_event(ws, admin_client):
+async def test_after_unsubscribe_client_no_longer_receives_event(
+    ws, admin_client, services
+):
     await _open_with_ticket(ws, admin_client)
 
     event_type = EventType.PAYLOAD_UPDATED
@@ -495,7 +498,7 @@ async def test_after_unsubscribe_client_no_longer_receives_event(ws, admin_clien
     await ws.send_json({"action": "unsubscribe", "events": [str(event_type)]})
     await ws.receive_json()
 
-    await server_singletons.events_service.trigger_event(
+    await services.events_service.trigger_event(
         event_type=event_type,
         message="should not arrive",
         data={},
@@ -510,7 +513,7 @@ async def test_after_unsubscribe_client_no_longer_receives_event(ws, admin_clien
 
 
 async def test_multiple_clients_both_receive_same_event(
-    ws_factory, admin_client, operator_client
+    ws_factory, admin_client, operator_client, services
 ):
     ws1 = ws_factory()
     ws2 = ws_factory()
@@ -522,7 +525,7 @@ async def test_multiple_clients_both_receive_same_event(
         await ws.send_json({"action": "subscribe", "events": [str(event_type)]})
         await ws.receive_json()
 
-    await server_singletons.events_service.trigger_event(
+    await services.events_service.trigger_event(
         event_type=event_type,
         message="broadcast",
         data={},
@@ -539,7 +542,7 @@ async def test_multiple_clients_both_receive_same_event(
 # ---------------------------------------------------------------------------
 
 
-async def test_disconnect_deregisters_event_handlers(ws, admin_client):
+async def test_disconnect_deregisters_event_handlers(ws, admin_client, services):
     """
     After a client disconnects, triggering an event it was subscribed to must
     not call its (now-closed) handler.  If cleanup failed, trigger_event would
@@ -556,7 +559,7 @@ async def test_disconnect_deregisters_event_handlers(ws, admin_client):
 
     # If the handler were still registered this would attempt to send on the
     # closed socket and raise an ExceptionGroup.
-    await server_singletons.events_service.trigger_event(
+    await services.events_service.trigger_event(
         event_type=event_type,
         message="post-disconnect trigger",
         data={},
@@ -613,6 +616,7 @@ async def test_issue_ticket_with_unknown_access_token_returns_401(
 
 async def test_issue_ticket_without_use_events_websocket_permission_returns_403(
     spectator_client,
+    services,
     spectator_role_without_events_websocket_permission,
 ):
     """A caller who may not use the websocket must not be able to get a ticket for it.
@@ -621,7 +625,7 @@ async def test_issue_ticket_without_use_events_websocket_permission_returns_403(
     weaker than the permission the websocket endpoint itself checks, a ticket would be a
     way around that check.
     """
-    outstanding_tickets_before = _outstanding_ticket_count()
+    outstanding_tickets_before = _outstanding_ticket_count(services=services)
 
     validate_response(
         test_response=await spectator_client.post(_TICKET_PATH),
@@ -631,11 +635,12 @@ async def test_issue_ticket_without_use_events_websocket_permission_returns_403(
 
     # The request must be refused before a ticket is minted, not merely have its response
     # thrown away: nothing may reach the store on the unauthorized path.
-    assert _outstanding_ticket_count() == outstanding_tickets_before
+    assert _outstanding_ticket_count(services=services) == outstanding_tickets_before
 
 
 async def test_issue_ticket_succeeds_again_once_the_permission_is_restored(
     spectator_client,
+    services,
 ):
     # Guards the test above against passing for the wrong reason: the same caller, with
     # the permission back in place, is served a ticket, so the 403 can only have come
@@ -645,12 +650,12 @@ async def test_issue_ticket_succeeds_again_once_the_permission_is_restored(
         expected_json_schema=WEBSOCKET_TICKET_JSON_SCHEMA,
         expected_status_code=200,
     )
-    server_singletons.websocket_tickets_service.redeem_ticket(
+    services.websocket_tickets_service.redeem_ticket(
         ticket=response.json()["ticket"],
     )
 
 
-async def test_issued_ticket_redeems_to_the_callers_own_session(client):
+async def test_issued_ticket_redeems_to_the_callers_own_session(client, services):
     own_user = (await client.get("/api/users/me")).json()
 
     response = validate_response(
@@ -661,21 +666,19 @@ async def test_issued_ticket_redeems_to_the_callers_own_session(client):
     ticket = response.json()["ticket"]
     assert ticket
 
-    redeemed_user_id = server_singletons.websocket_tickets_service.redeem_ticket(
-        ticket=ticket
-    )
+    redeemed_user_id = services.websocket_tickets_service.redeem_ticket(ticket=ticket)
     # The redeemed value must be the user ID the websocket handshake path resolves
     # sessions with, and it must resolve back to the caller and to nobody else.
     assert redeemed_user_id == own_user["user_id"]
 
-    redeemed_user = server_singletons.users_service.get_user_by_user_id(
+    redeemed_user = services.users_service.get_user_by_user_id(
         user_id=redeemed_user_id,
     )
     assert str(redeemed_user.user_id) == own_user["user_id"]
     assert redeemed_user.username == own_user["username"]
 
 
-async def test_issued_ticket_reports_the_services_time_to_live(admin_client):
+async def test_issued_ticket_reports_the_services_time_to_live(admin_client, services):
     response = validate_response(
         test_response=await admin_client.post(_TICKET_PATH),
         expected_json_schema=WEBSOCKET_TICKET_JSON_SCHEMA,
@@ -683,19 +686,19 @@ async def test_issued_ticket_reports_the_services_time_to_live(admin_client):
     )
     assert response.json()["time_to_live_seconds"] == TICKET_TIME_TO_LIVE_SECONDS
 
-    server_singletons.websocket_tickets_service.redeem_ticket(
+    services.websocket_tickets_service.redeem_ticket(
         ticket=response.json()["ticket"],
     )
 
 
-async def test_two_issued_tickets_are_distinct(admin_client):
+async def test_two_issued_tickets_are_distinct(admin_client, services):
     first = (await admin_client.post(_TICKET_PATH)).json()["ticket"]
     second = (await admin_client.post(_TICKET_PATH)).json()["ticket"]
 
     assert first != second
 
     for ticket in (first, second):
-        server_singletons.websocket_tickets_service.redeem_ticket(ticket=ticket)
+        services.websocket_tickets_service.redeem_ticket(ticket=ticket)
 
 
 async def test_ticket_route_is_published_with_a_clean_operation_id(app):
@@ -716,7 +719,7 @@ async def test_ticket_route_is_published_with_a_clean_operation_id(app):
 
 
 async def test_connect_with_ticket_and_no_authorization_header_succeeds(
-    ws, admin_client
+    ws, admin_client, services
 ):
     """The only handshake there is, end to end: no headers at all, just a ticket.
 
@@ -734,7 +737,7 @@ async def test_connect_with_ticket_and_no_authorization_header_succeeds(
     subscribe_response = await ws.receive_json()
     assert subscribe_response["success"] is True
 
-    await server_singletons.events_service.trigger_event(
+    await services.events_service.trigger_event(
         event_type=event_type,
         message="ticket authenticated",
         data={"key": "value"},
@@ -809,6 +812,7 @@ async def test_empty_ticket_parameter_is_rejected(ws):
 async def test_use_events_websocket_permission_is_enforced_on_the_handshake(
     ws,
     spectator_client,
+    services,
     spectator_role_without_events_websocket_permission,
 ):
     """Redeeming a ticket is authentication only: the permission is checked after it.
@@ -819,10 +823,10 @@ async def test_use_events_websocket_permission_is_enforced_on_the_handshake(
     is the stronger test anyway: it proves the websocket endpoint enforces the permission
     itself rather than leaning on issuance having enforced it.
     """
-    outstanding_tickets_before = _outstanding_ticket_count()
+    outstanding_tickets_before = _outstanding_ticket_count(services=services)
 
-    ticket = server_singletons.websocket_tickets_service.issue_ticket(
-        user_id=_user_id_of(spectator_client),
+    ticket = services.websocket_tickets_service.issue_ticket(
+        user_id=_user_id_of(spectator_client, services=services),
     )
 
     accepted = await ws.open(query_params={"ticket": ticket})
@@ -832,7 +836,7 @@ async def test_use_events_websocket_permission_is_enforced_on_the_handshake(
     # Redeeming is consuming: the ticket minted above redeemed fine and was then refused by
     # the permission check, and it is deliberately not put back, so the store is left
     # exactly as it was found.
-    assert _outstanding_ticket_count() == outstanding_tickets_before
+    assert _outstanding_ticket_count(services=services) == outstanding_tickets_before
 
 
 async def test_handshake_connects_once_the_permission_is_restored(ws, spectator_client):
