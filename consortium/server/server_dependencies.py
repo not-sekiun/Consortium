@@ -1,7 +1,8 @@
+from dataclasses import dataclass
 from typing import Annotated
 
 import jwt
-from fastapi import Depends, WebSocket, WebSocketException, status
+from fastapi import Depends, Query, WebSocket, WebSocketException, status
 from fastapi.requests import HTTPConnection
 from fastapi.security import OAuth2PasswordBearer
 from loguru import logger
@@ -21,6 +22,7 @@ from consortium.server.server_jwt_config import (
     JSON_WEB_TOKEN_SECRET_KEY,
 )
 from consortium.server.server_services import ServerServices
+from consortium.server.utils import MAX_EVENT_LOG_LIMIT, clamp_event_log_limit
 
 # The name of the query parameter a websocket handshake presents its ticket in. A query
 # parameter is the only place a browser can put a credential on a handshake: it can set
@@ -45,6 +47,45 @@ def get_services(conn: HTTPConnection) -> ServerServices:
 
 
 Services = Annotated[ServerServices, Depends(get_services)]
+
+
+@dataclass(frozen=True)
+class EventLogPaginationParams:
+    limit: int
+    offset: int | None
+
+
+def get_event_log_pagination(
+    limit: Annotated[
+        int,
+        Query(
+            gt=0,
+            description=(
+                "Maximum number of event log entries to return. Values above "
+                f"{MAX_EVENT_LOG_LIMIT} are capped to {MAX_EVENT_LOG_LIMIT}."
+            ),
+        ),
+    ] = 10,
+    offset: Annotated[
+        int | None,
+        Query(
+            description=(
+                "Starting position in the event log. Negative values offset from the "
+                "end. If None, returns the tail (last limit entries)."
+            ),
+        ),
+    ] = None,
+) -> EventLogPaginationParams:
+    return EventLogPaginationParams(
+        limit=clamp_event_log_limit(limit=limit),
+        offset=offset,
+    )
+
+
+EventLogPagination = Annotated[
+    EventLogPaginationParams,
+    Depends(get_event_log_pagination),
+]
 
 
 def get_current_user(
