@@ -19,6 +19,10 @@ def service():
         events_service=MagicMock(trigger_event=AsyncMock()),
         tasks_service=MagicMock(),
         task_runtime_service=MagicMock(),
+        listeners_service=MagicMock(),
+        payloads_service=MagicMock(),
+        c2_types_service=MagicMock(),
+        get_component_services=MagicMock(),
     )
 
 

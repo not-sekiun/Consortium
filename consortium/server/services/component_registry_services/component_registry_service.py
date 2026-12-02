@@ -58,7 +58,7 @@ class ComponentRegistryService[
         self,
         directory: pathlib.Path,
         ignore_enabled_component_flag: bool = False,
-    ) -> Component:
+    ) -> Component | None:
         return self._component_loader_service.get_component_from_directory(
             directory=directory,
             ignore_enabled_component_flag=ignore_enabled_component_flag,

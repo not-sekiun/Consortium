@@ -5,7 +5,6 @@ import uuid
 import loguru
 from pydantic import JsonValue
 
-import consortium.server.server_singletons as server_singletons
 from consortium.framework._core.components import (
     ComponentLifeCycle,
     ComponentLifeCycleExceptions,
@@ -13,6 +12,7 @@ from consortium.framework._core.components import (
     ComponentMetadata,
     ComponentMetadataExceptions,
     ComponentMetadataModel,
+    ComponentServicesMixin,
 )
 from consortium.framework._core.event_logging.event_log import EventLog
 from consortium.framework._core.event_logging.event_logger import EventLogger
@@ -32,14 +32,13 @@ from consortium.framework._core.framework_exceptions.plugins_framework_exception
 )
 from consortium.framework._core.utils import resolve_component_filepath
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.utils import construct_services_dataclass
 
 
 class _PluginMetadataModel(ComponentMetadataModel):
     autostart: bool = True
 
 
-class BasePlugin(ComponentMetadata, ComponentLifeCycle):
+class BasePlugin(ComponentServicesMixin, ComponentMetadata, ComponentLifeCycle):
     """Base class for implementing custom server plugins in the Consortium framework.
 
     Plugins run as long-lived background components alongside the server, performing
@@ -113,7 +112,6 @@ class BasePlugin(ComponentMetadata, ComponentLifeCycle):
         cls.root_directory = pathlib.Path(
             resolve_component_filepath(cls),
         ).parents[0]
-        cls.services = construct_services_dataclass(server_singletons=server_singletons)
 
         cls._validate_metadata()
 

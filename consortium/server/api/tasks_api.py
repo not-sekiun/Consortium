@@ -3,7 +3,6 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from pydantic import UUID4
 
-import consortium.server.server_singletons as server_singletons
 from consortium.server.exceptions.api_exceptions import (
     tasks_api_exceptions as api_excs,
 )
@@ -20,7 +19,10 @@ from consortium.server.models.union_response_models import (
     RequestValidationErrorResponse,
 )
 from consortium.server.objects.user_account_objects import UserPermissions
-from consortium.server.server_dependencies import AuthorizeUserRequest
+from consortium.server.server_dependencies import (
+    AuthorizeUserRequest,
+    Services,
+)
 from consortium.server.utils import MAX_EVENT_LOG_LIMIT, clamp_event_log_limit
 
 router = APIRouter(
@@ -33,8 +35,6 @@ router = APIRouter(
     },
     tags=["Tasks"],
 )
-
-_tasks_service = server_singletons.tasks_service
 
 _task_not_found_error = api_excs.TaskNotFoundError.from_consortium_exception(
     consortium_exception=svc_excs.TaskNotFoundError(task_id="string")
@@ -55,13 +55,14 @@ _task_not_deletable_error = api_excs.TaskNotDeletableError.from_consortium_excep
     },
 )
 async def get_all_tasks(
+    services: Services,
     _: Annotated[
         None, Depends(AuthorizeUserRequest(UserPermissions.READ_ALL_AGENT_TASKS))
     ],
     agent_id: UUID4 | None = None,
     status: TaskState | None = None,
 ) -> list[TaskModel]:
-    tasks = _tasks_service.get_all_tasks(agent_id=agent_id, status=status)
+    tasks = services.tasks_service.get_all_tasks(agent_id=agent_id, status=status)
     # Collection responses omit event entries so response size is bounded. The detail
     # endpoint provides limit/offset pagination for an individual task's event log.
     return [
@@ -79,6 +80,7 @@ async def get_all_tasks(
 )
 async def get_task_by_task_id(
     task_id: UUID4,
+    services: Services,
     _: Annotated[
         None, Depends(AuthorizeUserRequest(UserPermissions.READ_AGENT_TASK_BY_TASK_ID))
     ],
@@ -103,7 +105,7 @@ async def get_task_by_task_id(
     ] = None,
 ) -> TaskModel:
     try:
-        task = _tasks_service.get_task_by_task_id(task_id=task_id)
+        task = services.tasks_service.get_task_by_task_id(task_id=task_id)
     except svc_excs.TaskNotFoundError as exc:
         raise api_excs.TaskNotFoundError.from_consortium_exception(
             consortium_exception=exc
@@ -124,13 +126,14 @@ async def get_task_by_task_id(
 )
 async def delete_task_by_task_id(
     task_id: UUID4,
+    services: Services,
     _: Annotated[
         None,
         Depends(AuthorizeUserRequest(UserPermissions.DELETE_AGENT_TASK_BY_TASK_ID)),
     ],
 ) -> None:
     try:
-        await _tasks_service.delete_task_by_task_id(task_id=task_id)
+        await services.tasks_service.delete_task_by_task_id(task_id=task_id)
     except svc_excs.TaskNotFoundError as exc:
         raise api_excs.TaskNotFoundError.from_consortium_exception(
             consortium_exception=exc

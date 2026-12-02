@@ -3,7 +3,6 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from pydantic import UUID4
 
-import consortium.server.server_singletons as server_singletons
 from consortium.framework._core.framework_exceptions import (
     agent_generators_framework_exceptions,
 )
@@ -34,6 +33,7 @@ from consortium.server.models.union_response_models import (
 from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.server_dependencies import (
     AuthorizeUserRequest,
+    Services,
 )
 from consortium.server.utils import MAX_EVENT_LOG_LIMIT, clamp_event_log_limit
 
@@ -47,9 +47,6 @@ router = APIRouter(
     },
     tags=["Agent Generators"],
 )
-
-_agent_generators_service = server_singletons.agent_generators_service
-_agent_templates_service = server_singletons.agent_templates_service
 
 _agent_generator_not_found_error = (
     api_excs.AgentGeneratorNotFoundError.from_consortium_exception(
@@ -80,6 +77,7 @@ _invalid_uuid_error = InvalidUUIDError(
     },
 )
 async def get_all_agent_generators(
+    services: Services,
     _: Annotated[
         None,
         Depends(AuthorizeUserRequest(UserPermissions.READ_ALL_AGENT_GENERATORS)),
@@ -90,7 +88,7 @@ async def get_all_agent_generators(
     # page a specific generator's event log via limit/offset.
     return [
         AgentGeneratorModel(**agent_generator.to_json(include_event_log_entries=False))
-        for agent_generator in _agent_generators_service.get_all_agent_generators()
+        for agent_generator in services.agent_generators_service.get_all_agent_generators()
     ]
 
 
@@ -104,6 +102,7 @@ async def get_all_agent_generators(
 )
 async def get_agent_generator_by_agent_generator_id(
     agent_generator_id: UUID4,
+    services: Services,
     _: Annotated[
         None,
         Depends(
@@ -131,7 +130,7 @@ async def get_agent_generator_by_agent_generator_id(
 ) -> AgentGeneratorModel:
     try:
         return AgentGeneratorModel(
-            **_agent_generators_service.get_agent_generator_by_agent_generator_id(
+            **services.agent_generators_service.get_agent_generator_by_agent_generator_id(
                 agent_generator_id,
             ).to_json(limit=clamp_event_log_limit(limit), offset=offset),
         )
@@ -153,6 +152,7 @@ async def get_agent_generator_by_agent_generator_id(
 )
 async def start_agent_generator_by_agent_generator_id(
     agent_generator_id: UUID4,
+    services: Services,
     _: Annotated[
         None,
         Depends(
@@ -163,7 +163,7 @@ async def start_agent_generator_by_agent_generator_id(
     ],
 ) -> None:
     try:
-        await _agent_generators_service.start_agent_generator_by_agent_generator_id(
+        await services.agent_generators_service.start_agent_generator_by_agent_generator_id(
             agent_generator_id=agent_generator_id,
         )
     except agent_generators_framework_exceptions.AgentGeneratorStartError as exc:
@@ -199,6 +199,7 @@ async def start_agent_generator_by_agent_generator_id(
 )
 async def stop_agent_generator_by_agent_generator_id(
     agent_generator_id: UUID4,
+    services: Services,
     _: Annotated[
         None,
         Depends(
@@ -209,7 +210,7 @@ async def stop_agent_generator_by_agent_generator_id(
     ],
 ) -> None:
     try:
-        await _agent_generators_service.stop_agent_generator_by_agent_generator_id(
+        await services.agent_generators_service.stop_agent_generator_by_agent_generator_id(
             agent_generator_id=agent_generator_id,
         )
     except svc_excs.AgentGeneratorNotFoundError as exc:
@@ -243,6 +244,7 @@ async def stop_agent_generator_by_agent_generator_id(
 )
 async def cancel_agent_generator_by_agent_generator_id(
     agent_generator_id: UUID4,
+    services: Services,
     _: Annotated[
         None,
         Depends(
@@ -253,7 +255,7 @@ async def cancel_agent_generator_by_agent_generator_id(
     ],
 ) -> None:
     try:
-        await _agent_generators_service.cancel_agent_generator_by_agent_generator_id(
+        await services.agent_generators_service.cancel_agent_generator_by_agent_generator_id(
             agent_generator_id=agent_generator_id,
         )
     except svc_excs.AgentGeneratorNotFoundError as exc:
@@ -282,6 +284,7 @@ async def cancel_agent_generator_by_agent_generator_id(
 )
 async def update_agent_generator_by_agent_generator_id(
     agent_generator_id: UUID4,
+    services: Services,
     _: Annotated[
         None,
         Depends(
@@ -297,13 +300,11 @@ async def update_agent_generator_by_agent_generator_id(
     parameters = update_agent_generator_request_body.parameters
 
     try:
-        agent_generator = (
-            _agent_generators_service.update_agent_generator_by_agent_generator_id(
-                agent_generator_id=agent_generator_id,
-                name=name,
-                description=description,
-                parameters=parameters,
-            )
+        agent_generator = services.agent_generators_service.update_agent_generator_by_agent_generator_id(
+            agent_generator_id=agent_generator_id,
+            name=name,
+            description=description,
+            parameters=parameters,
         )
     except svc_excs.AgentGeneratorNotFoundError as exc:
         raise api_excs.AgentGeneratorNotFoundError.from_consortium_exception(
@@ -339,6 +340,7 @@ async def update_agent_generator_by_agent_generator_id(
 )
 async def delete_agent_generator_by_agent_generator_id(
     agent_generator_id: UUID4,
+    services: Services,
     _: Annotated[
         None,
         Depends(
@@ -349,7 +351,7 @@ async def delete_agent_generator_by_agent_generator_id(
     ],
 ) -> None:
     try:
-        _agent_generators_service.remove_agent_generator_by_agent_generator_id(
+        services.agent_generators_service.remove_agent_generator_by_agent_generator_id(
             agent_generator_id=agent_generator_id,
         )
     except svc_excs.AgentGeneratorNotFoundError as exc:

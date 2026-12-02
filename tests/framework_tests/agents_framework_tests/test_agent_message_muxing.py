@@ -65,6 +65,7 @@ def _make_agent(
         task_runtime_service = tasks_service._task_runtime_service
     agent._tasks_service = tasks_service
     agent._task_runtime_service = task_runtime_service
+    agent._get_component_services = lambda: None
     agent._outbox_activity = asyncio.Condition()
     agent._new_task_started_event = asyncio.Event()
     return agent
@@ -828,6 +829,10 @@ async def test_agent_removal_keeps_records_and_tears_down_all_runtime_states():
         events_service=events_service,
         tasks_service=tasks_service,
         task_runtime_service=task_runtime_service,
+        listeners_service=None,
+        payloads_service=None,
+        c2_types_service=None,
+        get_component_services=lambda: None,
     )
     deregistered_agent = _make_agent(
         tasks_service=tasks_service,
@@ -885,6 +890,10 @@ async def test_removed_agent_is_not_retained_by_surviving_task_record():
         events_service=events_service,
         tasks_service=tasks_service,
         task_runtime_service=task_runtime_service,
+        listeners_service=None,
+        payloads_service=None,
+        c2_types_service=None,
+        get_component_services=lambda: None,
     )
     agent = _make_agent(
         tasks_service=tasks_service,

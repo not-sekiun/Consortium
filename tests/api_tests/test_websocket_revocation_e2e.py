@@ -8,7 +8,6 @@ import httpx
 import pytest
 from fastapi import WebSocket
 
-import consortium.server.server_singletons as server_singletons
 from consortium.framework.event_hooks.event_type import EventType
 from consortium.server.objects.user_account_objects import UserPermissions
 from tests.api_tests.websocket_helpers import (
@@ -48,7 +47,7 @@ async def _assert_ws_closed_with_policy_violation(ws) -> None:
 
 @pytest.mark.usefixtures("restore_default_user_accounts_after_test")
 async def test_deleting_account_blocks_event_delivery_and_closes_socket_on_send(
-    app, admin_client, ws_factory
+    app, admin_client, ws_factory, services
 ):
     username = f"ephemeral-{uuid.uuid4().hex[:8]}"
     create_resp = await admin_client.post(
@@ -74,7 +73,7 @@ async def test_deleting_account_blocks_event_delivery_and_closes_socket_on_send(
 
         # Triggering the subscribed event checks validity before sending: target_ws
         # receives a 1008 close instead of the event, while admin_ws receives the event.
-        await server_singletons.events_service.trigger_event(
+        await services.events_service.trigger_event(
             event_type=EventType.LISTENER_CREATED,
             message="after delete",
             data={},
@@ -90,7 +89,7 @@ async def test_deleting_account_blocks_event_delivery_and_closes_socket_on_send(
 
 @pytest.mark.usefixtures("restore_default_user_accounts_after_test")
 async def test_changing_account_role_blocks_event_delivery_and_closes_socket(
-    app, admin_client, ws_factory
+    app, admin_client, ws_factory, services
 ):
     username = f"downgraded-{uuid.uuid4().hex[:8]}"
     create_resp = await admin_client.post(
@@ -117,7 +116,7 @@ async def test_changing_account_role_blocks_event_delivery_and_closes_socket(
         assert patch_resp.status_code == 200
         assert (await target_client.get("/api/users/me")).status_code == 401
 
-        await server_singletons.events_service.trigger_event(
+        await services.events_service.trigger_event(
             event_type=EventType.ASSET_CREATED,
             message="after downgrade",
             data={},
@@ -150,11 +149,11 @@ async def test_logout_closes_live_events_websocket_on_next_receive(app, ws_facto
 
 
 async def test_removing_role_permission_or_deleting_role_closes_socket_on_send_and_receive(
-    app, admin_client, ws_factory
+    app, admin_client, ws_factory, services
 ):
     custom_role = f"TEMP_ROLE_{uuid.uuid4().hex[:8].upper()}"
-    auth_service = server_singletons.authorization_service
-    accounts_service = server_singletons.user_accounts_service
+    auth_service = services.authorization_service
+    accounts_service = services.user_accounts_service
     auth_service.create_role(
         custom_role,
         permissions={
@@ -178,7 +177,7 @@ async def test_removing_role_permission_or_deleting_role_closes_socket_on_send_a
             auth_service.remove_permission_from_role(
                 custom_role, str(UserPermissions.USE_EVENTS_WEBSOCKET)
             )
-            await server_singletons.events_service.trigger_event(
+            await services.events_service.trigger_event(
                 event_type=EventType.LISTENER_CREATED,
                 message="perm removed",
                 data={},
@@ -217,7 +216,7 @@ async def test_removing_role_permission_or_deleting_role_closes_socket_on_send_a
 
 @pytest.mark.usefixtures("restore_default_user_accounts_after_test")
 async def test_handshake_race_delete_during_accept_closes_connection(
-    app, admin_client, ws_factory, monkeypatch
+    app, admin_client, ws_factory, services, monkeypatch
 ):
     username = f"race-{uuid.uuid4().hex[:8]}"
     create_resp = await admin_client.post(
@@ -238,7 +237,7 @@ async def test_handshake_race_delete_during_accept_closes_connection(
             await original_accept(self, *args, **kwargs)
             if not revoked:
                 revoked = True
-                server_singletons.user_accounts_service.delete_user_account_by_user_account_id(
+                services.user_accounts_service.delete_user_account_by_user_account_id(
                     account_id
                 )
 

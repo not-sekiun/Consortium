@@ -5,11 +5,11 @@ import uuid
 from loguru import logger
 from pydantic import JsonValue
 
-import consortium.server.server_singletons as server_singletons
 from consortium.framework._core.components import (
     ComponentMetadata,
     ComponentMetadataExceptions,
     ComponentMetadataModel,
+    ComponentServicesMixin,
 )
 from consortium.framework._core.event_logging.event_log import EventLog
 from consortium.framework._core.event_logging.event_logger import EventLogger
@@ -24,14 +24,13 @@ from consortium.framework._core.framework_exceptions.event_hooks_framework_excep
 from consortium.framework._core.utils import resolve_component_filepath
 from consortium.framework.event_hooks._event import Event
 from consortium.framework.event_hooks.event_type import EventType
-from consortium.server.utils import construct_services_dataclass
 
 
 class _EventHookMetadataModel(ComponentMetadataModel):
     event_types: set[EventType] | None = None
 
 
-class BaseEventHook(ComponentMetadata):
+class BaseEventHook(ComponentServicesMixin, ComponentMetadata):
     """Base class for implementing custom event hooks in the Consortium framework.
 
     Event hooks allow components to react to specific framework events by executing
@@ -112,7 +111,6 @@ class BaseEventHook(ComponentMetadata):
         cls.root_directory = pathlib.Path(
             resolve_component_filepath(cls),
         ).parents[0]
-        cls.services = construct_services_dataclass(server_singletons=server_singletons)
 
         cls._validate_metadata()
 

@@ -4,7 +4,6 @@ from fastapi import APIRouter, Depends, Request, WebSocket
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
-import consortium.server.server_singletons as server_singletons
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     ForbiddenError,
     InternalServerError,
@@ -20,6 +19,7 @@ from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.objects.user_objects import User
 from consortium.server.server_dependencies import (
     AuthorizeUserRequest,
+    Services,
     authenticate_websocket_connection,
     get_current_user,
 )
@@ -37,9 +37,6 @@ router = APIRouter(
     },
 )
 limiter = Limiter(key_func=get_remote_address)
-
-_events_websocket_service = server_singletons.events_websocket_service
-_websocket_tickets_service = server_singletons.websocket_tickets_service
 
 # No logger is bound in this module by design. Routes here are a thin translation layer
 # between HTTP and the services, so everything worth recording (a ticket issued, a
@@ -77,6 +74,7 @@ _ticket_store_full_error = ServiceUnavailableError(
 async def issue_websocket_ticket(
     request: Request,  # Declaring request here is necessary for the rate limiter
     user: Annotated[User, Depends(get_current_user)],
+    services: Services,
     _: Annotated[
         None,
         Depends(AuthorizeUserRequest(UserPermissions.USE_EVENTS_WEBSOCKET)),
@@ -87,7 +85,7 @@ async def issue_websocket_ticket(
     # into this ID and resolves it through `users_service.get_user_by_user_id`, so the
     # socket ends up serving the very session that asked for the ticket.
     try:
-        ticket = _websocket_tickets_service.issue_ticket(user_id=user.user_id)
+        ticket = services.websocket_tickets_service.issue_ticket(user_id=user.user_id)
     except TooManyOutstandingWebsocketTicketsError:
         # The cap is a server wide resource limit that a caller can do nothing about
         # except retry, so it is reported as a 503 rather than as a client error. The
@@ -104,6 +102,7 @@ async def issue_websocket_ticket(
 @router.websocket("/events")
 async def websocket_endpoint(
     websocket: WebSocket,
+    services: Services,
 ):
     # We cannot use the user dependency here because the Request object which the
     # `get_current_user` dependency uses to obtain the JWT value from the Authorization
@@ -126,4 +125,6 @@ async def websocket_endpoint(
 
     # `user` is handed on so the service can report the connection: this endpoint does no
     # logging of its own.
-    await _events_websocket_service.handle_connection(websocket=websocket, user=user)
+    await services.events_websocket_service.handle_connection(
+        websocket=websocket, user=user
+    )

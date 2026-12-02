@@ -8,7 +8,6 @@ from fastapi import FastAPI
 from loguru import logger
 from starlette.middleware.base import BaseHTTPMiddleware
 
-import consortium.server.server_singletons as server_singletons
 from consortium.framework._core.components.component_status import State
 from consortium.framework.event_hooks.event_type import EventType
 from consortium.server.api.agent_generators_api import (
@@ -48,6 +47,7 @@ from consortium.server.server_middleware import (
     check_if_server_is_shutting_down,
     log_rest_api_requests_and_responses,
 )
+from consortium.server.server_services import ServerServices
 from consortium.server.utils import (
     get_container_networking_warnings,
     use_route_name_as_operation_id,
@@ -55,11 +55,14 @@ from consortium.server.utils import (
 
 
 class Server:
-    def __init__(self, server_config: ServerConfigModel):
+    def __init__(
+        self,
+        server_config: ServerConfigModel,
+        services: ServerServices,
+    ) -> None:
         self.server_config = server_config
-
+        self._services = services
         self.status = ServerStatus.STOPPED
-
         self._logger = logger.bind(
             logger_name="Server", logger_type=LoggerType.SERVER_LOGGER
         )
@@ -70,6 +73,10 @@ class Server:
             # path-and-method-mangled ones (`get_all_agents_api_agents_all_get`).
             generate_unique_id_function=use_route_name_as_operation_id,
         )
+
+        # Set shared app state
+        self._app.state.server = self
+        self._app.state.services = services
 
         # Configure custom api endpoints.
         self._app.include_router(login_api_router)
@@ -148,7 +155,7 @@ class Server:
         self.status = ServerStatus.SHUTTING_DOWN
 
         # Signal to event hooks that the server is stopping first.
-        await server_singletons.events_service.trigger_event(
+        await self._services.events_service.trigger_event(
             event_type=EventType.STOP_SERVER,
             message="Stopping server",
         )
@@ -158,10 +165,10 @@ class Server:
         #  (true, float), block forever (true, None).
         self._logger.info("Stopping all running listeners...")
         # Gracefully stop all running listeners.
-        for listener in server_singletons.listeners_service.get_all_listeners():
+        for listener in self._services.listeners_service.get_all_listeners():
             if listener.status.state == State.RUNNING:
                 try:
-                    await server_singletons.listeners_service.stop_listener_by_listener_id(
+                    await self._services.listeners_service.stop_listener_by_listener_id(
                         listener_id=listener.listener_id,
                         blocking=True,
                     )
@@ -185,10 +192,10 @@ class Server:
         self._logger.info("Stopping all running agent generators...")
         for (
             agent_generator
-        ) in server_singletons.agent_generators_service.get_all_agent_generators():
+        ) in self._services.agent_generators_service.get_all_agent_generators():
             if agent_generator.status.state == State.RUNNING:
                 try:
-                    await server_singletons.agent_generators_service.stop_agent_generator_by_agent_generator_id(
+                    await self._services.agent_generators_service.stop_agent_generator_by_agent_generator_id(
                         agent_generator_id=agent_generator.agent_generator_id,
                         blocking=True,
                     )
@@ -210,10 +217,10 @@ class Server:
 
         # Gracefully stop all running plugins.
         self._logger.info("Stopping all running plugins...")
-        for plugin in server_singletons.plugins_service.get_all_plugins():
+        for plugin in self._services.plugins_service.get_all_plugins():
             if plugin.status.state == State.RUNNING:
                 try:
-                    await server_singletons.plugins_service.stop_plugin_by_plugin_id(
+                    await self._services.plugins_service.stop_plugin_by_plugin_id(
                         plugin_id=plugin.plugin_id,
                         blocking=True,
                     )
@@ -249,9 +256,9 @@ class Server:
         # aborts startup immediately with a clear typed error naming the file, instead
         # of failing later, confusingly, inside whichever of those calls happens to
         # touch it first.
-        server_singletons.paths_service._run_preflight_path_validations()
+        self._services.paths_service._run_preflight_path_validations()
 
-        server_release = server_singletons.release_service.release
+        server_release = self._services.release_service.release
         self._logger.info(
             f"Starting server (v{server_release.version} ({server_release.codename}) "
             f"released {server_release.datetime_released}) at "
@@ -271,27 +278,29 @@ class Server:
 
         # Setup all services and emit startup event.
         # Load all role permission configurations and user accounts
-        server_singletons.authorization_service.load_server_role_permissions()
-        server_singletons.user_accounts_service.load_framework_user_accounts()
+        self._services.authorization_service.load_server_role_permissions()
+        self._services.user_accounts_service.load_framework_user_accounts()
         # Load listener and agent profiles before running the C2 type resolution so
         # that any profiles that register custom listener/agent types are accounted for.
-        await server_singletons.listener_profiles_service.load_framework_listener_profiles()
-        await server_singletons.agent_profiles_service.load_framework_agent_profiles()
-        server_singletons.c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles()
+        await (
+            self._services.listener_profiles_service.load_framework_listener_profiles()
+        )
+        await self._services.agent_profiles_service.load_framework_agent_profiles()
+        self._services.c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles()
         # Payloads, assets and artifacts repository services can load repository metadata
         # in any order as they do not depend on any other service. Payloads are
         # reconstructed lazily from their repository resources (each resource's `data`
         # field carries the payload metadata), so only the repository metadata needs
         # loading here.
-        server_singletons.payloads_service.load_repository_metadata()
-        server_singletons.assets_service.load_repository_metadata()
-        server_singletons.artifacts_service.load_repository_metadata()
-        await server_singletons.event_hooks_service.load_framework_event_hooks()
+        self._services.payloads_service.load_repository_metadata()
+        self._services.assets_service.load_repository_metadata()
+        self._services.artifacts_service.load_repository_metadata()
+        await self._services.event_hooks_service.load_framework_event_hooks()
         # Load plugins last so that they can make use of other services during their
         # startup procedures.
-        await server_singletons.plugins_service.load_framework_plugins()
+        await self._services.plugins_service.load_framework_plugins()
         # Trigger the server start event after all services have been started.
-        await server_singletons.events_service.trigger_event(
+        await self._services.events_service.trigger_event(
             event_type=EventType.START_SERVER,
             message="Started server",
         )
