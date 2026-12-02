@@ -20,10 +20,10 @@ from consortium.server.exceptions.service_exceptions import (
 )
 from consortium.server.objects.user_objects import User
 from consortium.server.server_dependencies import (
-    AuthorizeUserRequest,
     Services,
     UserPermissions,
     get_current_user,
+    requires,
 )
 
 router = APIRouter(
@@ -58,6 +58,7 @@ async def logout_from_server(
 
 @router.post(
     "/user-account/{user_account_id}",
+    dependencies=[requires(UserPermissions.LOGOUT_USER_ACCOUNT_BY_USER_ACCOUNT_ID)],
     responses={
         204: {},
         404: {"model": _user_account_not_found_error.to_pydantic_model()},
@@ -68,12 +69,6 @@ async def logout_from_server(
 async def logout_user_account_by_user_account_id(
     user_account_id: UUID4,
     services: Services,
-    _: Annotated[
-        None,
-        Depends(
-            AuthorizeUserRequest(UserPermissions.LOGOUT_USER_ACCOUNT_BY_USER_ACCOUNT_ID)
-        ),
-    ],
 ) -> None:
     try:
         services.user_accounts_service.get_user_account_by_user_account_id(
@@ -91,6 +86,7 @@ async def logout_user_account_by_user_account_id(
 
 @router.post(
     "/user/{user_id}",
+    dependencies=[requires(UserPermissions.LOGOUT_USER_BY_USER_ID)],
     responses={
         204: {},
         404: {"model": _user_not_found_error.to_pydantic_model()},
@@ -101,10 +97,6 @@ async def logout_user_account_by_user_account_id(
 async def logout_user_by_user_id(
     user_id: UUID4,
     services: Services,
-    _: Annotated[
-        None,
-        Depends(AuthorizeUserRequest(UserPermissions.LOGOUT_USER_BY_USER_ID)),
-    ],
 ) -> None:
     try:
         services.users_service.delete_user_by_user_id(user_id=str(user_id))

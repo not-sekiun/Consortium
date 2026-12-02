@@ -1,6 +1,4 @@
-from typing import Annotated
-
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from pydantic import UUID4
 
 from consortium.server.exceptions.api_exceptions import (
@@ -20,9 +18,9 @@ from consortium.server.models.union_response_models import (
 )
 from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.server_dependencies import (
-    AuthorizeUserRequest,
     EventLogPagination,
     Services,
+    requires,
 )
 
 router = APIRouter(
@@ -49,6 +47,7 @@ _task_not_deletable_error = api_excs.TaskNotDeletableError.from_consortium_excep
 
 @router.get(
     "/all",
+    dependencies=[requires(UserPermissions.READ_ALL_AGENT_TASKS)],
     responses={
         200: {"model": list[TaskModel]},
         422: {"model": RequestValidationErrorResponse},
@@ -56,9 +55,6 @@ _task_not_deletable_error = api_excs.TaskNotDeletableError.from_consortium_excep
 )
 async def get_all_tasks(
     services: Services,
-    _: Annotated[
-        None, Depends(AuthorizeUserRequest(UserPermissions.READ_ALL_AGENT_TASKS))
-    ],
     agent_id: UUID4 | None = None,
     status: TaskState | None = None,
 ) -> list[TaskModel]:
@@ -72,6 +68,7 @@ async def get_all_tasks(
 
 @router.get(
     "/{task_id}",
+    dependencies=[requires(UserPermissions.READ_AGENT_TASK_BY_TASK_ID)],
     responses={
         200: {"model": TaskModel},
         404: {"model": _task_not_found_error.to_pydantic_model()},
@@ -81,9 +78,6 @@ async def get_all_tasks(
 async def get_task_by_task_id(
     task_id: UUID4,
     services: Services,
-    _: Annotated[
-        None, Depends(AuthorizeUserRequest(UserPermissions.READ_AGENT_TASK_BY_TASK_ID))
-    ],
     event_log_pagination: EventLogPagination,
 ) -> TaskModel:
     try:
@@ -103,6 +97,7 @@ async def get_task_by_task_id(
 
 @router.delete(
     "/{task_id}",
+    dependencies=[requires(UserPermissions.DELETE_AGENT_TASK_BY_TASK_ID)],
     status_code=204,
     responses={
         204: {},
@@ -114,10 +109,6 @@ async def get_task_by_task_id(
 async def delete_task_by_task_id(
     task_id: UUID4,
     services: Services,
-    _: Annotated[
-        None,
-        Depends(AuthorizeUserRequest(UserPermissions.DELETE_AGENT_TASK_BY_TASK_ID)),
-    ],
 ) -> None:
     try:
         await services.tasks_service.delete_task_by_task_id(task_id=task_id)

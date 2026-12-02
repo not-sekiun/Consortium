@@ -1,6 +1,4 @@
-from typing import Annotated
-
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from pydantic import UUID4
 
 from consortium.framework._core.framework_exceptions import (
@@ -28,8 +26,8 @@ from consortium.server.models.union_response_models import (
 )
 from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.server_dependencies import (
-    AuthorizeUserRequest,
     Services,
+    requires,
 )
 
 router = APIRouter(
@@ -54,14 +52,11 @@ _listener_template_not_found_error = (
 
 @router.get(
     "/all",
+    dependencies=[requires(UserPermissions.READ_ALL_LISTENER_TEMPLATES)],
     responses={200: {"model": list[ListenerTemplateModel]}},
 )
 async def get_all_listener_templates(
     services: Services,
-    _: Annotated[
-        None,
-        Depends(AuthorizeUserRequest(UserPermissions.READ_ALL_LISTENER_TEMPLATES)),
-    ],
 ):
     return [
         ListenerTemplateModel(**listener_template.to_json())
@@ -71,6 +66,9 @@ async def get_all_listener_templates(
 
 @router.get(
     "/{listener_template_id}",
+    dependencies=[
+        requires(UserPermissions.READ_LISTENER_TEMPLATE_BY_LISTENER_TEMPLATE_ID)
+    ],
     responses={
         200: {"model": ListenerTemplateModel},
         404: {"model": _listener_template_not_found_error.to_pydantic_model()},
@@ -80,14 +78,6 @@ async def get_all_listener_templates(
 async def get_listener_template_by_listener_template_id(
     listener_template_id: UUID4,
     services: Services,
-    _: Annotated[
-        None,
-        Depends(
-            AuthorizeUserRequest(
-                UserPermissions.READ_LISTENER_TEMPLATE_BY_LISTENER_TEMPLATE_ID,
-            ),
-        ),
-    ],
 ):
     try:
         listener_template = services.listener_templates_service.get_listener_template_by_listener_template_id(
@@ -103,6 +93,7 @@ async def get_listener_template_by_listener_template_id(
 
 @router.post(
     "/{listener_template_id}",
+    dependencies=[requires(UserPermissions.CREATE_LISTENER)],
     status_code=201,
     responses={
         201: {"model": ListenerModel},
@@ -114,7 +105,6 @@ async def create_listener_through_listener_template_by_listener_template_id(
     listener_template_id: UUID4,
     create_listener_request_body: CreateListenerRequestBodyModel,
     services: Services,
-    _: Annotated[None, Depends(AuthorizeUserRequest(UserPermissions.CREATE_LISTENER))],
 ) -> ListenerModel:
     try:
         listener = services.listeners_service.create_listener_from_listener_template_by_listener_template_id(

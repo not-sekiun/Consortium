@@ -28,6 +28,7 @@ from consortium.server.models.union_response_models import (
     RequestValidationErrorResponse,
 )
 from consortium.server.objects.user_account_objects import UserPermissions
+from consortium.server.server_dependencies import requires
 
 router = APIRouter(
     prefix="/api/assets",
@@ -57,10 +58,10 @@ router.add_api_route(
     endpoint=create_get_all_resources_endpoint(
         get_service=_get_assets_service,
         get_all_resources_method_name="get_all_assets",
-        get_all_resources_permission=UserPermissions.READ_ALL_ASSETS,
         response_model_class=AssetModel,
     ),
     methods=["GET"],
+    dependencies=[requires(UserPermissions.READ_ALL_ASSETS)],
     responses={
         200: {"model": list[AssetModel]},
     },
@@ -71,10 +72,10 @@ router.add_api_route(
     endpoint=create_get_resource_by_resource_id_endpoint(
         get_service=_get_assets_service,
         get_resource_by_resource_id_method_name="get_asset_by_resource_id",
-        get_resource_by_resource_id_permission=UserPermissions.READ_ASSET_BY_ASSET_ID,
         response_model_class=AssetModel,
     ),
     methods=["GET"],
+    dependencies=[requires(UserPermissions.READ_ASSET_BY_ASSET_ID)],
     responses={
         200: {"model": AssetModel},
         404: {
@@ -89,9 +90,9 @@ router.add_api_route(
     endpoint=create_delete_resource_by_resource_id_endpoint(
         get_service=_get_assets_service,
         delete_resource_by_resource_id_method_name="delete_asset_by_resource_id",
-        delete_resource_by_resource_id_permission=UserPermissions.DELETE_ASSET_BY_ASSET_ID,
     ),
     methods=["DELETE"],
+    dependencies=[requires(UserPermissions.DELETE_ASSET_BY_ASSET_ID)],
     status_code=204,
     responses={
         204: {},
@@ -107,10 +108,10 @@ router.add_api_route(
     endpoint=create_update_resource_by_resource_id_endpoint(
         get_service=_get_assets_service,
         update_resource_by_resource_id_method_name="update_asset_by_resource_id",
-        update_resource_by_resource_id_permission=UserPermissions.UPDATE_ASSET_BY_ASSET_ID,
         response_model_class=AssetModel,
     ),
     methods=["PATCH"],
+    dependencies=[requires(UserPermissions.UPDATE_ASSET_BY_ASSET_ID)],
     responses={
         200: {"model": AssetModel},
         404: {
@@ -125,9 +126,9 @@ router.add_api_route(
     endpoint=create_download_resource_by_resource_id_endpoint(
         get_service=_get_assets_service,
         get_resource_by_resource_id_method_name="get_asset_by_resource_id",
-        download_resource_by_resource_id_permission=UserPermissions.DOWNLOAD_ASSETS,
     ),
     methods=["GET"],
+    dependencies=[requires(UserPermissions.DOWNLOAD_ASSETS)],
     response_class=FileResponse,
     responses={
         404: {
@@ -144,10 +145,10 @@ router.add_api_route(
         get_service=_get_assets_service,
         create_file_method_name="create_asset_file",
         create_directory_method_name="create_asset_directory",
-        upload_resource_permission=UserPermissions.UPLOAD_ASSETS,
         response_model_class=AssetModel,
     ),
     methods=["POST"],
+    dependencies=[requires(UserPermissions.UPLOAD_ASSETS)],
     responses={
         200: {"model": AssetModel},
         400: {"model": BadRequestError().to_pydantic_model()},

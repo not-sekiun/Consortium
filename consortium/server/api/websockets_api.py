@@ -18,10 +18,10 @@ from consortium.server.models.websocket_ticket_models import WebsocketTicketMode
 from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.objects.user_objects import User
 from consortium.server.server_dependencies import (
-    AuthorizeUserRequest,
     Services,
     authenticate_websocket_connection,
     get_current_user,
+    requires,
 )
 from consortium.server.services.websocket_tickets_service import (
     TICKET_TIME_TO_LIVE_SECONDS,
@@ -63,6 +63,7 @@ _ticket_store_full_error = ServiceUnavailableError(
 # reloads and reconnect attempts spend from the budget.
 @router.post(
     "/ticket",
+    dependencies=[requires(UserPermissions.USE_EVENTS_WEBSOCKET)],
     responses={
         200: {"model": WebsocketTicketModel},
         429: {"model": TooManyRequestsError().to_pydantic_model()},
@@ -75,10 +76,6 @@ async def issue_websocket_ticket(
     request: Request,  # Declaring request here is necessary for the rate limiter
     user: Annotated[User, Depends(get_current_user)],
     services: Services,
-    _: Annotated[
-        None,
-        Depends(AuthorizeUserRequest(UserPermissions.USE_EVENTS_WEBSOCKET)),
-    ],
 ) -> WebsocketTicketModel:
     # The ticket is bound to the ID of the caller's own session, read off the `User` that
     # the authentication dependency resolved. The handshake path redeems the ticket back
