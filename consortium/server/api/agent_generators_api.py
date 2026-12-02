@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends
 from pydantic import UUID4
 
 from consortium.framework._core.framework_exceptions import (
@@ -33,9 +33,9 @@ from consortium.server.models.union_response_models import (
 from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.server_dependencies import (
     AuthorizeUserRequest,
+    EventLogPagination,
     Services,
 )
-from consortium.server.utils import MAX_EVENT_LOG_LIMIT, clamp_event_log_limit
 
 router = APIRouter(
     prefix="/api/agent-generators",
@@ -111,28 +111,16 @@ async def get_agent_generator_by_agent_generator_id(
             ),
         ),
     ],
-    limit: Annotated[
-        int,
-        Query(
-            gt=0,
-            description=(
-                "Maximum number of event log entries to return. Values above "
-                f"{MAX_EVENT_LOG_LIMIT} are capped to {MAX_EVENT_LOG_LIMIT}."
-            ),
-        ),
-    ] = 10,
-    offset: Annotated[
-        int | None,
-        Query(
-            description="Starting position in the event log. Negative values offset from the end. If None and limit is provided, returns the tail (last N entries)."
-        ),
-    ] = None,
+    event_log_pagination: EventLogPagination,
 ) -> AgentGeneratorModel:
     try:
         return AgentGeneratorModel(
             **services.agent_generators_service.get_agent_generator_by_agent_generator_id(
                 agent_generator_id,
-            ).to_json(limit=clamp_event_log_limit(limit), offset=offset),
+            ).to_json(
+                limit=event_log_pagination.limit,
+                offset=event_log_pagination.offset,
+            ),
         )
     except svc_excs.AgentGeneratorNotFoundError as exc:
         raise api_excs.AgentGeneratorNotFoundError.from_consortium_exception(
