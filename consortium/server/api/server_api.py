@@ -1,6 +1,4 @@
-from typing import Annotated
-
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Request
 
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     ForbiddenError,
@@ -9,7 +7,7 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
 )
 from consortium.server.models.server_models import ReleaseModel, ServerConfigModel
 from consortium.server.objects.user_account_objects import UserPermissions
-from consortium.server.server_dependencies import AuthorizeUserRequest, Services
+from consortium.server.server_dependencies import Services, requires
 
 router = APIRouter(
     prefix="/api/server",
@@ -25,31 +23,25 @@ router = APIRouter(
 
 @router.get(
     "/release",
+    dependencies=[requires(UserPermissions.READ_SERVER_RELEASE)],
     responses={
         200: {"model": ReleaseModel},
     },
 )
 async def get_server_release(
     services: Services,
-    _: Annotated[
-        None,
-        Depends(AuthorizeUserRequest(UserPermissions.READ_SERVER_RELEASE)),
-    ],
 ) -> ReleaseModel:
     return services.release_service.release
 
 
 @router.get(
     "/config",
+    dependencies=[requires(UserPermissions.READ_SERVER_CONFIG)],
     responses={
         200: {"model": ServerConfigModel},
     },
 )
 async def get_server_config(
     request: Request,
-    _: Annotated[
-        None,
-        Depends(AuthorizeUserRequest(UserPermissions.READ_SERVER_CONFIG)),
-    ],
 ) -> ServerConfigModel:
     return request.app.state.server.server_config

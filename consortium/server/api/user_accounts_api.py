@@ -34,9 +34,9 @@ from consortium.server.models.user_account_models import UserAccountModel
 from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.objects.user_objects import User
 from consortium.server.server_dependencies import (
-    AuthorizeUserRequest,
     Services,
     get_current_user,
+    requires,
 )
 
 router = APIRouter(
@@ -81,22 +81,20 @@ def _revoke_other_account_sessions(
 
 @router.get(
     "/all",
+    dependencies=[requires(UserPermissions.READ_ALL_USER_ACCOUNTS)],
     responses={
         200: {"model": list[UserAccountModel]},
     },
 )
 async def get_all_user_accounts(
     services: Services,
-    _: Annotated[
-        None,
-        Depends(AuthorizeUserRequest(UserPermissions.READ_ALL_USER_ACCOUNTS)),
-    ],
 ) -> list[UserAccountModel]:
     return services.user_accounts_service.get_all_user_accounts()
 
 
 @router.get(
     "/me",
+    dependencies=[requires(UserPermissions.READ_OWN_USER_ACCOUNT)],
     responses={
         200: {"model": UserAccountModel},
         404: {
@@ -107,10 +105,6 @@ async def get_all_user_accounts(
 async def get_own_user_account(
     user: Annotated[User, Depends(get_current_user)],
     services: Services,
-    _: Annotated[
-        None,
-        Depends(AuthorizeUserRequest(UserPermissions.READ_OWN_USER_ACCOUNT)),
-    ],
 ) -> UserAccountModel:
     # The current session is a user session that is not backed by a user account. User
     # sessions can be created independently of any user account or be linked to an
@@ -131,6 +125,7 @@ async def get_own_user_account(
 
 @router.get(
     "/{user_account_id}",
+    dependencies=[requires(UserPermissions.READ_USER_ACCOUNT_BY_USER_ACCOUNT_ID)],
     responses={
         200: {"model": UserAccountModel},
         404: {
@@ -144,12 +139,6 @@ async def get_own_user_account(
 async def get_user_account_by_user_account_id(
     user_account_id: UUID4,
     services: Services,
-    _: Annotated[
-        None,
-        Depends(
-            AuthorizeUserRequest(UserPermissions.READ_USER_ACCOUNT_BY_USER_ACCOUNT_ID),
-        ),
-    ],
 ) -> UserAccountModel:
     try:
         return services.user_accounts_service.get_user_account_by_user_account_id(
@@ -163,6 +152,7 @@ async def get_user_account_by_user_account_id(
 
 @router.post(
     "",
+    dependencies=[requires(UserPermissions.CREATE_USER_ACCOUNT)],
     status_code=201,
     responses={
         201: {"model": UserAccountModel},
@@ -175,10 +165,6 @@ async def get_user_account_by_user_account_id(
 async def create_user_account(
     create_user_account_request_body: CreateUserAccountRequestBodyModel,
     services: Services,
-    _: Annotated[
-        None,
-        Depends(AuthorizeUserRequest(UserPermissions.CREATE_USER_ACCOUNT)),
-    ],
 ) -> UserAccountModel:
     username = create_user_account_request_body.username
     password = create_user_account_request_body.password
@@ -216,6 +202,7 @@ async def create_user_account(
 
 @router.patch(
     "/me",
+    dependencies=[requires(UserPermissions.UPDATE_OWN_USER_ACCOUNT)],
     responses={
         200: {"model": UserAccountModel},
         403: {"model": _user_account_authentication_error.to_pydantic_model()},
@@ -229,10 +216,6 @@ async def update_own_user_account(
     request_data: UpdateOwnUserAccountRequestDataModel,
     user: Annotated[User, Depends(get_current_user)],
     services: Services,
-    _: Annotated[
-        None,
-        Depends(AuthorizeUserRequest(UserPermissions.UPDATE_OWN_USER_ACCOUNT)),
-    ],
 ) -> UserAccountModel:
     # It is possible for the user account to not be found if it was deleted while the
     # user was logged in, or for a user session to not have a backing account.
@@ -298,6 +281,7 @@ async def update_own_user_account(
 
 @router.patch(
     "/{user_account_id}",
+    dependencies=[requires(UserPermissions.UPDATE_USER_ACCOUNT_BY_USER_ACCOUNT_ID)],
     responses={
         200: {"model": UserAccountModel},
         404: {
@@ -311,14 +295,6 @@ async def update_user_account_by_user_account_id(
     request_data: UpdateUserAccountByUserAccountIDRequestDataModel,
     user: Annotated[User, Depends(get_current_user)],
     services: Services,
-    _: Annotated[
-        None,
-        Depends(
-            AuthorizeUserRequest(
-                UserPermissions.UPDATE_USER_ACCOUNT_BY_USER_ACCOUNT_ID,
-            ),
-        ),
-    ],
 ) -> UserAccountModel:
     try:
         existing_user_account = (
@@ -392,6 +368,7 @@ async def update_user_account_by_user_account_id(
 
 @router.delete(
     "/{user_account_id}",
+    dependencies=[requires(UserPermissions.DELETE_USER_ACCOUNT_BY_USER_ACCOUNT_ID)],
     status_code=204,
     responses={
         204: {},
@@ -404,14 +381,6 @@ async def update_user_account_by_user_account_id(
 async def delete_user_account_by_user_account_id(
     user_account_id: UUID4,
     services: Services,
-    _: Annotated[
-        None,
-        Depends(
-            AuthorizeUserRequest(
-                UserPermissions.DELETE_USER_ACCOUNT_BY_USER_ACCOUNT_ID,
-            ),
-        ),
-    ],
 ) -> None:
     try:
         services.user_accounts_service.delete_user_account_by_user_account_id(

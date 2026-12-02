@@ -35,10 +35,8 @@ from consortium.server.models.request_body_models import (
     UpdateRepositoryResourceRequestBodyModel,
     UploadAssetRequestBodyModel,
 )
-from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.objects.user_objects import User
 from consortium.server.server_dependencies import (
-    AuthorizeUserRequest,
     Services,
     get_current_user,
 )
@@ -48,7 +46,6 @@ from consortium.server.server_services import ServerServices
 def create_get_all_resources_endpoint(
     get_service: Callable[[ServerServices], Any],
     get_all_resources_method_name: str,
-    get_all_resources_permission: UserPermissions,
     response_model_class: type[RepositoryResourceModel] = RepositoryResourceModel,
 ) -> Callable:
     # The return type annotation of this method is omitted because of a weird bug in
@@ -57,12 +54,6 @@ def create_get_all_resources_endpoint(
     # `response_model` type parameter or `responses` dictionary parameter.
     async def get_all_repository_resources(
         services: Services,
-        _: Annotated[
-            None,
-            Depends(
-                AuthorizeUserRequest(get_all_resources_permission),
-            ),
-        ],
     ):
         get_all_resources_handler = getattr(
             get_service(services),
@@ -79,18 +70,11 @@ def create_get_all_resources_endpoint(
 def create_get_resource_by_resource_id_endpoint(
     get_service: Callable[[ServerServices], Any],
     get_resource_by_resource_id_method_name: str,
-    get_resource_by_resource_id_permission: UserPermissions,
     response_model_class: type[RepositoryResourceModel] = RepositoryResourceModel,
 ) -> Callable:
     async def get_repository_resource_by_resource_id(
         resource_id: UUID4,
         services: Services,
-        _: Annotated[
-            None,
-            Depends(
-                AuthorizeUserRequest(get_resource_by_resource_id_permission),
-            ),
-        ],
     ):
         get_resource_by_resource_id_handler = getattr(
             get_service(services),
@@ -111,7 +95,6 @@ def create_get_resource_by_resource_id_endpoint(
 def create_download_resource_by_resource_id_endpoint(
     get_service: Callable[[ServerServices], Any],
     get_resource_by_resource_id_method_name: str,
-    download_resource_by_resource_id_permission: UserPermissions,
 ) -> Callable:
     # Define this function synchronously because calling `shutil.make_archive()` in an
     # async function causes event loop issues. This will signal to FastAPI that this
@@ -119,14 +102,6 @@ def create_download_resource_by_resource_id_endpoint(
     def download_resource_by_resource_id(
         resource_id: UUID4,
         services: Services,
-        _: Annotated[
-            None,
-            Depends(
-                AuthorizeUserRequest(
-                    download_resource_by_resource_id_permission,
-                ),
-            ),
-        ],
     ) -> FileResponse:
         get_resource_by_resource_id_handler = getattr(
             get_service(services),
@@ -196,17 +171,10 @@ def create_upload_resource_endpoint(
     get_service: Callable[[ServerServices], Any],
     create_file_method_name: str,
     create_directory_method_name: str,
-    upload_resource_permission: UserPermissions,
     response_model_class: type[RepositoryResourceModel] = RepositoryResourceModel,
 ) -> Callable:
     async def upload_repository_resource(
         services: Services,
-        _: Annotated[
-            None,
-            Depends(
-                AuthorizeUserRequest(upload_resource_permission),
-            ),
-        ],
         # The uploading user is resolved here so that the REST API layer can attribute
         # the uploaded resource to the user account that uploaded it. This is the only
         # place where a resource's uploading user account is auto populated. Currently
@@ -300,7 +268,6 @@ def create_upload_resource_endpoint(
 def create_update_resource_by_resource_id_endpoint(
     get_service: Callable[[ServerServices], Any],
     update_resource_by_resource_id_method_name: str,
-    update_resource_by_resource_id_permission: UserPermissions,
     response_model_class: type[RepositoryResourceModel] = RepositoryResourceModel,
 ) -> Callable:
     # Only `name` and `description` are ever forwarded to the handler here. A resource's
@@ -310,12 +277,6 @@ def create_update_resource_by_resource_id_endpoint(
     async def update_repository_resource_by_resource_id(
         resource_id: UUID4,
         services: Services,
-        _: Annotated[
-            None,
-            Depends(
-                AuthorizeUserRequest(update_resource_by_resource_id_permission),
-            ),
-        ],
         update_repository_resource_request_body: UpdateRepositoryResourceRequestBodyModel,
     ):
         update_resource_by_resource_id_handler = getattr(
@@ -342,19 +303,10 @@ def create_update_resource_by_resource_id_endpoint(
 def create_delete_resource_by_resource_id_endpoint(
     get_service: Callable[[ServerServices], Any],
     delete_resource_by_resource_id_method_name: str,
-    delete_resource_by_resource_id_permission: UserPermissions,
 ) -> Callable:
     async def delete_repository_resource_by_resource_id(
         resource_id: UUID4,
         services: Services,
-        _: Annotated[
-            None,
-            Depends(
-                AuthorizeUserRequest(
-                    delete_resource_by_resource_id_permission,
-                ),
-            ),
-        ],
     ):
         delete_resource_by_resource_id_handler = getattr(
             get_service(services),

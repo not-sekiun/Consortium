@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from typing import Annotated
 
 import jwt
-from fastapi import Depends, Query, WebSocket, WebSocketException, status
+from fastapi import Depends, Query, WebSocket, WebSocketException, params, status
 from fastapi.requests import HTTPConnection
 from fastapi.security import OAuth2PasswordBearer
 from loguru import logger
@@ -118,6 +118,10 @@ class AuthorizeUserRequest:
             user.role, self._user_permission
         ):
             raise ForbiddenError
+
+
+def requires(user_permission: UserPermissions) -> params.Depends:
+    return Depends(AuthorizeUserRequest(user_permission=user_permission))
 
 
 # A websocket route cannot use `get_current_user`/`AuthorizeUserRequest` above: those read

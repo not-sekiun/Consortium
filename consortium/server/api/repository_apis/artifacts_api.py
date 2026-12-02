@@ -25,6 +25,7 @@ from consortium.server.models.union_response_models import (
     RequestValidationErrorResponse,
 )
 from consortium.server.objects.user_account_objects import UserPermissions
+from consortium.server.server_dependencies import requires
 
 router = APIRouter(
     prefix="/api/artifacts",
@@ -54,10 +55,10 @@ router.add_api_route(
     endpoint=create_get_all_resources_endpoint(
         get_service=_get_artifacts_service,
         get_all_resources_method_name="get_all_artifacts",
-        get_all_resources_permission=UserPermissions.READ_ALL_ARTIFACTS,
         response_model_class=ArtifactModel,
     ),
     methods=["GET"],
+    dependencies=[requires(UserPermissions.READ_ALL_ARTIFACTS)],
     responses={
         200: {"model": list[ArtifactModel]},
     },
@@ -68,8 +69,8 @@ router.add_api_route(
     endpoint=create_delete_resource_by_resource_id_endpoint(
         get_service=_get_artifacts_service,
         delete_resource_by_resource_id_method_name="delete_artifact_by_resource_id",
-        delete_resource_by_resource_id_permission=UserPermissions.DELETE_ARTIFACT_BY_ARTIFACT_ID,
     ),
+    dependencies=[requires(UserPermissions.DELETE_ARTIFACT_BY_ARTIFACT_ID)],
     status_code=204,
     responses={
         204: {},
@@ -86,10 +87,10 @@ router.add_api_route(
     endpoint=create_get_resource_by_resource_id_endpoint(
         get_service=_get_artifacts_service,
         get_resource_by_resource_id_method_name="get_artifact_by_resource_id",
-        get_resource_by_resource_id_permission=UserPermissions.READ_ARTIFACT_BY_ARTIFACT_ID,
         response_model_class=ArtifactModel,
     ),
     methods=["GET"],
+    dependencies=[requires(UserPermissions.READ_ARTIFACT_BY_ARTIFACT_ID)],
     responses={
         200: {"model": ArtifactModel},
         404: {
@@ -104,10 +105,10 @@ router.add_api_route(
     endpoint=create_update_resource_by_resource_id_endpoint(
         get_service=_get_artifacts_service,
         update_resource_by_resource_id_method_name="update_artifact_by_resource_id",
-        update_resource_by_resource_id_permission=UserPermissions.UPDATE_ARTIFACT_BY_ARTIFACT_ID,
         response_model_class=ArtifactModel,
     ),
     methods=["PATCH"],
+    dependencies=[requires(UserPermissions.UPDATE_ARTIFACT_BY_ARTIFACT_ID)],
     responses={
         200: {"model": ArtifactModel},
         404: {
@@ -122,9 +123,9 @@ router.add_api_route(
     endpoint=create_download_resource_by_resource_id_endpoint(
         get_service=_get_artifacts_service,
         get_resource_by_resource_id_method_name="get_artifact_by_resource_id",
-        download_resource_by_resource_id_permission=UserPermissions.DOWNLOAD_ARTIFACTS,
     ),
     methods=["GET"],
+    dependencies=[requires(UserPermissions.DOWNLOAD_ARTIFACTS)],
     response_class=FileResponse,
     responses={
         404: {
