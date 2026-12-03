@@ -64,11 +64,13 @@ def invoke(capsys, arguments):
     return code, json.loads(captured.out)
 
 
-def test_bare_component_help(capsys):
-    assert run(argv=["component"]) == 0
+def test_component_help(capsys):
+    with pytest.raises(SystemExit) as error:
+        run(argv=["component", "--help"])
+    assert error.value.code == 0
     text = capsys.readouterr().out
     assert "install" in text and "create" in text
-    assert "browse" not in text
+    assert "browse" in text
 
 
 def test_discovery_filters_invalid_and_dependencies(component_root, capsys):

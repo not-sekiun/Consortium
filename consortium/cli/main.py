@@ -27,15 +27,17 @@ def run(argv: list[str] | None = None) -> int:
         )
         parser = parser_class(
             prog="consortium",
-            description="Start the consortium server or client, or manage components and repositories",
+            description="Run the Consortium server or client, browse components, and manage local repositories.",
             formatter_class=argparse.RawDescriptionHelpFormatter,
             epilog=format_argparse_epilog(
                 epilog_str="""
                 Examples:
-                    consortium server -h
-                    consortium client -h
-                    consortium component -h
-                    consortium repo -h
+                    consortium server --help
+                    consortium client --help
+                    consortium component
+                    consortium component list --json
+                    consortium repo
+                    consortium repo list --json
                 """,
             ),
         )
