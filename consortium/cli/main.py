@@ -10,27 +10,29 @@ def format_argparse_epilog(epilog_str: str) -> str:
 
 
 def run(argv: list[str] | None = None) -> int:
-    from consortium.cli.commands import client, server
+    from consortium.cli.commands import client, component, server
 
     try:
         parser = argparse.ArgumentParser(
             prog="consortium",
-            description="Start the consortium server or client",
+            description="Start the consortium server or client, or manage components",
             formatter_class=argparse.RawDescriptionHelpFormatter,
             epilog=format_argparse_epilog(
                 epilog_str="""
                 Examples:
                     consortium server -h
                     consortium client -h
+                    consortium component -h
                 """,
             ),
         )
         subparsers = parser.add_subparsers(
-            help="Commands for invoking either the server or client",
+            help="Commands for the server, client, and components",
             dest="command",
         )
         server.register_parser(subparsers=subparsers)
         client.register_parser(subparsers=subparsers)
+        component.register_parser(subparsers=subparsers)
         arguments = parser.parse_args(args=argv)
         if arguments.command is None:
             parser.print_help()
@@ -39,6 +41,13 @@ def run(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         return EXIT_CANCELLED
     except CLIError as error:
+        if argv is None:
+            argv = sys.argv[1:]
+        if argv and argv[0] not in ("server", "client") and "--json" in argv:
+            from consortium.cli.output import emit_json
+
+            emit_json(ok=False, errors=[{"message": str(error)}])
+            return error.exit_code
         print_error(message=str(error))
         return error.exit_code
 

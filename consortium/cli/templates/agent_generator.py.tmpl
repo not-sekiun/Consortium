@@ -1,0 +1,25 @@
+from consortium.framework.agents import (
+    BaseAgentGenerator,
+    BaseAgentGeneratorBuildStep,
+)
+
+
+# One discrete stage of the build pipeline. build() is the only override point;
+# the lifecycle hooks are final on build steps.
+class BuildScript(BaseAgentGeneratorBuildStep):
+    name = "Build Script"
+    description = "Write the configured agent payload."
+
+    async def build(self, parameters: dict) -> None:
+        # Store build artifacts via self.agent_templates_payload_service.
+        await self.agent_templates_payload_service.create_payload_file(
+            build_parameters=parameters,
+            content="# generated agent payload\n",
+            name="agent.py",
+        )
+
+
+class AgentGenerator(BaseAgentGenerator):
+    # Steps run in order. Do not override on_running (it is final and drives the
+    # pipeline). Override on_started for pre-build validation instead.
+    agent_generator_build_steps = [BuildScript]

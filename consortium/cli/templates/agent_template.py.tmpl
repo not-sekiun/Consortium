@@ -1,0 +1,49 @@
+from consortium.framework.agents import BaseAgentTemplate
+from consortium.framework.options import SingleValueOption
+
+from .agent_generator import AgentGenerator
+from .agent_type import AgentType
+
+
+class AgentTemplate(BaseAgentTemplate):
+    label = %%LABEL%%
+    name = %%NAME%%
+    description = %%DESCRIPTION%%
+    version = %%VERSION%%
+    compatible_framework_version = %%COMPAT%%
+    authors = %%AUTHORS%%
+
+    # The pipeline that builds the payload and the capabilities it exposes.
+    agent_generator = AgentGenerator
+    agent_type = AgentType
+    # Listener type names this agent can connect through.
+    compatible_listener_types = {"tcp_json"}
+
+    options = {
+        SingleValueOption(
+            name="remote_host",
+            description="Listener host address.",
+            required=False,
+            default_value="127.0.0.1",
+            value_type=str,
+        ),
+        SingleValueOption(
+            name="remote_port",
+            description="Listener port.",
+            required=False,
+            default_value=4444,
+            value_type=int,
+            greater_than_or_equal_to=1,
+            less_than_or_equal_to=65535,
+        ),
+        SingleValueOption(
+            name="name",
+            description="Display name for the generator run.",
+            required=False,
+            default_value="",
+            value_type=str,
+        ),
+    }
+
+    def resolve_agent_generator_name(self, parameters: dict) -> str:
+        return parameters["name"]

@@ -1,0 +1,21 @@
+from consortium.framework.event_hooks import BaseEventHook, EventType
+
+
+class EventHook(BaseEventHook):
+    label = %%LABEL%%
+    name = %%NAME%%
+    description = %%DESCRIPTION%%
+    version = %%VERSION%%
+    compatible_framework_version = %%COMPAT%%
+    authors = %%AUTHORS%%
+    # Only events whose type is in this set trigger on_triggered().
+    event_types = %%EVENT_TYPES%%
+
+    # One-time setup before any events are handled.
+    async def on_setup(self) -> None: ...
+
+    # Called for each subscribed event.
+    async def on_triggered(self, event) -> None: ...
+
+    # Cleanup when the server shuts down.
+    async def on_teardown(self) -> None: ...

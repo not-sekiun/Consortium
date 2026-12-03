@@ -1,0 +1,33 @@
+from consortium.framework.plugins import BasePlugin
+
+
+class Plugin(BasePlugin):
+    # Stable, globally unique reverse-DNS identifier for this plugin.
+    label = %%LABEL%%
+    # Human-readable display name.
+    name = %%NAME%%
+    description = %%DESCRIPTION%%
+    version = %%VERSION%%
+    # PEP 440 specifier for the framework versions this plugin supports.
+    compatible_framework_version = %%COMPAT%%
+    authors = %%AUTHORS%%
+    # Start automatically when the server starts.
+    autostart = %%AUTOSTART%%
+
+    # One-time setup before the main loop runs.
+    async def on_started(self) -> None: ...
+
+    # Main body: loop here and block on self.stop_event to exit cleanly.
+    async def on_running(self) -> None: ...
+
+    # Cleanup after the plugin stops.
+    async def on_stopped(self) -> None: ...
+
+    # Called when on_running returns without being stopped.
+    async def on_completed(self) -> None: ...
+
+    # Called when the plugin is cancelled.
+    async def on_cancelled(self) -> None: ...
+
+    # Called when a PluginRuntimeError propagates out of the lifecycle.
+    async def on_errored(self, error) -> None: ...
