@@ -1,0 +1,717 @@
+import hashlib
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import uuid
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+
+import pytest
+
+from consortium.cli.commands import repo
+from consortium.cli.context import CLIContext
+from consortium.cli.main import run
+from consortium.cli.operations import repositories
+from consortium.cli.output import CLIOperationError, CLIUsageError
+from consortium.server.objects.repository_objects import (
+    RepositoryDirectory,
+    RepositoryFile,
+)
+from consortium.server.services.repository_service import RepositoryService
+
+FILE_ID = "abcdef00-0000-4000-8000-000000000001"
+MISSING_ID = "abcdef00-0000-4000-8000-000000000002"
+DIRECTORY_ID = "12345600-0000-4000-8000-000000000003"
+
+
+@pytest.fixture
+def environment(tmp_path, monkeypatch):
+    data = tmp_path / "server-data"
+    contexts = []
+
+    def make_context():
+        context = CLIContext(server_data_directory=data)
+        context.get_server_services = Mock(wraps=context.get_server_services)
+        contexts.append(context)
+        return context
+
+    monkeypatch.setattr(repo, "CLIContext", make_context)
+    return SimpleNamespace(data=data, contexts=contexts, make_context=make_context)
+
+
+@pytest.fixture
+def seeded(environment):
+    with environment.make_context() as context:
+        service = context.get_server_services().assets_repository_service
+        root = service.repository_directory_path
+        root.mkdir(parents=True)
+        for identifier, name in ((FILE_ID, "report.txt"), (MISSING_ID, "missing.txt")):
+            with patch.object(uuid, "uuid4", return_value=uuid.UUID(identifier)):
+                service.create_file(
+                    content=b"hello",
+                    name=name,
+                    description="Description",
+                    data={"user_account": None, "domain": "example"},
+                )
+        with patch.object(uuid, "uuid4", return_value=uuid.UUID(DIRECTORY_ID)):
+            directory = service.create_directory(name="folder")
+        (directory.path / "inside.txt").write_text("inside")
+        (root / MISSING_ID).unlink()
+        (root / "loose.txt").write_text("loose")
+        (root / "loose-dir").mkdir()
+        (root / "loose-dir" / "nested.txt").write_text("nested")
+        (root / ".gitkeep").touch()
+    return root
+
+
+def invoke(capsys, arguments, expected=0):
+    assert run(argv=["repo", *arguments, "--json"]) == expected
+    captured = capsys.readouterr()
+    envelope = json.loads(captured.out)
+    assert set(envelope) == {"ok", "result", "errors"}
+    assert envelope["ok"] is (expected == 0)
+    assert bool(envelope["errors"]) is (expected != 0)
+    assert captured.err == ""
+    return envelope["result"]
+
+
+def metadata(root):
+    return json.loads((root / ".repository.json").read_text())
+
+
+def test_bare_repo_help(environment, capsys):
+    assert run(argv=["repo"]) == 0
+    help_text = capsys.readouterr().out
+    assert "{list,show,open,export,delete,clear}" in help_text
+    assert "browse" not in help_text
+    assert "until restart" in help_text
+    assert environment.contexts == []
+
+
+def test_uninitialized_summary_is_read_only(environment, capsys):
+    result = invoke(capsys=capsys, arguments=["list"])
+    assert [item["repository"] for item in result] == [
+        "assets",
+        "artifacts",
+        "payloads",
+    ]
+    assert all(
+        item["tracked_count"]
+        == item["missing_count"]
+        == item["untracked_count"]
+        == item["total_size"]
+        == 0
+        for item in result
+    )
+    assert not environment.data.exists()
+
+
+def test_existing_uninitialized_directory_is_read_only(environment, capsys):
+    root = environment.data / "assets"
+    root.mkdir(parents=True)
+    (root / ".gitkeep").touch()
+    (root / "loose.txt").write_text("loose")
+    entries = invoke(capsys=capsys, arguments=["list", "assets"])
+    assert len(entries) == 1 and entries[0]["status"] == "untracked"
+    assert not (root / ".repository.json").exists()
+
+
+def test_list_summary_filters_and_no_checksums(seeded, capsys, monkeypatch):
+    before = (seeded / ".repository.json").read_bytes()
+    forbidden = Mock(side_effect=AssertionError("list computed checksum"))
+    monkeypatch.setattr(RepositoryFile, "compute_md5_checksum", forbidden)
+    monkeypatch.setattr(RepositoryDirectory, "compute_md5_checksum", forbidden)
+    result = invoke(capsys=capsys, arguments=["list"])
+    assert result[0] == {
+        "repository": "assets",
+        "tracked_count": 2,
+        "missing_count": 1,
+        "untracked_count": 2,
+        "total_size": 22,
+    }
+    for status, count in (("tracked", 2), ("missing", 1), ("untracked", 2)):
+        entries = invoke(
+            capsys=capsys, arguments=["list", "assets", "--status", status]
+        )
+        assert len(entries) == count
+        assert all(
+            item["status"] == status and item["md5_checksum"] is None
+            for item in entries
+        )
+        assert [item["name"].lower() for item in entries] == sorted(
+            item["name"].lower() for item in entries
+        )
+    assert (seeded / ".repository.json").read_bytes() == before
+    assert MISSING_ID in metadata(root=seeded)
+
+
+@pytest.mark.parametrize("content", [b"not json", b"\xff", b"[]", b'{"bad": {}}'])
+def test_corrupt_metadata_is_an_error(environment, capsys, content):
+    root = environment.data / "assets"
+    root.mkdir(parents=True)
+    (root / ".repository.json").write_bytes(content)
+    invoke(capsys=capsys, arguments=["list", "assets"], expected=1)
+    assert (root / ".repository.json").read_bytes() == content
+
+
+def test_show_tracked_missing_untracked_and_prefix(seeded, capsys):
+    entry = invoke(capsys=capsys, arguments=["show", "assets", FILE_ID.upper()])
+    assert entry["md5_checksum"] == hashlib.md5(b"hello").hexdigest()
+    assert entry["data"] == {"user_account": None, "domain": "example"}
+    assert entry["description"] == "Description"
+    assert entry["datetime_created"] and entry["datetime_modified"]
+    assert entry["size"] == 5
+    missing = invoke(capsys=capsys, arguments=["show", "assets", MISSING_ID])
+    assert missing["status"] == "missing"
+    assert (
+        missing["size"]
+        is missing["md5_checksum"]
+        is missing["datetime_modified"]
+        is None
+    )
+    untracked = invoke(
+        capsys=capsys,
+        arguments=["show", "assets", "--untracked", "loose-dir/nested.txt"],
+    )
+    assert untracked["name"] == "nested.txt"
+    assert untracked["relative_path"] == "loose-dir/nested.txt"
+    assert untracked["resource_id"] is None
+    assert untracked["md5_checksum"] == hashlib.md5(b"nested").hexdigest()
+    prefix = invoke(capsys=capsys, arguments=["show", "assets", " 123456 "])
+    assert prefix["resource_id"] == DIRECTORY_ID
+    assert prefix["is_directory"] and prefix["md5_checksum"]
+    assert run(argv=["repo", "show", "assets", "abcdef", "--json"]) == 2
+    message = json.loads(capsys.readouterr().out)["errors"][0]["message"]
+    assert FILE_ID in message and MISSING_ID in message
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "",
+        " ",
+        ".",
+        "..",
+        "../outside",
+        "/absolute",
+        "C:relative",
+        "C:\\absolute",
+        "\\absolute",
+        "nul\x00byte",
+        ".repository.json",
+        ".gitkeep",
+        ".GITKEEP",
+        ".gitkeep.",
+        "loose.txt:stream",
+        FILE_ID,
+        FILE_ID + "/child",
+        "absent",
+    ],
+)
+def test_invalid_untracked_paths(seeded, capsys, path):
+    invoke(capsys=capsys, arguments=["show", "assets", "--untracked", path], expected=2)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["list", "--status", "tracked"],
+        ["show", "assets"],
+        ["show", "assets", FILE_ID, "--untracked", "loose.txt"],
+        ["show", "assets", "not-an-id"],
+        ["show", "assets", " "],
+        ["open", "assets"],
+        ["open", "assets", FILE_ID, "--untracked", "loose.txt"],
+        ["export", "assets", FILE_ID],
+        ["delete", "assets", "--yes"],
+        ["delete", "assets", FILE_ID, "--untracked", "loose.txt", "--yes"],
+        ["list", "invalid"],
+        ["list", "assets", "--status", "invalid"],
+        ["browse"],
+        ["--invalid"],
+    ],
+)
+def test_usage_errors_are_json(seeded, capsys, arguments):
+    invoke(capsys=capsys, arguments=arguments, expected=2)
+
+
+@pytest.mark.parametrize(
+    "selector, is_directory, expected_name",
+    [
+        ([FILE_ID], False, "report.txt"),
+        ([DIRECTORY_ID], True, "folder"),
+        (["--untracked", "loose.txt"], False, "loose.txt"),
+        (["--untracked", "loose-dir"], True, "loose-dir"),
+    ],
+)
+def test_export_files_and_directories(
+    seeded, tmp_path, capsys, selector, is_directory, expected_name
+):
+    destination = tmp_path / "exports"
+    result = invoke(
+        capsys=capsys,
+        arguments=["export", "assets", *selector, "--to", str(destination)],
+    )
+    path = destination / expected_name
+    assert result["destination"] == str(path)
+    assert result["is_directory"] is is_directory
+    assert path.is_dir() is is_directory
+    assert result["size"] > 0
+    assert (
+        (path / ("inside.txt" if expected_name == "folder" else "nested.txt")).exists()
+        if is_directory
+        else path.read_bytes() in (b"hello", b"loose")
+    )
+
+
+@pytest.mark.parametrize(
+    "name, expected",
+    [
+        ('<re>po:rt"/\\|?*.txt', "report.txt"),
+        ("v1..2.txt", "v1..2.txt"),
+        ("NUL", FILE_ID),
+        ("con.txt", FILE_ID),
+        ("PRN", FILE_ID),
+        ("AUX", FILE_ID),
+        ("COM1", FILE_ID),
+        ("LPT1.log", FILE_ID),
+        ("...", FILE_ID),
+        ("  .", FILE_ID),
+        ("", FILE_ID),
+        ("trailing.txt. ", "trailing.txt"),
+    ],
+)
+def test_safe_export_name(seeded, environment, tmp_path, capsys, name, expected):
+    with environment.make_context() as context:
+        service = context.get_server_services().assets_repository_service
+        service.load_repository_metadata(reconcile=False)
+        service.get_resource_by_resource_id(resource_id=FILE_ID).name = name
+        service.save_repository_metadata()
+    result = invoke(
+        capsys=capsys,
+        arguments=["export", "assets", FILE_ID, "--to", str(tmp_path / "exports")],
+    )
+    assert pathlib.Path(result["destination"]).name == expected
+
+
+@pytest.mark.parametrize(
+    "identifier, name", [(FILE_ID, "report.txt"), (DIRECTORY_ID, "folder")]
+)
+def test_export_collision_and_clean_overwrite(
+    seeded, tmp_path, capsys, identifier, name
+):
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    destination = exports / name
+    destination.mkdir()
+    (destination / "stale").touch()
+    arguments = ["export", "assets", identifier, "--to", str(exports)]
+    invoke(capsys=capsys, arguments=arguments, expected=1)
+    assert (destination / "stale").exists()
+    invoke(capsys=capsys, arguments=arguments + ["--overwrite"])
+    assert not (destination / "stale").exists()
+    assert destination.is_dir() is (identifier == DIRECTORY_ID)
+
+
+def test_export_missing_and_repository_destination(seeded, tmp_path, capsys):
+    invoke(
+        capsys=capsys,
+        arguments=["export", "assets", MISSING_ID, "--to", str(tmp_path / "exports")],
+        expected=1,
+    )
+    for directory in (seeded, seeded / "subdir"):
+        invoke(
+            capsys=capsys,
+            arguments=["export", "assets", FILE_ID, "--to", str(directory)],
+            expected=2,
+        )
+    assert not (seeded / "subdir").exists()
+
+
+@pytest.mark.parametrize("selectors", [[], [FILE_ID, "--untracked", "loose.txt"]])
+def test_export_requires_exactly_one_selector(seeded, tmp_path, capsys, selectors):
+    invoke(
+        capsys=capsys,
+        arguments=["export", "assets", *selectors, "--to", str(tmp_path / "exports")],
+        expected=2,
+    )
+    assert not (tmp_path / "exports").exists()
+
+
+def test_export_concurrent_disappearance(
+    seeded, environment, tmp_path, capsys, monkeypatch
+):
+    monkeypatch.setattr(
+        repositories.shutil, "copy2", Mock(side_effect=FileNotFoundError("disappeared"))
+    )
+    invoke(
+        capsys=capsys,
+        arguments=["export", "assets", FILE_ID, "--to", str(tmp_path / "exports")],
+        expected=1,
+    )
+
+
+def test_open_exports_copy_and_calls_viewer(seeded, tmp_path, capsys, monkeypatch):
+    directory = tmp_path / "open-copy"
+    directory.mkdir()
+    make_temp = Mock(return_value=str(directory))
+    viewer = Mock()
+    monkeypatch.setattr(repositories.tempfile, "mkdtemp", make_temp)
+    monkeypatch.setattr(repositories, "open_path_in_viewer", viewer)
+    result = invoke(capsys=capsys, arguments=["open", "assets", FILE_ID])
+    make_temp.assert_called_once_with(prefix="consortium_repo_open_")
+    viewer.assert_called_once_with(path=directory / "report.txt")
+    assert result["exported_path"] == str(directory / "report.txt")
+    assert (directory / "report.txt").read_bytes() == b"hello"
+    assert (seeded / FILE_ID).exists()
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin", "linux"])
+def test_viewer_dispatch_and_failure(tmp_path, monkeypatch, platform):
+    monkeypatch.setattr(sys, "platform", platform)
+    opener = Mock()
+    monkeypatch.setattr(os, "startfile", opener, raising=False)
+    process = Mock()
+    monkeypatch.setattr(subprocess, "run", process)
+    repositories.open_path_in_viewer(path=tmp_path)
+    if platform == "win32":
+        opener.assert_called_once_with(tmp_path)
+        opener.side_effect = OSError("viewer failed")
+    else:
+        process.assert_called_once_with(
+            args=["open" if platform == "darwin" else "xdg-open", str(tmp_path)],
+            check=True,
+            capture_output=True,
+        )
+        process.side_effect = subprocess.CalledProcessError(returncode=1, cmd="viewer")
+    with pytest.raises(CLIOperationError, match="viewer failed|Cannot open"):
+        repositories.open_path_in_viewer(path=tmp_path)
+
+
+def test_delete_tracked_and_missing_preserves_unrelated_records(seeded, capsys):
+    result = invoke(
+        capsys=capsys, arguments=["delete", "assets", FILE_ID, FILE_ID.upper(), "--yes"]
+    )
+    assert len(result["successes"]) == 1
+    assert not (seeded / FILE_ID).exists()
+    assert MISSING_ID in metadata(root=seeded)
+    invoke(capsys=capsys, arguments=["delete", "assets", MISSING_ID, "--yes"])
+    assert set(metadata(root=seeded)) == {DIRECTORY_ID}
+
+
+def test_delete_untracked_dry_run_and_multiple_paths(seeded, capsys):
+    arguments = [
+        "delete",
+        "assets",
+        "--untracked",
+        "loose.txt",
+        "--untracked",
+        "loose-dir",
+        "--untracked",
+        "loose.txt",
+    ]
+    before = (seeded / ".repository.json").read_bytes()
+    result = invoke(capsys=capsys, arguments=[*arguments, "--dry-run"])
+    assert len(result["successes"]) == 2
+    assert not any(item["changed"] for item in result["successes"])
+    assert (seeded / "loose.txt").exists()
+    invoke(capsys=capsys, arguments=[*arguments, "--yes"])
+    assert not (seeded / "loose.txt").exists() and not (seeded / "loose-dir").exists()
+    assert (seeded / ".repository.json").read_bytes() == before
+
+
+def test_delete_tracked_dry_run(seeded, capsys):
+    before = (seeded / ".repository.json").read_bytes()
+    result = invoke(
+        capsys=capsys, arguments=["delete", "assets", FILE_ID, MISSING_ID, "--dry-run"]
+    )
+    assert len(result["successes"]) == 2
+    assert (seeded / FILE_ID).exists()
+    assert (seeded / ".repository.json").read_bytes() == before
+
+
+@pytest.mark.parametrize("clear", [False, True])
+def test_untracked_partial_failure(seeded, capsys, monkeypatch, clear):
+    remove = repositories._remove_path
+
+    def fail_one(path):
+        if path.name == "loose.txt":
+            raise PermissionError("cannot delete")
+        remove(path=path)
+
+    monkeypatch.setattr(repositories, "_remove_path", fail_one)
+    arguments = (
+        ["clear", "assets", "--include-untracked", "--yes"]
+        if clear
+        else [
+            "delete",
+            "assets",
+            "--untracked",
+            "loose.txt",
+            "--untracked",
+            "loose-dir",
+            "--yes",
+        ]
+    )
+    result = invoke(capsys=capsys, arguments=arguments, expected=1)
+    assert result["failures"] == [{"identifier": "loose.txt", "error": "cannot delete"}]
+    assert (seeded / "loose.txt").exists()
+    assert not (seeded / "loose-dir").exists()
+    assert (seeded / ".gitkeep").exists()
+
+
+@pytest.mark.parametrize(
+    "command", [["delete", "assets", FILE_ID], ["clear", "assets"]]
+)
+def test_confirmation_guards_cancel_and_accept(seeded, capsys, monkeypatch, command):
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    invoke(capsys=capsys, arguments=command, expected=2)
+    assert (seeded / FILE_ID).exists()
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    from consortium.cli.ui import widgets
+
+    confirm = Mock(return_value=False)
+    monkeypatch.setattr(widgets, "confirm", confirm)
+    invoke(capsys=capsys, arguments=command, expected=130)
+    assert confirm.call_args.kwargs["default"] is False
+    assert confirm.call_args.kwargs["danger"] is True
+    assert (seeded / FILE_ID).exists()
+    confirm.return_value = True
+    invoke(capsys=capsys, arguments=command)
+    assert not (seeded / FILE_ID).exists()
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["delete", "assets", FILE_ID, "not-found", "--yes"],
+        [
+            "delete",
+            "assets",
+            "--untracked",
+            "loose.txt",
+            "--untracked",
+            "absent",
+            "--yes",
+        ],
+    ],
+)
+def test_all_selectors_resolve_before_deletion(seeded, capsys, arguments):
+    before = (seeded / ".repository.json").read_bytes()
+    invoke(capsys=capsys, arguments=arguments, expected=2)
+    assert (seeded / FILE_ID).exists() and (seeded / "loose.txt").exists()
+    assert (seeded / ".repository.json").read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["delete", "assets", FILE_ID, DIRECTORY_ID, "--yes"],
+        ["clear", "assets", "--yes"],
+    ],
+)
+def test_partial_failure_preserves_failed_metadata(
+    seeded, capsys, monkeypatch, command
+):
+    real_delete = RepositoryFile.delete
+
+    def fail_one(self):
+        if str(self.resource_id) == FILE_ID:
+            raise PermissionError("cannot delete")
+        return real_delete(self=self)
+
+    monkeypatch.setattr(RepositoryFile, "delete", fail_one)
+    result = invoke(capsys=capsys, arguments=command, expected=1)
+    assert len(result["failures"]) == 1
+    assert result["failures"][0]["identifier"] == FILE_ID
+    assert (seeded / FILE_ID).exists()
+    assert FILE_ID in metadata(root=seeded)
+    assert not (seeded / DIRECTORY_ID).exists()
+
+
+@pytest.mark.parametrize("include", [False, True])
+def test_clear_plan_dry_run_and_execution(seeded, environment, capsys, include):
+    before = (seeded / ".repository.json").read_bytes()
+    with environment.make_context() as context:
+        plan = repositories.plan_clear_repository(
+            context=context, repository="assets", include_untracked=include
+        )
+    assert plan.tracked_ids == sorted([FILE_ID, DIRECTORY_ID])
+    assert plan.missing_ids == [MISSING_ID]
+    assert plan.untracked_paths == (["loose-dir", "loose.txt"] if include else [])
+    assert (seeded / ".repository.json").read_bytes() == before
+    arguments = ["clear", "assets", *(["--include-untracked"] if include else [])]
+    result = invoke(capsys=capsys, arguments=[*arguments, "--dry-run"])
+    assert result["dry_run"] and result["include_untracked"] is include
+    assert len(result["successes"]) == (5 if include else 3)
+    assert (seeded / ".repository.json").read_bytes() == before
+    invoke(capsys=capsys, arguments=[*arguments, "--yes"])
+    assert metadata(root=seeded) == {}
+    assert (seeded / ".gitkeep").exists()
+    assert (seeded / "loose.txt").exists() is (not include)
+    assert (seeded / "loose-dir").exists() is (not include)
+
+
+@pytest.mark.parametrize(
+    "arguments, expected",
+    [
+        (["list"], 0),
+        (["show", "assets", FILE_ID], 0),
+        (["export", "assets", FILE_ID], 0),
+        (["open", "assets", FILE_ID], 0),
+        (["delete", "assets", FILE_ID, "--dry-run"], 0),
+        (["clear", "assets", "--yes"], 0),
+        (["show", "assets", "unknown"], 2),
+    ],
+)
+def test_service_builder_and_engine_disposal(
+    seeded, environment, tmp_path, capsys, monkeypatch, arguments, expected
+):
+    from consortium.server import server_services
+
+    real_builder = server_services.build_server_services
+    engines = []
+
+    def build(logging_service, paths_service, database_engine):
+        engines.append(database_engine)
+        return real_builder(
+            logging_service=logging_service,
+            paths_service=paths_service,
+            database_engine=database_engine,
+        )
+
+    monkeypatch.setattr(server_services, "build_server_services", build)
+    from sqlalchemy.ext.asyncio import AsyncEngine
+
+    dispose = AsyncMock()
+    monkeypatch.setattr(AsyncEngine, "dispose", dispose)
+    monkeypatch.setattr(repositories, "open_path_in_viewer", Mock())
+    if arguments[0] == "export":
+        arguments = [*arguments, "--to", str(tmp_path / "exports")]
+    if arguments[0] == "open":
+        monkeypatch.setattr(
+            repositories.tempfile,
+            "mkdtemp",
+            Mock(return_value=str(tmp_path / "open-copy")),
+        )
+    with patch.object(
+        RepositoryService,
+        "load_repository_metadata",
+        autospec=True,
+        side_effect=RepositoryService.load_repository_metadata,
+    ) as load:
+        invoke(capsys=capsys, arguments=arguments, expected=expected)
+    assert load.call_count >= 1
+    assert all(call.kwargs == {"reconcile": False} for call in load.call_args_list)
+    assert len(engines) == 1
+    dispose.assert_awaited_once_with()
+    assert environment.contexts[-1].get_server_services.called
+    assert environment.contexts[-1]._database_engine is None
+
+
+def test_untracked_link_validation(seeded, environment, tmp_path):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside")
+    links = [
+        ("escape", outside),
+        ("protected", seeded / ".repository.json"),
+        ("tracked", seeded / FILE_ID),
+    ]
+    try:
+        for name, target in links:
+            (seeded / name).symlink_to(target=target)
+    except OSError as error:
+        pytest.skip(f"Symlinks unavailable: {error}")
+    with environment.make_context() as context:
+        service = context.get_server_services().assets_repository_service
+        service.load_repository_metadata(reconcile=False)
+        for name, _target in links:
+            with pytest.raises(CLIUsageError):
+                repositories.resolve_untracked_path(
+                    repository_service=service, relative_path=name
+                )
+    assert outside.read_text() == "outside"
+
+
+def test_untracked_internal_file_link_is_unlinked(seeded, capsys):
+    try:
+        (seeded / "alias").symlink_to(target=seeded / "loose.txt")
+    except OSError as error:
+        pytest.skip(f"Symlinks unavailable: {error}")
+    invoke(
+        capsys=capsys, arguments=["delete", "assets", "--untracked", "alias", "--yes"]
+    )
+    assert not (seeded / "alias").is_symlink()
+    assert (seeded / "loose.txt").exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows junctions")
+def test_untracked_junction_validation(seeded, environment, tmp_path, capsys):
+    import _winapi
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+    _winapi.CreateJunction(str(seeded / "loose-dir"), str(outside / "back"))
+    _winapi.CreateJunction(str(outside), str(seeded / "escape"))
+    _winapi.CreateJunction(str(seeded / DIRECTORY_ID), str(seeded / "tracked-alias"))
+    with environment.make_context() as context:
+        service = context.get_server_services().assets_repository_service
+        service.load_repository_metadata(reconcile=False)
+        for path in (
+            "escape",
+            "escape/keep.txt",
+            "escape/back/nested.txt",
+            "tracked-alias",
+            "tracked-alias/inside.txt",
+        ):
+            with pytest.raises(CLIUsageError):
+                repositories.resolve_untracked_path(
+                    repository_service=service, relative_path=path
+                )
+    invoke(
+        capsys=capsys,
+        arguments=["clear", "assets", "--include-untracked", "--yes"],
+        expected=1,
+    )
+    assert (outside / "keep.txt").read_text() == "keep"
+    assert (seeded / ".gitkeep").exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows junctions")
+def test_untracked_internal_junction_is_removed_without_deleting_target(seeded, capsys):
+    import _winapi
+
+    _winapi.CreateJunction(str(seeded / "loose-dir"), str(seeded / "alias"))
+    invoke(
+        capsys=capsys, arguments=["delete", "assets", "--untracked", "alias", "--yes"]
+    )
+    assert not (seeded / "alias").exists()
+    assert (seeded / "loose-dir" / "nested.txt").read_text() == "nested"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows junctions")
+@pytest.mark.parametrize("target", ["cycle", "tracked", "valid"])
+def test_nested_junctions_are_validated_before_inspection(seeded, capsys, target):
+    import _winapi
+
+    container = seeded / "container"
+    container.mkdir()
+    destination = (
+        container
+        if target == "cycle"
+        else seeded / DIRECTORY_ID
+        if target == "tracked"
+        else seeded / "loose-dir"
+    )
+    _winapi.CreateJunction(str(destination), str(container / "linked"))
+    result = invoke(
+        capsys=capsys,
+        arguments=["show", "assets", "--untracked", "container"],
+        expected=0 if target == "valid" else 2,
+    )
+    if target == "valid":
+        assert result["size"] == 6 and result["md5_checksum"]

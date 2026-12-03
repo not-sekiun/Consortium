@@ -1,10 +1,16 @@
 import argparse
-import dataclasses
-import enum
 import pathlib
 import sys
 from typing import Any
 
+from consortium.cli.commands.common import (
+    CLIArgumentParser,
+    add_dry_run_option,
+    add_interactive_option,
+    add_json_option,
+    add_yes_option,
+    json_value,
+)
 from consortium.cli.context import CLIContext
 from consortium.cli.output import (
     EXIT_CANCELLED,
@@ -19,9 +25,88 @@ from consortium.cli.output import (
 TYPES = ("plugin", "event-hook", "listener", "agent")
 
 
-class ComponentParser(argparse.ArgumentParser):
-    def error(self, message: str) -> None:
-        raise CLIUsageError(message)
+def _register_list_parser(commands: argparse._SubParsersAction) -> None:
+    parser = commands.add_parser(name="list", help="List installed components")
+    parser.add_argument("--type", choices=TYPES)
+    parser.add_argument("--state", choices=("enabled", "disabled", "invalid"))
+    add_json_option(parser=parser)
+
+
+def _register_show_parser(commands: argparse._SubParsersAction) -> None:
+    parser = commands.add_parser(name="show", help="Show details for one component")
+    parser.add_argument("component")
+    parser.add_argument(
+        "--load",
+        action="store_true",
+        help="Import component code to inspect class metadata",
+    )
+    add_json_option(parser=parser)
+
+
+def _register_enable_parser(commands: argparse._SubParsersAction) -> None:
+    parser = commands.add_parser(
+        name="enable", help="Enable components in their manifests"
+    )
+    parser.add_argument("components", nargs="+")
+    add_dry_run_option(parser=parser)
+    add_json_option(parser=parser)
+
+
+def _register_disable_parser(commands: argparse._SubParsersAction) -> None:
+    parser = commands.add_parser(
+        name="disable", help="Disable components in their manifests"
+    )
+    parser.add_argument("components", nargs="+")
+    add_dry_run_option(parser=parser)
+    add_json_option(parser=parser)
+
+
+def _register_uninstall_parser(commands: argparse._SubParsersAction) -> None:
+    parser = commands.add_parser(
+        name="uninstall", help="Remove installed component directories"
+    )
+    parser.add_argument("components", nargs="+")
+    add_yes_option(parser=parser)
+    add_dry_run_option(parser=parser)
+    add_json_option(parser=parser)
+
+
+def _register_create_parser(commands: argparse._SubParsersAction) -> None:
+    parser = commands.add_parser(name="create", help="Scaffold a new component")
+    parser.add_argument("type", nargs="?", choices=TYPES)
+    parser.add_argument("name", nargs="?")
+    parser.add_argument("--label")
+    parser.add_argument("--description")
+    parser.add_argument("--version")
+    parser.add_argument("--compatible-framework-version")
+    parser.add_argument("--author", action="append", default=[])
+    parser.add_argument("--dependency", action="append", default=[])
+    parser.add_argument("--event-type", action="append", default=[])
+    parser.add_argument(
+        "--autostart",
+        action="store_true",
+        help="Start a plugin automatically (plugins only)",
+    )
+    add_interactive_option(parser=parser)
+    add_dry_run_option(parser=parser)
+    add_json_option(parser=parser)
+
+
+def _register_install_parser(commands: argparse._SubParsersAction) -> None:
+    parser = commands.add_parser(
+        name="install", help="Install components from a local, git, or archive source"
+    )
+    parser.add_argument("source", nargs="?")
+    parser.add_argument("--source-kind", choices=("local", "git", "archive"))
+    parser.add_argument("--type", choices=TYPES)
+    parser.add_argument("--select", action="append", default=[])
+    parser.add_argument("--all", action="store_true")
+    parser.add_argument("--name")
+    parser.add_argument("--ref")
+    parser.add_argument("--allow-invalid", action="store_true")
+    add_interactive_option(parser=parser)
+    add_dry_run_option(parser=parser)
+    add_json_option(parser=parser)
 
 
 def register_parser(subparsers: argparse._SubParsersAction) -> None:
@@ -30,86 +115,16 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
     )
     parser.set_defaults(handler=handle, component_parser=parser)
     commands = parser.add_subparsers(
-        dest="component_command", parser_class=ComponentParser
+        dest="component_command", parser_class=CLIArgumentParser
     )
-    for command in (
-        "list",
-        "show",
-        "enable",
-        "disable",
-        "uninstall",
-        "create",
-        "install",
-    ):
-        child = commands.add_parser(name=command)
-        child.add_argument(
-            "--json", action="store_true", help="Print a JSON result envelope"
-        )
-        if command == "list":
-            child.add_argument("--type", choices=TYPES)
-            child.add_argument("--state", choices=("enabled", "disabled", "invalid"))
-        elif command == "show":
-            child.add_argument("component")
-            child.add_argument(
-                "--load",
-                action="store_true",
-                help="Import component code to inspect class metadata",
-            )
-        elif command in ("enable", "disable", "uninstall"):
-            child.add_argument("components", nargs="+")
-            if command == "uninstall":
-                child.add_argument("--yes", action="store_true")
-        elif command == "create":
-            child.add_argument("type", nargs="?", choices=TYPES)
-            child.add_argument("name", nargs="?")
-            for option in (
-                "label",
-                "description",
-                "version",
-                "compatible-framework-version",
-            ):
-                child.add_argument("--" + option)
-            for option in ("author", "dependency", "event-type"):
-                child.add_argument("--" + option, action="append", default=[])
-            child.add_argument(
-                "--autostart",
-                action="store_true",
-                help="Start a plugin automatically (plugins only)",
-            )
-        else:
-            child.add_argument("source", nargs="?")
-            child.add_argument("--source-kind", choices=("local", "git", "archive"))
-            child.add_argument("--type", choices=TYPES)
-            child.add_argument("--select", action="append", default=[])
-            child.add_argument("--all", action="store_true")
-            child.add_argument("--name")
-            child.add_argument("--ref")
-            child.add_argument("--allow-invalid", action="store_true")
-        if command not in ("list", "show"):
-            child.add_argument("--dry-run", action="store_true")
-        if command in ("create", "install"):
-            child.add_argument("--interactive", action="store_true")
 
-
-def json_value(value: Any) -> Any:
-    if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        return {
-            field.name: json_value(value=getattr(value, field.name))
-            for field in dataclasses.fields(value)
-        }
-    if isinstance(value, pathlib.Path):
-        return str(value)
-    if isinstance(value, enum.Enum):
-        return value.value
-    if isinstance(value, dict):
-        return {str(key): json_value(value=item) for key, item in value.items()}
-    if isinstance(value, (set, frozenset)):
-        return [json_value(value=item) for item in sorted(value, key=str)]
-    if isinstance(value, (list, tuple)):
-        return [json_value(value=item) for item in value]
-    if value is None or isinstance(value, (str, int, float, bool)):
-        return value
-    return str(value)
+    _register_list_parser(commands=commands)
+    _register_show_parser(commands=commands)
+    _register_enable_parser(commands=commands)
+    _register_disable_parser(commands=commands)
+    _register_uninstall_parser(commands=commands)
+    _register_create_parser(commands=commands)
+    _register_install_parser(commands=commands)
 
 
 def handle(arguments: argparse.Namespace) -> int:

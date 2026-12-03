@@ -1,0 +1,286 @@
+import argparse
+import pathlib
+import sys
+from typing import Any
+
+from consortium.cli.commands.common import (
+    CLIArgumentParser,
+    add_dry_run_option,
+    add_json_option,
+    add_yes_option,
+    json_value,
+)
+from consortium.cli.context import CLIContext
+from consortium.cli.output import (
+    EXIT_CANCELLED,
+    EXIT_ERROR,
+    EXIT_OK,
+    CLIError,
+    CLIUsageError,
+    emit_json,
+    print_error,
+)
+
+REPOSITORY_NAMES = ("assets", "artifacts", "payloads")
+INDEX_NOTE = (
+    "Local JSON repository edits do not update an already-running server's "
+    "in-memory index until restart."
+)
+
+
+def _add_repository_arg(
+    parser: argparse.ArgumentParser, optional: bool = False
+) -> None:
+    parser.add_argument(
+        "repository",
+        nargs="?" if optional else None,
+        choices=REPOSITORY_NAMES,
+    )
+
+
+def _add_single_selector_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("id", nargs="?")
+    parser.add_argument("--untracked")
+
+
+def _register_list_parser(commands: argparse._SubParsersAction) -> None:
+    parser = commands.add_parser(
+        name="list", help="Summarize repositories or list entries in one repository"
+    )
+    _add_repository_arg(parser=parser, optional=True)
+    parser.add_argument("--status", choices=("tracked", "missing", "untracked"))
+    add_json_option(parser=parser)
+
+
+def _register_show_parser(commands: argparse._SubParsersAction) -> None:
+    parser = commands.add_parser(name="show", help="Show details for one entry")
+    _add_repository_arg(parser=parser)
+    _add_single_selector_args(parser=parser)
+    add_json_option(parser=parser)
+
+
+def _register_open_parser(commands: argparse._SubParsersAction) -> None:
+    parser = commands.add_parser(
+        name="open", help="Open a temporary copy of an entry in the default viewer"
+    )
+    _add_repository_arg(parser=parser)
+    _add_single_selector_args(parser=parser)
+    add_json_option(parser=parser)
+
+
+def _register_export_parser(commands: argparse._SubParsersAction) -> None:
+    parser = commands.add_parser(name="export", help="Export an entry to a directory")
+    _add_repository_arg(parser=parser)
+    _add_single_selector_args(parser=parser)
+    parser.add_argument("--to", required=True, type=pathlib.Path)
+    parser.add_argument("--overwrite", action="store_true")
+    add_json_option(parser=parser)
+
+
+def _register_delete_parser(commands: argparse._SubParsersAction) -> None:
+    parser = commands.add_parser(name="delete", help="Delete repository entries")
+    _add_repository_arg(parser=parser)
+    parser.add_argument("ids", nargs="*")
+    parser.add_argument("--untracked", action="append", default=[])
+    add_yes_option(parser=parser)
+    add_dry_run_option(parser=parser)
+    add_json_option(parser=parser)
+
+
+def _register_clear_parser(commands: argparse._SubParsersAction) -> None:
+    parser = commands.add_parser(
+        name="clear", help="Clear tracked resources (and optionally untracked files)"
+    )
+    _add_repository_arg(parser=parser)
+    parser.add_argument("--include-untracked", action="store_true")
+    add_yes_option(parser=parser)
+    add_dry_run_option(parser=parser)
+    add_json_option(parser=parser)
+
+
+def register_parser(subparsers: argparse._SubParsersAction) -> None:
+    parser = subparsers.add_parser(
+        name="repo",
+        help="Manage local repositories. " + INDEX_NOTE,
+        description="Manage local assets, artifacts, and payloads. " + INDEX_NOTE,
+        epilog=INDEX_NOTE,
+    )
+    parser.set_defaults(handler=handle, repo_parser=parser)
+    commands = parser.add_subparsers(
+        dest="repo_command", parser_class=CLIArgumentParser
+    )
+
+    _register_list_parser(commands=commands)
+    _register_show_parser(commands=commands)
+    _register_open_parser(commands=commands)
+    _register_export_parser(commands=commands)
+    _register_delete_parser(commands=commands)
+    _register_clear_parser(commands=commands)
+
+
+def handle(arguments: argparse.Namespace) -> int:
+    if arguments.repo_command is None:
+        arguments.repo_parser.print_help()
+        return EXIT_OK
+    try:
+        with CLIContext() as context:
+            result = execute(arguments=arguments, context=context)
+        if result is None:
+            if arguments.json:
+                emit_json(ok=False, errors=[{"message": "Cancelled."}])
+            return EXIT_CANCELLED
+        failures = getattr(result, "failures", [])
+        if arguments.json:
+            emit_json(
+                ok=not failures,
+                result=json_value(value=result),
+                errors=[json_value(value=item) for item in failures],
+            )
+        else:
+            render_result(arguments=arguments, result=result)
+        return EXIT_ERROR if failures else EXIT_OK
+    except KeyboardInterrupt:
+        if arguments.json:
+            emit_json(ok=False, errors=[{"message": "Cancelled."}])
+        return EXIT_CANCELLED
+    except CLIError as error:
+        if arguments.json:
+            emit_json(ok=False, errors=[{"message": str(error)}])
+        else:
+            print_error(message=str(error))
+        return error.exit_code
+
+
+def execute(arguments: argparse.Namespace, context: CLIContext) -> Any:
+    from consortium.cli.operations import repositories
+
+    command = arguments.repo_command
+    if command == "list":
+        if arguments.repository is None:
+            if arguments.status is not None:
+                raise CLIUsageError("--status requires a repository.")
+            return repositories.summarize_repositories(context=context)
+        return repositories.list_repository_entries(
+            context=context, repository=arguments.repository, status=arguments.status
+        )
+    if command in ("show", "open", "export"):
+        if command == "export":
+            return repositories.export_repository_entry(
+                context=context,
+                repository=arguments.repository,
+                destination_directory=arguments.to,
+                resource_id=arguments.id,
+                untracked_path=arguments.untracked,
+                overwrite=arguments.overwrite,
+            )
+        operation = (
+            repositories.show_repository_entry
+            if command == "show"
+            else repositories.open_repository_entry
+        )
+        return operation(
+            context=context,
+            repository=arguments.repository,
+            resource_id=arguments.id,
+            untracked_path=arguments.untracked,
+        )
+    if command == "delete":
+        plan = repositories.delete_repository_entries(
+            context=context,
+            repository=arguments.repository,
+            resource_ids=arguments.ids,
+            untracked_paths=arguments.untracked,
+            dry_run=True,
+        )
+        if arguments.dry_run:
+            return plan
+        message = (
+            "Delete " + ", ".join(item.identifier for item in plan.successes) + "?"
+        )
+    else:
+        plan = repositories.plan_clear_repository(
+            context=context,
+            repository=arguments.repository,
+            include_untracked=arguments.include_untracked,
+        )
+        count = (
+            len(plan.tracked_ids)
+            + len(plan.missing_ids)
+            + (len(plan.untracked_paths) if arguments.include_untracked else 0)
+        )
+        message = f"Clear {count} entries from {arguments.repository}?"
+    if not arguments.dry_run and not arguments.yes:
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            raise CLIUsageError(
+                "Deletion requires terminal confirmation; pass --yes or --dry-run."
+            )
+        from consortium.cli.ui import widgets
+
+        if widgets.confirm(message=message, default=False, danger=True) is not True:
+            return None
+    if command == "delete":
+        return repositories.delete_repository_entries(
+            context=context,
+            repository=arguments.repository,
+            resource_ids=arguments.ids,
+            untracked_paths=arguments.untracked,
+            dry_run=False,
+        )
+    return repositories.clear_repository(
+        context=context,
+        repository=arguments.repository,
+        include_untracked=arguments.include_untracked,
+        dry_run=arguments.dry_run,
+    )
+
+
+def render_result(arguments: argparse.Namespace, result: Any) -> None:
+    if arguments.repo_command == "list":
+        for item in result:
+            if hasattr(item, "tracked_count"):
+                print(
+                    f"{item.repository}: {item.tracked_count} tracked, {item.missing_count} missing, {item.untracked_count} untracked, {item.total_size} bytes"
+                )
+            else:
+                print(
+                    f"{item.resource_id or item.relative_path}  {item.status}  {item.name}  {item.size if item.size is not None else '?'} bytes"
+                )
+        if not result:
+            print("No repository entries.")
+    elif hasattr(result, "successes"):
+        for item in result.successes:
+            print(
+                ("Dry run: would delete " if arguments.dry_run else "Deleted ")
+                + item.identifier
+            )
+        for item in result.failures:
+            print_error(message=f"{item.identifier}: {item.error}")
+        print(
+            f"{len(result.successes)} {'planned' if arguments.dry_run else 'deleted'}, {len(result.failures)} failed."
+        )
+    elif arguments.repo_command == "export":
+        print(f"Exported {result.source} to {result.destination}")
+    elif arguments.repo_command == "open":
+        print(f"Opened a copy at {result.exported_path}")
+    else:
+        print(f"{result.name} ({result.status}, {result.repository})")
+        print(
+            f"{'Path' if result.relative_path is not None else 'ID'}: {result.relative_path or result.resource_id}"
+        )
+        print(f"Type: {'directory' if result.is_directory else 'file'}")
+        print(
+            f"Size: {str(result.size) + ' bytes' if result.size is not None else 'unavailable'}"
+        )
+        if result.description:
+            print(f"Description: {result.description}")
+        for label, value in (
+            ("Created", result.datetime_created),
+            ("Modified", result.datetime_modified),
+            ("MD5", result.md5_checksum),
+        ):
+            if value is not None:
+                print(f"{label}: {value}")
+        if result.data:
+            import json
+
+            print("Data: " + json.dumps(result.data))
