@@ -8,10 +8,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-import jsonschema
 import packaging.requirements as requirements
 import packaging.version as version
-from pydantic import JsonValue
+from pydantic import ValidationError
 
 from consortium.framework._core.components import ComponentMetadata
 from consortium.framework._core.framework_exceptions.components_framework_exceptions import (
@@ -39,8 +38,13 @@ from consortium.server.exceptions.service_exceptions.components_service_exceptio
     InvalidComponentPyProjectFileTOMLError,
     ThirdPartyDependencyNotFoundError,
 )
+from consortium.server.models.component_models import (
+    ComponentManifestModel,
+    ComponentType,
+)
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.release_service import ReleaseService
+from consortium.server.utils import format_validation_error
 
 if TYPE_CHECKING:
     from consortium.server.server_services import ComponentServices
@@ -115,7 +119,7 @@ class ComponentLoaderService[Component: ComponentMetadata]:
     # loaded and carry their own precise semantics, so they must be re-raised
     # directly rather than wrapped as InternalComponentError.
     _component_framework_error: type[Exception] | tuple[type[Exception], ...]
-    _manifest_json_schema: dict[str, JsonValue]
+    _component_manifest_type: ComponentType
     # The set of exception classes this loader (and its registry) raise. Defaults to the
     # generic component exceptions; a domain loader overrides slots with its own subclasses
     # so domain errors are raised directly instead of being remapped downstream.
@@ -141,19 +145,11 @@ class ComponentLoaderService[Component: ComponentMetadata]:
         self,
         component_directory: pathlib.Path,
         manifest_file_path: pathlib.Path,
-        manifest_json_schema: dict[str, Any],
-    ) -> dict[str, Any]:
-        # Check if the manifest file exists and follows the correct JSON schema.
+    ) -> ComponentManifestModel:
         try:
-            with manifest_file_path.open(
-                "r",
-            ) as component_project_manifest_file:
-                manifest_json = json.load(component_project_manifest_file)
-                jsonschema.validate(
-                    manifest_json,
-                    manifest_json_schema,
-                )
-                return manifest_json
+            with manifest_file_path.open("r", encoding="utf-8") as manifest_file:
+                manifest_json = json.load(manifest_file)
+            manifest = ComponentManifestModel.model_validate(manifest_json)
         except FileNotFoundError:
             raise self._component_exceptions.manifest_file_not_found(
                 component_directory=str(component_directory),
@@ -162,17 +158,22 @@ class ComponentLoaderService[Component: ComponentMetadata]:
             raise self._component_exceptions.invalid_manifest_file_json(
                 component_directory=str(component_directory),
             ) from None
-        except jsonschema.ValidationError as exc:
+        except ValidationError as exc:
             raise self._component_exceptions.invalid_manifest_file_schema(
                 component_directory=str(component_directory),
-                json_schema_error_message=exc.message,
+                json_schema_error_message=format_validation_error(exc),
             ) from None
 
-    @staticmethod
-    def _get_enabled_status_from_manifest_json(
-        manifest_json: dict[str, Any],
-    ) -> bool:
-        return manifest_json["enabled"]
+        if manifest.type is not None and manifest.type != self._component_manifest_type:
+            raise self._component_exceptions.invalid_manifest_file_schema(
+                component_directory=str(component_directory),
+                json_schema_error_message=(
+                    f"Component type '{manifest.type}' does not match expected "
+                    f"type '{self._component_manifest_type}'"
+                ),
+            )
+
+        return manifest
 
     @staticmethod
     def _validate_component_enabled(
@@ -183,39 +184,6 @@ class ComponentLoaderService[Component: ComponentMetadata]:
         if not enabled and not ignore_enabled_component_flag:
             return False
         return True
-
-    def _get_entry_point_from_manifest_json(
-        self,
-        component_directory: pathlib.Path,
-        manifest_json: dict[str, Any],
-    ) -> tuple[str, str]:
-        entry_point = manifest_json["entry_point"]
-        if ":" not in entry_point:
-            raise self._component_exceptions.invalid_manifest_file_schema(
-                component_directory=str(component_directory),
-                json_schema_error_message=(
-                    "The 'entry_point' field must be in the format "
-                    "'module_path:SymbolName'"
-                ),
-            )
-        component_module, component_symbol = entry_point.split(":", 1)
-        # The module path is turned into a filesystem path under the component
-        # directory, so require every dotted part and the symbol to be a plain Python
-        # identifier. This keeps the resolved file lexically inside the component dir
-        # (no "/", drive letter or "..") without a `.resolve()` that would break
-        # symlinked plugin dirs.
-        module_parts = component_module.split(".")
-        if not all(part.isidentifier() for part in module_parts) or (
-            not component_symbol.isidentifier()
-        ):
-            raise self._component_exceptions.invalid_manifest_file_schema(
-                component_directory=str(component_directory),
-                json_schema_error_message=(
-                    "The 'entry_point' module path and symbol must be valid Python "
-                    "identifiers in the format 'module_path:SymbolName'"
-                ),
-            )
-        return component_module, component_symbol
 
     @staticmethod
     def _get_pyproject_toml_file_path(
@@ -441,22 +409,15 @@ class ComponentLoaderService[Component: ComponentMetadata]:
         directory: pathlib.Path,
         ignore_enabled_component_flag: bool = False,
     ) -> Component | None:
-        manifest_json = self._validate_manifest_json_file(
+        manifest = self._validate_manifest_json_file(
             component_directory=directory,
             manifest_file_path=self._get_manifest_json_file_path(
                 component_directory=directory,
             ),
-            manifest_json_schema=self._manifest_json_schema,
         )
-        enabled = self._get_enabled_status_from_manifest_json(
-            manifest_json=manifest_json,
-        )
-        component_module, component_symbol = self._get_entry_point_from_manifest_json(
-            component_directory=directory,
-            manifest_json=manifest_json,
-        )
+        component_module, component_symbol = manifest.entry_point.split(":", 1)
         if not self._validate_component_enabled(
-            enabled=enabled,
+            enabled=manifest.enabled,
             ignore_enabled_component_flag=ignore_enabled_component_flag,
         ):
             return None

@@ -47,15 +47,7 @@ class AgentProfileLoaderService(ComponentLoaderService[BaseAgentTemplate]):
         AgentGeneratorsFrameworkError,
         AgentCapabilitiesFrameworkError,
     )
-    _manifest_json_schema = {
-        "type": "object",
-        "properties": {
-            "entry_point": {"type": "string"},
-            "enabled": {"type": "boolean"},
-        },
-        "required": ["entry_point", "enabled"],
-        "additionalProperties": False,
-    }
+    _component_manifest_type = "agent"
     # Raise agent profile exceptions directly from the shared loader/registry pipeline
     # instead of raising generic component exceptions and remapping them downstream.
     _component_exceptions = ComponentLoadingExceptions(

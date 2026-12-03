@@ -13,10 +13,17 @@ import sys
 from typing import NoReturn
 
 import tomlkit
+from pydantic import ValidationError
 from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
 from tomlkit.exceptions import ParseError
+
+from consortium.server.models.component_models import (
+    ComponentManifestModel,
+    ComponentType,
+)
+from consortium.server.utils import format_validation_error
 
 _console = Console(emoji=False)
 
@@ -33,7 +40,12 @@ _ATTRIBUTABLE_UV_ERROR_MARKERS = (
     "are both named",  # duplicate package name error
 )
 
-_MANIFEST_REQUIRED_KEYS = (("entry_point", str), ("enabled", bool))
+_COMPONENT_TYPES_BY_DIRECTORY: dict[str, ComponentType] = {
+    "plugins": "plugin",
+    "event_hooks": "event-hook",
+    "listeners": "listener",
+    "agents": "agent",
+}
 
 _MAX_FAILURE_DETAIL_CHARS = 1200
 
@@ -121,7 +133,8 @@ def _truncate_detail(detail: str) -> str:
 def _load_component_manifest(
     manifest_path: pathlib.Path,
     member: str,
-) -> dict | _ComponentSyncFailure:
+    expected_component_type: ComponentType | None = None,
+) -> ComponentManifestModel | _ComponentSyncFailure:
     """Read and validate a component's manifest.json.
 
     Returns the parsed manifest on success or a `_ComponentSyncFailure` describing
@@ -129,7 +142,7 @@ def _load_component_manifest(
     """
     try:
         with manifest_path.open("r", encoding="utf-8") as f:
-            manifest = json.load(f)
+            raw_manifest = json.load(f)
     except (json.JSONDecodeError, OSError) as exc:
         return _ComponentSyncFailure(
             member=member,
@@ -137,29 +150,28 @@ def _load_component_manifest(
             detail=str(exc),
         )
 
-    if not isinstance(manifest, dict):
+    try:
+        manifest = ComponentManifestModel.model_validate(raw_manifest)
+    except ValidationError as exc:
         return _ComponentSyncFailure(
             member=member,
             reason="Invalid manifest.json",
-            detail=f"Expected a JSON object, got {type(manifest).__name__}",
+            detail=format_validation_error(exc),
         )
 
-    for key, expected_type in _MANIFEST_REQUIRED_KEYS:
-        if key not in manifest:
-            return _ComponentSyncFailure(
-                member=member,
-                reason="Invalid manifest.json",
-                detail=f"Missing required key '{key}'",
-            )
-        if not isinstance(manifest[key], expected_type):
-            return _ComponentSyncFailure(
-                member=member,
-                reason="Invalid manifest.json",
-                detail=(
-                    f"Key '{key}' must be of type '{expected_type.__name__}', got "
-                    f"'{type(manifest[key]).__name__}'"
-                ),
-            )
+    if (
+        expected_component_type is not None
+        and manifest.type is not None
+        and manifest.type != expected_component_type
+    ):
+        return _ComponentSyncFailure(
+            member=member,
+            reason="Invalid manifest.json",
+            detail=(
+                f"Component type '{manifest.type}' does not match directory "
+                f"type '{expected_component_type}'"
+            ),
+        )
 
     return manifest
 
@@ -234,12 +246,17 @@ def _discover_components(
         component_dir = manifest_path.parent
         member = component_dir.relative_to(consortium_root_path).as_posix()
 
-        manifest = _load_component_manifest(manifest_path, member=member)
+        category = manifest_path.relative_to(components_path).parts[0]
+        manifest = _load_component_manifest(
+            manifest_path=manifest_path,
+            member=member,
+            expected_component_type=_COMPONENT_TYPES_BY_DIRECTORY.get(category),
+        )
         if isinstance(manifest, _ComponentSyncFailure):
             failures.append(manifest)
             continue
 
-        if not manifest["enabled"]:
+        if not manifest.enabled:
             continue
 
         component_pyproject_path = component_dir / "pyproject.toml"
