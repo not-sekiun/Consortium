@@ -76,15 +76,19 @@ class RepositoryService:
     def __repr__(self) -> str:
         return f"RepositoryService(repository_directory_path={self.repository_directory_path!r})"
 
-    def load_repository_metadata(self) -> None:
+    def load_repository_metadata(self, reconcile: bool = True) -> None:
         """Loads repository resource metadata from the repository metadata JSON file on disk.
 
-        Replaces the current index with the validated metadata. If the metadata file
-        does not exist, an empty index is persisted. Missing-on-disk records are warned
-        about and dropped, then the repaired metadata is saved. If that save fails,
-        survivors remain available in memory and the next save retries persistence.
-        Corrupt metadata leaves the previous index untouched. Unindexed files and
-        partially deleted directory contents are not reconciled.
+        Replaces the current index with the validated metadata. When `reconcile` is
+        `True` (default), a missing metadata file is initialized as empty and
+        missing-on-disk records are warned about, dropped, and persisted. When
+        `reconcile` is `False`, no files are created or rewritten and missing-on-disk
+        records remain in the loaded index with `exists_on_disk == False`. Corrupt
+        metadata always leaves the previous index untouched.
+
+        Args:
+            reconcile: Whether to initialize a missing metadata file and drop
+                missing-on-disk records.
 
         Raises:
             RepositoryMetadataFileEncodingError: If the metadata file's bytes are
@@ -101,6 +105,9 @@ class RepositoryService:
         """
         with self._lock:
             if not self._repository_metadata_file_path.exists():
+                if not reconcile:
+                    self._resources = {}
+                    return
                 previous_resources = self._resources
                 self._resources = {}
                 try:
@@ -171,13 +178,14 @@ class RepositoryService:
                     try:
                         resource_path.stat()
                     except FileNotFoundError:
-                        unsynced_resource_ids.append(resource_id)
-                        self._logger.warning(
-                            "Dropping missing repository resource '{}' at '{}'",
-                            resource_id,
-                            resource_path,
-                        )
-                        continue
+                        if reconcile:
+                            unsynced_resource_ids.append(resource_id)
+                            self._logger.warning(
+                                "Dropping missing repository resource '{}' at '{}'",
+                                resource_id,
+                                resource_path,
+                            )
+                            continue
                 resource_id_to_path_and_metadata_map[resource_id] = (
                     resource_path,
                     resource_metadata,

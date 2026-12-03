@@ -2,6 +2,7 @@ import json
 import pathlib
 import shutil
 import uuid
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -16,6 +17,8 @@ from consortium.server.exceptions.service_exceptions.repository_service_exceptio
     ResourceIDReservationNotFoundError,
     ResourceNotFoundError,
 )
+from consortium.server.server_services import ComponentServices, build_server_services
+from consortium.server.services.paths_service import PathsService
 from consortium.server.services.repository_service import RepositoryService
 
 # A resource name carrying non-ASCII characters. Used to pin the explicit UTF-8 encoding
@@ -626,3 +629,80 @@ def test_delete_resource_tolerates_directory_already_missing(
 
     with pytest.raises(ResourceNotFoundError):
         service.get_resource_by_resource_id(resource_id=resource.resource_id)
+
+
+# ---------------------------------------------------------------------------
+# load_repository_metadata(reconcile=False) and ServerServices exposure
+# ---------------------------------------------------------------------------
+
+
+def test_load_repository_metadata_non_reconciling_does_not_create_file(
+    service: RepositoryService, repo_dir: pathlib.Path
+):
+    service.load_repository_metadata(reconcile=False)
+
+    assert not (repo_dir / ".repository.json").exists()
+    assert service.get_all_resources() == []
+
+
+def test_load_repository_metadata_non_reconciling_retains_missing_records(
+    service: RepositoryService, repo_dir: pathlib.Path
+):
+    present = service.create_file(content="ok", name="present.txt")
+    missing = service.create_file(content="gone", name="missing.txt")
+    missing.path.unlink()
+    before = (repo_dir / ".repository.json").read_bytes()
+
+    inspector = RepositoryService(repository_directory_path=repo_dir)
+    inspector.load_repository_metadata(reconcile=False)
+
+    resources_by_id = {str(r.resource_id): r for r in inspector.get_all_resources()}
+    assert set(resources_by_id) == {str(present.resource_id), str(missing.resource_id)}
+    assert resources_by_id[str(present.resource_id)].exists_on_disk is True
+    assert resources_by_id[str(missing.resource_id)].exists_on_disk is False
+    assert resources_by_id[str(missing.resource_id)].size is None
+    assert resources_by_id[str(missing.resource_id)].datetime_modified is None
+    assert (repo_dir / ".repository.json").read_bytes() == before
+
+
+def test_load_repository_metadata_non_reconciling_raises_on_corrupt_json(
+    service: RepositoryService, repo_dir: pathlib.Path
+):
+    (repo_dir / ".repository.json").write_text("{corrupt", encoding="utf-8")
+
+    with pytest.raises(RepositoryMetadataFileJSONError):
+        service.load_repository_metadata(reconcile=False)
+
+
+def test_delete_after_non_reconciling_load_preserves_unrelated_missing_record(
+    service: RepositoryService, repo_dir: pathlib.Path
+):
+    target = service.create_file(content="delete-me", name="target.txt")
+    unrelated_missing = service.create_file(content="keep-record", name="missing.txt")
+    unrelated_missing.path.unlink()
+
+    inspector = RepositoryService(repository_directory_path=repo_dir)
+    inspector.load_repository_metadata(reconcile=False)
+    inspector.delete_resource_by_resource_id(resource_id=target.resource_id)
+
+    persisted = json.loads((repo_dir / ".repository.json").read_text(encoding="utf-8"))
+    assert list(persisted) == [str(unrelated_missing.resource_id)]
+
+
+def test_build_server_services_exposes_repository_services(tmp_path: pathlib.Path):
+    services = build_server_services(
+        logging_service=MagicMock(),
+        paths_service=PathsService(server_data_directory=tmp_path),
+        database_engine=MagicMock(),
+    )
+
+    for kind in ("payloads", "assets", "artifacts"):
+        repository_service = getattr(services, f"{kind}_repository_service")
+        assert isinstance(repository_service, RepositoryService)
+        assert (
+            getattr(services, f"{kind}_service")._repository_service
+            is repository_service
+        )
+        assert (
+            f"{kind}_repository_service" not in ComponentServices.__dataclass_fields__
+        )

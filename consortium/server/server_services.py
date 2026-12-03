@@ -111,6 +111,9 @@ class ServerServices:
     agents_service: AgentsService
     assets_service: AssetsService
     artifacts_service: ArtifactsService
+    payloads_repository_service: RepositoryService
+    assets_repository_service: RepositoryService
+    artifacts_repository_service: RepositoryService
     plugins_service: PluginsService
 
     def to_component_services(self) -> ComponentServices:
@@ -273,12 +276,13 @@ def build_server_services(
         events_service=events_service,
         task_runtime_service=task_runtime_service,
     )
+    payloads_repository_service = RepositoryService(
+        repository_directory_path=paths_service.payloads_directory,
+        data_model=PersistentPayloadDataModel,
+    )
     payloads_service = PayloadsService(
         events_service=events_service,
-        repository_service=RepositoryService(
-            repository_directory_path=paths_service.payloads_directory,
-            data_model=PersistentPayloadDataModel,
-        ),
+        repository_service=payloads_repository_service,
         agent_templates_service=agent_templates_service,
     )
     agents_service = AgentsService(
@@ -290,20 +294,22 @@ def build_server_services(
         c2_types_service=c2_types_service,
         get_component_services=get_component_services,
     )
+    assets_repository_service = RepositoryService(
+        repository_directory_path=paths_service.assets_directory,
+        data_model=PersistentAssetDataModel,
+    )
     assets_service = AssetsService(
         events_service=events_service,
-        repository_service=RepositoryService(
-            repository_directory_path=paths_service.assets_directory,
-            data_model=PersistentAssetDataModel,
-        ),
+        repository_service=assets_repository_service,
         user_accounts_service=user_accounts_service,
+    )
+    artifacts_repository_service = RepositoryService(
+        repository_directory_path=paths_service.artifacts_directory,
+        data_model=PersistentArtifactDataModel,
     )
     artifacts_service = ArtifactsService(
         events_service=events_service,
-        repository_service=RepositoryService(
-            repository_directory_path=paths_service.artifacts_directory,
-            data_model=PersistentArtifactDataModel,
-        ),
+        repository_service=artifacts_repository_service,
         agents_service=agents_service,
     )
     app_service = AppService(server_config_service=server_config_service)
@@ -343,6 +349,9 @@ def build_server_services(
         agents_service=agents_service,
         assets_service=assets_service,
         artifacts_service=artifacts_service,
+        payloads_repository_service=payloads_repository_service,
+        assets_repository_service=assets_repository_service,
+        artifacts_repository_service=artifacts_repository_service,
         plugins_service=plugins_service,
     )
     component_services = server_services.to_component_services()
