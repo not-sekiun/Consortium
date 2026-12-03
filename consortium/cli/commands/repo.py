@@ -43,6 +43,13 @@ def _add_single_selector_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--untracked")
 
 
+def _register_browse_parser(commands: argparse._SubParsersAction) -> None:
+    parser = commands.add_parser(
+        name="browse", help="Browse repositories interactively"
+    )
+    _add_repository_arg(parser=parser, optional=True)
+
+
 def _register_list_parser(commands: argparse._SubParsersAction) -> None:
     parser = commands.add_parser(
         name="list", help="Summarize repositories or list entries in one repository"
@@ -111,6 +118,7 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
     )
 
     _register_list_parser(commands=commands)
+    _register_browse_parser(commands=commands)
     _register_show_parser(commands=commands)
     _register_open_parser(commands=commands)
     _register_export_parser(commands=commands)
@@ -119,9 +127,13 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def handle(arguments: argparse.Namespace) -> int:
-    if arguments.repo_command is None:
-        arguments.repo_parser.print_help()
-        return EXIT_OK
+    if arguments.repo_command in (None, "browse"):
+        from consortium.cli.ui import repo_browser
+
+        with CLIContext() as context:
+            return repo_browser.run_repo_browser(
+                context=context, repository=getattr(arguments, "repository", None)
+            )
     try:
         with CLIContext() as context:
             result = execute(arguments=arguments, context=context)

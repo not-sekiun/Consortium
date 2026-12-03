@@ -81,11 +81,13 @@ def metadata(root):
     return json.loads((root / ".repository.json").read_text())
 
 
-def test_bare_repo_help(environment, capsys):
-    assert run(argv=["repo"]) == 0
+def test_repo_help(environment, capsys):
+    with pytest.raises(SystemExit) as error:
+        run(argv=["repo", "--help"])
+    assert error.value.code == 0
     help_text = capsys.readouterr().out
-    assert "{list,show,open,export,delete,clear}" in help_text
-    assert "browse" not in help_text
+    assert "{list,browse,show,open,export,delete,clear}" in help_text
+    assert "browse" in help_text
     assert "until restart" in help_text
     assert environment.contexts == []
 

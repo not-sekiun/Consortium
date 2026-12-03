@@ -25,6 +25,11 @@ from consortium.cli.output import (
 TYPES = ("plugin", "event-hook", "listener", "agent")
 
 
+def _register_browse_parser(commands: argparse._SubParsersAction) -> None:
+    parser = commands.add_parser(name="browse", help="Browse components interactively")
+    parser.add_argument("--type", choices=TYPES)
+
+
 def _register_list_parser(commands: argparse._SubParsersAction) -> None:
     parser = commands.add_parser(name="list", help="List installed components")
     parser.add_argument("--type", choices=TYPES)
@@ -119,6 +124,7 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
     )
 
     _register_list_parser(commands=commands)
+    _register_browse_parser(commands=commands)
     _register_show_parser(commands=commands)
     _register_enable_parser(commands=commands)
     _register_disable_parser(commands=commands)
@@ -128,9 +134,13 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def handle(arguments: argparse.Namespace) -> int:
-    if arguments.component_command is None:
-        arguments.component_parser.print_help()
-        return EXIT_OK
+    if arguments.component_command in (None, "browse"):
+        from consortium.cli.ui import component_browser
+
+        with CLIContext() as context:
+            return component_browser.run_component_browser(
+                context=context, initial_type=getattr(arguments, "type", None)
+            )
     try:
         with CLIContext() as context:
             result = execute(arguments=arguments, context=context)
