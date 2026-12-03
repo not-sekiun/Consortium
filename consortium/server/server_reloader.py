@@ -60,16 +60,25 @@ def _print_delimiter_text(text) -> None:
     print_formatted_text(HTML(f"<b><ansigreen>{output}</ansigreen></b>"))
 
 
+def _build_server_subprocess_arguments(executable: str, argv: list[str]) -> list[str]:
+    filtered_arguments = [
+        argument for argument in argv[1:] if argument not in ("-r", "--reload")
+    ]
+    return [executable, "-m", "consortium", *filtered_arguments]
+
+
 def main(consortium_root: pathlib.Path) -> None:
     _print_delimiter_text(
         f"[{datetime.now().isoformat()}] Starting server with framework reloading "
         f"enabled...",
     )
-    filtered_arguments = [
-        argument for argument in sys.argv if argument not in ["-r", "--reload"]
-    ]
-    server_subprocess_arguments = sys.executable.split(" ") + filtered_arguments
-    server_subprocess_manager = _ServerSubprocessManager(server_subprocess_arguments)
+    server_subprocess_arguments = _build_server_subprocess_arguments(
+        executable=sys.executable,
+        argv=sys.argv,
+    )
+    server_subprocess_manager = _ServerSubprocessManager(
+        server_subprocess_arguments=server_subprocess_arguments,
+    )
     event_handler = _ServerReloaderEventHandler(
         server_subprocess_manager=server_subprocess_manager,
     )
