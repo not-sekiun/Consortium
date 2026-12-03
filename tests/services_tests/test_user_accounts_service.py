@@ -4,6 +4,8 @@ import uuid
 
 import pytest
 
+from consortium.server.database.engine import get_engine
+from consortium.server.database.user_accounts_database import UserAccountsDatabase
 from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
     EmptyUserAccountPasswordError,
     EmptyUserAccountUsernameError,
@@ -86,6 +88,7 @@ def service(
         authorization_service=authorization_service,
         users_service=users_service,
         logging_service=logging_service,
+        user_accounts_database=UserAccountsDatabase(engine=get_engine()),
     )
 
 
@@ -889,6 +892,7 @@ def test_write_user_accounts_encodes_utf8_regardless_of_locale(
             logging_service=logging_service,
         ),
         logging_service=logging_service,
+        user_accounts_database=UserAccountsDatabase(engine=get_engine()),
     )
     read_user_accounts = reader.read_user_accounts_from_user_accounts_file(
         user_accounts_filepath=user_accounts_file,

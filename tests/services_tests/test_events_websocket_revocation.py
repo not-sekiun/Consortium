@@ -7,6 +7,8 @@ import pytest
 from fastapi import WebSocketDisconnect, status
 
 from consortium.framework.event_hooks.event_type import EventType
+from consortium.server.database.engine import get_engine
+from consortium.server.database.user_accounts_database import UserAccountsDatabase
 from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.objects.user_objects import User
 from consortium.server.services.authorization_service import AuthorizationService
@@ -122,6 +124,7 @@ def _build_stack(tmp_path: pathlib.Path):
         authorization_service=authorization_service,
         users_service=users_service,
         logging_service=logging_service,
+        user_accounts_database=UserAccountsDatabase(engine=get_engine()),
     )
     return (
         events_service,

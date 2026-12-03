@@ -8,6 +8,7 @@ import schemathesis
 import schemathesis.python.asgi as schemathesis_asgi
 from anyio.from_thread import BlockingPortal, start_blocking_portal
 
+from consortium.server.database.engine import initialize_database
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
@@ -96,19 +97,28 @@ def fuzz_server(
         server_data_directory / "role_permissions.json",
     )
 
+    server_config = ServerConfigModel(
+        local_host="0.0.0.0",
+        local_port=9999,
+        remote_host_whitelist=[],
+        remote_host_blacklist=[],
+        server_header=None,
+        database=None,
+    )
+    paths_service = PathsService(server_data_directory=server_data_directory)
+    database_engine = fuzz_portal.call(
+        initialize_database,
+        server_config.database,
+        paths_service.user_accounts_json_file,
+    )
     services = build_server_services(
         logging_service=logging_service,
-        paths_service=PathsService(server_data_directory=server_data_directory),
+        paths_service=paths_service,
+        database_engine=database_engine,
     )
 
     server = Server(
-        server_config=ServerConfigModel(
-            local_host="0.0.0.0",
-            local_port=9999,
-            remote_host_whitelist=[],
-            remote_host_blacklist=[],
-            server_header=None,
-        ),
+        server_config=server_config,
         services=services,
     )
 
@@ -136,6 +146,8 @@ def fuzz_server(
 
     with contextlib.suppress(Exception):
         fuzz_portal.call(server._server_shutdown_procedure)
+    with contextlib.suppress(Exception):
+        fuzz_portal.call(database_engine.dispose)
     shutil.rmtree(server_data_directory, ignore_errors=True)
 
 

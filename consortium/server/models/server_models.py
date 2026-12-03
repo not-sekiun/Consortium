@@ -13,6 +13,8 @@ class ServerConfigModel(BaseModel):
     # root before being handed to the ASGI server.
     ssl_keyfile: str | None = None
     ssl_certfile: str | None = None
+    # SQLAlchemy connection string. When None, an in-memory SQLite database is used.
+    database: str | None = None
     # TODO: Implement in server and add as an option to config file
     # load_framework_plugins: bool = True
     # load_framework_listener_profiles: bool = True

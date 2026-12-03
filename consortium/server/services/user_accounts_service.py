@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from loguru import logger
 from pydantic import ValidationError
 
+from consortium.server.database.user_accounts_database import UserAccountsDatabase
 from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
     EmptyUserAccountPasswordError,
     EmptyUserAccountUsernameError,
@@ -58,11 +59,13 @@ class UserAccountsService:
         authorization_service: AuthorizationService,
         users_service: UsersService,
         logging_service: LoggingService,
+        user_accounts_database: UserAccountsDatabase,
     ) -> None:
         self._user_accounts_json_file = user_accounts_json_file
         self._authorization_service = authorization_service
         self._users_service = users_service
         self._logging_service = logging_service
+        self._user_accounts_database = user_accounts_database
         self._user_accounts = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
