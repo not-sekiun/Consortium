@@ -1,0 +1,49 @@
+from consortium.framework.listeners import BaseListenerTemplate
+from consortium.framework.options import SingleValueOption
+
+from .listener import Listener
+from .listener_type import ListenerType
+
+
+class ListenerTemplate(BaseListenerTemplate):
+    label = %%LABEL%%
+    name = %%NAME%%
+    description = %%DESCRIPTION%%
+    version = %%VERSION%%
+    compatible_framework_version = %%COMPAT%%
+    authors = %%AUTHORS%%
+
+    # The class to instantiate and the transport family it belongs to.
+    listener = Listener
+    listener_type = ListenerType
+
+    # Parameters an operator supplies when creating a listener instance.
+    options = {
+        SingleValueOption(
+            name="local_host",
+            description="IP address to bind to.",
+            required=True,
+            default_value="0.0.0.0",
+            value_type=str,
+        ),
+        SingleValueOption(
+            name="local_port",
+            description="Port to listen on.",
+            required=True,
+            default_value=4444,
+            value_type=int,
+            greater_than_or_equal_to=1,
+            less_than_or_equal_to=65535,
+        ),
+        SingleValueOption(
+            name="name",
+            description="Display name for this listener instance.",
+            required=True,
+            default_value="",
+            value_type=str,
+        ),
+    }
+
+    # The returned string becomes self.endpoint on the listener instance.
+    def resolve_listener_endpoint(self, parameters: dict) -> str:
+        return f"tcp://{parameters['local_host']}:{parameters['local_port']}"

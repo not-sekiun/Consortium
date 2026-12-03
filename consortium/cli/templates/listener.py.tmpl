@@ -1,0 +1,19 @@
+from consortium.framework.listeners import BaseListener
+
+
+class Listener(BaseListener):
+
+    # Validate config (self.parameters) and prepare resources before serving.
+    async def on_started(self) -> None:
+        self.logger.info("Ready.")
+
+    # Serve until stop_event is set; implement the agent-listener protocol here.
+    async def on_running(self) -> None:
+        await self.stop_event.wait()
+
+    # Release resources after the listener stops.
+    async def on_stopped(self) -> None:
+        self.logger.info("Stopped.")
+
+    # Release resources if the listener is cancelled.
+    async def on_cancelled(self) -> None: ...

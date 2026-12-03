@@ -1,0 +1,29 @@
+from consortium.framework.agents import (
+    BaseAgentType,
+    request_response_capability,
+)
+from consortium.framework.options import SingleValueOption
+
+# A single command the generated agent can execute. request_response_capability
+# builds a simple send-task then await-result capability.
+shell_capability = request_response_capability(
+    name="shell",
+    description="Execute a shell command on the agent.",
+    authors=%%AUTHORS%%,
+    options={
+        SingleValueOption(
+            name="command",
+            description="Shell command to execute.",
+            required=True,
+            value_type=str,
+        ),
+    },
+)
+
+
+class AgentType(BaseAgentType):
+    # Type identifier used during agent registration.
+    name = %%TYPE_NAME%%
+    agent_capabilities = {
+        shell_capability,
+    }

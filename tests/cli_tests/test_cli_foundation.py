@@ -35,9 +35,9 @@ def test_bare_command_prints_help(capsys):
     assert run(argv=[]) == output.EXIT_OK
     captured = capsys.readouterr()
     assert "usage: consortium" in captured.out
-    assert "{server,client}" in captured.out
+    assert "{server,client,component}" in captured.out
     assert captured.err == ""
-    for command in ("component", "repo", "account"):
+    for command in ("repo", "account"):
         assert command not in captured.out
 
 
