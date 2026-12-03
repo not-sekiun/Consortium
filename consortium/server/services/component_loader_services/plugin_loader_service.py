@@ -42,15 +42,7 @@ if TYPE_CHECKING:
 class PluginLoaderService(ComponentLoaderService[BasePlugin]):
     _component_type = BasePlugin
     _component_framework_error = PluginsFrameworkError
-    _manifest_json_schema = {
-        "type": "object",
-        "properties": {
-            "entry_point": {"type": "string"},
-            "enabled": {"type": "boolean"},
-        },
-        "required": ["entry_point", "enabled"],
-        "additionalProperties": False,
-    }
+    _component_manifest_type = "plugin"
     # Raise plugin exceptions directly from the shared loader/registry pipeline instead
     # of raising generic component exceptions and remapping them downstream.
     _component_exceptions = ComponentLoadingExceptions(

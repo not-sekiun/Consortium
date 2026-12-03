@@ -43,15 +43,7 @@ class ListenerProfileLoaderService(ComponentLoaderService[BaseListenerTemplate])
         ListenerTemplatesFrameworkError,
         ListenersFrameworkError,
     )
-    _manifest_json_schema = {
-        "type": "object",
-        "properties": {
-            "entry_point": {"type": "string"},
-            "enabled": {"type": "boolean"},
-        },
-        "required": ["entry_point", "enabled"],
-        "additionalProperties": False,
-    }
+    _component_manifest_type = "listener"
     # Raise listener profile exceptions directly from the shared loader/registry pipeline
     # instead of raising generic component exceptions and remapping them downstream.
     _component_exceptions = ComponentLoadingExceptions(

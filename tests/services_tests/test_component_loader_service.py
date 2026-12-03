@@ -1,4 +1,5 @@
 import graphlib
+import json
 import pathlib
 from unittest.mock import MagicMock
 
@@ -142,14 +143,15 @@ def test_bad_entry_point_format_raises(plugin_loader):
         "mod:Sym-bol",  # symbol is not an identifier
     ],
 )
-def test_non_identifier_entry_point_rejected(plugin_loader, entry_point):
+def test_non_identifier_entry_point_rejected(plugin_loader, tmp_path, entry_point):
     # The module path becomes a filesystem path under the component dir, so a part that
     # is not a plain identifier is rejected before it can escape that directory.
+    (tmp_path / "manifest.json").write_text(
+        json.dumps({"entry_point": entry_point, "enabled": True}),
+        encoding="utf-8",
+    )
     with pytest.raises(InvalidComponentManifestFileSchemaError):
-        plugin_loader._get_entry_point_from_manifest_json(
-            component_directory=pathlib.Path("component_dir"),
-            manifest_json={"entry_point": entry_point},
-        )
+        plugin_loader.get_component_from_directory(directory=tmp_path)
 
 
 # --- pyproject.toml errors ---
