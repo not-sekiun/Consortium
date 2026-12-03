@@ -18,9 +18,10 @@ dependencies = [
     "pydantic>=2.14.4",
     "tomlkit>=0.15.2",
     "slowapi>=0.1.10",
-    "sqlalchemy>=2.1.9",
     "psycopg[binary]>=3.3.9",
     "orjson>=3.13.0",
+    "sqlalchemy[asyncio]>=2.1.9",
+    "aiosqlite>=0.22.1",
 ]
 
 [dependency-groups]

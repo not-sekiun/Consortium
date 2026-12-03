@@ -8,6 +8,7 @@ import pytest
 
 from consortium.framework.agents.agent_message_models import RegistrationMessageModel
 from consortium.server.api import login_api, websockets_api
+from consortium.server.database.engine import initialize_database
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.objects.user_account_objects import UserPermissions
@@ -48,6 +49,7 @@ def validate_server_config_json_file_before_tests():
         "remote_host_whitelist": [],
         "remote_host_blacklist": [],
         "server_header": None,
+        "database": None,
     }
     with open("data/server/server_config.json") as file:
         server_config_json_data = json.load(file)
@@ -112,23 +114,32 @@ async def app(
         server_data_directory / "role_permissions.json",
     )
 
+    server_config = ServerConfigModel(
+        local_host="0.0.0.0",
+        local_port=9999,
+        remote_host_whitelist=[],
+        remote_host_blacklist=[],
+        server_header=None,
+        database=None,
+    )
+    paths_service = PathsService(server_data_directory=server_data_directory)
+    database_engine = await initialize_database(
+        connection_string=server_config.database,
+        default_user_accounts_file=paths_service.user_accounts_json_file,
+    )
     server_services = build_server_services(
         logging_service=logging_service,
-        paths_service=PathsService(server_data_directory=server_data_directory),
+        paths_service=paths_service,
+        database_engine=database_engine,
     )
     server = Server(
-        server_config=ServerConfigModel(
-            local_host="0.0.0.0",
-            local_port=9999,
-            remote_host_whitelist=[],
-            remote_host_blacklist=[],
-            server_header=None,
-        ),
+        server_config=server_config,
         services=server_services,
     )
     await server._server_startup_procedure()
     yield server._app
     await server._server_shutdown_procedure()
+    await database_engine.dispose()
     shutil.rmtree(server_data_directory, ignore_errors=True)
 
 
