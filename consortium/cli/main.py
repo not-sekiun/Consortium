@@ -2,7 +2,13 @@ import argparse
 import sys
 import textwrap
 
-from consortium.cli.output import EXIT_CANCELLED, EXIT_OK, CLIError, print_error
+from consortium.cli.commands.common import CLIArgumentParser
+from consortium.cli.output import (
+    EXIT_CANCELLED,
+    EXIT_OK,
+    CLIError,
+    print_error,
+)
 
 
 def format_argparse_epilog(epilog_str: str) -> str:
@@ -10,12 +16,18 @@ def format_argparse_epilog(epilog_str: str) -> str:
 
 
 def run(argv: list[str] | None = None) -> int:
-    from consortium.cli.commands import client, component, server
+    from consortium.cli.commands import client, component, repo, server
 
     try:
-        parser = argparse.ArgumentParser(
+        command_arguments = sys.argv[1:] if argv is None else argv
+        parser_class = (
+            CLIArgumentParser
+            if command_arguments and command_arguments[0] not in ("server", "client")
+            else argparse.ArgumentParser
+        )
+        parser = parser_class(
             prog="consortium",
-            description="Start the consortium server or client, or manage components",
+            description="Start the consortium server or client, or manage components and repositories",
             formatter_class=argparse.RawDescriptionHelpFormatter,
             epilog=format_argparse_epilog(
                 epilog_str="""
@@ -23,16 +35,18 @@ def run(argv: list[str] | None = None) -> int:
                     consortium server -h
                     consortium client -h
                     consortium component -h
+                    consortium repo -h
                 """,
             ),
         )
         subparsers = parser.add_subparsers(
-            help="Commands for the server, client, and components",
+            help="Commands for the server, client, components, and repositories",
             dest="command",
         )
         server.register_parser(subparsers=subparsers)
         client.register_parser(subparsers=subparsers)
         component.register_parser(subparsers=subparsers)
+        repo.register_parser(subparsers=subparsers)
         arguments = parser.parse_args(args=argv)
         if arguments.command is None:
             parser.print_help()

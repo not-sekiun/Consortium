@@ -35,14 +35,14 @@ def test_bare_command_prints_help(capsys):
     assert run(argv=[]) == output.EXIT_OK
     captured = capsys.readouterr()
     assert "usage: consortium" in captured.out
-    assert "{server,client,component}" in captured.out
+    assert "{server,client,component,repo}" in captured.out
     assert captured.err == ""
-    for command in ("repo", "account"):
-        assert command not in captured.out
+    assert "account" not in captured.out
 
 
 @pytest.mark.parametrize(
-    "argv", [[], ["--help"], ["server", "--help"], ["client", "--help"]]
+    "argv",
+    [[], ["--help"], ["server", "--help"], ["client", "--help"], ["repo", "--help"]],
 )
 def test_help_imports_are_lazy(argv):
     result = _run_python(
