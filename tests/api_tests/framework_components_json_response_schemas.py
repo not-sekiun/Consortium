@@ -810,6 +810,7 @@ SERVER_CONFIG_JSON_SCHEMA = {
         "server_header": {"type": ["string", "null"]},
         "ssl_certfile": {"type": ["string", "null"]},
         "ssl_keyfile": {"type": ["string", "null"]},
+        "database": {"type": ["string", "null"]},
     },
     "required": [
         "local_host",
@@ -819,6 +820,7 @@ SERVER_CONFIG_JSON_SCHEMA = {
         "server_header",
         "ssl_certfile",
         "ssl_keyfile",
+        "database",
     ],
     "additionalProperties": False,
 }

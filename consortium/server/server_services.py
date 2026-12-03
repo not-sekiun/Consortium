@@ -1,5 +1,8 @@
 from dataclasses import dataclass
 
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from consortium.server.database.user_accounts_database import UserAccountsDatabase
 from consortium.server.models.repository_models import (
     PersistentArtifactDataModel,
     PersistentAssetDataModel,
@@ -129,6 +132,7 @@ class ServerServices:
 def build_server_services(
     logging_service: LoggingService,
     paths_service: PathsService,
+    database_engine: AsyncEngine,
 ) -> ServerServices:
     component_services: ComponentServices | None = None
 
@@ -138,6 +142,8 @@ def build_server_services(
                 "Component services accessed before build_server_services() finished."
             )
         return component_services
+
+    user_accounts_database = UserAccountsDatabase(engine=database_engine)
 
     authorization_service = AuthorizationService(
         role_permissions_json_file=paths_service.role_permissions_json_file,
@@ -156,6 +162,7 @@ def build_server_services(
         authorization_service=authorization_service,
         users_service=users_service,
         logging_service=logging_service,
+        user_accounts_database=user_accounts_database,
     )
     events_websocket_service = EventsWebsocketService(
         events_service=events_service,
