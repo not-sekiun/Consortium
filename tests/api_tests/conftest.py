@@ -3,7 +3,7 @@ import pathlib
 import shutil
 from collections.abc import Iterator
 
-import httpx
+import httpx2
 import pytest
 
 from consortium.framework.agents.agent_message_models import RegistrationMessageModel
@@ -56,7 +56,7 @@ def validate_server_config_json_file_before_tests():
 
 
 # The rate limited endpoints (login at 5/minute, websocket ticket issuance at 20/minute)
-# are keyed on the remote address, and every request made through httpx.ASGITransport
+# are keyed on the remote address, and every request made through httpx2.ASGITransport
 # shares a single address. The session clients below, any fixture that re-logs them in,
 # and any test that asks for several tickets would otherwise exhaust those buckets and
 # start getting 429s. Each Limiter is a module-level singleton whose `enabled` flag is
@@ -115,8 +115,6 @@ async def app(
     server_services = build_server_services(
         logging_service=logging_service,
         paths_service=PathsService(server_data_directory=server_data_directory),
-    )
-    server = Server(
         server_config=ServerConfigModel(
             local_host="0.0.0.0",
             local_port=9999,
@@ -124,12 +122,19 @@ async def app(
             remote_host_blacklist=[],
             server_header=None,
         ),
+    )
+    server = Server(
         services=server_services,
     )
-    await server._server_startup_procedure()
-    yield server._app
-    await server._server_shutdown_procedure()
-    shutil.rmtree(server_data_directory, ignore_errors=True)
+    app = server._prepare_app()
+    try:
+        await server._server_startup_procedure()
+        server_services.app_service.freeze()
+        async with app.router.lifespan_context(app):
+            yield app
+    finally:
+        await server._server_shutdown_procedure()
+        shutil.rmtree(server_data_directory, ignore_errors=True)
 
 
 @pytest.fixture(scope="session")
@@ -139,8 +144,8 @@ def services(app) -> ServerServices:
 
 @pytest.fixture(scope="session")
 async def admin_client(app):
-    client = httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
+    client = httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app),
         base_url="http://test",
     )
     response = await client.post(
@@ -155,8 +160,8 @@ async def admin_client(app):
 
 @pytest.fixture(scope="session")
 async def operator_client(app):
-    client = httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
+    client = httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app),
         base_url="http://test",
     )
     response = await client.post(
@@ -171,8 +176,8 @@ async def operator_client(app):
 
 @pytest.fixture(scope="session")
 async def spectator_client(app):
-    client = httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
+    client = httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app),
         base_url="http://test",
     )
     response = await client.post(

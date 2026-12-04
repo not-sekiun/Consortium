@@ -1,47 +1,35 @@
-import socket
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
-from typing import Any
-
-import uvicorn
 from fastapi import FastAPI
 from loguru import logger
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from consortium.framework._core.components.component_status import State
 from consortium.framework.event_hooks.event_type import EventType
-from consortium.server.api.agent_generators_api import (
-    router as agent_generators_api_router,
+from consortium.server.api import (
+    agent_generators_api,
+    agent_templates_api,
+    agents_api,
+    listener_templates_api,
+    listeners_api,
+    login_api,
+    logout_api,
+    server_api,
+    tasks_api,
+    user_accounts_api,
+    users_api,
+    websockets_api,
 )
-from consortium.server.api.agent_templates_api import (
-    router as agent_templates_api_router,
+from consortium.server.api.repository_apis import (
+    artifacts_api,
+    assets_api,
+    payloads_api,
 )
-from consortium.server.api.agents_api import router as agents_api_router
-from consortium.server.api.listener_templates_api import (
-    router as listener_templates_api_router,
-)
-from consortium.server.api.listeners_api import router as listeners_api_router
-from consortium.server.api.login_api import router as login_api_router
-from consortium.server.api.logout_api import router as logout_api_router
-from consortium.server.api.repository_apis.artifacts_api import (
-    router as artifacts_api_router,
-)
-from consortium.server.api.repository_apis.assets_api import router as assets_api_router
-from consortium.server.api.repository_apis.payloads_api import (
-    router as payloads_api_router,
-)
-from consortium.server.api.server_api import router as server_api_router
-from consortium.server.api.tasks_api import router as tasks_api_router
-from consortium.server.api.user_accounts_api import router as user_accounts_api_router
-from consortium.server.api.users_api import router as users_api_router
-from consortium.server.api.websockets_api import router as websockets_api_router
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.objects.server_objects import ServerStatus
 from consortium.server.server_exception_handlers import (
     register_server_exception_handlers,
 )
 from consortium.server.server_middleware import (
+    check_if_plugin_is_running,
     check_if_remote_host_is_allowed,
     check_if_request_is_authenticated,
     check_if_server_is_shutting_down,
@@ -55,110 +43,83 @@ from consortium.server.utils import (
 
 
 class Server:
-    def __init__(
-        self,
-        server_config: ServerConfigModel,
-        services: ServerServices,
-    ) -> None:
-        self.server_config = server_config
+    def __init__(self, services: ServerServices) -> None:
         self._services = services
-        self.status = ServerStatus.STOPPED
+        self._status = ServerStatus.STOPPED
         self._logger = logger.bind(
             logger_name="Server", logger_type=LoggerType.SERVER_LOGGER
         )
-        self._app = FastAPI(
-            lifespan=self._lifespan,
-            # Use each route's name as its OpenAPI operationId so generated API clients
-            # get clean method names (`get_all_agents`) instead of the default
-            # path-and-method-mangled ones (`get_all_agents_api_agents_all_get`).
+
+    def _prepare_app(self) -> FastAPI:
+        app = FastAPI(
+            lifespan=self._services.app_service.lifespan,
             generate_unique_id_function=use_route_name_as_operation_id,
         )
+        app.state.services = self._services
+        for module in (
+            login_api,
+            logout_api,
+            server_api,
+            users_api,
+            user_accounts_api,
+            listener_templates_api,
+            listeners_api,
+            agent_templates_api,
+            agent_generators_api,
+            agents_api,
+            tasks_api,
+            websockets_api,
+            assets_api,
+            artifacts_api,
+            payloads_api,
+        ):
+            app.include_router(module.router)
+        for dispatch in (
+            check_if_plugin_is_running,
+            check_if_server_is_shutting_down,
+            check_if_request_is_authenticated,
+            check_if_remote_host_is_allowed,
+            log_rest_api_requests_and_responses,
+        ):
+            app.add_middleware(BaseHTTPMiddleware, dispatch=dispatch)
+        register_server_exception_handlers(app=app)
+        original_openapi = app.openapi
 
-        # Set shared app state
-        self._app.state.server = self
-        self._app.state.services = services
+        def customized_openapi():
+            schema = original_openapi()
+            schema.get("paths", {}).get("/api/login", {}).get("post", {}).get(
+                "responses", {}
+            ).pop("422", None)
+            for name, model in schema.get("components", {}).get("schemas", {}).items():
+                if "ErrorModel" not in name:
+                    continue
+                for example in model.get("examples", []):
+                    error = example.get("error")
+                    if isinstance(error, dict):
+                        detail = error.pop("detail", None)
+                        error["detail"] = detail
+            return schema
 
-        # Configure custom api endpoints.
-        self._app.include_router(login_api_router)
-        self._app.include_router(logout_api_router)
-        self._app.include_router(server_api_router)
-        self._app.include_router(users_api_router)
-        self._app.include_router(user_accounts_api_router)
-        self._app.include_router(listener_templates_api_router)
-        self._app.include_router(listeners_api_router)
-        self._app.include_router(agent_templates_api_router)
-        self._app.include_router(agent_generators_api_router)
-        self._app.include_router(agents_api_router)
-        self._app.include_router(tasks_api_router)
-        self._app.include_router(websockets_api_router)
-        self._app.include_router(assets_api_router)
-        self._app.include_router(artifacts_api_router)
-        self._app.include_router(payloads_api_router)
-
-        # Configure middleware. Order matters, the last middleware added will be the
-        # first to be executed on the request and the last to be executed on the
-        # response.
-        self._app.add_middleware(
-            BaseHTTPMiddleware,
-            dispatch=check_if_server_is_shutting_down,
-        )
-        self._app.add_middleware(
-            BaseHTTPMiddleware,
-            dispatch=check_if_request_is_authenticated,
-        )
-        self._app.add_middleware(
-            BaseHTTPMiddleware,
-            dispatch=check_if_remote_host_is_allowed,
-        )
-        self._app.add_middleware(
-            BaseHTTPMiddleware,
-            dispatch=log_rest_api_requests_and_responses,
-        )
-
-        # Register custom exception handlers, these are used to standardize the error
-        # responses returned by the server and to account for custom exceptions that
-        # may be raised by the server.
-        register_server_exception_handlers(self._app)
-
-        # TODO: Make this hack more elegant.
-        # Manually modify the openapi schema to remove the default 422 response from
-        # the /api/login endpoint (https://github.com/tiangolo/fastapi/issues/660).
-        del self._app.openapi()["paths"]["/api/login"]["post"]["responses"]["422"]
-        # Workaround to modify the openapi schema to add in null detail responses that
-        # were removed. Go bug tiangolo about this issue because it still has yet to be
-        # fixed (https://github.com/tiangolo/fastapi/issues/1082).
-        for schema_name, schema in self._app.openapi()["components"]["schemas"].items():
-            if "ErrorModel" in schema_name and "examples" in schema:
-                if "detail" not in schema["examples"][0]["error"]:
-                    schema["examples"][0]["error"]["detail"] = None
-                else:
-                    # Dictionaries are in insertion order in python 3.7+ so this
-                    # moves the detail key to the end of the dictionary to make the
-                    # example look cleaner.
-                    reordered_dict = {
-                        key: schema["examples"][0]["error"][key]
-                        for key in ["code", "message", "detail"]
-                    }
-                    schema["examples"][0]["error"] = reordered_dict
-
-    @asynccontextmanager
-    async def _lifespan(self, _app: FastAPI) -> AsyncGenerator[None, Any]:
-        await self._server_startup_procedure()
-        yield
-        await self._server_shutdown_procedure()
+        app.openapi = customized_openapi
+        self._services.app_service.attach_app(app=app)
+        return app
 
     async def _server_shutdown_procedure(self) -> None:
-        if self.status == ServerStatus.SHUTTING_DOWN:
+        if self._status == ServerStatus.SHUTTING_DOWN:
             return
 
         self._logger.info("Shutting down server...")
-        self.status = ServerStatus.SHUTTING_DOWN
+        self._status = ServerStatus.SHUTTING_DOWN
+        self._services.app_service.mark_shutting_down()
 
         # Signal to event hooks that the server is stopping first.
-        await self._services.events_service.trigger_event(
-            event_type=EventType.STOP_SERVER,
-            message="Stopping server",
-        )
+        try:
+            await self._services.events_service.trigger_event(
+                event_type=EventType.STOP_SERVER,
+                message="Stopping server",
+            )
+        except Exception as exc:
+            self._logger.opt(exception=exc).error("Failed to emit server stop event")
 
         # TODO: Add `timeout` to prevent hanging during shutdown. Do not replace
         #  `blocking` because we want non block (false, Any), block with finite timeout
@@ -239,14 +200,22 @@ class Server:
                     "  - Plugin {} is not running, skipped stop procedure.",
                     plugin,
                 )
+            try:
+                await plugin.on_teardown()
+            except Exception as exc:
+                self._logger.error(
+                    "  - Failed to tear down plugin {} due to error: {}",
+                    plugin,
+                    exc,
+                )
 
         self._logger.info("Server shutdown complete")
         # Flush and complete the logger.
         await self._logger.complete()
-        self.status = ServerStatus.STOPPED
+        self._status = ServerStatus.STOPPED
 
     async def _server_startup_procedure(self) -> None:
-        if self.status == ServerStatus.RUNNING:
+        if self._status == ServerStatus.RUNNING:
             return
 
         # Must run before anything below reads a path off `paths_service`: this line
@@ -259,22 +228,23 @@ class Server:
         self._services.paths_service._run_preflight_path_validations()
 
         server_release = self._services.release_service.release
+        server_config = self._services.server_config_service.server_config
         self._logger.info(
             f"Starting server (v{server_release.version} ({server_release.codename}) "
             f"released {server_release.datetime_released}) at "
-            f"{self.server_config.local_host}:{self.server_config.local_port}...",
+            f"{server_config.local_host}:{server_config.local_port}...",
         )
 
         # Report container networking misconfigurations up front. The server would
         # otherwise start, pass its health check, and be silently unreachable from
         # outside its own container.
         for warning in await get_container_networking_warnings(
-            local_host=self.server_config.local_host,
-            local_port=self.server_config.local_port,
+            local_host=server_config.local_host,
+            local_port=server_config.local_port,
         ):
             self._logger.warning(warning)
 
-        self.status = ServerStatus.RUNNING
+        self._status = ServerStatus.RUNNING
 
         # Setup all services and emit startup event.
         # Load all role permission configurations and user accounts
@@ -306,58 +276,12 @@ class Server:
         )
 
     async def start_server(self) -> None:
-        # Uvicorn will ordinarily warn of an already bound socket through its logger,
-        # but we disabled it, so we need to do our own socket check to see if the
-        # address is bindable.
         try:
-            test_sock = socket.socket()
-            test_sock.bind(
-                (self.server_config.local_host, self.server_config.local_port),
-            )
-            test_sock.close()
-        except OSError as exc:
-            self._logger.error(
-                "Failed to start server. Network error occurred while attempting to "
-                "bind server to target socket address: {}. Check that no other "
-                "process is already using the socket address {}:{}",
-                exc,
-                self.server_config.local_host,
-                self.server_config.local_port,
-            )
-            return
-
-        # Manually start the server with the uvicorn backend and disable the uvicorn
-        # logger
-        try:
-            config = uvicorn.Config(
-                self._app,
-                host=self.server_config.local_host,
-                port=self.server_config.local_port,
-                # Suppress most of uvicorn's logging. Weird behaviour occurs when
-                # attempting to catch/log errors for asynchronous tasks. When
-                # exceptions happen in those tasks they bypass their supposed exception
-                # handler and are raised at the uvicorn level of logging.
-                log_level="error",
-                # Disables Uvicorn's default server header to prevent C2 server
-                # fingerprinting, replacing it with a custom specified header.
-                server_header=False,
-                headers=[("Server", self.server_config.server_header)]
-                if self.server_config.server_header is not None
-                else None,
-                # Serve over HTTPS when a key and certificate are configured. When both
-                # are None (the default) uvicorn falls back to plain HTTP. The paths are
-                # already resolved to absolute paths by the startup procedure.
-                ssl_keyfile=self.server_config.ssl_keyfile,
-                ssl_certfile=self.server_config.ssl_certfile,
-            )
-            server = uvicorn.Server(config)
-            await server.serve()
-        # This except block triggered before the server runs. Any other exceptions that
-        # skip past the middleware are handled internally by uvicorn and will NOT
-        # trigger this except block. The traceback can be disabled by setting the
-        # log_level parameter to "critical" in the uvicorn.run() call above.
-        except Exception as exc:
-            self._logger.opt(colors=True, exception=exc).critical(
-                "<white><RED><bold>Unrecoverable unhandled exception occurred in "
-                "server</></></>",
-            )
+            self._prepare_app()
+            await self._server_startup_procedure()
+            # Freezing prevents plugins from modifying the server's routes as it runs
+            # modification can only happen at registration.
+            self._services.app_service.freeze()
+            await self._services.app_service.serve()
+        finally:
+            await self._server_shutdown_procedure()

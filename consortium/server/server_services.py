@@ -5,10 +5,12 @@ from consortium.server.models.repository_models import (
     PersistentAssetDataModel,
     PersistentPayloadDataModel,
 )
+from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.services.agent_generators_service import AgentGeneratorsService
 from consortium.server.services.agent_profiles_service import AgentProfilesService
 from consortium.server.services.agent_templates_service import AgentTemplatesService
 from consortium.server.services.agents_service import AgentsService
+from consortium.server.services.app_service import AppService
 from consortium.server.services.artifacts_service import ArtifactsService
 from consortium.server.services.assets_service import AssetsService
 from consortium.server.services.authorization_service import AuthorizationService
@@ -39,6 +41,7 @@ from consortium.server.services.payloads_service import PayloadsService
 from consortium.server.services.plugins_service import PluginsService
 from consortium.server.services.release_service import ReleaseService
 from consortium.server.services.repository_service import RepositoryService
+from consortium.server.services.server_config_service import ServerConfigService
 from consortium.server.services.task_runtime_service import TaskRuntimeService
 from consortium.server.services.tasks_service import TasksService
 from consortium.server.services.user_accounts_service import UserAccountsService
@@ -50,6 +53,7 @@ from consortium.server.services.websocket_tickets_service import (
 
 @dataclass(frozen=True)
 class ComponentServices:
+    server_config_service: ServerConfigService
     logging_service: LoggingService | None
     authorization_service: AuthorizationService
     paths_service: PathsService
@@ -75,6 +79,8 @@ class ComponentServices:
 
 @dataclass(frozen=True)
 class ServerServices:
+    app_service: AppService
+    server_config_service: ServerConfigService
     logging_service: LoggingService
     paths_service: PathsService
     authorization_service: AuthorizationService
@@ -102,6 +108,7 @@ class ServerServices:
 
     def to_component_services(self) -> ComponentServices:
         return ComponentServices(
+            server_config_service=self.server_config_service,
             logging_service=self.logging_service,
             authorization_service=self.authorization_service,
             paths_service=self.paths_service,
@@ -129,6 +136,7 @@ class ServerServices:
 def build_server_services(
     logging_service: LoggingService,
     paths_service: PathsService,
+    server_config: ServerConfigModel,
 ) -> ServerServices:
     component_services: ComponentServices | None = None
 
@@ -256,13 +264,18 @@ def build_server_services(
         ),
         agents_service=agents_service,
     )
+    server_config_service = ServerConfigService(server_config=server_config)
+    app_service = AppService(server_config_service=server_config_service)
     plugins_service = PluginsService(
+        app_service=app_service,
         release_service=release_service,
         paths_service=paths_service,
         get_component_services=get_component_services,
     )
 
     server_services = ServerServices(
+        app_service=app_service,
+        server_config_service=server_config_service,
         logging_service=logging_service,
         paths_service=paths_service,
         authorization_service=authorization_service,

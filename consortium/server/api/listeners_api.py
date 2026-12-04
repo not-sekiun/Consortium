@@ -66,6 +66,8 @@ _listener_not_running_error = (
     responses={
         200: {"model": list[ListenerModel]},
     },
+    summary="Get All Listeners",
+    description="List all listeners without event log entries.",
 )
 async def get_all_listeners(
     services: Services,
@@ -89,6 +91,8 @@ async def get_all_listeners(
         },
         422: {"model": RequestValidationErrorResponse},
     },
+    summary="Get Listener By ID",
+    description="Return the specified listener with a page of its event log entries.",
 )
 async def get_listener_by_listener_id(
     listener_id: UUID4,
@@ -122,6 +126,8 @@ async def get_listener_by_listener_id(
         409: {"model": ListenerStartConflictErrorResponse},
         422: {"model": RequestValidationErrorResponse},
     },
+    summary="Start Listener",
+    description="Request startup of the specified listener.",
 )
 async def start_listener_by_listener_id(
     listener_id: UUID4,
@@ -164,6 +170,8 @@ async def start_listener_by_listener_id(
         409: {"model": ListenerStopConflictErrorResponse},
         422: {"model": RequestValidationErrorResponse},
     },
+    summary="Stop Listener",
+    description="Request a graceful stop of the specified listener.",
 )
 async def stop_listener_by_listener_id(
     listener_id: UUID4,
@@ -208,6 +216,8 @@ async def stop_listener_by_listener_id(
         },
         422: {"model": RequestValidationErrorResponse},
     },
+    summary="Cancel Listener",
+    description="Cancel the specified running listener.",
 )
 async def cancel_listener_by_listener_id(
     listener_id: UUID4,
@@ -245,6 +255,8 @@ async def cancel_listener_by_listener_id(
         409: {"model": _listener_already_running_error.to_pydantic_model()},
         422: {"model": ListenerUpdateValidationErrorResponse},
     },
+    summary="Update Listener",
+    description="Update the name, description, or parameters of a stopped listener.",
 )
 async def update_listener_by_listener_id(
     listener_id: UUID4,
@@ -294,6 +306,8 @@ async def update_listener_by_listener_id(
         409: {"model": _listener_already_running_error.to_pydantic_model()},
         422: {"model": RequestValidationErrorResponse},
     },
+    summary="Delete Listener",
+    description="Delete the specified stopped listener.",
 )
 async def delete_listener_by_listener_id(
     listener_id: UUID4,

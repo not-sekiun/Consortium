@@ -11,13 +11,18 @@ from consortium.framework._core.framework_exceptions.plugins_framework_exception
     PluginsFrameworkError,
 )
 from consortium.framework.plugins.base_plugin import BasePlugin
+from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
+    AppServiceError,
+)
 from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
     PluginDiscoveryFileSystemError,
     PluginLoadingError,
+    PluginRequiresServerRestartError,
     PluginsServiceError,
     PluginUnloadingError,
 )
 from consortium.server.models.logging_models import LoggerType
+from consortium.server.services.app_service import AppService
 from consortium.server.services.component_loader_services.plugin_loader_service import (
     PluginLoaderService,
 )
@@ -25,6 +30,7 @@ from consortium.server.services.component_registry_services.plugin_registry_serv
     PluginRegistryService,
 )
 from consortium.server.services.paths_service import PathsService
+from consortium.server.services.plugin_app_service import PluginAppService
 from consortium.server.services.release_service import ReleaseService
 from consortium.server.utils import (
     log_and_propagate_error_on_service_method,
@@ -38,17 +44,21 @@ if TYPE_CHECKING:
 class PluginsService:
     def __init__(
         self,
+        app_service: AppService,
         release_service: ReleaseService,
         paths_service: PathsService,
         get_component_services: Callable[[], ComponentServices],
     ) -> None:
+        self._app_service = app_service
         self._plugins_directory = paths_service.plugins_directory
         self._plugin_loader_service = PluginLoaderService(
+            app_service=app_service,
             release_service=release_service,
             paths_service=paths_service,
             get_component_services=get_component_services,
         )
         self._plugin_registry_service = PluginRegistryService(
+            app_service=app_service,
             component_loader_service=self._plugin_loader_service,
             component_framework_directory=self._plugins_directory,
         )
@@ -63,6 +73,21 @@ class PluginsService:
 
     def __repr__(self):
         return "PluginsService()"
+
+    def _require_hot_lifecycle_support(self, plugin: BasePlugin) -> None:
+        if self._app_service.has_registered_owner(plugin_id=plugin.plugin_id):
+            raise PluginRequiresServerRestartError(plugin_str=str(plugin))
+
+    def _raise_if_http_startup_failed(self, plugin: BasePlugin, exc: Exception) -> None:
+        if self._app_service.has_registered_owner(plugin_id=plugin.plugin_id):
+            raise exc
+        cause = exc
+        seen = set()
+        while cause is not None and id(cause) not in seen:
+            if isinstance(cause, AppServiceError):
+                raise exc
+            seen.add(id(cause))
+            cause = cause.__cause__ or cause.__context__
 
     @log_and_propagate_error_on_service_method
     def get_plugin_from_directory(
@@ -214,6 +239,10 @@ class PluginsService:
                 required specifier.
         """
         self._plugin_registry_service.register_component(component=plugin)
+        if plugin._app_service is None:
+            plugin._app_service = PluginAppService(
+                plugin=plugin, app_service=self._app_service
+            )
         self._logger.debug("Registered plugin: {!r}", plugin)
 
     @log_and_propagate_error_on_service_method
@@ -278,6 +307,38 @@ class PluginsService:
             ignore_enabled_component_flag=ignore_enabled_flag,
         )
         self._logger.debug("Registered plugin: {!r}", plugin)
+        return plugin
+
+    @log_and_propagate_error_on_service_method
+    async def load_plugin(
+        self,
+        plugin: BasePlugin,
+        timeout: int | None = 5,
+    ) -> BasePlugin:
+        """Loads an instantiated plugin, running `on_setup()` and starting it if it autostarts.
+
+        Args:
+            plugin: The plugin instance to load.
+            timeout: The maximum number of seconds to wait for the plugin to start when
+                it autostarts. When `None`, waits indefinitely. Defaults to 5.
+
+        Returns:
+            The loaded plugin instance.
+
+        Raises:
+            PluginAlreadyRegisteredError: If a plugin with the same ID is already
+                registered.
+            PluginSetupError: If an error occurs while the plugin is setting up.
+            PluginStartError: If the plugin autostarts but fails to start.
+            PluginFatalError: If the plugin autostarts and an unhandled exception escapes
+                its `on_started` hook, leaving the plugin in a fatal state.
+        """
+        plugin = await self._plugin_registry_service.load_component(
+            component=plugin,
+            context={"timeout": timeout},
+        )
+        self._logger.success("Loaded plugin: {}", plugin)
+        self._logger.debug("Loaded plugin: {!r}", plugin)
         return plugin
 
     @log_and_propagate_error_on_service_method
@@ -376,6 +437,9 @@ class PluginsService:
             PluginFatalError: If an unhandled exception escapes the plugin's `on_stopped`
                 hook and `force_unload` is `False`, leaving the plugin in a fatal state.
         """
+        self._require_hot_lifecycle_support(
+            plugin=self.get_plugin_by_plugin_id(plugin_id=plugin_id)
+        )
         plugin = await self._plugin_registry_service.unload_component_by_component_id(
             component_id=plugin_id,
             context={
@@ -459,6 +523,9 @@ class PluginsService:
                 `on_started` hook when the reloaded plugin autostarts, leaving the plugin
                 in a fatal state.
         """
+        self._require_hot_lifecycle_support(
+            plugin=self.get_plugin_by_plugin_id(plugin_id=plugin_id)
+        )
         plugin = await self._plugin_registry_service.reload_component_by_component_id(
             component_id=plugin_id,
             ignore_enabled_component_flag=ignore_enabled_flag,
@@ -487,7 +554,9 @@ class PluginsService:
         plugin has `autostart` set) started. Disabled plugins are skipped unless
         `ignore_enabled_flag` is set. Discovery errors, unresolved dependencies,
         circular dependencies, and per-plugin load failures are logged rather than
-        raised so that a single bad plugin does not abort loading the rest.
+        raised so that a single bad background plugin does not abort loading the rest.
+        HTTP registration errors and failures after registering HTTP contributions
+        propagate to abort startup before serving a partially configured app.
 
         Args:
             ignore_enabled_flag: When `True`, plugins are loaded even if they are
@@ -537,24 +606,23 @@ class PluginsService:
         for plugin in unresolved_plugins:
             self._logger.error("- {}", plugin[1])
 
-        # Register and start each plugin according to the topological sort order
-        # determined.
+        # Load each plugin according to the topological sort order determined.
         failed_to_load = 0
         for plugin in resolved_ordered_plugins:
             try:
-                self.register_plugin(plugin)
-                if plugin.autostart:
-                    await plugin.start()
+                await self.load_plugin(plugin=plugin)
                 self._logger.success("- Loaded plugin: {}", plugin)
                 self._logger.debug("- Loaded plugin: {!r}", plugin)
             except (PluginsServiceError, PluginsFrameworkError) as exc:
+                self._raise_if_http_startup_failed(plugin=plugin, exc=exc)
                 failed_to_load += 1
                 self._logger.error("- {}", str(exc))
             except Exception as exc:
+                self._raise_if_http_startup_failed(plugin=plugin, exc=exc)
                 failed_to_load += 1
                 self._logger.error(
                     "- Failed to load the plugin {}. An unhandled exception "
-                    "occurred while starting the plugin: {}",
+                    "occurred while loading the plugin: {}",
                     plugin,
                     str(exc),
                 )

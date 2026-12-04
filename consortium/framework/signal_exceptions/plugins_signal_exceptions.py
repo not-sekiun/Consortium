@@ -3,6 +3,17 @@ from consortium.framework.signal_exceptions._component_signal_exceptions import 
     ComponentStartError,
     ComponentStopError,
 )
+from consortium.framework.signal_exceptions.base_signal_exception import (
+    BaseSignalException,
+)
+
+
+class PluginSetupError(BaseSignalException):
+    """Raise from `on_setup` to abort loading the plugin with an error."""
+
+
+class PluginTeardownError(BaseSignalException):
+    """Raise from `on_teardown` to abort unloading the plugin with an error."""
 
 
 class PluginStartError(ComponentStartError):

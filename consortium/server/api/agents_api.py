@@ -56,6 +56,8 @@ _agent_not_found_error = api_excs.AgentNotFoundError.from_consortium_exception(
     responses={
         200: {"model": list[AgentModel]},
     },
+    summary="Get All Agents",
+    description="List all registered agents.",
 )
 async def get_all_agents(
     services: Services,
@@ -74,6 +76,8 @@ async def get_all_agents(
         404: {"model": _agent_not_found_error.to_pydantic_model()},
         422: {"model": RequestValidationErrorResponse},
     },
+    summary="Get Agent By ID",
+    description="Return the specified agent.",
 )
 async def get_agent_by_agent_id(
     agent_id: UUID4,
@@ -97,6 +101,8 @@ async def get_agent_by_agent_id(
         404: {"model": _agent_not_found_error.to_pydantic_model()},
         422: {"model": AgentTaskingValidationErrorResponse},
     },
+    summary="Task Agent",
+    description="Queue a command with the supplied arguments for the specified agent.",
 )
 async def task_agent_by_agent_id(
     agent_id: UUID4,
@@ -152,6 +158,8 @@ async def task_agent_by_agent_id(
         404: {"model": _agent_not_found_error.to_pydantic_model()},
         422: {"model": RequestValidationErrorResponse},
     },
+    summary="Update Agent",
+    description="Update the name or description of the specified agent.",
 )
 async def update_agent_by_agent_id(
     agent_id: UUID4,
@@ -182,6 +190,8 @@ async def update_agent_by_agent_id(
         404: {"model": _agent_not_found_error.to_pydantic_model()},
         422: {"model": RequestValidationErrorResponse},
     },
+    summary="Delete Agent",
+    description="Delete the specified agent from the server.",
 )
 async def delete_agent_by_agent_id(
     agent_id: UUID4,

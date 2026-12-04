@@ -78,7 +78,7 @@ class ComponentRegistryService[
             ignore_enabled_component_flag=ignore_enabled_component_flag,
         )
 
-    def register_component(self, component: Component) -> None:
+    def _validate_registration(self, component: Component) -> None:
         component_id = self._get_component_id(component=component)
         if str(component_id) in self._components:
             raise self._component_exceptions.already_registered(
@@ -98,7 +98,10 @@ class ComponentRegistryService[
             component=component,
             registered_components=self.get_all_components(),
         )
-        self._components[str(component_id)] = component
+
+    def register_component(self, component: Component) -> None:
+        self._validate_registration(component=component)
+        self._components[str(self._get_component_id(component=component))] = component
 
     def register_component_from_directory(
         self,
@@ -124,11 +127,7 @@ class ComponentRegistryService[
     ) -> Component:
         if context is None:
             context = {}
-        if str(self._get_component_id(component=component)) in self._components:
-            raise self._component_exceptions.already_registered(
-                component_str=str(component),
-                component_id=str(self._get_component_id(component=component)),
-            )
+        self._validate_registration(component=component)
         component = await self._component_load_procedure(
             component=component,
             context=context,

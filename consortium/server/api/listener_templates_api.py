@@ -54,6 +54,8 @@ _listener_template_not_found_error = (
     "/all",
     dependencies=[requires(UserPermissions.READ_ALL_LISTENER_TEMPLATES)],
     responses={200: {"model": list[ListenerTemplateModel]}},
+    summary="Get All Listener Templates",
+    description="List all registered listener templates and their options.",
 )
 async def get_all_listener_templates(
     services: Services,
@@ -74,6 +76,8 @@ async def get_all_listener_templates(
         404: {"model": _listener_template_not_found_error.to_pydantic_model()},
         422: {"model": RequestValidationErrorResponse},
     },
+    summary="Get Listener Template By ID",
+    description="Return the specified listener template and its options.",
 )
 async def get_listener_template_by_listener_template_id(
     listener_template_id: UUID4,
@@ -100,6 +104,8 @@ async def get_listener_template_by_listener_template_id(
         404: {"model": _listener_template_not_found_error.to_pydantic_model()},
         422: {"model": ListenerTemplateOptionsValidationErrorResponse},
     },
+    summary="Create Listener From Template",
+    description="Create a listener from the specified template and supplied options.",
 )
 async def create_listener_through_listener_template_by_listener_template_id(
     listener_template_id: UUID4,

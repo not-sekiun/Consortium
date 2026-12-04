@@ -11,7 +11,7 @@ A ticket in the query string is the only way to authenticate a handshake: the he
 path was removed in #48, so there is deliberately no Authorization header anywhere on
 the socket side of these tests."""
 
-import httpx
+import httpx2
 import pytest
 
 from consortium.framework.event_hooks.event_type import EventType
@@ -36,17 +36,17 @@ pytestmark = pytest.mark.anyio
 async def cold_login(app):
     """Factory that logs a user in from a cold start and yields (client, jwt).
 
-    Each call creates a brand new httpx client with no ambient credentials, posts real
+    Each call creates a brand new httpx2 client with no ambient credentials, posts real
     form credentials to /api/login, and comes away carrying only the JWT it was issued,
     exactly as a browser would before it has any session. Deliberately does not reuse the
     session client fixtures: the point of this module is that the chain works from
     nothing. Every client produced is closed on teardown.
     """
-    clients: list[httpx.AsyncClient] = []
+    clients: list[httpx2.AsyncClient] = []
 
-    async def _login(username: str, password: str) -> tuple[httpx.AsyncClient, str]:
-        client = httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
+    async def _login(username: str, password: str) -> tuple[httpx2.AsyncClient, str]:
+        client = httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
             base_url="http://test",
         )
         clients.append(client)
