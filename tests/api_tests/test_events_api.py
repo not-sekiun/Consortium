@@ -3,7 +3,7 @@ issuing endpoint that authenticates handshakes to it (/api/ws/ticket)."""
 
 import json
 
-import httpx
+import httpx2
 import pytest
 
 from consortium.framework.event_hooks.event_type import EventType
@@ -579,9 +579,9 @@ async def test_disconnect_without_subscription_does_not_error(ws, admin_client):
 
 @pytest.fixture
 async def unauthenticated_client(app):
-    """An httpx client bound to the app that sends no Authorization header."""
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
+    """An httpx2 client bound to the app that sends no Authorization header."""
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app),
         base_url="http://test",
     ) as client:
         yield client

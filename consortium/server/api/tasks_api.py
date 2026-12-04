@@ -52,6 +52,8 @@ _task_not_deletable_error = api_excs.TaskNotDeletableError.from_consortium_excep
         200: {"model": list[TaskModel]},
         422: {"model": RequestValidationErrorResponse},
     },
+    summary="Get All Tasks",
+    description="List tasks, optionally filtered by agent or state, without event log entries.",
 )
 async def get_all_tasks(
     services: Services,
@@ -74,6 +76,8 @@ async def get_all_tasks(
         404: {"model": _task_not_found_error.to_pydantic_model()},
         422: {"model": RequestValidationErrorResponse},
     },
+    summary="Get Task By ID",
+    description="Return the specified task with a page of its event log entries.",
 )
 async def get_task_by_task_id(
     task_id: UUID4,
@@ -105,6 +109,8 @@ async def get_task_by_task_id(
         409: {"model": _task_not_deletable_error.to_pydantic_model()},
         422: {"model": RequestValidationErrorResponse},
     },
+    summary="Delete Task",
+    description="Delete the specified task if its state permits deletion.",
 )
 async def delete_task_by_task_id(
     task_id: UUID4,

@@ -7,7 +7,6 @@ from pydantic import ValidationError
 
 import consortium.server.server_component_dependency_syncer as server_component_dependency_syncer
 import consortium.server.server_reloader as server_reloader
-from consortium.server.database.engine import initialize_database
 from consortium.server.exceptions.service_exceptions.logging_service_exceptions import (
     LoggingServiceError,
 )
@@ -59,7 +58,6 @@ async def _start_server(arguments: argparse.Namespace) -> None:
             server_header=json_data.get("server_header", None),
             ssl_keyfile=json_data.get("ssl_keyfile", None),
             ssl_certfile=json_data.get("ssl_certfile", None),
-            database=json_data.get("database", None),
         )
     except FileNotFoundError:
         print(
@@ -131,12 +129,16 @@ async def _start_server(arguments: argparse.Namespace) -> None:
     if server_config.ssl_keyfile is not None:
         path = pathlib.Path(server_config.ssl_keyfile)
         if not path.is_absolute():
-            server_config.ssl_keyfile = str(consortium_root / path)
+            server_config = server_config.model_copy(
+                update={"ssl_keyfile": str(consortium_root / path)}
+            )
 
     if server_config.ssl_certfile is not None:
         path = pathlib.Path(server_config.ssl_certfile)
         if not path.is_absolute():
-            server_config.ssl_certfile = str(consortium_root / path)
+            server_config = server_config.model_copy(
+                update={"ssl_certfile": str(consortium_root / path)}
+            )
 
     logging_service = LoggingService()
     try:
@@ -154,20 +156,13 @@ async def _start_server(arguments: argparse.Namespace) -> None:
         return
 
     paths_service = PathsService()
-    database_engine = await initialize_database(
-        connection_string=server_config.database,
-        default_user_accounts_file=paths_service.user_accounts_json_file,
-    )
     services = build_server_services(
         logging_service=logging_service,
         paths_service=paths_service,
-        database_engine=database_engine,
+        server_config=server_config,
     )
-    server = Server(server_config=server_config, services=services)
-    try:
-        await server.start_server()
-    finally:
-        await database_engine.dispose()
+    server = Server(services=services)
+    await server.start_server()
 
 
 def main(arguments: argparse.Namespace) -> None:

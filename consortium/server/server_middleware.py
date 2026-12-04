@@ -5,12 +5,12 @@ from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from loguru import logger
 
+from consortium.framework._core.components.component_status import State
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     InternalServerError,
     ServiceUnavailableError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.objects.server_objects import ServerStatus
 from consortium.server.utils import is_user_logged_in
 
 _rest_api_logger = logger.bind(
@@ -25,7 +25,24 @@ async def check_if_server_is_shutting_down(
     request: Request,
     call_next,
 ) -> JSONResponse | Response:
-    if request.app.state.server.status == ServerStatus.SHUTTING_DOWN:
+    if request.app.state.services.app_service.is_shutting_down:
+        return JSONResponse(
+            status_code=ServiceUnavailableError().status_code,
+            content=ServiceUnavailableError().to_json(),
+        )
+    return await call_next(request)
+
+
+# This middleware checks if the request targets a route or mount owned by a plugin
+# that is not currently running and, if so, returns a 503 Service Unavailable response.
+async def check_if_plugin_is_running(
+    request: Request,
+    call_next,
+) -> JSONResponse | Response:
+    owner = request.app.state.services.app_service.get_owner_for_path(
+        path=request.url.path
+    )
+    if owner is not None and owner.status.state != State.RUNNING:
         return JSONResponse(
             status_code=ServiceUnavailableError().status_code,
             content=ServiceUnavailableError().to_json(),
@@ -40,6 +57,13 @@ async def check_if_server_is_shutting_down(
 # /docs endpoint for the remote host 127.0.0.1 which is used for the server's Swagger UI
 # and does not require authentication
 async def check_if_request_is_authenticated(request: Request, call_next) -> Response:
+    # Plugins that call `app_service` to mount custom ASGI applications can specify a
+    # policy to bypass the middleware check.
+    mount_auth = request.app.state.services.app_service.get_mount_auth_policy(
+        scope=request.scope
+    )
+    if mount_auth in ("public", "application"):
+        return await call_next(request)
     # Provide access to the endpoint /api/login for hosts that have yet to authenticate.
     if request.url.path == "/api/login" and request.method == "POST":
         return await call_next(request)
@@ -69,7 +93,7 @@ async def check_if_request_is_authenticated(request: Request, call_next) -> Resp
 async def check_if_remote_host_is_allowed(request: Request, call_next) -> Response:
     # Note: an empty whitelist does not mean that no one is on the whitelist, rather it
     # means that everyone is permitted.
-    server_config = request.app.state.server.server_config
+    server_config = request.app.state.services.server_config_service.server_config
     if server_config.remote_host_whitelist and (
         request.client.host not in server_config.remote_host_whitelist
     ):

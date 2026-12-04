@@ -1,0 +1,6 @@
+[project]
+name = "consortium.consortium-mcp-plugin"
+version = "0.1.0"
+dependencies = [
+    "fastmcp>=4.0.0",
+]

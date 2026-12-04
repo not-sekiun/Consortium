@@ -1,6 +1,7 @@
 import pathlib
 import types
 import uuid
+from typing import TYPE_CHECKING
 
 import loguru
 from pydantic import JsonValue
@@ -32,6 +33,9 @@ from consortium.framework._core.framework_exceptions.plugins_framework_exception
 )
 from consortium.framework._core.utils import resolve_component_filepath
 from consortium.server.models.logging_models import LoggerType
+
+if TYPE_CHECKING:
+    from consortium.server.services.plugin_app_service import PluginAppService
 
 
 class _PluginMetadataModel(ComponentMetadataModel):
@@ -71,6 +75,8 @@ class BasePlugin(ComponentServicesMixin, ComponentMetadata, ComponentLifeCycle):
             plugin's system logger.
     """
 
+    _app_service = None
+
     _component_metadata_model = _PluginMetadataModel
     # Raise plugin framework exceptions directly from the shared metadata validation instead
     # of raising generic component exceptions and remapping them in __init_subclass__.
@@ -108,6 +114,15 @@ class BasePlugin(ComponentServicesMixin, ComponentMetadata, ComponentLifeCycle):
         )
         super().__init__()
 
+    @property
+    def app_service(self) -> PluginAppService:
+        if self._app_service is None:
+            raise RuntimeError(
+                f"App service has not been bound to {self!r}. Plugins must be loaded "
+                "or registered through the server before accessing `.app_service`."
+            )
+        return self._app_service
+
     def __init_subclass__(cls, **kwargs):
         cls.root_directory = pathlib.Path(
             resolve_component_filepath(cls),
@@ -135,6 +150,22 @@ class BasePlugin(ComponentServicesMixin, ComponentMetadata, ComponentLifeCycle):
             f"autostart={self.autostart!r}, "
             f")"
         )
+
+    async def on_setup(self) -> None:
+        """Called once when the plugin is loaded into the server.
+
+        Override to perform one-time initialization such as registering HTTP routes
+        or mounts, loading static configuration, or allocating resources that persist
+        across start/stop cycles.
+        """
+        ...
+
+    async def on_teardown(self) -> None:
+        """Called once when the plugin is unloaded or when the server shuts down.
+
+        Override to release resources allocated in `on_setup()`.
+        """
+        ...
 
     async def on_started(self) -> None:
         """Called once immediately after the plugin enters the running state."""

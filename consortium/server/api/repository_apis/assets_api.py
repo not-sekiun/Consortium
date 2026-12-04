@@ -65,7 +65,9 @@ router.add_api_route(
     responses={
         200: {"model": list[AssetModel]},
     },
-    name="Get All Assets",
+    name="get_all_assets",
+    summary="Get All Assets",
+    description="List metadata for all assets in the repository.",
 )
 router.add_api_route(
     path="/{resource_id}",
@@ -83,7 +85,9 @@ router.add_api_route(
         },
         422: {"model": RequestValidationErrorResponse},
     },
-    name="Get Asset By Resource ID",
+    name="get_asset_by_resource_id",
+    summary="Get Asset By Resource ID",
+    description="Return metadata for the specified asset.",
 )
 router.add_api_route(
     path="/{resource_id}",
@@ -101,7 +105,9 @@ router.add_api_route(
         },
         422: {"model": RequestValidationErrorResponse},
     },
-    name="Delete Asset By Resource ID",
+    name="delete_asset_by_resource_id",
+    summary="Delete Asset By Resource ID",
+    description="Delete the specified asset from the repository.",
 )
 router.add_api_route(
     path="/{resource_id}",
@@ -119,7 +125,9 @@ router.add_api_route(
         },
         422: {"model": RequestValidationErrorResponse},
     },
-    name="Update Asset By Resource ID",
+    name="update_asset_by_resource_id",
+    summary="Update Asset By Resource ID",
+    description="Update the name or description of the specified asset.",
 )
 router.add_api_route(
     path="/download/{resource_id}",
@@ -137,7 +145,9 @@ router.add_api_route(
         422: {"model": RequestValidationErrorResponse},
         500: {"model": RepositoryDownloadServerErrorResponse},
     },
-    name="Download Asset By Resource ID",
+    name="download_asset_by_resource_id",
+    summary="Download Asset By Resource ID",
+    description="Download the specified asset as a file, or as a ZIP archive for a directory.",
 )
 router.add_api_route(
     path="/upload",
@@ -154,5 +164,7 @@ router.add_api_route(
         400: {"model": BadRequestError().to_pydantic_model()},
         415: {"model": AssetUploadArchiveFormatErrorResponse},
     },
-    name="Upload Asset",
+    name="upload_asset",
+    summary="Upload Asset",
+    description="Upload a file or directory archive to the assets repository.",
 )

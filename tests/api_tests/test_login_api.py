@@ -1,4 +1,4 @@
-import httpx
+import httpx2
 import pytest
 
 from tests.api_tests.common_json_response_schemas import (
@@ -14,8 +14,8 @@ pytestmark = pytest.mark.anyio
 
 async def test_login_with_valid_credentials(app):
     """Successful login returns a JWT with access_token and token_type."""
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="http://test"
     ) as client:
         validate_response(
             test_response=await client.post(
@@ -30,8 +30,8 @@ async def test_login_with_valid_credentials(app):
 
 async def test_login_with_wrong_password_returns_401(app):
     """Login with an incorrect password returns an empty 401."""
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="http://test"
     ) as client:
         response = await client.post(
             "/api/login",
@@ -43,8 +43,8 @@ async def test_login_with_wrong_password_returns_401(app):
 
 async def test_login_with_unknown_username_returns_401(app):
     """Login with an unknown username returns an empty 401."""
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="http://test"
     ) as client:
         response = await client.post(
             "/api/login",
@@ -80,8 +80,8 @@ async def test_all_user_roles_can_login(app):
         ("spectator", "spectator"),
     ]
     for username, password in credentials:
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        async with httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app), base_url="http://test"
         ) as client:
             validate_response(
                 test_response=await client.post(
@@ -111,8 +111,8 @@ async def test_login_with_malformed_multipart_returns_400_authenticated_and_401_
         expected_status_code=400,
     )
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="http://test"
     ) as client:
         response = await client.post(
             "/api/login",

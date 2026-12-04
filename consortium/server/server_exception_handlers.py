@@ -1,6 +1,9 @@
+from http import HTTPStatus
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError as FastAPIRequestValidationError
 from fastapi.responses import JSONResponse, Response
+from loguru import logger
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from consortium.server.exceptions.api_exceptions.base_api_exception import (
@@ -8,17 +11,26 @@ from consortium.server.exceptions.api_exceptions.base_api_exception import (
 )
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     BadRequestError,
+    ConflictError,
     ForbiddenError,
+    HTTPError,
     InternalServerError,
     MethodNotAllowedError,
     NotFoundError,
+    ServiceUnavailableError,
     TooManyRequestsError,
     UnprocessableEntityError,
+    UnsupportedMediaTypeError,
 )
 from consortium.server.exceptions.api_exceptions.pydantic_validation_api_exceptions import (
     InvalidUUIDError,
 )
+from consortium.server.models.logging_models import LoggerType
 from consortium.server.utils import is_user_logged_in
+
+_rest_api_logger = logger.bind(
+    logger_name="REST API", logger_type=LoggerType.REST_API_LOGGER
+)
 
 
 # There isn't a good way to add exception handlers from a separate file, so this is a
@@ -36,18 +48,21 @@ def register_server_exception_handlers(app: FastAPI) -> None:
         # 429 is in here for slowapi's `RateLimitExceeded`, which subclasses Starlette's
         # `HTTPException` and so lands in this handler like any status FastAPI raises
         # itself. Mapping it is what turns a tripped rate limit into a 429 carrying the
-        # standard error body: without an entry it fell through to the `ValueError` below
-        # and reached the caller as a bare 500. The rate limit's own detail (the limit
-        # string, "20 per 1 minute") is deliberately dropped in favour of the generic
-        # message, in keeping with every other entry here, so a caller cannot map out the
+        # standard error body. The rate limit's own detail (the limit string,
+        # "20 per 1 minute") is deliberately dropped in favour of the generic message,
+        # in keeping with every other entry here, so a caller cannot map out the
         # server's limits by tripping them.
         error_code_map = {
             400: BadRequestError(),
             403: ForbiddenError(),
             404: NotFoundError(),
             405: MethodNotAllowedError(),
+            409: ConflictError(),
+            415: UnsupportedMediaTypeError(),
+            422: UnprocessableEntityError(),
             429: TooManyRequestsError(),
             500: InternalServerError(),
+            503: ServiceUnavailableError(),
         }
         # Handle the special case of errors that arise on the /api/login endpoint. Any
         # error that arises on the /api/login endpoint is disguised as a 401
@@ -59,15 +74,28 @@ def register_server_exception_handlers(app: FastAPI) -> None:
         if request.url.path == "/api/login" and not is_user_logged_in(request):
             return Response(status_code=401)
 
-        # reformat errors into our specified error response structure
-        if exc.status_code in error_code_map:
-            return JSONResponse(
-                status_code=exc.status_code,
-                content=error_code_map[exc.status_code].to_json(),
-                headers=exc.headers,
+        # Reformat errors into our specified error response structure. Any unmapped
+        # status keeps its status code and headers with a generic standard error body
+        # (never leaking raw `exc.detail`) and logs loudly so gaps are surfaced.
+        error = error_code_map.get(exc.status_code)
+        if error is None:
+            _rest_api_logger.opt(exception=exc).error(
+                "Unmapped HTTPException status {} on {} {}",
+                exc.status_code,
+                request.method,
+                request.url.path,
             )
-        else:
-            raise ValueError(f"Unhandled FastAPI HTTPException: {exc}")
+            try:
+                phrase = HTTPStatus(exc.status_code).phrase
+            except ValueError:
+                phrase = "HTTP Error"
+            error = HTTPError(message=phrase)
+
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=error.to_json(),
+            headers=exc.headers,
+        )
 
     # This exception handler handles the RequestValidationErrors that are raised by
     # FastAPI internally when a request fails to validate against the pydantic request

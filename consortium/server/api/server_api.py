@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Request
+from fastapi import APIRouter
 
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     ForbiddenError,
@@ -27,6 +27,8 @@ router = APIRouter(
     responses={
         200: {"model": ReleaseModel},
     },
+    summary="Get Server Release",
+    description="Return the server version, release codename, and release date and time.",
 )
 async def get_server_release(
     services: Services,
@@ -40,8 +42,10 @@ async def get_server_release(
     responses={
         200: {"model": ServerConfigModel},
     },
+    summary="Get Server Configuration",
+    description="Return the active server configuration.",
 )
 async def get_server_config(
-    request: Request,
+    services: Services,
 ) -> ServerConfigModel:
-    return request.app.state.server.server_config
+    return services.server_config_service.server_config

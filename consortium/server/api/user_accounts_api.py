@@ -85,6 +85,8 @@ def _revoke_other_account_sessions(
     responses={
         200: {"model": list[UserAccountModel]},
     },
+    summary="Get All User Accounts",
+    description="List all server user accounts.",
 )
 async def get_all_user_accounts(
     services: Services,
@@ -101,6 +103,8 @@ async def get_all_user_accounts(
             "model": _user_account_not_found_error.to_pydantic_model(),
         },
     },
+    summary="Get Own User Account",
+    description="Return the user account associated with the current session.",
 )
 async def get_own_user_account(
     user: Annotated[User, Depends(get_current_user)],
@@ -135,6 +139,8 @@ async def get_own_user_account(
             "model": _invalid_uuid_error.to_pydantic_model(),
         },
     },
+    summary="Get User Account By ID",
+    description="Return the specified user account.",
 )
 async def get_user_account_by_user_account_id(
     user_account_id: UUID4,
@@ -161,6 +167,8 @@ async def get_user_account_by_user_account_id(
         },
         422: {"model": UserAccountCreationValidationErrorResponse},
     },
+    summary="Create User Account",
+    description="Create and save a user account with the supplied credentials and role.",
 )
 async def create_user_account(
     create_user_account_request_body: CreateUserAccountRequestBodyModel,
@@ -211,6 +219,8 @@ async def create_user_account(
         },
         422: {"model": OwnUserAccountUpdateValidationErrorResponse},
     },
+    summary="Update Own User Account",
+    description="Update your username or password. Changing the password revokes your other sessions.",
 )
 async def update_own_user_account(
     request_data: UpdateOwnUserAccountRequestDataModel,
@@ -289,6 +299,8 @@ async def update_own_user_account(
         },
         422: {"model": UserAccountUpdateValidationErrorResponse},
     },
+    summary="Update User Account",
+    description="Update account credentials or role. Role changes revoke all account sessions; password changes revoke other sessions.",
 )
 async def update_user_account_by_user_account_id(
     user_account_id: UUID4,
@@ -377,6 +389,8 @@ async def update_user_account_by_user_account_id(
         },
         422: {"model": RequestValidationErrorResponse},
     },
+    summary="Delete User Account",
+    description="Delete the specified user account.",
 )
 async def delete_user_account_by_user_account_id(
     user_account_id: UUID4,

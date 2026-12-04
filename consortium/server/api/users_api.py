@@ -45,6 +45,8 @@ _user_not_found_error = api_excs.UserNotFoundError(user_id="<user_id>")
     "/me",
     dependencies=[requires(UserPermissions.READ_OWN_USER)],
     responses={200: {"model": UserModel}},
+    summary="Get Own User",
+    description="Return the current user session.",
 )
 async def get_own_user(
     user: Annotated[User, Depends(get_current_user)],
@@ -58,6 +60,8 @@ async def get_own_user(
     responses={
         200: {"model": list[UserModel]},
     },
+    summary="Get All Users",
+    description="List all active user sessions.",
 )
 async def get_all_users(
     services: Services,
@@ -75,6 +79,8 @@ async def get_all_users(
         404: {"model": _user_not_found_error.to_pydantic_model()},
         422: {"model": RequestValidationErrorResponse},
     },
+    summary="Get User By ID",
+    description="Return the specified user session.",
 )
 async def get_user_by_user_id(
     user_id: UUID4,
@@ -97,6 +103,8 @@ async def get_user_by_user_id(
         200: {"model": UserModel},
         404: {"model": _user_not_found_error.to_pydantic_model()},
     },
+    summary="Update Own Display Name",
+    description="Update the display name of the current user session.",
 )
 async def update_own_display_name(
     update_display_name_request_body: UpdateDisplayNameRequestBodyModel,
@@ -127,6 +135,8 @@ async def update_own_display_name(
         404: {"model": _user_not_found_error.to_pydantic_model()},
         422: {"model": RequestValidationErrorResponse},
     },
+    summary="Update User Display Name",
+    description="Update the display name of the specified user session.",
 )
 async def update_user_display_name_by_user_id(
     user_id: UUID4,

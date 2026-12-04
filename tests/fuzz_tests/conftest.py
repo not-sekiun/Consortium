@@ -8,7 +8,6 @@ import schemathesis
 import schemathesis.python.asgi as schemathesis_asgi
 from anyio.from_thread import BlockingPortal, start_blocking_portal
 
-from consortium.server.database.engine import initialize_database
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
@@ -97,33 +96,29 @@ def fuzz_server(
         server_data_directory / "role_permissions.json",
     )
 
-    server_config = ServerConfigModel(
-        local_host="0.0.0.0",
-        local_port=9999,
-        remote_host_whitelist=[],
-        remote_host_blacklist=[],
-        server_header=None,
-        database=None,
-    )
-    paths_service = PathsService(server_data_directory=server_data_directory)
-    database_engine = fuzz_portal.call(
-        initialize_database,
-        server_config.database,
-        paths_service.user_accounts_json_file,
-    )
     services = build_server_services(
         logging_service=logging_service,
-        paths_service=paths_service,
-        database_engine=database_engine,
+        paths_service=PathsService(server_data_directory=server_data_directory),
+        server_config=ServerConfigModel(
+            local_host="0.0.0.0",
+            local_port=9999,
+            remote_host_whitelist=[],
+            remote_host_blacklist=[],
+            server_header=None,
+        ),
     )
 
     server = Server(
-        server_config=server_config,
         services=services,
     )
 
-    async def _start_and_authenticate() -> str:
+    lifespan_stack = contextlib.AsyncExitStack()
+
+    async def _start_and_authenticate() -> tuple[Any, str]:
+        app = server._prepare_app()
         await server._server_startup_procedure()
+        services.app_service.freeze()
+        await lifespan_stack.enter_async_context(app.router.lifespan_context(app))
         # The auth middleware guards every route (including /openapi.json), so a bearer
         # token is required both to load the schema and to make authorized fuzz requests.
         # `create_user` schedules a background task via `asyncio.create_task`, so it must run
@@ -137,18 +132,19 @@ def fuzz_server(
         user = services.users_service.create_user(
             user_account=user_account,
         )
-        return user.json_web_token.to_json()["access_token"]
+        return app, user.json_web_token.to_json()["access_token"]
 
     # Run the one and only startup on the shared portal loop.
-    token = fuzz_portal.call(_start_and_authenticate)
-
-    yield server._app, token
-
-    with contextlib.suppress(Exception):
-        fuzz_portal.call(server._server_shutdown_procedure)
-    with contextlib.suppress(Exception):
-        fuzz_portal.call(database_engine.dispose)
-    shutil.rmtree(server_data_directory, ignore_errors=True)
+    try:
+        app, token = fuzz_portal.call(_start_and_authenticate)
+        yield app, token
+    finally:
+        try:
+            fuzz_portal.call(lifespan_stack.aclose)
+        finally:
+            with contextlib.suppress(Exception):
+                fuzz_portal.call(server._server_shutdown_procedure)
+            shutil.rmtree(server_data_directory, ignore_errors=True)
 
 
 @pytest.fixture(scope="session")
