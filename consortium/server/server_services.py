@@ -1,5 +1,10 @@
 from dataclasses import dataclass
 
+from consortium.server.database.engine import (
+    create_session_factory,
+    initialize_database,
+)
+from consortium.server.database.user_accounts_database import UserAccountsDatabase
 from consortium.server.models.repository_models import (
     PersistentArtifactDataModel,
     PersistentAssetDataModel,
@@ -27,6 +32,7 @@ from consortium.server.services.component_registry_services.agent_profile_regist
 from consortium.server.services.component_registry_services.listener_profile_registry_service import (
     ListenerProfileRegistryService,
 )
+from consortium.server.services.database_engine_service import DatabaseEngineService
 from consortium.server.services.event_hooks_service import EventHooksService
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.events_websocket_service import EventsWebsocketService
@@ -81,6 +87,7 @@ class ComponentServices:
 class ServerServices:
     app_service: AppService
     server_config_service: ServerConfigService
+    database_engine_service: DatabaseEngineService
     logging_service: LoggingService
     paths_service: PathsService
     authorization_service: AuthorizationService
@@ -133,10 +140,44 @@ class ServerServices:
         )
 
 
-def build_server_services(
+async def build_server_services(
     logging_service: LoggingService,
     paths_service: PathsService,
     server_config: ServerConfigModel,
+) -> ServerServices:
+    # Must run before anything reads a path off `paths_service`, so a missing or
+    # invalid framework file aborts startup with a clear typed error naming the file.
+    paths_service._run_preflight_path_validations()
+    authorization_service = AuthorizationService(
+        role_permissions_json_file=paths_service.role_permissions_json_file,
+    )
+    authorization_service.load_server_role_permissions()
+    database_engine_service = DatabaseEngineService(
+        database_engine=await initialize_database(
+            connection_string=server_config.database,
+            default_user_accounts_file=paths_service.user_accounts_json_file,
+            valid_roles=authorization_service.get_all_roles().keys(),
+        ),
+    )
+    try:
+        return _build_server_services(
+            logging_service=logging_service,
+            paths_service=paths_service,
+            server_config=server_config,
+            authorization_service=authorization_service,
+            database_engine_service=database_engine_service,
+        )
+    except BaseException:
+        await database_engine_service.database_engine.dispose()
+        raise
+
+
+def _build_server_services(
+    logging_service: LoggingService,
+    paths_service: PathsService,
+    server_config: ServerConfigModel,
+    authorization_service: AuthorizationService,
+    database_engine_service: DatabaseEngineService,
 ) -> ServerServices:
     component_services: ComponentServices | None = None
 
@@ -147,8 +188,10 @@ def build_server_services(
             )
         return component_services
 
-    authorization_service = AuthorizationService(
-        role_permissions_json_file=paths_service.role_permissions_json_file,
+    user_accounts_database = UserAccountsDatabase(
+        session_factory=create_session_factory(
+            engine=database_engine_service.database_engine,
+        ),
     )
     release_service = ReleaseService(
         release_json_file=paths_service.release_json_file,
@@ -160,10 +203,10 @@ def build_server_services(
         logging_service=logging_service,
     )
     user_accounts_service = UserAccountsService(
-        user_accounts_json_file=paths_service.user_accounts_json_file,
         authorization_service=authorization_service,
         users_service=users_service,
         logging_service=logging_service,
+        user_accounts_database=user_accounts_database,
     )
     events_websocket_service = EventsWebsocketService(
         events_service=events_service,
@@ -276,6 +319,7 @@ def build_server_services(
     server_services = ServerServices(
         app_service=app_service,
         server_config_service=server_config_service,
+        database_engine_service=database_engine_service,
         logging_service=logging_service,
         paths_service=paths_service,
         authorization_service=authorization_service,

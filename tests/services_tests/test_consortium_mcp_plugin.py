@@ -107,7 +107,7 @@ async def test_consortium_mcp_plugin_end_to_end(tmp_path, policy, external_host)
         encoding="utf-8",
     )
     paths._run_preflight_path_validations()
-    services = build_server_services(
+    services = await build_server_services(
         logging_service=LoggingService(),
         paths_service=paths,
         server_config=ServerConfigModel(
@@ -118,8 +118,6 @@ async def test_consortium_mcp_plugin_end_to_end(tmp_path, policy, external_host)
             server_header=None,
         ),
     )
-    services.authorization_service.load_server_role_permissions()
-    services.user_accounts_service.load_framework_user_accounts()
     server = Server(
         services=services,
     )
@@ -306,6 +304,7 @@ async def test_consortium_mcp_plugin_end_to_end(tmp_path, policy, external_host)
                 )
     finally:
         await asyncio.wait_for(server._server_shutdown_procedure(), timeout=10)
+        await services.database_engine_service.database_engine.dispose()
 
     assert plugin.status.state == State.STOPPED
     assert server._status == ServerStatus.STOPPED

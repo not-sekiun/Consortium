@@ -162,7 +162,9 @@ async def test_removing_role_permission_or_deleting_role_closes_socket_on_send_a
         },
     )
     username = f"custom-{uuid.uuid4().hex[:8]}"
-    account = accounts_service.create_user_account(username, "secret", custom_role)
+    account = await accounts_service.create_user_account(
+        username=username, password="secret", role=custom_role
+    )
     try:
         # 1) Removing USE_EVENTS_WEBSOCKET blocks the next pushed event and closes ws_1.
         client_1 = await _login_client(app, username, "secret")
@@ -205,8 +207,8 @@ async def test_removing_role_permission_or_deleting_role_closes_socket_on_send_a
             await client_2.aclose()
     finally:
         try:
-            accounts_service.delete_user_account_by_user_account_id(
-                account.user_account_id
+            await accounts_service.delete_user_account_by_user_account_id(
+                user_account_id=account.user_account_id
             )
         except Exception:
             pass
@@ -237,8 +239,8 @@ async def test_handshake_race_delete_during_accept_closes_connection(
             await original_accept(self, *args, **kwargs)
             if not revoked:
                 revoked = True
-                services.user_accounts_service.delete_user_account_by_user_account_id(
-                    account_id
+                await services.user_accounts_service.delete_user_account_by_user_account_id(
+                    user_account_id=account_id
                 )
 
         monkeypatch.setattr(WebSocket, "accept", _accept_and_revoke)

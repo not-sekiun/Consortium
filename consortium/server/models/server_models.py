@@ -3,6 +3,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from consortium.server.models.config_path_types import ProjectFilePath
+
 
 class ServerConfigModel(BaseModel):
     model_config = ConfigDict(frozen=True)
@@ -12,11 +14,11 @@ class ServerConfigModel(BaseModel):
     remote_host_whitelist: Sequence[str]
     remote_host_blacklist: Sequence[str]
     server_header: str | None
-    # Paths may be absolute or relative, relative paths are resolved from the project
-    # root before being handed to the ASGI server.
-    ssl_keyfile: str | None = None
-    ssl_certfile: str | None = None
-    # SQLAlchemy connection string. When None, an in-memory SQLite database is used.
+    # Relative paths are resolved from the project root before file validation.
+    ssl_keyfile: ProjectFilePath | None = None
+    ssl_certfile: ProjectFilePath | None = None
+    # SQLAlchemy async connection string. When None (or when setup fails), falls back
+    # to an in-memory aiosqlite database.
     database: str | None = None
     # TODO: Implement in server and add as an option to config file
     # load_framework_plugins: bool = True

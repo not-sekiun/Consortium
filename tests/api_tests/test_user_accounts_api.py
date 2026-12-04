@@ -1,8 +1,15 @@
 import uuid
+from unittest.mock import AsyncMock
 
 import httpx2
 import pytest
 
+from consortium.server.exceptions.database_exceptions.base_database_exception import (
+    BaseDatabaseError,
+)
+from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
+    UserAccountIDNotFoundError,
+)
 from tests.api_tests.common_json_response_schemas import (
     FORBIDDEN_ERROR_JSON_SCHEMA,
     INVALID_UUID_ERROR_JSON_SCHEMA,
@@ -516,8 +523,10 @@ async def test_update_own_password_keeps_current_session_and_revokes_other_sessi
     operator_client,
 ):
     """PATCH /api/user-accounts/me password change keeps caller active and revokes peers."""
-    operator_account = services.user_accounts_service.get_user_account_by_username(
-        username="operator",
+    operator_account = (
+        await services.user_accounts_service.get_user_account_by_username(
+            username="operator",
+        )
     )
     second_session = services.users_service.create_user(user_account=operator_account)
     second_client = httpx2.AsyncClient(
@@ -602,8 +611,10 @@ async def test_update_own_unchanged_password_leaves_peer_sessions_active(
     operator_client,
 ):
     """PATCH /api/user-accounts/me with unchanged password leaves peer sessions active."""
-    operator_account = services.user_accounts_service.get_user_account_by_username(
-        username="operator",
+    operator_account = (
+        await services.user_accounts_service.get_user_account_by_username(
+            username="operator",
+        )
     )
     second_session = services.users_service.create_user(user_account=operator_account)
     second_client = httpx2.AsyncClient(
@@ -630,3 +641,121 @@ async def test_update_own_unchanged_password_leaves_peer_sessions_active(
         assert (await second_client.get("/api/users/me")).status_code == 200
     finally:
         await second_client.aclose()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("method", "path", "database_method", "body", "expected_status"),
+    [
+        ("GET", "/api/user-accounts/all", "get_all_user_accounts", None, 500),
+        (
+            "GET",
+            "/api/user-accounts/me",
+            "get_user_account_by_user_account_id",
+            None,
+            500,
+        ),
+        (
+            "GET",
+            "/api/user-accounts/{account_id}",
+            "get_user_account_by_user_account_id",
+            None,
+            500,
+        ),
+        (
+            "POST",
+            "/api/user-accounts",
+            "create_user_account",
+            {"username": "new", "password": "private-password", "role": "ADMIN"},
+            500,
+        ),
+        (
+            "PATCH",
+            "/api/user-accounts/me",
+            "update_user_account_by_user_account_id",
+            {"username": "renamed"},
+            500,
+        ),
+        (
+            "PATCH",
+            "/api/user-accounts/{account_id}",
+            "update_user_account_by_user_account_id",
+            {"username": "renamed"},
+            500,
+        ),
+        (
+            "DELETE",
+            "/api/user-accounts/{account_id}",
+            "delete_user_account_by_user_account_id",
+            None,
+            500,
+        ),
+        (
+            "POST",
+            "/api/logout/user-account/{account_id}",
+            "get_user_account_by_user_account_id",
+            None,
+            500,
+        ),
+        ("POST", "/api/login", "get_user_account_by_username", None, 401),
+    ],
+)
+async def test_database_failures_are_hidden_by_api(
+    admin_client,
+    services,
+    monkeypatch,
+    method,
+    path,
+    database_method,
+    body,
+    expected_status,
+):
+    account = await services.user_accounts_service.get_user_account_by_username(
+        username="admin"
+    )
+    monkeypatch.setattr(
+        services.user_accounts_service._user_accounts_database,
+        database_method,
+        AsyncMock(side_effect=BaseDatabaseError(message="Internal database fault.")),
+    )
+    arguments = {"json": body} if body is not None else {}
+    if path == "/api/login":
+        arguments = {"data": {"username": "admin", "password": "admin"}}
+    response = await admin_client.request(
+        method=method,
+        url=path.format(account_id=account.user_account_id),
+        **arguments,
+    )
+    assert response.status_code == expected_status
+    assert "Internal database fault" not in response.text
+    assert "private-password" not in response.text
+    if expected_status == 401:
+        assert response.content == b""
+
+
+@pytest.mark.anyio
+async def test_update_own_user_account_returns_404_when_deleted_mid_request(
+    operator_client,
+    services,
+    monkeypatch,
+):
+    operator_account = (
+        await services.user_accounts_service.get_user_account_by_username(
+            username="operator",
+        )
+    )
+    monkeypatch.setattr(
+        services.user_accounts_service,
+        "update_user_account_by_user_account_id",
+        AsyncMock(
+            side_effect=UserAccountIDNotFoundError(
+                user_account_id=str(operator_account.user_account_id),
+            ),
+        ),
+    )
+
+    response = await operator_client.patch(
+        "/api/user-accounts/me",
+        json={"username": "operator-renamed"},
+    )
+    assert response.status_code == 404
