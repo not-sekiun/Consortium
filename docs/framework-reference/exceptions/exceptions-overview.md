@@ -1,8 +1,8 @@
 # Exceptions Overview
 
 Consortium raises typed exceptions internally rather than returning error codes or ad hoc
-strings. These exceptions are split into three families, the "trinity", each rooted at its
-own common base error:
+strings. These exceptions are split into four families, each rooted at its own common
+base error:
 
 - **Framework exceptions** ([`BaseFrameworkError`][consortium.framework._core.framework_exceptions.base_framework_exception.BaseFrameworkError]),
   located at `consortium/framework/_core/framework_exceptions`. Raised by the framework
@@ -12,13 +12,17 @@ own common base error:
   located at `consortium/server/exceptions/object_exceptions`. Raised by the server's
   primitive objects (such as agents and repository resources) that live in the server but
   are not framework primitives.
+- **Database exceptions** ([`BaseDatabaseError`][consortium.server.exceptions.database_exceptions.base_database_exception.BaseDatabaseError]),
+  located at `consortium/server/exceptions/database_exceptions`. Raised by the database
+  layer for storage failures, including constraint violations reported as
+  `DatabaseIntegrityError`.
 - **Service exceptions** ([`BaseServiceError`][consortium.server.exceptions.service_exceptions.base_service_exception.BaseServiceError]),
   located at `consortium/server/exceptions/service_exceptions`. Raised by the services
   that orchestrate the framework primitives and objects on behalf of the REST API.
 
 ## The shared contract: `code`, `message`, `detail`
 
-Every exception in all three families, whichever base it derives from, carries the same
+Every exception in all four families, whichever base it derives from, carries the same
 three public attributes:
 
 - **`code`**: a stable, machine-readable string in `SCREAMING_SNAKE_CASE` that uniquely
@@ -44,15 +48,22 @@ the accompanying `message` and `detail` are constructed at raise time.
 ## How the families relate to each other
 
 Within a family, every exception ultimately derives from that family's base error, so an
-entire family can be caught through a single common type. The three bases are independent
+entire family can be caught through a single common type. The four bases are independent
 roots; they are related by role rather than by inheritance:
 
 - Services sit at the top of the call stack and may surface their own service exceptions
   or propagate framework and object exceptions raised beneath them.
-- At the REST API boundary, any of the three is wrapped by a matching API exception. The
-  wrapper copies the internal exception's `message`, `detail`, and `code`, and attaches an
+- Database exceptions are translated by services. `UserAccountsService` translates
+  `BaseDatabaseError` into `UserAccountsDatabaseError`; constraint violations during
+  account creation or username updates can instead become
+  `UserAccountUsernameAlreadyExistsError`.
+- At the REST API boundary, framework, object, and service errors are wrapped by API
+  exceptions. A matching wrapper copies the internal exception's `message`, `detail`,
+  and `code`, and attaches an
   HTTP status code, so `code` is what links an internal error to the response a client
   ultimately sees.
+- Account and authentication endpoints translate `UserAccountsDatabaseError` into a
+  generic HTTP `500` response rather than exposing database error details.
 
 For the individual errors in each family, see the Framework Exceptions, Object Exceptions,
-and Service Exceptions sections.
+Database Exceptions, and Service Exceptions sections.

@@ -15,6 +15,11 @@ To prevent server fingerprinting or information leakage, the documentation pages
 
 ## Authentication
 
+!!! note
+    Runtime database failures on account and authentication endpoints return HTTP `500`
+    without exposing database error details. The fallback to in-memory SQLite applies
+    only during startup (see [Server Configuration](../../server-usage/server-configuration.md#database)).
+
 Most endpoints require a Bearer token. Obtain one by sending a `POST` request to
 `/api/login` with your credentials as form data.
 
@@ -91,5 +96,5 @@ if __name__ == "__main__":
 
 1. By default the server includes an admin account with username `admin` and password
    `admin`. Change these constants to match your configuration.
-2. Use the same `session` object for all subsequent requests — the `Authorization`
+2. Use the same `session` object for all subsequent requests: the `Authorization`
    header is set once and reused automatically.

@@ -2,7 +2,8 @@
 
 By default, the server loads its configuration from `data/server/server_config.json`. This
 file controls the socket address the server binds to, which remote hosts are allowed or
-denied, and the value sent in the `Server` HTTP header.
+denied, the value sent in the `Server` HTTP header, TLS certificate paths, and the SQL
+database connection.
 
 Change the `local_host` and `local_port` fields to specify the socket address the server
 should bind to.
@@ -17,7 +18,10 @@ should bind to.
     "local_port": 9999,
     "remote_host_whitelist": [],
     "remote_host_blacklist": [],
-    "server_header": null
+    "server_header": null,
+    "ssl_keyfile": null,
+    "ssl_certfile": null,
+    "database": "postgresql+asyncpg://consortium:consortium@127.0.0.1:5432/consortium"
 }
 ```
 
@@ -28,6 +32,38 @@ should bind to.
 | `remote_host_whitelist` | A list of remote IP addresses that are allowed to connect to the server.              | `[]`          |
 | `remote_host_blacklist` | A list of remote IP addresses that are not allowed to connect to the server.          | `[]`          |
 | `server_header`         | The value sent in the HTTP header `Server` whenever the server responds to a request. | `null`        |
+| `ssl_keyfile`           | Path to the TLS private key file.                                                     | `null`        |
+| `ssl_certfile`          | Path to the TLS certificate file.                                                     | `null`        |
+| `database`              | SQLAlchemy async database URL, overridden by a non-empty `CONSORTIUM_DATABASE_URL`.   | `null` when omitted; the shipped file uses the PostgreSQL URL above. |
+
+## Database
+
+The shipped configuration connects to PostgreSQL at `127.0.0.1:5432`, using `consortium`
+as the role, password, and database name. A non-empty `CONSORTIUM_DATABASE_URL`
+environment variable takes precedence over the `database` field, including when a custom
+configuration file is selected with `--server-config`.
+
+!!! warning
+    When `database` is `null` or omitted (and no environment override is set), or connecting
+    to or initializing the configured database fails, the server logs a warning and falls
+    back to an in-memory `sqlite+aiosqlite` database. Its data does not persist across
+    restarts. The fresh `user_accounts` table is seeded from `data/server/user_accounts.json`.
+
+Seed-file validation errors abort startup instead of triggering fallback. These include
+invalid JSON or schema, duplicate usernames, and roles not defined in
+`role_permissions.json`. Seed-file read and decoding errors also abort startup. See
+[User Accounts](user-accounts.md) for when seeding occurs.
+
+## HTTPS
+
+Set both `ssl_keyfile` and `ssl_certfile` to serve the REST API over HTTPS and the Events
+WebSockets API over WSS. Both default to `null`, which serves plain HTTP and WS. Paths
+may be absolute or relative; relative paths are resolved against the project root,
+regardless of the directory from which the server is started.
+Configured TLS paths must point to existing files and are validated when the configuration
+is loaded.
+
+## Custom configuration file
 
 To load a server configuration file from a different location, use the `-s/--server-config`
 flag when starting the server.

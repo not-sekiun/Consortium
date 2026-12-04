@@ -5,7 +5,7 @@ Consortium can be installed in one of two ways.
 |                            | [Manual install](#manual-install)    | [Docker install](#docker-install)                             |
 |----------------------------|--------------------------------------|---------------------------------------------------------------|
 | Runs                       | Directly on the host                 | Server in a container, client on demand                       |
-| Requires                   | Python 3.14+, uv, Git, Docker        | Docker, Git                                                   |
+| Requires                   | Python 3.14+, uv, Git, PostgreSQL, Docker | Docker, Git                                              |
 | Component dependencies     | Installed into the local environment | Bundled ones built into the image, added ones synced on start |
 | Framework reloading (`-r`) | Supported                            | Not supported                                                 |
 | Listener ports             | Bound directly on the host           | Published from the container                                  |
@@ -15,8 +15,11 @@ changes take effect immediately and framework reloading works. The Docker instal
 better fit for running a server without provisioning Python on the host. Writing
 components suits either.
 
-Both installs read their configuration from the same `data/` directory, so a server can be
-moved between them without reconfiguration. A manual install can also be
+Both installs read configuration files from the same `data/` directory, but their account
+databases are separate by default. A manual install connects to `127.0.0.1:5432`, while
+Docker Compose overrides `CONSORTIUM_DATABASE_URL` to connect to the `postgres` sidecar,
+whose data lives in the `postgres-data` volume. To share accounts between installs, point
+both at the same database. A manual install can also be
 [done for you by a script](#automatic-install).
 
 ## Automatic install
@@ -84,6 +87,10 @@ for what each one installs.
 - [Git](https://git-scm.com/downloads)
 - [uv](https://docs.astral.sh/uv/getting-started/installation/), which manages
   Consortium's Python dependencies.
+- [PostgreSQL](https://www.postgresql.org/download/): used as the default persistent
+  database (configured in `data/server/server_config.json`). If PostgreSQL is not
+  reachable on startup, the server logs a warning and falls back to an ephemeral
+  in-memory SQLite database.
 - [Docker](https://docs.docker.com/get-started/get-docker/): Docker Engine on Linux, or
   Docker Desktop on Windows and macOS. Only bundled agent generators that compile their
   payloads inside a container need it. Everything else runs without it, and a generator
@@ -102,11 +109,21 @@ for what each one installs.
     cd Consortium
     uv sync --all-packages
     ```
-2. Start the server first
+2. Start PostgreSQL and provision the default role and database. In `psql`, connected as
+   a PostgreSQL administrator, run these statements if the role and database do not exist:
+    ```sql
+    CREATE ROLE consortium WITH LOGIN PASSWORD 'consortium';
+    CREATE DATABASE consortium OWNER consortium;
+    ```
+    These match the URL in `data/server/server_config.json`. To use an existing database,
+    set its SQLAlchemy async URL in that file's `database` field or in
+    `CONSORTIUM_DATABASE_URL`. The [install scripts](#automatic-install) perform this
+    provisioning automatically when you accept their database setup prompt.
+3. Start the server first
     ```shell
     uv run consortium.py server
     ```
-3. Connect to the server locally using the CLI client.
+4. Connect to the server locally using the CLI client.
     ```shell
     uv run consortium.py client
     ```
@@ -138,7 +155,8 @@ Python and uv are **not** required on the host. Both are provided inside the ima
     ```shell
     docker compose up -d --build
     ```
-    This starts the server and the `dind` builder engine it compiles agents with (see
+    This starts the server, a PostgreSQL 18 database (`postgres`), and the `dind` builder
+    engine it compiles agents with (see
     [Building agents that compile in containers](#building-agents-that-compile-in-containers)).
     The server is ready once its health check reports `healthy`, which you can watch with
     `docker compose ps`.
@@ -173,6 +191,11 @@ docker compose down             # stop the stack, leaving data/ intact
   files a manual install uses, everything it writes survives `docker compose down`, and
   components you add or edit take effect on the next server start. See
   [Adding components](#adding-components).
+- **Database state persists in the `postgres-data` volume.** The `postgres` service
+  runs PostgreSQL 18 and the server connects to it via `CONSORTIUM_DATABASE_URL`
+  (overriding the host loopback URL in `data/server/server_config.json`). Credentials
+  default to `consortium` / `consortium` and can be overridden with `POSTGRES_USER`,
+  `POSTGRES_PASSWORD`, and `POSTGRES_DB` in a `.env` file beside `docker-compose.yml`.
 - **The API is published on port 9999.** The REST API and the websockets events API are
   reachable at `127.0.0.1:9999`.
 - **The client exchanges files through `workspace/`**, which is bind mounted into the
@@ -232,8 +255,9 @@ To build on a different engine, such as a shared build server, repoint `DOCKER_H
 ```
 
 If you do not intend to build these agents, delete the `dind` service from
-`docker-compose.yml` along with the server's `DOCKER_HOST` entry and its `depends_on`
-block.
+`docker-compose.yml` along with the server's `DOCKER_HOST` entry and only the `dind`
+entry under `depends_on`. Preserve the `postgres` dependency and its
+`condition: service_healthy` setting.
 
 ### Adding components
 

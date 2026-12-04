@@ -36,7 +36,8 @@ the packages that require it, which shows a UAC prompt during the install.
 `Get-Help scripts\install.ps1 -Full` prints the same information from the script itself.
 
 Without `-Yes`, a run that is not interactive (a scheduled task, a pipeline) declines
-every prompt rather than hanging on one, and exits non-zero.
+every prompt rather than hanging on one. Declining the missing-prerequisites prompt exits
+`1`; declining optional database setup or dependency sync does not cause failure.
 
 ## What it checks for
 
@@ -48,6 +49,8 @@ missing the script explains where to get it and stops without touching anything 
 | Python 3.14+   | `py -3.14`, `py -3`, `python`, then `python3`, falling back to a uv managed interpreter |
 | Git            | `git --version`                                                                       |
 | uv             | `uv --version`                                                                        |
+| PostgreSQL     | `psql --version`, or `psql.exe` under `C:\Program Files\PostgreSQL\*\bin`            |
+| PostgreSQL svc | Running `postgresql*` Windows service, or `pg_isready` succeeding                    |
 | Docker Desktop | `docker --version`, or the installed `Docker Desktop.exe`                             |
 | Docker engine  | `docker info` succeeding, which only happens against a running engine                 |
 
@@ -73,20 +76,23 @@ payload in a container needs it running.
 Only the missing entries are acted on. The script prints the plan first, then asks a
 single question before running any of it:
 
-| Requirement    | winget package ID      |
-|----------------|------------------------|
-| Python 3.14+   | `Python.Python.3.14`   |
-| Git            | `Git.Git`              |
-| uv             | `astral-sh.uv`         |
-| Docker Desktop | `Docker.DockerDesktop` |
+| Requirement    | winget package ID          |
+|----------------|----------------------------|
+| Python 3.14+   | `Python.Python.3.14`       |
+| Git            | `Git.Git`                  |
+| uv             | `astral-sh.uv`             |
+| PostgreSQL     | `PostgreSQL.PostgreSQL.18` |
+| Docker Desktop | `Docker.DockerDesktop`     |
 
 Each is installed with `winget install --id <id> --exact --source winget`, accepting the
 package and source agreements. A package winget reports as already installed is treated as
 a success rather than a failure, since the end state is the one that was asked for.
 
-If the Docker engine is not running, the script starts Docker Desktop after the installs
-rather than installing anything for it. The engine takes a moment to come up after that,
-so it may still be reported as not running at the end of the same run.
+If the PostgreSQL service is not running, the script attempts to start the installed
+`postgresql*` Windows service. If the Docker engine is not running, the script starts
+Docker Desktop after the installs rather than installing anything for it. The engine
+takes a moment to come up after that, so it may still be reported as not running at the
+end of the same run.
 
 ## After installing
 
@@ -96,6 +102,10 @@ This does not always cover every tool, so anything still reported as missing imm
 after being installed is usually present in a **new** terminal: open one and run the
 script again before installing that tool by hand.
 
+When PostgreSQL is running, the script offers to create the default `consortium` role
+(password `consortium`) and `consortium` database if they do not already exist, matching
+the default connection string in `data/server/server_config.json`.
+
 The script then offers to run `uv sync --all-packages` in the repository root, which
 installs the framework dependencies along with the dependencies of every bundled
 component. Declining leaves you to run it yourself before starting the server. See
@@ -103,11 +113,16 @@ component. Declining leaves you to run it yourself before starting the server. S
 
 ## Exit codes
 
-| Code | Meaning                                                                          |
-|------|-----------------------------------------------------------------------------------|
-| `0`  | Every prerequisite is present, and the dependency sync succeeded or was declined. |
-| `1`  | winget is missing, a prompt was declined, a tool is still missing, or `uv sync` failed. |
+| Mode | Code | Meaning |
+|------|------|---------|
+| Normal | `0` | Required tools are present; sync succeeded, was declined, or was skipped. Optional database setup may be declined. |
+| Normal | `1` | winget is missing, the missing-prerequisites prompt was declined, a required tool remains missing, or an attempted sync failed. |
+| `-CheckOnly` | `0` | All required tools and services are present. |
+| `-CheckOnly` | `1` | A required tool or service is missing. |
 
-A Docker engine that is not running is a warning rather than a failure: the server, the
-client, listeners, plugins, event hooks, and every agent that does not compile in a
-container run without it.
+During normal execution, a PostgreSQL service or Docker engine that remains unavailable
+after the prerequisite steps is a warning rather than a failure. Database setup failures
+are reported but do not change the exit status. Without PostgreSQL reachable, the server
+falls back to an in-memory SQLite database; without Docker, everything except
+containerized agent generators still runs. In `-CheckOnly` mode, either unavailable
+service causes exit `1`.

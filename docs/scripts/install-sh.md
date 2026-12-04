@@ -16,7 +16,7 @@ is already installed.
 | macOS                | Homebrew, installed first when it is not already present              |
 
 Only `apt` is supported on Linux. On any other distribution the script stops and says so
-rather than guessing at a package manager, leaving you to install the four prerequisites
+rather than guessing at a package manager, leaving you to install the prerequisites
 with the one your distribution uses. Any other operating system stops the same way, and
 Windows is pointed at [`install.ps1`](install-ps1.md).
 
@@ -43,18 +43,22 @@ root altogether.
 | `-h`, `--help`      | Print usage and exit.                                                             |
 
 Without `--yes`, a run whose input is not a terminal (a pipeline, a provisioning step)
-declines every prompt rather than hanging on one, and exits non-zero.
+declines every prompt rather than hanging on one. Declining the missing-prerequisites
+prompt exits `1`; declining optional database setup or dependency sync does not cause
+failure.
 
 ## What it checks for
 
-| Requirement   | How it is detected                                                                     |
-|---------------|-----------------------------------------------------------------------------------------|
-| Homebrew      | `brew` on PATH, or an install under `/opt/homebrew` or `/usr/local` (macOS only)        |
-| Git           | `git --version`                                                                         |
-| Python 3.14+  | `python3.14`, `python3`, then `python`, falling back to a uv managed interpreter         |
-| uv            | `uv --version`                                                                          |
-| Docker        | `docker --version`                                                                      |
-| Docker engine | `docker info` succeeding, which only happens against a running engine                   |
+| Requirement    | How it is detected                                                                     |
+|----------------|-----------------------------------------------------------------------------------------|
+| Homebrew       | `brew` on PATH, or an install under `/opt/homebrew` or `/usr/local` (macOS only)        |
+| Git            | `git --version`                                                                         |
+| Python 3.14+   | `python3.14`, `python3`, then `python`, falling back to a uv managed interpreter         |
+| uv             | `uv --version`                                                                          |
+| PostgreSQL     | `psql --version` (also checking Homebrew's keg-only `postgresql@*` prefixes on macOS)   |
+| PostgreSQL svc | `pg_isready` succeeding against a running PostgreSQL service                            |
+| Docker         | `docker --version`                                                                      |
+| Docker engine  | `docker info` succeeding, which only happens against a running engine                   |
 
 Homebrew does not add itself to the PATH of a shell that is already running, so the script
 looks for it under both of its usual prefixes (Apple silicon first, then Intel) and loads
@@ -81,6 +85,7 @@ runs.
 | Requirement  | Action                                                          |
 |--------------|------------------------------------------------------------------|
 | Git          | `apt-get install -y git`                                        |
+| PostgreSQL   | `apt-get install -y postgresql`                                 |
 | Docker       | `apt-get install -y docker.io`                                  |
 | Python 3.14+ | `apt-get install -y python3.14`, or `uv python install 3.14`    |
 | uv           | `curl -LsSf https://astral.sh/uv/install.sh \| sh`              |
@@ -97,8 +102,10 @@ added to the apt packages when it is needed for that and is not already present.
 uv installs into `~/.local/bin`, which is frequently not on the PATH of the shell that
 started the script, so the script adds it to its own PATH for the rest of the run.
 
-When the Docker engine is not running and `systemctl` is available, the engine is enabled
-and started with `systemctl enable --now docker`.
+When the PostgreSQL service is not running and `systemctl` is available, it is enabled
+and started with `systemctl enable --now postgresql`. When the Docker engine is not
+running and `systemctl` is available, the engine is enabled and started with
+`systemctl enable --now docker`.
 
 ### macOS
 
@@ -108,6 +115,7 @@ and started with `systemctl enable --now docker`.
 | Git          | `brew install git`                                                                  |
 | Python 3.14+ | `brew install python@3.14`                                                          |
 | uv           | `brew install uv`                                                                   |
+| PostgreSQL   | `brew install postgresql@18`                                                        |
 | Docker       | `brew install --cask docker-desktop`, falling back to the older `docker` cask name |
 
 Homebrew is installed first when it is missing, because macOS does not ship with it and
@@ -116,7 +124,9 @@ single `brew install`. Docker Desktop is a cask rather than a formula, and the c
 renamed from `docker` to `docker-desktop`, so the script tries the current name and falls
 back to the old one.
 
-When the Docker engine is not running, the script opens Docker Desktop with `open -a`. The
+When the PostgreSQL service is not running, the script starts it with
+`brew services start postgresql@18`. When the Docker engine is not running, the script
+opens Docker Desktop with `open -a`. The
 engine takes a moment to come up after that, so it may still be reported as not running at
 the end of the same run, and Docker Desktop asks for its own permissions the first time it
 is opened.
@@ -140,6 +150,10 @@ in. The script prints this rather than running it, because adding a user to the 
 group grants that user control of the Docker engine, which is equivalent to root on the
 host.
 
+When PostgreSQL is running, the script offers to create the default `consortium` role
+(password `consortium`) and `consortium` database if they do not already exist, matching
+the default connection string in `data/server/server_config.json`.
+
 The script then offers to run `uv sync --all-packages` in the repository root, which
 installs the framework dependencies along with the dependencies of every bundled
 component. Declining leaves you to run it yourself before starting the server. See
@@ -147,11 +161,18 @@ component. Declining leaves you to run it yourself before starting the server. S
 
 ## Exit codes
 
-| Code | Meaning                                                                                |
-|------|-----------------------------------------------------------------------------------------|
-| `0`  | Every prerequisite is present, and the dependency sync succeeded or was declined.       |
-| `1`  | The platform is unsupported, a prompt was declined, a tool is still missing, or `uv sync` failed. |
+| Mode | Code | Meaning |
+|------|------|---------|
+| Normal | `0` | Required tools are present; sync succeeded, was declined, or was skipped. Optional database setup may be declined. |
+| Normal | `1` | The platform is unsupported, an option is unknown, the missing-prerequisites prompt was declined, a required tool remains missing, or an attempted sync failed. |
+| `--check-only` | `0` | All required tools and services are present. |
+| `--check-only` | `1` | A required tool or service is missing. |
 
-A Docker engine that is not running is a warning rather than a failure: the server, the
-client, listeners, plugins, event hooks, and every agent that does not compile in a
-container run without it.
+`--help` exits `0`. An unsupported platform or unknown option exits `1` in either mode.
+
+During normal execution, a PostgreSQL service or Docker engine that remains unavailable
+after the prerequisite steps is a warning rather than a failure. Database setup failures
+are reported but do not change the exit status. Without PostgreSQL reachable, the server
+falls back to an in-memory SQLite database; without Docker, everything except
+containerized agent generators still runs. In `--check-only` mode, either unavailable
+service causes exit `1`.

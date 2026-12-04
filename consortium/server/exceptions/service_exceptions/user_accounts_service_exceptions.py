@@ -3,6 +3,7 @@ Exception hierarchy:
 
 - [`BaseServiceError`][consortium.server.exceptions.service_exceptions.base_service_exception.BaseServiceError]
     - [`UserAccountsServiceError`][consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions.UserAccountsServiceError]
+        - [`UserAccountsDatabaseError`][consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions.UserAccountsDatabaseError]
         - [`UserAccountNotFoundError`][consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions.UserAccountNotFoundError]
             - [`UserAccountIDNotFoundError`][consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions.UserAccountIDNotFoundError]
             - [`UserAccountUsernameNotFoundError`][consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions.UserAccountUsernameNotFoundError]
@@ -38,6 +39,21 @@ class UserAccountsServiceError(BaseServiceError):
     """
 
     code = "USER_ACCOUNTS_SERVICE_ERROR"
+
+
+class UserAccountsDatabaseError(UserAccountsServiceError):
+    """Raised when a user accounts database operation fails."""
+
+    code = "USER_ACCOUNTS_DATABASE_ERROR"
+
+    def __init__(self, operation: str, underlying_error: str):
+        super().__init__(
+            message=f"Failed to {operation}. {underlying_error}",
+            detail={
+                "operation": operation,
+                "underlying_error": underlying_error,
+            },
+        )
 
 
 class UserAccountNotFoundError(UserAccountsServiceError):

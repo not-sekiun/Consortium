@@ -40,7 +40,7 @@ class Asset:
     ):
         self._resource = resource
         # Held so the uploading account reference recorded on the wrapped resource can be
-        # resolved to a live account on demand via the `resolved_user_account` property.
+        # resolved to a live account on demand via the `resolve_user_account` method.
         self._user_accounts_service = user_accounts_service
 
     def __getattr__(self, name: str):
@@ -63,8 +63,7 @@ class Asset:
             f")"
         )
 
-    @property
-    def resolved_user_account(self) -> UserAccountModel | None:
+    async def resolve_user_account(self) -> UserAccountModel | None:
         """The live account that uploaded this asset, or `None` if it cannot be resolved.
 
         Resolves the uploading account reference stored on the asset to its current
@@ -80,13 +79,13 @@ class Asset:
         if username is None:
             return None
         try:
-            return self._user_accounts_service.get_user_account_by_username(
+            return await self._user_accounts_service.get_user_account_by_username(
                 username=username,
             )
         except UserAccountUsernameNotFoundError:
             return None
 
-    def to_json(
+    async def to_json(
         self, include_checksum: bool = False, force_checksum_refresh: bool = False
     ) -> dict[str, JsonValue]:
         """Serializes the asset, augmenting `data` with the resolved uploading account.
@@ -100,7 +99,7 @@ class Asset:
             include_checksum=include_checksum,
             force_checksum_refresh=force_checksum_refresh,
         )
-        resolved_user_account = self.resolved_user_account
+        resolved_user_account = await self.resolve_user_account()
         resource_json["data"] = {
             **resource_json["data"],
             "resolved_user_account": LiveUserAccountReferenceModel(

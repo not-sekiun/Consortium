@@ -6,7 +6,6 @@ from consortium.server.exceptions.service_exceptions.paths_service_exceptions im
     ConsortiumDirectoryFileSystemError,
     ConsortiumReleaseFileSystemError,
     ConsortiumRolePermissionsFileSystemError,
-    ConsortiumUserAccountsFileSystemError,
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.utils import wrap_filesystem_errors
@@ -38,9 +37,9 @@ class PathsService:
         logging_config_json_file: The logging configuration JSON file under
             `server_data_directory`. Not preflight-validated by this service, for the
             same reason as `server_config_json_file` above.
-        user_accounts_json_file: The user accounts JSON file under
-            `server_data_directory`. Its existence is validated by
-            `_run_preflight_path_validations`.
+        user_accounts_json_file: The default seed user accounts JSON file under
+            `server_data_directory`. Not preflight-validated by this service because it
+            is only read when bootstrapping a newly initialized database.
         role_permissions_json_file: The role permissions JSON file under
             `server_data_directory`. Its existence is validated by
             `_run_preflight_path_validations`.
@@ -60,10 +59,6 @@ class PathsService:
         event_hooks_directory: The event hooks subdirectory of the components directory.
 
     Raises:
-        ConsortiumUserAccountsFileSystemError: If, when
-            `_run_preflight_path_validations` is called, the user accounts file does
-            not exist at `user_accounts_json_file`, is a directory, or cannot otherwise
-            be confirmed present.
         ConsortiumRolePermissionsFileSystemError: If, when
             `_run_preflight_path_validations` is called, the role permissions file does
             not exist at `role_permissions_json_file`, is a directory, or cannot
@@ -147,8 +142,8 @@ class PathsService:
         )
 
         # Construction is deliberately side-effect free beyond resolving paths.
-        # `_run_preflight_path_validations` is called by the server at boot instead (see
-        # `Server._server_startup_procedure`), not here, so constructing `PathsService()`
+        # `_run_preflight_path_validations` is called during server bootstrap instead
+        # (see `build_server_services`), not here, so constructing `PathsService()`
         # never aborts the process before startup checks run.
         self._logger.debug("Started {}", self)
 
@@ -159,21 +154,14 @@ class PathsService:
         return "PathsService()"
 
     def _run_preflight_path_validations(self) -> None:
-        # Consolidates every startup path validation into a single call site so the
-        # server has one thing to invoke, in the right order, before any service reads
-        # from these paths. Must be called before any of `release_service`,
-        # `authorization_service` or `user_accounts_service` read their respective
-        # files, so that a missing or invalid file aborts startup here, with a clear
-        # typed error naming the file, rather than failing later inside whichever
-        # service happens to touch it first.
+        # Consolidates startup path validation into a single call site so the server
+        # checks required files before reading release metadata or role permissions.
+        # `user_accounts.json` is intentionally excluded because it is only needed when
+        # bootstrapping a newly initialized database.
         self._validate_required_files_exist()
         self._auto_create_missing_directories()
 
     def _validate_required_files_exist(self) -> None:
-        self._validate_file_exists(
-            path=self.user_accounts_json_file,
-            error_type=ConsortiumUserAccountsFileSystemError,
-        )
         self._validate_file_exists(
             path=self.role_permissions_json_file,
             error_type=ConsortiumRolePermissionsFileSystemError,
@@ -187,9 +175,7 @@ class PathsService:
     def _validate_file_exists(
         path: pathlib.Path,
         error_type: type[
-            ConsortiumUserAccountsFileSystemError
-            | ConsortiumRolePermissionsFileSystemError
-            | ConsortiumReleaseFileSystemError
+            ConsortiumRolePermissionsFileSystemError | ConsortiumReleaseFileSystemError
         ],
     ) -> None:
         with wrap_filesystem_errors(

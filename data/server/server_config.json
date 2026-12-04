@@ -6,5 +6,5 @@
     "server_header": null,
     "ssl_keyfile": null,
     "ssl_certfile": null,
-    "database": null
+    "database": "postgresql+asyncpg://consortium:consortium@127.0.0.1:5432/consortium"
 }

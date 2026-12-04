@@ -33,6 +33,30 @@ services:
       retries: 30
       start_period: 20s
 
+  # Default PostgreSQL database backing the server. Credentials can be overridden
+  # through a .env file beside docker-compose.yml or shell environment variables.
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-consortium}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-consortium}
+      - POSTGRES_DB=${POSTGRES_DB:-consortium}
+    volumes:
+      # Postgres 18+ mounts its parent data directory at /var/lib/postgresql so
+      # versioned subdirectories persist cleanly across restarts.
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-consortium} -d ${POSTGRES_DB:-consortium}",
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
   server:
     build: .
     image: consortium:local
@@ -48,6 +72,9 @@ services:
       # would mean rebuilding the image.
       - ./consortium/components:/consortium/consortium/components
     environment:
+      # Points the server at the PostgreSQL sidecar instead of the host loopback
+      # default in data/server/server_config.json.
+      - CONSORTIUM_DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-consortium}:${POSTGRES_PASSWORD:-consortium}@postgres:5432/${POSTGRES_DB:-consortium}
       # Points the docker client bundled into the image at the sidecar. Agent
       # generators shell out to that client as a subprocess and inherit this
       # environment, so no code reads this variable directly. Repoint it at any
@@ -61,6 +88,10 @@ services:
       # reachable from inside the container.
       # - "8080-8090:8080-8090"
     depends_on:
+      # The server initializes tables and default user accounts on startup, so
+      # PostgreSQL must be accepting connections before the server boots.
+      postgres:
+        condition: service_healthy
       # Agent generators that compile in a container check for a reachable engine
       # in their start hook and refuse to start without one, so the engine has to
       # be up before the server loads its components.
@@ -111,3 +142,4 @@ services:
 
 volumes:
   builder-cache:
+  postgres-data:

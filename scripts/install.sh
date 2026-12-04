@@ -95,9 +95,9 @@ usage() {
     cat <<'EOF'
 Usage: install.sh [options]
 
-Installs the prerequisites for a manual Consortium install: Python 3.14+, Git, uv and
-Docker. Uses apt on Debian based Linux and Homebrew on macOS, installing Homebrew first
-when it is not present.
+Installs the prerequisites for a manual Consortium install: Python 3.14+, Git, uv,
+PostgreSQL and Docker. Uses apt on Debian based Linux and Homebrew on macOS, installing
+Homebrew first when it is not present.
 
 Options:
   -y, --yes         Answer yes to every prompt (unattended run).
@@ -133,6 +133,8 @@ label_of() {
         git) printf 'Git' ;;
         python) printf 'Python 3.14+' ;;
         uv) printf 'uv' ;;
+        postgres) printf 'PostgreSQL' ;;
+        postgresd) printf 'PostgreSQL svc' ;;
         docker) printf 'Docker' ;;
         dockerd) printf 'Docker engine' ;;
         *) printf '%s' "$1" ;;
@@ -154,14 +156,14 @@ detect_platform() {
         Linux)
             PLATFORM=linux
             command -v apt-get >/dev/null 2>&1 ||
-                die "No apt-get found. This script only supports Debian based distributions; install Python 3.14+, Git, uv and Docker with your distribution's package manager instead."
+                die "No apt-get found. This script only supports Debian based distributions; install Python 3.14+, Git, uv, PostgreSQL and Docker with your distribution's package manager instead."
             PACKAGE_MANAGER="apt"
-            REQUIREMENTS="git python uv docker dockerd"
+            REQUIREMENTS="git python uv postgres postgresd docker dockerd"
             ;;
         Darwin)
             PLATFORM=macos
             PACKAGE_MANAGER="brew"
-            REQUIREMENTS="brew git python uv docker dockerd"
+            REQUIREMENTS="brew git python uv postgres postgresd docker dockerd"
             ;;
         *)
             die "Unsupported operating system '$(uname -s)'. This script supports Debian based Linux and macOS; on Windows use scripts/install.ps1."
@@ -211,6 +213,30 @@ load_uv_path() {
         *) PATH="$uv_bin:$PATH" ;;
     esac
     export PATH
+}
+
+# versioned postgresql formulae on homebrew (such as postgresql@18) are keg-only and are
+# not symlinked onto PATH automatically, so pick them up from their opt prefix
+load_postgres_path() {
+    command -v psql >/dev/null 2>&1 && return 0
+    [ "$PLATFORM" = "macos" ] || return 1
+    for candidate in \
+        /opt/homebrew/opt/postgresql@18/bin \
+        /usr/local/opt/postgresql@18/bin \
+        /opt/homebrew/opt/postgresql/bin \
+        /usr/local/opt/postgresql/bin \
+        /opt/homebrew/opt/postgresql@*/bin \
+        /usr/local/opt/postgresql@*/bin; do
+        if [ -x "$candidate/psql" ]; then
+            case ":$PATH:" in
+                *":$candidate:"*) ;;
+                *) PATH="$candidate:$PATH" ;;
+            esac
+            export PATH
+            return 0
+        fi
+    done
+    return 1
 }
 
 # ---------------------------------------------------------------------------
@@ -279,6 +305,29 @@ detect_python() {
     fi
 }
 
+detect_postgres() {
+    load_postgres_path >/dev/null 2>&1 || true
+    if command -v psql >/dev/null 2>&1; then
+        set_state postgres ok "$(first_line psql --version)"
+    else
+        set_state postgres missing "not found"
+    fi
+}
+
+detect_postgresd() {
+    load_postgres_path >/dev/null 2>&1 || true
+    if ! command -v psql >/dev/null 2>&1; then
+        set_state postgresd missing "not running (PostgreSQL is not installed)"
+        return 0
+    fi
+    if command -v pg_isready >/dev/null 2>&1 &&
+        (pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1 || pg_isready >/dev/null 2>&1); then
+        set_state postgresd ok "running"
+    else
+        set_state postgresd missing "not running"
+    fi
+}
+
 detect_dockerd() {
     if ! command -v docker >/dev/null 2>&1; then
         set_state dockerd missing "not running (docker is not installed)"
@@ -301,6 +350,8 @@ detect_all() {
             git) detect_simple git git ;;
             uv) detect_simple uv uv ;;
             python) detect_python ;;
+            postgres) detect_postgres ;;
+            postgresd) detect_postgresd ;;
             docker) detect_simple docker docker ;;
             dockerd) detect_dockerd ;;
         esac
@@ -350,6 +401,7 @@ apt_has_python314() {
 
 plan_linux() {
     [ "$(status_of git)" = "ok" ] || APT_PACKAGES="$APT_PACKAGES git"
+    [ "$(status_of postgres)" = "ok" ] || APT_PACKAGES="$APT_PACKAGES postgresql"
     [ "$(status_of docker)" = "ok" ] || APT_PACKAGES="$APT_PACKAGES docker.io"
 
     python_from_uv=0
@@ -379,6 +431,10 @@ plan_linux() {
     if [ "$python_from_uv" -eq 1 ]; then
         add_plan uv-python "uv python install 3.14"
     fi
+    if [ "$(status_of postgresd)" != "ok" ] && command -v systemctl >/dev/null 2>&1 &&
+        [ "$SUDO_AVAILABLE" -eq 1 ]; then
+        add_plan postgres-service "${SUDO:+$SUDO }systemctl enable --now postgresql"
+    fi
     if [ "$(status_of dockerd)" != "ok" ] && command -v systemctl >/dev/null 2>&1 &&
         [ "$SUDO_AVAILABLE" -eq 1 ]; then
         add_plan docker-service "${SUDO:+$SUDO }systemctl enable --now docker"
@@ -393,9 +449,14 @@ plan_macos() {
     [ "$(status_of git)" = "ok" ] || BREW_FORMULAE="$BREW_FORMULAE git"
     [ "$(status_of python)" = "ok" ] || BREW_FORMULAE="$BREW_FORMULAE python@3.14"
     [ "$(status_of uv)" = "ok" ] || BREW_FORMULAE="$BREW_FORMULAE uv"
+    [ "$(status_of postgres)" = "ok" ] || BREW_FORMULAE="$BREW_FORMULAE postgresql@18"
 
     BREW_FORMULAE=${BREW_FORMULAE# }
     [ -z "$BREW_FORMULAE" ] || add_plan brew-formulae "brew install $BREW_FORMULAE"
+
+    if [ "$(status_of postgresd)" != "ok" ]; then
+        add_plan postgres-service "brew services start postgresql@18"
+    fi
 
     if [ "$(status_of docker)" != "ok" ]; then
         add_plan brew-docker "brew install --cask docker-desktop"
@@ -423,6 +484,16 @@ run_action() {
         uv-python)
             load_uv_path
             uv python install 3.14
+            ;;
+        postgres-service)
+            if [ "$PLATFORM" = "linux" ]; then
+                $SUDO systemctl enable --now postgresql || return 1
+            else
+                load_brew || return 1
+                brew services start postgresql@18 || brew services start postgresql || return 1
+                load_postgres_path >/dev/null 2>&1 || true
+            fi
+            wait_for_postgres
             ;;
         docker-service)
             $SUDO systemctl enable --now docker
@@ -470,6 +541,70 @@ run_plan() {
         index=$((index + 1))
     done
     return "$failed"
+}
+
+wait_for_postgres() {
+    load_postgres_path >/dev/null 2>&1 || true
+    command -v pg_isready >/dev/null 2>&1 || return 0
+    attempts=0
+    while [ "$attempts" -lt 10 ]; do
+        if pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1 || pg_isready >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 1
+        attempts=$((attempts + 1))
+    done
+    return 0
+}
+
+run_psql_admin() {
+    if [ "$PLATFORM" = "linux" ]; then
+        require_root
+        if [ -n "$SUDO" ]; then
+            $SUDO -u postgres psql -v ON_ERROR_STOP=1 -tAc "$1"
+        elif command -v runuser >/dev/null 2>&1; then
+            runuser -u postgres -- psql -v ON_ERROR_STOP=1 -tAc "$1"
+        else
+            su -s /bin/sh postgres -c 'psql -v ON_ERROR_STOP=1 -tAc "$1"' -- _ "$1"
+        fi
+    else
+        load_postgres_path >/dev/null 2>&1 || true
+        psql -v ON_ERROR_STOP=1 -d postgres -tAc "$1"
+    fi
+}
+
+setup_postgres_database() {
+    heading 'Setting up default PostgreSQL database'
+    load_postgres_path >/dev/null 2>&1 || true
+    if ! command -v psql >/dev/null 2>&1; then
+        fail 'psql is not available on PATH, skipping database setup'
+        return 1
+    fi
+
+    role_exists=$(run_psql_admin "SELECT 1 FROM pg_roles WHERE rolname = 'consortium'" 2>/dev/null || printf '')
+    if [ "$role_exists" != "1" ]; then
+        run_echo "CREATE ROLE consortium WITH LOGIN PASSWORD 'consortium';"
+        if ! run_psql_admin "CREATE ROLE consortium WITH LOGIN PASSWORD 'consortium';"; then
+            fail "failed to create PostgreSQL role 'consortium'"
+            return 1
+        fi
+        ok "created PostgreSQL role 'consortium'"
+    else
+        ok "PostgreSQL role 'consortium' already exists"
+    fi
+
+    db_exists=$(run_psql_admin "SELECT 1 FROM pg_database WHERE datname = 'consortium'" 2>/dev/null || printf '')
+    if [ "$db_exists" != "1" ]; then
+        run_echo "CREATE DATABASE consortium OWNER consortium;"
+        if ! run_psql_admin "CREATE DATABASE consortium OWNER consortium;"; then
+            fail "failed to create PostgreSQL database 'consortium'"
+            return 1
+        fi
+        ok "created PostgreSQL database 'consortium'"
+    else
+        ok "PostgreSQL database 'consortium' already exists"
+    fi
+    return 0
 }
 
 sync_dependencies() {
@@ -557,6 +692,7 @@ if [ "$(missing_count)" -gt 0 ]; then
     fi
 
     load_uv_path
+    load_postgres_path >/dev/null 2>&1 || true
     detect_all
     heading 'Re-checking'
     for key in $REQUIREMENTS; do
@@ -571,6 +707,7 @@ fi
 still_missing=""
 for key in $REQUIREMENTS; do
     [ "$key" = "dockerd" ] && continue
+    [ "$key" = "postgresd" ] && continue
     [ "$(status_of "$key")" = "ok" ] || still_missing="$still_missing $key"
 done
 still_missing=${still_missing# }
@@ -586,6 +723,15 @@ if [ -n "$still_missing" ]; then
     exit 1
 fi
 
+if [ "$(status_of postgresd)" = "ok" ]; then
+    printf '\n'
+    if confirm "Create default PostgreSQL role and database ('consortium') if missing?"; then
+        setup_postgres_database || note "skipped database setup; create role and database 'consortium' manually or update data/server/server_config.json"
+    else
+        note "skipped, create PostgreSQL role/database 'consortium' or update data/server/server_config.json before starting the server"
+    fi
+fi
+
 if [ "$SKIP_SYNC" -eq 0 ]; then
     printf '\n'
     if confirm "Run 'uv sync --all-packages' in $REPO_ROOT now?"; then
@@ -597,6 +743,16 @@ fi
 
 heading 'Result'
 ok 'all prerequisites are present'
+if [ "$(status_of postgresd)" != "ok" ]; then
+    miss "the PostgreSQL service is $(detail_of postgresd)"
+    if [ "$PLATFORM" = "macos" ]; then
+        note 'Start it with: brew services start postgresql@18'
+    else
+        note 'Start it with: sudo systemctl start postgresql'
+    fi
+    note 'Until PostgreSQL is running and reachable, the server will fall back to an'
+    note 'in-memory SQLite database whose data is not persisted across restarts.'
+fi
 if [ "$(status_of dockerd)" != "ok" ]; then
     miss "the Docker engine is $(detail_of dockerd)"
     if [ "$PLATFORM" = "macos" ]; then

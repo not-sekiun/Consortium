@@ -59,7 +59,7 @@ class AssetsService:
     def __repr__(self) -> str:
         return f"AssetsService(repository_service={self._repository_service!r})"
 
-    def _build_asset_resource_data(
+    async def _build_asset_resource_data(
         self,
         user_account_id: str | uuid.UUID | None,
     ) -> dict[str, JsonValue]:
@@ -70,8 +70,10 @@ class AssetsService:
         if user_account_id is None:
             return {"user_account": None}
 
-        user_account = self._user_accounts_service.get_user_account_by_user_account_id(
-            user_account_id=user_account_id,
+        user_account = (
+            await self._user_accounts_service.get_user_account_by_user_account_id(
+                user_account_id=user_account_id,
+            )
         )
         user_account_reference = PersistentUserAccountReferenceModel(
             username=user_account.username,
@@ -89,7 +91,7 @@ class AssetsService:
         event_message: str | None = None,
         **kwargs: Any,
     ) -> Asset:
-        data = self._build_asset_resource_data(user_account_id=user_account_id)
+        data = await self._build_asset_resource_data(user_account_id=user_account_id)
         resource = await asyncio.to_thread(operation, data=data, **kwargs)
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
@@ -410,7 +412,9 @@ class AssetsService:
         """
         data = None
         if user_account_id is not _UNSET:
-            data = self._build_asset_resource_data(user_account_id=user_account_id)
+            data = await self._build_asset_resource_data(
+                user_account_id=user_account_id
+            )
 
         asset = await asyncio.to_thread(
             self._repository_service.update_resource_by_resource_id,
