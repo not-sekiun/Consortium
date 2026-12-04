@@ -69,7 +69,9 @@ router.add_api_route(
     responses={
         200: {"model": list[PayloadModel]},
     },
-    name="Get All Payloads",
+    name="get_all_payloads",
+    summary="Get All Payloads",
+    description="List metadata for all payloads in the repository.",
 )
 router.add_api_route(
     path="/{resource_id}",
@@ -89,7 +91,9 @@ router.add_api_route(
             "model": _invalid_uuid_error.to_pydantic_model(),
         },
     },
-    name="Get Payload By Resource ID",
+    name="get_payload_by_resource_id",
+    summary="Get Payload By Resource ID",
+    description="Return metadata for the specified payload.",
 )
 router.add_api_route(
     path="/{resource_id}",
@@ -108,7 +112,9 @@ router.add_api_route(
             "model": _invalid_uuid_error.to_pydantic_model(),
         },
     },
-    name="Delete Payload By Resource ID",
+    name="delete_payload_by_resource_id",
+    summary="Delete Payload By Resource ID",
+    description="Delete the specified payload from the repository.",
     methods=["DELETE"],
 )
 router.add_api_route(
@@ -127,7 +133,9 @@ router.add_api_route(
         },
         422: {"model": RequestValidationErrorResponse},
     },
-    name="Update Payload By Resource ID",
+    name="update_payload_by_resource_id",
+    summary="Update Payload By Resource ID",
+    description="Update the name or description of the specified payload.",
 )
 router.add_api_route(
     path="/download/{resource_id}",
@@ -147,5 +155,7 @@ router.add_api_route(
         },
         500: {"model": RepositoryDownloadServerErrorResponse},
     },
-    name="Download Payload By Resource ID",
+    name="download_payload_by_resource_id",
+    summary="Download Payload By Resource ID",
+    description="Download the specified payload as a file, or as a ZIP archive for a directory.",
 )

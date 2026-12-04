@@ -48,7 +48,13 @@ _invalid_user_uuid_error = InvalidUUIDError(
 )
 
 
-@router.post("", responses={204: {}}, status_code=204)
+@router.post(
+    "",
+    responses={204: {}},
+    status_code=204,
+    summary="Log Out",
+    description="End the current user session and invalidate its token.",
+)
 async def logout_from_server(
     user: Annotated[User, Depends(get_current_user)],
     services: Services,
@@ -65,6 +71,8 @@ async def logout_from_server(
         422: {"model": _invalid_user_account_uuid_error.to_pydantic_model()},
     },
     status_code=204,
+    summary="Log Out User Account",
+    description="End all sessions associated with the specified user account.",
 )
 async def logout_user_account_by_user_account_id(
     user_account_id: UUID4,
@@ -93,6 +101,8 @@ async def logout_user_account_by_user_account_id(
         422: {"model": _invalid_user_uuid_error.to_pydantic_model()},
     },
     status_code=204,
+    summary="Log Out User",
+    description="End the specified user session and invalidate its token.",
 )
 async def logout_user_by_user_id(
     user_id: UUID4,

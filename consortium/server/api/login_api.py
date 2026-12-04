@@ -33,6 +33,8 @@ limiter = Limiter(key_func=get_remote_address)
     # This allows us to use the type annotations in the function signature because
     # Response is not a valid Pydantic model.
     response_model=None,
+    summary="Log In",
+    description="Authenticate with a username and password and return a session token.",
 )
 @limiter.limit("5/minute")
 async def login_to_server(

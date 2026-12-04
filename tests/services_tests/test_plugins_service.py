@@ -3,10 +3,22 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
+from packaging.requirements import Requirement
 
+from consortium.server.exceptions.service_exceptions.components_service_exceptions import (
+    ComponentDependencyNotFoundError,
+    IncompatibleComponentDependencyVersionError,
+)
+from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
+    DuplicatePluginLabelError,
+)
+from consortium.server.models.server_models import ServerConfigModel
+from consortium.server.services.app_service import AppService
 from consortium.server.services.plugins_service import PluginsService
 from consortium.server.services.release_service import ReleaseService
+from consortium.server.services.server_config_service import ServerConfigService
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
+from tests.services_tests.mocks.plugins.mock_plugin_valid.plugin import Plugin
 
 _HERE = pathlib.Path(__file__).parent
 _MOCK_PLUGINS = _HERE / "mocks" / "plugins"
@@ -22,6 +34,17 @@ def release_service():
 @pytest.fixture(scope="module")
 def plugins_service(release_service):
     return PluginsService(
+        app_service=AppService(
+            server_config_service=ServerConfigService(
+                server_config=ServerConfigModel(
+                    local_host="127.0.0.1",
+                    local_port=0,
+                    remote_host_whitelist=[],
+                    remote_host_blacklist=[],
+                    server_header=None,
+                )
+            )
+        ),
         release_service=release_service,
         paths_service=make_mock_paths_service(
             plugins_directory=_MOCK_PLUGINS,
@@ -34,6 +57,17 @@ def plugins_service(release_service):
 @pytest.fixture
 def plugins_service_with_mock_registry(release_service):
     svc = PluginsService(
+        app_service=AppService(
+            server_config_service=ServerConfigService(
+                server_config=ServerConfigModel(
+                    local_host="127.0.0.1",
+                    local_port=0,
+                    remote_host_whitelist=[],
+                    remote_host_blacklist=[],
+                    server_header=None,
+                )
+            )
+        ),
         release_service=release_service,
         paths_service=make_mock_paths_service(
             plugins_directory=_MOCK_PLUGINS,
@@ -120,6 +154,53 @@ def test_register_plugin_from_folder_delegates(plugins_service_with_mock_registr
     registry.register_component_from_directory.assert_called_once_with(
         directory=folder,
         ignore_enabled_component_flag=False,
+    )
+    assert result == mock_plugin
+
+
+# --- load_plugin ---
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "conflict", ["label", "missing_dependency", "incompatible_dependency"]
+)
+async def test_load_plugin_validates_before_setup(
+    plugins_service, conflict, monkeypatch
+):
+    registry = plugins_service._plugin_registry_service
+    monkeypatch.setattr(registry, "_components", {})
+    existing = Plugin()
+    plugins_service.register_plugin(plugin=existing)
+    plugin = Plugin()
+    plugin.on_setup = AsyncMock()
+    if conflict == "label":
+        expected_error = DuplicatePluginLabelError
+    else:
+        plugin.label = "tests.dependent_plugin"
+        if conflict == "missing_dependency":
+            plugin.component_dependencies = {Requirement("tests.missing_plugin>=1")}
+            expected_error = ComponentDependencyNotFoundError
+        else:
+            plugin.component_dependencies = {Requirement(f"{existing.label}>=1")}
+            expected_error = IncompatibleComponentDependencyVersionError
+
+    with pytest.raises(expected_error):
+        await plugins_service.load_plugin(plugin=plugin)
+
+    plugin.on_setup.assert_not_awaited()
+    assert plugins_service.get_all_plugins() == [existing]
+
+
+@pytest.mark.anyio
+async def test_load_plugin_delegates(plugins_service_with_mock_registry):
+    svc, registry = plugins_service_with_mock_registry
+    mock_plugin = MagicMock()
+    registry.load_component = AsyncMock(return_value=mock_plugin)
+    result = await svc.load_plugin(plugin=mock_plugin)
+    registry.load_component.assert_called_once_with(
+        component=mock_plugin,
+        context={"timeout": 5},
     )
     assert result == mock_plugin
 
@@ -271,9 +352,9 @@ async def test_load_framework_plugins_loads_from_directory(
     )
     svc.get_all_plugins_from_directory = MagicMock(return_value=([], [], []))
     svc.get_all_plugins = MagicMock(return_value=[])
-    svc.register_plugin = MagicMock()
+    svc.load_plugin = AsyncMock(return_value=mock_plugin)
     await svc.load_framework_plugins()
-    svc.register_plugin.assert_called_once_with(mock_plugin)
+    svc.load_plugin.assert_awaited_once_with(plugin=mock_plugin)
 
 
 # --- reload_framework_plugins ---

@@ -22,8 +22,10 @@ from consortium.framework.signal_exceptions.options_signal_exceptions import (
 )
 from consortium.framework.signal_exceptions.plugins_signal_exceptions import (
     PluginRuntimeError,
+    PluginSetupError,
     PluginStartError,
     PluginStopError,
+    PluginTeardownError,
 )
 
 __all__ = [
@@ -39,6 +41,8 @@ __all__ = [
     "ListenerRuntimeError",
     "ListenerStopError",
     "OptionValueValidationError",
+    "PluginSetupError",
+    "PluginTeardownError",
     "PluginStartError",
     "PluginRuntimeError",
     "PluginStopError",

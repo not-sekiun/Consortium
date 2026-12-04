@@ -1,6 +1,6 @@
 from enum import StrEnum
 
-import httpx
+import httpx2
 import jsonschema
 import pytest
 
@@ -27,8 +27,8 @@ _ALL_METHODS = set(_HTTPMethod)
 
 async def _build_endpoints_map(app) -> dict[str, list[_HTTPMethod]]:
     """Fetch the OpenAPI spec from the running app and build path→methods map."""
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app),
         base_url="http://test",
     ) as client:
         spec = (await client.get("/openapi.json")).json()
@@ -57,8 +57,8 @@ async def _build_endpoints_map(app) -> dict[str, list[_HTTPMethod]]:
 async def test_unauthorized_error_response(app):
     """Every endpoint returns an empty 401 when no auth header is provided."""
     endpoints = await _build_endpoints_map(app)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app),
         base_url="http://test",
     ) as client:
         method_to_fn = {

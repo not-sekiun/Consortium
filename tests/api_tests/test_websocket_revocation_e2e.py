@@ -4,7 +4,7 @@ account delete, role change, role permission removal, logout, and handshake race
 import asyncio
 import uuid
 
-import httpx
+import httpx2
 import pytest
 from fastapi import WebSocket
 
@@ -18,9 +18,9 @@ from tests.api_tests.websocket_helpers import (
 pytestmark = pytest.mark.anyio
 
 
-async def _login_client(app, username: str, password: str) -> httpx.AsyncClient:
-    client = httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
+async def _login_client(app, username: str, password: str) -> httpx2.AsyncClient:
+    client = httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app),
         base_url="http://test",
     )
     response = await client.post(

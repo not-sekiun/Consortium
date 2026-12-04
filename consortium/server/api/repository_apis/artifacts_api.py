@@ -62,7 +62,9 @@ router.add_api_route(
     responses={
         200: {"model": list[ArtifactModel]},
     },
-    name="Get All Artifacts",
+    name="get_all_artifacts",
+    summary="Get All Artifacts",
+    description="List metadata for all artifacts in the repository.",
 )
 router.add_api_route(
     path="/{resource_id}",
@@ -79,7 +81,9 @@ router.add_api_route(
         },
         422: {"model": RequestValidationErrorResponse},
     },
-    name="Delete Artifact By Resource ID",
+    name="delete_artifact_by_resource_id",
+    summary="Delete Artifact By Resource ID",
+    description="Delete the specified artifact from the repository.",
     methods=["DELETE"],
 )
 router.add_api_route(
@@ -98,7 +102,9 @@ router.add_api_route(
         },
         422: {"model": RequestValidationErrorResponse},
     },
-    name="Get Artifact By Resource ID",
+    name="get_artifact_by_resource_id",
+    summary="Get Artifact By Resource ID",
+    description="Return metadata for the specified artifact.",
 )
 router.add_api_route(
     path="/{resource_id}",
@@ -116,7 +122,9 @@ router.add_api_route(
         },
         422: {"model": RequestValidationErrorResponse},
     },
-    name="Update Artifact By Resource ID",
+    name="update_artifact_by_resource_id",
+    summary="Update Artifact By Resource ID",
+    description="Update the name or description of the specified artifact.",
 )
 router.add_api_route(
     path="/download/{resource_id}",
@@ -134,5 +142,7 @@ router.add_api_route(
         422: {"model": RequestValidationErrorResponse},
         500: {"model": RepositoryDownloadServerErrorResponse},
     },
-    name="Download Artifact By Resource ID",
+    name="download_artifact_by_resource_id",
+    summary="Download Artifact By Resource ID",
+    description="Download the specified artifact as a file, or as a ZIP archive for a directory.",
 )

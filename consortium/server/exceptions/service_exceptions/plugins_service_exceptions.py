@@ -21,6 +21,7 @@ Exception hierarchy:
             - [`IncompatiblePluginFrameworkVersionError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.IncompatiblePluginFrameworkVersionError]
             - [`PluginAlreadyRegisteredError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginAlreadyRegisteredError]
             - [`DuplicatePluginLabelError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.DuplicatePluginLabelError]
+            - [`PluginSetupError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginSetupError]
         - [`PluginDependencyError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginDependencyError]
             - [`ThirdPartyDependencyNotFoundError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.ThirdPartyDependencyNotFoundError]
             - [`IncompatibleThirdPartyDependencyVersionError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.IncompatibleThirdPartyDependencyVersionError]
@@ -30,6 +31,8 @@ Exception hierarchy:
             - [`ComponentDependencyNotRunningError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.ComponentDependencyNotRunningError]
         - [`PluginUnloadingError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginUnloadingError]
             - [`PluginStopTimeoutError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginStopTimeoutError]
+            - [`PluginTeardownError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginTeardownError]
+            - [`PluginRequiresServerRestartError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginRequiresServerRestartError]
         - [`PluginDiscoveryFileSystemError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginDiscoveryFileSystemError]
 
 The loading, dependency, and registry exceptions below carry no `__init__` of their own: they
@@ -41,6 +44,8 @@ by the plugin registry with a bespoke message, define their own constructor.
 `operation`/`path`/`underlying_error` constructor from `ComponentDiscoveryFileSystemError` so
 it plugs directly into the shared `wrap_filesystem_errors` helper.
 """
+
+from pydantic import JsonValue
 
 from consortium.server.exceptions.service_exceptions import (
     components_service_exceptions as comp_excs,
@@ -367,3 +372,59 @@ class PluginDiscoveryFileSystemError(
     """Raised when a recursive filesystem scan for plugins fails at the filesystem level."""
 
     code = "PLUGIN_DISCOVERY_FILE_SYSTEM_ERROR"
+
+
+class PluginRequiresServerRestartError(PluginUnloadingError):
+    """Raised when unloading or reloading is attempted on a plugin that registered
+    HTTP routes or mounts and therefore requires a full server restart.
+    """
+
+    code = "PLUGIN_REQUIRES_SERVER_RESTART_ERROR"
+
+    def __init__(self, plugin_str: str):
+        super().__init__(
+            message=(
+                f"Plugin {plugin_str} registered HTTP routes/mounts. A server restart "
+                "is required to unload or reload it."
+            )
+        )
+
+
+class PluginSetupError(PluginLoadingError):
+    """Raised when a plugin fails while running its `on_setup` hook during loading."""
+
+    code = "PLUGIN_SETUP_ERROR"
+
+    def __init__(
+        self,
+        plugin_str: str,
+        error_message: str,
+        detail: dict[str, JsonValue] | None = None,
+    ):
+        super().__init__(
+            message=(
+                f"Failed to load plugin '{plugin_str}'. An error occurred "
+                f"while the plugin was setting up: {error_message}"
+            ),
+            detail=detail,
+        )
+
+
+class PluginTeardownError(PluginUnloadingError):
+    """Raised when a plugin fails while running its `on_teardown` hook during unloading."""
+
+    code = "PLUGIN_TEARDOWN_ERROR"
+
+    def __init__(
+        self,
+        plugin_str: str,
+        error_message: str,
+        detail: dict[str, JsonValue] | None = None,
+    ):
+        super().__init__(
+            message=(
+                f"Failed to unload plugin '{plugin_str}'. An error occurred "
+                f"while the plugin was tearing down: {error_message}"
+            ),
+            detail=detail,
+        )

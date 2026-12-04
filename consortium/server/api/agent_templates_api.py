@@ -59,6 +59,8 @@ _agent_template_not_found_error = (
         404: {"model": _agent_template_not_found_error.to_pydantic_model()},
         422: {"model": AgentTemplateOptionsValidationErrorResponse},
     },
+    summary="Create Agent Generator From Template",
+    description="Create an agent generator from the specified template and supplied options.",
 )
 async def create_agent_generator_through_agent_template_by_agent_template_id(
     agent_template_id: UUID4,
@@ -108,6 +110,8 @@ async def create_agent_generator_through_agent_template_by_agent_template_id(
     responses={
         200: {"model": list[AgentTemplateModel]},
     },
+    summary="Get All Agent Templates",
+    description="List all registered agent templates and their options.",
 )
 async def get_all_agent_templates(
     services: Services,
@@ -126,6 +130,8 @@ async def get_all_agent_templates(
         404: {"model": _agent_template_not_found_error.to_pydantic_model()},
         422: {"model": RequestValidationErrorResponse},
     },
+    summary="Get Agent Template By ID",
+    description="Return the specified agent template and its options.",
 )
 async def get_agent_template_by_agent_template_id(
     agent_template_id: UUID4,
