@@ -218,15 +218,6 @@ class Server:
         if self._status == ServerStatus.RUNNING:
             return
 
-        # Must run before anything below reads a path off `paths_service`: this line
-        # reads release.json (below), `load_server_role_permissions` reads
-        # role_permissions.json, and `load_framework_user_accounts` reads
-        # user_accounts.json. Preflighting here first means a missing or invalid file
-        # aborts startup immediately with a clear typed error naming the file, instead
-        # of failing later, confusingly, inside whichever of those calls happens to
-        # touch it first.
-        self._services.paths_service._run_preflight_path_validations()
-
         server_release = self._services.release_service.release
         server_config = self._services.server_config_service.server_config
         self._logger.info(
@@ -247,9 +238,6 @@ class Server:
         self._status = ServerStatus.RUNNING
 
         # Setup all services and emit startup event.
-        # Load all role permission configurations and user accounts
-        self._services.authorization_service.load_server_role_permissions()
-        self._services.user_accounts_service.load_framework_user_accounts()
         # Load listener and agent profiles before running the C2 type resolution so
         # that any profiles that register custom listener/agent types are accounted for.
         await (

@@ -91,7 +91,10 @@ def _revoke_other_account_sessions(
 async def get_all_user_accounts(
     services: Services,
 ) -> list[UserAccountModel]:
-    return services.user_accounts_service.get_all_user_accounts()
+    try:
+        return await services.user_accounts_service.get_all_user_accounts()
+    except svc_excs.UserAccountsDatabaseError:
+        raise InternalServerError() from None
 
 
 @router.get(
@@ -118,9 +121,11 @@ async def get_own_user_account(
         raise api_excs.UserAccountNotFoundError(user_account_id="")
     user_account_id = str(user.user_account_id)
     try:
-        return services.user_accounts_service.get_user_account_by_user_account_id(
+        return await services.user_accounts_service.get_user_account_by_user_account_id(
             user_account_id=user_account_id,
         )
+    except svc_excs.UserAccountsDatabaseError:
+        raise InternalServerError() from None
     except svc_excs.UserAccountIDNotFoundError:
         raise api_excs.UserAccountNotFoundError(
             user_account_id=user_account_id,
@@ -147,9 +152,11 @@ async def get_user_account_by_user_account_id(
     services: Services,
 ) -> UserAccountModel:
     try:
-        return services.user_accounts_service.get_user_account_by_user_account_id(
+        return await services.user_accounts_service.get_user_account_by_user_account_id(
             user_account_id=str(user_account_id),
         )
+    except svc_excs.UserAccountsDatabaseError:
+        raise InternalServerError() from None
     except svc_excs.UserAccountIDNotFoundError:
         raise api_excs.UserAccountNotFoundError(
             user_account_id=str(user_account_id),
@@ -179,11 +186,13 @@ async def create_user_account(
     role = create_user_account_request_body.role
 
     try:
-        new_user_account = services.user_accounts_service.create_user_account(
+        new_user_account = await services.user_accounts_service.create_user_account(
             username=username,
             password=password,
             role=role,
         )
+    except svc_excs.UserAccountsDatabaseError:
+        raise InternalServerError() from None
     except svc_excs.EmptyUserAccountUsernameError as exc:
         raise api_excs.EmptyUserAccountUsernameError.from_consortium_exception(
             consortium_exception=exc,
@@ -200,10 +209,6 @@ async def create_user_account(
         raise api_excs.UserAccountUsernameAlreadyExistsError.from_consortium_exception(
             consortium_exception=exc,
         ) from None
-    try:
-        services.user_accounts_service.write_framework_user_accounts()
-    except svc_excs.UserAccountsFileError:
-        raise InternalServerError() from None
 
     return new_user_account
 
@@ -234,10 +239,12 @@ async def update_own_user_account(
     user_account_id = str(user.user_account_id)
     try:
         user_account = (
-            services.user_accounts_service.get_user_account_by_user_account_id(
+            await services.user_accounts_service.get_user_account_by_user_account_id(
                 user_account_id=user_account_id,
             )
         )
+    except svc_excs.UserAccountsDatabaseError:
+        raise InternalServerError() from None
     except svc_excs.UserAccountIDNotFoundError:
         raise api_excs.UserAccountNotFoundError(
             user_account_id=user_account_id
@@ -252,7 +259,7 @@ async def update_own_user_account(
 
     try:
         updated_user_account = (
-            services.user_accounts_service.update_user_account_by_user_account_id(
+            await services.user_accounts_service.update_user_account_by_user_account_id(
                 user_account_id=user_account_id,
                 username=request_data.username,
                 password=request_data.password.new_password
@@ -260,6 +267,8 @@ async def update_own_user_account(
                 else None,
             )
         )
+    except svc_excs.UserAccountsDatabaseError:
+        raise InternalServerError() from None
     except svc_excs.UserAccountUsernameAlreadyExistsError as exc:
         raise api_excs.UserAccountUsernameAlreadyExistsError.from_consortium_exception(
             consortium_exception=exc,
@@ -272,6 +281,10 @@ async def update_own_user_account(
         raise api_excs.EmptyUserAccountPasswordError.from_consortium_exception(
             consortium_exception=exc,
         ) from None
+    except svc_excs.UserAccountIDNotFoundError:
+        raise api_excs.UserAccountNotFoundError(
+            user_account_id=user_account_id,
+        ) from None
 
     if password_changed:
         _revoke_other_account_sessions(
@@ -279,12 +292,6 @@ async def update_own_user_account(
             user_account_id=updated_user_account.user_account_id,
             excluded_user_id=user.user_id,
         )
-
-    # Write the updated user accounts data to disk.
-    try:
-        services.user_accounts_service.write_framework_user_accounts()
-    except svc_excs.UserAccountsFileError:
-        raise InternalServerError() from None
 
     return updated_user_account
 
@@ -310,10 +317,12 @@ async def update_user_account_by_user_account_id(
 ) -> UserAccountModel:
     try:
         existing_user_account = (
-            services.user_accounts_service.get_user_account_by_user_account_id(
+            await services.user_accounts_service.get_user_account_by_user_account_id(
                 user_account_id=str(user_account_id),
             )
         )
+    except svc_excs.UserAccountsDatabaseError:
+        raise InternalServerError() from None
     except svc_excs.UserAccountIDNotFoundError:
         raise api_excs.UserAccountNotFoundError(
             user_account_id=str(user_account_id),
@@ -330,13 +339,15 @@ async def update_user_account_by_user_account_id(
 
     try:
         updated_user_account = (
-            services.user_accounts_service.update_user_account_by_user_account_id(
+            await services.user_accounts_service.update_user_account_by_user_account_id(
                 user_account_id=str(user_account_id),
                 username=request_data.username,
                 password=request_data.password,
                 role=request_data.role,
             )
         )
+    except svc_excs.UserAccountsDatabaseError:
+        raise InternalServerError() from None
     except svc_excs.UserAccountUsernameAlreadyExistsError as exc:
         raise api_excs.UserAccountUsernameAlreadyExistsError.from_consortium_exception(
             consortium_exception=exc,
@@ -369,12 +380,6 @@ async def update_user_account_by_user_account_id(
             excluded_user_id=user.user_id,
         )
 
-    # Write the updated user accounts data to disk.
-    try:
-        services.user_accounts_service.write_framework_user_accounts()
-    except svc_excs.UserAccountsFileError:
-        raise InternalServerError() from None
-
     return updated_user_account
 
 
@@ -397,16 +402,12 @@ async def delete_user_account_by_user_account_id(
     services: Services,
 ) -> None:
     try:
-        services.user_accounts_service.delete_user_account_by_user_account_id(
+        await services.user_accounts_service.delete_user_account_by_user_account_id(
             user_account_id=str(user_account_id),
         )
+    except svc_excs.UserAccountsDatabaseError:
+        raise InternalServerError() from None
     except svc_excs.UserAccountIDNotFoundError:
         raise api_excs.UserAccountNotFoundError(
             user_account_id=str(user_account_id),
         ) from None
-
-    # Write the updated user accounts data to disk.
-    try:
-        services.user_accounts_service.write_framework_user_accounts()
-    except svc_excs.UserAccountsFileError:
-        raise InternalServerError() from None

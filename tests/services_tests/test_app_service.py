@@ -1,4 +1,5 @@
 import asyncio
+import shutil
 import uuid
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -1023,8 +1024,15 @@ async def test_server_orders_preparation_and_always_shuts_down(failure_at):
 
 
 @pytest.mark.anyio
-async def test_serve_configuration_and_shutdown_request(app_service, monkeypatch):
+async def test_serve_configuration_and_shutdown_request(
+    app_service, monkeypatch, tmp_path
+):
     import consortium.server.services.app_service as app_module
+
+    ssl_key = tmp_path / "test.key"
+    ssl_cert = tmp_path / "test.crt"
+    ssl_key.write_text("key")
+    ssl_cert.write_text("cert")
 
     app = app_service.get_app()
     config = app.state.services.server_config_service.server_config
@@ -1044,8 +1052,8 @@ async def test_serve_configuration_and_shutdown_request(app_service, monkeypatch
     config = config.model_copy(
         update={
             "server_header": "custom",
-            "ssl_keyfile": "test.key",
-            "ssl_certfile": "test.crt",
+            "ssl_keyfile": ssl_key,
+            "ssl_certfile": ssl_cert,
         }
     )
     app_service._server_config_service = ServerConfigService(server_config=config)
@@ -1054,8 +1062,8 @@ async def test_serve_configuration_and_shutdown_request(app_service, monkeypatch
     assert passed_config.app is app
     assert passed_config.lifespan == "on"
     assert passed_config.headers == [("Server", "custom")]
-    assert passed_config.ssl_keyfile == "test.key"
-    assert passed_config.ssl_certfile == "test.crt"
+    assert passed_config.ssl_keyfile == ssl_key
+    assert passed_config.ssl_certfile == ssl_cert
     assert app_service._uvicorn_server is None
     app_service.request_shutdown()
 
@@ -1206,11 +1214,20 @@ def test_plugin_facade_exposes_shutdown_state_only(app_service, owner):
 
 @pytest.fixture
 def server_services(server_config, tmp_path):
-    return build_server_services(
-        logging_service=LoggingService(),
-        paths_service=PathsService(server_data_directory=tmp_path),
-        server_config=server_config,
+    default_paths = PathsService()
+    for source in (
+        default_paths.user_accounts_json_file,
+        default_paths.role_permissions_json_file,
+    ):
+        shutil.copy2(source, tmp_path / source.name)
+    services = asyncio.run(
+        build_server_services(
+            logging_service=LoggingService(),
+            paths_service=PathsService(server_data_directory=tmp_path),
+            server_config=server_config,
+        )
     )
+    return services
 
 
 def test_services_and_app_expose_config_without_server_control(server_services):

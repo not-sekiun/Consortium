@@ -7,9 +7,11 @@ from slowapi.util import get_remote_address
 
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     BadRequestError,
+    InternalServerError,
 )
 from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
     UserAccountAuthenticationError,
+    UserAccountsDatabaseError,
 )
 from consortium.server.models.user_models import JSONWebTokenModel
 from consortium.server.server_dependencies import Services
@@ -44,7 +46,7 @@ async def login_to_server(
 ) -> JSONWebTokenModel | Response:
     try:
         user_account = (
-            services.user_accounts_service.authenticate_user_account_credentials(
+            await services.user_accounts_service.authenticate_user_account_credentials(
                 username=form_data.username,
                 password=form_data.password,
             )
@@ -55,6 +57,8 @@ async def login_to_server(
         # Note: That if an already logged in user attempts to login again we return
         # another new JWT
         return JSONWebTokenModel(**user.json_web_token.to_json())
+    except UserAccountsDatabaseError:
+        raise InternalServerError() from None
     except UserAccountAuthenticationError:
         # This is the only api endpoint that does not require a value and hence will
         # not by default automatically return an empty 401 to unauthenticated requests.

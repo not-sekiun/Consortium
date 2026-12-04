@@ -3,6 +3,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from consortium.server.models.config_path_types import ProjectPath
+
 
 class LoggingConfigModel(BaseModel):
     level: Literal[
@@ -14,7 +16,7 @@ class LoggingConfigModel(BaseModel):
         "ERROR",
         "CRITICAL",
     ] = "INFO"
-    log_file: str | None = None
+    log_file: ProjectPath | None = None
     rotation: str | int | None = None
     retention: str | int | None = None
     colorize: bool = True

@@ -1,4 +1,6 @@
 from fastapi import APIRouter
+from sqlalchemy.engine.url import make_url
+from sqlalchemy.exc import ArgumentError
 
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     ForbiddenError,
@@ -48,4 +50,12 @@ async def get_server_release(
 async def get_server_config(
     services: Services,
 ) -> ServerConfigModel:
-    return services.server_config_service.server_config
+    server_config = services.server_config_service.server_config
+    database = server_config.database
+    if database is not None:
+        # Never expose database credentials through the API.
+        try:
+            database = make_url(database).render_as_string(hide_password=True)
+        except ArgumentError:
+            database = "***"
+    return server_config.model_copy(update={"database": database})

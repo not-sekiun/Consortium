@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import json
+import os
 import pathlib
 
 from pydantic import ValidationError
@@ -50,6 +51,11 @@ async def _start_server(arguments: argparse.Namespace) -> None:
     try:
         with open(server_config_filepath) as file:
             json_data = json.load(file)
+        # Allow container deployments (such as docker-compose.yml) to point the server
+        # at a sidecar database without editing the shared server_config.json file.
+        database_url = os.environ.get("CONSORTIUM_DATABASE_URL") or json_data.get(
+            "database", None
+        )
         server_config = ServerConfigModel(
             local_host=json_data.get("local_host", "0.0.0.0"),
             local_port=json_data.get("local_port", 9999),
@@ -58,6 +64,7 @@ async def _start_server(arguments: argparse.Namespace) -> None:
             server_header=json_data.get("server_header", None),
             ssl_keyfile=json_data.get("ssl_keyfile", None),
             ssl_certfile=json_data.get("ssl_certfile", None),
+            database=database_url,
         )
     except FileNotFoundError:
         print(
@@ -118,28 +125,6 @@ async def _start_server(arguments: argparse.Namespace) -> None:
         )
         return
 
-    if logging_config.log_file is not None:
-        path = pathlib.Path(logging_config.log_file)
-        if not path.is_absolute():
-            logging_config.log_file = str(consortium_root / path)
-
-    # Resolve the SSL key and certificate paths. Relative paths are interpreted
-    # relative to the project root so that the configuration is independent of the
-    # directory the server is invoked from.
-    if server_config.ssl_keyfile is not None:
-        path = pathlib.Path(server_config.ssl_keyfile)
-        if not path.is_absolute():
-            server_config = server_config.model_copy(
-                update={"ssl_keyfile": str(consortium_root / path)}
-            )
-
-    if server_config.ssl_certfile is not None:
-        path = pathlib.Path(server_config.ssl_certfile)
-        if not path.is_absolute():
-            server_config = server_config.model_copy(
-                update={"ssl_certfile": str(consortium_root / path)}
-            )
-
     logging_service = LoggingService()
     try:
         logging_service.configure_default_logging(logging_config=logging_config)
@@ -156,13 +141,16 @@ async def _start_server(arguments: argparse.Namespace) -> None:
         return
 
     paths_service = PathsService()
-    services = build_server_services(
+    services = await build_server_services(
         logging_service=logging_service,
         paths_service=paths_service,
         server_config=server_config,
     )
-    server = Server(services=services)
-    await server.start_server()
+    try:
+        server = Server(services=services)
+        await server.start_server()
+    finally:
+        await services.database_engine_service.database_engine.dispose()
 
 
 def main(arguments: argparse.Namespace) -> None:

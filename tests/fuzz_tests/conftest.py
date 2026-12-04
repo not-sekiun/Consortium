@@ -1,6 +1,7 @@
 import contextlib
 import shutil
 from collections.abc import Iterator
+from functools import partial
 from typing import Any
 
 import pytest
@@ -96,16 +97,19 @@ def fuzz_server(
         server_data_directory / "role_permissions.json",
     )
 
-    services = build_server_services(
-        logging_service=logging_service,
-        paths_service=PathsService(server_data_directory=server_data_directory),
-        server_config=ServerConfigModel(
-            local_host="0.0.0.0",
-            local_port=9999,
-            remote_host_whitelist=[],
-            remote_host_blacklist=[],
-            server_header=None,
-        ),
+    services = fuzz_portal.call(
+        partial(
+            build_server_services,
+            logging_service=logging_service,
+            paths_service=PathsService(server_data_directory=server_data_directory),
+            server_config=ServerConfigModel(
+                local_host="0.0.0.0",
+                local_port=9999,
+                remote_host_whitelist=[],
+                remote_host_blacklist=[],
+                server_header=None,
+            ),
+        )
     )
 
     server = Server(
@@ -124,7 +128,7 @@ def fuzz_server(
         # `create_user` schedules a background task via `asyncio.create_task`, so it must run
         # inside a coroutine on the portal loop where a loop is running.
         user_account = (
-            services.user_accounts_service.authenticate_user_account_credentials(
+            await services.user_accounts_service.authenticate_user_account_credentials(
                 username="admin",
                 password="admin",
             )
@@ -144,6 +148,10 @@ def fuzz_server(
         finally:
             with contextlib.suppress(Exception):
                 fuzz_portal.call(server._server_shutdown_procedure)
+            with contextlib.suppress(Exception):
+                fuzz_portal.call(
+                    services.database_engine_service.database_engine.dispose
+                )
             shutil.rmtree(server_data_directory, ignore_errors=True)
 
 

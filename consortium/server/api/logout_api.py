@@ -3,7 +3,6 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from pydantic import UUID4
 
-import consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions
 from consortium.server.exceptions.api_exceptions import (
     user_accounts_api_exceptions as user_accounts_api_excs,
     users_api_exceptions as users_api_excs,
@@ -17,6 +16,10 @@ from consortium.server.exceptions.api_exceptions.pydantic_validation_api_excepti
 )
 from consortium.server.exceptions.service_exceptions import (
     users_service_exceptions as users_svc_excs,
+)
+from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
+    UserAccountIDNotFoundError,
+    UserAccountsDatabaseError,
 )
 from consortium.server.objects.user_objects import User
 from consortium.server.server_dependencies import (
@@ -79,10 +82,12 @@ async def logout_user_account_by_user_account_id(
     services: Services,
 ) -> None:
     try:
-        services.user_accounts_service.get_user_account_by_user_account_id(
+        await services.user_accounts_service.get_user_account_by_user_account_id(
             user_account_id=str(user_account_id)
         )
-    except consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions.UserAccountIDNotFoundError:
+    except UserAccountsDatabaseError:
+        raise InternalServerError() from None
+    except UserAccountIDNotFoundError:
         raise user_accounts_api_excs.UserAccountNotFoundError(
             user_account_id=str(user_account_id)
         ) from None

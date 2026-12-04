@@ -112,7 +112,7 @@ async def app(
         server_data_directory / "role_permissions.json",
     )
 
-    server_services = build_server_services(
+    server_services = await build_server_services(
         logging_service=logging_service,
         paths_service=PathsService(server_data_directory=server_data_directory),
         server_config=ServerConfigModel(
@@ -134,6 +134,7 @@ async def app(
             yield app
     finally:
         await server._server_shutdown_procedure()
+        await server_services.database_engine_service.database_engine.dispose()
         shutil.rmtree(server_data_directory, ignore_errors=True)
 
 
@@ -335,8 +336,8 @@ async def restore_default_user_accounts_after_test(
     # during a test (or during cleanup) does not leave teardown unable to recreate
     # the default accounts after session revocation.
     user_accounts_service = services.user_accounts_service
-    for ua in list(user_accounts_service.get_all_user_accounts()):
-        user_accounts_service.delete_user_account_by_user_account_id(
+    for ua in list(await user_accounts_service.get_all_user_accounts()):
+        await user_accounts_service.delete_user_account_by_user_account_id(
             user_account_id=ua.user_account_id,
         )
     for username, password, role in [
@@ -344,12 +345,11 @@ async def restore_default_user_accounts_after_test(
         ("operator", "operator", "OPERATOR"),
         ("spectator", "spectator", "SPECTATOR"),
     ]:
-        user_accounts_service.create_user_account(
+        await user_accounts_service.create_user_account(
             username=username,
             password=password,
             role=role,
         )
-    user_accounts_service.write_framework_user_accounts()
 
     for client, username, password in [
         (admin_client, "admin", "admin"),
@@ -371,19 +371,6 @@ async def logout_all_sessions(admin_client, operator_client, spectator_client):
     await admin_client.post("/api/logout")
     await operator_client.post("/api/logout")
     await spectator_client.post("/api/logout")
-
-
-@pytest.fixture(scope="session", autouse=True)
-def restore_user_accounts_file_after_tests():
-    yield
-    default_user_accounts = [
-        {"username": "admin", "password": "admin", "role": "ADMIN"},
-        {"username": "operator", "password": "operator", "role": "OPERATOR"},
-        {"username": "spectator", "password": "spectator", "role": "SPECTATOR"},
-    ]
-    with open("data/server/user_accounts.json", "w") as file:
-        json.dump(default_user_accounts, file, indent=4)
-        file.write("\n")  # Newline added to satisfy precommit checks and minimize diffs
 
 
 # ---------------------------------------------------------------------------
