@@ -1,10 +1,8 @@
+import pathlib
 from dataclasses import dataclass
 
-from consortium.server.database.engine import (
-    create_session_factory,
-    initialize_database,
-)
 from consortium.server.database.user_accounts_database import UserAccountsDatabase
+from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.repository_models import (
     PersistentArtifactDataModel,
     PersistentAssetDataModel,
@@ -32,7 +30,7 @@ from consortium.server.services.component_registry_services.agent_profile_regist
 from consortium.server.services.component_registry_services.listener_profile_registry_service import (
     ListenerProfileRegistryService,
 )
-from consortium.server.services.database_engine_service import DatabaseEngineService
+from consortium.server.services.database_service import DatabaseService
 from consortium.server.services.event_hooks_service import EventHooksService
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.events_websocket_service import EventsWebsocketService
@@ -87,7 +85,7 @@ class ComponentServices:
 class ServerServices:
     app_service: AppService
     server_config_service: ServerConfigService
-    database_engine_service: DatabaseEngineService
+    database_service: DatabaseService
     logging_service: LoggingService
     paths_service: PathsService
     authorization_service: AuthorizationService
@@ -140,45 +138,27 @@ class ServerServices:
         )
 
 
-async def build_server_services(
-    logging_service: LoggingService,
-    paths_service: PathsService,
+def build_server_services(
     server_config: ServerConfigModel,
+    logging_config: LoggingConfigModel,
+    server_data_directory: pathlib.Path | None = None,
 ) -> ServerServices:
-    # Must run before anything reads a path off `paths_service`, so a missing or
-    # invalid framework file aborts startup with a clear typed error naming the file.
-    paths_service._run_preflight_path_validations()
-    authorization_service = AuthorizationService(
-        role_permissions_json_file=paths_service.role_permissions_json_file,
-    )
-    authorization_service.load_server_role_permissions()
-    database_engine_service = DatabaseEngineService(
-        database_engine=await initialize_database(
-            connection_string=server_config.database,
-            default_user_accounts_file=paths_service.user_accounts_json_file,
-            valid_roles=authorization_service.get_all_roles().keys(),
-        ),
-    )
-    try:
-        return _build_server_services(
-            logging_service=logging_service,
-            paths_service=paths_service,
-            server_config=server_config,
-            authorization_service=authorization_service,
-            database_engine_service=database_engine_service,
-        )
-    except BaseException:
-        await database_engine_service.database_engine.dispose()
-        raise
+    """Builds every server service from the server and logging configuration.
 
+    The database is not opened here; `Server` starts and stops the database service as
+    part of its startup and shutdown procedures.
 
-def _build_server_services(
-    logging_service: LoggingService,
-    paths_service: PathsService,
-    server_config: ServerConfigModel,
-    authorization_service: AuthorizationService,
-    database_engine_service: DatabaseEngineService,
-) -> ServerServices:
+    Args:
+        server_config: The server configuration.
+        logging_config: The logging configuration the logging service is set up with.
+        server_data_directory: Overrides the directory the server reads and writes its
+            data files from. Defaults to the project's `data/server` directory.
+
+    Raises:
+        LoggingServiceError: If the logging configuration cannot be applied.
+        ConsortiumFileSystemError: If a framework file or directory is missing or
+            invalid.
+    """
     component_services: ComponentServices | None = None
 
     def get_component_services() -> ComponentServices:
@@ -188,10 +168,24 @@ def _build_server_services(
             )
         return component_services
 
+    server_config_service = ServerConfigService(server_config=server_config)
+    logging_service = LoggingService()
+    logging_service.configure_default_logging(logging_config=logging_config)
+    paths_service = PathsService(server_data_directory=server_data_directory)
+    # Must run before anything reads a path off `paths_service`, so a missing or
+    # invalid framework file aborts startup with a clear typed error naming the file.
+    paths_service._run_preflight_path_validations()
+    authorization_service = AuthorizationService(
+        role_permissions_json_file=paths_service.role_permissions_json_file,
+    )
+    authorization_service.load_server_role_permissions()
+    database_service = DatabaseService(
+        server_config_service=server_config_service,
+        paths_service=paths_service,
+        authorization_service=authorization_service,
+    )
     user_accounts_database = UserAccountsDatabase(
-        session_factory=create_session_factory(
-            engine=database_engine_service.database_engine,
-        ),
+        session_factory=database_service.session_factory,
     )
     release_service = ReleaseService(
         release_json_file=paths_service.release_json_file,
@@ -307,10 +301,10 @@ def _build_server_services(
         ),
         agents_service=agents_service,
     )
-    server_config_service = ServerConfigService(server_config=server_config)
     app_service = AppService(server_config_service=server_config_service)
     plugins_service = PluginsService(
         app_service=app_service,
+        database_service=database_service,
         release_service=release_service,
         paths_service=paths_service,
         get_component_services=get_component_services,
@@ -319,7 +313,7 @@ def _build_server_services(
     server_services = ServerServices(
         app_service=app_service,
         server_config_service=server_config_service,
-        database_engine_service=database_engine_service,
+        database_service=database_service,
         logging_service=logging_service,
         paths_service=paths_service,
         authorization_service=authorization_service,

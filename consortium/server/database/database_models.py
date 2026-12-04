@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON
+from sqlalchemy import JSON, String
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from consortium.server.models.user_account_models import UserAccountModel
@@ -44,6 +44,33 @@ class PayloadDBModel(RepositoryResourceDBModel):
     agent_template_name: Mapped[str]
     build_parameters: Mapped[dict[str, Any]] = mapped_column(JSON)
     payload_data: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
+PLUGIN_STORE_IDENTIFIER_MAX_LENGTH = 255
+
+
+class PluginStoreEntryDBModel(Base):
+    """A single JSON value in the shared plugin store.
+
+    Entries are addressed by (namespace, collection, key). The namespace is owned by
+    exactly one plugin, so plugins are isolated from each other.
+    """
+
+    __tablename__ = "plugin_store_entries"
+
+    namespace: Mapped[str] = mapped_column(
+        String(PLUGIN_STORE_IDENTIFIER_MAX_LENGTH), primary_key=True
+    )
+    collection: Mapped[str] = mapped_column(
+        String(PLUGIN_STORE_IDENTIFIER_MAX_LENGTH), primary_key=True
+    )
+    key: Mapped[str] = mapped_column(
+        String(PLUGIN_STORE_IDENTIFIER_MAX_LENGTH), primary_key=True
+    )
+    # `none_as_null=False` persists a Python `None` as JSON `null` rather than SQL
+    # NULL so a stored `None` is distinguishable from a missing entry.
+    value: Mapped[Any] = mapped_column(JSON(none_as_null=False))
+    datetime_updated: Mapped[datetime]
 
 
 class UserAccountDBModel(Base):

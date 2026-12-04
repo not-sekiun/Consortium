@@ -26,12 +26,12 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
     PluginRequiresServerRestartError,
     PluginSetupError,
 )
+from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.objects.server_objects import ServerStatus
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
 from consortium.server.services.app_service import AppService
-from consortium.server.services.logging_service import LoggingService
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.plugin_app_service import PluginAppService
 from consortium.server.services.plugins_service import PluginsService
@@ -787,6 +787,7 @@ async def test_prepare_app_resets_all_run_state(app_service, owner):
 def make_plugins_service(app_service, tmp_path):
     service = PluginsService(
         app_service=app_service,
+        database_service=MagicMock(),
         release_service=MagicMock(),
         paths_service=make_mock_paths_service(plugins_directory=tmp_path),
         get_component_services=MagicMock(),
@@ -1220,14 +1221,11 @@ def server_services(server_config, tmp_path):
         default_paths.role_permissions_json_file,
     ):
         shutil.copy2(source, tmp_path / source.name)
-    services = asyncio.run(
-        build_server_services(
-            logging_service=LoggingService(),
-            paths_service=PathsService(server_data_directory=tmp_path),
-            server_config=server_config,
-        )
+    return build_server_services(
+        server_config=server_config,
+        logging_config=LoggingConfigModel(),
+        server_data_directory=tmp_path,
     )
-    return services
 
 
 def test_services_and_app_expose_config_without_server_control(server_services):

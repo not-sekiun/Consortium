@@ -17,13 +17,13 @@ from consortium.framework._core.components.component_status import State
 from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
     PluginRequiresServerRestartError,
 )
+from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.objects.server_objects import ServerStatus
 from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.server import Server
 from consortium.server.server_middleware import check_if_remote_host_is_allowed
 from consortium.server.server_services import build_server_services
-from consortium.server.services.logging_service import LoggingService
 from consortium.server.services.paths_service import PathsService
 
 
@@ -106,10 +106,7 @@ async def test_consortium_mcp_plugin_end_to_end(tmp_path, policy, external_host)
         ),
         encoding="utf-8",
     )
-    paths._run_preflight_path_validations()
-    services = await build_server_services(
-        logging_service=LoggingService(),
-        paths_service=paths,
+    services = build_server_services(
         server_config=ServerConfigModel(
             local_host="127.0.0.1",
             local_port=0,
@@ -117,7 +114,10 @@ async def test_consortium_mcp_plugin_end_to_end(tmp_path, policy, external_host)
             remote_host_blacklist=["127.0.0.1"] if policy == "blacklist" else [],
             server_header=None,
         ),
+        logging_config=LoggingConfigModel(),
+        server_data_directory=tmp_path,
     )
+    await services.database_service.start()
     server = Server(
         services=services,
     )
@@ -304,7 +304,6 @@ async def test_consortium_mcp_plugin_end_to_end(tmp_path, policy, external_host)
                 )
     finally:
         await asyncio.wait_for(server._server_shutdown_procedure(), timeout=10)
-        await services.database_engine_service.database_engine.dispose()
 
     assert plugin.status.state == State.STOPPED
     assert server._status == ServerStatus.STOPPED

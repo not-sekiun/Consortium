@@ -1,7 +1,6 @@
 import contextlib
 import shutil
 from collections.abc import Iterator
-from functools import partial
 from typing import Any
 
 import pytest
@@ -13,7 +12,6 @@ from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
-from consortium.server.services.logging_service import LoggingService
 from consortium.server.services.paths_service import PathsService
 
 # This package fuzzes the REST API framework in complete isolation from tests/api_tests.
@@ -72,15 +70,12 @@ def fuzz_server(
     tmp_path_factory: pytest.TempPathFactory,
     fuzz_portal: BlockingPortal,
 ) -> Iterator[tuple[Any, str]]:
-    logging_service = LoggingService()
-    logging_service.configure_default_logging(
-        logging_config=LoggingConfigModel(
-            level="ERROR",
-            log_file=None,
-            rotation=None,
-            retention=1,
-            colorize=False,
-        )
+    logging_config = LoggingConfigModel(
+        level="ERROR",
+        log_file=None,
+        rotation=None,
+        retention=1,
+        colorize=False,
     )
 
     # Point the server data directory at a throwaway temp directory seeded with the
@@ -97,19 +92,16 @@ def fuzz_server(
         server_data_directory / "role_permissions.json",
     )
 
-    services = fuzz_portal.call(
-        partial(
-            build_server_services,
-            logging_service=logging_service,
-            paths_service=PathsService(server_data_directory=server_data_directory),
-            server_config=ServerConfigModel(
-                local_host="0.0.0.0",
-                local_port=9999,
-                remote_host_whitelist=[],
-                remote_host_blacklist=[],
-                server_header=None,
-            ),
-        )
+    services = build_server_services(
+        server_config=ServerConfigModel(
+            local_host="0.0.0.0",
+            local_port=9999,
+            remote_host_whitelist=[],
+            remote_host_blacklist=[],
+            server_header=None,
+        ),
+        logging_config=logging_config,
+        server_data_directory=server_data_directory,
     )
 
     server = Server(
@@ -148,10 +140,6 @@ def fuzz_server(
         finally:
             with contextlib.suppress(Exception):
                 fuzz_portal.call(server._server_shutdown_procedure)
-            with contextlib.suppress(Exception):
-                fuzz_portal.call(
-                    services.database_engine_service.database_engine.dispose
-                )
             shutil.rmtree(server_data_directory, ignore_errors=True)
 
 

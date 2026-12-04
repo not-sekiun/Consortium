@@ -30,8 +30,9 @@ from consortium.server.services.component_loader_services.component_loader_servi
     ComponentLoaderService,
     ComponentLoadingExceptions,
 )
+from consortium.server.services.database_service import DatabaseService
 from consortium.server.services.paths_service import PathsService
-from consortium.server.services.plugin_app_service import PluginAppService
+from consortium.server.services.plugin_service_binding import bind_plugin_services
 from consortium.server.services.release_service import ReleaseService
 
 if TYPE_CHECKING:
@@ -76,6 +77,7 @@ class PluginLoaderService(ComponentLoaderService[BasePlugin]):
     def __init__(
         self,
         app_service: AppService,
+        database_service: DatabaseService,
         release_service: ReleaseService,
         paths_service: PathsService,
         get_component_services: Callable[[], ComponentServices],
@@ -86,9 +88,12 @@ class PluginLoaderService(ComponentLoaderService[BasePlugin]):
             get_component_services=get_component_services,
         )
         self._app_service = app_service
+        self._database_service = database_service
 
     def _assemble_component(self, component_object: BasePlugin) -> BasePlugin:
-        component_object._app_service = PluginAppService(
-            plugin=component_object, app_service=self._app_service
+        bind_plugin_services(
+            plugin=component_object,
+            app_service=self._app_service,
+            database_service=self._database_service,
         )
         return component_object
