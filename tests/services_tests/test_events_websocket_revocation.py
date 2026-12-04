@@ -7,7 +7,7 @@ import pytest
 from fastapi import WebSocketDisconnect, status
 
 from consortium.framework.event_hooks.event_type import EventType
-from consortium.server.database.engine import get_engine
+from consortium.server.database.engine import create_session_factory
 from consortium.server.database.user_accounts_database import UserAccountsDatabase
 from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.objects.user_objects import User
@@ -19,6 +19,7 @@ from consortium.server.services.events_websocket_service import (
 from consortium.server.services.logging_service import LoggingService
 from consortium.server.services.user_accounts_service import UserAccountsService
 from consortium.server.services.users_service import UsersService
+from tests.database_helpers import create_in_memory_test_engine
 
 
 class FakeWebSocket:
@@ -85,7 +86,8 @@ class FakeWebSocket:
         await self.incoming.put({"type": "websocket.disconnect", "code": code})
 
 
-def _build_stack(tmp_path: pathlib.Path):
+@pytest.fixture
+async def stack(tmp_path: pathlib.Path):
     role_file = tmp_path / "role_permissions.json"
     role_file.write_text(
         json.dumps(
@@ -103,7 +105,6 @@ def _build_stack(tmp_path: pathlib.Path):
         ),
         encoding="utf-8",
     )
-    accounts_file = tmp_path / "user_accounts.json"
 
     events_service = EventsService()
     logging_service = LoggingService()
@@ -119,20 +120,23 @@ def _build_stack(tmp_path: pathlib.Path):
         users_service=users_service,
         authorization_service=authorization_service,
     )
+    engine = await create_in_memory_test_engine()
     user_accounts_service = UserAccountsService(
-        user_accounts_json_file=accounts_file,
         authorization_service=authorization_service,
         users_service=users_service,
         logging_service=logging_service,
-        user_accounts_database=UserAccountsDatabase(engine=get_engine()),
+        user_accounts_database=UserAccountsDatabase(
+            session_factory=create_session_factory(engine=engine)
+        ),
     )
-    return (
+    yield (
         events_service,
         authorization_service,
         user_accounts_service,
         users_service,
         events_websocket_service,
     )
+    await engine.dispose()
 
 
 def _attach_session(users_service: UsersService, user_account) -> User:
@@ -159,7 +163,7 @@ async def _open_and_subscribe(
 
 @pytest.mark.anyio
 async def test_event_send_blocks_revoked_session_drops_subscriptions_and_wakes_receive(
-    tmp_path: pathlib.Path,
+    stack,
 ):
     (
         events_service,
@@ -167,10 +171,14 @@ async def test_event_send_blocks_revoked_session_drops_subscriptions_and_wakes_r
         accounts_service,
         users_service,
         ws_service,
-    ) = _build_stack(tmp_path)
+    ) = stack
 
-    target_account = accounts_service.create_user_account("victim", "pw", "OPERATOR")
-    other_account = accounts_service.create_user_account("survivor", "pw", "OPERATOR")
+    target_account = await accounts_service.create_user_account(
+        username="victim", password="pw", role="OPERATOR"
+    )
+    other_account = await accounts_service.create_user_account(
+        username="survivor", password="pw", role="OPERATOR"
+    )
     target_user = _attach_session(users_service, target_account)
     other_user = _attach_session(users_service, other_account)
 
@@ -181,8 +189,8 @@ async def test_event_send_blocks_revoked_session_drops_subscriptions_and_wakes_r
 
     # Deleting the account invalidates target_user's session without preemptively
     # closing the websocket; the next event send detects it before sending.
-    accounts_service.delete_user_account_by_user_account_id(
-        target_account.user_account_id
+    await accounts_service.delete_user_account_by_user_account_id(
+        user_account_id=target_account.user_account_id
     )
     assert not users_service.has_active_session(target_user.user_id)
     assert target_ws.closed_codes == []
@@ -217,7 +225,7 @@ async def test_event_send_blocks_revoked_session_drops_subscriptions_and_wakes_r
 
 @pytest.mark.anyio
 async def test_receive_blocks_logged_out_session_before_handling_or_replying(
-    tmp_path: pathlib.Path,
+    stack,
 ):
     (
         events_service,
@@ -225,9 +233,11 @@ async def test_receive_blocks_logged_out_session_before_handling_or_replying(
         accounts_service,
         users_service,
         ws_service,
-    ) = _build_stack(tmp_path)
+    ) = stack
 
-    account = accounts_service.create_user_account("op1", "pw", "OPERATOR")
+    account = await accounts_service.create_user_account(
+        username="op1", password="pw", role="OPERATOR"
+    )
     user = _attach_session(users_service, account)
     ws = FakeWebSocket()
     task = await _open_and_subscribe(ws_service, user, ws, EventType.LISTENER_CREATED)
@@ -257,7 +267,7 @@ async def test_receive_blocks_logged_out_session_before_handling_or_replying(
 
 @pytest.mark.anyio
 async def test_role_change_invalidates_socket_while_non_role_updates_keep_it_alive(
-    tmp_path: pathlib.Path,
+    stack,
 ):
     (
         events_service,
@@ -265,16 +275,18 @@ async def test_role_change_invalidates_socket_while_non_role_updates_keep_it_ali
         accounts_service,
         users_service,
         ws_service,
-    ) = _build_stack(tmp_path)
+    ) = stack
 
-    account = accounts_service.create_user_account("op1", "pw", "OPERATOR")
+    account = await accounts_service.create_user_account(
+        username="op1", password="pw", role="OPERATOR"
+    )
     user = _attach_session(users_service, account)
     ws = FakeWebSocket()
     task = await _open_and_subscribe(ws_service, user, ws)
 
     # Non-role updates and no-op role updates leave the live session and socket valid.
-    accounts_service.update_user_account_by_user_account_id(
-        account.user_account_id,
+    await accounts_service.update_user_account_by_user_account_id(
+        user_account_id=account.user_account_id,
         username="op1-renamed",
         role="OPERATOR",
     )
@@ -289,10 +301,10 @@ async def test_role_change_invalidates_socket_while_non_role_updates_keep_it_ali
     assert ws.closed_codes == []
     assert not task.done()
 
-    # Changing the account's role updates user.role via the shared reference; next send
+    # Changing the account's role updates live sessions; the next send
     # closes the socket because SPECTATOR lacks USE_EVENTS_WEBSOCKET.
-    accounts_service.update_user_account_by_user_account_id(
-        account.user_account_id,
+    await accounts_service.update_user_account_by_user_account_id(
+        user_account_id=account.user_account_id,
         role="SPECTATOR",
     )
     await events_service.trigger_event(
@@ -308,7 +320,7 @@ async def test_role_change_invalidates_socket_while_non_role_updates_keep_it_ali
 
 @pytest.mark.anyio
 async def test_permission_removal_update_and_role_delete_close_on_send_or_receive(
-    tmp_path: pathlib.Path,
+    stack,
 ):
     (
         events_service,
@@ -316,10 +328,14 @@ async def test_permission_removal_update_and_role_delete_close_on_send_or_receiv
         accounts_service,
         users_service,
         ws_service,
-    ) = _build_stack(tmp_path)
+    ) = stack
 
-    admin_account = accounts_service.create_user_account("adm", "pw", "ADMIN")
-    op_account = accounts_service.create_user_account("op1", "pw", "OPERATOR")
+    admin_account = await accounts_service.create_user_account(
+        username="adm", password="pw", role="ADMIN"
+    )
+    op_account = await accounts_service.create_user_account(
+        username="op1", password="pw", role="OPERATOR"
+    )
 
     admin_user = _attach_session(users_service, admin_account)
     admin_ws = FakeWebSocket()
@@ -394,7 +410,7 @@ async def test_permission_removal_update_and_role_delete_close_on_send_or_receiv
 
 @pytest.mark.anyio
 async def test_handshake_race_rejects_session_revoked_before_serving(
-    tmp_path: pathlib.Path,
+    stack,
 ):
     (
         _events_service,
@@ -402,13 +418,17 @@ async def test_handshake_race_rejects_session_revoked_before_serving(
         accounts_service,
         users_service,
         ws_service,
-    ) = _build_stack(tmp_path)
+    ) = stack
 
-    account = accounts_service.create_user_account("op1", "pw", "OPERATOR")
+    account = await accounts_service.create_user_account(
+        username="op1", password="pw", role="OPERATOR"
+    )
     user = _attach_session(users_service, account)
 
     # Simulate revocation landing after auth passed, during `await websocket.accept()`.
-    accounts_service.delete_user_account_by_user_account_id(account.user_account_id)
+    await accounts_service.delete_user_account_by_user_account_id(
+        user_account_id=account.user_account_id
+    )
 
     ws = FakeWebSocket()
     await ws_service.handle_connection(websocket=ws, user=user)
@@ -419,7 +439,7 @@ async def test_handshake_race_rejects_session_revoked_before_serving(
 
 @pytest.mark.anyio
 async def test_failing_close_on_revoked_socket_does_not_disrupt_event_delivery(
-    tmp_path: pathlib.Path,
+    stack,
 ):
     (
         events_service,
@@ -427,10 +447,14 @@ async def test_failing_close_on_revoked_socket_does_not_disrupt_event_delivery(
         accounts_service,
         users_service,
         ws_service,
-    ) = _build_stack(tmp_path)
+    ) = stack
 
-    revoked_account = accounts_service.create_user_account("op1", "pw", "OPERATOR")
-    healthy_account = accounts_service.create_user_account("op2", "pw", "OPERATOR")
+    revoked_account = await accounts_service.create_user_account(
+        username="op1", password="pw", role="OPERATOR"
+    )
+    healthy_account = await accounts_service.create_user_account(
+        username="op2", password="pw", role="OPERATOR"
+    )
     revoked_user = _attach_session(users_service, revoked_account)
     healthy_user = _attach_session(users_service, healthy_account)
 
@@ -439,8 +463,8 @@ async def test_failing_close_on_revoked_socket_does_not_disrupt_event_delivery(
     task_1 = await _open_and_subscribe(ws_service, revoked_user, failing_ws)
     task_2 = await _open_and_subscribe(ws_service, healthy_user, healthy_ws)
 
-    accounts_service.delete_user_account_by_user_account_id(
-        revoked_account.user_account_id
+    await accounts_service.delete_user_account_by_user_account_id(
+        user_account_id=revoked_account.user_account_id
     )
 
     # Triggering an event must cleanly handle the failing close without raising and
@@ -472,7 +496,7 @@ async def test_failing_close_on_revoked_socket_does_not_disrupt_event_delivery(
 
 @pytest.mark.anyio
 async def test_parent_cancellation_propagates_and_cleans_up_subscriptions(
-    tmp_path: pathlib.Path,
+    stack,
 ):
     (
         events_service,
@@ -480,9 +504,11 @@ async def test_parent_cancellation_propagates_and_cleans_up_subscriptions(
         accounts_service,
         users_service,
         ws_service,
-    ) = _build_stack(tmp_path)
+    ) = stack
 
-    account = accounts_service.create_user_account("op1", "pw", "OPERATOR")
+    account = await accounts_service.create_user_account(
+        username="op1", password="pw", role="OPERATOR"
+    )
     user = _attach_session(users_service, account)
     ws = FakeWebSocket()
     conn_task = await _open_and_subscribe(
@@ -506,7 +532,7 @@ async def test_parent_cancellation_propagates_and_cleans_up_subscriptions(
 
 @pytest.mark.anyio
 async def test_event_publisher_does_not_block_on_slow_revoked_socket_close(
-    tmp_path: pathlib.Path,
+    stack,
 ):
     (
         events_service,
@@ -514,9 +540,9 @@ async def test_event_publisher_does_not_block_on_slow_revoked_socket_close(
         accounts_service,
         users_service,
         ws_service,
-    ) = _build_stack(tmp_path=tmp_path)
+    ) = stack
 
-    account = accounts_service.create_user_account(
+    account = await accounts_service.create_user_account(
         username="op1",
         password="pw",
         role="OPERATOR",
@@ -532,7 +558,7 @@ async def test_event_publisher_does_not_block_on_slow_revoked_socket_close(
         event_type=EventType.LISTENER_CREATED,
     )
 
-    accounts_service.delete_user_account_by_user_account_id(
+    await accounts_service.delete_user_account_by_user_account_id(
         user_account_id=account.user_account_id,
     )
 

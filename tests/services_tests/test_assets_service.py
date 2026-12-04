@@ -4,7 +4,7 @@ import pathlib
 import shutil
 import uuid
 from collections.abc import Iterator
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -15,6 +15,10 @@ from consortium.server.exceptions.service_exceptions.repository_service_exceptio
     RepositoryMetadataFileSystemError,
     ResourceNotFoundError,
 )
+from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
+    UserAccountUsernameNotFoundError,
+)
+from consortium.server.models.user_account_models import UserAccountModel
 from consortium.server.services import repository_service as repository_module
 from consortium.server.services.assets_service import AssetsService
 from consortium.server.services.events_service import EventsService
@@ -58,7 +62,10 @@ def events_service() -> MagicMock:
 
 @pytest.fixture
 def user_accounts_service() -> MagicMock:
-    return MagicMock(spec=UserAccountsService)
+    service = MagicMock(spec=UserAccountsService)
+    service.get_user_account_by_user_account_id = AsyncMock()
+    service.get_user_account_by_username = AsyncMock()
+    return service
 
 
 @pytest.fixture
@@ -245,7 +252,7 @@ async def test_create_file_with_user_account_id_stores_reference(
             "role": "admin",
         },
     }
-    user_accounts_service.get_user_account_by_user_account_id.assert_called_once_with(
+    user_accounts_service.get_user_account_by_user_account_id.assert_awaited_once_with(
         user_account_id=user_account_id,
     )
 
@@ -413,3 +420,54 @@ async def test_update_asset_metadata_write_failure_raises_metadata_error(
         await service.update_asset_by_resource_id(
             resource_id=str(asset.resource_id), description="updated"
         )
+
+
+@pytest.mark.parametrize("account_exists", [False, True])
+async def test_asset_serialization_awaits_live_account_lookup(
+    service,
+    user_accounts_service,
+    account_exists,
+):
+    account = UserAccountModel(
+        username="uploader", password="private-password", role="ADMIN"
+    )
+    user_accounts_service.get_user_account_by_user_account_id.return_value = account
+    if account_exists:
+        user_accounts_service.get_user_account_by_username.return_value = account
+    else:
+        user_accounts_service.get_user_account_by_username.side_effect = (
+            UserAccountUsernameNotFoundError(username=account.username)
+        )
+    with patch("asyncio.create_task"):
+        asset = await service.create_asset_file(
+            content="asset",
+            name="asset.txt",
+            user_account_id=account.user_account_id,
+        )
+    stored_data = dict(asset.data)
+    serialized = await asset.to_json()
+    expected = (
+        {
+            "user_account_id": str(account.user_account_id),
+            "username": account.username,
+            "role": account.role,
+        }
+        if account_exists
+        else None
+    )
+    assert serialized["data"]["resolved_user_account"] == expected
+    assert asset.data == stored_data
+    assert "private-password" not in str(serialized)
+    user_accounts_service.get_user_account_by_username.assert_awaited_once_with(
+        username=account.username
+    )
+
+
+async def test_asset_without_account_serializes_without_lookup(
+    service, user_accounts_service
+):
+    with patch("asyncio.create_task"):
+        asset = await service.create_asset_file(content="asset", name="asset.txt")
+    assert await asset.resolve_user_account() is None
+    assert (await asset.to_json())["data"]["resolved_user_account"] is None
+    user_accounts_service.get_user_account_by_username.assert_not_awaited()

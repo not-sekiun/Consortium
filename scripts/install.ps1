@@ -5,10 +5,12 @@
     Installs the prerequisites for a manual Consortium install on Windows using winget.
 
 .DESCRIPTION
-    Checks for Python 3.14 or newer, Git, uv and Docker Desktop, and whether the Docker
-    engine is currently running. Reports what was found and what is missing, asks for
-    permission before changing anything, then installs the missing tools with winget.
-    Once the prerequisites are in place it offers to run 'uv sync --all-packages' in the
+    Checks for Python 3.14 or newer, Git, uv, PostgreSQL (and whether the PostgreSQL
+    service is running), and Docker Desktop (and whether the Docker engine is currently
+    running). Reports what was found and what is missing, asks for permission before
+    changing anything, then installs the missing tools with winget. Once PostgreSQL is
+    running it offers to create the default 'consortium' role and database, and once the
+    prerequisites are in place it offers to run 'uv sync --all-packages' in the
     repository root to install the framework and bundled component dependencies.
 
 .PARAMETER Yes
@@ -235,6 +237,36 @@ function Get-DockerDesktopPath {
     return $null
 }
 
+function Get-PostgresBinPath {
+    $psql = Get-UsableCommand -Name 'psql'
+    if ($psql) { return (Split-Path -Parent $psql.Source) }
+
+    $roots = @(
+        (Join-Path $env:ProgramFiles 'PostgreSQL'),
+        (Join-Path ${env:ProgramFiles(x86)} 'PostgreSQL')
+    )
+    foreach ($root in $roots) {
+        if (-not $root -or -not (Test-Path -LiteralPath $root)) { continue }
+        $versions = @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue |
+            Sort-Object {
+                if ($_.Name -match '^\d+$') { [int]$_.Name } else { 0 }
+            } -Descending)
+        foreach ($dir in $versions) {
+            $binDir = Join-Path $dir.FullName 'bin'
+            if (Test-Path -LiteralPath (Join-Path $binDir 'psql.exe')) {
+                return $binDir
+            }
+        }
+    }
+    return $null
+}
+
+function Get-PostgresService {
+    return (Get-Service -Name 'postgresql*' -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending |
+        Select-Object -First 1)
+}
+
 function New-Requirements {
     return @(
         [pscustomobject]@{
@@ -258,6 +290,22 @@ function New-Requirements {
             Name     = 'uv'
             WingetId = 'astral-sh.uv'
             Service  = $false
+            Found    = $false
+            Detail   = ''
+        },
+        [pscustomobject]@{
+            Key      = 'postgres'
+            Name     = 'PostgreSQL'
+            WingetId = 'PostgreSQL.PostgreSQL.18'
+            Service  = $false
+            Found    = $false
+            Detail   = ''
+        },
+        [pscustomobject]@{
+            Key      = 'postgres-service'
+            Name     = 'PostgreSQL svc'
+            WingetId = $null
+            Service  = $true
             Found    = $false
             Detail   = ''
         },
@@ -299,6 +347,59 @@ function Update-Requirements {
                 $version = Get-ToolVersion -Name 'uv'
                 $requirement.Found = [bool]$version
                 $requirement.Detail = if ($version) { $version } else { 'not found' }
+            }
+            'postgres' {
+                $version = Get-ToolVersion -Name 'psql'
+                if ($version) {
+                    $requirement.Found = $true
+                    $requirement.Detail = $version
+                } else {
+                    $binDir = Get-PostgresBinPath
+                    if ($binDir) {
+                        $psqlPath = Join-Path $binDir 'psql.exe'
+                        try {
+                            $output = (& $psqlPath --version 2>&1 | Out-String)
+                            $line = ($output -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 1)
+                        } catch {
+                            $line = $null
+                        }
+                        $requirement.Found = $true
+                        $requirement.Detail = if ($line) { "$($line.Trim()) (not on PATH)" } else { "installed at $binDir (not on PATH)" }
+                    } else {
+                        $requirement.Found = $false
+                        $requirement.Detail = 'not found'
+                    }
+                }
+            }
+            'postgres-service' {
+                $service = Get-PostgresService
+                $binDir = Get-PostgresBinPath
+                if (-not $service -and -not $binDir) {
+                    $requirement.Found = $false
+                    $requirement.Detail = 'not running (PostgreSQL is not installed)'
+                } elseif ($service -and $service.Status -eq 'Running') {
+                    $requirement.Found = $true
+                    $requirement.Detail = "running ($($service.Name))"
+                } elseif ($binDir -and (Test-Path -LiteralPath (Join-Path $binDir 'pg_isready.exe'))) {
+                    $previousErrorAction = $ErrorActionPreference
+                    $ErrorActionPreference = 'Continue'
+                    try {
+                        & (Join-Path $binDir 'pg_isready.exe') -h 127.0.0.1 -p 5432 > $null 2>&1
+                        $pgReadyExit = $LASTEXITCODE
+                    } finally {
+                        $ErrorActionPreference = $previousErrorAction
+                    }
+                    if ($pgReadyExit -eq 0) {
+                        $requirement.Found = $true
+                        $requirement.Detail = 'running'
+                    } else {
+                        $requirement.Found = $false
+                        $requirement.Detail = 'not running'
+                    }
+                } else {
+                    $requirement.Found = $false
+                    $requirement.Detail = 'not running'
+                }
             }
             'docker' {
                 $version = Get-ToolVersion -Name 'docker'
@@ -405,6 +506,115 @@ function Install-WithWinget {
     }
 }
 
+function Start-PostgresService {
+    $service = Get-PostgresService
+    if (-not $service) {
+        Write-Fail 'PostgreSQL Windows service not found, start PostgreSQL by hand'
+        return $false
+    }
+    if ($service.Status -eq 'Running') {
+        Write-Ok "PostgreSQL service '$($service.Name)' is already running"
+        return $true
+    }
+    Write-Host "  > Start-Service -Name $($service.Name)" -ForegroundColor DarkGray
+    try {
+        Start-Service -Name $service.Name -ErrorAction Stop
+        Write-Ok "PostgreSQL service '$($service.Name)' started"
+        return $true
+    } catch {
+        Write-Fail "could not start PostgreSQL service '$($service.Name)': $($_.Exception.Message)"
+        Write-Note "Start it from an elevated terminal with: Start-Service $($service.Name)"
+        return $false
+    }
+}
+
+function Invoke-PsqlAdmin {
+    param(
+        [string]$PsqlPath,
+        [string]$Sql,
+        [string]$Password = $null
+    )
+
+    $hadPassword = Test-Path Env:PGPASSWORD
+    $previousPassword = if ($hadPassword) { $env:PGPASSWORD } else { $null }
+    $previousErrorAction = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        if ($null -ne $Password) { $env:PGPASSWORD = $Password }
+        $output = (& $PsqlPath -U postgres -h 127.0.0.1 -d postgres -w -v ON_ERROR_STOP=1 -tAc $Sql 2>&1 | Out-String)
+        return [pscustomobject]@{
+            ExitCode = $LASTEXITCODE
+            Output   = $output.Trim()
+        }
+    } finally {
+        $ErrorActionPreference = $previousErrorAction
+        if ($hadPassword) {
+            $env:PGPASSWORD = $previousPassword
+        } else {
+            Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Initialize-PostgresDatabase {
+    Write-Heading 'Setting up default PostgreSQL database'
+    $binDir = Get-PostgresBinPath
+    if (-not $binDir) {
+        Write-Fail 'psql.exe was not found, skipping database setup'
+        return $false
+    }
+    $psqlPath = Join-Path $binDir 'psql.exe'
+    $password = $null
+
+    $probe = Invoke-PsqlAdmin -PsqlPath $psqlPath -Sql 'SELECT 1'
+    if ($probe.ExitCode -ne 0) {
+        if (-not $Yes -and [Environment]::UserInteractive) {
+            $secure = Read-Host -AsSecureString "Enter PostgreSQL 'postgres' superuser password"
+            $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+            try {
+                $password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+            } finally {
+                [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+            }
+            $probe = Invoke-PsqlAdmin -PsqlPath $psqlPath -Sql 'SELECT 1' -Password $password
+        }
+        if ($probe.ExitCode -ne 0) {
+            Write-Miss "could not authenticate to PostgreSQL as 'postgres' (set PGPASSWORD or run manually):"
+            Write-Note "CREATE ROLE consortium WITH LOGIN PASSWORD 'consortium';"
+            Write-Note "CREATE DATABASE consortium OWNER consortium;"
+            return $false
+        }
+    }
+
+    $roleCheck = Invoke-PsqlAdmin -PsqlPath $psqlPath -Sql "SELECT 1 FROM pg_roles WHERE rolname = 'consortium'" -Password $password
+    if ($roleCheck.ExitCode -eq 0 -and $roleCheck.Output -eq '1') {
+        Write-Ok "PostgreSQL role 'consortium' already exists"
+    } else {
+        Write-Host "  > CREATE ROLE consortium WITH LOGIN PASSWORD 'consortium';" -ForegroundColor DarkGray
+        $createRole = Invoke-PsqlAdmin -PsqlPath $psqlPath -Sql "CREATE ROLE consortium WITH LOGIN PASSWORD 'consortium';" -Password $password
+        if ($createRole.ExitCode -ne 0) {
+            Write-Fail "failed to create PostgreSQL role 'consortium': $($createRole.Output)"
+            return $false
+        }
+        Write-Ok "created PostgreSQL role 'consortium'"
+    }
+
+    $dbCheck = Invoke-PsqlAdmin -PsqlPath $psqlPath -Sql "SELECT 1 FROM pg_database WHERE datname = 'consortium'" -Password $password
+    if ($dbCheck.ExitCode -eq 0 -and $dbCheck.Output -eq '1') {
+        Write-Ok "PostgreSQL database 'consortium' already exists"
+    } else {
+        Write-Host "  > CREATE DATABASE consortium OWNER consortium;" -ForegroundColor DarkGray
+        $createDb = Invoke-PsqlAdmin -PsqlPath $psqlPath -Sql "CREATE DATABASE consortium OWNER consortium;" -Password $password
+        if ($createDb.ExitCode -ne 0) {
+            Write-Fail "failed to create PostgreSQL database 'consortium': $($createDb.Output)"
+            return $false
+        }
+        Write-Ok "created PostgreSQL database 'consortium'"
+    }
+
+    return $true
+}
+
 function Start-DockerDesktop {
     $path = Get-DockerDesktopPath
     if (-not $path) {
@@ -478,13 +688,17 @@ if ($CheckOnly) {
 }
 
 if ($missing.Count -gt 0) {
-    # the engine is started rather than installed, and only once docker itself is present
+    # services are started rather than installed, and only once their packages are present
     $toInstall = @($missing | Where-Object { $_.WingetId })
+    $startPostgres = [bool]($missing | Where-Object { $_.Key -eq 'postgres-service' })
     $startEngine = [bool]($missing | Where-Object { $_.Key -eq 'docker-engine' })
 
     Write-Heading 'Planned actions'
     foreach ($requirement in $toInstall) {
         Write-Note "install $($requirement.Name) : winget install --id $($requirement.WingetId) --exact --source winget"
+    }
+    if ($startPostgres) {
+        Write-Note 'start the PostgreSQL Windows service so the database is available'
     }
     if ($startEngine) {
         Write-Note 'start Docker Desktop so the engine is available'
@@ -504,6 +718,11 @@ if ($missing.Count -gt 0) {
 
     Update-SessionPath
 
+    if ($startPostgres) {
+        Write-Heading 'Starting the PostgreSQL service'
+        Start-PostgresService | Out-Null
+    }
+
     if ($startEngine) {
         Write-Heading 'Starting the Docker engine'
         Start-DockerDesktop | Out-Null
@@ -521,6 +740,7 @@ if ($missing.Count -gt 0) {
 }
 
 $stillMissingTools = @($requirements | Where-Object { -not $_.Found -and -not $_.Service })
+$postgresDown = [bool]($requirements | Where-Object { $_.Key -eq 'postgres-service' -and -not $_.Found })
 $engineDown = [bool]($requirements | Where-Object { $_.Key -eq 'docker-engine' -and -not $_.Found })
 
 if ($stillMissingTools.Count -gt 0) {
@@ -534,6 +754,15 @@ if ($stillMissingTools.Count -gt 0) {
     exit 1
 }
 
+if (-not $postgresDown) {
+    Write-Host ''
+    if (Confirm-Action "Create default PostgreSQL role and database ('consortium') if missing?") {
+        Initialize-PostgresDatabase | Out-Null
+    } else {
+        Write-Note "skipped, create PostgreSQL role/database 'consortium' or update data\server\server_config.json before starting the server"
+    }
+}
+
 if (-not $SkipSync) {
     Write-Host ''
     if (Confirm-Action "Run 'uv sync --all-packages' in $script:RepoRoot now?") {
@@ -545,6 +774,12 @@ if (-not $SkipSync) {
 
 Write-Heading 'Result'
 Write-Ok 'all prerequisites are present'
+if ($postgresDown) {
+    Write-Miss 'the PostgreSQL service is not running'
+    Write-Note 'Start the PostgreSQL Windows service (for example via services.msc) before'
+    Write-Note 'starting the server. Until PostgreSQL is reachable, the server will fall back'
+    Write-Note 'to an in-memory SQLite database whose data is not persisted across restarts.'
+}
 if ($engineDown) {
     Write-Miss 'the Docker engine is not running'
     Write-Note 'Start Docker Desktop before using an agent generator that compiles its payload'

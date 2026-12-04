@@ -32,6 +32,7 @@ tools/defaults.txt
 .claude/
 .codex/
 .codex_tmp/
+.worktrees/
 CLAUDE.md
 AGENTS.md
 .env

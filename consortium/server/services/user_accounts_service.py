@@ -1,6 +1,6 @@
+import asyncio
 import functools
 import json
-import pathlib
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -9,18 +9,22 @@ from loguru import logger
 from pydantic import ValidationError
 
 from consortium.server.database.user_accounts_database import UserAccountsDatabase
+from consortium.server.exceptions.database_exceptions.base_database_exception import (
+    BaseDatabaseError,
+    DatabaseIntegrityError,
+)
 from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
     EmptyUserAccountPasswordError,
     EmptyUserAccountUsernameError,
     InvalidUserAccountRoleError,
     UserAccountAuthenticationError,
     UserAccountIDNotFoundError,
+    UserAccountsDatabaseError,
     UserAccountsFileDuplicateUsernamesError,
     UserAccountsFileEncodingError,
     UserAccountsFileJSONError,
     UserAccountsFileSchemaError,
     UserAccountsFileSystemError,
-    UserAccountsServiceError,
     UserAccountUsernameAlreadyExistsError,
     UserAccountUsernameNotFoundError,
 )
@@ -32,7 +36,6 @@ from consortium.server.models.user_account_models import (
 from consortium.server.services.authorization_service import AuthorizationService
 from consortium.server.services.logging_service import LoggingService
 from consortium.server.utils import (
-    atomic_write_bytes,
     format_validation_error,
     log_and_propagate_error_on_service_method,
     normalize_uuid,
@@ -43,9 +46,8 @@ if TYPE_CHECKING:
     from consortium.server.services.users_service import UsersService
 
 # This module reports every filesystem fault through `UserAccountsFileSystemError`, so the
-# error type is bound once here rather than repeated at each call site. Decoding and
-# encoding failures are caught separately at the two call sites: they describe the file's
-# text rather than the filesystem operation carrying it.
+# error type is bound once here rather than repeated at each call site. Decoding
+# failures describe the file's text rather than the filesystem operation carrying it.
 _wrap_filesystem_errors = functools.partial(
     wrap_filesystem_errors,
     UserAccountsFileSystemError,
@@ -55,18 +57,19 @@ _wrap_filesystem_errors = functools.partial(
 class UserAccountsService:
     def __init__(
         self,
-        user_accounts_json_file: pathlib.Path,
         authorization_service: AuthorizationService,
         users_service: UsersService,
         logging_service: LoggingService,
         user_accounts_database: UserAccountsDatabase,
     ) -> None:
-        self._user_accounts_json_file = user_accounts_json_file
         self._authorization_service = authorization_service
         self._users_service = users_service
         self._logging_service = logging_service
         self._user_accounts_database = user_accounts_database
-        self._user_accounts = {}
+        # Serializes account mutations and credential verification with in-memory
+        # session updates/revocations so concurrent requests cannot apply stale
+        # privileges to live sessions or race login against revocation.
+        self._account_lock = asyncio.Lock()
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
@@ -79,7 +82,7 @@ class UserAccountsService:
         return "UserAccountsService()"
 
     @log_and_propagate_error_on_service_method
-    def get_user_account_by_user_account_id(
+    async def get_user_account_by_user_account_id(
         self,
         user_account_id: str | uuid.UUID,
     ) -> UserAccountModel:
@@ -93,21 +96,29 @@ class UserAccountsService:
 
         Raises:
             UserAccountIDNotFoundError: If no user account with the given ID exists.
+            UserAccountsDatabaseError: If retrieving the account from the database fails.
         """
-        user_account_id = normalize_uuid(user_account_id)
-
         try:
-            user_account = self._user_accounts[user_account_id]
-        except KeyError:
+            user_account = (
+                await self._user_accounts_database.get_user_account_by_user_account_id(
+                    user_account_id=user_account_id,
+                )
+            )
+        except BaseDatabaseError as exc:
+            raise UserAccountsDatabaseError(
+                operation="retrieve the user account",
+                underlying_error=exc.message,
+            ) from exc
+        if user_account is None:
             raise UserAccountIDNotFoundError(
-                user_account_id=user_account_id,
-            ) from None
+                user_account_id=normalize_uuid(value=user_account_id),
+            )
 
         self._logger.debug("Retrieved user account: {!r}", user_account)
         return user_account
 
     @log_and_propagate_error_on_service_method
-    def get_user_account_by_username(self, username: str) -> UserAccountModel:
+    async def get_user_account_by_username(self, username: str) -> UserAccountModel:
         """Returns a user account by its username.
 
         Args:
@@ -119,21 +130,43 @@ class UserAccountsService:
         Raises:
             UserAccountUsernameNotFoundError: If no user account with the given username
                 exists.
+            UserAccountsDatabaseError: If retrieving the account from the database fails.
         """
-        for user_account in self._user_accounts.values():
-            if user_account.username == username:
-                self._logger.debug("Retrieved user account: {!r}", user_account)
-                return user_account
-        raise UserAccountUsernameNotFoundError(username=username)
+        try:
+            user_account = (
+                await self._user_accounts_database.get_user_account_by_username(
+                    username=username,
+                )
+            )
+        except BaseDatabaseError as exc:
+            raise UserAccountsDatabaseError(
+                operation="retrieve the user account",
+                underlying_error=exc.message,
+            ) from exc
+        if user_account is None:
+            raise UserAccountUsernameNotFoundError(username=username)
+        self._logger.debug("Retrieved user account: {!r}", user_account)
+        return user_account
 
     @log_and_propagate_error_on_service_method
-    def get_all_user_accounts(self) -> list[UserAccountModel]:
+    async def get_all_user_accounts(self) -> list[UserAccountModel]:
         """Returns all registered user accounts.
 
         Returns:
             A list of all user accounts. Empty if none exist.
+
+        Raises:
+            UserAccountsDatabaseError: If retrieving accounts from the database fails.
         """
-        all_user_accounts = list(self._user_accounts.values())
+        try:
+            all_user_accounts = (
+                await self._user_accounts_database.get_all_user_accounts()
+            )
+        except BaseDatabaseError as exc:
+            raise UserAccountsDatabaseError(
+                operation="retrieve all user accounts",
+                underlying_error=exc.message,
+            ) from exc
         self._logger.debug(
             "Retrieved all user accounts ({} user account(s) retrieved)",
             len(all_user_accounts),
@@ -141,13 +174,13 @@ class UserAccountsService:
         return all_user_accounts
 
     @log_and_propagate_error_on_service_method
-    def create_user_account(
+    async def create_user_account(
         self,
         username: str,
         password: str,
         role: str,
     ) -> UserAccountModel:
-        """Creates a new user account and adds it to the in-memory registry.
+        """Creates a new user account and persists it in the database.
 
         Args:
             username: The username for the new account. Must be non-empty and
@@ -164,6 +197,7 @@ class UserAccountsService:
             InvalidUserAccountRoleError: If `role` is not a valid user role value.
             UserAccountUsernameAlreadyExistsError: If an account with the given username
                 already exists.
+            UserAccountsDatabaseError: If creating the account in the database fails.
         """
         if not username:
             raise EmptyUserAccountUsernameError._during_user_account_creation()
@@ -171,24 +205,31 @@ class UserAccountsService:
             raise EmptyUserAccountPasswordError._during_user_account_creation()
         if role not in self._authorization_service.get_all_roles():
             raise InvalidUserAccountRoleError._during_user_account_creation(role=role)
-        for user_account in self.get_all_user_accounts():
-            if user_account.username == username:
-                raise UserAccountUsernameAlreadyExistsError._during_user_account_creation(
-                    username=username,
-                )
-
         user_account = UserAccountModel(
             username=username,
             password=password,
             role=role,
         )
-        self._user_accounts[str(user_account.user_account_id)] = user_account
+        async with self._account_lock:
+            try:
+                user_account = await self._user_accounts_database.create_user_account(
+                    user_account_model=user_account,
+                )
+            except DatabaseIntegrityError:
+                raise UserAccountUsernameAlreadyExistsError._during_user_account_creation(
+                    username=username,
+                ) from None
+            except BaseDatabaseError as exc:
+                raise UserAccountsDatabaseError(
+                    operation="create the user account",
+                    underlying_error=exc.message,
+                ) from exc
         self._logger.info("Created new user account: {}", user_account)
 
         return user_account
 
     @log_and_propagate_error_on_service_method
-    def update_user_account_by_user_account_id(
+    async def update_user_account_by_user_account_id(
         self,
         user_account_id: str | uuid.UUID,
         username: str | None = None,
@@ -222,90 +263,123 @@ class UserAccountsService:
             InvalidUserAccountRoleError: If `role` is not a valid user role value.
             UserAccountUsernameAlreadyExistsError: If a different account already has
                 the given username.
+            UserAccountsDatabaseError: If retrieving or updating the account in the
+                database fails.
         """
-        # Calling the `get_user_account_by_user_account_id()` method will implicitly
-        # check to see if the user account ID is valid.
-        user_account = self.get_user_account_by_user_account_id(
-            user_account_id=user_account_id,
-        )
+        async with self._account_lock:
+            # Calling the `get_user_account_by_user_account_id()` method will implicitly
+            # check to see if the user account ID is valid.
+            user_account = await self.get_user_account_by_user_account_id(
+                user_account_id=user_account_id,
+            )
 
-        # Validate every supplied field before changing the account so a failed update
-        # cannot leave an earlier field mutated.
-        if username is not None:
-            if not username:
-                raise EmptyUserAccountUsernameError._during_user_account_modification(
-                    user_account_str=str(user_account),
-                )
-            if username != user_account.username:
-                for existing_user_account in self.get_all_user_accounts():
-                    # The account being updated is excluded: the check means that no
-                    # *other* account may hold this username. Scanning every account
-                    # meant an account always found itself and reported a conflict with
-                    # itself, so re-submitting an account's own username failed.
-                    is_same_account = (
-                        existing_user_account.user_account_id
-                        == user_account.user_account_id
+            # Validate every supplied field before changing the account so a failed
+            # update cannot leave an earlier field mutated.
+            if username is not None:
+                if not username:
+                    raise EmptyUserAccountUsernameError._during_user_account_modification(
+                        user_account_str=str(user_account),
                     )
-                    if is_same_account:
-                        continue
-                    if existing_user_account.username == username:
-                        raise UserAccountUsernameAlreadyExistsError._during_user_account_modification(
+                if username != user_account.username:
+                    try:
+                        existing_user_account = await self._user_accounts_database.get_user_account_by_username(
                             username=username,
-                            user_account_str=str(user_account),
                         )
-        if password is not None:
-            if not password:
-                raise EmptyUserAccountPasswordError._during_user_account_modification(
-                    user_account_str=str(user_account),
-                )
-        if role is not None:
-            if role not in self._authorization_service.get_all_roles():
-                raise InvalidUserAccountRoleError._during_user_account_modification(
-                    role=role,
-                    user_account_str=str(user_account),
-                )
+                    except BaseDatabaseError as exc:
+                        raise UserAccountsDatabaseError(
+                            operation="retrieve the user account",
+                            underlying_error=exc.message,
+                        ) from exc
+                    if (
+                        existing_user_account is not None
+                        and existing_user_account.user_account_id
+                        != user_account.user_account_id
+                    ):
+                        raise UserAccountUsernameAlreadyExistsError._during_user_account_modification(
+                            user_account_str=str(user_account),
+                            username=username,
+                        )
+            if password is not None:
+                if not password:
+                    raise EmptyUserAccountPasswordError._during_user_account_modification(
+                        user_account_str=str(user_account),
+                    )
+            if role is not None:
+                if role not in self._authorization_service.get_all_roles():
+                    raise InvalidUserAccountRoleError._during_user_account_modification(
+                        user_account_str=str(user_account),
+                        role=role,
+                    )
 
-        # TODO: Add event firing
-        if username is not None and username != user_account.username:
-            old_username = user_account.username
-            user_account.username = username
+            username_changed = (
+                username is not None and username != user_account.username
+            )
+            password_changed = (
+                password is not None and password != user_account.password
+            )
+            role_changed = role is not None and role != user_account.role
+            updated_user_account = user_account
+            if username_changed or password_changed or role_changed:
+                try:
+                    updated_user_account = await self._user_accounts_database.update_user_account_by_user_account_id(
+                        user_account_id=user_account.user_account_id,
+                        username=username if username_changed else None,
+                        password=password if password_changed else None,
+                        role=role if role_changed else None,
+                    )
+                except DatabaseIntegrityError as exc:
+                    if username is not None:
+                        raise UserAccountUsernameAlreadyExistsError._during_user_account_modification(
+                            user_account_str=str(user_account),
+                            username=username,
+                        ) from None
+                    raise UserAccountsDatabaseError(
+                        operation="update the user account",
+                        underlying_error=exc.message,
+                    ) from exc
+                except BaseDatabaseError as exc:
+                    raise UserAccountsDatabaseError(
+                        operation="update the user account",
+                        underlying_error=exc.message,
+                    ) from exc
+                if updated_user_account is None:
+                    raise UserAccountIDNotFoundError(
+                        user_account_id=normalize_uuid(value=user_account_id),
+                    )
+                for active_user in self._users_service.get_users_by_user_account_id(
+                    user_account_id=updated_user_account.user_account_id,
+                ):
+                    active_user.user_account = updated_user_account
+
+        if username_changed:
             self._logger.info(
                 "Updated username for user account {} from '{}' to '{}'",
-                user_account,
-                old_username,
+                updated_user_account,
+                user_account.username,
                 username,
             )
-        if password is not None and password != user_account.password:
-            old_password = user_account.password
-            user_account.password = password
-            # Passwords are logged only when secret logging is explicitly enabled;
-            # otherwise both values are redacted. repr=False does not help here because
-            # these are interpolated directly, not through the model's repr.
+        if password_changed:
             self._logger.info(
                 "Updated password for user account {} from '{}' to '{}'",
-                user_account,
-                self._logging_service.secret(old_password),
-                self._logging_service.secret(password),
+                updated_user_account,
+                self._logging_service.secret(value=user_account.password),
+                self._logging_service.secret(value=password),
             )
-        if role is not None:
-            if role != user_account.role:
-                old_role = user_account.role
-                user_account.role = role
-                self._logger.info(
-                    "Updated role for {} from '{}' to '{}'",
-                    user_account,
-                    old_role,
-                    role,
-                )
-
-        return user_account
+        if role_changed:
+            self._logger.info(
+                "Updated role for {} from '{}' to '{}'",
+                updated_user_account,
+                user_account.role,
+                role,
+            )
+        return updated_user_account
 
     @log_and_propagate_error_on_service_method
-    def delete_user_account_by_user_account_id(
+    async def delete_user_account_by_user_account_id(
         self,
         user_account_id: str | uuid.UUID,
     ) -> None:
-        """Deletes a user account from the in-memory registry.
+        """Deletes a user account from the database.
 
         All active sessions for the account are revoked.
 
@@ -314,21 +388,34 @@ class UserAccountsService:
 
         Raises:
             UserAccountIDNotFoundError: If no user account with the given ID exists.
+            UserAccountsDatabaseError: If retrieving or deleting the account in the
+                database fails.
         """
-        user_account = self.get_user_account_by_user_account_id(
-            user_account_id=user_account_id,
-        )
-        deleted_user_account = self._user_accounts.pop(
-            str(user_account.user_account_id)
-        )
-        self._users_service.delete_users_by_user_account_id(
-            user_account_id=deleted_user_account.user_account_id,
-        )
-        self._logger.info("Deleted user account: {}", deleted_user_account)
-        self._logger.debug("- {!r}", deleted_user_account)
+        async with self._account_lock:
+            user_account = await self.get_user_account_by_user_account_id(
+                user_account_id=user_account_id,
+            )
+            try:
+                deleted = await self._user_accounts_database.delete_user_account_by_user_account_id(
+                    user_account_id=user_account.user_account_id,
+                )
+            except BaseDatabaseError as exc:
+                raise UserAccountsDatabaseError(
+                    operation="delete the user account",
+                    underlying_error=exc.message,
+                ) from exc
+            if not deleted:
+                raise UserAccountIDNotFoundError(
+                    user_account_id=normalize_uuid(value=user_account_id),
+                )
+            self._users_service.delete_users_by_user_account_id(
+                user_account_id=user_account.user_account_id,
+            )
+        self._logger.info("Deleted user account: {}", user_account)
+        self._logger.debug("- {!r}", user_account)
 
     @log_and_propagate_error_on_service_method
-    def authenticate_user_account_credentials(
+    async def authenticate_user_account_credentials(
         self,
         username: str,
         password: str,
@@ -345,27 +432,28 @@ class UserAccountsService:
         Raises:
             UserAccountAuthenticationError: If the username does not exist or the
                 password does not match.
+            UserAccountsDatabaseError: If retrieving the account from the database fails.
         """
-        existing_usernames = [
-            user_account.username for user_account in self.get_all_user_accounts()
-        ]
-        try:
-            user_account = self.get_user_account_by_username(username=username)
-        except UserAccountUsernameNotFoundError:
-            raise UserAccountAuthenticationError() from None
-        if username not in existing_usernames or user_account.password != password:
-            raise UserAccountAuthenticationError()
+        async with self._account_lock:
+            try:
+                user_account = await self.get_user_account_by_username(
+                    username=username
+                )
+            except UserAccountUsernameNotFoundError:
+                raise UserAccountAuthenticationError() from None
+            if user_account.password != password:
+                raise UserAccountAuthenticationError()
 
         self._logger.debug("Authenticated user account: {!r}", user_account)
 
         return user_account
 
     @log_and_propagate_error_on_service_method
-    def load_user_accounts_from_user_accounts_file(
+    async def load_user_accounts_from_user_accounts_file(
         self,
         user_accounts_filepath: Path,
     ) -> list[UserAccountModel]:
-        """Reads user accounts from a JSON file and adds them to the in-memory registry.
+        """Reads user accounts from a JSON file and persists them in the database.
 
         Delegates parsing to `read_user_accounts_from_user_accounts_file` and then
         registers each parsed account.
@@ -391,17 +479,33 @@ class UserAccountsService:
                 with an already-registered account.
             UserAccountsFileDuplicateUsernamesError: If the file itself contains
                 duplicate usernames.
+            UserAccountsDatabaseError: If checking existing accounts or creating accounts
+                in the database fails.
         """
-        new_user_accounts = self.read_user_accounts_from_user_accounts_file(
-            user_accounts_filepath=user_accounts_filepath,
-        )
-        for user_account in new_user_accounts:
-            self._user_accounts[str(user_account.user_account_id)] = user_account
-            self._logger.debug("Loaded user account: {!r}", user_account)
-        return new_user_accounts
+        async with self._account_lock:
+            new_user_accounts = await self.read_user_accounts_from_user_accounts_file(
+                user_accounts_filepath=user_accounts_filepath,
+            )
+            for user_account in new_user_accounts:
+                try:
+                    await self._user_accounts_database.create_user_account(
+                        user_account_model=user_account,
+                    )
+                except DatabaseIntegrityError:
+                    raise UserAccountUsernameAlreadyExistsError._during_user_accounts_file_loading(
+                        path=str(user_accounts_filepath),
+                        username=user_account.username,
+                    ) from None
+                except BaseDatabaseError as exc:
+                    raise UserAccountsDatabaseError(
+                        operation="create the user account",
+                        underlying_error=exc.message,
+                    ) from exc
+                self._logger.debug("Loaded user account: {!r}", user_account)
+            return new_user_accounts
 
     @log_and_propagate_error_on_service_method
-    def read_user_accounts_from_user_accounts_file(
+    async def read_user_accounts_from_user_accounts_file(
         self,
         user_accounts_filepath: Path,
     ) -> list[UserAccountModel]:
@@ -432,6 +536,8 @@ class UserAccountsService:
                 with an already-registered account.
             UserAccountsFileDuplicateUsernamesError: If the file itself contains
                 duplicate usernames.
+            UserAccountsDatabaseError: If retrieving existing accounts from the database
+                fails.
         """
         # A missing file is deliberately left to `open()` below: `FileNotFoundError` is
         # self-explanatory once wrapped, and checking first would only add a syscall and a
@@ -481,7 +587,7 @@ class UserAccountsService:
         except ValidationError as exc:
             raise UserAccountsFileSchemaError(
                 path=str(user_accounts_filepath),
-                validation_error_message=format_validation_error(exc),
+                validation_error_message=format_validation_error(exc=exc),
             ) from None
 
         # Roles are validated separately from the file's own shape because the valid set
@@ -492,7 +598,7 @@ class UserAccountsService:
         valid_roles = self._authorization_service.get_all_roles()
 
         existing_usernames = [
-            user_account.username for user_account in self.get_all_user_accounts()
+            user_account.username for user_account in await self.get_all_user_accounts()
         ]
         new_usernames = []
         new_user_accounts = []
@@ -512,17 +618,10 @@ class UserAccountsService:
             )
             if new_user_account.username in existing_usernames:
                 raise UserAccountUsernameAlreadyExistsError._during_user_accounts_file_loading(
-                    username=new_user_account.username,
                     path=str(user_accounts_filepath),
+                    username=new_user_account.username,
                 )
-            # Distinct from the check above: that one catches a username the registry
-            # already holds, this one catches the same username appearing twice within
-            # this file. `existing_usernames` is snapshotted before the loop and is
-            # never extended, so without tracking the usernames read so far the second
-            # occurrence would pass both checks. It has to be rejected rather than
-            # deduplicated because every entry becomes a `UserAccountModel` with its own
-            # ID, so two entries sharing a username produce two real accounts, and only
-            # the first is ever reachable by username lookup.
+            # Reject duplicates within the file before loading any accounts into the DB.
             if new_user_account.username in new_usernames:
                 raise UserAccountsFileDuplicateUsernamesError(
                     path=str(user_accounts_filepath),
@@ -537,173 +636,3 @@ class UserAccountsService:
             len(new_user_accounts),
         )
         return new_user_accounts
-
-    @log_and_propagate_error_on_service_method
-    def write_user_accounts_to_user_accounts_file(
-        self,
-        user_accounts_filepath: Path,
-    ) -> int:
-        """Serializes and writes all registered user accounts to a JSON file.
-
-        Args:
-            user_accounts_filepath: Path to the file to write accounts to.
-
-        Returns:
-            The number of bytes written.
-
-        Raises:
-            UserAccountsFileSystemError: If the file cannot be written, for example
-                because the process lacks write permission, the path points to a
-                directory, or the disk is full.
-        """
-        if user_accounts_filepath.is_dir():
-            raise UserAccountsFileSystemError._path_is_a_directory(
-                operation="write the user accounts file",
-                path=str(user_accounts_filepath),
-            )
-
-        self._logger.debug("Writing user accounts to: {}", user_accounts_filepath)
-
-        serializable_user_accounts = []
-        for user_account in self.get_all_user_accounts():
-            self._logger.debug("Writing user account: {}", user_account)
-            serializable_user_accounts.append(
-                {
-                    "username": user_account.username,
-                    "password": user_account.password,
-                    "role": user_account.role,
-                },
-            )
-
-        # Data is guaranteed to be JSON serializable at this point.
-        data = json.dumps(serializable_user_accounts, indent=4)
-
-        # Encoded here and written as bytes rather than handed to a text mode file, so
-        # that the returned count is the number of bytes that actually reached the disk.
-        # A text mode write returns characters, and on a platform that translates newlines
-        # it writes more bytes than it reports: this file is 96 characters but 102 bytes
-        # on Windows, because each of the six `\n` separators becomes `\r\n`. Writing
-        # bytes also makes the file byte identical whatever host produced it, which is the
-        # same reason the read path pins its encoding.
-        #
-        # The encode itself cannot fail: `json.dumps` defaults to `ensure_ascii=True`, so
-        # `data` is always pure ASCII. That is also why there is no `UnicodeEncodeError`
-        # counterpart to the decode handling on the read path. Passing
-        # `ensure_ascii=False` would change both facts.
-        encoded_data = data.encode("utf-8")
-
-        with _wrap_filesystem_errors(
-            operation="write the user accounts file",
-            path=user_accounts_filepath,
-        ):
-            # Written atomically so an interrupted write cannot corrupt the accounts file.
-            number_of_bytes_written = atomic_write_bytes(
-                user_accounts_filepath, encoded_data
-            )
-
-        self._logger.debug(
-            "Wrote user accounts to user accounts file ({} byte(s) written)",
-            number_of_bytes_written,
-        )
-        return number_of_bytes_written
-
-    @log_and_propagate_error_on_service_method
-    def load_framework_user_accounts(self) -> bool:
-        """Loads user accounts from the framework's configured user accounts file.
-
-        Every failure this can encounter is a `UserAccountsServiceError`, so all of them
-        are logged and reported through the return value rather than raised. Callers that
-        need the server to react to a failed load have to check that return value: it is
-        the only signal, and a `False` leaves the service with no accounts registered.
-
-        Returns:
-            `True` if accounts were loaded successfully, `False` if a
-            `UserAccountsServiceError` occurred.
-        """
-        self._logger.debug("Loading framework user accounts...")
-
-        try:
-            loaded_user_accounts = self.load_user_accounts_from_user_accounts_file(
-                user_accounts_filepath=self._user_accounts_json_file,
-            )
-        except UserAccountsServiceError as exc:
-            self._logger.error(exc)
-            return False
-
-        for user_account in loaded_user_accounts:
-            self._logger.debug("Loaded user account: {}", user_account)
-        self._logger.debug(
-            "Loaded framework user accounts ({} user account(s) loaded)",
-            len(loaded_user_accounts),
-        )
-        return True
-
-    @log_and_propagate_error_on_service_method
-    def reload_framework_user_accounts(self) -> bool:
-        """Deletes all existing user accounts then reloads them from the framework's file.
-
-        Every failure this can encounter is a `UserAccountsServiceError`, so all of them
-        are logged and reported through the return value rather than raised. The existing
-        accounts are deleted before the reload is attempted, so a `False` leaves the
-        service with no accounts registered rather than with the previous set.
-
-        Returns:
-            `True` if accounts were reloaded successfully, `False` if a
-            `UserAccountsServiceError` occurred.
-        """
-        self._logger.debug("Reloading framework user accounts...")
-
-        try:
-            for user_account_id in list(self._user_accounts.keys()):
-                self.delete_user_account_by_user_account_id(
-                    user_account_id=user_account_id,
-                )
-            loaded_user_accounts = self.load_user_accounts_from_user_accounts_file(
-                user_accounts_filepath=self._user_accounts_json_file,
-            )
-        except UserAccountsServiceError as exc:
-            self._logger.error("{}: {}", exc.__class__.__name__, exc)
-            return False
-
-        for user_account in loaded_user_accounts:
-            self._logger.debug("Reloaded user account: {}", user_account)
-        self._logger.debug(
-            "Reloaded framework user accounts ({} user account(s) reloaded)",
-            len(loaded_user_accounts),
-        )
-        return True
-
-    @log_and_propagate_error_on_service_method
-    def write_framework_user_accounts(self) -> int:
-        """Writes all in-memory user accounts to the framework's configured user accounts file.
-
-        Failures propagate rather than being reported through the return value. A failed
-        write means the in-memory registry and the file have diverged and the change will
-        be lost on the next restart, which a caller that just accepted a change has to be
-        able to react to. `log_and_propagate_error_on_service_method` logs the error on
-        the way out, so nothing is lost by not catching it here.
-
-        Returns:
-            The number of bytes written.
-
-        Raises:
-            UserAccountsFileSystemError: If the file cannot be written, for example
-                because the process lacks write permission, the configured path points to
-                a directory, or the disk is full.
-        """
-        self._logger.debug("Writing framework user accounts...")
-
-        number_of_bytes_written = self.write_user_accounts_to_user_accounts_file(
-            user_accounts_filepath=self._user_accounts_json_file,
-        )
-
-        for user_account in self.get_all_user_accounts():
-            self._logger.debug(
-                "Wrote user account: {!r}",
-                user_account,
-            )
-        self._logger.debug(
-            "Wrote framework user accounts ({} byte(s) written)",
-            number_of_bytes_written,
-        )
-        return number_of_bytes_written

@@ -1,14 +1,20 @@
 # User Accounts
 
-By default, the server loads user account information from `data/server/user_accounts.json`.
-This file describes the credentials of every user account allowed to connect to the server
-over its REST API and Events WebSockets API, along with the role assigned to each account.
+User accounts are persisted in the configured SQL database, PostgreSQL by default. Set
+the connection URL in `data/server/server_config.json` or override it with
+`CONSORTIUM_DATABASE_URL` (see [Server Configuration](server-configuration.md)). Accounts
+hold the credentials and roles used to connect over the REST API and Events WebSockets API.
+
+At startup, `data/server/user_accounts.json` is used only as the initial seed file when
+the `user_accounts` table does not yet exist. Editing this file after the table exists,
+even if the table is empty, does not update the database. Account mutations through the
+API update the database and do not write back to `user_accounts.json`.
 
 !!! warning
     It is **highly recommended** to change the default user accounts before deploying the
     server to prevent unauthorized access.
 
-These are the default user accounts that are present.
+These are the default user accounts in the seed file.
 
 ```json title="user_accounts.json"
 [
@@ -51,11 +57,16 @@ are covered in [Roles and Permissions](roles-and-permissions.md).
 ## Session revocation
 
 Deleting a user account through the API immediately revokes all of its active sessions.
-Changing its role does the same, including promotions. Existing access tokens are then
-rejected with `401`; after a role change, the user must log in again to continue.
+Changing its role does the same, including promotions and the requesting session if it
+belongs to that account. This also applies when the update changes both role and password.
+After a role change, the user must log in again to continue.
 
-Updating only the username or password, or submitting the role the account already has,
-leaves existing sessions active.
+Changing a password without changing the role revokes all other active sessions for that
+account while keeping the requesting session active. If the request changes another
+account's password, all sessions for that account are revoked.
+
+Username-only updates and updates that leave the account's values unchanged leave
+existing sessions active. Revoked access tokens are rejected with `401`.
 
 Existing events WebSocket connections detect revocation on their next send or receive
 and close with code `1008`. See

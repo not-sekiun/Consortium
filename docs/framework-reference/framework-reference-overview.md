@@ -24,10 +24,12 @@ listeners, agents, payloads, or user accounts.
 
 ## Exceptions
 
-The [Exceptions](exceptions/exceptions-overview.md) section documents the internal
-exception families raised across Consortium: framework exceptions raised by the framework
-primitives, object exceptions raised by the server's primitive objects, and service
-exceptions raised by the services. The overview explains the common contract every
-exception shares (its `code`, `message`, and `detail`), why only the `code` is shown in
-these reference pages, and how the three families relate to one another and to the API
+The [Exceptions](exceptions/exceptions-overview.md) section documents the four internal
+exception families raised across Consortium: framework exceptions raised by the
+framework primitives, object exceptions raised by the server's primitive objects,
+database exceptions raised by the database layer, and service exceptions raised by the
+services. Services translate database errors into service errors, for example
+`BaseDatabaseError` into `UserAccountsDatabaseError`. The overview explains the common
+contract every exception shares (its `code`, `message`, and `detail`), why only the `code` is shown in
+these reference pages, and how the four families relate to one another and to the API
 exceptions that wrap them at the REST API boundary.

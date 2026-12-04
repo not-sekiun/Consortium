@@ -36,8 +36,9 @@ editing `role_permissions.json`:
 
 - **Add or remove a permission** by editing the permission list for a role.
 - **Create a new role** by adding a new top level key whose value is the list of
-  permissions it grants. Any account assigned that role name in
-  [`user_accounts.json`](user-accounts.md) then receives those permissions.
+  permissions it grants. Any account assigned that role name in the SQL database then
+  receives those permissions. [`user_accounts.json`](user-accounts.md) supplies initial
+  accounts only when the `user_accounts` table does not yet exist.
 - **Remove a role** by deleting its key. Make sure no user account still references a role
   before removing it.
 
