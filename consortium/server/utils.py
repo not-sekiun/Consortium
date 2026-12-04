@@ -124,7 +124,7 @@ def use_route_name_as_operation_id(route: APIRoute) -> str:
     # client methods (`get_all_agents`). This is passed to FastAPI via
     # `generate_unique_id_function`. Route names must be unique across the whole app:
     # decorator routes use their (unique) handler function name, and the repository
-    # factory routes set an explicit per-router `name=` (for example "Get All Assets")
+    # factory routes set an explicit per-router `name=` (for example "get_all_assets")
     # for exactly this reason.
     return route.name
 

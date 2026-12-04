@@ -129,12 +129,16 @@ async def _start_server(arguments: argparse.Namespace) -> None:
     if server_config.ssl_keyfile is not None:
         path = pathlib.Path(server_config.ssl_keyfile)
         if not path.is_absolute():
-            server_config.ssl_keyfile = str(consortium_root / path)
+            server_config = server_config.model_copy(
+                update={"ssl_keyfile": str(consortium_root / path)}
+            )
 
     if server_config.ssl_certfile is not None:
         path = pathlib.Path(server_config.ssl_certfile)
         if not path.is_absolute():
-            server_config.ssl_certfile = str(consortium_root / path)
+            server_config = server_config.model_copy(
+                update={"ssl_certfile": str(consortium_root / path)}
+            )
 
     logging_service = LoggingService()
     try:
@@ -155,8 +159,9 @@ async def _start_server(arguments: argparse.Namespace) -> None:
     services = build_server_services(
         logging_service=logging_service,
         paths_service=paths_service,
+        server_config=server_config,
     )
-    server = Server(server_config=server_config, services=services)
+    server = Server(services=services)
     await server.start_server()
 
 

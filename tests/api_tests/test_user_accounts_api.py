@@ -1,6 +1,6 @@
 import uuid
 
-import httpx
+import httpx2
 import pytest
 
 from tests.api_tests.common_json_response_schemas import (
@@ -520,8 +520,8 @@ async def test_update_own_password_keeps_current_session_and_revokes_other_sessi
         username="operator",
     )
     second_session = services.users_service.create_user(user_account=operator_account)
-    second_client = httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
+    second_client = httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app),
         base_url="http://test",
         headers={
             "Authorization": (
@@ -606,8 +606,8 @@ async def test_update_own_unchanged_password_leaves_peer_sessions_active(
         username="operator",
     )
     second_session = services.users_service.create_user(user_account=operator_account)
-    second_client = httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
+    second_client = httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app),
         base_url="http://test",
         headers={
             "Authorization": (

@@ -74,6 +74,8 @@ _invalid_uuid_error = InvalidUUIDError(
     responses={
         200: {"model": AgentGeneratorModel},
     },
+    summary="Get All Agent Generators",
+    description="List all agent generators without event log entries.",
 )
 async def get_all_agent_generators(
     services: Services,
@@ -95,6 +97,8 @@ async def get_all_agent_generators(
         404: {"model": _agent_generator_not_found_error.to_pydantic_model()},
         422: {"model": RequestValidationErrorResponse},
     },
+    summary="Get Agent Generator By ID",
+    description="Return the specified agent generator with a page of its event log entries.",
 )
 async def get_agent_generator_by_agent_generator_id(
     agent_generator_id: UUID4,
@@ -128,6 +132,8 @@ async def get_agent_generator_by_agent_generator_id(
         422: {"model": RequestValidationErrorResponse},
     },
     status_code=202,
+    summary="Start Agent Generator",
+    description="Request startup of the specified agent generator.",
 )
 async def start_agent_generator_by_agent_generator_id(
     agent_generator_id: UUID4,
@@ -168,6 +174,8 @@ async def start_agent_generator_by_agent_generator_id(
         422: {"model": RequestValidationErrorResponse},
     },
     status_code=202,
+    summary="Stop Agent Generator",
+    description="Request a graceful stop of the specified agent generator.",
 )
 async def stop_agent_generator_by_agent_generator_id(
     agent_generator_id: UUID4,
@@ -208,6 +216,8 @@ async def stop_agent_generator_by_agent_generator_id(
         422: {"model": RequestValidationErrorResponse},
     },
     status_code=202,
+    summary="Cancel Agent Generator",
+    description="Cancel the specified running agent generator.",
 )
 async def cancel_agent_generator_by_agent_generator_id(
     agent_generator_id: UUID4,
@@ -243,6 +253,8 @@ async def cancel_agent_generator_by_agent_generator_id(
         409: {"model": _agent_generator_already_running_error.to_pydantic_model()},
         422: {"model": AgentGeneratorUpdateValidationErrorResponse},
     },
+    summary="Update Agent Generator",
+    description="Update the name, description, or parameters of a stopped agent generator.",
 )
 async def update_agent_generator_by_agent_generator_id(
     agent_generator_id: UUID4,
@@ -294,6 +306,8 @@ async def update_agent_generator_by_agent_generator_id(
         409: {"model": _agent_generator_already_running_error.to_pydantic_model()},
         422: {"model": _invalid_uuid_error.to_pydantic_model()},
     },
+    summary="Delete Agent Generator",
+    description="Delete the specified stopped agent generator.",
 )
 async def delete_agent_generator_by_agent_generator_id(
     agent_generator_id: UUID4,

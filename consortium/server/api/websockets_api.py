@@ -70,6 +70,8 @@ _ticket_store_full_error = ServiceUnavailableError(
         503: {"model": _ticket_store_full_error.to_pydantic_model()},
     },
     tags=["Websocket Tickets"],
+    summary="Issue Websocket Ticket",
+    description="Issue a short-lived, single-use ticket for the current session to connect to the events websocket.",
 )
 @limiter.limit("20/minute")
 async def issue_websocket_ticket(

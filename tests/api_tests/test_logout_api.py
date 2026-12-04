@@ -1,4 +1,4 @@
-import httpx
+import httpx2
 import pytest
 
 from tests.api_tests.common_json_response_schemas import (
@@ -43,8 +43,8 @@ async def test_logout_user_by_user_id(
     app, admin_client, operator_client, spectator_client
 ):
     """Admin can force-logout a user by user_id; non-admins get 403."""
-    second_admin = httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
+    second_admin = httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app),
         base_url="http://test",
     )
     try:
@@ -103,8 +103,8 @@ async def test_logout_user_account_by_user_account_id(
     app, admin_client, operator_client, spectator_client
 ):
     """Admin can force-logout all sessions for a user account by user_account_id."""
-    second_spectator = httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
+    second_spectator = httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app),
         base_url="http://test",
     )
     try:

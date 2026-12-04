@@ -1,3 +1,6 @@
+from collections.abc import Callable
+from typing import TYPE_CHECKING
+
 from consortium.framework._core.framework_exceptions.plugins_framework_exceptions import (
     PluginsFrameworkError,
 )
@@ -22,10 +25,17 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
     PluginSymbolNotFoundError,
     ThirdPartyDependencyNotFoundError,
 )
+from consortium.server.services.app_service import AppService
 from consortium.server.services.component_loader_services.component_loader_service import (
     ComponentLoaderService,
     ComponentLoadingExceptions,
 )
+from consortium.server.services.paths_service import PathsService
+from consortium.server.services.plugin_app_service import PluginAppService
+from consortium.server.services.release_service import ReleaseService
+
+if TYPE_CHECKING:
+    from consortium.server.server_services import ComponentServices
 
 
 class PluginLoaderService(ComponentLoaderService[BasePlugin]):
@@ -62,3 +72,23 @@ class PluginLoaderService(ComponentLoaderService[BasePlugin]):
         already_registered=PluginAlreadyRegisteredError,
         duplicate_label=DuplicatePluginLabelError,
     )
+
+    def __init__(
+        self,
+        app_service: AppService,
+        release_service: ReleaseService,
+        paths_service: PathsService,
+        get_component_services: Callable[[], ComponentServices],
+    ) -> None:
+        super().__init__(
+            release_service=release_service,
+            paths_service=paths_service,
+            get_component_services=get_component_services,
+        )
+        self._app_service = app_service
+
+    def _assemble_component(self, component_object: BasePlugin) -> BasePlugin:
+        component_object._app_service = PluginAppService(
+            plugin=component_object, app_service=self._app_service
+        )
+        return component_object

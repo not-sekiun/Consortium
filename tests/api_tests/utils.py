@@ -1,12 +1,12 @@
 import json
 from collections.abc import Callable
 
-import httpx
+import httpx2
 import jsonschema
 import pytest
 
 
-def _format_request_info(test_response: httpx.Response) -> str:
+def _format_request_info(test_response: httpx2.Response) -> str:
     try:
         request = test_response.request
         return f"{request.method} {request.url}"
@@ -14,7 +14,7 @@ def _format_request_info(test_response: httpx.Response) -> str:
         return "<no request available>"
 
 
-def _format_response_body(test_response: httpx.Response) -> str:
+def _format_response_body(test_response: httpx2.Response) -> str:
     try:
         return json.dumps(test_response.json(), indent=2, sort_keys=True)
     except json.JSONDecodeError, ValueError:
@@ -22,11 +22,11 @@ def _format_response_body(test_response: httpx.Response) -> str:
 
 
 def validate_response(
-    test_response: httpx.Response,
+    test_response: httpx2.Response,
     expected_json_schema: dict | None = None,
     expected_status_code: int | None = None,
     validator_function: Callable | None = None,
-) -> httpx.Response:
+) -> httpx2.Response:
     request_info = _format_request_info(test_response)
     formatted_body = _format_response_body(test_response)
 
@@ -79,12 +79,12 @@ def build_create_request_body(
 
 
 async def create_listener_from_template(
-    admin_client: httpx.AsyncClient,
+    admin_client: httpx2.AsyncClient,
     listener_template_id: str,
     option_overrides: dict | None = None,
     name: str | None = None,
     description: str = "",
-) -> httpx.Response:
+) -> httpx2.Response:
     template = (
         await admin_client.get(f"/api/listener-templates/{listener_template_id}")
     ).json()
@@ -104,12 +104,12 @@ async def create_listener_from_template(
 
 
 async def create_agent_generator_from_template(
-    admin_client: httpx.AsyncClient,
+    admin_client: httpx2.AsyncClient,
     agent_template_id: str,
     option_overrides: dict | None = None,
     name: str | None = None,
     description: str = "",
-) -> httpx.Response:
+) -> httpx2.Response:
     template = (
         await admin_client.get(f"/api/agent-templates/{agent_template_id}")
     ).json()
@@ -128,26 +128,26 @@ async def create_agent_generator_from_template(
     )
 
 
-async def get_all_listener_template_ids(admin_client: httpx.AsyncClient) -> list[str]:
+async def get_all_listener_template_ids(admin_client: httpx2.AsyncClient) -> list[str]:
     response = await admin_client.get("/api/listener-templates/all")
     return [lt["listener_template_id"] for lt in response.json()]
 
 
-async def get_all_listener_ids(admin_client: httpx.AsyncClient) -> list[str]:
+async def get_all_listener_ids(admin_client: httpx2.AsyncClient) -> list[str]:
     response = await admin_client.get("/api/listeners/all")
     return [listener["listener_id"] for listener in response.json()]
 
 
-async def get_all_user_account_ids(admin_client: httpx.AsyncClient) -> list[str]:
+async def get_all_user_account_ids(admin_client: httpx2.AsyncClient) -> list[str]:
     response = await admin_client.get("/api/user-accounts/all")
     return [ua["user_account_id"] for ua in response.json()]
 
 
-async def get_all_agent_template_ids(admin_client: httpx.AsyncClient) -> list[str]:
+async def get_all_agent_template_ids(admin_client: httpx2.AsyncClient) -> list[str]:
     response = await admin_client.get("/api/agent-templates/all")
     return [at["agent_template_id"] for at in response.json()]
 
 
-async def get_all_agent_generator_ids(admin_client: httpx.AsyncClient) -> list[str]:
+async def get_all_agent_generator_ids(admin_client: httpx2.AsyncClient) -> list[str]:
     response = await admin_client.get("/api/agent-generators/all")
     return [ag["agent_generator_id"] for ag in response.json()]
