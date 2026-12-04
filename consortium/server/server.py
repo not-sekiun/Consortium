@@ -212,11 +212,20 @@ class Server:
         self._logger.info("Server shutdown complete")
         # Flush and complete the logger.
         await self._logger.complete()
+        # Last, once nothing (including plugins) can still be using the database.
+        try:
+            await self._services.database_service.stop()
+        except Exception as exc:
+            self._logger.opt(exception=exc).error("Failed to stop the database")
+
         self._status = ServerStatus.STOPPED
 
     async def _server_startup_procedure(self) -> None:
         if self._status == ServerStatus.RUNNING:
             return
+
+        # Everything below, including plugins, may use the database.
+        await self._services.database_service.start()
 
         server_release = self._services.release_service.release
         server_config = self._services.server_config_service.server_config

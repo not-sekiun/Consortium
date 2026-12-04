@@ -23,7 +23,8 @@ from consortium.server.services.component_loader_services.plugin_loader_service 
 from consortium.server.services.component_registry_services.component_registry_service import (
     ComponentRegistryService,
 )
-from consortium.server.services.plugin_app_service import PluginAppService
+from consortium.server.services.database_service import DatabaseService
+from consortium.server.services.plugin_service_binding import bind_plugin_services
 
 
 class PluginRegistryService(
@@ -32,11 +33,13 @@ class PluginRegistryService(
     def __init__(
         self,
         app_service: AppService,
+        database_service: DatabaseService,
         component_loader_service: PluginLoaderService,
         component_framework_directory: pathlib.Path,
     ) -> None:
         super().__init__(component_loader_service, component_framework_directory)
         self._app_service = app_service
+        self._database_service = database_service
 
     def _get_component_id(self, component: BasePlugin) -> uuid.UUID:
         return component.plugin_id
@@ -46,10 +49,11 @@ class PluginRegistryService(
         component: BasePlugin,
         context: dict,
     ) -> BasePlugin:
-        if component._app_service is None:
-            component._app_service = PluginAppService(
-                plugin=component, app_service=self._app_service
-            )
+        bind_plugin_services(
+            plugin=component,
+            app_service=self._app_service,
+            database_service=self._database_service,
+        )
 
         try:
             await component.on_setup()

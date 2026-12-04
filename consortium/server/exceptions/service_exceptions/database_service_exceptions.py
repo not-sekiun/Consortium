@@ -1,0 +1,68 @@
+"""
+Exception hierarchy:
+
+- [`BaseServiceError`][consortium.server.exceptions.service_exceptions.base_service_exception.BaseServiceError]
+    - [`DatabaseServiceError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.DatabaseServiceError]
+        - [`DatabaseNotStartedError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.DatabaseNotStartedError]
+        - [`DatabaseOperationError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.DatabaseOperationError]
+        - [`PluginStoreError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.PluginStoreError]
+            - [`PluginStoreInvalidIdentifierError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.PluginStoreInvalidIdentifierError]
+            - [`PluginStoreValueNotSerializableError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.PluginStoreValueNotSerializableError]
+"""
+
+from consortium.server.exceptions.service_exceptions.base_service_exception import (
+    BaseServiceError,
+)
+
+
+class DatabaseServiceError(BaseServiceError):
+    """Base exception for all errors that occur within the database service.
+
+    Attributes:
+        code: A stable machine-readable string identifying the specific error.
+        message: A human-readable description of what went wrong and, where possible,
+            how to resolve it.
+        detail: Optional structured context about the error, or None when there is
+            none.
+    """
+
+    code = "DATABASE_SERVICE_ERROR"
+
+
+class DatabaseNotStartedError(DatabaseServiceError):
+    """Raised when the database is accessed before the database service has been
+    started, or after it has been stopped.
+    """
+
+    code = "DATABASE_NOT_STARTED_ERROR"
+
+
+class DatabaseOperationError(DatabaseServiceError):
+    """Raised when a database operation fails for a reason other than invalid input.
+
+    The underlying database error is available as the `__cause__` of this exception.
+    """
+
+    code = "DATABASE_OPERATION_ERROR"
+
+
+class PluginStoreError(DatabaseServiceError):
+    """Base exception for errors caused by invalid use of the plugin store."""
+
+    code = "PLUGIN_STORE_ERROR"
+
+
+class PluginStoreInvalidIdentifierError(PluginStoreError):
+    """Raised when a plugin store namespace, collection, or key is empty, is not a
+    string, or exceeds the maximum permitted length.
+    """
+
+    code = "PLUGIN_STORE_INVALID_IDENTIFIER_ERROR"
+
+
+class PluginStoreValueNotSerializableError(PluginStoreError):
+    """Raised when a value written to the plugin store cannot be represented as
+    standard JSON.
+    """
+
+    code = "PLUGIN_STORE_VALUE_NOT_SERIALIZABLE_ERROR"

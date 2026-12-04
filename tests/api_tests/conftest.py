@@ -14,7 +14,6 @@ from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.server import Server
 from consortium.server.server_services import ServerServices, build_server_services
 from consortium.server.services import websocket_tickets_service as tickets_module
-from consortium.server.services.logging_service import LoggingService
 from consortium.server.services.paths_service import PathsService
 from tests.api_tests.websocket_helpers import FakeClock, WebSocketSession
 
@@ -72,7 +71,7 @@ def disable_rate_limiters() -> Iterator[None]:
 
 
 @pytest.fixture(scope="session")
-def logging_service() -> LoggingService:
+def logging_config() -> LoggingConfigModel:
     consortium_root = pathlib.Path(__file__).parents[2]
     log_file = str(
         consortium_root
@@ -81,22 +80,18 @@ def logging_service() -> LoggingService:
         / "logs"
         / "{time:YYYY-MM-DDTHH-mm-ss}.test.log"
     )
-    service = LoggingService()
-    service.configure_default_logging(
-        logging_config=LoggingConfigModel(
-            level="WARNING",
-            log_file=log_file,
-            rotation=None,
-            retention=1,
-            colorize=True,
-        )
+    return LoggingConfigModel(
+        level="WARNING",
+        log_file=log_file,
+        rotation=None,
+        retention=1,
+        colorize=True,
     )
-    return service
 
 
 @pytest.fixture(scope="session")
 async def app(
-    logging_service: LoggingService,
+    logging_config: LoggingConfigModel,
     tmp_path_factory: pytest.TempPathFactory,
     disable_rate_limiters,
 ):
@@ -112,9 +107,7 @@ async def app(
         server_data_directory / "role_permissions.json",
     )
 
-    server_services = await build_server_services(
-        logging_service=logging_service,
-        paths_service=PathsService(server_data_directory=server_data_directory),
+    server_services = build_server_services(
         server_config=ServerConfigModel(
             local_host="0.0.0.0",
             local_port=9999,
@@ -122,6 +115,8 @@ async def app(
             remote_host_blacklist=[],
             server_header=None,
         ),
+        logging_config=logging_config,
+        server_data_directory=server_data_directory,
     )
     server = Server(
         services=server_services,
@@ -134,7 +129,6 @@ async def app(
             yield app
     finally:
         await server._server_shutdown_procedure()
-        await server_services.database_engine_service.database_engine.dispose()
         shutil.rmtree(server_data_directory, ignore_errors=True)
 
 
