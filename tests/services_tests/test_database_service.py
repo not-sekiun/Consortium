@@ -1,12 +1,10 @@
 import shutil
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from consortium.framework.plugins.base_plugin import BasePlugin
 from consortium.server.exceptions.database_exceptions.base_database_exception import (
     BaseDatabaseError,
 )
@@ -24,6 +22,7 @@ from consortium.server.services.authorization_service import AuthorizationServic
 from consortium.server.services.database_service import DatabaseService
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.plugin_database_service import PluginDatabaseService
+from consortium.server.services.plugin_store_service import PluginStoreService
 from consortium.server.services.server_config_service import ServerConfigService
 from tests.services_tests.mocks.plugins.mock_plugin_valid.plugin import Plugin
 
@@ -66,10 +65,6 @@ def _make_database_service(
     )
 
 
-def _make_fake_plugin(label: str) -> BasePlugin:
-    return SimpleNamespace(label=label, name=label, plugin_id="fake-id")  # type: ignore[return-value]
-
-
 @pytest.fixture
 async def database_service(tmp_path):
     service = _make_database_service(tmp_path)
@@ -78,6 +73,11 @@ async def database_service(tmp_path):
         yield service
     finally:
         await service.stop()
+
+
+@pytest.fixture
+async def store_service(database_service):
+    return PluginStoreService(database_service)
 
 
 # --- Lifecycle ---
@@ -93,7 +93,7 @@ async def test_database_service_lifecycle_and_not_started_errors(tmp_path):
     with pytest.raises(DatabaseNotStartedError):
         _ = service.engine
     with pytest.raises(DatabaseNotStartedError):
-        await service.plugin_store_get("ns", "col", "k")
+        await PluginStoreService(service).get("ns", "col", "k")
     with pytest.raises(DatabaseNotStartedError):
         service.session_factory()
     with pytest.raises(DatabaseNotStartedError):
@@ -117,79 +117,70 @@ async def test_database_service_lifecycle_and_not_started_errors(tmp_path):
     with pytest.raises(DatabaseNotStartedError):
         _ = service.engine
     with pytest.raises(DatabaseNotStartedError):
-        await service.plugin_store_put("ns", "col", "k", 1)
+        await PluginStoreService(service).put("ns", "col", "k", 1)
 
 
 # --- Plugin store CRUD ---
 
 
 @pytest.mark.anyio
-async def test_plugin_store_crud_and_none_value(database_service: DatabaseService):
+async def test_plugin_store_crud_and_none_value(store_service: PluginStoreService):
     sentinel = object()
-    assert (
-        await database_service.plugin_store_get("p1", "settings", "missing", sentinel)
-        is sentinel
-    )
-    assert await database_service.plugin_store_get("p1", "settings", "missing") is None
+    assert await store_service.get("p1", "settings", "missing", sentinel) is sentinel
+    assert await store_service.get("p1", "settings", "missing") is None
 
     # Storing None must be distinguishable from a missing entry.
-    await database_service.plugin_store_put("p1", "settings", "nullable", None)
-    assert (
-        await database_service.plugin_store_get("p1", "settings", "nullable", sentinel)
-        is None
-    )
+    await store_service.put("p1", "settings", "nullable", None)
+    assert await store_service.get("p1", "settings", "nullable", sentinel) is None
 
     payload = {"nested": [1, True, "text", 3.5, None]}
-    await database_service.plugin_store_put("p1", "settings", "cfg", payload)
-    assert await database_service.plugin_store_get("p1", "settings", "cfg") == payload
+    await store_service.put("p1", "settings", "cfg", payload)
+    assert await store_service.get("p1", "settings", "cfg") == payload
 
     # Overwrite updates existing value.
-    await database_service.plugin_store_put("p1", "settings", "cfg", {"v": 2})
-    assert await database_service.plugin_store_get("p1", "settings", "cfg") == {"v": 2}
+    await store_service.put("p1", "settings", "cfg", {"v": 2})
+    assert await store_service.get("p1", "settings", "cfg") == {"v": 2}
 
-    assert await database_service.plugin_store_delete("p1", "settings", "cfg") is True
-    assert await database_service.plugin_store_delete("p1", "settings", "cfg") is False
-    assert (
-        await database_service.plugin_store_get("p1", "settings", "cfg", sentinel)
-        is sentinel
-    )
+    assert await store_service.delete("p1", "settings", "cfg") is True
+    assert await store_service.delete("p1", "settings", "cfg") is False
+    assert await store_service.get("p1", "settings", "cfg", sentinel) is sentinel
 
 
 @pytest.mark.anyio
 async def test_plugin_store_collections_prefix_and_clearing(
-    database_service: DatabaseService,
+    store_service: PluginStoreService,
 ):
-    await database_service.plugin_store_put("p1", "items", "user_1", {"n": 1})
-    await database_service.plugin_store_put("p1", "items", "user_2", {"n": 2})
-    await database_service.plugin_store_put("p1", "items", "user%x", {"n": 3})
-    await database_service.plugin_store_put("p1", "items", "other_1", {"n": 4})
-    await database_service.plugin_store_put("p1", "cache", "k", "v")
+    await store_service.put("p1", "items", "user_1", {"n": 1})
+    await store_service.put("p1", "items", "user_2", {"n": 2})
+    await store_service.put("p1", "items", "user%x", {"n": 3})
+    await store_service.put("p1", "items", "other_1", {"n": 4})
+    await store_service.put("p1", "cache", "k", "v")
 
-    assert await database_service.plugin_store_list_collections("p1") == [
+    assert await store_service.list_collections("p1") == [
         "cache",
         "items",
     ]
 
-    all_items = await database_service.plugin_store_get_all("p1", "items")
+    all_items = await store_service.get_all("p1", "items")
     assert list(all_items.keys()) == ["other_1", "user%x", "user_1", "user_2"]
 
     # Prefix with SQL LIKE wildcard characters must be matched literally.
-    assert await database_service.plugin_store_get_all("p1", "items", "user_") == {
+    assert await store_service.get_all("p1", "items", "user_") == {
         "user_1": {"n": 1},
         "user_2": {"n": 2},
     }
-    assert await database_service.plugin_store_get_all("p1", "items", "user%") == {
+    assert await store_service.get_all("p1", "items", "user%") == {
         "user%x": {"n": 3},
     }
 
-    deleted = await database_service.plugin_store_clear_collection("p1", "items")
+    deleted = await store_service.clear_collection("p1", "items")
     assert deleted == 4
-    assert await database_service.plugin_store_get_all("p1", "items") == {}
-    assert await database_service.plugin_store_list_collections("p1") == ["cache"]
+    assert await store_service.get_all("p1", "items") == {}
+    assert await store_service.list_collections("p1") == ["cache"]
 
-    removed = await database_service.plugin_store_delete_namespace("p1")
+    removed = await store_service.delete_namespace("p1")
     assert removed == 1
-    assert await database_service.plugin_store_list_collections("p1") == []
+    assert await store_service.list_collections("p1") == []
 
 
 # --- Validation & error wrapping ---
@@ -198,48 +189,48 @@ async def test_plugin_store_collections_prefix_and_clearing(
 @pytest.mark.anyio
 @pytest.mark.parametrize("bad_ident", ["", "a" * 256, 123, None])
 async def test_plugin_store_rejects_invalid_identifiers(
-    database_service: DatabaseService, bad_ident
+    store_service: PluginStoreService, bad_ident
 ):
     with pytest.raises(PluginStoreInvalidIdentifierError):
-        await database_service.plugin_store_get(bad_ident, "col", "k")
+        await store_service.get(bad_ident, "col", "k")
     with pytest.raises(PluginStoreInvalidIdentifierError):
-        await database_service.plugin_store_get("ns", bad_ident, "k")
+        await store_service.get("ns", bad_ident, "k")
     with pytest.raises(PluginStoreInvalidIdentifierError):
-        await database_service.plugin_store_get("ns", "col", bad_ident)
+        await store_service.get("ns", "col", bad_ident)
     with pytest.raises(PluginStoreInvalidIdentifierError):
-        await database_service.plugin_store_put("ns", "col", bad_ident, 1)
+        await store_service.put("ns", "col", bad_ident, 1)
     with pytest.raises(PluginStoreInvalidIdentifierError):
-        await database_service.plugin_store_delete("ns", "col", bad_ident)
+        await store_service.delete("ns", "col", bad_ident)
     with pytest.raises(PluginStoreInvalidIdentifierError):
-        await database_service.plugin_store_get_all("ns", bad_ident)
+        await store_service.get_all("ns", bad_ident)
     with pytest.raises(PluginStoreInvalidIdentifierError):
-        await database_service.plugin_store_list_collections(bad_ident)
+        await store_service.list_collections(bad_ident)
     with pytest.raises(PluginStoreInvalidIdentifierError):
-        await database_service.plugin_store_clear_collection("ns", bad_ident)
+        await store_service.clear_collection("ns", bad_ident)
     with pytest.raises(PluginStoreInvalidIdentifierError):
-        await database_service.plugin_store_delete_namespace(bad_ident)
+        await store_service.delete_namespace(bad_ident)
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("bad_value", [object(), float("nan"), float("inf"), {1, 2}])
 async def test_plugin_store_rejects_non_json_values(
-    database_service: DatabaseService, bad_value
+    store_service: PluginStoreService, bad_value
 ):
     with pytest.raises(PluginStoreValueNotSerializableError):
-        await database_service.plugin_store_put("ns", "col", "k", bad_value)
+        await store_service.put("ns", "col", "k", bad_value)
 
 
 @pytest.mark.anyio
 async def test_plugin_store_wraps_database_errors(
-    database_service: DatabaseService, monkeypatch
+    store_service: PluginStoreService, monkeypatch
 ):
     monkeypatch.setattr(
-        database_service._plugin_store_database,
+        store_service._store,
         "get",
         AsyncMock(side_effect=BaseDatabaseError("boom")),
     )
     with pytest.raises(DatabaseOperationError, match="boom") as exc_info:
-        await database_service.plugin_store_get("ns", "col", "k")
+        await store_service.get("ns", "col", "k")
     assert isinstance(exc_info.value.__cause__, BaseDatabaseError)
 
 
@@ -248,12 +239,10 @@ async def test_plugin_store_wraps_database_errors(
 
 @pytest.mark.anyio
 async def test_plugin_database_service_isolates_namespaces_and_exposes_engine(
-    database_service: DatabaseService,
+    database_service: DatabaseService, store_service: PluginStoreService
 ):
-    plugin_a = _make_fake_plugin("acme.plugin_a")
-    plugin_b = _make_fake_plugin("acme.plugin_b")
-    store_a = PluginDatabaseService(plugin=plugin_a, database_service=database_service)
-    store_b = PluginDatabaseService(plugin=plugin_b, database_service=database_service)
+    store_a = store_service.for_plugin("acme.plugin_a")
+    store_b = store_service.for_plugin("acme.plugin_b")
 
     assert store_a.namespace == "acme.plugin_a"
     assert store_b.namespace == "acme.plugin_b"
@@ -262,6 +251,7 @@ async def test_plugin_database_service_isolates_namespaces_and_exposes_engine(
         "stop",
         "session_factory",
         "plugin_store_delete_namespace",
+        "get_namespace",
         "delete_namespace",
     ):
         assert not hasattr(store_a, forbidden)
@@ -293,12 +283,11 @@ async def test_plugin_database_service_isolates_namespaces_and_exposes_engine(
 async def test_plugin_store_persists_across_database_restart(tmp_path):
     db_file = tmp_path / "persisted.sqlite"
     db_url = f"sqlite+aiosqlite:///{db_file.as_posix()}"
-    plugin = _make_fake_plugin("acme.persisted")
 
     first = _make_database_service(tmp_path / "run1", database_url=db_url)
     await first.start()
     try:
-        store = PluginDatabaseService(plugin=plugin, database_service=first)
+        store = PluginStoreService(first).for_plugin("acme.persisted")
         await store.put("history", "last_run", {"ok": True})
     finally:
         await first.stop()
@@ -306,7 +295,7 @@ async def test_plugin_store_persists_across_database_restart(tmp_path):
     second = _make_database_service(tmp_path / "run2", database_url=db_url)
     await second.start()
     try:
-        store = PluginDatabaseService(plugin=plugin, database_service=second)
+        store = PluginStoreService(second).for_plugin("acme.persisted")
         assert await store.get("history", "last_run") == {"ok": True}
     finally:
         await second.stop()
@@ -378,3 +367,34 @@ async def test_server_startup_and_shutdown_manage_database_lifecycle(tmp_path):
         await server._server_shutdown_procedure()
 
     assert not services.database_service.is_started
+
+
+# --- Scoped handles & server-only operations ---
+
+
+@pytest.mark.anyio
+async def test_server_only_operations_and_for_plugin_validation(
+    store_service: PluginStoreService,
+):
+    with pytest.raises(PluginStoreInvalidIdentifierError):
+        store_service.for_plugin("")
+    with pytest.raises(PluginStoreInvalidIdentifierError):
+        store_service.for_plugin(None)  # type: ignore[arg-type]
+
+    a = store_service.for_plugin("acme.a")
+    b = store_service.for_plugin("acme.b")
+    await a.put("c", "k", 1)
+    await b.put("c", "k", 2)
+    assert await store_service.list_namespaces() == ["acme.a", "acme.b"]
+    assert await store_service.delete_namespace("acme.a") == 1
+    assert await store_service.list_namespaces() == ["acme.b"]
+    assert await b.get("c", "k") == 2
+
+    for forbidden in ("delete_namespace", "list_namespaces"):
+        assert not hasattr(b, forbidden)
+
+
+@pytest.mark.anyio
+async def test_get_all_rejects_non_string_key_prefix(store_service: PluginStoreService):
+    with pytest.raises(PluginStoreInvalidIdentifierError):
+        await store_service.get_all("ns", "col", 123)  # type: ignore[arg-type]

@@ -45,7 +45,7 @@ def plugins_service(release_service):
                 )
             )
         ),
-        database_service=MagicMock(),
+        plugin_store_service=MagicMock(),
         release_service=release_service,
         paths_service=make_mock_paths_service(
             plugins_directory=_MOCK_PLUGINS,
@@ -69,7 +69,7 @@ def plugins_service_with_mock_registry(release_service):
                 )
             )
         ),
-        database_service=MagicMock(),
+        plugin_store_service=MagicMock(),
         release_service=release_service,
         paths_service=make_mock_paths_service(
             plugins_directory=_MOCK_PLUGINS,

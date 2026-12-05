@@ -29,9 +29,9 @@ from consortium.server.services.component_loader_services.plugin_loader_service 
 from consortium.server.services.component_registry_services.plugin_registry_service import (
     PluginRegistryService,
 )
-from consortium.server.services.database_service import DatabaseService
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.plugin_service_binding import bind_plugin_services
+from consortium.server.services.plugin_store_service import PluginStoreService
 from consortium.server.services.release_service import ReleaseService
 from consortium.server.utils import (
     log_and_propagate_error_on_service_method,
@@ -46,24 +46,24 @@ class PluginsService:
     def __init__(
         self,
         app_service: AppService,
-        database_service: DatabaseService,
+        plugin_store_service: PluginStoreService,
         release_service: ReleaseService,
         paths_service: PathsService,
         get_component_services: Callable[[], ComponentServices],
     ) -> None:
         self._app_service = app_service
-        self._database_service = database_service
+        self._plugin_store_service = plugin_store_service
         self._plugins_directory = paths_service.plugins_directory
         self._plugin_loader_service = PluginLoaderService(
             app_service=app_service,
-            database_service=database_service,
+            plugin_store_service=plugin_store_service,
             release_service=release_service,
             paths_service=paths_service,
             get_component_services=get_component_services,
         )
         self._plugin_registry_service = PluginRegistryService(
             app_service=app_service,
-            database_service=database_service,
+            plugin_store_service=plugin_store_service,
             component_loader_service=self._plugin_loader_service,
             component_framework_directory=self._plugins_directory,
         )
@@ -247,7 +247,7 @@ class PluginsService:
         bind_plugin_services(
             plugin=plugin,
             app_service=self._app_service,
-            database_service=self._database_service,
+            plugin_store_service=self._plugin_store_service,
         )
         self._logger.debug("Registered plugin: {!r}", plugin)
 

@@ -36,3 +36,8 @@ Support live unloading, loading, and reloading of HTTP-owning plugins without re
    * Handle plugins that snapshot the parent app's OpenAPI schema at startup (such as `consortium_mcp`'s `FastMCP.from_fastapi(app=parent_app)`), either via a schema-change notification hook or coordinated re-sync/reload.
 6. **Transactional Rollback on Reload Failure**
    * If a reloaded plugin fails `on_setup()`, route/namespace validation, or mount lifespan startup, roll back cleanly without leaving partial registrations or broken middleware state.
+
+
+## Rename components to extensions coincides also with unifying component loading all at once
+
+## Make Plugin database store available for all extensions
