@@ -16,7 +16,7 @@ def format_argparse_epilog(epilog_str: str) -> str:
 
 
 def run(argv: list[str] | None = None) -> int:
-    from consortium.cli.commands import client, component, repo, server
+    from consortium.cli.commands import account, client, component, repo, server
 
     try:
         command_arguments = sys.argv[1:] if argv is None else argv
@@ -27,7 +27,7 @@ def run(argv: list[str] | None = None) -> int:
         )
         parser = parser_class(
             prog="consortium",
-            description="Run the Consortium server or client, browse components, and manage local repositories.",
+            description="Run the Consortium server or client, browse components, and manage local repositories and user accounts.",
             formatter_class=argparse.RawDescriptionHelpFormatter,
             epilog=format_argparse_epilog(
                 epilog_str="""
@@ -38,17 +38,20 @@ def run(argv: list[str] | None = None) -> int:
                     consortium component list --json
                     consortium repo
                     consortium repo list --json
+                    consortium account list --json
+                    consortium account create alice --role OPERATOR --password-stdin
                 """,
             ),
         )
         subparsers = parser.add_subparsers(
-            help="Commands for the server, client, components, and repositories",
+            help="Commands for the server, client, components, repositories, and accounts",
             dest="command",
         )
         server.register_parser(subparsers=subparsers)
         client.register_parser(subparsers=subparsers)
         component.register_parser(subparsers=subparsers)
         repo.register_parser(subparsers=subparsers)
+        account.register_parser(subparsers=subparsers)
         arguments = parser.parse_args(args=argv)
         if arguments.command is None:
             parser.print_help()

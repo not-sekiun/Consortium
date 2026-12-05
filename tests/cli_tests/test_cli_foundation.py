@@ -4,10 +4,11 @@ import importlib
 import io
 import json
 import pathlib
+import re
 import subprocess
 import sys
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import pytest
 
@@ -35,14 +36,20 @@ def test_bare_command_prints_help(capsys):
     assert run(argv=[]) == output.EXIT_OK
     captured = capsys.readouterr()
     assert "usage: consortium" in captured.out
-    assert "{server,client,component,repo}" in captured.out
+    assert "{server,client,component,repo,account}" in captured.out
     assert captured.err == ""
-    assert "account" not in captured.out
 
 
 @pytest.mark.parametrize(
     "argv",
-    [[], ["--help"], ["server", "--help"], ["client", "--help"], ["repo", "--help"]],
+    [
+        [],
+        ["--help"],
+        ["server", "--help"],
+        ["client", "--help"],
+        ["repo", "--help"],
+        ["account", "--help"],
+    ],
 )
 def test_help_imports_are_lazy(argv):
     result = _run_python(
@@ -261,29 +268,57 @@ with patch('consortium.server.services.paths_service.PathsService._run_preflight
         assert paths.server_data_directory == Path('nonexistent-cli-data')
         assert 'consortium.server.server_services' not in sys.modules
         assert 'sqlalchemy' not in sys.modules
-        assert context._database_engine is None
+        assert context._database_open is False
 """
     )
     assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+    assert result.stderr == ""
+
+
+@pytest.mark.parametrize("custom_data_directory", [False, True])
+def test_loading_server_config_does_not_construct_services(
+    custom_data_directory, tmp_path, monkeypatch
+):
+    from consortium.server.services.paths_service import PathsService
+
+    monkeypatch.delenv("CONSORTIUM_DATABASE_URL", raising=False)
+    monkeypatch.setattr(
+        PathsService,
+        "__init__",
+        Mock(side_effect=AssertionError("PathsService constructed before bootstrap")),
+    )
+    if custom_data_directory:
+        (tmp_path / "server_config.json").write_text(
+            json.dumps({"local_port": 12345}), encoding="utf-8"
+        )
+    else:
+        default_config = json.loads(
+            (PROJECT_ROOT / "data" / "server" / "server_config.json").read_text(
+                encoding="utf-8"
+            )
+        )
+    monkeypatch.chdir(path=tmp_path)
+    with CLIContext(
+        server_data_directory=tmp_path if custom_data_directory else None
+    ) as context:
+        config = context.load_server_config()
+        assert config.local_port == (
+            12345 if custom_data_directory else default_config.get("local_port", 9999)
+        )
+        assert context._paths_service is None
+        assert context._server_services is None
+        assert not context._logging_configured
 
 
 def test_context_builds_directly_caches_and_disposes(tmp_path, monkeypatch):
-    from sqlalchemy.ext.asyncio import create_async_engine
-    from sqlalchemy.pool import StaticPool
-
     from consortium.server import server_services
     from consortium.server.services.logging_service import LoggingService
 
     real_builder = server_services.build_server_services
     builder = Mock(wraps=real_builder)
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:", poolclass=StaticPool)
-    dispose = AsyncMock(wraps=engine.dispose)
-    monkeypatch.setattr(engine.__class__, "dispose", dispose)
-    engine_factory = Mock(return_value=engine)
-    monkeypatch.setattr("sqlalchemy.ext.asyncio.create_async_engine", engine_factory)
     monkeypatch.setattr(server_services, "build_server_services", builder)
     data_directory = tmp_path / "cli-foundation-data"
-    assert not data_directory.exists()
     with CLIContext(server_data_directory=data_directory) as context:
         services = context.get_server_services()
         assert context.get_server_services() is services
@@ -293,32 +328,20 @@ def test_context_builds_directly_caches_and_disposes(tmp_path, monkeypatch):
             "assets_repository_service",
             "artifacts_repository_service",
             "payloads_repository_service",
+            "user_accounts_service",
+            "database_service",
         ):
             assert getattr(services, name) is not None
-        builder.assert_called_once_with(
-            logging_service=services.logging_service,
-            paths_service=context.paths_service,
-            database_engine=engine,
-        )
-        engine_factory.assert_called_once_with(
-            "sqlite+aiosqlite:///:memory:",
-            poolclass=StaticPool,
-            connect_args={"check_same_thread": False},
-        )
-        dispose.assert_not_awaited()
-    dispose.assert_awaited_once_with()
-    context.close()
-    dispose.assert_awaited_once_with()
-    assert not data_directory.exists()
+        builder.assert_called_once()
+        assert builder.call_args.kwargs["server_data_directory"] == data_directory
+        assert not services.database_service.is_started
+    assert context._server_services is None
+    assert not context._database_open
 
 
 def test_context_aclose_and_failed_build_cleanup(monkeypatch):
     from consortium.server import server_services
 
-    engine = SimpleNamespace(dispose=AsyncMock())
-    monkeypatch.setattr(
-        "sqlalchemy.ext.asyncio.create_async_engine", Mock(return_value=engine)
-    )
     monkeypatch.setattr(
         server_services,
         "build_server_services",
@@ -332,7 +355,8 @@ def test_context_aclose_and_failed_build_cleanup(monkeypatch):
                 context.get_server_services()
         finally:
             await context.aclose()
-        engine.dispose.assert_awaited_once_with()
+        assert context._server_services is None
+        assert not context._database_open
 
     asyncio.run(exercise())
 
@@ -357,6 +381,56 @@ logger.debug('closed-context-marker')
     assert ("cli-diagnostic-marker" in result.stderr) is verbose
     assert ("cli-warning-marker" in result.stderr) is verbose
     assert "closed-context-marker" not in result.stderr
+    assert "Started " not in result.stderr
+    if not verbose:
+        assert result.stderr == ""
+
+
+@pytest.mark.parametrize("json_output", [False, True])
+def test_repo_list_has_no_startup_logs(json_output):
+    result = _run_python(
+        code=f"""
+from consortium.cli.main import run
+raise SystemExit(run(argv={["repo", "list", *(["--json"] if json_output else [])]!r}))
+"""
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    assert "DEBUG" not in result.stdout
+    if json_output:
+        assert json.loads(result.stdout)["ok"] is True
+    else:
+        assert "assets:" in result.stdout
+
+
+def test_server_startup_logs_use_server_format(tmp_path):
+    log_path = tmp_path / "startup.log"
+    result = _run_python(
+        code=f"""
+from consortium.server.models.logging_models import LoggingConfigModel
+from consortium.server.models.server_models import ServerConfigModel
+from consortium.server.server_services import build_server_services
+services = build_server_services(
+    server_config=ServerConfigModel(
+        local_host='127.0.0.1',
+        local_port=9999,
+        remote_host_whitelist=[],
+        remote_host_blacklist=[],
+        server_header=None,
+    ),
+    logging_config=LoggingConfigModel(level='DEBUG', log_file={str(log_path)!r}, colorize=False),
+)
+"""
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    for content in (result.stdout, log_path.read_text(encoding="utf-8")):
+        for service_name in ("Server Config Service", "Paths Service"):
+            assert re.search(
+                rf"^\d{{4}}-\d{{2}}-\d{{2}}T\d{{2}}:\d{{2}}:\d{{2}}\.\d{{3}}[+-]\d{{2}}:\d{{2}} DEBUG\s+{service_name}: Started {service_name}$",
+                content,
+                flags=re.MULTILINE,
+            ), content
 
 
 def test_exit_codes_and_errors():

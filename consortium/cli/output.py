@@ -40,6 +40,10 @@ def print_warning(message: str) -> None:
     stderr_console.print(Text(f"Warning: {message}", style="yellow"))
 
 
+def print_note(message: str) -> None:
+    stderr_console.print(Text(f"Note: {message}", style="dim"))
+
+
 def print_success(message: str) -> None:
     stdout_console.print(Text(message, style="green"))
 

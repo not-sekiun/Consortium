@@ -5,6 +5,7 @@ Exception hierarchy:
     - [`DatabaseServiceError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.DatabaseServiceError]
         - [`DatabaseNotStartedError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.DatabaseNotStartedError]
         - [`DatabaseOperationError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.DatabaseOperationError]
+        - [`PersistentDatabaseUnavailableError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.PersistentDatabaseUnavailableError]
         - [`PluginStoreError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.PluginStoreError]
             - [`PluginStoreInvalidIdentifierError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.PluginStoreInvalidIdentifierError]
             - [`PluginStoreValueNotSerializableError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.PluginStoreValueNotSerializableError]
@@ -44,6 +45,18 @@ class DatabaseOperationError(DatabaseServiceError):
     """
 
     code = "DATABASE_OPERATION_ERROR"
+
+
+class PersistentDatabaseUnavailableError(DatabaseServiceError):
+    """Raised when a persistent database is required but cannot be used.
+
+    This happens when the database is opened without allowing the in-memory fallback
+    and no database is configured, the configured database is an in-memory one, or the
+    configured database cannot be reached or set up. The underlying error, if any, is
+    available as the `__cause__` of this exception.
+    """
+
+    code = "PERSISTENT_DATABASE_UNAVAILABLE_ERROR"
 
 
 class PluginStoreError(DatabaseServiceError):

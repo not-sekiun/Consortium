@@ -17,6 +17,9 @@ from consortium.server.database.engine import (
     create_session_factory,
     initialize_database,
 )
+from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
+    PersistentDatabaseUnavailableError,
+)
 from consortium.server.exceptions.service_exceptions.paths_service_exceptions import (
     ConsortiumUserAccountsFileSystemError,
 )
@@ -428,3 +431,62 @@ async def test_initialize_database_falls_back_to_in_memory_on_setup_error(
             await engine.dispose()
     finally:
         logger.remove(sink_id)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "connection_string",
+    [
+        None,
+        "sqlite+aiosqlite:///:memory:",
+        "not-a-valid-url",
+        "unknown_dialect+driver://localhost/db",
+    ],
+)
+async def test_initialize_database_strict_rejects_unconfigured_in_memory_or_invalid(
+    connection_string: str | None,
+):
+    with pytest.raises(PersistentDatabaseUnavailableError):
+        await initialize_database(
+            connection_string=connection_string,
+            default_user_accounts_file=DEFAULT_USER_ACCOUNTS_FILE,
+            valid_roles=DEFAULT_VALID_ROLES,
+            allow_in_memory_fallback=False,
+        )
+
+
+@pytest.mark.anyio
+async def test_initialize_database_strict_raises_on_unreachable_db(
+    tmp_path: pathlib.Path,
+):
+    missing_dir_db = tmp_path / "does_not_exist" / "nested" / "consortium.db"
+    connection_string = f"sqlite+aiosqlite:///{missing_dir_db.as_posix()}"
+
+    with pytest.raises(PersistentDatabaseUnavailableError):
+        await initialize_database(
+            connection_string=connection_string,
+            default_user_accounts_file=DEFAULT_USER_ACCOUNTS_FILE,
+            valid_roles=DEFAULT_VALID_ROLES,
+            allow_in_memory_fallback=False,
+        )
+
+
+@pytest.mark.anyio
+async def test_initialize_database_strict_opens_file_backed_sqlite(
+    tmp_path: pathlib.Path,
+):
+    db_file = tmp_path / "strict.db"
+    connection_string = f"sqlite+aiosqlite:///{db_file.as_posix()}"
+
+    engine = await initialize_database(
+        connection_string=connection_string,
+        default_user_accounts_file=DEFAULT_USER_ACCOUNTS_FILE,
+        valid_roles=DEFAULT_VALID_ROLES,
+        allow_in_memory_fallback=False,
+    )
+    try:
+        assert db_file.exists()
+        accounts = await _get_user_accounts(engine=engine)
+        assert {a.username for a in accounts} == {"admin", "operator", "spectator"}
+    finally:
+        await engine.dispose()
