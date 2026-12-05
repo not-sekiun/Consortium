@@ -60,7 +60,7 @@ def plugin_loader(mock_release_service):
                 )
             )
         ),
-        database_service=MagicMock(),
+        plugin_store_service=MagicMock(),
         release_service=mock_release_service,
         paths_service=make_mock_paths_service(consortium_root=_CONSORTIUM_ROOT),
         get_component_services=MagicMock(),
@@ -271,7 +271,7 @@ def test_scan_directory_contains_unexpected_error_per_component(
                 )
             )
         ),
-        database_service=MagicMock(),
+        plugin_store_service=MagicMock(),
         release_service=mock_release_service,
         paths_service=make_mock_paths_service(consortium_root=_CONSORTIUM_ROOT),
         get_component_services=MagicMock(),

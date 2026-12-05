@@ -23,8 +23,8 @@ from consortium.server.services.component_loader_services.plugin_loader_service 
 from consortium.server.services.component_registry_services.component_registry_service import (
     ComponentRegistryService,
 )
-from consortium.server.services.database_service import DatabaseService
 from consortium.server.services.plugin_service_binding import bind_plugin_services
+from consortium.server.services.plugin_store_service import PluginStoreService
 
 
 class PluginRegistryService(
@@ -33,13 +33,13 @@ class PluginRegistryService(
     def __init__(
         self,
         app_service: AppService,
-        database_service: DatabaseService,
+        plugin_store_service: PluginStoreService,
         component_loader_service: PluginLoaderService,
         component_framework_directory: pathlib.Path,
     ) -> None:
         super().__init__(component_loader_service, component_framework_directory)
         self._app_service = app_service
-        self._database_service = database_service
+        self._plugin_store_service = plugin_store_service
 
     def _get_component_id(self, component: BasePlugin) -> uuid.UUID:
         return component.plugin_id
@@ -52,7 +52,7 @@ class PluginRegistryService(
         bind_plugin_services(
             plugin=component,
             app_service=self._app_service,
-            database_service=self._database_service,
+            plugin_store_service=self._plugin_store_service,
         )
 
         try:

@@ -19,7 +19,7 @@ MISSING = object()
 class PluginStoreDatabase:
     """Persistence layer for the shared plugin store.
 
-    Performs no validation or access control; the `DatabaseService` is responsible
+    Performs no validation or access control; the `PluginStoreService` is responsible
     for both before delegating here. `session_factory` must provide the
     `async_sessionmaker` interface (called to open a session, and `.begin()` to open a
     transactional one).
@@ -109,6 +109,17 @@ class PluginStoreDatabase:
         ) as session:
             rows = (await session.scalars(statement)).all()
             return {row.key: row.value for row in rows}
+
+    async def list_namespaces(self) -> list[str]:
+        statement = (
+            select(PluginStoreEntryDBModel.namespace)
+            .distinct()
+            .order_by(PluginStoreEntryDBModel.namespace)
+        )
+        async with self._read_only_session(
+            action="list the plugin store namespaces"
+        ) as session:
+            return list((await session.scalars(statement)).all())
 
     async def list_collections(self, namespace: str) -> list[str]:
         statement = (

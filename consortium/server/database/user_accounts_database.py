@@ -64,8 +64,7 @@ class UserAccountsDatabase:
 
     async def get_all_user_accounts(self) -> list[UserAccountModel]:
         async with self._read_only_session(action="get all user accounts") as session:
-            statement = select(UserAccountDBModel)
-            result = await session.scalars(statement)
+            result = await session.scalars(select(UserAccountDBModel))
             return [row.to_domain_model() for row in result.all()]
 
     async def get_user_account_by_user_account_id(
@@ -88,10 +87,13 @@ class UserAccountsDatabase:
         async with self._read_only_session(
             action="get the user account by username"
         ) as session:
-            statement = select(UserAccountDBModel).where(
-                UserAccountDBModel.username == username
-            )
-            result = (await session.scalars(statement)).one_or_none()
+            result = (
+                await session.scalars(
+                    select(UserAccountDBModel).where(
+                        UserAccountDBModel.username == username
+                    )
+                )
+            ).one_or_none()
             return result.to_domain_model() if result else None
 
     async def update_user_account_by_user_account_id(
@@ -134,8 +136,9 @@ class UserAccountsDatabase:
         async with self._transaction_session(
             action="delete the user account"
         ) as session:
-            statement = delete(UserAccountDBModel).where(
-                UserAccountDBModel.user_account_id == user_account_id
+            result = await session.execute(
+                delete(UserAccountDBModel).where(
+                    UserAccountDBModel.user_account_id == user_account_id
+                )
             )
-            result = await session.execute(statement)
             return bool(result.rowcount)

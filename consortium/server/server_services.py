@@ -42,6 +42,7 @@ from consortium.server.services.listeners_service import ListenersService
 from consortium.server.services.logging_service import LoggingService
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.payloads_service import PayloadsService
+from consortium.server.services.plugin_store_service import PluginStoreService
 from consortium.server.services.plugins_service import PluginsService
 from consortium.server.services.release_service import ReleaseService
 from consortium.server.services.repository_service import RepositoryService
@@ -86,6 +87,7 @@ class ServerServices:
     app_service: AppService
     server_config_service: ServerConfigService
     database_service: DatabaseService
+    plugin_store_service: PluginStoreService
     logging_service: LoggingService
     paths_service: PathsService
     authorization_service: AuthorizationService
@@ -141,6 +143,8 @@ class ServerServices:
 def build_server_services(
     server_config: ServerConfigModel,
     logging_config: LoggingConfigModel,
+    # Injectable server data directory allows for tests to spin up temporary directories
+    # without mutating anything in the actual development environment.
     server_data_directory: pathlib.Path | None = None,
 ) -> ServerServices:
     """Builds every server service from the server and logging configuration.
@@ -184,6 +188,7 @@ def build_server_services(
         paths_service=paths_service,
         authorization_service=authorization_service,
     )
+    plugin_store_service = PluginStoreService(database_service=database_service)
     user_accounts_database = UserAccountsDatabase(
         session_factory=database_service.session_factory,
     )
@@ -304,7 +309,7 @@ def build_server_services(
     app_service = AppService(server_config_service=server_config_service)
     plugins_service = PluginsService(
         app_service=app_service,
-        database_service=database_service,
+        plugin_store_service=plugin_store_service,
         release_service=release_service,
         paths_service=paths_service,
         get_component_services=get_component_services,
@@ -314,6 +319,7 @@ def build_server_services(
         app_service=app_service,
         server_config_service=server_config_service,
         database_service=database_service,
+        plugin_store_service=plugin_store_service,
         logging_service=logging_service,
         paths_service=paths_service,
         authorization_service=authorization_service,

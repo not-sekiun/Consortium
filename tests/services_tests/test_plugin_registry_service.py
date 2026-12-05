@@ -89,7 +89,7 @@ def registry():
                 )
             )
         ),
-        database_service=MagicMock(),
+        plugin_store_service=MagicMock(),
         component_loader_service=_make_mock_loader(),
         component_framework_directory=pathlib.Path("/tmp"),
     )

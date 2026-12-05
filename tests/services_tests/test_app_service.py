@@ -787,7 +787,7 @@ async def test_prepare_app_resets_all_run_state(app_service, owner):
 def make_plugins_service(app_service, tmp_path):
     service = PluginsService(
         app_service=app_service,
-        database_service=MagicMock(),
+        plugin_store_service=MagicMock(),
         release_service=MagicMock(),
         paths_service=make_mock_paths_service(plugins_directory=tmp_path),
         get_component_services=MagicMock(),
