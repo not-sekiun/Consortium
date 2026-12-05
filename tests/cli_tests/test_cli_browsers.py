@@ -84,7 +84,7 @@ def repository_environment(tmp_path, monkeypatch):
 def seeded_repository(repository_environment):
     service = repository_environment.get_server_services().assets_repository_service
     root = service.repository_directory_path
-    root.mkdir(parents=True)
+    root.mkdir(parents=True, exist_ok=True)
     resource = service.create_file(
         content=b"hello",
         name="report.txt",
@@ -386,7 +386,11 @@ def test_repository_overview_and_direct_launch(
         assert all(
             "0 tracked, 0 missing, 0 untracked" in label for _, label in options[:3]
         )
-    assert not repository_environment.paths_service.server_data_directory.exists()
+    assert not list(
+        repository_environment.paths_service.server_data_directory.rglob(
+            ".repository.json"
+        )
+    )
 
 
 def test_repository_refresh_reads_metadata_and_preserves_state(
@@ -725,7 +729,7 @@ def test_repository_overview_refreshes_counts(repository_environment, ui, monkey
         if calls == 1:
             assert "0 untracked" in label
             root = repository_environment.paths_service.assets_directory
-            root.mkdir(parents=True)
+            root.mkdir(parents=True, exist_ok=True)
             (root / "external.txt").write_text("external", encoding="utf-8")
             return "refresh"
         assert "1 untracked" in label and "8 bytes" in label
@@ -810,11 +814,17 @@ def test_legacy_scripts_deleted_and_install_scripts_preserved():
     [
         ["component", "--help"],
         ["repo", "--help"],
+        ["account", "--help"],
         ["component", "list", "--json"],
         ["repo", "list", "--json"],
     ],
 )
 def test_noninteractive_browser_imports_are_lazy(tmp_path, argv):
+    from consortium.server.services.paths_service import PathsService
+
+    shutil.copy2(
+        PathsService().role_permissions_json_file, tmp_path / "role_permissions.json"
+    )
     script = """
 import sys
 from pathlib import Path
@@ -826,14 +836,14 @@ argv = __import__('json').loads(sys.argv[2])
 root = Path(sys.argv[1])
 if argv[0] == 'component':
     CLIContext.paths_service = property(lambda self: SimpleNamespace(components_directory=root))
-else:
+elif argv[0] == 'repo':
     repo.CLIContext = lambda: CLIContext(server_data_directory=root)
 try:
     code = run(argv=argv)
 except SystemExit as error:
     code = error.code
 assert code == 0
-for name in ('consortium.cli.ui.widgets', 'consortium.cli.ui.component_browser', 'consortium.cli.ui.repo_browser'):
+for name in ('consortium.cli.ui.widgets', 'consortium.cli.ui.component_browser', 'consortium.cli.ui.repo_browser', 'consortium.cli.ui.account_browser'):
     assert name not in sys.modules, name
 if '--help' in argv:
     assert 'consortium.server.server_services' not in sys.modules

@@ -6,7 +6,7 @@ import subprocess
 import sys
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -46,7 +46,7 @@ def seeded(environment):
     with environment.make_context() as context:
         service = context.get_server_services().assets_repository_service
         root = service.repository_directory_path
-        root.mkdir(parents=True)
+        root.mkdir(parents=True, exist_ok=True)
         for identifier, name in ((FILE_ID, "report.txt"), (MISSING_ID, "missing.txt")):
             with patch.object(uuid, "uuid4", return_value=uuid.UUID(identifier)):
                 service.create_file(
@@ -107,7 +107,9 @@ def test_uninitialized_summary_is_read_only(environment, capsys):
         == 0
         for item in result
     )
-    assert not environment.data.exists()
+    # Service construction creates the framework data directories but must not
+    # initialize any repository metadata.
+    assert not list(environment.data.rglob(".repository.json"))
 
 
 def test_existing_uninitialized_directory_is_read_only(environment, capsys):
@@ -575,21 +577,18 @@ def test_service_builder_and_engine_disposal(
     from consortium.server import server_services
 
     real_builder = server_services.build_server_services
-    engines = []
+    built_services = []
 
-    def build(logging_service, paths_service, database_engine):
-        engines.append(database_engine)
-        return real_builder(
-            logging_service=logging_service,
-            paths_service=paths_service,
-            database_engine=database_engine,
+    def build(server_config, logging_config, server_data_directory=None):
+        services = real_builder(
+            server_config=server_config,
+            logging_config=logging_config,
+            server_data_directory=server_data_directory,
         )
+        built_services.append(services)
+        return services
 
     monkeypatch.setattr(server_services, "build_server_services", build)
-    from sqlalchemy.ext.asyncio import AsyncEngine
-
-    dispose = AsyncMock()
-    monkeypatch.setattr(AsyncEngine, "dispose", dispose)
     monkeypatch.setattr(repositories, "open_path_in_viewer", Mock())
     if arguments[0] == "export":
         arguments = [*arguments, "--to", str(tmp_path / "exports")]
@@ -608,10 +607,10 @@ def test_service_builder_and_engine_disposal(
         invoke(capsys=capsys, arguments=arguments, expected=expected)
     assert load.call_count >= 1
     assert all(call.kwargs == {"reconcile": False} for call in load.call_args_list)
-    assert len(engines) == 1
-    dispose.assert_awaited_once_with()
+    assert len(built_services) == 1
+    assert not built_services[0].database_service.is_started
     assert environment.contexts[-1].get_server_services.called
-    assert environment.contexts[-1]._database_engine is None
+    assert not environment.contexts[-1]._database_open
 
 
 def test_untracked_link_validation(seeded, environment, tmp_path):

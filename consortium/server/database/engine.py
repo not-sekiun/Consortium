@@ -15,6 +15,9 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import AsyncAdaptedQueuePool
 
 from consortium.server.database.database_models import Base, UserAccountDBModel
+from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
+    PersistentDatabaseUnavailableError,
+)
 from consortium.server.exceptions.service_exceptions.paths_service_exceptions import (
     ConsortiumUserAccountsFileSystemError,
 )
@@ -182,11 +185,84 @@ def _is_in_memory_sqlite(engine: AsyncEngine) -> bool:
     )
 
 
-async def initialize_database(
+async def _initialize_persistent_database(
     connection_string: str | None,
     default_user_accounts_file: pathlib.Path,
     valid_roles: Collection[str],
 ) -> AsyncEngine:
+    if connection_string is None:
+        raise PersistentDatabaseUnavailableError(
+            "No database is configured. Set `database` in the server configuration "
+            "file or the CONSORTIUM_DATABASE_URL environment variable to a persistent "
+            "database connection string."
+        )
+    try:
+        engine = create_async_engine(connection_string)
+    except Exception as exc:
+        raise PersistentDatabaseUnavailableError(
+            "Failed to create the database engine from the configured connection "
+            f"string ({_format_sanitized_error(exc=exc)})."
+        ) from exc
+    if _is_in_memory_sqlite(engine=engine):
+        await engine.dispose()
+        raise PersistentDatabaseUnavailableError(
+            "The configured database is an in-memory database. Changes would be "
+            "discarded when the command exits; configure a persistent database."
+        )
+    try:
+        await _populate_database(
+            engine=engine,
+            default_user_accounts_file=default_user_accounts_file,
+            valid_roles=valid_roles,
+        )
+        return engine
+    except (
+        ConsortiumUserAccountsFileSystemError,
+        UnicodeDecodeError,
+        ValidationError,
+        ValueError,
+    ):
+        await engine.dispose()
+        raise
+    except Exception as exc:
+        await engine.dispose()
+        raise PersistentDatabaseUnavailableError(
+            f"Failed to set up the database at '{engine.url}' "
+            f"({_format_sanitized_error(exc=exc)})."
+        ) from exc
+    except BaseException:
+        await engine.dispose()
+        raise
+
+
+async def initialize_database(
+    connection_string: str | None,
+    default_user_accounts_file: pathlib.Path,
+    valid_roles: Collection[str],
+    allow_in_memory_fallback: bool = True,
+) -> AsyncEngine:
+    """Creates the engine, creates tables and seeds default user accounts.
+
+    Args:
+        connection_string: The SQLAlchemy async connection string, or None.
+        default_user_accounts_file: The seed file used when the user accounts table
+            does not yet exist.
+        valid_roles: The roles seed accounts may hold.
+        allow_in_memory_fallback: When True, a missing or unusable database falls back
+            to an in-memory aiosqlite database (the server's behavior). When False, a
+            persistent database is required and failures are raised instead, so
+            callers such as the CLI never report success for discarded changes.
+
+    Raises:
+        PersistentDatabaseUnavailableError: If `allow_in_memory_fallback` is False and
+            no persistent database is configured or it cannot be set up.
+    """
+    if not allow_in_memory_fallback:
+        return await _initialize_persistent_database(
+            connection_string=connection_string,
+            default_user_accounts_file=default_user_accounts_file,
+            valid_roles=valid_roles,
+        )
     engine = _get_engine(connection_string=connection_string)
     using_in_memory = _is_in_memory_sqlite(engine=engine)
     try:

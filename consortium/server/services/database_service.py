@@ -109,10 +109,19 @@ class DatabaseService:
         return self._engine
 
     @log_and_propagate_error_on_service_method
-    async def start(self) -> None:
+    async def start(self, allow_in_memory_fallback: bool = True) -> None:
         """Creates the database engine, creates tables, and seeds default data.
 
         Does nothing if the service is already started.
+
+        Args:
+            allow_in_memory_fallback: When False, a persistent database is required
+                and an unconfigured, in-memory or unreachable database raises instead
+                of silently falling back to a throwaway in-memory database.
+
+        Raises:
+            PersistentDatabaseUnavailableError: If `allow_in_memory_fallback` is False
+                and no persistent database can be used.
         """
         if self._engine is not None:
             return
@@ -120,6 +129,7 @@ class DatabaseService:
             connection_string=self._server_config_service.server_config.database,
             default_user_accounts_file=self._paths_service.user_accounts_json_file,
             valid_roles=self._authorization_service.get_all_roles().keys(),
+            allow_in_memory_fallback=allow_in_memory_fallback,
         )
         self._session_factory_handle.bind(create_session_factory(engine=self._engine))
 
