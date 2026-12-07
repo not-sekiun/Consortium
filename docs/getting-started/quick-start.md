@@ -22,13 +22,27 @@ From the project root, start the server:
     The server runs in the background. Check that it is ready with `docker compose ps`
     and follow its output with `docker compose logs -f server`.
 
-This binds the server to the default socket address `0.0.0.0:9999`. The server ships with
-three default user accounts (`admin`, `operator`, and `spectator`), each using its own name
-as the password.
+This binds the server to the default socket address `0.0.0.0:9999`.
 
-!!! warning
-    Change the default user accounts before deploying the server to prevent unauthorized
-    access. See [User Accounts](../server-usage/user-accounts.md).
+## Create the first account
+
+A new server has no user accounts. With the server running, create an administrator in a
+separate terminal. The command prompts for a password:
+
+=== "Manual install"
+
+    ```shell
+    uv run consortium.py account create admin --role ADMIN
+    ```
+
+=== "Docker install"
+
+    ```shell
+    docker compose exec server python /consortium/consortium.py account create admin --role ADMIN
+    ```
+
+Then set the same password in `data/client/client_config.json`, which the client uses to log
+in. See [User Accounts](../server-usage/user-accounts.md) for more.
 
 To change the bind address, user accounts, roles, or logging, see the
 [Server Usage](../server-usage/server-usage-overview.md) section.

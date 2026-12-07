@@ -5,48 +5,66 @@ Access to the server is governed by **roles**. Every user account is assigned a 
 **permissions**, where every permission authorizes a single action against the server's
 REST API or Events WebSockets API.
 
-By default, the server loads its roles from `data/server/role_permissions.json`. This file
-maps each role name to the list of permissions that role grants.
+Roles are stored in the server's SQL database alongside the user accounts. Each role has:
 
-```json title="role_permissions.json"
-{
-    "ADMIN": [
-        "CREATE_USER_ACCOUNT",
-        "READ_ALL_USER_ACCOUNTS",
-        "CREATE_LISTENER",
-        "..."
-    ],
-    "OPERATOR": [
-        "READ_OWN_USER_ACCOUNT",
-        "CREATE_LISTENER",
-        "..."
-    ],
-    "SPECTATOR": [
-        "READ_ALL_LISTENERS",
-        "READ_ALL_AGENTS",
-        "..."
-    ]
-}
+| Field         | Description                                                                         |
+|---------------|-------------------------------------------------------------------------------------|
+| `role_id`     | A UUID that identifies the role. It never changes, even when the role is renamed.   |
+| `name`        | A unique, non-empty name such as `ADMIN`. Roles can be renamed.                     |
+| `description` | What the role is for.                                                               |
+| `permissions` | The permissions the role grants, from the [permission catalog](#permission-catalog). |
+
+A user account refers to its role by `role_id`, so renaming a role keeps every account that
+holds it. API responses show an account's role as `{role_id, name, description}`.
+
+## Default roles
+
+When the server creates a new database it adds three roles:
+
+| Role        | Access                                                                                                     |
+|-------------|------------------------------------------------------------------------------------------------------------|
+| `ADMIN`     | Every permission, including managing user accounts and roles.                                              |
+| `OPERATOR`  | Runs operations (listeners, agents, tasks and repositories), but cannot manage user accounts, users or roles. |
+| `SPECTATOR` | Read-only access to operations.                                                                            |
+
+These roles are added only when the database is first created. After that they are ordinary
+roles: you can rename them, change their permissions or delete them, and the server never
+adds them back.
+
+!!! note
+    A permission added in a later release of Consortium is not added to existing roles,
+    including `ADMIN`. Grant it to the roles that need it after upgrading.
+
+## Managing roles
+
+Roles can be managed from three places:
+
+| Where                                                                       | Requires                                      | When changes apply to a running server |
+|-----------------------------------------------------------------------------|-----------------------------------------------|----------------------------------------|
+| The client's `role` command                                                 | The role permissions below (`ADMIN` has them) | Immediately                            |
+| The REST API at `/api/roles`                                                 | The role permissions below (`ADMIN` has them) | Immediately                            |
+| The [`consortium role`](../cli-usage/managing-roles.md) command on the server host | Access to the database                     | When the server restarts               |
+
+In the client:
+
+```plaintext
+role list
+role info OPERATOR
+role create AUDITOR -d "Reads agents" -p READ_ALL_AGENTS -p READ_ALL_LISTENERS
+role update AUDITOR -n AUDIT -p READ_ALL_AGENTS
+role delete AUDIT
 ```
 
-## Customizing roles
+Roles are given by name or ID. `--permission` on an update replaces all of the role's
+permissions. Changing a role's permissions through the client or the REST API applies to
+every session holding the role from its next request, without logging anyone out.
 
-You can tailor the permissions of the built in roles, or define entirely new roles, by
-editing `role_permissions.json`:
+A role cannot be deleted while user accounts hold it. Move those accounts to another role
+first. Users logged in without an account whose role is deleted lose every permission.
 
-- **Add or remove a permission** by editing the permission list for a role.
-- **Create a new role** by adding a new top level key whose value is the list of
-  permissions it grants. Any account assigned that role name in the SQL database then
-  receives those permissions. [`user_accounts.json`](user-accounts.md) supplies initial
-  accounts only when the `user_accounts` table does not yet exist.
-- **Remove a role** by deleting its key. Make sure no user account still references a role
-  before removing it.
-
-!!! warning
-    Every entry in a role's permission list must be a valid permission string. Unknown
-    permission strings are rejected when the file is loaded and the server will fail to
-    start. The valid permission strings are listed in the [permission
-    catalog](#permission-catalog) below.
+!!! note
+    Renaming a role does not update the role name shown for sessions that were already
+    logged in; it is corrected when they log in again. Their permissions are not affected.
 
 ## Permission catalog
 
@@ -66,6 +84,16 @@ REST API endpoint (or Events WebSockets API) they authorize.
 | `UPDATE_OWN_USER_ACCOUNT`                | Update the caller's own user account.               |
 | `UPDATE_USER_ACCOUNT_BY_USER_ACCOUNT_ID` | Update any user account by its user account ID.     |
 | `DELETE_USER_ACCOUNT_BY_USER_ACCOUNT_ID` | Delete a user account by its user account ID.       |
+
+### Roles
+
+| Permission               | Grants                       |
+|--------------------------|------------------------------|
+| `CREATE_ROLE`            | Create a new role.           |
+| `READ_ALL_ROLES`         | Read all roles.              |
+| `READ_ROLE_BY_ROLE_ID`   | Read a role by its role ID.  |
+| `UPDATE_ROLE_BY_ROLE_ID` | Update a role by its role ID. |
+| `DELETE_ROLE_BY_ROLE_ID` | Delete a role by its role ID. |
 
 ### Users
 

@@ -45,8 +45,8 @@ By default the client reads its connection details from
 
 !!! important
     The `username` and `password` must correspond to an existing user account in the
-    server's SQL database. [`user_accounts.json`](../server-usage/user-accounts.md) supplies
-    initial accounts only when the `user_accounts` table does not yet exist.
+    server's SQL database. A new database has no accounts; see
+    [Creating the first account](../server-usage/user-accounts.md#creating-the-first-account).
 
 To use a configuration file from a different location, pass `-c/--client-config`:
 

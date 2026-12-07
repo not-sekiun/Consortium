@@ -64,9 +64,9 @@ if __name__ == "__main__":
 1. `requests` is a third party library, install it from
    [PyPI](https://pypi.org/project/requests/) with your preferred package manager of
    choice.
-2. By default, the server binds at `0.0.0.0:9999` and includes an admin account with
-   the username `admin` and password `admin`. Change these constants to fit your
-   configuration appropriately.
+2. By default, the server binds at `0.0.0.0:9999`. Set these constants to an account
+   that exists on your server (see
+   [Creating the first account](../../server-usage/user-accounts.md#creating-the-first-account)).
 
 If all goes well you should see the JSON Web Token printed to the console. It should
 look like a long string of random alphanumeric characters with 3 distinct segments

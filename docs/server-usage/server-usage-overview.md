@@ -18,15 +18,13 @@ client.
 
 ## Configuration files
 
-The server reads its configuration and initial account seed from JSON files under
-`data/server`. `CONSORTIUM_DATABASE_URL` can override the configured database URL. Each file
-governs a different aspect of the server and has its own page in this section:
+The server reads its configuration from JSON files under `data/server`.
+`CONSORTIUM_DATABASE_URL` can override the configured database URL. Each file governs a
+different aspect of the server and has its own page in this section:
 
 | File                    | Purpose                                                       | Reference                                                     |
 |-------------------------|---------------------------------------------------------------|---------------------------------------------------------------|
 | `server_config.json`    | Socket address, host allow/deny lists, server header, TLS paths, and database URL. | [Server Configuration](server-configuration.md)               |
-| `user_accounts.json`    | Initial account seed, used only when the SQL `user_accounts` table does not exist. | [User Accounts](user-accounts.md)                             |
-| `role_permissions.json` | The roles and the permissions each role grants.               | [Roles and Permissions](roles-and-permissions.md)             |
 | `logging_config.json`   | Log level, destination, rotation, and retention.              | [Logging](logging.md)                                         |
 
 The server configuration and logging configuration files can be overridden at startup

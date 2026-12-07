@@ -47,12 +47,12 @@ configuration file is selected with `--server-config`.
     When `database` is `null` or omitted (and no environment override is set), or connecting
     to or initializing the configured database fails, the server logs a warning and falls
     back to an in-memory `sqlite+aiosqlite` database. Its data does not persist across
-    restarts. The fresh `user_accounts` table is seeded from `data/server/user_accounts.json`.
+    restarts. Like any new database it holds the default roles and no user accounts, and
+    `consortium account` cannot reach it to create one, so nobody can log in.
 
-Seed-file validation errors abort startup instead of triggering fallback. These include
-invalid JSON or schema, duplicate usernames, and roles not defined in
-`role_permissions.json`. Seed-file read and decoding errors also abort startup. See
-[User Accounts](user-accounts.md) for when seeding occurs.
+When the server creates a new database it adds the default roles (see
+[Roles and Permissions](roles-and-permissions.md#default-roles)) and no user accounts. See
+[User Accounts](user-accounts.md#creating-the-first-account) to create the first one.
 
 ## HTTPS
 
