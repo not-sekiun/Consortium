@@ -17,8 +17,11 @@ class UserPermissions(StrEnum):
     DELETE_USER_ACCOUNT_BY_USER_ACCOUNT_ID = "DELETE_USER_ACCOUNT_BY_USER_ACCOUNT_ID"
 
     # Permissions for the /api/roles endpoint
+    CREATE_ROLE = "CREATE_ROLE"
     READ_ALL_ROLES = "READ_ALL_ROLES"
     READ_ROLE_BY_ROLE_ID = "READ_ROLE_BY_ROLE_ID"
+    UPDATE_ROLE_BY_ROLE_ID = "UPDATE_ROLE_BY_ROLE_ID"
+    DELETE_ROLE_BY_ROLE_ID = "DELETE_ROLE_BY_ROLE_ID"
 
     # Permissions for the /api/users endpoint
     READ_OWN_USER = "READ_OWN_USER"

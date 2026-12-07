@@ -3,6 +3,8 @@ from typing import Any, Literal
 from fastapi import UploadFile
 from pydantic import UUID4, BaseModel, Field, JsonValue
 
+from consortium.server.objects.user_account_objects import UserPermissions
+
 
 class AgentTaskRequestBodyModel(BaseModel):
     command: str
@@ -13,6 +15,12 @@ class CreateUserAccountRequestBodyModel(BaseModel):
     username: str
     password: str = Field(repr=False)
     role_id: UUID4
+
+
+class CreateRoleRequestBodyModel(BaseModel):
+    name: str
+    description: str = ""
+    permissions: list[UserPermissions]
 
 
 # Request bodies for the POST endpoints that create a listener or an agent generator

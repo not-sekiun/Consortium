@@ -651,6 +651,11 @@ ROLE_JSON_SCHEMA = {
 }
 ALL_ROLES_JSON_SCHEMA = array_of(ROLE_JSON_SCHEMA)
 ROLE_NOT_FOUND_ERROR_JSON_SCHEMA = error_json_schema("ROLE_NOT_FOUND_ERROR")
+EMPTY_ROLE_NAME_ERROR_JSON_SCHEMA = error_json_schema("EMPTY_ROLE_NAME_ERROR")
+ROLE_NAME_ALREADY_EXISTS_ERROR_JSON_SCHEMA = error_json_schema(
+    "ROLE_NAME_ALREADY_EXISTS_ERROR"
+)
+ROLE_IN_USE_ERROR_JSON_SCHEMA = error_json_schema("ROLE_IN_USE_ERROR")
 
 
 # --- /api/assets ----------------------------------------------------------------------
