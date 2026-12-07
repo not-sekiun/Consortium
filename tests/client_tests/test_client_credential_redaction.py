@@ -17,11 +17,6 @@ from consortium.client.models.logging_models import LoggingConfigModel
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 @pytest.fixture
 def captured_debug_logs():
     messages: list[str] = []

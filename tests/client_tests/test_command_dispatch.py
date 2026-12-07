@@ -48,11 +48,6 @@ from consortium.client.repl_interface.parser import ParsedCommand
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 class _InspectCommand(BaseCommand[AnyContext]):
     name = "inspect"
 

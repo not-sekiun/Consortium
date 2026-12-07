@@ -19,11 +19,6 @@ from consortium.client.repl_interface.lexer import scan_tokens, tokenize
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 def _apply_completion(document, completion):
     return (
         document.text[: document.cursor_position + completion.start_position]

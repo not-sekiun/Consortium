@@ -17,11 +17,6 @@ from consortium.client.repl_interface.command_registry import CommandRegistry
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 class _SimpleCommand(BaseCommand):
     name = "ping"
     description = "Check connectivity"

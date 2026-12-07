@@ -39,11 +39,6 @@ ROLES = [_role(name) for name in ("ADMIN", "OPERATOR", "SPECTATOR")]
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 def _make_context(
     rest_api: AsyncMock,
     parsed_args,

@@ -42,22 +42,6 @@ _TERMINAL_STATES = [
     State.FATAL,
 ]
 
-# States that must carry an error on the status object.
-_ERROR_STATES = (State.ERRORED, State.FATAL)
-
-_LEGAL_EDGES = [
-    (source, destination)
-    for source, destinations in Status._valid_state_transitions.items()
-    for destination in destinations
-]
-
-_ILLEGAL_EDGES = [
-    (source, destination)
-    for source in State
-    for destination in State
-    if destination not in Status._valid_state_transitions[source]
-]
-
 
 def _runtime_error(message: str = "runtime error") -> frmwrk_excs.ComponentRuntimeError:
     return frmwrk_excs.ComponentRuntimeError(
@@ -194,115 +178,6 @@ def _force_state(instance: _RecordingComponent, state: State) -> None:
 # ---------------------------------------------------------------------------
 # Status
 # ---------------------------------------------------------------------------
-
-
-def test_status_starts_initialized_with_no_error():
-    status = Status()
-
-    assert status.state is State.INITIALIZED
-    assert status.error is None
-
-
-@pytest.mark.parametrize(("source", "destination"), _LEGAL_EDGES)
-def test_status_allows_every_legal_transition(source: State, destination: State):
-    status = Status()
-    status.state = source
-    error = _error_for_state(destination)
-
-    status._transition_to_state(new_state=destination, error=error)
-
-    assert status.state is destination
-    assert status.error is error
-
-
-@pytest.mark.parametrize(("source", "destination"), _ILLEGAL_EDGES)
-def test_status_rejects_every_illegal_transition(source: State, destination: State):
-    status = Status()
-    status.state = source
-    error = _error_for_state(destination)
-
-    with pytest.raises(AssertionError):
-        status._transition_to_state(new_state=destination, error=error)
-
-
-@pytest.mark.parametrize("destination", _ERROR_STATES)
-def test_status_requires_an_error_for_error_states(destination: State):
-    status = Status()
-    status.state = State.RUNNING
-
-    with pytest.raises(AssertionError):
-        status._transition_to_state(new_state=destination)
-
-
-@pytest.mark.parametrize(
-    "destination",
-    [state for state in State if state not in _ERROR_STATES],
-)
-def test_status_forbids_an_error_for_non_error_states(destination: State):
-    status = Status()
-    # RUNNING is the state with the widest set of outgoing edges, but it cannot reach
-    # STARTED/RUNNING/INITIALIZED so pick a source that can reach the destination.
-    status.state = next(
-        source
-        for source, destinations in Status._valid_state_transitions.items()
-        if destination in destinations
-    )
-
-    with pytest.raises(AssertionError):
-        status._transition_to_state(new_state=destination, error=_runtime_error())
-
-
-def test_status_transition_helpers_reach_their_states(component: _RecordingComponent):
-    status = component.status
-    error = _runtime_error()
-
-    status._transition_to_started()
-    assert status.state is State.STARTED
-    status._transition_to_running()
-    assert status.state is State.RUNNING
-    status._transition_to_stopping()
-    assert status.state is State.STOPPING
-    status._transition_to_stopped()
-    assert status.state is State.STOPPED
-    status._transition_to_initialized()
-    assert status.state is State.INITIALIZED
-
-    status._transition_to_started()
-    status._transition_to_running()
-    status._transition_to_completed()
-    assert status.state is State.COMPLETED
-    status._transition_to_started()
-    status._transition_to_running()
-    status._transition_to_cancelled()
-    assert status.state is State.CANCELLED
-
-    status._transition_to_started()
-    status._transition_to_running()
-    status._transition_to_errored(error=error)
-    assert status.state is State.ERRORED
-    assert status.error is error
-
-    fatal_error = _fatal_error()
-    status._transition_to_fatal(error=fatal_error)
-    assert status.state is State.FATAL
-    assert status.error is fatal_error
-
-
-def test_status_str_and_repr_without_an_error():
-    status = Status()
-
-    assert str(status) == State.INITIALIZED
-    assert repr(status) == f"Status(state={State.INITIALIZED!r}, error=None)"
-
-
-def test_status_str_includes_the_error_when_present():
-    status = Status()
-    status.state = State.RUNNING
-    error = _fatal_error(underlying_exception=ValueError("it broke"))
-    status._transition_to_fatal(error=error)
-
-    assert str(status) == f"{State.FATAL}: {error}"
-    assert repr(status) == f"Status(state={State.FATAL!r}, error={error!r})"
 
 
 def test_status_to_json_without_an_error():

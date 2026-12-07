@@ -17,11 +17,6 @@ from consortium.client.exceptions.websockets_api_exceptions import (
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 class Socket:
     def __init__(self):
         self.incoming = asyncio.Queue()

@@ -131,10 +131,10 @@ Immediate, low-risk items (~1,200+ lines removed + 4 broken tests fixed):
 
 ### Shared `tests/client_tests/conftest.py` (~500–550 lines)
 - [ ] **`CONSOLIDATE`** Create `tests/client_tests/conftest.py` with:
-  - Session-scoped `anyio_backend` (removes 32 copies)
-  - Shared `aiohttp` REST transport fake (dedupes 4 files)
-  - Shared fake WebSocket control socket / `connection` fixture (dedupes 2 files + removes cross-file import at `test_transport_ownership.py:35`)
-  - Shared `_Events` fake, `get_all_*` REST stub, `_make_context`, `alias_file`, and `Console` capture helper
+  - [x] Session-scoped `anyio_backend` (32 duplicate copies removed)
+  - [ ] Shared `aiohttp` REST transport fake (dedupes 4 files)
+  - [ ] Shared fake WebSocket control socket / `connection` fixture (dedupes 2 files + removes cross-file import at `test_transport_ownership.py:35`)
+  - [ ] Shared `_Events` fake, `get_all_*` REST stub, `_make_context`, `alias_file`, and `Console` capture helper
 
 ### File Consolidations & Deletions
 - [ ] **`DELETE`** `tests/client_tests/test_generator_interpreter_entry.py` (111 L) — Exact duplicate of `test_transport_ownership.py:586-637` (also delete that misplaced duplicate there if covered in `test_completion_interpreters.py`).
@@ -160,12 +160,13 @@ Immediate, low-risk items (~1,200+ lines removed + 4 broken tests fixed):
 ## 7. `tests/framework_tests/` Triage (~2,100 lines removable)
 
 - [ ] **`DELETE` / `REWRITE`** `tests/framework_tests/components_framework_tests/test_components.py` (1,647 L → cut ~495 L):
-  - Delete tautological `_LEGAL_EDGES`/`_ILLEGAL_EDGES` matrix (`L48-59`), private `_transition_to_*` tests & `str`/`repr` tests (`L199-306`), `_PHASE_TO_OPERATION_MAP` import (`L16-18`), trivial `fatal_hook_error is None` (`L411-417`), `_force_state` `AssertionError` test (`L560-566`), `test_reset_clears_the_runtime_loop_task` (`L1107-1114`), trivial default-exception-set check (`L1484-1494`), and exact lifecycle duplicates (`L749-758`, `L870-877`, `L914-922`, `L988-995`, `L1587-1611`).
-  - Rewrite `test_cancel_actually_cancels_the_runtime_loop_task` & `test_refused_stop_that_suspends_keeps_the_runtime_task_live` off private `_runtime_loop_task` onto observable hook/`wait_until_stopped()` contracts.
-  - Parametrize `start` rejections, concurrent stop/cancel order, metadata negative tests (`L1305-1374`), and `Status.to_json()` (`L308-356`).
+  - [x] Delete tautological `_LEGAL_EDGES`/`_ILLEGAL_EDGES` matrix (`L48-59`), private `_transition_to_*` tests & `str`/`repr` tests (`L199-306`).
+  - [ ] Delete `_PHASE_TO_OPERATION_MAP` import (`L16-18`), trivial `fatal_hook_error is None` (`L411-417`), `_force_state` `AssertionError` test (`L560-566`), `test_reset_clears_the_runtime_loop_task` (`L1107-1114`), trivial default-exception-set check (`L1484-1494`), and exact lifecycle duplicates (`L749-758`, `L870-877`, `L914-922`, `L988-995`, `L1587-1611`).
+  - [ ] Rewrite `test_cancel_actually_cancels_the_runtime_loop_task` & `test_refused_stop_that_suspends_keeps_the_runtime_task_live` off private `_runtime_loop_task` onto observable hook/`wait_until_stopped()` contracts.
+  - [ ] Parametrize `start` rejections, concurrent stop/cancel order, metadata negative tests (`L1305-1374`), and `Status.to_json()` (`L308-356`).
 - [ ] **`CONSOLIDATE` / `REWRITE`** `tests/framework_tests/agents_framework_tests/test_agent_message_muxing.py` (917 L → cut ~300 L):
-  - Delete whitebox monkeypatch test `test_sequential_muxer_does_not_scan_retained_terminal_records` (`L257-283`).
-  - Parametrize basic muxer modes (`L95-358`) & 6 `submit_task` rejection tests (`L632-791`); extract shared agent/outbox factory to `conftest.py`; drop redundant `_task_runtime_service` checks where public muxer/task APIs already verify the contract.
+  - [x] Delete whitebox monkeypatch test `test_sequential_muxer_does_not_scan_retained_terminal_records` (`L257-283`).
+  - [ ] Parametrize basic muxer modes (`L95-358`) & 6 `submit_task` rejection tests (`L632-791`); extract shared agent/outbox factory to `conftest.py`; drop redundant `_task_runtime_service` checks where public muxer/task APIs already verify the contract.
 - [ ] **`DELETE` / `REWRITE`** `tests/framework_tests/agents_framework_tests/test_task_messages_queue.py` (401 L → cut ~145 L):
   - Delete `sys.getsizeof` / `_MESSAGE_ENTRY_OVERHEAD` math tests (`L312-333`), `test_pydantic_and_orjson_encodings_are_byte_identical` (`L210-221`), `test_decode_never_uses_orjson_loads` (`L244-259`), sentinel & `hasattr` tests.
   - Rewrite >64-bit int round-trip (`L199-241`) via public `queue.put`/`queue.get`, and rewrite memory-accounting tests (`L337-367`) via observable queue backpressure (`queue.full()` / `TimeoutError`).

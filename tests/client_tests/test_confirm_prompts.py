@@ -28,11 +28,6 @@ from consortium.client.utils.ui_utils import confirm_yes_no
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 @pytest.mark.parametrize(
     ("raw_input", "expected"),
     [

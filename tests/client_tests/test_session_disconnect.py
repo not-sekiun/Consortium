@@ -36,11 +36,6 @@ from consortium.client.repl_interface.base_interpreter import BaseConnectedInter
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 def _session(logout_error=None):
     session = ClientSession(
         username="user",

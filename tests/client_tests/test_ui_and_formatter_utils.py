@@ -24,11 +24,6 @@ from consortium.client.utils.ui_utils import add_table_row, with_spinner
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 async def test_with_spinner_defaults_to_no_timeout():
     @with_spinner(text="Working...")
     async def work() -> str:

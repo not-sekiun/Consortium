@@ -16,11 +16,6 @@ from consortium.client.models.repl_state_model import ReplState
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 @pytest.fixture
 def alias_file(tmp_path, monkeypatch):
     path = tmp_path / "aliases.json"

@@ -15,11 +15,6 @@ from consortium.client.models.alias_models import Alias
 from consortium.client.models.client_models import ClientConfig
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 @pytest.fixture
 def startup(tmp_path, monkeypatch):
     config_path = tmp_path / "client.json"

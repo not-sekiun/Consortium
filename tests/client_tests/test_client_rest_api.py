@@ -24,11 +24,6 @@ pytestmark = pytest.mark.anyio
 PATH = "/assets/all"
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 @pytest.fixture
 def request_logs():
     records = []

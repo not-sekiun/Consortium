@@ -13,11 +13,6 @@ from consortium.client.utils.archive_utils import (
 )
 
 
-@pytest.fixture
-def anyio_backend():
-    return "asyncio"
-
-
 def test_sanitize_default_resource_filename():
     assert sanitize_default_resource_filename("foo.txt", "res123") == "foo.txt"
     assert sanitize_default_resource_filename("../../evil.txt", "res123") == "evil.txt"

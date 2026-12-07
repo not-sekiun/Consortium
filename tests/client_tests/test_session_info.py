@@ -17,11 +17,6 @@ from consortium.client.utils import client_session_command_utils as session_util
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 @pytest.mark.parametrize("show_password", [False, True])
 @pytest.mark.parametrize(
     ("released", "expected"),

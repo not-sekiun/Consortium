@@ -14,11 +14,6 @@ from consortium.client.utils.repository_resource_command_utils import (
 from consortium.server.objects.repository_objects import RepositoryDirectory
 
 
-@pytest.fixture
-def anyio_backend():
-    return "asyncio"
-
-
 async def _dummy_stream(chunks: list[bytes]):
     for chunk in chunks:
         yield chunk

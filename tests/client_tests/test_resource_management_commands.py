@@ -19,11 +19,6 @@ from consortium.client.commands.resource_management_commands.payload import (
 from consortium.client.repl_interface.autocompletes import Autocomplete
 
 
-@pytest.fixture
-def anyio_backend():
-    return "asyncio"
-
-
 def _make_context(rest_api: AsyncMock, parsed_args: Namespace | None = None):
     return SimpleNamespace(
         client_session=SimpleNamespace(rest_api=rest_api),

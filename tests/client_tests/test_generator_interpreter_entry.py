@@ -16,11 +16,6 @@ from consortium.client.repl_interface.completion_store import CompletionStore
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 @pytest.mark.parametrize(
     ("interpreter_type", "shows_listing"),
     [(GeneratorsInterpreter, True), (UseAgentTemplateInterpreter, False)],
