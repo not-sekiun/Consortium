@@ -7,6 +7,7 @@ from consortium.cli.commands.common import (
     CLIArgumentParser,
     add_dry_run_option,
     add_json_option,
+    add_verbose_option_to_direct_commands,
     add_yes_option,
     json_value,
 )
@@ -124,6 +125,7 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
     _register_export_parser(commands=commands)
     _register_delete_parser(commands=commands)
     _register_clear_parser(commands=commands)
+    add_verbose_option_to_direct_commands(commands=commands)
 
 
 def handle(arguments: argparse.Namespace) -> int:
@@ -135,7 +137,7 @@ def handle(arguments: argparse.Namespace) -> int:
                 context=context, repository=getattr(arguments, "repository", None)
             )
     try:
-        with CLIContext() as context:
+        with CLIContext(verbose=arguments.verbose) as context:
             result = execute(arguments=arguments, context=context)
         if result is None:
             if arguments.json:

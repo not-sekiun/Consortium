@@ -52,16 +52,15 @@ class CLIContext:
     @property
     def paths_service(self) -> PathsService:
         if self._paths_service is None:
-            from loguru import logger
-
             from consortium.server.services.paths_service import PathsService
 
-            if not self._logging_configured:
-                logger.remove()
-                self._logging_configured = True
+            self._configure_logging()
             self._paths_service = PathsService(
                 server_data_directory=self._server_data_directory,
             )
+            # Added after construction so --verbose shows what the command does, not
+            # the "Started Paths Service" startup line.
+            self._add_verbose_sink()
         return self._paths_service
 
     def load_server_config(self) -> ServerConfigModel:
@@ -101,25 +100,28 @@ class CLIContext:
 
     def get_server_services(self) -> ServerServices:
         if self._server_services is None:
-            from loguru import logger
-
             from consortium.server.models.logging_models import LoggingConfigModel
             from consortium.server.server_services import build_server_services
 
             server_config = self.load_server_config()
-            # CLI runs own their logging configuration; never configure server files.
-            self._logging_configured = True
+            self._configure_logging()
             services = build_server_services(
                 server_config=server_config,
                 logging_config=LoggingConfigModel(level="CRITICAL", colorize=False),
                 server_data_directory=self._server_data_directory,
             )
+            # Never keep the server's stdout or file sinks: stdout is reserved for the
+            # command's primary output.
             logging_service = services.logging_service
             if logging_service is not None:
                 for sink in logging_service.get_all_sinks():
                     logging_service.remove_sink(label=sink.label)
-            if self._verbose:
-                logger.add(sys.stderr, level="DEBUG")
+            # Constructing LoggingService calls logger.remove(), which wipes the
+            # --verbose sink along with every other sink, so add it back here. The
+            # services' "Started ... Service" lines were logged before this point and
+            # so stay out of --verbose output, which is intended: it shows what the
+            # command does, not startup chatter.
+            self._add_verbose_sink()
             self._server_services = services
         return self._server_services
 
@@ -158,6 +160,24 @@ class CLIContext:
             self._database_open = False
             self._server_services = None
             self._close_logging()
+
+    def _configure_logging(self) -> None:
+        # A CLI process owns its loguru sinks. Remove every existing sink, including
+        # loguru's default stderr handler, so a run is silent by default; only
+        # --verbose adds diagnostics, and always to stderr, never stdout.
+        if self._logging_configured:
+            return
+        from loguru import logger
+
+        logger.remove()
+        self._logging_configured = True
+
+    def _add_verbose_sink(self) -> None:
+        if not self._verbose:
+            return
+        from loguru import logger
+
+        logger.add(sys.stderr, level="DEBUG")
 
     def _close_logging(self) -> None:
         if self._logging_configured:

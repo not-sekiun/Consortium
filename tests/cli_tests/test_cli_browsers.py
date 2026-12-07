@@ -73,7 +73,7 @@ def _project(directory: pathlib.Path, enabled: bool = True) -> pathlib.Path:
 @pytest.fixture
 def repository_environment(tmp_path, monkeypatch):
     context = CLIContext(server_data_directory=tmp_path / "server-data")
-    monkeypatch.setattr(repo, "CLIContext", lambda: context)
+    monkeypatch.setattr(repo, "CLIContext", lambda **_kwargs: context)
     try:
         yield context
     finally:
@@ -837,7 +837,7 @@ root = Path(sys.argv[1])
 if argv[0] == 'component':
     CLIContext.paths_service = property(lambda self: SimpleNamespace(components_directory=root))
 elif argv[0] == 'repo':
-    repo.CLIContext = lambda: CLIContext(server_data_directory=root)
+    repo.CLIContext = lambda **kwargs: CLIContext(server_data_directory=root, **kwargs)
 try:
     code = run(argv=argv)
 except SystemExit as error:
