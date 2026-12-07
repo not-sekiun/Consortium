@@ -34,7 +34,7 @@ def _supports_json_errors(
 
 
 def run(argv: list[str] | None = None) -> int:
-    from consortium.cli.commands import account, client, component, repo, server
+    from consortium.cli.commands import account, client, component, repo, role, server
 
     subparsers: argparse._SubParsersAction | None = None
     try:
@@ -46,7 +46,7 @@ def run(argv: list[str] | None = None) -> int:
         )
         parser = parser_class(
             prog="consortium",
-            description="Run the Consortium server or client, browse components, and manage local repositories and user accounts.",
+            description="Run the Consortium server or client, browse components, and manage local repositories, user accounts and roles.",
             formatter_class=argparse.RawDescriptionHelpFormatter,
             epilog=format_argparse_epilog(
                 epilog_str="""
@@ -59,11 +59,12 @@ def run(argv: list[str] | None = None) -> int:
                     consortium repo list --json
                     consortium account list --json
                     consortium account create alice --role OPERATOR --password-stdin
+                    consortium role create AUDITOR --permission READ_ALL_AGENTS
                 """,
             ),
         )
         subparsers = parser.add_subparsers(
-            help="Commands for the server, client, components, repositories, and accounts",
+            help="Commands for the server, client, components, repositories, accounts and roles",
             dest="command",
         )
         server.register_parser(subparsers=subparsers)
@@ -71,6 +72,7 @@ def run(argv: list[str] | None = None) -> int:
         component.register_parser(subparsers=subparsers)
         repo.register_parser(subparsers=subparsers)
         account.register_parser(subparsers=subparsers)
+        role.register_parser(subparsers=subparsers)
         arguments = parser.parse_args(args=argv)
         if arguments.command is None:
             parser.print_help()

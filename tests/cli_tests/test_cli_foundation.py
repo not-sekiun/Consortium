@@ -37,7 +37,7 @@ def test_bare_command_prints_help(capsys):
     assert run(argv=[]) == output.EXIT_OK
     captured = capsys.readouterr()
     assert "usage: consortium" in captured.out
-    assert "{server,client,component,repo,account}" in captured.out
+    assert "{server,client,component,repo,account,role}" in captured.out
     assert captured.err == ""
 
 
@@ -50,6 +50,7 @@ def test_bare_command_prints_help(capsys):
         ["client", "--help"],
         ["repo", "--help"],
         ["account", "--help"],
+        ["role", "--help"],
     ],
 )
 def test_help_imports_are_lazy(argv):

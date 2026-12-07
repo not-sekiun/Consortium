@@ -391,13 +391,13 @@ def _create_interactive(
     )
     if username is None:
         raise _Cancelled
-    from consortium.cli.operations import accounts
+    from consortium.cli.operations import roles as role_operations
 
     roles = [
         role.name
         for role in _run_async(
             arguments=arguments,
-            execute=lambda context: accounts.list_roles(context=context),
+            execute=lambda context: role_operations.list_roles(context=context),
         )
     ]
     role = arguments.role
