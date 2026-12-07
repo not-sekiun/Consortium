@@ -47,6 +47,11 @@ class Plugin(BasePlugin):
         )
 ```
 
+!!! note "Serving HTTP"
+    One-time work that must happen once per server run, such as registering HTTP routes,
+    belongs in `on_setup()` instead, which runs when the plugin is loaded. See
+    [Serving HTTP from a Plugin](plugin-http-endpoints.md).
+
 ## Signalling errors: PluginStartError
 
 The framework uses exceptions to communicate from hook methods back to the lifecycle

@@ -9,9 +9,10 @@ will demonstrate every major event hook concept.
 !!! tip "Scaffold it instead"
 
     Rather than creating these files by hand, you can generate a ready-to-edit event hook
-    (directory, `manifest.json`, and a commented `event_hook.py`) with the **Create**
-    action of the [component manager](../../../scripts/manage-components.md)
-    (`manage_components.py`). This guide is still worth reading to understand what the
+    (directory, `manifest.json`, and a commented `event_hook.py`) with
+    `consortium component create event-hook <name>` (see
+    [Managing Components](../../../cli-usage/managing-components.md#creating-a-component)).
+    This guide is still worth reading to understand what the
     generated files do.
 
 ## Setting up the project files

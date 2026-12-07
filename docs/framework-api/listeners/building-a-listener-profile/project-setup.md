@@ -25,8 +25,9 @@ the contract the `Listener` class exists to satisfy.
 
     Rather than creating these files by hand, you can generate a ready-to-edit listener
     profile (directory, `manifest.json`, and commented `listener_type.py`,
-    `listener_template.py`, and `listener.py` files) with the **Create** action of the
-    [component manager](../../../scripts/manage-components.md) (`manage_components.py`).
+    `listener_template.py`, and `listener.py` files) with
+    `consortium component create listener <name>` (see
+    [Managing Components](../../../cli-usage/managing-components.md#creating-a-component)).
     This guide is still worth reading to understand what the generated files do.
 
 ## Setting up the project files
