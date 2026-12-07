@@ -633,20 +633,6 @@ async def test_all_resource_commands_share_download_checksum_and_decompress(
     assert not (tmp_path / "bundle.zip").exists()
 
 
-@pytest.mark.parametrize(
-    ("command_cls", "expected_phrase"),
-    [
-        (AssetCommand, "an asset directory"),
-        (ArtifactCommand, "an artifact directory"),
-        (PayloadCommand, "a payload directory"),
-    ],
-)
-def test_download_epilog_uses_correct_article(command_cls, expected_phrase: str):
-    cmd = command_cls()
-    download_parser = cmd.parser._subparsers._group_actions[0].choices["download"]
-    assert expected_phrase in (download_parser.epilog or "")
-
-
 @pytest.mark.anyio
 async def test_decompress_corrupt_zip_does_not_claim_kept_and_cleans_up(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys

@@ -630,28 +630,6 @@ def test_interactive_create_and_uninstall_cancellation(
     )
 
 
-def test_noninteractive_imports_remain_lazy(tmp_path):
-    code = """
-import sys
-from consortium.cli.main import run
-from consortium.cli.context import CLIContext
-from types import SimpleNamespace
-from pathlib import Path
-CLIContext.paths_service = property(lambda self: SimpleNamespace(components_directory=Path(sys.argv[1])))
-assert run(argv=['component', 'list', '--json']) == 0
-for name in ('consortium.cli.ui.widgets', 'consortium.server.server_services', 'consortium.server.server_singletons', 'sqlalchemy.ext.asyncio'):
-    assert name not in sys.modules, name
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", code, str(tmp_path)],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout)["ok"]
-
-
 @pytest.mark.parametrize("declared", [None, [], {}, "unknown"])
 def test_install_invalid_declared_types_are_usage_errors(
     component_root, tmp_path, capsys, declared

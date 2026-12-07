@@ -83,17 +83,6 @@ def plugins_service_with_mock_registry(release_service):
     return svc, mock_registry
 
 
-# --- __str__ / __repr__ ---
-
-
-def test_str(plugins_service):
-    assert str(plugins_service) == "Plugins Service"
-
-
-def test_repr(plugins_service):
-    assert repr(plugins_service) == "PluginsService()"
-
-
 # --- get_plugin_from_directory ---
 
 

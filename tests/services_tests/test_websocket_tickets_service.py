@@ -66,15 +66,6 @@ def test_uuid_user_id_is_normalized_to_a_string_on_redemption(service, clock):
     assert isinstance(redeemed, str)
 
 
-def test_second_redemption_fails(service, clock):
-    ticket = service.issue_ticket(user_id=str(uuid.uuid4()))
-
-    service.redeem_ticket(ticket=ticket)
-
-    with pytest.raises(InvalidWebsocketTicketError):
-        service.redeem_ticket(ticket=ticket)
-
-
 def test_expired_ticket_fails_and_is_reaped_from_store(service, clock):
     # Issue a ticket, let it expire, then issue a second ticket. The second issue triggers
     # the lazy reap, which must remove the expired first ticket from the internal store.

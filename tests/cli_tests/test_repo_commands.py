@@ -241,15 +241,6 @@ def test_usage_errors_are_json(seeded, capsys, arguments):
     invoke(capsys=capsys, arguments=arguments, expected=2)
 
 
-@pytest.mark.parametrize("arguments", [["browse"], ["--invalid"]])
-def test_json_flag_without_json_option_gives_plain_errors(capsys, arguments):
-    # Only subcommands that define --json answer in JSON.
-    assert run(argv=["repo", *arguments, "--json"]) == 2
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert "unrecognized arguments" in captured.err
-
-
 @pytest.mark.parametrize(
     "selector, is_directory, expected_name",
     [

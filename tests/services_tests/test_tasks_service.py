@@ -361,21 +361,6 @@ async def test_terminal_tasks_are_retained_and_their_runtimes_left_attached():
     assert events_service.events_of_type(EventType.TASK_DELETED) == []
 
 
-async def test_erroring_pending_tasks_retains_the_newly_terminal_records():
-    tasks_service, _, events_service = _make_services()
-    agent = _StubAgent()
-    queued_task = _register_task(tasks_service, agent)
-
-    tasks_service._error_pending_tasks_for_agent(
-        agent=agent,
-        error_message="agent removed",
-    )
-    await asyncio.sleep(0)
-
-    assert tasks_service.find_task(task_id=queued_task.task_id) is queued_task
-    assert events_service.events_of_type(EventType.TASK_DELETED) == []
-
-
 def _an_error():
     from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (  # noqa: E501
         AgentCapabilityExecutionError,

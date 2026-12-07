@@ -6,9 +6,7 @@ import pytest
 from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (
     PayloadTooLargeError,
 )
-from consortium.framework.agents import _resource_limits
 from consortium.framework.agents._resource_limits import (
-    QUEUE_MEMORY_LIMIT,
     SPOOL_TO_DISK_ABOVE,
     validate_size_limits,
 )
@@ -43,26 +41,6 @@ async def _counting_source(
 # --- The framework's default limits ---------------------------------------------------
 
 
-def test_spill_threshold_is_an_eighth_of_the_queue_limit():
-    # The ratio is load bearing rather than incidental: it is what lets eight
-    # max-resident payloads coexist in one queue before a producer is back-pressured.
-    # Retuning one of the two without the other changes how much can be in flight.
-    assert SPOOL_TO_DISK_ABOVE == 512 * 1024
-    assert QUEUE_MEMORY_LIMIT == 4 * 1024 * 1024
-    assert SPOOL_TO_DISK_ABOVE * 8 == QUEUE_MEMORY_LIMIT
-
-
-def test_framework_declares_no_payload_size_cap():
-    # A framework wide payload cap is policy, and policy belongs to the transport that
-    # can attribute and enforce it. This pins that decision: reintroducing a module level
-    # cap here would silently bound every transport again.
-    assert not hasattr(_resource_limits, "MAX_PAYLOAD_SIZE")
-
-
-def test_validate_size_limits_accepts_the_shipped_defaults():
-    validate_size_limits()
-
-
 def test_validate_size_limits_rejects_a_threshold_at_or_above_the_queue_limit():
     # At or above the limit a single resident payload cannot fit in a queue's budget, so
     # the queue admits it only through its one-time oversize exception and then blocks.
@@ -71,13 +49,6 @@ def test_validate_size_limits_rejects_a_threshold_at_or_above_the_queue_limit():
         validate_size_limits(queue_memory_limit=1024, spool_to_disk_above=1024)
     with pytest.raises(ValueError):
         validate_size_limits(queue_memory_limit=1024, spool_to_disk_above=2048)
-
-
-def test_validate_size_limits_takes_no_payload_cap():
-    # The removed invariant tied the spill threshold to a payload cap that nothing
-    # enforced, which made an otherwise legitimate retune fail at import.
-    with pytest.raises(TypeError):
-        validate_size_limits(max_payload_size=1024)
 
 
 # --- The default spill boundary -------------------------------------------------------

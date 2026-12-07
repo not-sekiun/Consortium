@@ -15,7 +15,7 @@ import pytest
 
 from consortium.cli import output
 from consortium.cli.context import CLIContext
-from consortium.cli.main import main, run
+from consortium.cli.main import run
 from consortium.cli.ui import widgets
 from consortium.cli.ui.widgets import BrowserItem, BrowserState
 from consortium.server.server_reloader import _build_server_subprocess_arguments
@@ -187,16 +187,6 @@ def test_keyboard_interrupt_returns_cancelled(monkeypatch):
         argparse.ArgumentParser, "parse_args", Mock(side_effect=KeyboardInterrupt)
     )
     assert run(argv=[]) == output.EXIT_CANCELLED
-
-
-def test_main_exits_with_run_result(monkeypatch):
-    module = importlib.import_module("consortium.cli.main")
-    mocked_run = Mock(return_value=output.EXIT_CANCELLED)
-    monkeypatch.setattr(module, "run", mocked_run)
-    with pytest.raises(SystemExit) as error:
-        main(argv=[])
-    assert error.value.code == output.EXIT_CANCELLED
-    mocked_run.assert_called_once_with(argv=[])
 
 
 def test_entry_points_match():
@@ -474,17 +464,6 @@ services = build_server_services(
                 content,
                 flags=re.MULTILINE,
             ), content
-
-
-def test_exit_codes_and_errors():
-    assert (
-        output.EXIT_OK,
-        output.EXIT_ERROR,
-        output.EXIT_USAGE,
-        output.EXIT_CANCELLED,
-    ) == (0, 1, 2, 130)
-    assert output.CLIUsageError.exit_code == 2
-    assert output.CLIOperationError.exit_code == 1
 
 
 @pytest.mark.parametrize("ok", [False, True])

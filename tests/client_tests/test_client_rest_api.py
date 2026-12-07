@@ -80,13 +80,6 @@ def _authenticate(api: RestAPI, session: Mock) -> None:
     api._session = session
 
 
-def test_login_response_error_has_no_diamond_inheritance():
-    assert issubclass(InvalidServerRestAPILoginResponseError, RestAPIProtocolError)
-    assert not issubclass(
-        InvalidServerRestAPILoginResponseError, RestAPIAuthenticationError
-    )
-
-
 @pytest.mark.parametrize(
     "body",
     [

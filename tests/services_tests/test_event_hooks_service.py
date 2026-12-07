@@ -55,17 +55,6 @@ def svc_with_mock_registry(release_service, events_service):
     return svc, mock_registry
 
 
-# --- __str__ / __repr__ ---
-
-
-def test_str(event_hooks_service):
-    assert str(event_hooks_service) == "Event Hooks Service"
-
-
-def test_repr(event_hooks_service):
-    assert repr(event_hooks_service) == "EventHooksService()"
-
-
 # --- get_event_hook_from_directory ---
 
 

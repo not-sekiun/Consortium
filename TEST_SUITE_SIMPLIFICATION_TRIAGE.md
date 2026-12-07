@@ -62,15 +62,14 @@ Immediate, low-risk items (~1,200+ lines removed + 4 broken tests fixed):
 - [x] **`DELETE`** `tests/api_tests/conftest.py:30-42` — `validate_server_config_json_file_before_tests` asserted exact contents of local `data/server/server_config.json` even though tests run against an in-memory `ServerConfigModel`.
 - [x] **`DELETE`** `tests/api_tests/utils.py:151-153` — Unused `get_all_agent_generator_ids`.
 - [x] **`DELETE`** `tests/cli_tests/test_cli_browsers.py:887-897` — One-time migration guard `test_legacy_scripts_deleted_and_install_scripts_preserved`.
-- [ ] **`DELETE`** Tombstone / negative-`hasattr` tests:
+- [x] **`DELETE`** Tombstone / negative-`hasattr` tests:
   - `tests/framework_tests/agents_framework_tests/test_payload_spooling.py:46-80` (hardcoded default ratios, `not hasattr(..., "MAX_PAYLOAD_SIZE")`, removed kwarg check)
-  - `tests/framework_tests/agents_framework_tests/test_task_messages_queue.py:33-39, 297-306` (sentinel `is` check, `not hasattr(queue, "put_encoded")`)
-  - `tests/services_tests/test_app_service.py:1254` (`not hasattr(server, "_app")`)
-  - `tests/client_tests/test_client_config_loading.py:221` (`not hasattr(client_config_module, "CLIENT_RELEASE")`)
-- [ ] **`DELETE`** Trivial `__str__`/`__repr__`/constant/class-hierarchy checks:
-  - 14+ `test_str`/`test_repr` functions across `tests/services_tests/` (`test_plugins_service.py`, `test_event_hooks_service.py`, `test_listener_profiles_service.py`, `test_agent_profiles_service.py`, `test_connected_agents_service.py`, `test_assets_service.py`, `test_artifacts_service.py`, `test_payloads_service.py`, `test_c2_types_service.py`, `test_user_accounts_service.py`, `test_repository_service.py`, `test_authorization_service.py`, `test_database_service.py`, `test_app_service.py`)
+  - `tests/framework_tests/agents_framework_tests/test_task_messages_queue.py:33-39, 210-221, 297-333` (sentinel `is` check, `orjson` vs Pydantic byte check, `not hasattr(queue, "put_encoded")`, CPython `sys.getsizeof` math)
+  - *(Note: `test_app_service.py:1254` and `test_client_config_loading.py:221` remain tracked in their respective suite sections)*
+- [x] **`DELETE`** Trivial `__str__`/`__repr__`/constant/class-hierarchy checks:
+  - 12 trivial `test_str`/`test_repr`/`test_str_and_repr` suites across `tests/services_tests/`
   - `tests/cli_tests/test_cli_foundation.py:192-200, 479-488` (`test_main_exits_with_run_result`, `test_exit_codes_and_errors`)
-  - `tests/server_tests/test_infrastructure_exceptions.py:17-46` (`__bases__` inspection)
+  - `tests/server_tests/test_infrastructure_exceptions.py` (deleted file)
 
 ---
 
@@ -197,7 +196,7 @@ Immediate, low-risk items (~1,200+ lines removed + 4 broken tests fixed):
 - [ ] **`REWRITE` / `CONSOLIDATE`** `tests/database_tests/test_engine.py` (393 L → cut ~70–100 L) — Rewrite `test_create_session_factory` (`L61-72`) to test post-commit attribute access behaviorally instead of inspecting `session_factory.kw`; drop Loguru warning sinks & `engine.pool.size() == 1`; parametrize fallback (`L75-188, 314-340`) & strict-mode (`L343-377`) tests; delete synthetic `DEFAULT_ROLES` / `AsyncEngine.dispose` whitebox test (`L291-312`).
 - [ ] **`DELETE` / `CONSOLIDATE`** `tests/server_tests/test_server_config.py` (316 L → cut ~60–90 L) — Delete `builtins.open` UTF-8 mock (`L129-138`, already proven by real UTF-8/non-UTF-8 file tests); decouple from Pydantic internal `type=...` codes; parametrize `missing_ok` & file/env/override precedence.
 - [ ] **`REWRITE`** `tests/server_tests/test_start_server.py` (189 L → cut ~80–110 L) — Stop calling private `start_server._start_server` with 5–6 mocks and `"stop here"` exception hacks; test through `main`/CLI with real `tmp_path` config files and drop Loguru wording sink.
-- [ ] **`DELETE`** `tests/server_tests/test_infrastructure_exceptions.py` (46 L) — Tautological `__bases__` & constructor check.
+- [x] **`DELETE`** `tests/server_tests/test_infrastructure_exceptions.py` (46 L) — Tautological `__bases__` & constructor check.
 - [ ] **`KEEP`** `tests/database_tests/test_database_models.py` (75 L) & `tests/fuzz_tests/test_fuzz_api.py` (41 L) — Clean external contract tests; no changes needed.
 
 ---

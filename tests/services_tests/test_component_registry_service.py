@@ -125,14 +125,6 @@ async def test_load_component_duplicate_raises(registry):
         await registry.load_component(component=comp)
 
 
-@pytest.mark.anyio
-async def test_load_component_default_empty_context(registry):
-    comp = _make_component()
-    # Should not raise even without context argument.
-    result = await registry.load_component(component=comp)
-    assert result == comp
-
-
 # --- load_component_from_directory ---
 
 

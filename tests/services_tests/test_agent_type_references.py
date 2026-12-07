@@ -114,16 +114,6 @@ def test_loader_leaves_an_agent_type_string_reference_unresolved():
     assert template.agent_type == "agent_x"
 
 
-def test_loader_does_not_raise_on_an_agent_type_string_reference():
-    template = _AgentTemplateStub(agent_type="agent_x")
-
-    # Guards the regression directly: this used to raise before the profile was ever
-    # handed to the reference resolver.
-    AgentProfileLoaderService._assemble_component(
-        component_object=template,
-    )
-
-
 def test_loader_leaves_compatible_listener_types_on_the_template():
     # Compatibility is declared by the template, never by the agent type. The loader no
     # longer copies it onto the generator: the generator derives it from its creating

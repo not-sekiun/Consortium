@@ -3,7 +3,6 @@ from __future__ import annotations
 from argparse import Namespace
 from io import StringIO
 from types import SimpleNamespace
-from typing import get_args
 from unittest.mock import AsyncMock
 
 import pytest
@@ -69,10 +68,6 @@ from consortium.client.commands.use_listener_template_interpreter_commands.liste
 )
 from consortium.client.commands.use_listener_template_interpreter_commands.listener_template_use import (
     ListenerTemplateUseCommand as UseListenerTemplateUseCommand,
-)
-from consortium.client.models.context_models import (
-    UseAgentTemplateContext,
-    UseListenerTemplateContext,
 )
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
@@ -247,17 +242,6 @@ async def test_template_list_subcommand_calls_rest_api(capsys):
     listener_cmd = ListenersListenerTemplateCommand()
     await listener_cmd.run(_context(rest_api, listener_cmd.parse_arguments(["list"])))
     assert "ListenerTpl" in capsys.readouterr().out
-
-
-def test_template_epilogs_differ_for_use_context():
-    standalone = GeneratorsAgentTemplateCommand()
-    scoped = UseAgentTemplateCommand()
-    assert "template info\n" not in standalone.epilog
-    assert "template info\n" in scoped.epilog
-    assert (
-        "template info  #"
-        in scoped.parser._subparsers._group_actions[0].choices["info"].epilog
-    )
 
 
 @pytest.mark.parametrize(
@@ -707,21 +691,6 @@ def test_subclassing_preserves_inherited_custom_description_and_epilog(parent_cl
     assert child.epilog == "Custom parent epilog"
     assert child.parser.description == "Custom parent description"
     assert child.parser.epilog == "Custom parent epilog"
-
-
-@pytest.mark.parametrize(
-    ("command_cls", "expected_context"),
-    [
-        (UseAgentTemplateCommand, UseAgentTemplateContext),
-        (UseAgentTemplateUseCommand, UseAgentTemplateContext),
-        (UseListenerTemplateCommand, UseListenerTemplateContext),
-        (UseListenerTemplateUseCommand, UseListenerTemplateContext),
-    ],
-)
-def test_scoped_template_and_use_commands_specialize_context_type(
-    command_cls, expected_context
-):
-    assert get_args(command_cls.__orig_bases__[0]) == (expected_context,)
 
 
 async def test_option_list_and_info_render_backslashes_and_emoji_shortcodes_literally(
