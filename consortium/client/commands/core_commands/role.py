@@ -105,10 +105,12 @@ class RoleCommand(BaseConnectedCommand):
                 Examples:
                   role update AUDITOR -n AUDIT
                   role update AUDITOR -p READ_ALL_AGENTS -p READ_ALL_LISTENERS
+                  role update AUDITOR --clear-permissions
 
                 Notes:
-                  --permission replaces all of the role's permissions. Permission
-                  changes apply to every session holding the role from its next request.
+                  --permission replaces all of the role's permissions and
+                  --clear-permissions removes them all. Permission changes apply to
+                  every session holding the role from its next request.
                 """,
             ),
         )
@@ -119,13 +121,19 @@ class RoleCommand(BaseConnectedCommand):
         parser_update.add_argument(
             "-d", "--description", help="New description for the role.", default=None
         )
-        parser_update.add_argument(
+        permissions = parser_update.add_mutually_exclusive_group()
+        permissions.add_argument(
             "-p",
             "--permission",
             dest="permissions",
             help="A permission the role grants; repeat for each permission.",
             action="append",
             default=None,
+        )
+        permissions.add_argument(
+            "--clear-permissions",
+            help="Remove every permission from the role.",
+            action="store_true",
         )
 
         parser_delete = subparsers.add_parser(
@@ -231,14 +239,15 @@ class RoleCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
+        permissions = [] if parsed_args.clear_permissions else parsed_args.permissions
         if (
             parsed_args.name is None
             and parsed_args.description is None
-            and parsed_args.permissions is None
+            and permissions is None
         ):
             print_error(
                 "At least one field to update must be specified "
-                "(--name, --description, or --permission)."
+                "(--name, --description, --permission, or --clear-permissions)."
             )
             return ContinueSignal()
         rest_api = context.client_session.rest_api
@@ -249,7 +258,7 @@ class RoleCommand(BaseConnectedCommand):
             role_id=role_id,
             name=parsed_args.name,
             description=parsed_args.description,
-            permissions=parsed_args.permissions,
+            permissions=permissions,
         )
         print_success(f"Updated role '{role['name']}' ({role['role_id']})")
 
