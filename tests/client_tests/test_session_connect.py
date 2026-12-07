@@ -14,11 +14,6 @@ from consortium.client.models.interpreter_signal_models import ContinueSignal
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 @pytest.fixture
 def connection_details():
     return {

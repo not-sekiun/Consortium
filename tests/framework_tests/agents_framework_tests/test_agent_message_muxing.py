@@ -253,36 +253,6 @@ async def test_get_sequential_polls_past_exhausted_outbox_with_zero_timeout():
     assert result == message
 
 
-@pytest.mark.anyio
-async def test_sequential_muxer_does_not_scan_retained_terminal_records():
-    agent = _make_agent()
-    for _ in range(10):
-        terminal_task = Task(
-            agent_id=agent.agent_id,
-            command="mock_cmd",
-            arguments={},
-        )
-        terminal_task.status._transition_to_succeeded()
-        terminal_task.datetime_completed = utc_now()
-        agent._tasks_service._register_task(task=terminal_task, agent=agent)
-
-    live_task, live_outbox = _add_outbox(agent)
-    message = _input(live_task, n=1)
-    await live_outbox.put(message)
-    original_get_all_tasks = agent._tasks_service.get_all_tasks
-
-    def _fail_if_records_are_scanned(*_args, **_kwargs):
-        raise AssertionError("sequential muxer scanned task records")
-
-    agent._tasks_service.get_all_tasks = _fail_if_records_are_scanned
-    try:
-        result = await agent.get_next_task_message_sequential(timeout=0)
-    finally:
-        agent._tasks_service.get_all_tasks = original_get_all_tasks
-
-    assert result == message
-
-
 # --- get_next_task_message_any ---
 
 

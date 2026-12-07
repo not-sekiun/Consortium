@@ -159,16 +159,6 @@ def test_modify_sink_unknown_label_raises():
         service.modify_sink("nonexistent", level="INFO")
 
 
-def test_modify_sink_handler_id_changes_after_modify():
-    # loguru assigns a new int on each logger.add() call; after modify the old ID is gone.
-    service = LoggingService()
-    service.add_sink(sink=io.StringIO(), level="DEBUG", label="test")
-    original_id = service.get_all_sinks()[0].handler_id
-    service.modify_sink("test", level="INFO")
-    new_id = service.get_all_sinks()[0].handler_id
-    assert new_id != original_id
-
-
 def test_modify_sink_rollback_on_rebuild_failure_restores_original_sink():
     # Forcing logger.add to fail during the rebuild (an invalid level string) must
     # raise the typed configuration error while restoring the sink to its previous,

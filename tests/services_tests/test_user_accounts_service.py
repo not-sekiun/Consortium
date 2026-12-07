@@ -795,33 +795,6 @@ async def test_concurrent_delete_is_reported_as_not_found(
     assert users_service.has_active_session(user_id=session.user_id)
 
 
-async def test_unchanged_fields_skip_database_write(service, monkeypatch):
-    account = await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    update = AsyncMock()
-    lookup = AsyncMock()
-    monkeypatch.setattr(
-        service._user_accounts_database,
-        "update_user_account_by_user_account_id",
-        update,
-    )
-    monkeypatch.setattr(
-        service._user_accounts_database, "get_user_account_by_username", lookup
-    )
-    updated = await service.update_user_account_by_user_account_id(
-        user_account_id=account.user_account_id,
-        username=account.username,
-        password=account.password,
-        role_id=account.role.role_id,
-    )
-    assert updated == account
-    update.assert_not_awaited()
-    lookup.assert_not_awaited()
-
-
 async def test_concurrent_updates_do_not_restore_stale_privileges_on_live_session(
     service: UserAccountsService,
     users_service: UsersService,

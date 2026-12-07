@@ -31,11 +31,6 @@ from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.parser import ParsedCommand
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 @pytest.mark.parametrize(
     ("context_type", "details"),
     [

@@ -17,11 +17,6 @@ from consortium.client.repl_interface.prompt_reader import PromptReader
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 @pytest.fixture
 def terminal(monkeypatch):
     state = {"patched": False, "patch_count": 0}

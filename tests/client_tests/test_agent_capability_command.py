@@ -21,11 +21,6 @@ from consortium.client.utils.options_utils import OptionType
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 def _option(
     name: str,
     *,

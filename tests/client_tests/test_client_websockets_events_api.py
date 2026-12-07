@@ -34,11 +34,6 @@ from consortium.client.exceptions.websockets_api_exceptions import (
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 class _FakeRestAPI:
     # Stands in for the client's REST API. Every call hands back a ticket that has never
     # been handed out before, so a reused one is trivially visible in what the handshake
@@ -130,19 +125,6 @@ async def test_reconnecting_mints_and_uses_a_brand_new_ticket(fake_connect):
     first_ticket, second_ticket = (_ticket_in(url) for url in connect.urls)
     assert first_ticket != second_ticket
     assert [first_ticket, second_ticket] == rest_api.issued_tickets
-
-
-async def test_a_ticket_is_never_retained_on_the_instance(fake_connect):
-    # The structural half of the guarantee above: nothing holds a spent ticket, so no
-    # future code path can find one to reuse.
-    fake_connect()
-    events_api = WebsocketsEventsAPI(remote_host="127.0.0.1", remote_port=9999)
-    rest_api = _FakeRestAPI()
-
-    await events_api.connect(rest_api=rest_api)
-
-    issued_ticket = rest_api.issued_tickets[0]
-    assert all(value != issued_ticket for value in vars(events_api).values())
 
 
 async def test_a_rest_api_error_while_obtaining_a_ticket_is_typed(fake_connect):

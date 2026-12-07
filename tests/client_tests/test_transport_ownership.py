@@ -37,11 +37,6 @@ from tests.client_tests.test_websocket_lifecycle import connection as connection
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 @pytest.fixture
 def rest_transport(monkeypatch):
     response = MagicMock(spec=aiohttp.ClientResponse)

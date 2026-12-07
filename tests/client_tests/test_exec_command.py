@@ -15,11 +15,6 @@ from consortium.client.repl_interface.lexer import tokenize
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 def _build_context(
     command_obj: ExecCommand,
     raw_input: str,

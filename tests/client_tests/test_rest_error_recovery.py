@@ -27,11 +27,6 @@ pytestmark = pytest.mark.anyio
 URL = "http://localhost:9999/api/assets/all"
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 @pytest.fixture
 def interpreter(monkeypatch):
     session = SimpleNamespace(

@@ -24,11 +24,6 @@ READ_OWN_USER = UserPermissions.READ_OWN_USER
 
 
 @pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
-
-@pytest.fixture
 async def engine() -> AsyncIterator[AsyncEngine]:
     engine = await create_in_memory_test_engine()
     try:

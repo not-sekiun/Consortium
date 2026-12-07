@@ -67,11 +67,6 @@ from consortium.client.repl_interface.completion_store import CompletionStore
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
-
-
 def _base_interpreter(commands):
     return BaseDisconnectedInterpreter(
         prompt="> ",
