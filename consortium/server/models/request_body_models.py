@@ -1,7 +1,7 @@
 from typing import Any, Literal
 
 from fastapi import UploadFile
-from pydantic import BaseModel, Field, JsonValue
+from pydantic import UUID4, BaseModel, Field, JsonValue
 
 
 class AgentTaskRequestBodyModel(BaseModel):
@@ -12,7 +12,7 @@ class AgentTaskRequestBodyModel(BaseModel):
 class CreateUserAccountRequestBodyModel(BaseModel):
     username: str
     password: str = Field(repr=False)
-    role: str
+    role_id: UUID4
 
 
 # Request bodies for the POST endpoints that create a listener or an agent generator

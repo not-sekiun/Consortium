@@ -1,13 +1,13 @@
 import asyncio
 import io
 import json
-import shutil
 import sys
 import uuid
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from sqlalchemy import select
 
 from consortium.cli.commands import account
 from consortium.cli.context import CLIContext
@@ -19,10 +19,12 @@ from consortium.cli.output import (
     EXIT_USAGE,
 )
 from consortium.cli.ui import account_browser, widgets
+from consortium.server.database.database_models import RoleDBModel, UserAccountDBModel
 from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
     PersistentDatabaseUnavailableError,
 )
-from consortium.server.services.paths_service import PathsService
+from consortium.server.objects.user_account_objects import UserPermissions
+from tests.database_helpers import create_test_accounts
 
 
 @pytest.fixture
@@ -31,13 +33,6 @@ def account_env(tmp_path, monkeypatch):
     monkeypatch.delenv("CONSORTIUM_DATABASE_URL", raising=False)
     data_dir = tmp_path / "server-data"
     data_dir.mkdir(parents=True)
-    default_paths = PathsService()
-    shutil.copy2(default_paths.user_accounts_json_file, data_dir / "user_accounts.json")
-    roles = json.loads(
-        default_paths.role_permissions_json_file.read_text(encoding="utf-8")
-    )
-    roles["AUDITOR"] = ["READ_ALL_AGENTS", "READ_ALL_LISTENERS"]
-    (data_dir / "role_permissions.json").write_text(json.dumps(roles), encoding="utf-8")
     db_file = tmp_path / "consortium.db"
     db_url = f"sqlite+aiosqlite:///{db_file.as_posix()}"
     config_path = data_dir / "server_config.json"
@@ -64,6 +59,23 @@ def account_env(tmp_path, monkeypatch):
         )
         contexts.append(ctx)
         return ctx
+
+    async def seed():
+        async with CLIContext(
+            server_data_directory=data_dir, server_config_path=config_path
+        ) as ctx:
+            services = await ctx.open_database()
+            await services.authorization_service.create_role(
+                name="AUDITOR",
+                description="Reads agents and listeners.",
+                permissions=[
+                    UserPermissions.READ_ALL_AGENTS,
+                    UserPermissions.READ_ALL_LISTENERS,
+                ],
+            )
+            await create_test_accounts(services=services)
+
+    asyncio.run(seed())
 
     monkeypatch.setattr(account, "_make_context", make_context)
     return SimpleNamespace(
@@ -93,11 +105,6 @@ def test_context_open_database_fails_when_database_null(tmp_path, monkeypatch):
     monkeypatch.delenv("CONSORTIUM_DATABASE_URL", raising=False)
     data_dir = tmp_path / "null-db-data"
     data_dir.mkdir()
-    default_paths = PathsService()
-    shutil.copy2(
-        default_paths.role_permissions_json_file, data_dir / "role_permissions.json"
-    )
-    shutil.copy2(default_paths.user_accounts_json_file, data_dir / "user_accounts.json")
     config_path = data_dir / "server_config.json"
     config_path.write_text(json.dumps({"database": None}), encoding="utf-8")
 
@@ -118,11 +125,6 @@ def test_context_open_database_respects_env_override_and_disposes(
 ):
     data_dir = tmp_path / "env-db-data"
     data_dir.mkdir()
-    default_paths = PathsService()
-    shutil.copy2(
-        default_paths.role_permissions_json_file, data_dir / "role_permissions.json"
-    )
-    shutil.copy2(default_paths.user_accounts_json_file, data_dir / "user_accounts.json")
     db_file = tmp_path / "env.db"
     monkeypatch.setenv(
         "CONSORTIUM_DATABASE_URL", f"sqlite+aiosqlite:///{db_file.as_posix()}"
@@ -133,12 +135,9 @@ def test_context_open_database_respects_env_override_and_disposes(
             services = await ctx.open_database()
             assert services.database_service.is_started
             assert db_file.exists()
-            all_accounts = await services.user_accounts_service.get_all_user_accounts()
-            assert {a.username for a in all_accounts} == {
-                "admin",
-                "operator",
-                "spectator",
-            }
+            roles = await services.authorization_service.get_all_roles()
+            assert {role.name for role in roles} == {"ADMIN", "OPERATOR", "SPECTATOR"}
+            assert await services.user_accounts_service.get_all_user_accounts() == []
         assert not services.database_service.is_started
         assert not ctx._database_open
 
@@ -363,30 +362,25 @@ def test_errors_duplicates_invalid_roles_ambiguous_prefix_and_dry_run(
     assert _invoke_json(capsys, ["show", "ghost"], expected=EXIT_USAGE)["ok"] is False
 
     # Ambiguous UUID prefix
-    from consortium.server.models.user_account_models import UserAccountModel
-
     id1 = uuid.UUID("aaaaaaaa-0000-4000-8000-000000000001")
     id2 = uuid.UUID("aaaaaaaa-0000-4000-8000-000000000002")
 
     async def seed_twins():
         async with account_env.make_context() as ctx:
-            svc = (await ctx.open_database()).user_accounts_service
-            await svc._user_accounts_database.create_user_account(
-                UserAccountModel(
-                    user_account_id=id1,
-                    username="twin1",
-                    password="p1",
-                    role="SPECTATOR",
+            database_service = (await ctx.open_database()).database_service
+            async with database_service.session_factory.begin() as session:
+                spectator_id = await session.scalar(
+                    select(RoleDBModel.role_id).where(RoleDBModel.name == "SPECTATOR")
                 )
-            )
-            await svc._user_accounts_database.create_user_account(
-                UserAccountModel(
-                    user_account_id=id2,
-                    username="twin2",
-                    password="p2",
-                    role="SPECTATOR",
+                session.add_all(
+                    UserAccountDBModel(
+                        user_account_id=user_account_id,
+                        username=username,
+                        password="pw",
+                        role_id=spectator_id,
+                    )
+                    for user_account_id, username in ((id1, "twin1"), (id2, "twin2"))
                 )
-            )
 
     asyncio.run(seed_twins())
     amb = _invoke_json(capsys, ["show", "aaaaaaaa"], expected=EXIT_USAGE)

@@ -1,6 +1,8 @@
 import uuid
 
-from pydantic import UUID4, BaseModel, ConfigDict, Field, RootModel
+from pydantic import UUID4, BaseModel, Field
+
+from consortium.server.models.role_models import RoleReferenceModel
 
 
 class UserAccountModel(BaseModel):
@@ -11,48 +13,21 @@ class UserAccountModel(BaseModel):
     # return this model, password included, on purpose: admins can read account
     # passwords. A future password hash must never be returned or logged.
     password: str = Field(repr=False)
-    role: str
+    role: RoleReferenceModel
 
     def __str__(self) -> str:
         return f"'{self.username}' ({self.user_account_id})"
 
 
-# The on-disk form of a single user account entry in the user accounts file. Kept separate
-# from `UserAccountModel` because the two describe different things: `user_account_id` is
-# reissued on every load and so is deliberately not accepted from the file, and the
-# non-empty constraints below are what the file has to satisfy before an account can be
-# constructed at all. `extra="forbid"` means a misspelled key is reported against the file
-# rather than silently dropped, which is the failure the previous JSON schema allowed
-# through.
-class PersistentUserAccountModel(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    username: str = Field(min_length=1)
-    password: str = Field(min_length=1, repr=False)
-    role: str
-
-
-# Covers the whole user accounts file in one validation pass: the top level array, every
-# entry in it, and the non-empty constraints on each field. Anything malformed surfaces as
-# a single `ValidationError` the service converts into `UserAccountsFileSchemaError`,
-# rather than escaping later as a raw `pydantic.ValidationError` while the accounts are
-# being constructed. Role values are not checked here: valid roles come from the
-# authorization service at runtime, so the service validates them in a second pass.
-class PersistentUserAccountsFileModel(RootModel[list[PersistentUserAccountModel]]):
-    root: list[PersistentUserAccountModel]
-
-
 class LiveUserAccountReferenceModel(BaseModel):
     user_account_id: UUID4
     username: str
-    role: str
+    role: RoleReferenceModel
 
 
 # Used by assets to store persistent references on disk to the user account that
-# uploaded them. Omits `user_account_id` because that can vary on restart (user accounts
-# currently live in memory, so every restart reissues IDs). `username` is the persistent
-# identifier for a user account regardless of its ID, and `role` records the account's
-# role as of the moment the asset was uploaded.
+# uploaded them. `username` is the persistent identifier for a user account, and `role`
+# records the name of the account's role at the moment the asset was uploaded.
 class PersistentUserAccountReferenceModel(BaseModel):
     username: str
     role: str

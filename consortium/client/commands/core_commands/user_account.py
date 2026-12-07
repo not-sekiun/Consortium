@@ -5,6 +5,7 @@ from pydantic import SecretStr
 from rich.table import Table
 from rich.text import Text
 
+from consortium.client.client_rest_api import RestAPI
 from consortium.client.exceptions.rest_api_exceptions import (
     RestAPIConnectionError,
     RestAPIError,
@@ -141,7 +142,7 @@ class UserAccountCommand(BaseConnectedCommand):
         )
         parser_create.add_argument(
             "role",
-            help="Role to assign to the new user account (e.g., ADMIN, OPERATOR, SPECTATOR).",
+            help="Name or ID of the role to assign to the new user account.",
         )
 
         parser_update = subparsers.add_parser(
@@ -202,8 +203,8 @@ class UserAccountCommand(BaseConnectedCommand):
             "-r",
             "--role",
             help=(
-                "New role for the user account (requires specifying a user account ID; "
-                "e.g., ADMIN, OPERATOR, SPECTATOR)."
+                "Name or ID of the new role for the user account (requires specifying "
+                "a user account ID)."
             ),
             default=None,
         )
@@ -295,7 +296,7 @@ class UserAccountCommand(BaseConnectedCommand):
                 row.append(Text(str(account["password"])))
             row.append(
                 Text.from_markup(
-                    format_role_str_with_color(role=str(account["role"])),
+                    format_role_str_with_color(role=str(account["role"]["name"])),
                     emoji=False,
                 )
             )
@@ -331,7 +332,7 @@ class UserAccountCommand(BaseConnectedCommand):
             table,
             "Role",
             Text.from_markup(
-                format_role_str_with_color(role=str(account["role"])),
+                format_role_str_with_color(role=str(account["role"]["name"])),
                 emoji=False,
             ),
         )
@@ -339,21 +340,36 @@ class UserAccountCommand(BaseConnectedCommand):
 
         return ContinueSignal()
 
+    @staticmethod
+    async def _resolve_role_id(rest_api: RestAPI, role: str) -> str | None:
+        # Accepts a role name or ID; prints the available roles when neither matches.
+        roles = await rest_api.get_all_roles()
+        for candidate in roles:
+            if role in (candidate["name"], candidate["role_id"]):
+                return str(candidate["role_id"])
+        available = ", ".join(str(candidate["name"]) for candidate in roles) or "none"
+        print_error(f"Unknown role '{role}'. Available roles: {available}.")
+        return None
+
     @classmethod
     async def _handle_create_sub_command(
         cls,
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        account = await context.client_session.rest_api.create_user_account(
+        rest_api = context.client_session.rest_api
+        role_id = await cls._resolve_role_id(rest_api=rest_api, role=parsed_args.role)
+        if role_id is None:
+            return ContinueSignal()
+        account = await rest_api.create_user_account(
             username=parsed_args.username,
             password=parsed_args.password,
-            role=parsed_args.role,
+            role_id=role_id,
         )
         cls._invalidate_user_accounts_completion(context)
         print_success(
             f"Created user account '{account['username']}' "
-            f"({account['user_account_id']}) with role '{account['role']}'"
+            f"({account['user_account_id']}) with role '{account['role']['name']}'"
         )
 
         return ContinueSignal()
@@ -419,12 +435,19 @@ class UserAccountCommand(BaseConnectedCommand):
                 context, updated_account, password=parsed_args.password
             )
         else:
+            role_id = None
+            if parsed_args.role is not None:
+                role_id = await cls._resolve_role_id(
+                    rest_api=rest_api, role=parsed_args.role
+                )
+                if role_id is None:
+                    return ContinueSignal()
             try:
                 updated_account = await rest_api.update_user_account_by_user_account_id(
                     user_account_id=parsed_args.user_account_id,
                     username=parsed_args.username,
                     password=parsed_args.password,
-                    role=parsed_args.role,
+                    role_id=role_id,
                 )
             except RestAPIConnectionError:
                 if parsed_args.password is not None:

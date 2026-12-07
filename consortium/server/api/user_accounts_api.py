@@ -183,13 +183,13 @@ async def create_user_account(
 ) -> UserAccountModel:
     username = create_user_account_request_body.username
     password = create_user_account_request_body.password
-    role = create_user_account_request_body.role
+    role_id = create_user_account_request_body.role_id
 
     try:
         new_user_account = await services.user_accounts_service.create_user_account(
             username=username,
             password=password,
-            role=role,
+            role_id=role_id,
         )
     except svc_excs.UserAccountsDatabaseError:
         raise InternalServerError() from None
@@ -320,8 +320,8 @@ async def update_user_account_by_user_account_id(
         ) from None
 
     role_changed = (
-        request_data.role is not None
-        and request_data.role != existing_user_account.role
+        request_data.role_id is not None
+        and request_data.role_id != existing_user_account.role.role_id
     )
     password_changed = (
         request_data.password is not None
@@ -334,7 +334,7 @@ async def update_user_account_by_user_account_id(
                 user_account_id=str(user_account_id),
                 username=request_data.username,
                 password=request_data.password,
-                role=request_data.role,
+                role_id=request_data.role_id,
             )
         )
     except svc_excs.UserAccountsDatabaseError:

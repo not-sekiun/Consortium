@@ -18,6 +18,7 @@ from tests.api_tests.framework_components_json_response_schemas import (
     ALL_USER_ACCOUNTS_JSON_SCHEMA,
     EMPTY_USER_ACCOUNT_PASSWORD_ERROR_JSON_SCHEMA,
     EMPTY_USER_ACCOUNT_USERNAME_ERROR_JSON_SCHEMA,
+    INVALID_USER_ACCOUNT_ROLE_ERROR_JSON_SCHEMA,
     USER_ACCOUNT_AUTHENTICATION_ERROR_JSON_SCHEMA,
     USER_ACCOUNT_JSON_SCHEMA,
     USER_ACCOUNT_NOT_FOUND_ERROR_JSON_SCHEMA,
@@ -37,7 +38,7 @@ pytestmark = pytest.mark.anyio
         (uuid.uuid4().hex, uuid.uuid4().hex, "SPECTATOR"),
     ],
 )
-async def test_create_user_account(admin_client, client, test_user_account):
+async def test_create_user_account(admin_client, client, role_ids, test_user_account):
     if client == admin_client:
         user_account = validate_response(
             test_response=await admin_client.post(
@@ -45,7 +46,7 @@ async def test_create_user_account(admin_client, client, test_user_account):
                 json={
                     "username": test_user_account[0],
                     "password": test_user_account[1],
-                    "role": test_user_account[2],
+                    "role_id": role_ids[test_user_account[2]],
                 },
             ),
             expected_json_schema=USER_ACCOUNT_JSON_SCHEMA,
@@ -60,7 +61,7 @@ async def test_create_user_account(admin_client, client, test_user_account):
             validator_function=lambda r, u=test_user_account: (
                 r.json()["username"] == u[0]
                 and r.json()["password"] == u[1]
-                and r.json()["role"] == u[2]
+                and r.json()["role"]["name"] == u[2]
             ),
         )
     else:
@@ -70,7 +71,7 @@ async def test_create_user_account(admin_client, client, test_user_account):
                 json={
                     "username": test_user_account[0],
                     "password": test_user_account[1],
-                    "role": test_user_account[2],
+                    "role_id": role_ids[test_user_account[2]],
                 },
             ),
             expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
@@ -79,13 +80,19 @@ async def test_create_user_account(admin_client, client, test_user_account):
 
 
 @pytest.mark.usefixtures("restore_default_user_accounts_after_test")
-async def test_create_user_account_with_duplicate_username(admin_client, client):
+async def test_create_user_account_with_duplicate_username(
+    admin_client, client, role_ids
+):
     """Duplicate username returns 409 with USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR."""
     if client == admin_client:
         validate_response(
             test_response=await admin_client.post(
                 "/api/user-accounts",
-                json={"username": "admin", "password": "somepass", "role": "OPERATOR"},
+                json={
+                    "username": "admin",
+                    "password": "somepass",
+                    "role_id": role_ids["OPERATOR"],
+                },
             ),
             expected_json_schema=USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR_JSON_SCHEMA,
             expected_status_code=409,
@@ -208,27 +215,29 @@ async def test_update_user_account_password_by_user_account_id(admin_client, cli
 
 
 @pytest.mark.usefixtures("restore_default_user_accounts_after_test")
-async def test_update_user_account_role_by_user_account_id(admin_client, client):
+async def test_update_user_account_role_by_user_account_id(
+    admin_client, client, role_ids
+):
     old_to_new_role = {"ADMIN": "ADMIN", "OPERATOR": "SPECTATOR", "SPECTATOR": "ADMIN"}
     user_account = (await client.get("/api/user-accounts/me")).json()
     user_account_id = user_account["user_account_id"]
-    new_role = old_to_new_role[user_account["role"]]
+    new_role = old_to_new_role[user_account["role"]["name"]]
 
     if client == admin_client:
         validate_response(
             test_response=await client.patch(
                 f"/api/user-accounts/{user_account_id}",
-                json={"role": new_role},
+                json={"role_id": role_ids[new_role]},
             ),
             expected_json_schema=USER_ACCOUNT_JSON_SCHEMA,
             expected_status_code=200,
-            validator_function=lambda r: r.json()["role"] == new_role,
+            validator_function=lambda r: r.json()["role"]["name"] == new_role,
         )
     else:
         validate_response(
             test_response=await client.patch(
                 f"/api/user-accounts/{user_account_id}",
-                json={"role": new_role},
+                json={"role_id": role_ids[new_role]},
             ),
             expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
             expected_status_code=403,
@@ -236,7 +245,7 @@ async def test_update_user_account_role_by_user_account_id(admin_client, client)
 
 
 @pytest.mark.usefixtures("restore_default_user_accounts_after_test")
-async def test_update_user_account_by_user_account_id(admin_client, client):
+async def test_update_user_account_by_user_account_id(admin_client, client, role_ids):
     old_to_new_role = {"ADMIN": "ADMIN", "OPERATOR": "SPECTATOR", "SPECTATOR": "ADMIN"}
 
     if client == admin_client:
@@ -245,14 +254,14 @@ async def test_update_user_account_by_user_account_id(admin_client, client):
             ua = (await admin_client.get(f"/api/user-accounts/{ua_id}")).json()
             new_username = uuid.uuid4().hex
             new_password = uuid.uuid4().hex
-            new_role = old_to_new_role[ua["role"]]
+            new_role = old_to_new_role[ua["role"]["name"]]
             validate_response(
                 test_response=await admin_client.patch(
                     f"/api/user-accounts/{ua_id}",
                     json={
                         "username": new_username,
                         "password": new_password,
-                        "role": new_role,
+                        "role_id": role_ids[new_role],
                     },
                 ),
                 expected_json_schema=USER_ACCOUNT_JSON_SCHEMA,
@@ -260,7 +269,7 @@ async def test_update_user_account_by_user_account_id(admin_client, client):
                 validator_function=lambda r, u=new_username, p=new_password, ro=new_role: (
                     r.json()["username"] == u
                     and r.json()["password"] == p
-                    and r.json()["role"] == ro
+                    and r.json()["role"]["name"] == ro
                 ),
             )
     else:
@@ -272,7 +281,7 @@ async def test_update_user_account_by_user_account_id(admin_client, client):
                     json={
                         "username": uuid.uuid4().hex,
                         "password": uuid.uuid4().hex,
-                        "role": "OPERATOR",
+                        "role_id": role_ids["OPERATOR"],
                     },
                 ),
                 expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
@@ -417,27 +426,71 @@ async def test_delete_user_account_by_invalid_uuid_returns_422(admin_client):
     )
 
 
-async def test_create_user_account_with_empty_username(admin_client):
+async def test_create_user_account_with_empty_username(admin_client, role_ids):
     """POST /api/user-accounts with an empty username returns 422."""
     validate_response(
         test_response=await admin_client.post(
             "/api/user-accounts",
-            json={"username": "", "password": "somepass", "role": "OPERATOR"},
+            json={
+                "username": "",
+                "password": "somepass",
+                "role_id": role_ids["OPERATOR"],
+            },
         ),
         expected_json_schema=EMPTY_USER_ACCOUNT_USERNAME_ERROR_JSON_SCHEMA,
         expected_status_code=422,
     )
 
 
-async def test_create_user_account_with_empty_password(admin_client):
+async def test_create_user_account_with_empty_password(admin_client, role_ids):
     """POST /api/user-accounts with an empty password returns 422."""
     validate_response(
         test_response=await admin_client.post(
             "/api/user-accounts",
-            json={"username": "newuser", "password": "", "role": "OPERATOR"},
+            json={
+                "username": "newuser",
+                "password": "",
+                "role_id": role_ids["OPERATOR"],
+            },
         ),
         expected_json_schema=EMPTY_USER_ACCOUNT_PASSWORD_ERROR_JSON_SCHEMA,
         expected_status_code=422,
+    )
+
+
+async def test_create_user_account_with_unknown_role_id(admin_client):
+    """POST /api/user-accounts with a role ID no role has returns 422."""
+    role_id = str(uuid.uuid4())
+    validate_response(
+        test_response=await admin_client.post(
+            "/api/user-accounts",
+            json={"username": "newuser", "password": "somepass", "role_id": role_id},
+        ),
+        expected_json_schema=INVALID_USER_ACCOUNT_ROLE_ERROR_JSON_SCHEMA,
+        expected_status_code=422,
+        validator_function=lambda r: (
+            r.json()["error"]["detail"] == {"role_id": role_id}
+        ),
+    )
+    assert "newuser" not in {
+        account["username"]
+        for account in (await admin_client.get("/api/user-accounts/all")).json()
+    }
+
+
+async def test_update_user_account_with_unknown_role_id(admin_client, operator_client):
+    """PATCH /api/user-accounts/{id} with a role ID no role has returns 422."""
+    operator_account = (await operator_client.get("/api/user-accounts/me")).json()
+    validate_response(
+        test_response=await admin_client.patch(
+            f"/api/user-accounts/{operator_account['user_account_id']}",
+            json={"username": "renamed", "role_id": str(uuid.uuid4())},
+        ),
+        expected_json_schema=INVALID_USER_ACCOUNT_ROLE_ERROR_JSON_SCHEMA,
+        expected_status_code=422,
+    )
+    assert (await operator_client.get("/api/user-accounts/me")).json() == (
+        operator_account
     )
 
 
@@ -593,12 +646,13 @@ async def test_update_own_username_keeps_session_and_updates_user_view(
 async def test_update_user_account_role_revokes_all_target_sessions(
     admin_client,
     operator_client,
+    role_ids,
 ):
     """PATCH /api/user-accounts/{id} role change revokes all sessions of target."""
     operator_account = (await operator_client.get("/api/user-accounts/me")).json()
     patch_response = await admin_client.patch(
         f"/api/user-accounts/{operator_account['user_account_id']}",
-        json={"role": "SPECTATOR"},
+        json={"role_id": role_ids["SPECTATOR"]},
     )
     assert patch_response.status_code == 200
     assert (await operator_client.get("/api/users/me")).status_code == 401
@@ -666,7 +720,12 @@ async def test_update_own_unchanged_password_leaves_peer_sessions_active(
             "POST",
             "/api/user-accounts",
             "create_user_account",
-            {"username": "new", "password": "private-password", "role": "ADMIN"},
+            # The mocked database never checks the role.
+            {
+                "username": "new",
+                "password": "private-password",
+                "role_id": str(uuid.uuid4()),
+            },
             500,
         ),
         (

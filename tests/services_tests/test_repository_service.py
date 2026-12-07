@@ -19,7 +19,6 @@ from consortium.server.exceptions.service_exceptions.repository_service_exceptio
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server_services import ComponentServices, build_server_services
-from consortium.server.services.paths_service import PathsService
 from consortium.server.services.repository_service import RepositoryService
 
 # A resource name carrying non-ASCII characters. Used to pin the explicit UTF-8 encoding
@@ -691,10 +690,6 @@ def test_delete_after_non_reconciling_load_preserves_unrelated_missing_record(
 
 
 def test_build_server_services_exposes_repository_services(tmp_path: pathlib.Path):
-    # Startup path validation requires the role permissions file in the data directory.
-    shutil.copy2(
-        PathsService().role_permissions_json_file, tmp_path / "role_permissions.json"
-    )
     services = build_server_services(
         server_config=ServerConfigModel(),
         logging_config=LoggingConfigModel(level="CRITICAL"),

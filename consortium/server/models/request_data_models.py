@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import UUID4, BaseModel, Field
 
 
 class PasswordUpdateRequestDataModel(BaseModel):
@@ -14,4 +14,4 @@ class UpdateOwnUserAccountRequestDataModel(BaseModel):
 class UpdateUserAccountByUserAccountIDRequestDataModel(BaseModel):
     username: str | None = None
     password: str | None = Field(default=None, repr=False)
-    role: str | None = None
+    role_id: UUID4 | None = None

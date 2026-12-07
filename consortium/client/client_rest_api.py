@@ -423,14 +423,14 @@ class RestAPI:
         self,
         username: str,
         password: SecretStr,
-        role: str,
+        role_id: str,
     ) -> dict[str, JsonValue]:
         return await self._post(
             "/user-accounts",
             json={
                 "username": username,
                 "password": password.get_secret_value(),
-                "role": role,
+                "role_id": role_id,
             },
         )
 
@@ -459,21 +459,27 @@ class RestAPI:
         user_account_id: str,
         username: str | None = None,
         password: SecretStr | None = None,
-        role: str | None = None,
+        role_id: str | None = None,
     ) -> dict[str, JsonValue]:
         payload: dict[str, JsonValue] = {}
         if username is not None:
             payload["username"] = username
         if password is not None:
             payload["password"] = password.get_secret_value()
-        if role is not None:
-            payload["role"] = role
+        if role_id is not None:
+            payload["role_id"] = role_id
         return await self._patch(f"/user-accounts/{user_account_id}", json=payload)
 
     async def delete_user_account_by_user_account_id(
         self, user_account_id: str
     ) -> None:
         await self._delete(f"/user-accounts/{user_account_id}")
+
+    async def get_all_roles(self) -> list[dict[str, JsonValue]]:
+        return await self._get("/roles/all")
+
+    async def get_role_by_role_id(self, role_id: str) -> dict[str, JsonValue]:
+        return await self._get(f"/roles/{role_id}")
 
     async def get_all_assets(self) -> list[dict[str, JsonValue]]:
         return await self._get("/assets/all")

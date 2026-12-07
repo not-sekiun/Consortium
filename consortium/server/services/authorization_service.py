@@ -1,336 +1,228 @@
-import json
-import pathlib
+import asyncio
+import uuid
 
-import jsonschema
 from loguru import logger
 
+from consortium.server.database.roles_database import RolesDatabase
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
+    BaseDatabaseError,
+    DatabaseIntegrityError,
+)
 from consortium.server.exceptions.service_exceptions.authorization_service_exceptions import (
-    PermissionAlreadyInRoleError,
-    PermissionNotInRoleError,
-    RoleAlreadyExistsError,
-    RoleNotFoundError,
-    RolePermissionsFileEncodingError,
-    RolePermissionsFileJSONError,
-    RolePermissionsFilePermissionValueError,
-    RolePermissionsFileSchemaError,
-    RolePermissionsFileSystemError,
+    EmptyRoleNameError,
+    RoleIDNotFoundError,
+    RoleInUseError,
+    RoleNameAlreadyExistsError,
+    RolesDatabaseError,
 )
 from consortium.server.models.logging_models import LoggerType
+from consortium.server.models.role_models import RoleModel
 from consortium.server.objects.user_account_objects import UserPermissions
-from consortium.server.utils import atomic_write_bytes, wrap_filesystem_errors
+from consortium.server.utils import (
+    canonicalize_uuid,
+    log_and_propagate_error_on_service_method,
+    normalize_uuid,
+)
 
 
 class AuthorizationService:
-    _ROLE_PERMISSIONS_JSON_SCHEMA = {
-        "type": "object",
-        "patternProperties": {
-            "^[A-Z][A-Z0-9_]*$": {
-                "type": "array",
-                "items": {"type": "string"},
-                "uniqueItems": True,
-            }
-        },
-        "additionalProperties": False,
-    }
+    """Owns the roles stored in the database and answers permission checks.
 
-    def __init__(self, role_permissions_json_file: pathlib.Path):
-        self._role_permissions_json_file = role_permissions_json_file
+    Permission checks are served from a copy of every role's permissions that `load_roles`
+    reads from the database, so they never wait on it. Roles another process changes in
+    the database take effect on the next `load_roles`, which the server calls when it
+    starts.
+    """
+
+    def __init__(self, roles_database: RolesDatabase) -> None:
+        self._roles_database = roles_database
+        self._role_permissions: dict[uuid.UUID, frozenset[UserPermissions]] = {}
+        # Serializes role writes so the permissions copy is updated in the same order
+        # the writes reach the database.
+        self._roles_lock = asyncio.Lock()
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
-        # Mapping of role name -> set of permission strings
-        self._role_permissions: dict[str, set[str]] = {}
         self._logger.debug("Started {}", self)
 
     def __str__(self) -> str:
         return "Authorization Service"
 
     def __repr__(self) -> str:
-        return (
-            f"AuthorizationService("
-            f"role_permissions_json_file={self._role_permissions_json_file!r}"
-            ")"
-        )
+        return "AuthorizationService()"
 
-    def load_role_permissions_from_path(
-        self, path: pathlib.Path
-    ) -> dict[str, list[str]]:
-        """Reads, validates and returns role permission data from *path*.
-
-        The file must contain a JSON object whose keys are role name strings
-        (uppercase letters, digits, and underscores) and whose values are arrays
-        of UserPermissions string values.
-
-        Args:
-            path: Absolute path to the role permissions JSON file to load.
-
-        Returns:
-            The validated role-to-permissions mapping.
+    @log_and_propagate_error_on_service_method
+    async def load_roles(self) -> None:
+        """Reloads the permissions `has_permission` checks from the database.
 
         Raises:
-            RolePermissionsFileSystemError: If `path` cannot be opened or read, for
-                example it does not exist, read permission is denied, or the path
-                points to a directory.
-            RolePermissionsFileEncodingError: If the file's contents cannot
-                be decoded as UTF-8 text.
-            RolePermissionsFileJSONError: If the file is not valid JSON.
-            RolePermissionsFileSchemaError: If the file does not conform
-                to the expected JSON schema.
-            RolePermissionsFilePermissionValueError: If any permission
-                string is not a recognised UserPermissions value.
+            RolesDatabaseError: If reading the roles from the database fails.
         """
-        valid_permissions = {p.value for p in UserPermissions}
-        with wrap_filesystem_errors(
-            RolePermissionsFileSystemError,
-            operation="read the role permissions file",
-            path=path,
-        ):
-            try:
-                # The encoding is pinned rather than left to the platform default, so a
-                # file written as UTF-8 reads back identically everywhere. Without it,
-                # bytes that are not valid UTF-8 are silently decoded as whatever the
-                # locale encoding happens to be (cp1252 on Windows) and surface later as
-                # a confusing JSON parse failure rather than as an encoding problem.
-                with path.open(mode="r", encoding="utf-8") as file:
-                    data: dict[str, list[str]] = json.load(file)
-            except UnicodeDecodeError as exc:
-                raise RolePermissionsFileEncodingError(
-                    path=str(path),
-                    underlying_error=f"{type(exc).__name__}: {exc}",
-                ) from None
-            except json.JSONDecodeError:
-                raise RolePermissionsFileJSONError(path=str(path)) from None
-        try:
-            jsonschema.validate(data, self._ROLE_PERMISSIONS_JSON_SCHEMA)
-        except jsonschema.ValidationError as exc:
-            raise RolePermissionsFileSchemaError(
-                path=str(path),
-                json_schema_error_message=str(exc),
-            ) from None
-        for role, permissions in data.items():
-            for permission in permissions:
-                if permission not in valid_permissions:
-                    raise RolePermissionsFilePermissionValueError(
-                        path=str(path),
-                        role=role,
-                        permission=permission,
-                    )
-        self._logger.debug(
-            "Loaded role permissions from '{}' ({} role(s))", path, len(data)
-        )
-        return data
-
-    def save_role_permissions_to_path(
-        self, path: pathlib.Path, role_permissions: dict[str, list[str]]
-    ) -> None:
-        """Serialises *role_permissions* to JSON and writes it to *path*.
-
-        Args:
-            path: Absolute path to write the role permissions JSON file to.
-            role_permissions: Mapping of role name -> list of permission strings
-                to persist.
-
-        Raises:
-            RolePermissionsFileSystemError: If `path` cannot be opened or written to,
-                for example the parent directory does not exist, write permission is
-                denied, or the disk is full.
-        """
-        # `role_permissions` is built by this service at `save_server_role_permissions`
-        # as `dict[str, sorted(set[str])]`, which is unconditionally JSON serialisable
-        # and cannot contain a circular reference, so `json.dumps` cannot fail here.
-        data = json.dumps(role_permissions, indent=4)
-        with wrap_filesystem_errors(
-            RolePermissionsFileSystemError,
-            operation="write the role permissions file",
-            path=path,
-        ):
-            # Written atomically so an interrupted write cannot corrupt the file.
-            atomic_write_bytes(path, data.encode("utf-8"))
-        self._logger.debug(
-            "Saved role permissions to '{}' ({} byte(s) written)",
-            path,
-            len(data),
-        )
-
-    def load_server_role_permissions(self) -> None:
-        """Loads role permissions from the server's default role_permissions.json file.
-
-        Calls `load_role_permissions_from_path` with the path supplied at
-        construction time and replaces the current in-memory role permissions
-        with the loaded data.
-
-        Raises:
-            RolePermissionsFileSystemError: Propagated from the base loader.
-            RolePermissionsFileEncodingError: Propagated from the base loader.
-            RolePermissionsFileJSONError: Propagated from the base loader.
-            RolePermissionsFileSchemaError: Propagated from the base loader.
-            RolePermissionsFilePermissionValueError: Propagated from the
-                base loader.
-        """
-        data = self.load_role_permissions_from_path(self._role_permissions_json_file)
+        roles = await self.get_all_roles()
         self._role_permissions = {
-            role: set(permissions) for role, permissions in data.items()
+            role.role_id: frozenset(role.permissions) for role in roles
         }
-        self._logger.debug(
-            "Loaded server role permissions ({} role(s) loaded)",
-            len(self._role_permissions),
-        )
+        self._logger.debug("Loaded role permissions ({} role(s))", len(roles))
 
-    def save_server_role_permissions(self) -> None:
-        """Persists the current in-memory role permissions to the server's default file.
-
-        Calls `save_role_permissions_to_path` with the path supplied at
-        construction time and the current in-memory state.
+    @log_and_propagate_error_on_service_method
+    async def get_all_roles(self) -> list[RoleModel]:
+        """Returns every role, ordered by name.
 
         Raises:
-            RolePermissionsFileSystemError: Propagated from the base writer.
-        """
-        serialisable = {
-            role: sorted(permissions)
-            for role, permissions in self._role_permissions.items()
-        }
-        self.save_role_permissions_to_path(
-            self._role_permissions_json_file, serialisable
-        )
-        self._logger.debug(
-            "Saved server role permissions to '{}'",
-            self._role_permissions_json_file,
-        )
-
-    def get_all_roles(self) -> dict[str, set[str]]:
-        """Returns a copy of the current role-to-permissions mapping.
-
-        Returns:
-            Mapping of role name -> set of permission strings.
-        """
-        return {
-            role: set(permissions)
-            for role, permissions in self._role_permissions.items()
-        }
-
-    def get_role_permissions(self, role: str) -> set[str]:
-        """Returns the set of permissions assigned to *role*.
-
-        Args:
-            role: The name of the role to look up.
-
-        Returns:
-            The permissions assigned to the role.
-
-        Raises:
-            RoleNotFoundError: If no role with the given name exists.
+            RolesDatabaseError: If reading the roles from the database fails.
         """
         try:
-            return set(self._role_permissions[role])
-        except KeyError:
-            raise RoleNotFoundError(role=role) from None
+            return await self._roles_database.get_all_roles()
+        except BaseDatabaseError as exc:
+            raise RolesDatabaseError(
+                operation="retrieve all roles",
+                underlying_error=exc.message,
+            ) from exc
 
-    def create_role(self, role: str, permissions: set[str] | None = None) -> None:
-        """Creates a new role with an optional initial set of permissions.
-
-        Args:
-            role: The name of the new role. No format validation is performed
-                here, any string is accepted. Note that
-                `_ROLE_PERMISSIONS_JSON_SCHEMA` requires role names to match
-                ``^[A-Z][A-Z0-9_]*$`` when a role permissions file is loaded
-                (see `load_role_permissions_from_path`), so a role created here
-                whose name violates that pattern will fail to load back the
-                next time `load_server_role_permissions` is called.
-            permissions: Initial permissions to assign. When ``None``, the role
-                starts with no permissions.
+    @log_and_propagate_error_on_service_method
+    async def get_role_by_role_id(self, role_id: str | uuid.UUID) -> RoleModel:
+        """Returns a role by its ID.
 
         Raises:
-            RoleAlreadyExistsError: If a role with the given name already exists.
+            RoleIDNotFoundError: If no role has the given ID.
+            RolesDatabaseError: If reading the role from the database fails.
         """
-        if role in self._role_permissions:
-            raise RoleAlreadyExistsError(role=role)
-        self._role_permissions[role] = set(permissions) if permissions else set()
-        self._logger.debug("Created role '{}'", role)
+        parsed_role_id = _parse_role_id(role_id=role_id)
+        role = None
+        if parsed_role_id is not None:
+            try:
+                role = await self._roles_database.get_role_by_role_id(
+                    role_id=parsed_role_id
+                )
+            except BaseDatabaseError as exc:
+                raise RolesDatabaseError(
+                    operation="retrieve the role",
+                    underlying_error=exc.message,
+                ) from exc
+        if role is None:
+            raise RoleIDNotFoundError(role_id=normalize_uuid(value=role_id))
+        return role
 
-    def delete_role(self, role: str) -> None:
-        """Removes the specified role and all of its permissions.
+    @log_and_propagate_error_on_service_method
+    async def create_role(
+        self, name: str, description: str, permissions: list[UserPermissions]
+    ) -> RoleModel:
+        """Creates a role.
 
         Args:
-            role: The name of the role to delete.
+            name: The role's name. Must be non-empty and unique.
+            description: What the role is for.
+            permissions: The permissions the role grants.
 
         Raises:
-            RoleNotFoundError: If no role with the given name exists.
+            EmptyRoleNameError: If `name` is empty.
+            RoleNameAlreadyExistsError: If another role already has the name.
+            RolesDatabaseError: If writing the role to the database fails.
         """
-        if role not in self._role_permissions:
-            raise RoleNotFoundError(role=role)
-        del self._role_permissions[role]
-        self._logger.debug("Deleted role '{}'", role)
+        if not name:
+            raise EmptyRoleNameError()
+        async with self._roles_lock:
+            try:
+                role = await self._roles_database.create_role(
+                    name=name,
+                    description=description,
+                    permissions=sorted(set(permissions)),
+                )
+            except DatabaseIntegrityError:
+                raise RoleNameAlreadyExistsError(name=name) from None
+            except BaseDatabaseError as exc:
+                raise RolesDatabaseError(
+                    operation="create the role", underlying_error=exc.message
+                ) from exc
+            self._role_permissions[role.role_id] = frozenset(role.permissions)
+        self._logger.info("Created role: {}", role)
+        return role
 
-    def update_role_permissions(self, role: str, permissions: set[str]) -> None:
-        """Replaces all permissions for *role* with *permissions*.
+    @log_and_propagate_error_on_service_method
+    async def update_role_by_role_id(
+        self,
+        role_id: str | uuid.UUID,
+        name: str | None = None,
+        description: str | None = None,
+        permissions: list[UserPermissions] | None = None,
+    ) -> RoleModel:
+        """Updates a role's name, description and/or permissions.
 
-        Args:
-            role: The name of the role to update.
-            permissions: The complete new set of permissions for the role.
+        Only fields that are not `None` are changed. Permission changes apply to every
+        session holding the role from its next request.
 
         Raises:
-            RoleNotFoundError: If no role with the given name exists.
+            EmptyRoleNameError: If `name` is an empty string.
+            RoleIDNotFoundError: If no role has the given ID.
+            RoleNameAlreadyExistsError: If another role already has the name.
+            RolesDatabaseError: If writing the role to the database fails.
         """
-        if role not in self._role_permissions:
-            raise RoleNotFoundError(role=role)
-        self._role_permissions[role] = set(permissions)
-        self._logger.debug(
-            "Updated permissions for role '{}' ({} permission(s))",
-            role,
-            len(permissions),
-        )
+        if name is not None and not name:
+            raise EmptyRoleNameError()
+        parsed_role_id = _parse_role_id(role_id=role_id)
+        role = None
+        async with self._roles_lock:
+            if parsed_role_id is not None:
+                try:
+                    role = await self._roles_database.update_role_by_role_id(
+                        role_id=parsed_role_id,
+                        name=name,
+                        description=description,
+                        permissions=None
+                        if permissions is None
+                        else sorted(set(permissions)),
+                    )
+                except DatabaseIntegrityError:
+                    raise RoleNameAlreadyExistsError(name=str(name)) from None
+                except BaseDatabaseError as exc:
+                    raise RolesDatabaseError(
+                        operation="update the role", underlying_error=exc.message
+                    ) from exc
+            if role is None:
+                raise RoleIDNotFoundError(role_id=normalize_uuid(value=role_id))
+            self._role_permissions[role.role_id] = frozenset(role.permissions)
+        self._logger.info("Updated role: {}", role)
+        return role
 
-    def add_permission_to_role(self, role: str, permission: str) -> None:
-        """Adds a single permission to an existing role.
-
-        Args:
-            role: The name of the role to modify.
-            permission: The permission string to add.
+    @log_and_propagate_error_on_service_method
+    async def delete_role_by_role_id(self, role_id: str | uuid.UUID) -> None:
+        """Deletes a role that no user account holds.
 
         Raises:
-            RoleNotFoundError: If no role with the given name exists.
-            PermissionAlreadyInRoleError: If the permission is already assigned
-                to the role.
+            RoleIDNotFoundError: If no role has the given ID.
+            RoleInUseError: If user accounts still hold the role.
+            RolesDatabaseError: If deleting the role from the database fails.
         """
-        if role not in self._role_permissions:
-            raise RoleNotFoundError(role=role)
-        if permission in self._role_permissions[role]:
-            raise PermissionAlreadyInRoleError(role=role, permission=permission)
-        self._role_permissions[role].add(permission)
-        self._logger.debug("Added permission '{}' to role '{}'", permission, role)
+        parsed_role_id = _parse_role_id(role_id=role_id)
+        deleted = False
+        async with self._roles_lock:
+            if parsed_role_id is not None:
+                try:
+                    deleted = await self._roles_database.delete_role_by_role_id(
+                        role_id=parsed_role_id
+                    )
+                except DatabaseIntegrityError:
+                    raise RoleInUseError(
+                        role_id=normalize_uuid(value=role_id)
+                    ) from None
+                except BaseDatabaseError as exc:
+                    raise RolesDatabaseError(
+                        operation="delete the role", underlying_error=exc.message
+                    ) from exc
+            if not deleted:
+                raise RoleIDNotFoundError(role_id=normalize_uuid(value=role_id))
+            self._role_permissions.pop(parsed_role_id, None)
+        self._logger.info("Deleted role: {}", normalize_uuid(value=role_id))
 
-    def remove_permission_from_role(self, role: str, permission: str) -> None:
-        """Removes a single permission from an existing role.
+    def has_permission(self, role_id: uuid.UUID, permission: UserPermissions) -> bool:
+        """Returns whether the role grants the permission.
 
-        Args:
-            role: The name of the role to modify.
-            permission: The permission string to remove.
-
-        Raises:
-            RoleNotFoundError: If no role with the given name exists.
-            PermissionNotInRoleError: If the permission is not assigned to the role.
+        A role that no longer exists, or did not exist at the last `load_roles`, grants
+        nothing.
         """
-        if role not in self._role_permissions:
-            raise RoleNotFoundError(role=role)
-        if permission not in self._role_permissions[role]:
-            raise PermissionNotInRoleError(role=role, permission=permission)
-        self._role_permissions[role].discard(permission)
-        self._logger.debug("Removed permission '{}' from role '{}'", permission, role)
+        return permission in self._role_permissions.get(role_id, frozenset())
 
-    def has_permission(self, role: str, permission: str) -> bool:
-        """Returns whether a role has a particular permission.
 
-        Returns `False` (rather than raising) when the role does not exist, to
-        keep the FastAPI dependency path simple.
-
-        Args:
-            role: The role name to check (accepts raw strings and StrEnum values).
-            permission: The permission string to test for.
-
-        Returns:
-            `True` if the role exists and holds the permission.
-        """
-        permissions = self._role_permissions.get(str(role))
-        if permissions is None:
-            return False
-        return str(permission) in permissions
+def _parse_role_id(role_id: str | uuid.UUID) -> uuid.UUID | None:
+    canonical_role_id = canonicalize_uuid(value=role_id)
+    return None if canonical_role_id is None else uuid.UUID(canonical_role_id)

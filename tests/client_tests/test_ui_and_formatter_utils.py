@@ -397,7 +397,7 @@ async def test_banner_and_task_completed_panel_render_markup_literals(monkeypatc
             return_value={"version": "1.0", "codename": adversarial}
         ),
         get_all_listeners=AsyncMock(return_value=[]),
-        get_own_user_info=AsyncMock(return_value={"role": "ADMIN"}),
+        get_own_user_info=AsyncMock(return_value={"role": {"name": "ADMIN"}}),
         get_all_agents=AsyncMock(return_value=[]),
     )
     await banner_command_utils.display_banner(rest_api=rest_api)

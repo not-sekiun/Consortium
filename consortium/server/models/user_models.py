@@ -3,6 +3,7 @@ from datetime import datetime
 
 from pydantic import UUID4, BaseModel, Field
 
+from consortium.server.models.role_models import RoleReferenceModel
 from consortium.server.utils import utc_now
 
 
@@ -15,7 +16,7 @@ class UserModel(BaseModel):
     user_id: UUID4 = Field(default_factory=uuid.uuid4, examples=["string"])
     username: str
     display_name: str
-    role: str = Field(examples=["string"])
+    role: RoleReferenceModel
     user_account: UserAccountReferenceModel | None = None
     datetime_connected: datetime = Field(
         default_factory=utc_now,

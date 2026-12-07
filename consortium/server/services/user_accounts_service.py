@@ -1,17 +1,14 @@
 import asyncio
-import functools
-import json
 import uuid
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from loguru import logger
-from pydantic import ValidationError
 
 from consortium.server.database.user_accounts_database import UserAccountsDatabase
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
     DatabaseIntegrityError,
+    DatabaseReferenceNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
     EmptyUserAccountPasswordError,
@@ -20,49 +17,29 @@ from consortium.server.exceptions.service_exceptions.user_accounts_service_excep
     UserAccountAuthenticationError,
     UserAccountIDNotFoundError,
     UserAccountsDatabaseError,
-    UserAccountsFileDuplicateUsernamesError,
-    UserAccountsFileEncodingError,
-    UserAccountsFileJSONError,
-    UserAccountsFileSchemaError,
-    UserAccountsFileSystemError,
     UserAccountUsernameAlreadyExistsError,
     UserAccountUsernameNotFoundError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.models.user_account_models import (
-    PersistentUserAccountsFileModel,
-    UserAccountModel,
-)
-from consortium.server.services.authorization_service import AuthorizationService
+from consortium.server.models.user_account_models import UserAccountModel
 from consortium.server.services.logging_service import LoggingService
 from consortium.server.utils import (
-    format_validation_error,
+    canonicalize_uuid,
     log_and_propagate_error_on_service_method,
     normalize_uuid,
-    wrap_filesystem_errors,
 )
 
 if TYPE_CHECKING:
     from consortium.server.services.users_service import UsersService
 
-# This module reports every filesystem fault through `UserAccountsFileSystemError`, so the
-# error type is bound once here rather than repeated at each call site. Decoding
-# failures describe the file's text rather than the filesystem operation carrying it.
-_wrap_filesystem_errors = functools.partial(
-    wrap_filesystem_errors,
-    UserAccountsFileSystemError,
-)
-
 
 class UserAccountsService:
     def __init__(
         self,
-        authorization_service: AuthorizationService,
         users_service: UsersService,
         logging_service: LoggingService,
         user_accounts_database: UserAccountsDatabase,
     ) -> None:
-        self._authorization_service = authorization_service
         self._users_service = users_service
         self._logging_service = logging_service
         self._user_accounts_database = user_accounts_database
@@ -178,7 +155,7 @@ class UserAccountsService:
         self,
         username: str,
         password: str,
-        role: str,
+        role_id: str | uuid.UUID,
     ) -> UserAccountModel:
         """Creates a new user account and persists it in the database.
 
@@ -186,7 +163,7 @@ class UserAccountsService:
             username: The username for the new account. Must be non-empty and
                 unique.
             password: The password for the new account. Must be non-empty.
-            role: The role to assign to the new account.
+            role_id: The ID of the role to assign to the new account.
 
         Returns:
             The newly created user account.
@@ -194,7 +171,7 @@ class UserAccountsService:
         Raises:
             EmptyUserAccountUsernameError: If `username` is empty.
             EmptyUserAccountPasswordError: If `password` is empty.
-            InvalidUserAccountRoleError: If `role` is not a valid user role value.
+            InvalidUserAccountRoleError: If no role has the ID `role_id`.
             UserAccountUsernameAlreadyExistsError: If an account with the given username
                 already exists.
             UserAccountsDatabaseError: If creating the account in the database fails.
@@ -203,18 +180,17 @@ class UserAccountsService:
             raise EmptyUserAccountUsernameError._during_user_account_creation()
         if not password:
             raise EmptyUserAccountPasswordError._during_user_account_creation()
-        if role not in self._authorization_service.get_all_roles():
-            raise InvalidUserAccountRoleError._during_user_account_creation(role=role)
-        user_account = UserAccountModel(
-            username=username,
-            password=password,
-            role=role,
-        )
         async with self._account_lock:
             try:
                 user_account = await self._user_accounts_database.create_user_account(
-                    user_account_model=user_account,
+                    username=username,
+                    password=password,
+                    role_id=role_id,
                 )
+            except DatabaseReferenceNotFoundError:
+                raise InvalidUserAccountRoleError._during_user_account_creation(
+                    role_id=normalize_uuid(value=role_id),
+                ) from None
             except DatabaseIntegrityError:
                 raise UserAccountUsernameAlreadyExistsError._during_user_account_creation(
                     username=username,
@@ -234,7 +210,7 @@ class UserAccountsService:
         user_account_id: str | uuid.UUID,
         username: str | None = None,
         password: str | None = None,
-        role: str | None = None,
+        role_id: str | uuid.UUID | None = None,
         current_password: str | None = None,
     ) -> UserAccountModel:
         """Updates a user account's username, password, and/or role.
@@ -259,7 +235,7 @@ class UserAccountsService:
             user_account_id: The ID of the user account to update.
             username: The new username. When `None`, the username is not changed.
             password: The new password. When `None`, the password is not changed.
-            role: The new role. When `None`, the role is not changed.
+            role_id: The ID of the new role. When `None`, the role is not changed.
             current_password: The password the caller claims the account currently
                 has. When `None`, no password check is made.
 
@@ -272,7 +248,7 @@ class UserAccountsService:
             UserAccountIDNotFoundError: If no user account with the given ID exists.
             EmptyUserAccountUsernameError: If `username` is an empty string.
             EmptyUserAccountPasswordError: If `password` is an empty string.
-            InvalidUserAccountRoleError: If `role` is not a valid user role value.
+            InvalidUserAccountRoleError: If no role has the ID `role_id`.
             UserAccountUsernameAlreadyExistsError: If a different account already has
                 the given username.
             UserAccountsDatabaseError: If retrieving or updating the account in the
@@ -324,12 +300,6 @@ class UserAccountsService:
                     raise EmptyUserAccountPasswordError._during_user_account_modification(
                         user_account_str=str(user_account),
                     )
-            if role is not None:
-                if role not in self._authorization_service.get_all_roles():
-                    raise InvalidUserAccountRoleError._during_user_account_modification(
-                        user_account_str=str(user_account),
-                        role=role,
-                    )
 
             username_changed = (
                 username is not None and username != user_account.username
@@ -337,7 +307,11 @@ class UserAccountsService:
             password_changed = (
                 password is not None and password != user_account.password
             )
-            role_changed = role is not None and role != user_account.role
+            # The database checks the role exists as it writes, so an unknown ID is
+            # reported by the update below.
+            role_changed = role_id is not None and canonicalize_uuid(
+                value=role_id
+            ) != str(user_account.role.role_id)
             updated_user_account = user_account
             if username_changed or password_changed or role_changed:
                 try:
@@ -345,8 +319,13 @@ class UserAccountsService:
                         user_account_id=user_account.user_account_id,
                         username=username if username_changed else None,
                         password=password if password_changed else None,
-                        role=role if role_changed else None,
+                        role_id=role_id if role_changed else None,
                     )
+                except DatabaseReferenceNotFoundError:
+                    raise InvalidUserAccountRoleError._during_user_account_modification(
+                        user_account_str=str(user_account),
+                        role_id=normalize_uuid(value=str(role_id)),
+                    ) from None
                 except DatabaseIntegrityError as exc:
                     if username is not None:
                         raise UserAccountUsernameAlreadyExistsError._during_user_account_modification(
@@ -388,8 +367,8 @@ class UserAccountsService:
             self._logger.info(
                 "Updated role for {} from '{}' to '{}'",
                 updated_user_account,
-                user_account.role,
-                role,
+                user_account.role.name,
+                updated_user_account.role.name,
             )
         return updated_user_account
 
@@ -466,192 +445,3 @@ class UserAccountsService:
         self._logger.debug("Authenticated user account: {!r}", user_account)
 
         return user_account
-
-    @log_and_propagate_error_on_service_method
-    async def load_user_accounts_from_user_accounts_file(
-        self,
-        user_accounts_filepath: Path,
-    ) -> list[UserAccountModel]:
-        """Reads user accounts from a JSON file and persists them in the database.
-
-        Delegates parsing to `read_user_accounts_from_user_accounts_file` and then
-        registers each parsed account.
-
-        Args:
-            user_accounts_filepath: Path to the JSON file to read accounts from.
-
-        Returns:
-            The list of user accounts loaded from the file.
-
-        Raises:
-            UserAccountsFileSystemError: If the file cannot be read, for example because
-                it does not exist, the process lacks read permission, or the path points
-                to a directory.
-            UserAccountsFileEncodingError: If the file's bytes are not valid UTF-8.
-            UserAccountsFileJSONError: If the file is not valid JSON.
-            UserAccountsFileSchemaError: If the JSON does not follow the expected schema,
-                including when an entry is missing a required field, carries an empty
-                username or password, or carries an unrecognised field.
-            InvalidUserAccountRoleError: If an entry's role is not one of the roles
-                currently registered with the authorization service.
-            UserAccountUsernameAlreadyExistsError: If a username from the file conflicts
-                with an already-registered account.
-            UserAccountsFileDuplicateUsernamesError: If the file itself contains
-                duplicate usernames.
-            UserAccountsDatabaseError: If checking existing accounts or creating accounts
-                in the database fails.
-        """
-        async with self._account_lock:
-            new_user_accounts = await self.read_user_accounts_from_user_accounts_file(
-                user_accounts_filepath=user_accounts_filepath,
-            )
-            for user_account in new_user_accounts:
-                try:
-                    await self._user_accounts_database.create_user_account(
-                        user_account_model=user_account,
-                    )
-                except DatabaseIntegrityError:
-                    raise UserAccountUsernameAlreadyExistsError._during_user_accounts_file_loading(
-                        path=str(user_accounts_filepath),
-                        username=user_account.username,
-                    ) from None
-                except BaseDatabaseError as exc:
-                    raise UserAccountsDatabaseError(
-                        operation="create the user account",
-                        underlying_error=exc.message,
-                    ) from exc
-                self._logger.debug("Loaded user account: {!r}", user_account)
-            return new_user_accounts
-
-    @log_and_propagate_error_on_service_method
-    async def read_user_accounts_from_user_accounts_file(
-        self,
-        user_accounts_filepath: Path,
-    ) -> list[UserAccountModel]:
-        """Reads and validates user accounts from a JSON file without registering them.
-
-        Validates the file path, JSON structure, and schema. Checks that usernames are
-        unique against both existing registered accounts and entries within the file
-        itself.
-
-        Args:
-            user_accounts_filepath: Path to the JSON file to read accounts from.
-
-        Returns:
-            The list of parsed user accounts.
-
-        Raises:
-            UserAccountsFileSystemError: If the file cannot be read, for example because
-                it does not exist, the process lacks read permission, or the path points
-                to a directory.
-            UserAccountsFileEncodingError: If the file's bytes are not valid UTF-8.
-            UserAccountsFileJSONError: If the file is not valid JSON.
-            UserAccountsFileSchemaError: If the JSON does not follow the expected schema,
-                including when an entry is missing a required field, carries an empty
-                username or password, or carries an unrecognised field.
-            InvalidUserAccountRoleError: If an entry's role is not one of the roles
-                currently registered with the authorization service.
-            UserAccountUsernameAlreadyExistsError: If a username from the file conflicts
-                with an already-registered account.
-            UserAccountsFileDuplicateUsernamesError: If the file itself contains
-                duplicate usernames.
-            UserAccountsDatabaseError: If retrieving existing accounts from the database
-                fails.
-        """
-        # A missing file is deliberately left to `open()` below: `FileNotFoundError` is
-        # self-explanatory once wrapped, and checking first would only add a syscall and a
-        # window in which the file can disappear between the check and the open. A
-        # directory does need the check, because the `OSError` it produces does not name
-        # the real problem on every platform.
-        if user_accounts_filepath.is_dir():
-            raise UserAccountsFileSystemError._path_is_a_directory(
-                operation="read the user accounts file",
-                path=str(user_accounts_filepath),
-            )
-
-        self._logger.debug("Reading user accounts from: {}", user_accounts_filepath)
-        # The encoding is pinned rather than left to the platform default so that a file
-        # written on one machine reads back identically on another. Usernames are the
-        # persistent identifier for an account, so a locale-dependent decode would not
-        # merely garble a display string, it would change who an entry refers to.
-        with _wrap_filesystem_errors(
-            operation="read the user accounts file",
-            path=user_accounts_filepath,
-        ):
-            try:
-                with user_accounts_filepath.open("r", encoding="utf-8") as file:
-                    data = file.read()
-            except UnicodeDecodeError as exc:
-                raise UserAccountsFileEncodingError(
-                    path=str(user_accounts_filepath),
-                    underlying_error=f"{type(exc).__name__}: {exc}",
-                ) from None
-
-        try:
-            json_data = json.loads(data)
-        except json.JSONDecodeError:
-            raise UserAccountsFileJSONError(
-                path=str(user_accounts_filepath),
-            ) from None
-
-        # One validation pass covers the top level array, every entry in it and the
-        # non-empty constraints on each field. This replaced a JSON schema that declared
-        # `properties` without `required`, so an entry missing a field passed validation
-        # and then escaped as a raw `pydantic.ValidationError` from the model
-        # construction below.
-        try:
-            persistent_user_accounts = PersistentUserAccountsFileModel.model_validate(
-                json_data,
-            ).root
-        except ValidationError as exc:
-            raise UserAccountsFileSchemaError(
-                path=str(user_accounts_filepath),
-                validation_error_message=format_validation_error(exc=exc),
-            ) from None
-
-        # Roles are validated separately from the file's own shape because the valid set
-        # is whatever the authorization service loaded from the role permissions file at
-        # runtime, which a static model cannot express. Checking them here also keeps the
-        # file loading path agreeing with `create_user_account`, which has always
-        # validated against the same source.
-        valid_roles = self._authorization_service.get_all_roles()
-
-        existing_usernames = [
-            user_account.username for user_account in await self.get_all_user_accounts()
-        ]
-        new_usernames = []
-        new_user_accounts = []
-        for persistent_user_account in persistent_user_accounts:
-            if persistent_user_account.role not in valid_roles:
-                raise InvalidUserAccountRoleError._during_user_accounts_file_loading(
-                    path=str(user_accounts_filepath),
-                    username=persistent_user_account.username,
-                    role=persistent_user_account.role,
-                )
-            # The model guarantees the usernames and passwords are not empty strings, so
-            # we do not need to check for that condition here.
-            new_user_account = UserAccountModel(
-                username=persistent_user_account.username,
-                password=persistent_user_account.password,
-                role=persistent_user_account.role,
-            )
-            if new_user_account.username in existing_usernames:
-                raise UserAccountUsernameAlreadyExistsError._during_user_accounts_file_loading(
-                    path=str(user_accounts_filepath),
-                    username=new_user_account.username,
-                )
-            # Reject duplicates within the file before loading any accounts into the DB.
-            if new_user_account.username in new_usernames:
-                raise UserAccountsFileDuplicateUsernamesError(
-                    path=str(user_accounts_filepath),
-                    duplicate_username=new_user_account.username,
-                )
-            new_usernames.append(new_user_account.username)
-            self._logger.debug("Read user account: {}", new_user_account)
-            new_user_accounts.append(new_user_account)
-
-        self._logger.debug(
-            "Read user accounts from user accounts file ({} user account(s) read)",
-            len(new_user_accounts),
-        )
-        return new_user_accounts

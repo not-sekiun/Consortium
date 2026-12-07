@@ -47,12 +47,16 @@ async def _assert_ws_closed_with_policy_violation(ws) -> None:
 
 @pytest.mark.usefixtures("restore_default_user_accounts_after_test")
 async def test_deleting_account_blocks_event_delivery_and_closes_socket_on_send(
-    app, admin_client, ws_factory, services
+    app, admin_client, ws_factory, services, role_ids
 ):
     username = f"ephemeral-{uuid.uuid4().hex[:8]}"
     create_resp = await admin_client.post(
         "/api/user-accounts",
-        json={"username": username, "password": "secret", "role": "OPERATOR"},
+        json={
+            "username": username,
+            "password": "secret",
+            "role_id": role_ids["OPERATOR"],
+        },
     )
     assert create_resp.status_code == 201, create_resp.text
     account_id = create_resp.json()["user_account_id"]
@@ -89,12 +93,16 @@ async def test_deleting_account_blocks_event_delivery_and_closes_socket_on_send(
 
 @pytest.mark.usefixtures("restore_default_user_accounts_after_test")
 async def test_changing_account_role_blocks_event_delivery_and_closes_socket(
-    app, admin_client, ws_factory, services
+    app, admin_client, ws_factory, services, role_ids
 ):
     username = f"downgraded-{uuid.uuid4().hex[:8]}"
     create_resp = await admin_client.post(
         "/api/user-accounts",
-        json={"username": username, "password": "secret", "role": "OPERATOR"},
+        json={
+            "username": username,
+            "password": "secret",
+            "role_id": role_ids["OPERATOR"],
+        },
     )
     assert create_resp.status_code == 201, create_resp.text
     account_id = create_resp.json()["user_account_id"]
@@ -111,7 +119,7 @@ async def test_changing_account_role_blocks_event_delivery_and_closes_socket(
 
         patch_resp = await admin_client.patch(
             f"/api/user-accounts/{account_id}",
-            json={"role": "SPECTATOR"},
+            json={"role_id": role_ids["SPECTATOR"]},
         )
         assert patch_resp.status_code == 200
         assert (await target_client.get("/api/users/me")).status_code == 401
@@ -148,22 +156,20 @@ async def test_logout_closes_live_events_websocket_on_next_receive(app, ws_facto
         await client.aclose()
 
 
-async def test_removing_role_permission_or_deleting_role_closes_socket_on_send_and_receive(
+async def test_removing_role_permission_closes_socket_on_send_and_receive(
     app, admin_client, ws_factory, services
 ):
-    custom_role = f"TEMP_ROLE_{uuid.uuid4().hex[:8].upper()}"
     auth_service = services.authorization_service
     accounts_service = services.user_accounts_service
-    auth_service.create_role(
-        custom_role,
-        permissions={
-            str(UserPermissions.USE_EVENTS_WEBSOCKET),
-            str(UserPermissions.READ_OWN_USER),
-        },
+    permissions = [UserPermissions.USE_EVENTS_WEBSOCKET, UserPermissions.READ_OWN_USER]
+    custom_role = await auth_service.create_role(
+        name=f"TEMP_ROLE_{uuid.uuid4().hex[:8].upper()}",
+        description="",
+        permissions=permissions,
     )
     username = f"custom-{uuid.uuid4().hex[:8]}"
     account = await accounts_service.create_user_account(
-        username=username, password="secret", role=custom_role
+        username=username, password="secret", role_id=custom_role.role_id
     )
     try:
         # 1) Removing USE_EVENTS_WEBSOCKET blocks the next pushed event and closes ws_1.
@@ -176,8 +182,9 @@ async def test_removing_role_permission_or_deleting_role_closes_socket_on_send_a
             await _subscribe(ws_1, EventType.LISTENER_CREATED)
             await _subscribe(admin_ws, EventType.LISTENER_CREATED)
 
-            auth_service.remove_permission_from_role(
-                custom_role, str(UserPermissions.USE_EVENTS_WEBSOCKET)
+            await auth_service.update_role_by_role_id(
+                role_id=custom_role.role_id,
+                permissions=[UserPermissions.READ_OWN_USER],
             )
             await services.events_service.trigger_event(
                 event_type=EventType.LISTENER_CREATED,
@@ -191,39 +198,42 @@ async def test_removing_role_permission_or_deleting_role_closes_socket_on_send_a
         finally:
             await client_1.aclose()
 
-        # 2) Deleting the role closes a live socket on its next received action.
-        auth_service.add_permission_to_role(
-            custom_role, str(UserPermissions.USE_EVENTS_WEBSOCKET)
+        # 2) Removing it again closes a live socket on its next received action.
+        await auth_service.update_role_by_role_id(
+            role_id=custom_role.role_id, permissions=permissions
         )
         client_2 = await _login_client(app, username, "secret")
         try:
             ws_2 = ws_factory()
             assert await open_with_ticket(ws_2, client_2)
 
-            auth_service.delete_role(custom_role)
+            await auth_service.update_role_by_role_id(
+                role_id=custom_role.role_id,
+                permissions=[UserPermissions.READ_OWN_USER],
+            )
             await ws_2.send_json({"action": "get_all_events"})
             await _assert_ws_closed_with_policy_violation(ws_2)
         finally:
             await client_2.aclose()
     finally:
-        try:
-            await accounts_service.delete_user_account_by_user_account_id(
-                user_account_id=account.user_account_id
-            )
-        except Exception:
-            pass
-        if custom_role in auth_service.get_all_roles():
-            auth_service.delete_role(custom_role)
+        await accounts_service.delete_user_account_by_user_account_id(
+            user_account_id=account.user_account_id
+        )
+        await auth_service.delete_role_by_role_id(role_id=custom_role.role_id)
 
 
 @pytest.mark.usefixtures("restore_default_user_accounts_after_test")
 async def test_handshake_race_delete_during_accept_closes_connection(
-    app, admin_client, ws_factory, services, monkeypatch
+    app, admin_client, ws_factory, services, role_ids, monkeypatch
 ):
     username = f"race-{uuid.uuid4().hex[:8]}"
     create_resp = await admin_client.post(
         "/api/user-accounts",
-        json={"username": username, "password": "secret", "role": "OPERATOR"},
+        json={
+            "username": username,
+            "password": "secret",
+            "role_id": role_ids["OPERATOR"],
+        },
     )
     assert create_resp.status_code == 201, create_resp.text
     account_id = create_resp.json()["user_account_id"]

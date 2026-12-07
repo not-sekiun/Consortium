@@ -1,10 +1,9 @@
-import pathlib
 import uuid
-from collections.abc import Collection
+from typing import Any
 
 from loguru import logger
 from pydantic import ValidationError
-from sqlalchemy import insert, inspect
+from sqlalchemy import event, insert, inspect
 from sqlalchemy.exc import StatementError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -14,19 +13,13 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import AsyncAdaptedQueuePool
 
-from consortium.server.database.database_models import Base, UserAccountDBModel
+from consortium.server.database.database_models import Base, RoleDBModel
 from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
     PersistentDatabaseUnavailableError,
 )
-from consortium.server.exceptions.service_exceptions.paths_service_exceptions import (
-    ConsortiumUserAccountsFileSystemError,
-)
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.models.user_account_models import (
-    PersistentUserAccountModel,
-    PersistentUserAccountsFileModel,
-)
-from consortium.server.utils import format_validation_error, wrap_filesystem_errors
+from consortium.server.objects.role_objects import DEFAULT_ROLES
+from consortium.server.utils import format_validation_error
 
 _logger = logger.bind(
     logger_name="Database",
@@ -48,11 +41,25 @@ def _format_sanitized_error(exc: Exception) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
+def _enable_sqlite_foreign_keys(dbapi_connection: Any, connection_record: Any) -> None:
+    # SQLite only enforces foreign keys on connections that turn them on.
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.close()
+
+
+def create_engine(connection_string: str, **kwargs: Any) -> AsyncEngine:
+    engine = create_async_engine(connection_string, **kwargs)
+    if engine.dialect.name == "sqlite":
+        event.listen(engine.sync_engine, "connect", _enable_sqlite_foreign_keys)
+    return engine
+
+
 def _create_in_memory_engine() -> AsyncEngine:
     # A single-slot queue pool keeps the `:memory:` SQLite connection alive across
     # checkouts while serializing concurrent sessions so overlapping transactions never
     # share one connection and clobber each other's commits or rollbacks.
-    return create_async_engine(
+    return create_engine(
         "sqlite+aiosqlite:///:memory:",
         poolclass=AsyncAdaptedQueuePool,
         pool_size=1,
@@ -70,7 +77,7 @@ def _get_engine(connection_string: str | None = None) -> AsyncEngine:
         return _create_in_memory_engine()
 
     try:
-        return create_async_engine(connection_string)
+        return create_engine(connection_string)
     except Exception as exc:
         _logger.warning(
             "Failed to create database engine ({}). Falling back to an in-memory "
@@ -86,95 +93,38 @@ def create_session_factory(
     return async_sessionmaker(bind=engine, expire_on_commit=False)
 
 
-def _read_seed_user_accounts_text(default_user_accounts_file: pathlib.Path) -> str:
-    with wrap_filesystem_errors(
-        error_type=ConsortiumUserAccountsFileSystemError,
-        operation="read the default user accounts file",
-        path=default_user_accounts_file,
-    ):
-        if not default_user_accounts_file.exists():
-            raise ConsortiumUserAccountsFileSystemError(
-                operation="read the default user accounts file",
-                path=str(default_user_accounts_file),
-                underlying_error="No file exists at this path.",
-            )
-        if not default_user_accounts_file.is_file():
-            raise ConsortiumUserAccountsFileSystemError(
-                operation="read the default user accounts file",
-                path=str(default_user_accounts_file),
-                underlying_error=(
-                    "The path points to an existing directory where a file was "
-                    "expected."
-                ),
-            )
-        return default_user_accounts_file.read_text(encoding="utf-8")
-
-
-def _load_seed_user_accounts(
-    default_user_accounts_file: pathlib.Path,
-    valid_roles: Collection[str],
-) -> list[PersistentUserAccountModel]:
-    seed_text = _read_seed_user_accounts_text(
-        default_user_accounts_file=default_user_accounts_file,
-    )
-    user_accounts = PersistentUserAccountsFileModel.model_validate_json(seed_text).root
-    valid_role_set = set(valid_roles)
-    seen_usernames: set[str] = set()
-    for account in user_accounts:
-        if account.username in seen_usernames:
-            raise ValueError(
-                f"Duplicate username '{account.username}' in default user accounts file.",
-            )
-        if account.role not in valid_role_set:
-            raise ValueError(
-                f"Invalid role '{account.role}' for user account '{account.username}' "
-                "in default user accounts file.",
-            )
-        seen_usernames.add(account.username)
-    return user_accounts
-
-
-async def _populate_database(
-    engine: AsyncEngine,
-    default_user_accounts_file: pathlib.Path,
-    valid_roles: Collection[str],
-) -> None:
+async def _populate_database(engine: AsyncEngine) -> None:
     async with engine.begin() as conn:
+        if conn.dialect.name == "sqlite":
+            # pysqlite autocommits DDL run outside an explicit transaction, which would
+            # leave the tables behind after a failed seed and mark the database as
+            # initialized without its roles.
+            await conn.exec_driver_sql("BEGIN")
         existing_tables = await conn.run_sync(
             lambda sync_conn: set(inspect(sync_conn).get_table_names()),
         )
-        needs_user_accounts_seed = (
-            UserAccountDBModel.__tablename__ not in existing_tables
-        )
-        # Validate and load the seed file before creating tables so a malformed seed
-        # file fails without leaving behind empty tables that would suppress seeding
-        # on the next startup.
-        seed_accounts = (
-            _load_seed_user_accounts(
-                default_user_accounts_file=default_user_accounts_file,
-                valid_roles=valid_roles,
-            )
-            if needs_user_accounts_seed
-            else []
-        )
+        # The roles table marks a database as already initialized, so roles the
+        # operators deleted are never recreated.
+        is_new_database = RoleDBModel.__tablename__ not in existing_tables
         await conn.run_sync(Base.metadata.create_all)
-        if seed_accounts:
+        if is_new_database:
             await conn.execute(
-                insert(UserAccountDBModel),
+                insert(RoleDBModel),
                 [
                     {
-                        "user_account_id": uuid.uuid4(),
-                        "username": account.username,
-                        "password": account.password,
-                        "role": account.role,
+                        "role_id": uuid.uuid4(),
+                        "name": role.name,
+                        "description": role.description,
+                        "permissions": sorted(role.permissions),
                     }
-                    for account in seed_accounts
+                    for role in DEFAULT_ROLES
                 ],
             )
-    if seed_accounts:
+    if is_new_database:
         _logger.info(
-            "Initialized new database with {} default user account(s).",
-            len(seed_accounts),
+            "Initialized new database with {} default role(s) and no user accounts. "
+            "Create the first account with `consortium account create`.",
+            len(DEFAULT_ROLES),
         )
 
 
@@ -187,8 +137,6 @@ def _is_in_memory_sqlite(engine: AsyncEngine) -> bool:
 
 async def _initialize_persistent_database(
     connection_string: str | None,
-    default_user_accounts_file: pathlib.Path,
-    valid_roles: Collection[str],
 ) -> AsyncEngine:
     if connection_string is None:
         raise PersistentDatabaseUnavailableError(
@@ -197,7 +145,7 @@ async def _initialize_persistent_database(
             "database connection string."
         )
     try:
-        engine = create_async_engine(connection_string)
+        engine = create_engine(connection_string)
     except Exception as exc:
         raise PersistentDatabaseUnavailableError(
             "Failed to create the database engine from the configured connection "
@@ -210,20 +158,8 @@ async def _initialize_persistent_database(
             "discarded when the command exits; configure a persistent database."
         )
     try:
-        await _populate_database(
-            engine=engine,
-            default_user_accounts_file=default_user_accounts_file,
-            valid_roles=valid_roles,
-        )
+        await _populate_database(engine=engine)
         return engine
-    except (
-        ConsortiumUserAccountsFileSystemError,
-        UnicodeDecodeError,
-        ValidationError,
-        ValueError,
-    ):
-        await engine.dispose()
-        raise
     except Exception as exc:
         await engine.dispose()
         raise PersistentDatabaseUnavailableError(
@@ -237,17 +173,14 @@ async def _initialize_persistent_database(
 
 async def initialize_database(
     connection_string: str | None,
-    default_user_accounts_file: pathlib.Path,
-    valid_roles: Collection[str],
     allow_in_memory_fallback: bool = True,
 ) -> AsyncEngine:
-    """Creates the engine, creates tables and seeds default user accounts.
+    """Creates the engine and the tables, seeding the default roles into a new database.
+
+    A new database has no user accounts.
 
     Args:
         connection_string: The SQLAlchemy async connection string, or None.
-        default_user_accounts_file: The seed file used when the user accounts table
-            does not yet exist.
-        valid_roles: The roles seed accounts may hold.
         allow_in_memory_fallback: When True, a missing or unusable database falls back
             to an in-memory aiosqlite database (the server's behavior). When False, a
             persistent database is required and failures are raised instead, so
@@ -260,28 +193,12 @@ async def initialize_database(
     if not allow_in_memory_fallback:
         return await _initialize_persistent_database(
             connection_string=connection_string,
-            default_user_accounts_file=default_user_accounts_file,
-            valid_roles=valid_roles,
         )
     engine = _get_engine(connection_string=connection_string)
     using_in_memory = _is_in_memory_sqlite(engine=engine)
     try:
-        await _populate_database(
-            engine=engine,
-            default_user_accounts_file=default_user_accounts_file,
-            valid_roles=valid_roles,
-        )
+        await _populate_database(engine=engine)
         return engine
-    except (
-        ConsortiumUserAccountsFileSystemError,
-        UnicodeDecodeError,
-        ValidationError,
-        ValueError,
-    ):
-        # Seed file errors are independent of the database backend; fail loudly instead
-        # of falling back to in-memory only to fail on the same file.
-        await engine.dispose()
-        raise
     except Exception as exc:
         await engine.dispose()
         if using_in_memory:
@@ -298,11 +215,7 @@ async def initialize_database(
 
     fallback_engine = _create_in_memory_engine()
     try:
-        await _populate_database(
-            engine=fallback_engine,
-            default_user_accounts_file=default_user_accounts_file,
-            valid_roles=valid_roles,
-        )
+        await _populate_database(engine=fallback_engine)
         return fallback_engine
     except BaseException:
         await fallback_engine.dispose()

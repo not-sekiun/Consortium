@@ -627,6 +627,32 @@ ARTIFACT_JSON_SCHEMA = repository_resource_json_schema(
 ALL_ARTIFACTS_JSON_SCHEMA = array_of(ARTIFACT_JSON_SCHEMA)
 
 
+# --- /api/roles -----------------------------------------------------------------------
+
+ROLE_REFERENCE_JSON_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "role_id": {"type": "string"},
+        "name": {"type": "string"},
+        "description": {"type": "string"},
+    },
+    "required": ["role_id", "name", "description"],
+    "additionalProperties": False,
+}
+
+ROLE_JSON_SCHEMA = {
+    "type": "object",
+    "properties": {
+        **ROLE_REFERENCE_JSON_SCHEMA["properties"],
+        "permissions": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["role_id", "name", "description", "permissions"],
+    "additionalProperties": False,
+}
+ALL_ROLES_JSON_SCHEMA = array_of(ROLE_JSON_SCHEMA)
+ROLE_NOT_FOUND_ERROR_JSON_SCHEMA = error_json_schema("ROLE_NOT_FOUND_ERROR")
+
+
 # --- /api/assets ----------------------------------------------------------------------
 
 ASSET_JSON_SCHEMA = repository_resource_json_schema(
@@ -646,7 +672,7 @@ ASSET_JSON_SCHEMA = repository_resource_json_schema(
                 "properties": {
                     "user_account_id": {"type": "string"},
                     "username": {"type": "string"},
-                    "role": {"type": "string"},
+                    "role": ROLE_REFERENCE_JSON_SCHEMA,
                 },
             },
         },
@@ -717,7 +743,7 @@ USER_JSON_SCHEMA = {
             "required": ["user_account_id", "username"],
             "additionalProperties": False,
         },
-        "role": {"type": "string"},
+        "role": ROLE_REFERENCE_JSON_SCHEMA,
         "datetime_connected": {"type": "string"},
         "datetime_last_active": {"type": "string"},
     },
@@ -740,7 +766,7 @@ USER_ACCOUNT_JSON_SCHEMA = {
         "user_account_id": {"type": "string"},
         "username": {"type": "string"},
         "password": {"type": "string"},
-        "role": {"type": "string", "enum": ["ADMIN", "OPERATOR", "SPECTATOR"]},
+        "role": ROLE_REFERENCE_JSON_SCHEMA,
     },
     "required": ["user_account_id", "username", "password", "role"],
     "additionalProperties": False,
@@ -753,6 +779,9 @@ USER_ACCOUNT_NOT_FOUND_ERROR_JSON_SCHEMA = error_json_schema(
 )
 USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR_JSON_SCHEMA = error_json_schema(
     "USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR"
+)
+INVALID_USER_ACCOUNT_ROLE_ERROR_JSON_SCHEMA = error_json_schema(
+    "INVALID_USER_ACCOUNT_ROLE_ERROR"
 )
 USER_ACCOUNT_AUTHENTICATION_ERROR_JSON_SCHEMA = error_json_schema(
     "USER_ACCOUNT_AUTHENTICATION_ERROR"

@@ -89,7 +89,7 @@ def wrap_filesystem_errors(
     # Converts a raw filesystem exception into whichever typed domain error the calling
     # module reports its own failures through. `error_type` is injected rather than fixed
     # because the same wrapping is wanted from both the service layer
-    # (`RepositoryMetadataFileSystemError`, `UserAccountsFileSystemError`) and the object
+    # (`RepositoryMetadataFileSystemError`) and the object
     # layer (`RepositoryResourceFileSystemError`), which sit in separate exception
     # hierarchies. It must accept `operation`, `path` and `underlying_error` keyword
     # arguments.

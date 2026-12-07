@@ -4,6 +4,7 @@ Exception hierarchy:
 - [`BaseInfrastructureError`][consortium.server.exceptions.infrastructure_exceptions.base_infrastructure_exception.BaseInfrastructureError]
     - [`BaseDatabaseError`][consortium.server.exceptions.infrastructure_exceptions.database_exceptions.BaseDatabaseError]
         - [`DatabaseIntegrityError`][consortium.server.exceptions.infrastructure_exceptions.database_exceptions.DatabaseIntegrityError]
+        - [`DatabaseReferenceNotFoundError`][consortium.server.exceptions.infrastructure_exceptions.database_exceptions.DatabaseReferenceNotFoundError]
 """
 
 from typing import ClassVar
@@ -23,3 +24,9 @@ class DatabaseIntegrityError(BaseDatabaseError):
     """Raised when a database constraint is violated."""
 
     code: ClassVar[str] = "DATABASE_INTEGRITY_ERROR"
+
+
+class DatabaseReferenceNotFoundError(BaseDatabaseError):
+    """Raised when a write refers to a row that does not exist."""
+
+    code: ClassVar[str] = "DATABASE_REFERENCE_NOT_FOUND_ERROR"

@@ -12,7 +12,7 @@ from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
-from consortium.server.services.paths_service import PathsService
+from tests.database_helpers import create_test_accounts
 
 # This package fuzzes the REST API framework in complete isolation from tests/api_tests.
 # It stands up its own Server instance and drives it entirely in-memory (no socket is ever
@@ -78,19 +78,10 @@ def fuzz_server(
         colorize=False,
     )
 
-    # Point the server data directory at a throwaway temp directory seeded with the
-    # default accounts and role permissions so fuzzing (including the unguarded asset
-    # upload endpoint) never reads from or writes to the real ./data/server directory.
-    default_paths = PathsService()
+    # Point the server data directory at a throwaway temp directory so fuzzing
+    # (including the unguarded asset upload endpoint) never reads from or writes to the
+    # real ./data/server directory.
     server_data_directory = tmp_path_factory.mktemp("fuzz_server_data")
-    shutil.copy2(
-        default_paths.user_accounts_json_file,
-        server_data_directory / "user_accounts.json",
-    )
-    shutil.copy2(
-        default_paths.role_permissions_json_file,
-        server_data_directory / "role_permissions.json",
-    )
 
     services = build_server_services(
         server_config=ServerConfigModel(
@@ -113,6 +104,7 @@ def fuzz_server(
     async def _start_and_authenticate() -> tuple[Any, str]:
         app = server._prepare_app()
         await server._server_startup_procedure()
+        await create_test_accounts(services=services)
         services.app_service.freeze()
         await lifespan_stack.enter_async_context(app.router.lifespan_context(app))
         # The auth middleware guards every route (including /openapi.json), so a bearer

@@ -5,7 +5,6 @@ from loguru import logger
 from consortium.server.exceptions.service_exceptions.paths_service_exceptions import (
     ConsortiumDirectoryFileSystemError,
     ConsortiumReleaseFileSystemError,
-    ConsortiumRolePermissionsFileSystemError,
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.utils import wrap_filesystem_errors
@@ -62,12 +61,6 @@ class PathsService:
         logging_config_json_file: The logging configuration JSON file under
             `server_data_directory`. Not preflight-validated by this service, for the
             same reason as `server_config_json_file` above.
-        user_accounts_json_file: The default seed user accounts JSON file under
-            `server_data_directory`. Not preflight-validated by this service because it
-            is only read when bootstrapping a newly initialized database.
-        role_permissions_json_file: The role permissions JSON file under
-            `server_data_directory`. Its existence is validated by
-            `_run_preflight_path_validations`.
         server_logs_directory: The directory under `server_data_directory` where server
             log files are written.
         assets_directory: The directory under `server_data_directory` where asset
@@ -84,10 +77,6 @@ class PathsService:
         event_hooks_directory: The event hooks subdirectory of the components directory.
 
     Raises:
-        ConsortiumRolePermissionsFileSystemError: If, when
-            `_run_preflight_path_validations` is called, the role permissions file does
-            not exist at `role_permissions_json_file`, is a directory, or cannot
-            otherwise be confirmed present.
         ConsortiumReleaseFileSystemError: If, when `_run_preflight_path_validations` is
             called, the release file does not exist at `release_json_file`, is a
             directory, or cannot otherwise be confirmed present.
@@ -133,12 +122,6 @@ class PathsService:
         self.logging_config_json_file: pathlib.Path = (
             self.server_data_directory / LOGGING_CONFIG_FILE_NAME
         )
-        self.user_accounts_json_file: pathlib.Path = (
-            self.server_data_directory / "user_accounts.json"
-        )
-        self.role_permissions_json_file: pathlib.Path = (
-            self.server_data_directory / "role_permissions.json"
-        )
 
         # Data directory paths
         self.server_logs_directory: pathlib.Path = self.server_data_directory / "logs"
@@ -173,17 +156,11 @@ class PathsService:
 
     def _run_preflight_path_validations(self) -> None:
         # Consolidates startup path validation into a single call site so the server
-        # checks required files before reading release metadata or role permissions.
-        # `user_accounts.json` is intentionally excluded because it is only needed when
-        # bootstrapping a newly initialized database.
+        # checks required files before reading release metadata.
         self._validate_required_files_exist()
         self._auto_create_missing_directories()
 
     def _validate_required_files_exist(self) -> None:
-        self._validate_file_exists(
-            path=self.role_permissions_json_file,
-            error_type=ConsortiumRolePermissionsFileSystemError,
-        )
         self._validate_file_exists(
             path=self.release_json_file,
             error_type=ConsortiumReleaseFileSystemError,
@@ -192,9 +169,7 @@ class PathsService:
     @staticmethod
     def _validate_file_exists(
         path: pathlib.Path,
-        error_type: type[
-            ConsortiumRolePermissionsFileSystemError | ConsortiumReleaseFileSystemError
-        ],
+        error_type: type[ConsortiumReleaseFileSystemError],
     ) -> None:
         with wrap_filesystem_errors(
             error_type=error_type,

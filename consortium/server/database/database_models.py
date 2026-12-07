@@ -2,11 +2,13 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, Dialect, String
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy import JSON, DateTime, Dialect, ForeignKey, String
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
 
+from consortium.server.models.role_models import RoleModel, RoleReferenceModel
 from consortium.server.models.user_account_models import UserAccountModel
+from consortium.server.objects.user_account_objects import UserPermissions
 
 
 class UTCDateTime(TypeDecorator[datetime]):
@@ -97,6 +99,31 @@ class PluginStoreEntryDBModel(Base):
     datetime_updated: Mapped[datetime]
 
 
+class RoleDBModel(Base):
+    __tablename__ = "roles"
+
+    role_id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(unique=True)
+    description: Mapped[str]
+    # Permission values, as stored by the UserPermissions members that granted them.
+    permissions: Mapped[list[str]] = mapped_column(JSON)
+
+    def to_domain_model(self) -> RoleModel:
+        return RoleModel(
+            role_id=self.role_id,
+            name=self.name,
+            description=self.description,
+            permissions=[UserPermissions(value) for value in self.permissions],
+        )
+
+    def to_reference_model(self) -> RoleReferenceModel:
+        return RoleReferenceModel(
+            role_id=self.role_id,
+            name=self.name,
+            description=self.description,
+        )
+
+
 class UserAccountDBModel(Base):
     __tablename__ = "user_accounts"
 
@@ -106,21 +133,16 @@ class UserAccountDBModel(Base):
     )
     username: Mapped[str] = mapped_column(unique=True)
     password: Mapped[str]
-    role: Mapped[str]
+    # RESTRICT: a role cannot be deleted while any account still holds it.
+    role_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(RoleDBModel.role_id, ondelete="RESTRICT")
+    )
+    role: Mapped[RoleDBModel] = relationship(lazy="joined")
 
     def to_domain_model(self) -> UserAccountModel:
         return UserAccountModel(
             user_account_id=self.user_account_id,
             username=self.username,
             password=self.password,
-            role=self.role,
-        )
-
-    @classmethod
-    def from_domain_model(cls, model: UserAccountModel) -> UserAccountDBModel:
-        return cls(
-            user_account_id=model.user_account_id,
-            username=model.username,
-            password=model.password,
-            role=model.role,
+            role=self.role.to_reference_model(),
         )

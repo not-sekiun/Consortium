@@ -115,7 +115,7 @@ class AuthorizeUserRequest:
         services: Services,
     ) -> None:
         if not services.authorization_service.has_permission(
-            user.role, self._user_permission
+            role_id=user.role.role_id, permission=self._user_permission
         ):
             raise ForbiddenError
 
@@ -158,7 +158,9 @@ def authenticate_websocket_connection(
         )
         raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION) from None
 
-    if not services.authorization_service.has_permission(user.role, user_permission):
+    if not services.authorization_service.has_permission(
+        role_id=user.role.role_id, permission=user_permission
+    ):
         _websocket_logger.debug(
             f"Rejected WebSocket connection attempt because the user '{user}' had "
             f"insufficient permissions.",

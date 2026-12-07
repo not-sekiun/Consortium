@@ -18,6 +18,7 @@ from consortium.server.exceptions.service_exceptions.user_accounts_service_excep
     InvalidUserAccountRoleError,
     UserAccountNotFoundError,
 )
+from consortium.server.models.role_models import RoleModel
 from consortium.server.models.user_account_models import UserAccountModel
 from consortium.server.services.user_accounts_service import UserAccountsService
 
@@ -75,7 +76,7 @@ def _entry(account: UserAccountModel) -> AccountEntry:
     return AccountEntry(
         user_account_id=str(account.user_account_id),
         username=account.username,
-        role=account.role,
+        role=account.role.name,
     )
 
 
@@ -102,16 +103,20 @@ async def _open_service(context: CLIContext) -> UserAccountsService:
     return services.user_accounts_service
 
 
-def _valid_roles(context: CLIContext) -> dict[str, set[str]]:
-    return context.get_server_services().authorization_service.get_all_roles()
+async def list_roles(context: CLIContext) -> list[RoleModel]:
+    with _translate_service_errors():
+        services = await context.open_database()
+        return await services.authorization_service.get_all_roles()
 
 
-def require_role(context: CLIContext, role: str | None) -> str:
-    """Returns `role` if it exists; otherwise fails listing the available roles."""
-    roles = _valid_roles(context=context)
-    if role in roles:
-        return role
-    available = ", ".join(sorted(roles)) or "none"
+async def require_role(context: CLIContext, role: str | None) -> RoleModel:
+    """Returns the role named `role` (or with that ID); otherwise fails listing the
+    available roles."""
+    roles = await list_roles(context=context)
+    for candidate in roles:
+        if role in (candidate.name, str(candidate.role_id)):
+            return candidate
+    available = ", ".join(candidate.name for candidate in roles) or "none"
     if role is None:
         raise CLIUsageError(
             f"A role is required (--role). Available roles: {available}."
@@ -161,11 +166,16 @@ def _resolve(accounts: list[UserAccountModel], selector: str) -> UserAccountMode
 async def list_accounts(
     context: CLIContext, role: str | None = None
 ) -> list[AccountEntry]:
+    role_id = None
     if role is not None:
-        require_role(context=context, role=role)
+        role_id = (await require_role(context=context, role=role)).role_id
     service = await _open_service(context=context)
     accounts = await _all_accounts(service=service)
-    return [_entry(account) for account in accounts if role in (None, account.role)]
+    return [
+        _entry(account)
+        for account in accounts
+        if role_id in (None, account.role.role_id)
+    ]
 
 
 async def show_account(
@@ -175,7 +185,12 @@ async def show_account(
     account = _resolve(accounts=await _all_accounts(service=service), selector=selector)
     permissions = None
     if include_permissions:
-        permissions = sorted(_valid_roles(context=context).get(account.role, set()))
+        with _translate_service_errors():
+            services = await context.open_database()
+            role = await services.authorization_service.get_role_by_role_id(
+                role_id=account.role.role_id
+            )
+        permissions = sorted(role.permissions)
     return AccountDetails(account=_entry(account), permissions=permissions)
 
 
@@ -186,7 +201,7 @@ async def create_account(
     role: str | None,
     dry_run: bool = False,
 ) -> AccountEntry:
-    role = require_role(context=context, role=role)
+    resolved_role = await require_role(context=context, role=role)
     if not username or not username.strip():
         raise CLIUsageError("Username cannot be empty.")
     if password == "" or (password is None and not dry_run):
@@ -198,12 +213,14 @@ async def create_account(
             raise CLIOperationError(
                 f"A user account with the username '{username}' already exists."
             )
-        return AccountEntry(user_account_id=None, username=username, role=role)
+        return AccountEntry(
+            user_account_id=None, username=username, role=resolved_role.name
+        )
     with _translate_service_errors():
         if password is None:
             raise CLIUsageError("Password cannot be empty.")
         account = await service.create_user_account(
-            username=username, password=password, role=role
+            username=username, password=password, role_id=resolved_role.role_id
         )
     return _entry(account)
 
@@ -224,15 +241,16 @@ async def update_account(
         raise CLIUsageError("Username cannot be empty.")
     if password == "":
         raise CLIUsageError("Password cannot be empty.")
-    if role is not None:
-        require_role(context=context, role=role)
+    resolved_role = (
+        None if role is None else await require_role(context=context, role=role)
+    )
     service = await _open_service(context=context)
     accounts = await _all_accounts(service=service)
     account = _resolve(accounts=accounts, selector=selector)
     changed = []
     if username is not None and username != account.username:
         changed.append("username")
-    if role is not None and role != account.role:
+    if resolved_role is not None and resolved_role.role_id != account.role.role_id:
         changed.append("role")
     if password is not None and password != account.password:
         changed.append("password")
@@ -240,7 +258,7 @@ async def update_account(
         projected = AccountEntry(
             user_account_id=str(account.user_account_id),
             username=username if username is not None else account.username,
-            role=role if role is not None else account.role,
+            role=resolved_role.name if resolved_role is not None else account.role.name,
         )
         if "username" in changed and any(
             other.username == username
@@ -260,7 +278,7 @@ async def update_account(
             user_account_id=account.user_account_id,
             username=username,
             password=password,
-            role=role,
+            role_id=None if resolved_role is None else resolved_role.role_id,
         )
     return AccountUpdateResult(account=_entry(updated), changed_fields=changed)
 

@@ -1,10 +1,11 @@
 import asyncio
-import json
 import pathlib
+import uuid
 
 import pytest
 from loguru import logger
 from sqlalchemy import delete, inspect, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -12,7 +13,12 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from consortium.server.database.database_models import Base, UserAccountDBModel
+from consortium.server.database import engine as engine_module
+from consortium.server.database.database_models import (
+    Base,
+    RoleDBModel,
+    UserAccountDBModel,
+)
 from consortium.server.database.engine import (
     create_session_factory,
     initialize_database,
@@ -20,15 +26,9 @@ from consortium.server.database.engine import (
 from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
     PersistentDatabaseUnavailableError,
 )
-from consortium.server.exceptions.service_exceptions.paths_service_exceptions import (
-    ConsortiumUserAccountsFileSystemError,
-)
-from consortium.server.services.paths_service import PathsService
+from consortium.server.objects.role_objects import DEFAULT_ROLES
 
-DEFAULT_USER_ACCOUNTS_FILE = (
-    pathlib.Path(__file__).parents[2] / "data" / "server" / "user_accounts.json"
-)
-DEFAULT_VALID_ROLES = {"ADMIN", "OPERATOR", "SPECTATOR"}
+DEFAULT_ROLE_NAMES = {role.name for role in DEFAULT_ROLES}
 
 
 async def _get_table_names(engine: AsyncEngine) -> set[str]:
@@ -38,19 +38,29 @@ async def _get_table_names(engine: AsyncEngine) -> set[str]:
         )
 
 
+async def _get_roles(engine: AsyncEngine) -> list[RoleDBModel]:
+    async with AsyncSession(engine) as session:
+        result = await session.execute(select(RoleDBModel))
+        return list(result.scalars().all())
+
+
+async def _get_role_names(engine: AsyncEngine) -> set[str]:
+    return {role.name for role in await _get_roles(engine=engine)}
+
+
 async def _get_user_accounts(engine: AsyncEngine) -> list[UserAccountDBModel]:
     async with AsyncSession(engine) as session:
         result = await session.execute(select(UserAccountDBModel))
         return list(result.scalars().all())
 
 
+def _sqlite_connection_string(path: pathlib.Path) -> str:
+    return f"sqlite+aiosqlite:///{path.as_posix()}"
+
+
 @pytest.mark.anyio
 async def test_create_session_factory():
-    engine = await initialize_database(
-        connection_string=None,
-        default_user_accounts_file=DEFAULT_USER_ACCOUNTS_FILE,
-        valid_roles=DEFAULT_VALID_ROLES,
-    )
+    engine = await initialize_database(connection_string=None)
     try:
         session_factory = create_session_factory(engine=engine)
 
@@ -70,11 +80,7 @@ async def test_initialize_database_defaults_to_in_memory_aiosqlite():
         level="WARNING",
     )
     try:
-        engine = await initialize_database(
-            connection_string=None,
-            default_user_accounts_file=DEFAULT_USER_ACCOUNTS_FILE,
-            valid_roles=DEFAULT_VALID_ROLES,
-        )
+        engine = await initialize_database(connection_string=None)
         try:
             assert isinstance(engine, AsyncEngine)
             assert engine.url.drivername == "sqlite+aiosqlite"
@@ -98,11 +104,7 @@ async def test_initialize_database_defaults_to_in_memory_aiosqlite():
 async def test_initialize_database_falls_back_to_in_memory_aiosqlite_on_creation_error(
     bad_connection_string: str,
 ):
-    engine = await initialize_database(
-        connection_string=bad_connection_string,
-        default_user_accounts_file=DEFAULT_USER_ACCOUNTS_FILE,
-        valid_roles=DEFAULT_VALID_ROLES,
-    )
+    engine = await initialize_database(connection_string=bad_connection_string)
     try:
         assert isinstance(engine, AsyncEngine)
         assert engine.url.drivername == "sqlite+aiosqlite"
@@ -112,44 +114,68 @@ async def test_initialize_database_falls_back_to_in_memory_aiosqlite_on_creation
 
 
 @pytest.mark.anyio
-async def test_initialize_database_creates_tables_and_seeds_default_accounts():
-    engine = await initialize_database(
-        connection_string=None,
-        default_user_accounts_file=DEFAULT_USER_ACCOUNTS_FILE,
-        valid_roles=DEFAULT_VALID_ROLES,
-    )
+async def test_new_database_has_the_default_roles_and_no_accounts():
+    engine = await initialize_database(connection_string=None)
     try:
         tables = await _get_table_names(engine=engine)
         assert set(Base.metadata.tables.keys()).issubset(tables)
 
-        accounts = await _get_user_accounts(engine=engine)
-        assert {(a.username, a.password, a.role) for a in accounts} == {
-            ("admin", "admin", "ADMIN"),
-            ("operator", "operator", "OPERATOR"),
-            ("spectator", "spectator", "SPECTATOR"),
+        roles = {role.name: role for role in await _get_roles(engine=engine)}
+        assert {
+            name: (role.description, set(role.permissions))
+            for name, role in roles.items()
+        } == {
+            role.name: (role.description, {str(p) for p in role.permissions})
+            for role in DEFAULT_ROLES
         }
+        assert all(role.role_id.version == 4 for role in roles.values())
+        assert await _get_user_accounts(engine=engine) == []
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_sqlite_enforces_role_foreign_keys():
+    engine = await initialize_database(connection_string=None)
+    try:
+        role = (await _get_roles(engine=engine))[0]
+        async with AsyncSession(engine) as session:
+            session.add(
+                UserAccountDBModel(
+                    username="alice", password="pw", role_id=role.role_id
+                )
+            )
+            await session.commit()
+
+        with pytest.raises(IntegrityError):
+            async with AsyncSession(engine) as session:
+                await session.execute(
+                    delete(RoleDBModel).where(RoleDBModel.role_id == role.role_id)
+                )
+                await session.commit()
+
+        with pytest.raises(IntegrityError):
+            async with AsyncSession(engine) as session:
+                session.add(
+                    UserAccountDBModel(
+                        username="bob", password="pw", role_id=uuid.uuid4()
+                    )
+                )
+                await session.commit()
     finally:
         await engine.dispose()
 
 
 @pytest.mark.anyio
 async def test_in_memory_engine_isolates_concurrent_transactions():
-    engine = await initialize_database(
-        connection_string=None,
-        default_user_accounts_file=DEFAULT_USER_ACCOUNTS_FILE,
-        valid_roles=DEFAULT_VALID_ROLES,
-    )
+    engine = await initialize_database(connection_string=None)
     try:
         write_flushed = asyncio.Event()
 
         async def writer() -> None:
             async with AsyncSession(engine) as session:
                 session.add(
-                    UserAccountDBModel(
-                        username="concurrent_user",
-                        password="pw",
-                        role="OPERATOR",
-                    ),
+                    RoleDBModel(name="CONCURRENT", description="", permissions=[]),
                 )
                 await session.flush()
                 write_flushed.set()
@@ -159,13 +185,12 @@ async def test_in_memory_engine_isolates_concurrent_transactions():
         async def reader() -> list[str]:
             await write_flushed.wait()
             async with AsyncSession(engine) as session:
-                result = await session.execute(select(UserAccountDBModel.username))
+                result = await session.execute(select(RoleDBModel.name))
                 return list(result.scalars().all())
 
-        _, usernames = await asyncio.gather(writer(), reader())
-        assert "concurrent_user" in usernames
-        accounts = await _get_user_accounts(engine=engine)
-        assert "concurrent_user" in {a.username for a in accounts}
+        _, names = await asyncio.gather(writer(), reader())
+        assert "CONCURRENT" in names
+        assert "CONCURRENT" in await _get_role_names(engine=engine)
     finally:
         await engine.dispose()
 
@@ -174,37 +199,26 @@ async def test_in_memory_engine_isolates_concurrent_transactions():
 async def test_initialize_database_does_not_reseed_existing_database(
     tmp_path: pathlib.Path,
 ):
-    db_file = tmp_path / "consortium.db"
-    connection_string = f"sqlite+aiosqlite:///{db_file.as_posix()}"
+    connection_string = _sqlite_connection_string(path=tmp_path / "consortium.db")
 
-    first_engine = await initialize_database(
-        connection_string=connection_string,
-        default_user_accounts_file=DEFAULT_USER_ACCOUNTS_FILE,
-        valid_roles=DEFAULT_VALID_ROLES,
-    )
+    first_engine = await initialize_database(connection_string=connection_string)
     try:
-        accounts = await _get_user_accounts(engine=first_engine)
-        assert len(accounts) == 3
+        assert await _get_role_names(engine=first_engine) == DEFAULT_ROLE_NAMES
 
-        # Remove one default account so we can verify re-initialization does not re-add it.
+        # A deleted default role must not be recreated on the next start.
         async with AsyncSession(first_engine) as session:
             await session.execute(
-                delete(UserAccountDBModel).where(
-                    UserAccountDBModel.username == "spectator",
-                ),
+                delete(RoleDBModel).where(RoleDBModel.name == "SPECTATOR"),
             )
             await session.commit()
     finally:
         await first_engine.dispose()
 
-    second_engine = await initialize_database(
-        connection_string=connection_string,
-        default_user_accounts_file=DEFAULT_USER_ACCOUNTS_FILE,
-        valid_roles=DEFAULT_VALID_ROLES,
-    )
+    second_engine = await initialize_database(connection_string=connection_string)
     try:
-        accounts = await _get_user_accounts(engine=second_engine)
-        assert {a.username for a in accounts} == {"admin", "operator"}
+        assert await _get_role_names(engine=second_engine) == DEFAULT_ROLE_NAMES - {
+            "SPECTATOR"
+        }
     finally:
         await second_engine.dispose()
 
@@ -213,8 +227,7 @@ async def test_initialize_database_does_not_reseed_existing_database(
 async def test_initialize_database_seeds_when_only_unrelated_tables_exist(
     tmp_path: pathlib.Path,
 ):
-    db_file = tmp_path / "unrelated.db"
-    connection_string = f"sqlite+aiosqlite:///{db_file.as_posix()}"
+    connection_string = _sqlite_connection_string(path=tmp_path / "unrelated.db")
 
     pre_engine = create_async_engine(connection_string)
     try:
@@ -223,14 +236,9 @@ async def test_initialize_database_seeds_when_only_unrelated_tables_exist(
     finally:
         await pre_engine.dispose()
 
-    engine = await initialize_database(
-        connection_string=connection_string,
-        default_user_accounts_file=DEFAULT_USER_ACCOUNTS_FILE,
-        valid_roles=DEFAULT_VALID_ROLES,
-    )
+    engine = await initialize_database(connection_string=connection_string)
     try:
-        accounts = await _get_user_accounts(engine=engine)
-        assert {a.username for a in accounts} == {"admin", "operator", "spectator"}
+        assert await _get_role_names(engine=engine) == DEFAULT_ROLE_NAMES
     finally:
         await engine.dispose()
 
@@ -238,87 +246,25 @@ async def test_initialize_database_seeds_when_only_unrelated_tables_exist(
 @pytest.mark.anyio
 async def test_failed_first_seed_does_not_suppress_subsequent_seeding(
     tmp_path: pathlib.Path,
-):
-    db_file = tmp_path / "retry_seed.db"
-    connection_string = f"sqlite+aiosqlite:///{db_file.as_posix()}"
-    seed_file = tmp_path / "user_accounts.json"
-
-    # First attempt has an invalid role and must fail before leaving tables behind.
-    seed_file.write_text(
-        json.dumps([{"username": "admin", "password": "pw", "role": "UNKNOWN_ROLE"}]),
-        encoding="utf-8",
-    )
-    with pytest.raises(ValueError, match="Invalid role 'UNKNOWN_ROLE'"):
-        await initialize_database(
-            connection_string=connection_string,
-            default_user_accounts_file=seed_file,
-            valid_roles=DEFAULT_VALID_ROLES,
-        )
-
-    # Fix the seed file and re-run initialization against the same persistent DB.
-    seed_file.write_text(
-        json.dumps([{"username": "admin", "password": "pw", "role": "ADMIN"}]),
-        encoding="utf-8",
-    )
-    engine = await initialize_database(
-        connection_string=connection_string,
-        default_user_accounts_file=seed_file,
-        valid_roles=DEFAULT_VALID_ROLES,
-    )
-    try:
-        accounts = await _get_user_accounts(engine=engine)
-        assert {(a.username, a.role) for a in accounts} == {("admin", "ADMIN")}
-    finally:
-        await engine.dispose()
-
-
-@pytest.mark.anyio
-async def test_seed_failure_does_not_leak_passwords_and_disposes_fallback_engine(
-    tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    db_file = tmp_path / "dup_seed.db"
-    connection_string = f"sqlite+aiosqlite:///{db_file.as_posix()}"
-    secret_password = "super-secret-seed-password-999"
-    seed_file = tmp_path / "user_accounts.json"
-    seed_file.write_text(
-        json.dumps(
-            [
-                {"username": "admin", "password": secret_password, "role": "ADMIN"},
-                {"username": "admin", "password": secret_password, "role": "ADMIN"},
-            ],
-        ),
-        encoding="utf-8",
-    )
+    connection_string = _sqlite_connection_string(path=tmp_path / "retry_seed.db")
 
-    original_dispose = AsyncEngine.dispose
-    disposed_engines: list[AsyncEngine] = []
+    # Duplicate names fail the insert; the tables created alongside it must roll back
+    # too, or the next start would treat the database as initialized.
+    monkeypatch.setattr(engine_module, "DEFAULT_ROLES", DEFAULT_ROLES * 2)
+    with pytest.raises(PersistentDatabaseUnavailableError):
+        await initialize_database(
+            connection_string=connection_string,
+            allow_in_memory_fallback=False,
+        )
 
-    async def tracking_dispose(self: AsyncEngine, close: bool = True) -> None:
-        disposed_engines.append(self)
-        await original_dispose(self, close=close)
-
-    monkeypatch.setattr(AsyncEngine, "dispose", tracking_dispose)
-
-    warnings: list[str] = []
-    sink_id = logger.add(
-        lambda message: warnings.append(str(message)),
-        level="WARNING",
-    )
+    monkeypatch.setattr(engine_module, "DEFAULT_ROLES", DEFAULT_ROLES)
+    engine = await initialize_database(connection_string=connection_string)
     try:
-        with pytest.raises(ValueError, match="Duplicate username 'admin'"):
-            await initialize_database(
-                connection_string=connection_string,
-                default_user_accounts_file=seed_file,
-                valid_roles=DEFAULT_VALID_ROLES,
-            )
+        assert await _get_role_names(engine=engine) == DEFAULT_ROLE_NAMES
     finally:
-        logger.remove(sink_id)
-
-    # Seed validation fails without triggering a fallback engine; the primary engine
-    # must still be disposed and no password may appear in logs.
-    assert len(disposed_engines) == 1
-    assert all(secret_password not in w for w in warnings)
+        await engine.dispose()
 
 
 @pytest.mark.anyio
@@ -326,9 +272,8 @@ async def test_fallback_engine_is_disposed_when_fallback_setup_fails(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    missing_dir_db = tmp_path / "does_not_exist" / "nested" / "consortium.db"
-    connection_string = f"sqlite+aiosqlite:///{missing_dir_db.as_posix()}"
-    missing_seed_file = tmp_path / "missing_user_accounts.json"
+    connection_string = _sqlite_connection_string(path=tmp_path / "consortium.db")
+    monkeypatch.setattr(engine_module, "DEFAULT_ROLES", DEFAULT_ROLES * 2)
 
     original_dispose = AsyncEngine.dispose
     disposed_engines: list[AsyncEngine] = []
@@ -339,62 +284,10 @@ async def test_fallback_engine_is_disposed_when_fallback_setup_fails(
 
     monkeypatch.setattr(AsyncEngine, "dispose", tracking_dispose)
 
-    with pytest.raises(ConsortiumUserAccountsFileSystemError):
-        await initialize_database(
-            connection_string=connection_string,
-            default_user_accounts_file=missing_seed_file,
-            valid_roles=DEFAULT_VALID_ROLES,
-        )
+    with pytest.raises(IntegrityError):
+        await initialize_database(connection_string=connection_string)
 
     assert len(disposed_engines) == 2
-
-
-@pytest.mark.anyio
-async def test_persistent_database_starts_without_seed_file_and_fresh_db_requires_it(
-    tmp_path: pathlib.Path,
-):
-    db_file = tmp_path / "persistent.db"
-    connection_string = f"sqlite+aiosqlite:///{db_file.as_posix()}"
-    server_data_dir = tmp_path / "server_data"
-    server_data_dir.mkdir()
-    (server_data_dir / "role_permissions.json").write_text("{}", encoding="utf-8")
-    seed_file = server_data_dir / "user_accounts.json"
-    seed_file.write_text(
-        DEFAULT_USER_ACCOUNTS_FILE.read_text(encoding="utf-8"),
-        encoding="utf-8",
-    )
-
-    first_engine = await initialize_database(
-        connection_string=connection_string,
-        default_user_accounts_file=seed_file,
-        valid_roles=DEFAULT_VALID_ROLES,
-    )
-    await first_engine.dispose()
-
-    # Delete the seed file after initialization: both preflight validation and
-    # subsequent DB startup must succeed against the already-initialized DB.
-    seed_file.unlink()
-    paths_service = PathsService(server_data_directory=server_data_dir)
-    paths_service._run_preflight_path_validations()
-
-    second_engine = await initialize_database(
-        connection_string=connection_string,
-        default_user_accounts_file=seed_file,
-        valid_roles=DEFAULT_VALID_ROLES,
-    )
-    try:
-        accounts = await _get_user_accounts(engine=second_engine)
-        assert {a.username for a in accounts} == {"admin", "operator", "spectator"}
-    finally:
-        await second_engine.dispose()
-
-    # A brand-new DB without the seed file must fail with the typed filesystem error.
-    with pytest.raises(ConsortiumUserAccountsFileSystemError):
-        await initialize_database(
-            connection_string=None,
-            default_user_accounts_file=seed_file,
-            valid_roles=DEFAULT_VALID_ROLES,
-        )
 
 
 @pytest.mark.anyio
@@ -402,8 +295,9 @@ async def test_initialize_database_falls_back_to_in_memory_on_setup_error(
     tmp_path: pathlib.Path,
 ):
     # Point at a file inside a non-existent directory so SQLite fails when opening it.
-    missing_dir_db = tmp_path / "does_not_exist" / "nested" / "consortium.db"
-    connection_string = f"sqlite+aiosqlite:///{missing_dir_db.as_posix()}"
+    connection_string = _sqlite_connection_string(
+        path=tmp_path / "does_not_exist" / "nested" / "consortium.db"
+    )
 
     warnings: list[str] = []
     sink_id = logger.add(
@@ -411,22 +305,14 @@ async def test_initialize_database_falls_back_to_in_memory_on_setup_error(
         level="WARNING",
     )
     try:
-        engine = await initialize_database(
-            connection_string=connection_string,
-            default_user_accounts_file=DEFAULT_USER_ACCOUNTS_FILE,
-            valid_roles=DEFAULT_VALID_ROLES,
-        )
+        engine = await initialize_database(connection_string=connection_string)
         try:
             assert engine.url.drivername == "sqlite+aiosqlite"
             assert engine.url.database == ":memory:"
             assert any(
                 "Falling back to an in-memory aiosqlite database" in w for w in warnings
             )
-            tables = await _get_table_names(engine=engine)
-            assert set(Base.metadata.tables.keys()).issubset(tables)
-
-            accounts = await _get_user_accounts(engine=engine)
-            assert {a.username for a in accounts} == {"admin", "operator", "spectator"}
+            assert await _get_role_names(engine=engine) == DEFAULT_ROLE_NAMES
         finally:
             await engine.dispose()
     finally:
@@ -449,8 +335,6 @@ async def test_initialize_database_strict_rejects_unconfigured_in_memory_or_inva
     with pytest.raises(PersistentDatabaseUnavailableError):
         await initialize_database(
             connection_string=connection_string,
-            default_user_accounts_file=DEFAULT_USER_ACCOUNTS_FILE,
-            valid_roles=DEFAULT_VALID_ROLES,
             allow_in_memory_fallback=False,
         )
 
@@ -459,14 +343,13 @@ async def test_initialize_database_strict_rejects_unconfigured_in_memory_or_inva
 async def test_initialize_database_strict_raises_on_unreachable_db(
     tmp_path: pathlib.Path,
 ):
-    missing_dir_db = tmp_path / "does_not_exist" / "nested" / "consortium.db"
-    connection_string = f"sqlite+aiosqlite:///{missing_dir_db.as_posix()}"
+    connection_string = _sqlite_connection_string(
+        path=tmp_path / "does_not_exist" / "nested" / "consortium.db"
+    )
 
     with pytest.raises(PersistentDatabaseUnavailableError):
         await initialize_database(
             connection_string=connection_string,
-            default_user_accounts_file=DEFAULT_USER_ACCOUNTS_FILE,
-            valid_roles=DEFAULT_VALID_ROLES,
             allow_in_memory_fallback=False,
         )
 
@@ -476,17 +359,13 @@ async def test_initialize_database_strict_opens_file_backed_sqlite(
     tmp_path: pathlib.Path,
 ):
     db_file = tmp_path / "strict.db"
-    connection_string = f"sqlite+aiosqlite:///{db_file.as_posix()}"
 
     engine = await initialize_database(
-        connection_string=connection_string,
-        default_user_accounts_file=DEFAULT_USER_ACCOUNTS_FILE,
-        valid_roles=DEFAULT_VALID_ROLES,
+        connection_string=_sqlite_connection_string(path=db_file),
         allow_in_memory_fallback=False,
     )
     try:
         assert db_file.exists()
-        accounts = await _get_user_accounts(engine=engine)
-        assert {a.username for a in accounts} == {"admin", "operator", "spectator"}
+        assert await _get_role_names(engine=engine) == DEFAULT_ROLE_NAMES
     finally:
         await engine.dispose()
