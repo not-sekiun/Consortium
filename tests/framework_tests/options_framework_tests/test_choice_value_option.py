@@ -19,7 +19,7 @@ def test_init_with_empty_name():
 def test_init_with_empty_choices():
     with pytest.raises(OptionConfigurationError):
         ChoiceValueOption(
-            name="",
+            name="test_option",
             description="This is a test option",
             available_values=set(),
         )
