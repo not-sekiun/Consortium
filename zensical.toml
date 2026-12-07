@@ -161,8 +161,10 @@ nav = [
             "framework-reference/services/users-service-reference.md"
         ] },
         { "Exceptions" = [
-            { "Database Exceptions" = [
-                "framework-reference/exceptions/database-exceptions/base-database-error.md",
+            { "Infrastructure Exceptions" = [
+                "framework-reference/exceptions/infrastructure-exceptions/base-infrastructure-error.md",
+                "framework-reference/exceptions/infrastructure-exceptions/config-errors.md",
+                "framework-reference/exceptions/infrastructure-exceptions/database-errors.md",
             ] },
             { "Object Exceptions" = [
                 "framework-reference/exceptions/object-exceptions/base-object-error.md",

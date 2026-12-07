@@ -12,10 +12,11 @@ base error:
   located at `consortium/server/exceptions/object_exceptions`. Raised by the server's
   primitive objects (such as agents and repository resources) that live in the server but
   are not framework primitives.
-- **Database exceptions** ([`BaseDatabaseError`][consortium.server.exceptions.database_exceptions.base_database_exception.BaseDatabaseError]),
-  located at `consortium/server/exceptions/database_exceptions`. Raised by the database
-  layer for storage failures, including constraint violations reported as
-  `DatabaseIntegrityError`.
+- **Infrastructure exceptions** ([`BaseInfrastructureError`][consortium.server.exceptions.infrastructure_exceptions.base_infrastructure_exception.BaseInfrastructureError]),
+  located at `consortium/server/exceptions/infrastructure_exceptions`. Includes config
+  loading errors rooted at `BaseConfigLoadError` (`ServerConfigLoadError` and
+  `LoggingConfigLoadError`) and database errors rooted at `BaseDatabaseError`, including
+  constraint violations reported as `DatabaseIntegrityError`.
 - **Service exceptions** ([`BaseServiceError`][consortium.server.exceptions.service_exceptions.base_service_exception.BaseServiceError]),
   located at `consortium/server/exceptions/service_exceptions`. Raised by the services
   that orchestrate the framework primitives and objects on behalf of the REST API.
@@ -57,6 +58,9 @@ roots; they are related by role rather than by inheritance:
   `BaseDatabaseError` into `UserAccountsDatabaseError`; constraint violations during
   account creation or username updates can instead become
   `UserAccountUsernameAlreadyExistsError`.
+- Config loading exceptions are handled at startup: the server prints the error message
+  and returns, while the CLI translates `ServerConfigLoadError` into `CLIUsageError`.
+  Both config and database exceptions inherit from `BaseInfrastructureError`.
 - At the REST API boundary, framework, object, and service errors are wrapped by API
   exceptions. A matching wrapper copies the internal exception's `message`, `detail`,
   and `code`, and attaches an
@@ -66,4 +70,4 @@ roots; they are related by role rather than by inheritance:
   generic HTTP `500` response rather than exposing database error details.
 
 For the individual errors in each family, see the Framework Exceptions, Object Exceptions,
-Database Exceptions, and Service Exceptions sections.
+Infrastructure Exceptions, and Service Exceptions sections.

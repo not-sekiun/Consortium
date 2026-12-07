@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from consortium.server.exceptions.database_exceptions.base_database_exception import (
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
 )
 from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
