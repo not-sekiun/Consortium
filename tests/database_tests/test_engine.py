@@ -167,6 +167,27 @@ async def test_sqlite_enforces_role_foreign_keys():
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    "connection_string", ["sqlite+aiosqlite:///:memory:", "sqlite+aiosqlite://"]
+)
+async def test_configured_in_memory_database_uses_the_in_memory_engine(
+    connection_string: str,
+):
+    warnings: list[str] = []
+    sink_id = logger.add(lambda message: warnings.append(str(message)), level="WARNING")
+    try:
+        engine = await initialize_database(connection_string=connection_string)
+        try:
+            assert engine.url.database == ":memory:"
+            assert engine.pool.size() == 1
+            assert warnings == []
+        finally:
+            await engine.dispose()
+    finally:
+        logger.remove(sink_id)
+
+
+@pytest.mark.anyio
 async def test_in_memory_engine_isolates_concurrent_transactions():
     engine = await initialize_database(connection_string=None)
     try:
@@ -325,6 +346,7 @@ async def test_initialize_database_falls_back_to_in_memory_on_setup_error(
     [
         None,
         "sqlite+aiosqlite:///:memory:",
+        "sqlite+aiosqlite://",
         "not-a-valid-url",
         "unknown_dialect+driver://localhost/db",
     ],

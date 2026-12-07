@@ -1,5 +1,6 @@
 import os
 import pathlib
+from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
@@ -69,10 +70,15 @@ def _load_json_config[T: BaseModel](
 
 
 def load_server_config(
-    path: pathlib.Path | str, *, missing_ok: bool = False
+    path: pathlib.Path | str,
+    *,
+    missing_ok: bool = False,
+    overrides: dict[str, Any] | None = None,
 ) -> ServerConfigModel:
     # Raises ServerConfigLoadError. missing_ok lets a missing file fall back to model
     # defaults; callers pass it only for the default path, never for one the user named.
+    # overrides (the server command's flags) take precedence over the environment, which
+    # takes precedence over the file.
     config = _load_json_config(
         pathlib.Path(path),
         ServerConfigModel,
@@ -83,6 +89,16 @@ def load_server_config(
     # Container deployments can select a database without editing the config file.
     if database_url := os.environ.get("CONSORTIUM_DATABASE_URL"):
         config = config.model_copy(update={"database": database_url})
+    if overrides:
+        try:
+            config = ServerConfigModel.model_validate(
+                {**config.model_dump(), **overrides}
+            )
+        except ValidationError as exc:
+            raise ServerConfigLoadError(
+                message=f"Invalid server option:\n{format_validation_error(exc=exc)}",
+                detail={"overrides": sorted(overrides)},
+            ) from None
     return config
 
 
