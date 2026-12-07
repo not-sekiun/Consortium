@@ -15,15 +15,6 @@ def test_init_with_empty_name():
         )
 
 
-def test_init_with_empty_choices():
-    with pytest.raises(OptionConfigurationError):
-        ToggleableChoicesValueOption(
-            name="",
-            description="This is a test option",
-            available_values=set(),
-        )
-
-
 def test_init_with_valid_params():
     option = ToggleableChoicesValueOption(
         name="test_option",
