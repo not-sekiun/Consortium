@@ -11,7 +11,7 @@ import tempfile
 import urllib.parse
 import urllib.request
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 
 from consortium.cli.operations.components import (
@@ -140,7 +140,7 @@ def extract_archive(archive_path: pathlib.Path, destination: pathlib.Path) -> No
 @contextlib.contextmanager
 def acquire_source(
     source: str, source_kind: str | None = None, ref: str | None = None
-) -> Iterator[pathlib.Path]:
+) -> Generator[pathlib.Path]:
     kind = source_kind or detect_source_kind(source=source)
     if kind not in ("local", "git", "archive"):
         raise CLIUsageError(f"Unknown source kind: {kind}")

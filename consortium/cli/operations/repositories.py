@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -94,7 +94,7 @@ class RepositoryClearResult(RepositoryClearPlan):
 @contextmanager
 def _loaded_repository(
     context: CLIContext, repository: str
-) -> Iterator[RepositoryService]:
+) -> Generator[RepositoryService]:
     if repository not in REPOSITORY_NAMES:
         raise CLIUsageError(f"Unknown repository: {repository}")
     try:

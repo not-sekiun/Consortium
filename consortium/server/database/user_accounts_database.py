@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from sqlalchemy import delete, select
@@ -29,7 +29,7 @@ class UserAccountsDatabase:
         self._session_factory = session_factory
 
     @asynccontextmanager
-    async def _read_only_session(self, action: str) -> AsyncIterator[AsyncSession]:
+    async def _read_only_session(self, action: str) -> AsyncGenerator[AsyncSession]:
         try:
             async with self._session_factory() as session:
                 yield session
@@ -37,7 +37,7 @@ class UserAccountsDatabase:
             raise BaseDatabaseError(message=f"Failed to {action}.") from exc
 
     @asynccontextmanager
-    async def _transaction_session(self, action: str) -> AsyncIterator[AsyncSession]:
+    async def _transaction_session(self, action: str) -> AsyncGenerator[AsyncSession]:
         try:
             async with self._session_factory.begin() as session:
                 yield session
