@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import pathlib
+from typing import Any
 
 import consortium.server.server_component_dependency_syncer as server_component_dependency_syncer
 import consortium.server.server_reloader as server_reloader
@@ -19,6 +20,24 @@ from consortium.server.services.paths_service import (
     SERVER_CONFIG_FILE_NAME,
     default_server_data_directory,
 )
+
+
+def _server_config_overrides(arguments: argparse.Namespace) -> dict[str, Any]:
+    # Paths given on the command line are relative to the working directory, while
+    # relative paths in the config file are relative to the project root.
+    overrides = {
+        "local_host": arguments.host,
+        "local_port": arguments.port,
+        "remote_host_whitelist": arguments.whitelist,
+        "remote_host_blacklist": arguments.blacklist,
+        "server_header": arguments.server_header,
+        "ssl_keyfile": arguments.ssl_keyfile
+        and str(pathlib.Path(arguments.ssl_keyfile).resolve()),
+        "ssl_certfile": arguments.ssl_certfile
+        and str(pathlib.Path(arguments.ssl_certfile).resolve()),
+        "database": arguments.database,
+    }
+    return {field: value for field, value in overrides.items() if value is not None}
 
 
 async def _start_server(arguments: argparse.Namespace) -> None:
@@ -50,7 +69,9 @@ async def _start_server(arguments: argparse.Namespace) -> None:
     )
 
     try:
-        server_config = load_server_config(server_config_path)
+        server_config = load_server_config(
+            server_config_path, overrides=_server_config_overrides(arguments=arguments)
+        )
         logging_config = load_logging_config(logging_config_path, debug=arguments.debug)
     except (ServerConfigLoadError, LoggingConfigLoadError) as exc:
         print(f"Failed to start server. {exc.message}")

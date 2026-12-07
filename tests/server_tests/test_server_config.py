@@ -284,3 +284,33 @@ def test_debug_still_rejects_invalid_configured_logging_level(tmp_path):
         load_logging_config(path, debug=True)
 
     assert exc_info.value.detail == {"path": str(path)}
+
+
+def test_overrides_take_precedence_over_the_environment_and_file(monkeypatch, tmp_path):
+    path = tmp_path / "server_config.json"
+    path.write_text(
+        json.dumps({"local_port": 8080, "database": "sqlite+aiosqlite:///file.db"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("CONSORTIUM_DATABASE_URL", "sqlite+aiosqlite:///env.db")
+
+    assert load_server_config(path).database == "sqlite+aiosqlite:///env.db"
+    config = load_server_config(
+        path,
+        overrides={"database": "sqlite+aiosqlite:///flag.db", "local_host": "::1"},
+    )
+
+    assert config.database == "sqlite+aiosqlite:///flag.db"
+    assert config.local_host == "::1"
+    assert config.local_port == 8080
+
+
+def test_invalid_override_is_a_typed_error(tmp_path):
+    with pytest.raises(ServerConfigLoadError, match="Invalid server option") as error:
+        load_server_config(
+            tmp_path / "server_config.json",
+            missing_ok=True,
+            overrides={"ssl_keyfile": str(tmp_path / "missing.pem")},
+        )
+
+    assert error.value.detail == {"overrides": ["ssl_keyfile"]}

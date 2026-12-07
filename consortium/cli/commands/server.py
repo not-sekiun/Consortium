@@ -3,6 +3,8 @@ import argparse
 from consortium.cli.main import format_argparse_epilog
 from consortium.cli.output import EXIT_OK
 
+IN_MEMORY_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
+
 
 def register_parser(subparsers: argparse._SubParsersAction) -> None:
     server_parser = subparsers.add_parser(
@@ -62,8 +64,75 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
         ),
         action="store_true",
     )
+    _add_config_override_options(parser=server_parser)
 
     server_parser.set_defaults(handler=handle)
+
+
+def _add_config_override_options(parser: argparse.ArgumentParser) -> None:
+    overrides = parser.add_argument_group(
+        title="server configuration overrides",
+        description=(
+            "Each option replaces the matching field of the server configuration file. "
+            "--database also takes precedence over CONSORTIUM_DATABASE_URL."
+        ),
+    )
+    overrides.add_argument(
+        "--host", default=None, help="Address to bind to (local_host)."
+    )
+    overrides.add_argument(
+        "--port", type=int, default=None, help="Port to bind to (local_port)."
+    )
+    overrides.add_argument(
+        "--whitelist",
+        action="append",
+        default=None,
+        metavar="HOST",
+        help=(
+            "A remote host allowed to connect; repeat for each host "
+            "(remote_host_whitelist)."
+        ),
+    )
+    overrides.add_argument(
+        "--blacklist",
+        action="append",
+        default=None,
+        metavar="HOST",
+        help=(
+            "A remote host refused a connection; repeat for each host "
+            "(remote_host_blacklist)."
+        ),
+    )
+    overrides.add_argument(
+        "--server-header",
+        default=None,
+        metavar="HEADER",
+        help="Value of the Server response header (server_header).",
+    )
+    overrides.add_argument(
+        "--ssl-keyfile",
+        default=None,
+        metavar="PATH",
+        help="TLS private key file (ssl_keyfile).",
+    )
+    overrides.add_argument(
+        "--ssl-certfile",
+        default=None,
+        metavar="PATH",
+        help="TLS certificate file (ssl_certfile).",
+    )
+    overrides.add_argument(
+        "-db",
+        "--database",
+        nargs="?",
+        const=IN_MEMORY_DATABASE_URL,
+        default=None,
+        metavar="URL",
+        help=(
+            "SQLAlchemy async database URL (database). With no URL, the server uses an "
+            "in-memory database whose data is discarded when it stops."
+        ),
+    )
 
 
 def handle(arguments: argparse.Namespace) -> int:

@@ -4,6 +4,7 @@ from typing import Any
 from loguru import logger
 from pydantic import ValidationError
 from sqlalchemy import event, insert, inspect
+from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import StatementError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -77,6 +78,12 @@ def _get_engine(connection_string: str | None = None) -> AsyncEngine:
         return _create_in_memory_engine()
 
     try:
+        if _is_in_memory_sqlite_url(url=make_url(connection_string)):
+            _logger.info(
+                "Using an in-memory aiosqlite database; data will not persist across "
+                "restarts."
+            )
+            return _create_in_memory_engine()
         return create_engine(connection_string)
     except Exception as exc:
         _logger.warning(
@@ -128,11 +135,17 @@ async def _populate_database(engine: AsyncEngine) -> None:
         )
 
 
-def _is_in_memory_sqlite(engine: AsyncEngine) -> bool:
-    return (
-        engine.url.drivername == "sqlite+aiosqlite"
-        and engine.url.database == ":memory:"
+def _is_in_memory_sqlite_url(url: URL) -> bool:
+    # SQLite treats an empty database path as `:memory:`.
+    return url.drivername == "sqlite+aiosqlite" and url.database in (
+        None,
+        "",
+        ":memory:",
     )
+
+
+def _is_in_memory_sqlite(engine: AsyncEngine) -> bool:
+    return _is_in_memory_sqlite_url(url=engine.url)
 
 
 async def _initialize_persistent_database(
