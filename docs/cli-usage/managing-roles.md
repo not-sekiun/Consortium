@@ -29,11 +29,12 @@ uv run consortium.py role show <role> [--json]
 
 ```shell
 uv run consortium.py role create <name> [--description <text>] [--permission <permission> ...] [--dry-run] [--json]
-uv run consortium.py role update <role> [--name <name>] [--description <text>] [--permission <permission> ...] [--dry-run] [--json]
+uv run consortium.py role update <role> [--name <name>] [--description <text>] [--permission <permission> ... | --clear-permissions] [--dry-run] [--json]
 ```
 
 Repeat `--permission` for each permission the role grants. On `update`, `--permission`
-replaces all of the role's permissions; leave it out to keep them. An unknown permission
+replaces all of the role's permissions, `--clear-permissions` removes them all, and leaving
+both out keeps them. An `update` must change at least one field. An unknown permission
 lists every valid one, and the
 [permission catalog](../server-usage/roles-and-permissions.md#permission-catalog) describes
 them.
@@ -43,7 +44,7 @@ uv run consortium.py role create AUDITOR --description "Reads agents." --permiss
 uv run consortium.py role update AUDITOR --name AUDIT
 ```
 
-Role names must be unique and cannot be empty.
+Role names must be unique and cannot be empty or only whitespace.
 
 ## Deleting roles
 

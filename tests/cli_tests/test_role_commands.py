@@ -1,5 +1,6 @@
 import asyncio
 import json
+from unittest.mock import Mock
 
 import pytest
 
@@ -92,8 +93,9 @@ def test_create_role_rejects_bad_names_and_permissions(capsys, dry_run):
     flags = ["--dry-run"] if dry_run else []
     duplicate = _invoke_json(capsys, ["create", "ADMIN", *flags], expected=EXIT_USAGE)
     assert duplicate["errors"][0]["message"] == "A role named 'ADMIN' already exists."
-    empty = _invoke_json(capsys, ["create", "", *flags], expected=EXIT_USAGE)
-    assert empty["errors"][0]["message"] == "A role name cannot be empty."
+    for blank in ("", "   "):
+        empty = _invoke_json(capsys, ["create", blank, *flags], expected=EXIT_USAGE)
+        assert empty["errors"][0]["message"] == "A role name cannot be empty."
 
     unknown = _invoke_json(
         capsys,
@@ -114,7 +116,12 @@ def test_update_role(capsys):
         capsys, ["update", "AUDITOR", "--name", "AUDIT", "--dry-run"]
     )["result"]
     assert preview["changed_fields"] == ["name"]
+    assert preview["role"]["name"] == "AUDIT"
+    assert preview["role"]["permissions"] == ["READ_ALL_AGENTS"]
     assert "AUDITOR" in _role_names(capsys)
+
+    nothing = _invoke_json(capsys, ["update", "AUDITOR"], expected=EXIT_USAGE)
+    assert nothing["errors"][0]["message"].startswith("Nothing to update")
 
     updated = _invoke_json(
         capsys,
@@ -219,3 +226,69 @@ def test_accounts_can_hold_a_role_created_from_the_cli(capsys):
 def test_role_without_a_subcommand_prints_help(capsys):
     assert run(argv=["role"]) == EXIT_USAGE
     assert "usage: consortium role" in capsys.readouterr().out
+
+
+@pytest.mark.usefixtures("role_env")
+def test_update_can_clear_every_permission(capsys):
+    _invoke_json(capsys, ["create", "AUDITOR", "--permission", "READ_ALL_AGENTS"])
+
+    cleared = _invoke_json(capsys, ["update", "AUDITOR", "--clear-permissions"])
+    assert cleared["result"]["changed_fields"] == ["permissions"]
+    assert _invoke_json(capsys, ["show", "AUDITOR"])["result"]["permissions"] == []
+
+    code = run(
+        argv=[
+            "role",
+            "update",
+            "AUDITOR",
+            "--clear-permissions",
+            "--permission",
+            "READ_ALL_AGENTS",
+        ]
+    )
+    assert code == EXIT_USAGE
+    assert "not allowed with argument" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("role_env")
+@pytest.mark.parametrize(
+    ("selector", "message"),
+    [
+        ("ROOT", "Unknown role 'ROOT'"),
+        ("OPERATOR", "user accounts still hold it"),
+    ],
+)
+def test_delete_checks_the_role_before_asking(capsys, monkeypatch, selector, message):
+    from consortium.cli.ui import widgets
+
+    confirm = Mock(return_value=True)
+    monkeypatch.setattr(widgets, "confirm", confirm)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+
+    failed = _invoke_json(capsys, ["delete", selector], expected=EXIT_USAGE)
+    assert message in failed["errors"][0]["message"]
+    confirm.assert_not_called()
+
+
+@pytest.mark.usefixtures("role_env")
+def test_delete_confirmation_names_the_role_given_by_id(capsys, monkeypatch):
+    from consortium.cli.ui import widgets
+
+    role_id = _invoke_json(capsys, ["create", "AUDITOR"])["result"]["role_id"]
+    confirm = Mock(return_value=True)
+    monkeypatch.setattr(widgets, "confirm", confirm)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+
+    _invoke_json(capsys, ["delete", role_id])
+    assert confirm.call_args.kwargs["message"] == "Delete role AUDITOR?"
+    assert "AUDITOR" not in _role_names(capsys)
+
+
+@pytest.mark.usefixtures("role_env")
+def test_list_shows_markup_characters_literally(capsys):
+    _invoke_json(capsys, ["create", "BAD[/]", "--description", "Manages [agents]"])
+    assert run(argv=["role", "list"]) == EXIT_OK
+    out = " ".join(capsys.readouterr().out.split())
+    assert "BAD[/]" in out and "Manages [agents]" in out
