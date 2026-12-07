@@ -10,7 +10,7 @@ from consortium.server.database.plugin_store_database import (
     MISSING,
     PluginStoreDatabase,
 )
-from consortium.server.exceptions.database_exceptions.base_database_exception import (
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
 )
 from consortium.server.exceptions.service_exceptions.database_service_exceptions import (

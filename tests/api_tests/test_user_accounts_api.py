@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 import httpx2
 import pytest
 
-from consortium.server.exceptions.database_exceptions.base_database_exception import (
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
 )
 from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (

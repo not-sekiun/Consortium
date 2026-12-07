@@ -9,7 +9,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from consortium.server.database.engine import create_session_factory
 from consortium.server.database.user_accounts_database import UserAccountsDatabase
-from consortium.server.exceptions.database_exceptions.base_database_exception import (
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
     DatabaseIntegrityError,
 )
