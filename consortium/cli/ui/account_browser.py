@@ -141,7 +141,7 @@ def _create(context_factory: ContextFactory, server_config: str | None) -> None:
     )
     print(f"Created account {entry.username} with role {entry.role}.")
     _tip(
-        arguments=["create", entry.username, "--role", entry.role, "--password-stdin"],
+        arguments=["create", entry.username, "--role", entry.role, "--password"],
         server_config=server_config,
     )
 
@@ -181,7 +181,7 @@ def _update(
         if value is None:
             return
         changes["password"] = value
-        hint = ["--password-stdin"]
+        hint = ["--password"]
 
     result = _run(
         context_factory,
