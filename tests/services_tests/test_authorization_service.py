@@ -70,9 +70,12 @@ async def test_create_role_dedupes_permissions_and_grants_them(
 async def test_create_role_rejects_empty_and_duplicate_names(
     service: AuthorizationService,
 ):
+    for blank in ("", "   "):
+        with pytest.raises(EmptyRoleNameError):
+            await service.create_role(name=blank, description="", permissions=[])
+    role = await service.create_role(name="AUDITOR", description="", permissions=[])
     with pytest.raises(EmptyRoleNameError):
-        await service.create_role(name="", description="", permissions=[])
-    await service.create_role(name="AUDITOR", description="", permissions=[])
+        await service.update_role_by_role_id(role_id=role.role_id, name=" 	")
     with pytest.raises(RoleNameAlreadyExistsError):
         await service.create_role(name="AUDITOR", description="", permissions=[])
 

@@ -10,7 +10,7 @@ Roles are stored in the server's SQL database alongside the user accounts. Each 
 | Field         | Description                                                                         |
 |---------------|-------------------------------------------------------------------------------------|
 | `role_id`     | A UUID that identifies the role. It never changes, even when the role is renamed.   |
-| `name`        | A unique, non-empty name such as `ADMIN`. Roles can be renamed.                     |
+| `name`        | A unique name such as `ADMIN`, not empty or only whitespace. Roles can be renamed. |
 | `description` | What the role is for.                                                               |
 | `permissions` | The permissions the role grants, from the [permission catalog](#permission-catalog). |
 

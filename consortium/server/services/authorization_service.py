@@ -58,10 +58,13 @@ class AuthorizationService:
         Raises:
             RolesDatabaseError: If reading the roles from the database fails.
         """
-        roles = await self.get_all_roles()
-        self._role_permissions = {
-            role.role_id: frozenset(role.permissions) for role in roles
-        }
+        # Holding the lock keeps a role write from landing between the read and the
+        # assignment, which would otherwise be overwritten by the older snapshot.
+        async with self._roles_lock:
+            roles = await self.get_all_roles()
+            self._role_permissions = {
+                role.role_id: frozenset(role.permissions) for role in roles
+            }
         self._logger.debug("Loaded role permissions ({} role(s))", len(roles))
 
     @log_and_propagate_error_on_service_method
@@ -110,16 +113,16 @@ class AuthorizationService:
         """Creates a role.
 
         Args:
-            name: The role's name. Must be non-empty and unique.
+            name: The role's name. Must be unique and not empty or only whitespace.
             description: What the role is for.
             permissions: The permissions the role grants.
 
         Raises:
-            EmptyRoleNameError: If `name` is empty.
+            EmptyRoleNameError: If `name` is empty or only whitespace.
             RoleNameAlreadyExistsError: If another role already has the name.
             RolesDatabaseError: If writing the role to the database fails.
         """
-        if not name:
+        if not name.strip():
             raise EmptyRoleNameError()
         async with self._roles_lock:
             try:
@@ -152,12 +155,12 @@ class AuthorizationService:
         session holding the role from its next request.
 
         Raises:
-            EmptyRoleNameError: If `name` is an empty string.
+            EmptyRoleNameError: If `name` is empty or only whitespace.
             RoleIDNotFoundError: If no role has the given ID.
             RoleNameAlreadyExistsError: If another role already has the name.
             RolesDatabaseError: If writing the role to the database fails.
         """
-        if name is not None and not name:
+        if name is not None and not name.strip():
             raise EmptyRoleNameError()
         parsed_role_id = _parse_role_id(role_id=role_id)
         role = None
