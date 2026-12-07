@@ -88,7 +88,7 @@ services:
       # reachable from inside the container.
       # - "8080-8090:8080-8090"
     depends_on:
-      # The server initializes tables and default user accounts on startup, so
+      # The server initializes tables and default roles on startup, so
       # PostgreSQL must be accepting connections before the server boots.
       postgres:
         condition: service_healthy
