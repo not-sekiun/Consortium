@@ -14,8 +14,8 @@ from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.server import Server
 from consortium.server.server_services import ServerServices, build_server_services
 from consortium.server.services import websocket_tickets_service as tickets_module
-from consortium.server.services.paths_service import PathsService
 from tests.api_tests.websocket_helpers import FakeClock, WebSocketSession
+from tests.database_helpers import create_test_accounts
 
 _MOCK_LISTENER_LABELS = {"consortium.listeners.mock_1", "consortium.listeners.mock_2"}
 _MOCK_AGENT_LABELS = {"consortium.agents.mock_1", "consortium.agents.mock_2"}
@@ -24,19 +24,6 @@ _MOCK_AGENT_LABELS = {"consortium.agents.mock_1", "consortium.agents.mock_2"}
 @pytest.fixture(scope="session")
 def anyio_backend():
     return "asyncio"
-
-
-@pytest.fixture(scope="session", autouse=True)
-def validate_user_accounts_json_file_before_tests():
-    default_user_accounts = [
-        {"username": "admin", "password": "admin", "role": "ADMIN"},
-        {"username": "operator", "password": "operator", "role": "OPERATOR"},
-        {"username": "spectator", "password": "spectator", "role": "SPECTATOR"},
-    ]
-    with open("data/server/user_accounts.json") as file:
-        user_accounts_json_data = json.load(file)
-    for user_account in user_accounts_json_data:
-        assert user_account in default_user_accounts
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -96,16 +83,7 @@ async def app(
     disable_rate_limiters,
 ):
     """Initialize the FastAPI app once for the entire test session."""
-    default_paths = PathsService()
     server_data_directory = tmp_path_factory.mktemp("api_server_data")
-    shutil.copy2(
-        default_paths.user_accounts_json_file,
-        server_data_directory / "user_accounts.json",
-    )
-    shutil.copy2(
-        default_paths.role_permissions_json_file,
-        server_data_directory / "role_permissions.json",
-    )
 
     server_services = build_server_services(
         server_config=ServerConfigModel(
@@ -124,12 +102,22 @@ async def app(
     app = server._prepare_app()
     try:
         await server._server_startup_procedure()
+        await create_test_accounts(services=server_services)
         server_services.app_service.freeze()
         async with app.router.lifespan_context(app):
             yield app
     finally:
         await server._server_shutdown_procedure()
         shutil.rmtree(server_data_directory, ignore_errors=True)
+
+
+@pytest.fixture(scope="session")
+async def role_ids(services: ServerServices) -> dict[str, str]:
+    """Maps each default role name to its role ID."""
+    return {
+        role.name: str(role.role_id)
+        for role in await services.authorization_service.get_all_roles()
+    }
 
 
 @pytest.fixture(scope="session")
@@ -334,16 +322,7 @@ async def restore_default_user_accounts_after_test(
         await user_accounts_service.delete_user_account_by_user_account_id(
             user_account_id=ua.user_account_id,
         )
-    for username, password, role in [
-        ("admin", "admin", "ADMIN"),
-        ("operator", "operator", "OPERATOR"),
-        ("spectator", "spectator", "SPECTATOR"),
-    ]:
-        await user_accounts_service.create_user_account(
-            username=username,
-            password=password,
-            role=role,
-        )
+    await create_test_accounts(services=services)
 
     for client, username, password in [
         (admin_client, "admin", "admin"),
@@ -427,20 +406,26 @@ async def spectator_role_without_events_websocket_permission(
     """Strips USE_EVENTS_WEBSOCKET from the spectator's role for the test's duration.
 
     All three default roles hold the permission, so a role that lacks it has to be
-    manufactured. Only the authorization service's in-memory mapping is touched:
-    `save_server_role_permissions` is never called, so data/server/role_permissions.json
-    is left exactly as it was on disk.
+    manufactured. The role's permissions are restored afterwards.
     """
-    role = (await spectator_client.get("/api/users/me")).json()["role"]
-    permission = str(UserPermissions.USE_EVENTS_WEBSOCKET)
+    role_id = (await spectator_client.get("/api/users/me")).json()["role"]["role_id"]
     authorization_service = services.authorization_service
+    role = await authorization_service.get_role_by_role_id(role_id=role_id)
 
-    authorization_service.remove_permission_from_role(
-        role=role,
-        permission=permission,
+    await authorization_service.update_role_by_role_id(
+        role_id=role_id,
+        permissions=[
+            permission
+            for permission in role.permissions
+            if permission != UserPermissions.USE_EVENTS_WEBSOCKET
+        ],
     )
-    assert not authorization_service.has_permission(role, permission)
+    assert not authorization_service.has_permission(
+        role_id=role.role_id, permission=UserPermissions.USE_EVENTS_WEBSOCKET
+    )
 
-    yield role
+    yield role_id
 
-    authorization_service.add_permission_to_role(role=role, permission=permission)
+    await authorization_service.update_role_by_role_id(
+        role_id=role_id, permissions=role.permissions
+    )

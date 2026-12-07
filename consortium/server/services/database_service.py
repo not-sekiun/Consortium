@@ -11,8 +11,6 @@ from consortium.server.exceptions.service_exceptions.database_service_exceptions
     DatabaseNotStartedError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.services.authorization_service import AuthorizationService
-from consortium.server.services.paths_service import PathsService
 from consortium.server.services.server_config_service import ServerConfigService
 from consortium.server.utils import log_and_propagate_error_on_service_method
 
@@ -61,12 +59,8 @@ class DatabaseService:
     def __init__(
         self,
         server_config_service: ServerConfigService,
-        paths_service: PathsService,
-        authorization_service: AuthorizationService,
     ) -> None:
         self._server_config_service = server_config_service
-        self._paths_service = paths_service
-        self._authorization_service = authorization_service
         self._engine: AsyncEngine | None = None
         self._session_factory_handle = _SessionFactoryHandle()
         self._logger = logger.bind(
@@ -110,7 +104,7 @@ class DatabaseService:
 
     @log_and_propagate_error_on_service_method
     async def start(self, allow_in_memory_fallback: bool = True) -> None:
-        """Creates the database engine, creates tables, and seeds default data.
+        """Creates the database engine and tables, seeding a new database's roles.
 
         Does nothing if the service is already started.
 
@@ -127,8 +121,6 @@ class DatabaseService:
             return
         self._engine = await initialize_database(
             connection_string=self._server_config_service.server_config.database,
-            default_user_accounts_file=self._paths_service.user_accounts_json_file,
-            valid_roles=self._authorization_service.get_all_roles().keys(),
             allow_in_memory_fallback=allow_in_memory_fallback,
         )
         self._session_factory_handle.bind(create_session_factory(engine=self._engine))

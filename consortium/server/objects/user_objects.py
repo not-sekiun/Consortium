@@ -2,6 +2,7 @@ import uuid
 
 import jwt
 
+from consortium.server.models.role_models import RoleReferenceModel
 from consortium.server.models.user_account_models import UserAccountModel
 from consortium.server.server_jwt_config import (
     JSON_WEB_TOKEN_ALGORITHMS,
@@ -37,7 +38,7 @@ class User:
     def __init__(
         self,
         username: str | None = None,
-        role: str | None = None,
+        role: RoleReferenceModel | None = None,
         user_account: UserAccountModel | None = None,
         display_name: str | None = None,
     ) -> None:
@@ -48,7 +49,7 @@ class User:
                 )
             self.user_account: UserAccountModel | None = user_account
             self._username: str | None = None
-            self._role: str | None = None
+            self._role: RoleReferenceModel | None = None
         else:
             if username is None or role is None:
                 raise ValueError(
@@ -72,7 +73,7 @@ class User:
         return self._username
 
     @property
-    def role(self) -> str:
+    def role(self) -> RoleReferenceModel:
         if self.user_account is not None:
             return self.user_account.role
         assert self._role is not None
@@ -89,7 +90,7 @@ class User:
             "user_id": str(self.user_id),
             "username": self.username,
             "display_name": self.display_name,
-            "role": self.role,
+            "role": self.role.model_dump(mode="json"),
             "user_account": (
                 {
                     "user_account_id": str(self.user_account.user_account_id),

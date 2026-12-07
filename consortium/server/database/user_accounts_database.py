@@ -1,16 +1,14 @@
 import uuid
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager
 
 from sqlalchemy import delete, select
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm.exc import StaleDataError
 
-from consortium.server.database.database_models import UserAccountDBModel
+from consortium.server.database.database_models import RoleDBModel, UserAccountDBModel
+from consortium.server.database.sessions import read_only_session, transaction_session
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
-    BaseDatabaseError,
-    DatabaseIntegrityError,
+    DatabaseReferenceNotFoundError,
 )
 from consortium.server.models.user_account_models import UserAccountModel
 
@@ -24,42 +22,56 @@ def _parse_uuid(value: str | uuid.UUID) -> uuid.UUID | None:
     return value
 
 
+async def _require_role(session: AsyncSession, role_id: str | uuid.UUID) -> uuid.UUID:
+    # FOR KEY SHARE (ignored by SQLite, which serializes writers) makes a concurrent
+    # delete of the role wait for this transaction, then fail on the foreign key, so a
+    # role deleted after this check cannot surface as a constraint violation here.
+    parsed_role_id = _parse_uuid(value=role_id)
+    role = (
+        None
+        if parsed_role_id is None
+        else await session.get(
+            RoleDBModel,
+            parsed_role_id,
+            with_for_update={"read": True, "key_share": True},
+        )
+    )
+    if role is None:
+        raise DatabaseReferenceNotFoundError(message=f"No role has the ID '{role_id}'.")
+    return role.role_id
+
+
 class UserAccountsDatabase:
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self._session_factory = session_factory
 
-    @asynccontextmanager
-    async def _read_only_session(self, action: str) -> AsyncGenerator[AsyncSession]:
-        try:
-            async with self._session_factory() as session:
-                yield session
-        except SQLAlchemyError as exc:
-            raise BaseDatabaseError(message=f"Failed to {action}.") from exc
+    def _read_only_session(
+        self, action: str
+    ) -> AbstractAsyncContextManager[AsyncSession]:
+        return read_only_session(session_factory=self._session_factory, action=action)
 
-    @asynccontextmanager
-    async def _transaction_session(self, action: str) -> AsyncGenerator[AsyncSession]:
-        try:
-            async with self._session_factory.begin() as session:
-                yield session
-        except StaleDataError:
-            raise
-        except IntegrityError as exc:
-            raise DatabaseIntegrityError(
-                message=f"Failed to {action}. A database constraint was violated."
-            ) from exc
-        except SQLAlchemyError as exc:
-            raise BaseDatabaseError(message=f"Failed to {action}.") from exc
+    def _transaction_session(
+        self, action: str
+    ) -> AbstractAsyncContextManager[AsyncSession]:
+        return transaction_session(session_factory=self._session_factory, action=action)
 
     async def create_user_account(
         self,
-        user_account_model: UserAccountModel,
+        username: str,
+        password: str,
+        role_id: str | uuid.UUID,
     ) -> UserAccountModel:
         async with self._transaction_session(
             action="create the user account"
         ) as session:
-            account = UserAccountDBModel.from_domain_model(model=user_account_model)
+            account = UserAccountDBModel(
+                username=username,
+                password=password,
+                role_id=await _require_role(session=session, role_id=role_id),
+            )
             session.add(account)
             await session.flush()
+            await session.refresh(account, attribute_names=["role"])
             return account.to_domain_model()
 
     async def get_all_user_accounts(self) -> list[UserAccountModel]:
@@ -101,7 +113,7 @@ class UserAccountsDatabase:
         user_account_id: str | uuid.UUID,
         username: str | None = None,
         password: str | None = None,
-        role: str | None = None,
+        role_id: str | uuid.UUID | None = None,
     ) -> UserAccountModel | None:
         user_account_id = _parse_uuid(value=user_account_id)
         if user_account_id is None:
@@ -118,9 +130,12 @@ class UserAccountsDatabase:
                     account.username = username
                 if password is not None:
                     account.password = password
-                if role is not None:
-                    account.role = role
+                if role_id is not None:
+                    account.role_id = await _require_role(
+                        session=session, role_id=role_id
+                    )
                 await session.flush()
+                await session.refresh(account, attribute_names=["role"])
                 return account.to_domain_model()
         except StaleDataError:
             return None

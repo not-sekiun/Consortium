@@ -1,5 +1,5 @@
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from consortium.server.database.database_models import PluginStoreEntryDBModel
+from consortium.server.database.sessions import read_only_session
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
 )
@@ -28,13 +29,10 @@ class PluginStoreDatabase:
     def __init__(self, session_factory: Any) -> None:
         self._session_factory = session_factory
 
-    @asynccontextmanager
-    async def _read_only_session(self, action: str) -> AsyncGenerator[AsyncSession]:
-        try:
-            async with self._session_factory() as session:
-                yield session
-        except SQLAlchemyError as exc:
-            raise BaseDatabaseError(message=f"Failed to {action}.") from exc
+    def _read_only_session(
+        self, action: str
+    ) -> AbstractAsyncContextManager[AsyncSession]:
+        return read_only_session(session_factory=self._session_factory, action=action)
 
     @asynccontextmanager
     async def _transaction_session(self, action: str) -> AsyncGenerator[AsyncSession]:

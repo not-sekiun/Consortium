@@ -1,13 +1,15 @@
 import asyncio
 import json
-import pathlib
+import uuid
 from typing import Any
 
 import pytest
 from fastapi import WebSocketDisconnect, status
 
 from consortium.framework.event_hooks.event_type import EventType
+from consortium.server.database.database_models import RoleDBModel
 from consortium.server.database.engine import create_session_factory
+from consortium.server.database.roles_database import RolesDatabase
 from consortium.server.database.user_accounts_database import UserAccountsDatabase
 from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.objects.user_objects import User
@@ -86,33 +88,49 @@ class FakeWebSocket:
         await self.incoming.put({"type": "websocket.disconnect", "code": code})
 
 
+ADMIN_ID = uuid.uuid4()
+OPERATOR_ID = uuid.uuid4()
+SPECTATOR_ID = uuid.uuid4()
+OPERATOR_PERMISSIONS = [
+    UserPermissions.USE_EVENTS_WEBSOCKET,
+    UserPermissions.READ_OWN_USER,
+]
+
+
 @pytest.fixture
-async def stack(tmp_path: pathlib.Path):
-    role_file = tmp_path / "role_permissions.json"
-    role_file.write_text(
-        json.dumps(
-            {
-                "ADMIN": [
-                    str(UserPermissions.USE_EVENTS_WEBSOCKET),
-                    str(UserPermissions.READ_ALL_USERS),
-                ],
-                "OPERATOR": [
-                    str(UserPermissions.USE_EVENTS_WEBSOCKET),
-                    str(UserPermissions.READ_OWN_USER),
-                ],
-                "SPECTATOR": [str(UserPermissions.READ_OWN_USER)],
-            }
-        ),
-        encoding="utf-8",
-    )
+async def stack():
+    engine = await create_in_memory_test_engine()
+    session_factory = create_session_factory(engine=engine)
+    async with session_factory.begin() as session:
+        session.add_all(
+            RoleDBModel(
+                role_id=role_id,
+                name=name,
+                description="",
+                permissions=[str(permission) for permission in permissions],
+            )
+            for role_id, name, permissions in [
+                (
+                    ADMIN_ID,
+                    "ADMIN",
+                    [
+                        UserPermissions.USE_EVENTS_WEBSOCKET,
+                        UserPermissions.READ_ALL_USERS,
+                    ],
+                ),
+                (OPERATOR_ID, "OPERATOR", OPERATOR_PERMISSIONS),
+                (SPECTATOR_ID, "SPECTATOR", [UserPermissions.READ_OWN_USER]),
+            ]
+        )
 
     events_service = EventsService()
     logging_service = LoggingService()
-    authorization_service = AuthorizationService(role_permissions_json_file=role_file)
-    authorization_service.load_server_role_permissions()
+    authorization_service = AuthorizationService(
+        roles_database=RolesDatabase(session_factory=session_factory)
+    )
+    await authorization_service.load_roles()
     users_service = UsersService(
         events_service=events_service,
-        authorization_service=authorization_service,
         logging_service=logging_service,
     )
     events_websocket_service = EventsWebsocketService(
@@ -120,14 +138,10 @@ async def stack(tmp_path: pathlib.Path):
         users_service=users_service,
         authorization_service=authorization_service,
     )
-    engine = await create_in_memory_test_engine()
     user_accounts_service = UserAccountsService(
-        authorization_service=authorization_service,
         users_service=users_service,
         logging_service=logging_service,
-        user_accounts_database=UserAccountsDatabase(
-            session_factory=create_session_factory(engine=engine)
-        ),
+        user_accounts_database=UserAccountsDatabase(session_factory=session_factory),
     )
     yield (
         events_service,
@@ -174,10 +188,10 @@ async def test_event_send_blocks_revoked_session_drops_subscriptions_and_wakes_r
     ) = stack
 
     target_account = await accounts_service.create_user_account(
-        username="victim", password="pw", role="OPERATOR"
+        username="victim", password="pw", role_id=OPERATOR_ID
     )
     other_account = await accounts_service.create_user_account(
-        username="survivor", password="pw", role="OPERATOR"
+        username="survivor", password="pw", role_id=OPERATOR_ID
     )
     target_user = _attach_session(users_service, target_account)
     other_user = _attach_session(users_service, other_account)
@@ -236,7 +250,7 @@ async def test_receive_blocks_logged_out_session_before_handling_or_replying(
     ) = stack
 
     account = await accounts_service.create_user_account(
-        username="op1", password="pw", role="OPERATOR"
+        username="op1", password="pw", role_id=OPERATOR_ID
     )
     user = _attach_session(users_service, account)
     ws = FakeWebSocket()
@@ -278,7 +292,7 @@ async def test_role_change_invalidates_socket_while_non_role_updates_keep_it_ali
     ) = stack
 
     account = await accounts_service.create_user_account(
-        username="op1", password="pw", role="OPERATOR"
+        username="op1", password="pw", role_id=OPERATOR_ID
     )
     user = _attach_session(users_service, account)
     ws = FakeWebSocket()
@@ -288,7 +302,7 @@ async def test_role_change_invalidates_socket_while_non_role_updates_keep_it_ali
     await accounts_service.update_user_account_by_user_account_id(
         user_account_id=account.user_account_id,
         username="op1-renamed",
-        role="OPERATOR",
+        role_id=OPERATOR_ID,
     )
     sent_before = len(ws.sent_json)
     await events_service.trigger_event(
@@ -305,7 +319,7 @@ async def test_role_change_invalidates_socket_while_non_role_updates_keep_it_ali
     # closes the socket because SPECTATOR lacks USE_EVENTS_WEBSOCKET.
     await accounts_service.update_user_account_by_user_account_id(
         user_account_id=account.user_account_id,
-        role="SPECTATOR",
+        role_id=SPECTATOR_ID,
     )
     await events_service.trigger_event(
         event_type=EventType.LISTENER_CREATED,
@@ -331,10 +345,10 @@ async def test_permission_removal_update_and_role_delete_close_on_send_or_receiv
     ) = stack
 
     admin_account = await accounts_service.create_user_account(
-        username="adm", password="pw", role="ADMIN"
+        username="adm", password="pw", role_id=ADMIN_ID
     )
     op_account = await accounts_service.create_user_account(
-        username="op1", password="pw", role="OPERATOR"
+        username="op1", password="pw", role_id=OPERATOR_ID
     )
 
     admin_user = _attach_session(users_service, admin_account)
@@ -347,8 +361,8 @@ async def test_permission_removal_update_and_role_delete_close_on_send_or_receiv
     op_ws_1 = FakeWebSocket()
     op_task_1 = await _open_and_subscribe(ws_service, op_user_1, op_ws_1)
 
-    auth_service.remove_permission_from_role(
-        "OPERATOR", str(UserPermissions.USE_EVENTS_WEBSOCKET)
+    await auth_service.update_role_by_role_id(
+        role_id=OPERATOR_ID, permissions=[UserPermissions.READ_OWN_USER]
     )
     admin_sent_before = len(admin_ws.sent_json)
     await events_service.trigger_event(
@@ -364,17 +378,17 @@ async def test_permission_removal_update_and_role_delete_close_on_send_or_receiv
     assert admin_ws.sent_json[-1]["message"] == "after perm removal"
     assert admin_ws.closed_codes == []
 
-    # 2) Replacing permissions via update_role_permissions closes on next receive.
-    auth_service.add_permission_to_role(
-        "OPERATOR", str(UserPermissions.USE_EVENTS_WEBSOCKET)
+    # 2) Removing the permission closes a socket on its next received action.
+    await auth_service.update_role_by_role_id(
+        role_id=OPERATOR_ID, permissions=OPERATOR_PERMISSIONS
     )
     op_user_2 = _attach_session(users_service, op_account)
     op_ws_2 = FakeWebSocket()
     op_task_2 = await _open_and_subscribe(ws_service, op_user_2, op_ws_2)
     responses_before = len(op_ws_2.sent_json)
 
-    auth_service.update_role_permissions(
-        "OPERATOR", {str(UserPermissions.READ_OWN_USER)}
+    await auth_service.update_role_by_role_id(
+        role_id=OPERATOR_ID, permissions=[UserPermissions.READ_OWN_USER]
     )
     await op_ws_2.push_json({"action": "get_all_events"})
     await asyncio.wait_for(op_task_2, timeout=2.0)
@@ -382,15 +396,17 @@ async def test_permission_removal_update_and_role_delete_close_on_send_or_receiv
     assert op_ws_2.closed_codes == [status.WS_1008_POLICY_VIOLATION]
     assert len(op_ws_2.sent_json) == responses_before
 
-    # 3) Deleting the role closes OPERATOR on next event send while ADMIN stays open.
-    auth_service.add_permission_to_role(
-        "OPERATOR", str(UserPermissions.USE_EVENTS_WEBSOCKET)
+    # 3) Deleting a role closes an accountless session holding it on the next event
+    # send while ADMIN stays open. Accounts cannot hold a deleted role.
+    temporary_role = await auth_service.create_role(
+        name="TEMPORARY", description="", permissions=OPERATOR_PERMISSIONS
     )
-    op_user_3 = _attach_session(users_service, op_account)
+    op_user_3 = User(username="plugin-user", role=temporary_role.to_reference())
+    users_service._users[str(op_user_3.user_id)] = op_user_3
     op_ws_3 = FakeWebSocket()
     op_task_3 = await _open_and_subscribe(ws_service, op_user_3, op_ws_3)
 
-    auth_service.delete_role("OPERATOR")
+    await auth_service.delete_role_by_role_id(role_id=temporary_role.role_id)
     admin_sent_before = len(admin_ws.sent_json)
     await events_service.trigger_event(
         event_type=EventType.LISTENER_CREATED,
@@ -421,7 +437,7 @@ async def test_handshake_race_rejects_session_revoked_before_serving(
     ) = stack
 
     account = await accounts_service.create_user_account(
-        username="op1", password="pw", role="OPERATOR"
+        username="op1", password="pw", role_id=OPERATOR_ID
     )
     user = _attach_session(users_service, account)
 
@@ -450,10 +466,10 @@ async def test_failing_close_on_revoked_socket_does_not_disrupt_event_delivery(
     ) = stack
 
     revoked_account = await accounts_service.create_user_account(
-        username="op1", password="pw", role="OPERATOR"
+        username="op1", password="pw", role_id=OPERATOR_ID
     )
     healthy_account = await accounts_service.create_user_account(
-        username="op2", password="pw", role="OPERATOR"
+        username="op2", password="pw", role_id=OPERATOR_ID
     )
     revoked_user = _attach_session(users_service, revoked_account)
     healthy_user = _attach_session(users_service, healthy_account)
@@ -507,7 +523,7 @@ async def test_parent_cancellation_propagates_and_cleans_up_subscriptions(
     ) = stack
 
     account = await accounts_service.create_user_account(
-        username="op1", password="pw", role="OPERATOR"
+        username="op1", password="pw", role_id=OPERATOR_ID
     )
     user = _attach_session(users_service, account)
     ws = FakeWebSocket()
@@ -545,7 +561,7 @@ async def test_event_publisher_does_not_block_on_slow_revoked_socket_close(
     account = await accounts_service.create_user_account(
         username="op1",
         password="pw",
-        role="OPERATOR",
+        role_id=OPERATOR_ID,
     )
     user = _attach_session(users_service=users_service, user_account=account)
 

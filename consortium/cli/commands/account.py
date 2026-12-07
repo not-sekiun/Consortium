@@ -220,6 +220,8 @@ def _read_password(arguments: argparse.Namespace, required: bool) -> str | None:
 
 
 def _run(arguments: argparse.Namespace) -> Any:
+    from consortium.cli.operations import accounts
+
     command = arguments.account_command
     password = None
     username = getattr(arguments, "username", None)
@@ -233,7 +235,9 @@ def _run(arguments: argparse.Namespace) -> Any:
             # Fail before prompting for a password the command could not use.
             _run_async(
                 arguments=arguments,
-                execute=lambda context: _require_role(context=context, role=None),
+                execute=lambda context: accounts.require_role(
+                    context=context, role=None
+                ),
             )
         if password is None:
             password = _read_password(
@@ -245,8 +249,6 @@ def _run(arguments: argparse.Namespace) -> Any:
         password = _read_password(arguments=arguments, required=False)
 
     async def execute(context: CLIContext) -> Any:
-        from consortium.cli.operations import accounts
-
         if command == "list":
             return await accounts.list_accounts(context=context, role=arguments.role)
         if command == "show":
@@ -270,12 +272,6 @@ def _run(arguments: argparse.Namespace) -> Any:
     if command == "delete":
         return _delete(arguments=arguments)
     return _run_async(arguments=arguments, execute=execute)
-
-
-async def _require_role(context: CLIContext, role: str | None) -> str:
-    from consortium.cli.operations import accounts
-
-    return accounts.require_role(context=context, role=role)
 
 
 def _run_async(
@@ -395,10 +391,15 @@ def _create_interactive(
     )
     if username is None:
         raise _Cancelled
-    with _make_context(arguments=arguments) as context:
-        roles = sorted(
-            context.get_server_services().authorization_service.get_all_roles()
+    from consortium.cli.operations import accounts
+
+    roles = [
+        role.name
+        for role in _run_async(
+            arguments=arguments,
+            execute=lambda context: accounts.list_roles(context=context),
         )
+    ]
     role = arguments.role
     if role is None:
         role = widgets.select_one(

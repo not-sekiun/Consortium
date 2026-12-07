@@ -5,14 +5,13 @@ from loguru import logger
 from consortium.framework.event_hooks.event_type import EventType
 from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
     EmptyUserUsernameError,
-    InvalidUserRoleError,
     UserAccessTokenNotFoundError,
     UserIDNotFoundError,
 )
 from consortium.server.models.logging_models import LoggerType
+from consortium.server.models.role_models import RoleReferenceModel
 from consortium.server.models.user_account_models import UserAccountModel
 from consortium.server.objects.user_objects import User
-from consortium.server.services.authorization_service import AuthorizationService
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.logging_service import LoggingService
 from consortium.server.utils import (
@@ -26,11 +25,9 @@ class UsersService:
     def __init__(
         self,
         events_service: EventsService,
-        authorization_service: AuthorizationService,
         logging_service: LoggingService,
     ) -> None:
         self._events_service = events_service
-        self._authorization_service = authorization_service
         self._logging_service = logging_service
         self._users = {}
         self._logger = logger.bind(
@@ -172,7 +169,7 @@ class UsersService:
     def create_user(
         self,
         username: str | None = None,
-        role: str | None = None,
+        role: RoleReferenceModel | None = None,
         user_account: UserAccountModel | None = None,
         display_name: str | None = None,
     ) -> User:
@@ -184,8 +181,8 @@ class UsersService:
 
         Args:
             username: The username for an accountless session. Must be non-empty.
-            role: The role assigned to an accountless session. Must be a registered
-                role.
+            role: The role assigned to an accountless session. A role that does not
+                exist grants no permissions.
             user_account: Optional backing user account for an account-backed session.
             display_name: Optional display name for the session. Defaults to
                 `username` when `None`.
@@ -197,7 +194,6 @@ class UsersService:
             ValueError: If both `user_account` and `username`/`role` are provided, or
                 if `user_account` is `None` without both `username` and `role`.
             EmptyUserUsernameError: If the effective username is empty.
-            InvalidUserRoleError: If the effective role is not a registered role.
         """
         if user_account is not None:
             if username is not None or role is not None:
@@ -206,8 +202,6 @@ class UsersService:
                 )
             if not user_account.username:
                 raise EmptyUserUsernameError()
-            if user_account.role not in self._authorization_service.get_all_roles():
-                raise InvalidUserRoleError(role=user_account.role)
             user = User(
                 user_account=user_account,
                 display_name=display_name,
@@ -219,8 +213,6 @@ class UsersService:
                 )
             if not username:
                 raise EmptyUserUsernameError()
-            if role not in self._authorization_service.get_all_roles():
-                raise InvalidUserRoleError(role=role)
             user = User(
                 username=username,
                 role=role,

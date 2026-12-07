@@ -541,12 +541,12 @@ async def test_user_and_user_account_rest_api_requests(transport):
 
     response.status = 201
     await api.create_user_account(
-        username="alice", password=SecretStr("pw"), role="OPERATOR"
+        username="alice", password=SecretStr("pw"), role_id="operator-role-id"
     )
     session.request.assert_called_with(
         "POST",
         "http://localhost:9999/api/user-accounts",
-        json={"username": "alice", "password": "pw", "role": "OPERATOR"},
+        json={"username": "alice", "password": "pw", "role_id": "operator-role-id"},
     )
 
     response.status = 200
@@ -568,12 +568,20 @@ async def test_user_and_user_account_rest_api_requests(transport):
         await api.update_own_user_account(old_password=SecretStr("old"))
 
     await api.update_user_account_by_user_account_id(
-        "ua1", username="alice3", role="ADMIN"
+        "ua1", username="alice3", role_id="admin-role-id"
     )
     session.request.assert_called_with(
         "PATCH",
         "http://localhost:9999/api/user-accounts/ua1",
-        json={"username": "alice3", "role": "ADMIN"},
+        json={"username": "alice3", "role_id": "admin-role-id"},
+    )
+
+    await api.get_all_roles()
+    session.request.assert_called_with("GET", "http://localhost:9999/api/roles/all")
+
+    await api.get_role_by_role_id("admin-role-id")
+    session.request.assert_called_with(
+        "GET", "http://localhost:9999/api/roles/admin-role-id"
     )
 
 

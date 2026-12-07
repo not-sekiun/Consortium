@@ -151,7 +151,7 @@ class UserCommand(BaseConnectedCommand):
                 user["username"],
                 user["display_name"],
                 Text.from_markup(
-                    format_role_str_with_color(role=str(user["role"])),
+                    format_role_str_with_color(role=str(user["role"]["name"])),
                     emoji=False,
                 ),
                 format_datetime_as_human_readable_str(
@@ -189,7 +189,7 @@ class UserCommand(BaseConnectedCommand):
             table,
             "Role",
             Text.from_markup(
-                format_role_str_with_color(role=str(user["role"])),
+                format_role_str_with_color(role=str(user["role"]["name"])),
                 emoji=False,
             ),
         )

@@ -12,6 +12,7 @@ from consortium.server.api import (
     listeners_api,
     login_api,
     logout_api,
+    roles_api,
     server_api,
     tasks_api,
     user_accounts_api,
@@ -62,6 +63,7 @@ class Server:
             server_api,
             users_api,
             user_accounts_api,
+            roles_api,
             listener_templates_api,
             listeners_api,
             agent_templates_api,
@@ -226,6 +228,7 @@ class Server:
 
         # Everything below, including plugins, may use the database.
         await self._services.database_service.start()
+        await self._services.authorization_service.load_roles()
 
         server_release = self._services.release_service.release
         server_config = self._services.server_config_service.server_config

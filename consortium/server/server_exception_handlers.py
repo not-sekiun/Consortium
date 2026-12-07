@@ -124,6 +124,7 @@ def register_server_exception_handlers(app: FastAPI) -> None:
                     param_name = loc[1] if len(loc) > 1 else None
                     path_param_to_resource_name_map = {
                         "user_account_id": "user account",
+                        "role_id": "role",
                         "user_id": "user",
                         "listener_template_id": "listener template",
                         "listener_id": "listener",

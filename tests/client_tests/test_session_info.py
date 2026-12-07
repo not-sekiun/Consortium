@@ -44,7 +44,7 @@ async def test_session_info_handles_unknown_and_known_release_dates(
         connected=True,
         datetime_connected=datetime(2026, 11, 25, tzinfo=UTC),
         rest_api=SimpleNamespace(
-            get_own_user_info=AsyncMock(return_value={"role": "ADMIN"}),
+            get_own_user_info=AsyncMock(return_value={"role": {"name": "ADMIN"}}),
             get_server_release=AsyncMock(
                 return_value={
                     "version": "0.1.0a1",

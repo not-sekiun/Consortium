@@ -262,7 +262,7 @@ _empty_user_account_password_error = user_accounts_api_exceptions.EmptyUserAccou
 _invalid_user_account_role_error = user_accounts_api_exceptions.InvalidUserAccountRoleError.from_consortium_exception(
     consortium_exception=user_accounts_service_exceptions.InvalidUserAccountRoleError._during_user_account_modification(
         user_account_str="<user_account>",
-        role="<role>",
+        role_id="<role_id>",
     ),
 )
 

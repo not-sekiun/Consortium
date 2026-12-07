@@ -77,7 +77,7 @@ class AssetsService:
         )
         user_account_reference = PersistentUserAccountReferenceModel(
             username=user_account.username,
-            role=user_account.role,
+            role=user_account.role.name,
         )
         return {
             "user_account": user_account_reference.model_dump(mode="json"),

@@ -105,7 +105,7 @@ async def display_banner(
         )
         connection_status_banner.append_text(
             Text.from_markup(
-                format_role_str_with_color(role=str(own_user["role"])),
+                format_role_str_with_color(role=str(own_user["role"]["name"])),
                 emoji=False,
             )
         )

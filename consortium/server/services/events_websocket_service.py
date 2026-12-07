@@ -211,7 +211,7 @@ class _EventsWebsocketHandler:
         return self._users_service.has_active_session(
             user_id=self._user.user_id,
         ) and self._authorization_service.has_permission(
-            role=self._user.role,
+            role_id=self._user.role.role_id,
             permission=UserPermissions.USE_EVENTS_WEBSOCKET,
         )
 

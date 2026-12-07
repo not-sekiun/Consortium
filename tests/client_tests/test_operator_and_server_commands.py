@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from types import MethodType, SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -20,6 +21,18 @@ from consortium.client.exceptions.rest_api_exceptions import (
 )
 from consortium.client.models.interpreter_signal_models import ContinueSignal
 from consortium.client.repl_interface.autocompletes import Autocomplete
+
+
+def _role(name: str) -> dict[str, str]:
+    # Stable IDs so a role reference compares equal wherever it is built.
+    return {
+        "role_id": str(uuid.uuid5(uuid.NAMESPACE_OID, name)),
+        "name": name,
+        "description": "",
+    }
+
+
+ROLES = [_role(name) for name in ("ADMIN", "OPERATOR", "SPECTATOR")]
 
 pytestmark = pytest.mark.anyio
 
@@ -141,7 +154,7 @@ async def test_user_commands_execution(monkeypatch, capsys):
         "user_id": "11111111-1111-4111-8111-111111111111",
         "username": "alice",
         "display_name": "Alice",
-        "role": "ADMIN",
+        "role": _role("ADMIN"),
         "user_account": {
             "user_account_id": "22222222-2222-4222-8222-222222222222",
             "username": "alice",
@@ -228,7 +241,7 @@ async def test_user_account_read_and_password_masking(monkeypatch):
         "user_account_id": "22222222-2222-4222-8222-222222222222",
         "username": "alice",
         "password": "top-secret-password",
-        "role": "OPERATOR",
+        "role": _role("OPERATOR"),
     }
 
     # list masks password by default
@@ -269,7 +282,7 @@ async def test_user_account_read_and_password_masking(monkeypatch):
         "user_account_id": "22222222-2222-4222-8222-222222222222",
         "username": "alice",
         "password": "secret:smile:value\\",
-        "role": "OPERATOR",
+        "role": _role("OPERATOR"),
     }
     capture = _capture_console(monkeypatch, user_account_module)
     rest_api.get_all_user_accounts.return_value = [literal_account]
@@ -282,17 +295,67 @@ async def test_user_account_read_and_password_masking(monkeypatch):
     assert "secret:smile:value\\\\" not in literal_out
 
 
+async def test_user_account_unknown_role_lists_available_roles(capsys):
+    cmd = UserAccountCommand()
+    rest_api = AsyncMock()
+    rest_api.get_all_roles.return_value = ROLES
+
+    await cmd.run(
+        _make_context(rest_api, cmd.parse_arguments(["create", "bob", "pw", "ROOT"]))
+    )
+    await cmd.run(
+        _make_context(
+            rest_api,
+            cmd.parse_arguments(
+                ["update", "33333333-3333-4333-8333-333333333333", "-r", "ROOT"]
+            ),
+        )
+    )
+
+    rest_api.create_user_account.assert_not_awaited()
+    rest_api.update_user_account_by_user_account_id.assert_not_awaited()
+    assert (
+        capsys.readouterr().out.count(
+            "Unknown role 'ROOT'. Available roles: ADMIN, OPERATOR, SPECTATOR."
+        )
+        == 2
+    )
+
+
+async def test_user_account_create_by_role_id(capsys):
+    cmd = UserAccountCommand()
+    rest_api = AsyncMock()
+    rest_api.get_all_roles.return_value = ROLES
+    role_id = _role("OPERATOR")["role_id"]
+    rest_api.create_user_account.return_value = {
+        "user_account_id": "33333333-3333-4333-8333-333333333333",
+        "username": "bob",
+        "password": "pw",
+        "role": _role("OPERATOR"),
+    }
+
+    await cmd.run(
+        _make_context(rest_api, cmd.parse_arguments(["create", "bob", "pw", role_id]))
+    )
+
+    rest_api.create_user_account.assert_awaited_once_with(
+        username="bob", password=SecretStr("pw"), role_id=role_id
+    )
+    assert "'OPERATOR'" in capsys.readouterr().out
+
+
 async def test_user_account_create_delete_logout_and_invalidation(capsys):
     cmd = UserAccountCommand()
     rest_api = AsyncMock()
     completion_store = SimpleNamespace(invalidate=Mock())
 
     # create
+    rest_api.get_all_roles.return_value = ROLES
     rest_api.create_user_account.return_value = {
         "user_account_id": "33333333-3333-4333-8333-333333333333",
         "username": "bob",
         "password": "pw",
-        "role": "SPECTATOR",
+        "role": _role("SPECTATOR"),
     }
     await cmd.run(
         _make_context(
@@ -302,7 +365,9 @@ async def test_user_account_create_delete_logout_and_invalidation(capsys):
         )
     )
     rest_api.create_user_account.assert_awaited_once_with(
-        username="bob", password=SecretStr("pw"), role="SPECTATOR"
+        username="bob",
+        password=SecretStr("pw"),
+        role_id=_role("SPECTATOR")["role_id"],
     )
     completion_store.invalidate.assert_called_once_with(Autocomplete.USER_ACCOUNT_ID)
     assert "Created user account 'bob'" in capsys.readouterr().out
@@ -338,17 +403,18 @@ async def test_user_account_create_delete_logout_and_invalidation(capsys):
 async def test_user_account_update_paths_and_validation(capsys):
     cmd = UserAccountCommand()
     rest_api = AsyncMock()
+    rest_api.get_all_roles.return_value = ROLES
     rest_api.update_own_user_account.return_value = {
         "user_account_id": "22222222-2222-4222-8222-222222222222",
         "username": "alice2",
         "password": "new",
-        "role": "OPERATOR",
+        "role": _role("OPERATOR"),
     }
     rest_api.update_user_account_by_user_account_id.return_value = {
         "user_account_id": "33333333-3333-4333-8333-333333333333",
         "username": "bob2",
         "password": "new",
-        "role": "ADMIN",
+        "role": _role("ADMIN"),
     }
 
     # No fields -> error, no request
@@ -404,7 +470,7 @@ async def test_user_account_update_paths_and_validation(capsys):
         "user_account_id": "22222222-2222-4222-8222-222222222222",
         "username": "alice2",
         "password": "new",
-        "role": "OPERATOR",
+        "role": _role("OPERATOR"),
     }
     context = _make_context(
         rest_api,
@@ -428,7 +494,7 @@ async def test_user_account_update_paths_and_validation(capsys):
         user_account_id="33333333-3333-4333-8333-333333333333",
         username="bob2",
         password=SecretStr("new"),
-        role="ADMIN",
+        role_id=_role("ADMIN")["role_id"],
     )
     assert context.client_session.username == "alice2"
     assert context.client_session.password == SecretStr("old")
@@ -440,6 +506,7 @@ async def test_user_account_update_paths_and_validation(capsys):
 async def test_user_account_update_syncs_local_credentials_for_own_account():
     cmd = UserAccountCommand()
     rest_api = AsyncMock()
+    rest_api.get_all_roles.return_value = ROLES
     own_id = "22222222-2222-4222-8222-222222222222"
 
     # Own update via /me updates both ClientSession and RestAPI credentials.
@@ -447,7 +514,7 @@ async def test_user_account_update_syncs_local_credentials_for_own_account():
         "user_account_id": own_id,
         "username": "alice_renamed",
         "password": "new_password",
-        "role": "OPERATOR",
+        "role": _role("OPERATOR"),
     }
     context = _make_context(
         rest_api,
@@ -476,13 +543,13 @@ async def test_user_account_update_syncs_local_credentials_for_own_account():
         "user_account_id": own_id,
         "username": "alice_by_id",
         "password": "id_password",
-        "role": "ADMIN",
+        "role": _role("ADMIN"),
     }
     rest_api.get_own_user_account.return_value = {
         "user_account_id": own_id,
         "username": "alice_by_id",
         "password": "id_password",
-        "role": "ADMIN",
+        "role": _role("ADMIN"),
     }
     context = _make_context(
         rest_api,
@@ -530,7 +597,7 @@ async def test_user_account_update_syncs_the_sent_password_not_the_response():
     rest_api.update_own_user_account.return_value = {
         "user_account_id": "22222222-2222-4222-8222-222222222222",
         "username": "alice",
-        "role": "OPERATOR",
+        "role": _role("OPERATOR"),
     }
 
     context = _make_context(
@@ -614,7 +681,7 @@ async def test_rich_markup_literals_do_not_crash_user_account_or_server_commands
         "user_id": "11111111-1111-4111-8111-111111111111",
         "username": adversarial,
         "display_name": "[/]",
-        "role": "[/]",
+        "role": _role("[/]"),
         "user_account": {
             "user_account_id": "22222222-2222-4222-8222-222222222222",
             "username": adversarial,
@@ -641,7 +708,7 @@ async def test_rich_markup_literals_do_not_crash_user_account_or_server_commands
         "user_account_id": "22222222-2222-4222-8222-222222222222",
         "username": adversarial,
         "password": "[/]secret",
-        "role": "[/]",
+        "role": _role("[/]"),
     }
     rest_api.get_all_user_accounts.return_value = [account_record]
     rest_api.get_own_user_account.return_value = account_record

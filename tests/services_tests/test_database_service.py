@@ -1,4 +1,3 @@
-import shutil
 from unittest.mock import AsyncMock
 
 import pytest
@@ -18,36 +17,14 @@ from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
-from consortium.server.services.authorization_service import AuthorizationService
 from consortium.server.services.database_service import DatabaseService
-from consortium.server.services.paths_service import PathsService
 from consortium.server.services.plugin_database_service import PluginDatabaseService
 from consortium.server.services.plugin_store_service import PluginStoreService
 from consortium.server.services.server_config_service import ServerConfigService
 from tests.services_tests.mocks.plugins.mock_plugin_valid.plugin import Plugin
 
 
-def _make_server_data_dir(tmp_path):
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    default_paths = PathsService()
-    for source in (
-        default_paths.user_accounts_json_file,
-        default_paths.role_permissions_json_file,
-    ):
-        shutil.copy2(source, tmp_path / source.name)
-    return tmp_path
-
-
-def _make_database_service(
-    tmp_path, database_url: str | None = None
-) -> DatabaseService:
-    data_dir = _make_server_data_dir(tmp_path)
-    paths_service = PathsService(server_data_directory=data_dir)
-    paths_service._run_preflight_path_validations()
-    authorization_service = AuthorizationService(
-        role_permissions_json_file=paths_service.role_permissions_json_file
-    )
-    authorization_service.load_server_role_permissions()
+def _make_database_service(database_url: str | None = None) -> DatabaseService:
     server_config_service = ServerConfigService(
         server_config=ServerConfigModel(
             local_host="127.0.0.1",
@@ -58,16 +35,12 @@ def _make_database_service(
             database=database_url,
         )
     )
-    return DatabaseService(
-        server_config_service=server_config_service,
-        paths_service=paths_service,
-        authorization_service=authorization_service,
-    )
+    return DatabaseService(server_config_service=server_config_service)
 
 
 @pytest.fixture
-async def database_service(tmp_path):
-    service = _make_database_service(tmp_path)
+async def database_service():
+    service = _make_database_service()
     await service.start()
     try:
         yield service
@@ -84,8 +57,8 @@ async def store_service(database_service):
 
 
 @pytest.mark.anyio
-async def test_database_service_lifecycle_and_not_started_errors(tmp_path):
-    service = _make_database_service(tmp_path)
+async def test_database_service_lifecycle_and_not_started_errors():
+    service = _make_database_service()
     assert not service.is_started
     assert str(service) == "Database Service"
     assert repr(service) == "DatabaseService(started=False)"
@@ -284,7 +257,7 @@ async def test_plugin_store_persists_across_database_restart(tmp_path):
     db_file = tmp_path / "persisted.sqlite"
     db_url = f"sqlite+aiosqlite:///{db_file.as_posix()}"
 
-    first = _make_database_service(tmp_path / "run1", database_url=db_url)
+    first = _make_database_service(database_url=db_url)
     await first.start()
     try:
         store = PluginStoreService(first).for_plugin("acme.persisted")
@@ -292,7 +265,7 @@ async def test_plugin_store_persists_across_database_restart(tmp_path):
     finally:
         await first.stop()
 
-    second = _make_database_service(tmp_path / "run2", database_url=db_url)
+    second = _make_database_service(database_url=db_url)
     await second.start()
     try:
         store = PluginStoreService(second).for_plugin("acme.persisted")
@@ -312,7 +285,6 @@ def test_unbound_plugin_database_raises():
 
 @pytest.mark.parametrize("binding", ["loader", "registration"])
 def test_plugin_database_is_bound_automatically(tmp_path, binding):
-    _make_server_data_dir(tmp_path)
     services = build_server_services(
         server_config=ServerConfigModel(
             local_host="127.0.0.1",
@@ -342,7 +314,6 @@ def test_plugin_database_is_bound_automatically(tmp_path, binding):
 
 @pytest.mark.anyio
 async def test_server_startup_and_shutdown_manage_database_lifecycle(tmp_path):
-    _make_server_data_dir(tmp_path)
     services = build_server_services(
         server_config=ServerConfigModel(
             local_host="127.0.0.1",
@@ -361,8 +332,9 @@ async def test_server_startup_and_shutdown_manage_database_lifecycle(tmp_path):
     await server._server_startup_procedure()
     try:
         assert services.database_service.is_started
-        accounts = await services.user_accounts_service.get_all_user_accounts()
-        assert len(accounts) > 0
+        roles = await services.authorization_service.get_all_roles()
+        assert {role.name for role in roles} == {"ADMIN", "OPERATOR", "SPECTATOR"}
+        assert await services.user_accounts_service.get_all_user_accounts() == []
     finally:
         await server._server_shutdown_procedure()
 

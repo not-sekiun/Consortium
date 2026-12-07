@@ -1,5 +1,4 @@
 import asyncio
-import shutil
 import uuid
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -32,7 +31,6 @@ from consortium.server.objects.server_objects import ServerStatus
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
 from consortium.server.services.app_service import AppService
-from consortium.server.services.paths_service import PathsService
 from consortium.server.services.plugin_app_service import PluginAppService
 from consortium.server.services.plugins_service import PluginsService
 from consortium.server.services.server_config_service import ServerConfigService
@@ -1215,12 +1213,6 @@ def test_plugin_facade_exposes_shutdown_state_only(app_service, owner):
 
 @pytest.fixture
 def server_services(server_config, tmp_path):
-    default_paths = PathsService()
-    for source in (
-        default_paths.user_accounts_json_file,
-        default_paths.role_permissions_json_file,
-    ):
-        shutil.copy2(source, tmp_path / source.name)
     return build_server_services(
         server_config=server_config,
         logging_config=LoggingConfigModel(),

@@ -1,5 +1,4 @@
 import asyncio
-import json
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,11 +19,10 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.objects.server_objects import ServerStatus
-from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.server import Server
 from consortium.server.server_middleware import check_if_remote_host_is_allowed
 from consortium.server.server_services import build_server_services
-from consortium.server.services.paths_service import PathsService
+from tests.database_helpers import TEST_ACCOUNT_USERNAMES, create_test_accounts
 
 
 @pytest.mark.anyio
@@ -83,29 +81,6 @@ async def test_internal_dispatch_preserves_each_callers_host(policy):
 async def test_consortium_mcp_plugin_end_to_end(tmp_path, policy, external_host):
     external_client = (external_host, 43210)
     # Keep all mutable server data separate from data/server.
-    paths = PathsService(server_data_directory=tmp_path)
-    paths.user_accounts_json_file.write_text(
-        json.dumps(
-            [
-                {"username": "admin", "password": "admin", "role": "ADMIN"},
-                {
-                    "username": "spectator",
-                    "password": "spectator",
-                    "role": "SPECTATOR",
-                },
-            ]
-        ),
-        encoding="utf-8",
-    )
-    paths.role_permissions_json_file.write_text(
-        json.dumps(
-            {
-                "ADMIN": [permission.value for permission in UserPermissions],
-                "SPECTATOR": [UserPermissions.READ_SERVER_RELEASE.value],
-            }
-        ),
-        encoding="utf-8",
-    )
     services = build_server_services(
         server_config=ServerConfigModel(
             local_host="127.0.0.1",
@@ -118,6 +93,8 @@ async def test_consortium_mcp_plugin_end_to_end(tmp_path, policy, external_host)
         server_data_directory=tmp_path,
     )
     await services.database_service.start()
+    await services.authorization_service.load_roles()
+    await create_test_accounts(services=services)
     server = Server(
         services=services,
     )
@@ -255,10 +232,9 @@ async def test_consortium_mcp_plugin_end_to_end(tmp_path, policy, external_host)
                     )
                     assert result.is_error is not allowed
                     if allowed:
-                        assert {account.username for account in result.data} == {
-                            "admin",
-                            "spectator",
-                        }
+                        assert {account.username for account in result.data} == set(
+                            TEST_ACCOUNT_USERNAMES
+                        )
                     else:
                         assert "403" in result.content[0].text
 

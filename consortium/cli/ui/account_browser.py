@@ -107,11 +107,10 @@ def _prompt_new_password(message: str = "New password") -> str | None:
 
 
 def _choose_role(context_factory: ContextFactory) -> str | None:
-    with context_factory() as context:
-        roles = sorted(
-            context.get_server_services().authorization_service.get_all_roles()
-        )
-    return widgets.select_one(message="Role", options=[(name, name) for name in roles])
+    roles = _run(context_factory, lambda context: accounts.list_roles(context=context))
+    return widgets.select_one(
+        message="Role", options=[(role.name, role.name) for role in roles]
+    )
 
 
 def _create(context_factory: ContextFactory, server_config: str | None) -> None:

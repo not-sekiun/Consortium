@@ -1,3 +1,5 @@
+import uuid
+
 from consortium.server.models.request_body_models import (
     CreateUserAccountRequestBodyModel,
 )
@@ -6,10 +8,10 @@ from consortium.server.models.request_data_models import (
     UpdateOwnUserAccountRequestDataModel,
     UpdateUserAccountByUserAccountIDRequestDataModel,
 )
-from consortium.server.models.user_account_models import (
-    PersistentUserAccountModel,
-    UserAccountModel,
-)
+from consortium.server.models.role_models import RoleReferenceModel
+from consortium.server.models.user_account_models import UserAccountModel
+
+_ROLE = RoleReferenceModel(role_id=uuid.uuid4(), name="ADMIN", description="")
 
 # The password field is marked repr=False so that reprs of an account (and of anything
 # that reprs one, such as a User) never leak the plaintext password into logs.
@@ -19,20 +21,7 @@ def test_user_account_model_repr_omits_password():
     model = UserAccountModel(
         username="operator",
         password="super-secret-password",
-        role="admin",
-    )
-
-    representation = repr(model)
-
-    assert "super-secret-password" not in representation
-    assert "operator" in representation
-
-
-def test_persistent_user_account_model_repr_omits_password():
-    model = PersistentUserAccountModel(
-        username="operator",
-        password="super-secret-password",
-        role="admin",
+        role=_ROLE,
     )
 
     representation = repr(model)
@@ -48,7 +37,7 @@ def test_user_account_request_models_repr_omit_passwords():
         CreateUserAccountRequestBodyModel(
             username="operator",
             password=new_secret,
-            role="OPERATOR",
+            role_id=_ROLE.role_id,
         ),
         PasswordUpdateRequestDataModel(
             old_password=old_secret,
@@ -64,7 +53,7 @@ def test_user_account_request_models_repr_omit_passwords():
         UpdateUserAccountByUserAccountIDRequestDataModel(
             username="operator",
             password=new_secret,
-            role="OPERATOR",
+            role_id=_ROLE.role_id,
         ),
     ]
 

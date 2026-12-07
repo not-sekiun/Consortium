@@ -1,6 +1,7 @@
 import pathlib
 from dataclasses import dataclass
 
+from consortium.server.database.roles_database import RolesDatabase
 from consortium.server.database.user_accounts_database import UserAccountsDatabase
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.repository_models import (
@@ -185,14 +186,9 @@ def build_server_services(
     # Must run before anything reads a path off `paths_service`, so a missing or
     # invalid framework file aborts startup with a clear typed error naming the file.
     paths_service._run_preflight_path_validations()
+    database_service = DatabaseService(server_config_service=server_config_service)
     authorization_service = AuthorizationService(
-        role_permissions_json_file=paths_service.role_permissions_json_file,
-    )
-    authorization_service.load_server_role_permissions()
-    database_service = DatabaseService(
-        server_config_service=server_config_service,
-        paths_service=paths_service,
-        authorization_service=authorization_service,
+        roles_database=RolesDatabase(session_factory=database_service.session_factory),
     )
     plugin_store_service = PluginStoreService(database_service=database_service)
     user_accounts_database = UserAccountsDatabase(
@@ -204,11 +200,9 @@ def build_server_services(
     events_service = EventsService()
     users_service = UsersService(
         events_service=events_service,
-        authorization_service=authorization_service,
         logging_service=logging_service,
     )
     user_accounts_service = UserAccountsService(
-        authorization_service=authorization_service,
         users_service=users_service,
         logging_service=logging_service,
         user_accounts_database=user_accounts_database,

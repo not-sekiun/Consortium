@@ -907,11 +907,6 @@ def test_legacy_scripts_deleted_and_install_scripts_preserved():
     ],
 )
 def test_noninteractive_browser_imports_are_lazy(tmp_path, argv):
-    from consortium.server.services.paths_service import PathsService
-
-    shutil.copy2(
-        PathsService().role_permissions_json_file, tmp_path / "role_permissions.json"
-    )
     script = """
 import sys
 from pathlib import Path

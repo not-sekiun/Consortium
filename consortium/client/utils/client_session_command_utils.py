@@ -152,7 +152,7 @@ async def display_client_session_info(
         table,
         "Role",
         Text.from_markup(
-            format_role_str_with_color(role=str(own_user_info["role"])),
+            format_role_str_with_color(role=str(own_user_info["role"]["name"])),
             emoji=False,
         ),
     )
