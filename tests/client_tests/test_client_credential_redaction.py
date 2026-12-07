@@ -208,9 +208,6 @@ async def test_start_client_unhandled_exception_hides_locals(monkeypatch):
     )
     logging_config = LoggingConfigModel(level="INFO", log_file=None)
 
-    def _fake_loader(model, **_kwargs):
-        return config if model is ClientConfig else logging_config
-
     class _ExplodingClient:
         def __init__(self, client_config):
             self._client_config = client_config
@@ -219,7 +216,10 @@ async def test_start_client_unhandled_exception_hides_locals(monkeypatch):
             raise RuntimeError("boom")
 
     print_exception = Mock()
-    monkeypatch.setattr(start_client, "load_config_model_from_json_file", _fake_loader)
+    monkeypatch.setattr(start_client, "load_client_config", Mock(return_value=config))
+    monkeypatch.setattr(
+        start_client, "load_client_logging_config", Mock(return_value=logging_config)
+    )
     monkeypatch.setattr(start_client, "get_client_release", Mock())
     monkeypatch.setattr(start_client, "Client", _ExplodingClient)
     monkeypatch.setattr(start_client.console, "print_exception", print_exception)

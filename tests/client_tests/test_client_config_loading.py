@@ -11,7 +11,6 @@ from consortium.client.client import Client
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
 from consortium.client.models.alias_models import Alias
 from consortium.client.models.client_models import ClientConfig
-from consortium.client.utils.config_utils import load_aliases_from_json_file
 
 
 @pytest.fixture(scope="session")
@@ -127,7 +126,7 @@ def test_alias_config_preserves_scopes_and_global_precedence(aliases_path):
         encoding="utf-8",
     )
 
-    aliases = load_aliases_from_json_file(path=aliases_path)
+    aliases = client_config_module.load_aliases(aliases_path)
 
     assert aliases == {
         "local": Alias(command="help", is_global=False),
@@ -152,7 +151,7 @@ def test_invalid_alias_config_raises_without_printing(aliases_path, contents, ca
     aliases_path.write_text(contents, encoding="utf-8")
 
     with pytest.raises(ConfigLoadError) as caught:
-        load_aliases_from_json_file(path=aliases_path)
+        client_config_module.load_aliases(aliases_path)
 
     assert aliases_path.name in str(caught.value)
     assert caught.value.__cause__ is not None
@@ -164,7 +163,7 @@ def test_empty_alias_groups_are_valid(aliases_path, capsys):
         '{"local_aliases": {}, "global_aliases": {}}', encoding="utf-8"
     )
 
-    assert load_aliases_from_json_file(path=aliases_path) == {}
+    assert client_config_module.load_aliases(aliases_path) == {}
     assert capsys.readouterr().out == ""
 
 

@@ -18,7 +18,7 @@ class LoggingConfigModel(BaseModel):
     ] = "INFO"
     log_file: ProjectPath | None = None
     rotation: str | int | None = None
-    retention: str | int | None = None
+    retention: str | int | None = 1
     colorize: bool = True
     # When true, session diagnostics passed through LoggingService.secret() (such as
     # session ids) are logged in the clear instead of masked. Passwords and password

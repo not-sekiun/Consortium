@@ -1,7 +1,13 @@
+import json
 from pathlib import Path
 
-from consortium.client.models.client_models import Release
-from consortium.client.utils.config_utils import load_config_model_from_json_file
+from pydantic import BaseModel, ValidationError
+
+from consortium.client.exceptions.config_exceptions import ConfigLoadError
+from consortium.client.models.alias_models import Alias, AliasesConfig
+from consortium.client.models.client_models import ClientConfig, Release
+from consortium.client.models.logging_models import LoggingConfigModel
+from consortium.client.utils.formatter_utils import format_validation_error
 
 # File directory path related config variables. This is necessary since it allows the
 # client to be portable and not rely on hardcoded file paths even if they are relative
@@ -14,7 +20,86 @@ LOGGING_CONFIG_JSON_FILE = CONSORTIUM_ROOT / "data" / "client" / "logging_config
 _cached_client_release: tuple[Path, Release] | None = None
 
 
+# The default paths are read from the module constants above inside each function body,
+# not bound as default argument values, so monkeypatching a constant takes effect.
+def _load_json_config[T: BaseModel](
+    path: str | Path,
+    model: type[T],
+    description: str,
+) -> T:
+    try:
+        with open(path, encoding="utf-8") as file:
+            data = json.load(file)
+    except FileNotFoundError as exc:
+        raise ConfigLoadError(
+            f"Could not find the {description} file at '{path}'."
+        ) from exc
+    except IsADirectoryError as exc:
+        raise ConfigLoadError(
+            f"The {description} path '{path}' is a directory, not a file."
+        ) from exc
+    except PermissionError as exc:
+        raise ConfigLoadError(
+            f"Permission denied when attempting to read the {description} file at '{path}'."
+        ) from exc
+    except UnicodeDecodeError as exc:
+        raise ConfigLoadError(
+            f"The {description} file '{path}' does not contain valid UTF-8 text."
+        ) from exc
+    except json.JSONDecodeError as exc:
+        raise ConfigLoadError(
+            f"The {description} file '{path}' does not contain valid JSON data."
+        ) from exc
+    except OSError as exc:
+        raise ConfigLoadError(
+            f"Could not read the {description} file at '{path}': {exc}"
+        ) from exc
+
+    try:
+        return model.model_validate(data)
+    except ValidationError as exc:
+        raise ConfigLoadError(
+            f"The {description} file '{path}' does not adhere to the expected "
+            f"{description} format:\n{format_validation_error(exc)}"
+        ) from exc
+
+
+def load_client_config(path: str | Path | None = None) -> ClientConfig:
+    return _load_json_config(
+        path or CLIENT_CONFIG_JSON_FILE, ClientConfig, "client configuration"
+    )
+
+
+def load_client_logging_config(
+    path: str | Path | None = None, *, debug: bool = False
+) -> LoggingConfigModel:
+    # debug forces level DEBUG, after validation, so an invalid configured level is
+    # still reported.
+    config = _load_json_config(
+        path or LOGGING_CONFIG_JSON_FILE, LoggingConfigModel, "logging configuration"
+    )
+    if debug:
+        config = config.model_copy(update={"level": "DEBUG"})
+    return config
+
+
+def load_aliases(path: str | Path | None = None) -> dict[str, Alias]:
+    config = _load_json_config(
+        path or ALIASES_JSON_FILE, AliasesConfig, "alias configuration"
+    )
+    aliases = {
+        name: Alias(command=command, is_global=False)
+        for name, command in config.local_aliases.items()
+    }
+    aliases.update(
+        (name, Alias(command=command, is_global=True))
+        for name, command in config.global_aliases.items()
+    )
+    return aliases
+
+
 def get_client_release() -> Release:
+    # Cached per path, so tests that point RELEASE_JSON_FILE elsewhere get a fresh load.
     global _cached_client_release
     if (
         _cached_client_release is not None
@@ -22,10 +107,6 @@ def get_client_release() -> Release:
     ):
         return _cached_client_release[1]
 
-    release = load_config_model_from_json_file(
-        path=RELEASE_JSON_FILE,
-        model=Release,
-        description="client release metadata",
-    )
+    release = _load_json_config(RELEASE_JSON_FILE, Release, "client release metadata")
     _cached_client_release = (RELEASE_JSON_FILE, release)
     return release

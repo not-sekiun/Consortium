@@ -4,9 +4,11 @@ from unittest.mock import Mock
 import pytest
 from pydantic import ValidationError
 
+# The shared helper behind every client config loader is private, but its error
+# handling is what all of them rely on, so it is tested directly here.
+from consortium.client.client_config import _load_json_config
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
 from consortium.client.models.alias_models import AliasesConfig
-from consortium.client.utils.config_utils import load_config_model_from_json_file
 
 
 @pytest.mark.parametrize("as_string", [False, True])
@@ -16,7 +18,7 @@ def test_load_json_model_returns_a_validated_model(tmp_path, as_string, capsys):
         '{"local_aliases": {"a": "help"}, "global_aliases": {}}', encoding="utf-8"
     )
 
-    config = load_config_model_from_json_file(
+    config = _load_json_config(
         path=str(path) if as_string else path,
         model=AliasesConfig,
         description="alias configuration",
@@ -41,7 +43,7 @@ def test_load_json_model_wraps_filesystem_errors(monkeypatch, error, message, ca
     monkeypatch.setattr("builtins.open", Mock(side_effect=error))
 
     with pytest.raises(ConfigLoadError) as caught:
-        load_config_model_from_json_file(
+        _load_json_config(
             path="aliases.json",
             model=AliasesConfig,
             description="alias configuration",
@@ -70,7 +72,7 @@ def test_load_json_model_wraps_content_errors(
     path.write_bytes(contents)
 
     with pytest.raises(ConfigLoadError) as caught:
-        load_config_model_from_json_file(
+        _load_json_config(
             path=path,
             model=AliasesConfig,
             description="alias configuration",

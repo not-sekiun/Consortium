@@ -36,7 +36,6 @@ from consortium.client.models.interpreter_signal_models import (
 )
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.utils.banner_command_utils import display_banner
-from consortium.client.utils.config_utils import load_aliases_from_json_file
 from consortium.client.utils.environment_utils import (
     print_containerized_working_directory_notice,
 )
@@ -54,9 +53,7 @@ class Client:
         self._client_sessions_service = client_singletons.client_sessions_service
         self._client_config = client_config
         try:
-            aliases = load_aliases_from_json_file(
-                path=client_config_module.ALIASES_JSON_FILE
-            )
+            aliases = client_config_module.load_aliases()
         except ConfigLoadError as exc:
             print_error(f"Failed to load client aliases. {exc}")
             aliases = {}
