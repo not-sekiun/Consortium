@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
-import os
 import pathlib
 import sys
 from typing import TYPE_CHECKING
@@ -72,57 +70,34 @@ class CLIContext:
         A missing default file yields default values (so only the environment can
         supply a database); a missing explicitly requested file is an error.
         """
-        from pydantic import ValidationError
-
         from consortium.cli.output import CLIUsageError
-        from consortium.server.models.server_models import ServerConfigModel
-        from consortium.server.utils import format_validation_error
+        from consortium.server.exceptions.infrastructure_exceptions.config_exceptions import (
+            ServerConfigLoadError,
+        )
+        from consortium.server.server_config import load_server_config
+        from consortium.server.services.paths_service import (
+            SERVER_CONFIG_FILE_NAME,
+            default_server_data_directory,
+        )
 
-        explicit = self._server_config_path is not None
-        path = self._server_config_path
-        if path is None:
-            server_data_directory = (
-                self._server_data_directory
-                if self._server_data_directory is not None
-                else pathlib.Path(__file__).resolve().parents[2] / "data" / "server"
-            )
-            path = server_data_directory / "server_config.json"
-        json_data: dict = {}
-        try:
-            with open(path, encoding="utf-8") as file:
-                json_data = json.load(file)
-        except FileNotFoundError:
-            if explicit:
-                raise CLIUsageError(
-                    f"Server configuration file '{path}' does not exist."
-                ) from None
-        except (OSError, json.JSONDecodeError) as exc:
-            raise CLIUsageError(
-                f"Could not read server configuration file '{path}': {exc}"
-            ) from None
-        if not isinstance(json_data, dict):
-            raise CLIUsageError(
-                f"Server configuration file '{path}' must contain a JSON object."
-            )
-        database_url = os.environ.get("CONSORTIUM_DATABASE_URL") or json_data.get(
-            "database", None
+        # The default path comes from the paths_service module's plain values, the same
+        # way start_server.py gets it, not from `self.paths_service`. Config loading runs
+        # before `build_server_services`, which constructs its own `PathsService`;
+        # building one here as well would create a second instance and remove the log
+        # sinks early.
+        server_data_directory = (
+            self._server_data_directory
+            if self._server_data_directory is not None
+            else default_server_data_directory()
         )
         try:
-            return ServerConfigModel(
-                local_host=json_data.get("local_host", "0.0.0.0"),
-                local_port=json_data.get("local_port", 9999),
-                remote_host_whitelist=json_data.get("remote_host_whitelist", []),
-                remote_host_blacklist=json_data.get("remote_host_blacklist", []),
-                server_header=json_data.get("server_header", None),
-                ssl_keyfile=json_data.get("ssl_keyfile", None),
-                ssl_certfile=json_data.get("ssl_certfile", None),
-                database=database_url,
+            return load_server_config(
+                self._server_config_path
+                or server_data_directory / SERVER_CONFIG_FILE_NAME,
+                missing_ok=self._server_config_path is None,
             )
-        except ValidationError as exc:
-            raise CLIUsageError(
-                f"Server configuration file '{path}' is invalid:\n"
-                f"{format_validation_error(exc)}"
-            ) from None
+        except ServerConfigLoadError as exc:
+            raise CLIUsageError(exc.message) from None
 
     def get_server_services(self) -> ServerServices:
         if self._server_services is None:

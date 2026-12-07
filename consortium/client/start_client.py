@@ -7,46 +7,26 @@ from loguru import logger
 
 from consortium.client.client import Client
 from consortium.client.client_config import (
-    CLIENT_CONFIG_JSON_FILE,
     CONSORTIUM_ROOT,
-    LOGGING_CONFIG_JSON_FILE,
     get_client_release,
+    load_client_config,
+    load_client_logging_config,
 )
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
-from consortium.client.models.client_models import ClientConfig
-from consortium.client.models.logging_models import LoggingConfigModel
-from consortium.client.utils.config_utils import load_config_model_from_json_file
 from consortium.client.utils.logging_utils import log_formatter
 from consortium.client.utils.printer_utils import console, print_error, print_info
 
 
 async def _start_client(arguments: argparse.Namespace) -> None:
     try:
-        client_config = load_config_model_from_json_file(
-            path=(
-                CLIENT_CONFIG_JSON_FILE
-                if arguments.client_config is None
-                else arguments.client_config
-            ),
-            model=ClientConfig,
-            description="client configuration",
-        )
-        logging_config = load_config_model_from_json_file(
-            path=(
-                LOGGING_CONFIG_JSON_FILE
-                if arguments.logging_config is None
-                else arguments.logging_config
-            ),
-            model=LoggingConfigModel,
-            description="logging configuration",
+        client_config = load_client_config(arguments.client_config)
+        logging_config = load_client_logging_config(
+            arguments.logging_config, debug=arguments.debug
         )
         get_client_release()
     except ConfigLoadError as exc:
         print(f"Failed to start client. {exc}")
         return
-
-    if arguments.debug:
-        logging_config.level = "DEBUG"
 
     if logging_config.log_file is not None:
         path = pathlib.Path(logging_config.log_file)

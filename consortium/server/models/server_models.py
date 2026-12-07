@@ -9,11 +9,11 @@ from consortium.server.models.config_path_types import ProjectFilePath
 class ServerConfigModel(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    local_host: str
-    local_port: int
-    remote_host_whitelist: Sequence[str]
-    remote_host_blacklist: Sequence[str]
-    server_header: str | None
+    local_host: str = "0.0.0.0"
+    local_port: int = 9999
+    remote_host_whitelist: Sequence[str] = ()
+    remote_host_blacklist: Sequence[str] = ()
+    server_header: str | None = None
     # Relative paths are resolved from the project root before file validation.
     ssl_keyfile: ProjectFilePath | None = None
     ssl_certfile: ProjectFilePath | None = None

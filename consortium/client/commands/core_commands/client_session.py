@@ -4,7 +4,7 @@ from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 from pydantic import SecretStr
 
 import consortium.client.client_singletons as client_singletons
-from consortium.client.client_config import CLIENT_CONFIG_JSON_FILE
+from consortium.client.client_config import CLIENT_CONFIG_JSON_FILE, load_client_config
 from consortium.client.client_session import ClientSession
 from consortium.client.exceptions.client_session_exceptions import (
     BaseClientSessionError,
@@ -13,7 +13,6 @@ from consortium.client.exceptions.client_sessions_service_exceptions import (
     ClientSessionNotFoundError,
 )
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
-from consortium.client.models.client_models import ClientConfig
 from consortium.client.models.context_models import (
     AnyContext,
     ConnectedContext,
@@ -38,7 +37,6 @@ from consortium.client.utils.client_session_command_utils import (
     display_client_session_info,
     rename_client_session,
 )
-from consortium.client.utils.config_utils import load_config_model_from_json_file
 from consortium.client.utils.formatter_utils import format_argparse_epilog
 from consortium.client.utils.printer_utils import (
     print_error,
@@ -274,11 +272,7 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
         config_data = {}
         if config_path is not None:
             try:
-                client_config = load_config_model_from_json_file(
-                    path=config_path,
-                    model=ClientConfig,
-                    description="client configuration",
-                )
+                client_config = load_client_config(config_path)
                 config_data = client_config.model_dump()
             except ConfigLoadError as exc:
                 print_error(str(exc))

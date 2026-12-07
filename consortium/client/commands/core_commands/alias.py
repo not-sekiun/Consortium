@@ -14,7 +14,6 @@ from consortium.client.models.interpreter_signal_models import (
 from consortium.client.repl_interface.base_command import (
     BaseCommand,
 )
-from consortium.client.utils.config_utils import load_aliases_from_json_file
 from consortium.client.utils.formatter_utils import format_argparse_epilog
 from consortium.client.utils.printer_utils import (
     console,
@@ -59,7 +58,7 @@ class AliasCommand(BaseCommand[AnyContext]):
             else parsed_args.path
         )
         try:
-            loaded_aliases = load_aliases_from_json_file(path=path)
+            loaded_aliases = client_config.load_aliases(path)
         except ConfigLoadError as exc:
             print_error(str(exc))
             return ContinueSignal()
@@ -71,7 +70,7 @@ class AliasCommand(BaseCommand[AnyContext]):
 
     @staticmethod
     def _write_aliases_to_alias_file(aliases: dict[str, Alias]) -> None:
-        aliases = {
+        aliases_data = {
             "local_aliases": {
                 alias: alias_obj.command
                 for alias, alias_obj in aliases.items()
@@ -84,7 +83,7 @@ class AliasCommand(BaseCommand[AnyContext]):
             },
         }
         with open(client_config.ALIASES_JSON_FILE, "w") as file:
-            file.write(json.dumps(aliases, indent=4))
+            file.write(json.dumps(aliases_data, indent=4))
 
     @staticmethod
     def _handle_list_sub_command(aliases: dict[str, Alias]) -> InterpreterSignal:

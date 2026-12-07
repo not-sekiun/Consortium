@@ -1,29 +1,30 @@
 import argparse
 import asyncio
-import json
-import os
 import pathlib
-
-from pydantic import ValidationError
 
 import consortium.server.server_component_dependency_syncer as server_component_dependency_syncer
 import consortium.server.server_reloader as server_reloader
+from consortium.server.exceptions.infrastructure_exceptions.config_exceptions import (
+    LoggingConfigLoadError,
+    ServerConfigLoadError,
+)
 from consortium.server.exceptions.service_exceptions.logging_service_exceptions import (
     LoggingServiceError,
 )
-from consortium.server.models.logging_models import LoggingConfigModel
-from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
+from consortium.server.server_config import load_logging_config, load_server_config
 from consortium.server.server_services import build_server_services
-from consortium.server.utils import format_validation_error
+from consortium.server.services.paths_service import (
+    LOGGING_CONFIG_FILE_NAME,
+    SERVER_CONFIG_FILE_NAME,
+    default_server_data_directory,
+)
 
 
 async def _start_server(arguments: argparse.Namespace) -> None:
     await server_component_dependency_syncer.main()
 
-    # Resolve necessary file and directory paths first. We dont do this through the
-    # `PathsService` because that service depends on the logging service being
-    # initialized first, which we are doing here.
+    # The reloader re-runs the entry point script, so it needs the project root.
     consortium_root = pathlib.Path(__file__).parents[2]
 
     # First thing we check is if reloading is enabled. If the reload flag is set, we
@@ -36,91 +37,23 @@ async def _start_server(arguments: argparse.Namespace) -> None:
         server_reloader.main(consortium_root=consortium_root)
         return
 
-    # Configure server from configuration file.
-    if arguments.server_config is None:
-        # Use relative pathing from the module to allow directory independent
-        # invocation.
-        server_config_filepath = (
-            consortium_root / "data" / "server" / "server_config.json"
-        )
-    else:
-        server_config_filepath = arguments.server_config
+    # Default config paths come from the paths_service module's plain values, not from
+    # a `PathsService` instance: constructing the service logs, and logging is not
+    # configured until the logging config below has been loaded (see the comment at the
+    # top of paths_service.py). `build_server_services` builds the service afterwards.
+    server_data_directory = default_server_data_directory()
+    server_config_path = (
+        arguments.server_config or server_data_directory / SERVER_CONFIG_FILE_NAME
+    )
+    logging_config_path = (
+        arguments.logging_config or server_data_directory / LOGGING_CONFIG_FILE_NAME
+    )
 
     try:
-        with open(server_config_filepath) as file:
-            json_data = json.load(file)
-        # Allow container deployments (such as docker-compose.yml) to point the server
-        # at a sidecar database without editing the shared server_config.json file.
-        database_url = os.environ.get("CONSORTIUM_DATABASE_URL") or json_data.get(
-            "database", None
-        )
-        server_config = ServerConfigModel(
-            local_host=json_data.get("local_host", "0.0.0.0"),
-            local_port=json_data.get("local_port", 9999),
-            remote_host_whitelist=json_data.get("remote_host_whitelist", []),
-            remote_host_blacklist=json_data.get("remote_host_blacklist", []),
-            server_header=json_data.get("server_header", None),
-            ssl_keyfile=json_data.get("ssl_keyfile", None),
-            ssl_certfile=json_data.get("ssl_certfile", None),
-            database=database_url,
-        )
-    except FileNotFoundError:
-        print(
-            f"Failed to start server. Could not find the server configuration file at "
-            f"the provided file path '{server_config_filepath}'.",
-        )
-        return
-    except PermissionError:
-        print(
-            "Failed to start server. Permission denied when attempting to read the "
-            f"server configuration file at '{server_config_filepath}'.",
-        )
-        return
-    except ValidationError as exc:
-        print(
-            f"Failed to start server. The provided server configuration file "
-            f"'{server_config_filepath}' does not adhere to the expected server "
-            f"configuration JSON file schema:\n{format_validation_error(exc)}",
-        )
-        return
-
-    # Configure logging from configuration file.
-    if arguments.logging_config is None:
-        logging_config_filepath = (
-            consortium_root / "data" / "server" / "logging_config.json"
-        )
-    else:
-        logging_config_filepath = arguments.logging_config
-
-    try:
-        with open(logging_config_filepath) as file:
-            json_data = json.load(file)
-        logging_config = LoggingConfigModel(
-            level="DEBUG" if arguments.debug else json_data.get("level", "INFO"),
-            log_file=json_data.get("log_file"),
-            rotation=json_data.get("rotation", None),
-            retention=json_data.get("retention", 1),
-            colorize=json_data.get("colorize", True),
-            log_secrets=json_data.get("log_secrets", False),
-        )
-    except FileNotFoundError:
-        print(
-            f"Failed to start server. Could not find the logging configuration file at "
-            f"the provided file path '{logging_config_filepath}'.",
-        )
-        return
-    except PermissionError:
-        print(
-            "Failed to start server. Permission denied when attempting to read the "
-            f"logging configuration file at '{logging_config_filepath}'.",
-        )
-        return
-    except ValidationError as exc:
-        print(
-            f"Failed to start server. The provided logging configuration file "
-            f"'{logging_config_filepath}' does not adhere to the expected logging "
-            f"configuration file JSON schema:\n{format_validation_error(exc)}",
-        )
+        server_config = load_server_config(server_config_path)
+        logging_config = load_logging_config(logging_config_path, debug=arguments.debug)
+    except (ServerConfigLoadError, LoggingConfigLoadError) as exc:
+        print(f"Failed to start server. {exc.message}")
         return
 
     try:
@@ -136,7 +69,8 @@ async def _start_server(arguments: argparse.Namespace) -> None:
     except LoggingServiceError as exc:
         print(
             f"Failed to start server. The provided logging configuration file "
-            f"'{logging_config_filepath}' contains invalid values: {exc}",
+            f"'{logging_config_path}' "
+            f"contains invalid values: {exc}",
         )
         return
 
