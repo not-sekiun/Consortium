@@ -44,20 +44,39 @@ By default the client reads its connection details from
 | `remote_port` | The remote host port that the client will connect to.                              | `9999`        |
 
 !!! important
-    The `username` and `password` must correspond to an existing user account in the
-    server's SQL database. A new database has no accounts; see
+    The `username` and `password` must correspond to an existing user account on the
+    server. A new persistent database has no accounts unless you created one during
+    installation; see
     [Creating the first account](../server-usage/user-accounts.md#creating-the-first-account).
+    When the server runs on an in-memory database, it creates `admin` with password
+    `admin` by default.
 
-To use a configuration file from a different location, pass `-c/--client-config`:
+Individual connection fields and configuration files can be overridden on the command line
+without editing `data/client/client_config.json`:
+
+| Flag                      | Description                                                                                                    |
+|---------------------------|----------------------------------------------------------------------------------------------------------------|
+| `-c`, `--client-config`   | Path to a custom client configuration file.                                                                    |
+| `-l`, `--logging-config`  | Path to a custom logging configuration file.                                                                   |
+| `-d`, `--debug`           | Raise the log level to `DEBUG` for this run.                                                                   |
+| `--username <username>`   | Username to log in as (overrides `username`).                                                                  |
+| `--password [<password>]` | Password to log in with (overrides `password`). With no value, reads standard input or prompts in a terminal.  |
+| `--host <host>`           | Server address to connect to (overrides `remote_host`).                                                        |
+| `--port <port>`           | Server port to connect to (overrides `remote_port`).                                                           |
 
 ```shell
 uv run consortium.py client -c path/to/custom_client_config.json
+uv run consortium.py client --host 10.0.0.5 --username alice --password
 ```
 
-Pass `--debug` to raise the log level to `DEBUG`. Client logs are written to
-`data/client/logs/`. At `DEBUG` the client logs one line per REST request with its method,
-URL, status, response length and duration, never the request or response body. Passwords
-are never logged; see
+!!! warning
+    Passing `--password <value>` exposes the password through shell history and process
+    listings. Prefer a bare `--password` (which prompts without echoing in a terminal, or
+    reads the first line of standard input when piped).
+
+Client logs are written to `data/client/logs/`. At `DEBUG` the client logs one line per
+REST request with its method, URL, status, response length and duration, never the request
+or response body. Passwords are never logged; see
 [Passwords and secrets in logs](../server-usage/logging.md#passwords-and-secrets-in-logs).
 
 If the initial connection succeeds the client opens in the **Home** interpreter. If it

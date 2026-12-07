@@ -34,25 +34,30 @@ should bind to.
 | `server_header`         | The value sent in the HTTP header `Server` whenever the server responds to a request. | `null`        |
 | `ssl_keyfile`           | Path to the TLS private key file.                                                     | `null`        |
 | `ssl_certfile`          | Path to the TLS certificate file.                                                     | `null`        |
-| `database`              | SQLAlchemy async database URL, overridden by a non-empty `CONSORTIUM_DATABASE_URL`.   | `null` when omitted; the shipped file uses the PostgreSQL URL above. |
+| `database`              | SQLAlchemy async database URL, overridden by `CONSORTIUM_DATABASE_URL` or `-db`/`--database`. | `null` when omitted; the shipped file uses the PostgreSQL URL above. |
 
 ## Database
 
 The shipped configuration connects to PostgreSQL at `127.0.0.1:5432`, using `consortium`
 as the role, password, and database name. A non-empty `CONSORTIUM_DATABASE_URL`
 environment variable takes precedence over the `database` field, including when a custom
-configuration file is selected with `--server-config`.
+configuration file is selected with `--server-config`. Passing `-db`/`--database` on the
+command line takes precedence over both; passing it with no URL selects an in-memory
+SQLite database.
 
 !!! warning
-    When `database` is `null` or omitted (and no environment override is set), or connecting
-    to or initializing the configured database fails, the server logs a warning and falls
-    back to an in-memory `sqlite+aiosqlite` database. Its data does not persist across
-    restarts. Like any new database it holds the default roles and no user accounts, and
-    `consortium account` cannot reach it to create one, so nobody can log in.
+    When `database` is `null` or omitted (and no environment or command line override is
+    set), when an in-memory SQLite URL or bare `-db`/`--database` is passed, or when
+    connecting to or initializing the configured database fails, the server runs on an
+    in-memory `sqlite+aiosqlite` database whose data does not persist across restarts.
+    Because `consortium account` cannot reach an in-memory database, the server creates an
+    `ADMIN` account in it at startup (`admin` / `admin` by default, or the account given
+    with `--admin-username` and `--admin-password`) and logs its username.
 
-When the server creates a new database it adds the default roles (see
-[Roles and Permissions](roles-and-permissions.md#default-roles)) and no user accounts. See
-[User Accounts](user-accounts.md#creating-the-first-account) to create the first one.
+When the server starts against a persistent database it adds the default roles if they are
+missing (see [Roles and Permissions](roles-and-permissions.md#default-roles)) and no user
+accounts. See [User Accounts](user-accounts.md#creating-the-first-account) to create the
+first one.
 
 ## HTTPS
 
@@ -63,11 +68,17 @@ regardless of the directory from which the server is started.
 Configured TLS paths must point to existing files and are validated when the configuration
 is loaded.
 
-## Custom configuration file
+## Custom configuration and command line overrides
 
-To load a server configuration file from a different location, use the `-s/--server-config`
+To load a server configuration file from a different location, use the `-s`/`--server-config`
 flag when starting the server.
 
 ```shell
 uv run consortium.py server -s path/to/custom_server_config.json
 ```
+
+Individual fields of `server_config.json` can also be overridden from the command line
+without editing the file (see
+[Server Usage Overview](server-usage-overview.md#command-line-options)). Relative paths
+passed to `--ssl-keyfile` and `--ssl-certfile` are resolved against your current working
+directory rather than the project root.

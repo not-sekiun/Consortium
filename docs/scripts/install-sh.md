@@ -4,8 +4,9 @@
 [manual install](../getting-started/installation.md#manual-install) of Consortium on
 Debian based Linux and on macOS. It checks what is already present, reports what is
 missing, prints the exact commands it intends to run, asks for permission, installs the
-missing pieces with the platform's package manager, and then offers to install the
-framework and bundled component dependencies with `uv sync --all-packages`.
+missing pieces with the platform's package manager, and then offers to set up the default
+PostgreSQL database, install dependencies with `uv sync --all-packages`, and create an
+initial administrator account.
 
 The script only ever adds tools. It does not upgrade, reconfigure, or remove anything that
 is already installed.
@@ -44,8 +45,8 @@ root altogether.
 
 Without `--yes`, a run whose input is not a terminal (a pipeline, a provisioning step)
 declines every prompt rather than hanging on one. Declining the missing-prerequisites
-prompt exits `1`; declining optional database setup or dependency sync does not cause
-failure.
+prompt exits `1`; declining optional database setup, dependency sync, or account creation
+does not cause failure.
 
 ## What it checks for
 
@@ -159,11 +160,23 @@ installs the framework dependencies along with the dependencies of every bundled
 component. Declining leaves you to run it yourself before starting the server. See
 [Installing Component Dependencies](../getting-started/installation.md#installing-component-dependencies).
 
+Once the database is set up, the script offers to create an administrator account: an
+account `admin` with the `ADMIN` role and a generated password, in the database that
+`data/server/server_config.json` names. It saves the username and password in
+`data/client/client_config.json`, so `uv run consortium.py client` logs in without further
+setup. If the account already exists, nothing is changed. Without this step, create an
+account yourself (see [Creating the first
+account](../server-usage/user-accounts.md#creating-the-first-account)).
+
+When PostgreSQL is not running, the server falls back to an in-memory database holding the
+account `admin` with password `admin`, which the shipped client configuration already uses.
+Run the script again once PostgreSQL is running to set up its database and account.
+
 ## Exit codes
 
 | Mode | Code | Meaning |
 |------|------|---------|
-| Normal | `0` | Required tools are present; sync succeeded, was declined, or was skipped. Optional database setup may be declined. |
+| Normal | `0` | Required tools are present; sync succeeded, was declined, or was skipped. Optional database and account setup may be declined. |
 | Normal | `1` | The platform is unsupported, an option is unknown, the missing-prerequisites prompt was declined, a required tool remains missing, or an attempted sync failed. |
 | `--check-only` | `0` | All required tools and services are present. |
 | `--check-only` | `1` | A required tool or service is missing. |
@@ -172,7 +185,7 @@ component. Declining leaves you to run it yourself before starting the server. S
 
 During normal execution, a PostgreSQL service or Docker engine that remains unavailable
 after the prerequisite steps is a warning rather than a failure. Database setup failures
-are reported but do not change the exit status. Without PostgreSQL reachable, the server
-falls back to an in-memory SQLite database; without Docker, everything except
-containerized agent generators still runs. In `--check-only` mode, either unavailable
-service causes exit `1`.
+and account creation failures are reported but do not change the exit status. Without
+PostgreSQL reachable, the server falls back to an in-memory SQLite database; without
+Docker, everything except containerized agent generators still runs. In `--check-only`
+mode, either unavailable service causes exit `1`.

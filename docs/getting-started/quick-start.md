@@ -26,8 +26,8 @@ This binds the server to the default socket address `0.0.0.0:9999`.
 
 ## Create the first account
 
-A new server has no user accounts. With the server running, create an administrator in a
-separate terminal. The command prompts for a password:
+A new persistent database has no user accounts. With the server running, create an
+administrator in a separate terminal. The command prompts for a password:
 
 === "Manual install"
 
@@ -43,6 +43,12 @@ separate terminal. The command prompts for a password:
 
 Then set the same password in `data/client/client_config.json`, which the client uses to log
 in. See [User Accounts](../server-usage/user-accounts.md) for more.
+
+!!! note
+    You can skip this step if you used the [install script](installation.md#automatic-install)
+    and accepted its account creation prompt (which already created `admin` and saved its
+    password in `data/client/client_config.json`), or if the server is running against an
+    in-memory database (which creates `admin`/`admin` at startup).
 
 To change the bind address, user accounts, roles, or logging, see the
 [Server Usage](../server-usage/server-usage-overview.md) section.

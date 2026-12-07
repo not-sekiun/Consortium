@@ -27,16 +27,46 @@ different aspect of the server and has its own page in this section:
 | `server_config.json`    | Socket address, host allow/deny lists, server header, TLS paths, and database URL. | [Server Configuration](server-configuration.md)               |
 | `logging_config.json`   | Log level, destination, rotation, and retention.              | [Logging](logging.md)                                         |
 
-The server configuration and logging configuration files can be overridden at startup
-with command line flags:
+## Command line options
 
-| Flag                     | Description                                                                                |
-|--------------------------|--------------------------------------------------------------------------------------------|
-| `-s`, `--server-config`  | Path to a custom server configuration file.                                                |
-| `-l`, `--logging-config` | Path to a custom logging configuration file.                                               |
-| `--debug`                | Raise the log level to `DEBUG` for this run.                                               |
-| `--reload`               | Restart the server automatically when files in the framework component directories change. |
+The server configuration file, logging configuration file, and individual configuration
+fields can be overridden at startup with command line flags:
+
+| Flag                       | Description                                                                                |
+|----------------------------|--------------------------------------------------------------------------------------------|
+| `-s`, `--server-config`    | Path to a custom server configuration file.                                                |
+| `-l`, `--logging-config`   | Path to a custom logging configuration file.                                               |
+| `-d`, `--debug`            | Raise the log level to `DEBUG` for this run.                                               |
+| `-r`, `--reload`           | Restart the server automatically when files in the framework component directories change. |
+
+### Server configuration overrides
+
+Each option replaces the matching field of `server_config.json` for this run:
+
+| Flag                     | Field                   | Description                                                                                           |
+|--------------------------|-------------------------|-------------------------------------------------------------------------------------------------------|
+| `--host <address>`       | `local_host`            | Address to bind to.                                                                                   |
+| `--port <port>`          | `local_port`            | Port to bind to.                                                                                      |
+| `--whitelist <host>`     | `remote_host_whitelist` | Remote host allowed to connect; repeat for each host.                                                 |
+| `--blacklist <host>`     | `remote_host_blacklist` | Remote host refused a connection; repeat for each host.                                               |
+| `--server-header <val>`  | `server_header`         | Value of the `Server` HTTP response header.                                                           |
+| `--ssl-keyfile <path>`   | `ssl_keyfile`           | TLS private key file (relative paths are resolved against the current working directory).             |
+| `--ssl-certfile <path>`  | `ssl_certfile`          | TLS certificate file (relative paths are resolved against the current working directory).             |
+| `-db`, `--database [URL]`| `database`              | SQLAlchemy async database URL; overrides `CONSORTIUM_DATABASE_URL`. With no URL, uses an in-memory database. |
+
+### In-memory database account
+
+When the server runs against an in-memory database (either selected directly or entered by
+fallback), it creates an `ADMIN` account at startup: `admin` with password `admin` unless
+these options override it. Both options are ignored on a persistent database (the server
+logs a warning if they are supplied with one).
+
+| Flag                             | Description                                                                                                       |
+|----------------------------------|-------------------------------------------------------------------------------------------------------------------|
+| `--admin-username <username>`    | Username of the `ADMIN` account created in an in-memory database.                                                 |
+| `--admin-password [<password>]`  | Password of that account. With no value, reads the first line of standard input, or prompts twice in a terminal.  |
 
 ```shell
 uv run consortium.py server -s path/to/server_config.json -l path/to/logging_config.json
+uv run consortium.py server --host 127.0.0.1 --port 8443 -db --admin-username ops --admin-password
 ```

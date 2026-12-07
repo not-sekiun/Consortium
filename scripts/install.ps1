@@ -11,7 +11,9 @@
     changing anything, then installs the missing tools with winget. Once PostgreSQL is
     running it offers to create the default 'consortium' role and database, and once the
     prerequisites are in place it offers to run 'uv sync --all-packages' in the
-    repository root to install the framework and bundled component dependencies.
+    repository root to install the framework and bundled component dependencies. With the
+    database set up, it offers to create an ADMIN account 'admin' with a generated
+    password and save it in the client configuration, data\client\client_config.json.
 
 .PARAMETER Yes
     Answer yes to every prompt. Intended for unattended runs.
@@ -615,6 +617,61 @@ function Initialize-PostgresDatabase {
     return $true
 }
 
+# creates the ADMIN account 'admin' with a generated password in the database the server
+# configuration names, then saves the credentials in the client configuration so the
+# client logs in without further setup
+function Initialize-AdminAccount {
+    Write-Heading 'Creating the administrator account'
+
+    if (-not (Get-UsableCommand -Name 'uv')) {
+        Write-Fail 'uv is not available on PATH, skipping account creation'
+        return $false
+    }
+
+    Push-Location -LiteralPath $script:RepoRoot
+    try {
+        $password = (& uv run python -c 'import secrets; print(secrets.token_urlsafe(18))' | Select-Object -Last 1)
+        if ($LASTEXITCODE -ne 0 -or -not $password) {
+            Write-Fail 'could not generate a password'
+            return $false
+        }
+
+        Write-Host '  > uv run consortium.py account create admin --role ADMIN --password' -ForegroundColor DarkGray
+        # the bare --password reads the first line of standard input
+        $password | & uv run consortium.py account create admin --role ADMIN --password | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            Write-Fail "could not create the account 'admin'"
+            Write-Note 'If it already exists, set its password in data\client\client_config.json.'
+            return $false
+        }
+
+        Write-Host '  > save the credentials in data\client\client_config.json' -ForegroundColor DarkGray
+        # windows powershell mangles double quotes in native arguments, so the code uses
+        # single quotes only
+        $saveCode = "import json, os, pathlib; path = pathlib.Path('data/client/client_config.json'); " +
+            "config = json.loads(path.read_text(encoding='utf-8')); " +
+            "config.update(username='admin', password=os.environ['CONSORTIUM_ADMIN_PASSWORD']); " +
+            "path.write_text(json.dumps(config, indent=4) + chr(10), encoding='utf-8')"
+        $env:CONSORTIUM_ADMIN_PASSWORD = $password
+        try {
+            & uv run python -c $saveCode | Out-Host
+        } finally {
+            Remove-Item Env:\CONSORTIUM_ADMIN_PASSWORD
+        }
+        if ($LASTEXITCODE -ne 0) {
+            Write-Fail 'could not save the credentials in data\client\client_config.json'
+            Write-Note 'The account was created; its password could not be saved. Reset it with:'
+            Write-Note 'uv run consortium.py account passwd admin'
+            return $false
+        }
+    } finally {
+        Pop-Location
+    }
+
+    Write-Ok "created ADMIN account 'admin'; its password is saved in data\client\client_config.json"
+    return $true
+}
+
 function Start-DockerDesktop {
     $path = Get-DockerDesktopPath
     if (-not $path) {
@@ -754,10 +811,11 @@ if ($stillMissingTools.Count -gt 0) {
     exit 1
 }
 
+$databaseReady = $false
 if (-not $postgresDown) {
     Write-Host ''
     if (Confirm-Action "Create default PostgreSQL role and database ('consortium') if missing?") {
-        Initialize-PostgresDatabase | Out-Null
+        $databaseReady = Initialize-PostgresDatabase
     } else {
         Write-Note "skipped, create PostgreSQL role/database 'consortium' or update data\server\server_config.json before starting the server"
     }
@@ -772,6 +830,15 @@ if (-not $SkipSync) {
     }
 }
 
+if ($databaseReady) {
+    Write-Host ''
+    if (Confirm-Action "Create an ADMIN account 'admin' and save its credentials in data\client\client_config.json?") {
+        Initialize-AdminAccount | Out-Null
+    } else {
+        Write-Note 'skipped, create an account with: uv run consortium.py account create <username> --role ADMIN'
+    }
+}
+
 Write-Heading 'Result'
 Write-Ok 'all prerequisites are present'
 if ($postgresDown) {
@@ -779,6 +846,9 @@ if ($postgresDown) {
     Write-Note 'Start the PostgreSQL Windows service (for example via services.msc) before'
     Write-Note 'starting the server. Until PostgreSQL is reachable, the server will fall back'
     Write-Note 'to an in-memory SQLite database whose data is not persisted across restarts.'
+    Write-Note 'It holds the account admin/admin, which the shipped client configuration logs'
+    Write-Note 'in with. Run this script again once PostgreSQL is running to set up its'
+    Write-Note 'database and an administrator account.'
 }
 if ($engineDown) {
     Write-Miss 'the Docker engine is not running'

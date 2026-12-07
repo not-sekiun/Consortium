@@ -7,10 +7,11 @@ hold the credentials and roles used to connect over the REST API and Events WebS
 
 ## Creating the first account
 
-A new database has no user accounts, so nobody can log in until you create one. When the
-server creates a new database it logs a reminder to do so. Create the first administrator
-on the server host with the [`consortium account`](../cli-usage/managing-accounts.md)
-command, which writes to the same database the server uses:
+A new persistent database has no user accounts, so nobody can log in until you create one.
+Every time the server starts against a persistent database with no accounts, it logs a
+warning with the command to create one. Create the first administrator on the server host
+with the [`consortium account`](../cli-usage/managing-accounts.md) command, which writes
+to the same database the server uses:
 
 ```shell
 uv run consortium.py account create admin --role ADMIN
@@ -25,11 +26,12 @@ docker compose exec server python /consortium/consortium.py account create admin
 The command prompts for the password. Once an administrator exists, further accounts can
 also be created from the client with `user_account create`.
 
-!!! warning
-    If the server falls back to an in-memory database (see
-    [Server Configuration](server-configuration.md#database)), that database also starts
-    with no accounts and `consortium account` cannot reach it, so nobody can log in.
-    Configure a persistent database instead.
+!!! note
+    An in-memory database (whether selected with `-db`/`--database` or entered by fallback;
+    see [Server Configuration](server-configuration.md#database)) starts empty every time
+    and cannot be reached by `consortium account`, so the server creates an `ADMIN` account
+    in it at startup: `admin` with password `admin`, or the credentials given with
+    `--admin-username` and `--admin-password`. Its data is discarded when the server stops.
 
 ## Account fields
 

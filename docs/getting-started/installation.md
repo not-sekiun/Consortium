@@ -25,11 +25,13 @@ both at the same database. A manual install can also be
 ## Automatic install
 
 The install scripts in `scripts/` carry out a [manual install](#manual-install) for you:
-they install its prerequisites, then Consortium's own dependencies. Each script reports
-what is already present and what is missing, shows the commands it intends to run, and
-installs nothing until you agree. Only missing tools are installed, using **winget** on
-Windows, **apt** on Debian based Linux, and **Homebrew** on macOS, which is installed
-first because macOS does not ship with it.
+they install its prerequisites, offer to provision the default PostgreSQL database,
+install Consortium's dependencies, and offer to create an initial `admin` account with its
+credentials saved in `data/client/client_config.json`. Each script reports what is already
+present and what is missing, shows the commands it intends to run, and installs nothing
+until you agree. Only missing tools are installed, using **winget** on Windows, **apt** on
+Debian based Linux, and **Homebrew** on macOS, which is installed first because macOS does
+not ship with it.
 
 1. Clone the repository and change into it.
     ```shell

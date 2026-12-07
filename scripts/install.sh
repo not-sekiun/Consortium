@@ -97,7 +97,8 @@ Usage: install.sh [options]
 
 Installs the prerequisites for a manual Consortium install: Python 3.14+, Git, uv,
 PostgreSQL and Docker. Uses apt on Debian based Linux and Homebrew on macOS, installing
-Homebrew first when it is not present.
+Homebrew first when it is not present. Once PostgreSQL is set up it offers to create an
+ADMIN account 'admin' with a generated password and save it in the client configuration.
 
 Options:
   -y, --yes         Answer yes to every prompt (unattended run).
@@ -607,6 +608,43 @@ setup_postgres_database() {
     return 0
 }
 
+# creates the ADMIN account 'admin' with a generated password in the database the server
+# configuration names, then saves the credentials in the client configuration so the
+# client logs in without further setup
+setup_admin_account() {
+    heading 'Creating the administrator account'
+    load_uv_path
+    if ! command -v uv >/dev/null 2>&1; then
+        fail 'uv is not available on PATH, skipping account creation'
+        return 1
+    fi
+    if ! password=$(cd "$REPO_ROOT" && uv run python -c 'import secrets; print(secrets.token_urlsafe(18))') || [ -z "$password" ]; then
+        fail 'could not generate a password'
+        return 1
+    fi
+    run_echo 'uv run consortium.py account create admin --role ADMIN --password'
+    if ! (cd "$REPO_ROOT" && printf '%s\n' "$password" | uv run consortium.py account create admin --role ADMIN --password); then
+        fail "could not create the account 'admin'"
+        note 'If it already exists, set its password in data/client/client_config.json.'
+        return 1
+    fi
+    run_echo 'save the credentials in data/client/client_config.json'
+    if ! (cd "$REPO_ROOT" && CONSORTIUM_ADMIN_PASSWORD="$password" uv run python -c '
+import json, os, pathlib
+path = pathlib.Path("data/client/client_config.json")
+config = json.loads(path.read_text(encoding="utf-8"))
+config.update(username="admin", password=os.environ["CONSORTIUM_ADMIN_PASSWORD"])
+path.write_text(json.dumps(config, indent=4) + "\n", encoding="utf-8")
+'); then
+        fail 'could not save the credentials in data/client/client_config.json'
+        note 'The account was created; its password could not be saved. Reset it with:'
+        note 'uv run consortium.py account passwd admin'
+        return 1
+    fi
+    ok "created ADMIN account 'admin'; its password is saved in data/client/client_config.json"
+    return 0
+}
+
 sync_dependencies() {
     heading 'Installing Consortium dependencies'
     load_uv_path
@@ -723,10 +761,15 @@ if [ -n "$still_missing" ]; then
     exit 1
 fi
 
+DATABASE_READY=0
 if [ "$(status_of postgresd)" = "ok" ]; then
     printf '\n'
     if confirm "Create default PostgreSQL role and database ('consortium') if missing?"; then
-        setup_postgres_database || note "skipped database setup; create role and database 'consortium' manually or update data/server/server_config.json"
+        if setup_postgres_database; then
+            DATABASE_READY=1
+        else
+            note "skipped database setup; create role and database 'consortium' manually or update data/server/server_config.json"
+        fi
     else
         note "skipped, create PostgreSQL role/database 'consortium' or update data/server/server_config.json before starting the server"
     fi
@@ -741,6 +784,15 @@ if [ "$SKIP_SYNC" -eq 0 ]; then
     fi
 fi
 
+if [ "$DATABASE_READY" -eq 1 ]; then
+    printf '\n'
+    if confirm "Create an ADMIN account 'admin' and save its credentials in data/client/client_config.json?"; then
+        setup_admin_account || true
+    else
+        note "skipped, create an account with: uv run consortium.py account create <username> --role ADMIN"
+    fi
+fi
+
 heading 'Result'
 ok 'all prerequisites are present'
 if [ "$(status_of postgresd)" != "ok" ]; then
@@ -751,7 +803,10 @@ if [ "$(status_of postgresd)" != "ok" ]; then
         note 'Start it with: sudo systemctl start postgresql'
     fi
     note 'Until PostgreSQL is running and reachable, the server will fall back to an'
-    note 'in-memory SQLite database whose data is not persisted across restarts.'
+    note 'in-memory SQLite database whose data is not persisted across restarts. It holds'
+    note "the account admin/admin, which the shipped client configuration logs in with."
+    note 'Run this script again once PostgreSQL is running to set up its database and an'
+    note 'administrator account.'
 fi
 if [ "$(status_of dockerd)" != "ok" ]; then
     miss "the Docker engine is $(detail_of dockerd)"
