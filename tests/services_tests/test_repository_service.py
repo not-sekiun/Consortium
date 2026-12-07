@@ -2,7 +2,6 @@ import json
 import pathlib
 import shutil
 import uuid
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -17,6 +16,8 @@ from consortium.server.exceptions.service_exceptions.repository_service_exceptio
     ResourceIDReservationNotFoundError,
     ResourceNotFoundError,
 )
+from consortium.server.models.logging_models import LoggingConfigModel
+from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server_services import ComponentServices, build_server_services
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.repository_service import RepositoryService
@@ -690,10 +691,14 @@ def test_delete_after_non_reconciling_load_preserves_unrelated_missing_record(
 
 
 def test_build_server_services_exposes_repository_services(tmp_path: pathlib.Path):
+    # Startup path validation requires the role permissions file in the data directory.
+    shutil.copy2(
+        PathsService().role_permissions_json_file, tmp_path / "role_permissions.json"
+    )
     services = build_server_services(
-        logging_service=MagicMock(),
-        paths_service=PathsService(server_data_directory=tmp_path),
-        database_engine=MagicMock(),
+        server_config=ServerConfigModel(),
+        logging_config=LoggingConfigModel(level="CRITICAL"),
+        server_data_directory=tmp_path,
     )
 
     for kind in ("payloads", "assets", "artifacts"):

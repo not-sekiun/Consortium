@@ -28,6 +28,12 @@ nav = [
         "server-usage/roles-and-permissions.md",
         "server-usage/logging.md"
     ] },
+    { "CLI Usage" = [
+        "cli-usage/cli-usage-overview.md",
+        "cli-usage/managing-components.md",
+        "cli-usage/managing-repositories.md",
+        "cli-usage/managing-accounts.md"
+    ] },
     { "Client Usage" = [
         "client-usage/client-usage-overview.md",
         "client-usage/running-the-client-in-docker.md",
@@ -100,6 +106,7 @@ nav = [
                 "framework-api/plugins/building-a-plugin/project-setup.md",
                 "framework-api/plugins/building-a-plugin/plugin-metadata.md",
                 "framework-api/plugins/building-a-plugin/plugin-startup.md",
+                "framework-api/plugins/building-a-plugin/plugin-http-endpoints.md",
                 "framework-api/plugins/building-a-plugin/plugin-running-loop.md",
                 "framework-api/plugins/building-a-plugin/plugin-shutdown.md",
                 "framework-api/plugins/building-a-plugin/plugin-error-handling.md",
@@ -213,8 +220,6 @@ nav = [
         "scripts/scripts-overview.md",
         "scripts/install-ps1.md",
         "scripts/install-sh.md",
-        "scripts/manage-components.md",
-        "scripts/manage-repository.md",
         "scripts/generate-distilled-mitre-attack-data.md"
     ] },
 ]

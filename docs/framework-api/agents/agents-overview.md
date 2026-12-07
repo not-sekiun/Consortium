@@ -78,8 +78,9 @@ class AgentTemplate(BaseAgentTemplate):
 
     Rather than creating these files by hand, you can generate a ready-to-edit agent
     profile (directory, `manifest.json`, and commented `agent_type.py`,
-    `agent_generator.py`, and `agent_template.py` files) with the **Create** action of the
-    [component manager](../../scripts/manage-components.md) (`manage_components.py`). This
+    `agent_generator.py`, and `agent_template.py` files) with
+    `consortium component create agent <name>` (see
+    [Managing Components](../../cli-usage/managing-components.md#creating-a-component)). This
     section is still worth reading to understand what the generated files do.
 
 Each agent profile lives in its own directory under `consortium/components/agents/`:
