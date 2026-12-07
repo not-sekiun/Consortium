@@ -44,7 +44,9 @@ def add_interactive_option(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def add_password_option(parser: argparse.ArgumentParser, flag: str, help: str) -> None:
+def add_password_option(
+    parser: argparse._ActionsContainer, flag: str, help: str
+) -> None:
     # A bare flag must not be followed by a positional argument, which argparse would
     # take as the password.
     parser.add_argument(

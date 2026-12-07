@@ -5,6 +5,7 @@ from collections.abc import Iterator
 
 import httpx2
 import pytest
+from pydantic import SecretStr
 
 from consortium.framework.agents.agent_message_models import RegistrationMessageModel
 from consortium.server.api import login_api, websockets_api
@@ -98,11 +99,16 @@ async def app(
     )
     server = Server(
         services=server_services,
+        in_memory_admin_username="admin",
+        in_memory_admin_password=SecretStr("admin"),
     )
     app = server._prepare_app()
     try:
         await server._server_startup_procedure()
-        await create_test_accounts(services=server_services)
+        # Startup created admin/admin in the in-memory database, the test admin account.
+        await create_test_accounts(
+            services=server_services, usernames=("operator", "spectator")
+        )
         server_services.app_service.freeze()
         async with app.router.lifespan_context(app):
             yield app

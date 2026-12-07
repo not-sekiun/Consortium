@@ -7,6 +7,7 @@ import pytest
 import schemathesis
 import schemathesis.python.asgi as schemathesis_asgi
 from anyio.from_thread import BlockingPortal, start_blocking_portal
+from pydantic import SecretStr
 
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
@@ -97,6 +98,8 @@ def fuzz_server(
 
     server = Server(
         services=services,
+        in_memory_admin_username="admin",
+        in_memory_admin_password=SecretStr("admin"),
     )
 
     lifespan_stack = contextlib.AsyncExitStack()
@@ -104,7 +107,10 @@ def fuzz_server(
     async def _start_and_authenticate() -> tuple[Any, str]:
         app = server._prepare_app()
         await server._server_startup_procedure()
-        await create_test_accounts(services=services)
+        # Startup created admin/admin in the in-memory database, the test admin account.
+        await create_test_accounts(
+            services=services, usernames=("operator", "spectator")
+        )
         services.app_service.freeze()
         await lifespan_stack.enter_async_context(app.router.lifespan_context(app))
         # The auth middleware guards every route (including /openapi.json), so a bearer

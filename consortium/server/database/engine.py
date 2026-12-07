@@ -5,7 +5,7 @@ from loguru import logger
 from pydantic import ValidationError
 from sqlalchemy import event, insert, inspect
 from sqlalchemy.engine import URL, make_url
-from sqlalchemy.exc import StatementError
+from sqlalchemy.exc import ArgumentError, StatementError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -78,7 +78,7 @@ def _get_engine(connection_string: str | None = None) -> AsyncEngine:
         return _create_in_memory_engine()
 
     try:
-        if _is_in_memory_sqlite_url(url=make_url(connection_string)):
+        if is_in_memory_sqlite_url(url=connection_string):
             _logger.info(
                 "Using an in-memory aiosqlite database; data will not persist across "
                 "restarts."
@@ -129,23 +129,22 @@ async def _populate_database(engine: AsyncEngine) -> None:
             )
     if is_new_database:
         _logger.info(
-            "Initialized new database with {} default role(s) and no user accounts. "
-            "Create the first account with `consortium account create`.",
-            len(DEFAULT_ROLES),
+            "Initialized new database with {} default role(s).", len(DEFAULT_ROLES)
         )
 
 
-def _is_in_memory_sqlite_url(url: URL) -> bool:
-    # SQLite treats an empty database path as `:memory:`.
-    return url.drivername == "sqlite+aiosqlite" and url.database in (
+def is_in_memory_sqlite_url(url: str | URL) -> bool:
+    # SQLite treats an empty database path as `:memory:`. A URL that cannot be parsed
+    # names no database at all.
+    try:
+        parsed = make_url(url)
+    except ArgumentError:
+        return False
+    return parsed.drivername == "sqlite+aiosqlite" and parsed.database in (
         None,
         "",
         ":memory:",
     )
-
-
-def _is_in_memory_sqlite(engine: AsyncEngine) -> bool:
-    return _is_in_memory_sqlite_url(url=engine.url)
 
 
 async def _initialize_persistent_database(
@@ -164,7 +163,7 @@ async def _initialize_persistent_database(
             "Failed to create the database engine from the configured connection "
             f"string ({_format_sanitized_error(exc=exc)})."
         ) from exc
-    if _is_in_memory_sqlite(engine=engine):
+    if is_in_memory_sqlite_url(url=engine.url):
         await engine.dispose()
         raise PersistentDatabaseUnavailableError(
             "The configured database is an in-memory database. Changes would be "
@@ -208,7 +207,7 @@ async def initialize_database(
             connection_string=connection_string,
         )
     engine = _get_engine(connection_string=connection_string)
-    using_in_memory = _is_in_memory_sqlite(engine=engine)
+    using_in_memory = is_in_memory_sqlite_url(url=engine.url)
     try:
         await _populate_database(engine=engine)
         return engine

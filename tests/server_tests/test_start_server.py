@@ -1,10 +1,14 @@
 import argparse
 import asyncio
+import io
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from loguru import logger
+from pydantic import SecretStr
 
 from consortium.cli.commands import server as server_command
+from consortium.cli.commands.common import PASSWORD_FROM_INPUT
 from consortium.server import start_server
 from consortium.server.exceptions.infrastructure_exceptions.config_exceptions import (
     LoggingConfigLoadError,
@@ -62,7 +66,11 @@ def test_start_server_loads_config_and_handles_load_errors(
         builder.assert_called_once_with(
             server_config=server_config, logging_config=logging_config
         )
-        server_factory.assert_called_once_with(services=builder.return_value)
+        server_factory.assert_called_once_with(
+            services=builder.return_value,
+            in_memory_admin_username="admin",
+            in_memory_admin_password=SecretStr("admin"),
+        )
         server.start_server.assert_awaited_once_with()
 
 
@@ -124,3 +132,58 @@ def test_start_server_passes_command_line_overrides(monkeypatch, tmp_path):
     assert _server_arguments(["--database", "postgresql+asyncpg://db"]).database == (
         "postgresql+asyncpg://db"
     )
+
+
+@pytest.mark.parametrize(
+    ("database", "warns"),
+    [
+        (None, False),
+        ("sqlite+aiosqlite:///:memory:", False),
+        ("postgresql+asyncpg://db/consortium", True),
+    ],
+)
+def test_start_server_passes_in_memory_admin_options(
+    database, warns, monkeypatch, tmp_path
+):
+    arguments = _server_arguments(
+        ["--admin-username", "root", "--admin-password", "hunter2"]
+    )
+    server_config = Mock(database=database)
+    server = Mock(start_server=AsyncMock())
+    server_factory = Mock(return_value=server)
+    monkeypatch.setattr(
+        start_server.server_component_dependency_syncer, "main", AsyncMock()
+    )
+    monkeypatch.setattr(start_server, "default_server_data_directory", lambda: tmp_path)
+    monkeypatch.setattr(
+        start_server, "load_server_config", Mock(return_value=server_config)
+    )
+    monkeypatch.setattr(start_server, "load_logging_config", Mock())
+    monkeypatch.setattr(start_server, "build_server_services", Mock())
+    monkeypatch.setattr(start_server, "Server", server_factory)
+    warnings: list[str] = []
+    sink_id = logger.add(lambda message: warnings.append(str(message)), level="WARNING")
+    try:
+        asyncio.run(start_server._start_server(arguments=arguments))
+    finally:
+        logger.remove(sink_id)
+
+    kwargs = server_factory.call_args.kwargs
+    assert kwargs["in_memory_admin_username"] == "root"
+    assert kwargs["in_memory_admin_password"].get_secret_value() == "hunter2"
+    assert any("only apply to an in-memory database" in w for w in warnings) is warns
+
+
+@pytest.mark.parametrize("reload", [False, True])
+def test_server_command_reads_a_bare_admin_password_from_stdin(reload, monkeypatch):
+    from consortium.cli.main import run
+
+    started = Mock()
+    monkeypatch.setattr(start_server, "main", started)
+    monkeypatch.setattr("sys.stdin", io.StringIO("piped-secret\n"))
+
+    run(argv=["server", "--admin-password", *(["--reload"] if reload else [])])
+
+    # With --reload the server subprocess reads the password itself.
+    expected = PASSWORD_FROM_INPUT if reload else "piped-secret"
+    assert started.call_args.kwargs["arguments"].admin_password == expected

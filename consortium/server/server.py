@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from loguru import logger
+from pydantic import SecretStr
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from consortium.framework._core.components.component_status import State
@@ -44,8 +45,16 @@ from consortium.server.utils import (
 
 
 class Server:
-    def __init__(self, services: ServerServices) -> None:
+    def __init__(
+        self,
+        services: ServerServices,
+        in_memory_admin_username: str,
+        in_memory_admin_password: SecretStr,
+    ) -> None:
+        # The account created on an in-memory database, which starts empty every time.
         self._services = services
+        self._in_memory_admin_username = in_memory_admin_username
+        self._in_memory_admin_password = in_memory_admin_password
         self._status = ServerStatus.STOPPED
         self._logger = logger.bind(
             logger_name="Server", logger_type=LoggerType.SERVER_LOGGER
@@ -222,6 +231,32 @@ class Server:
 
         self._status = ServerStatus.STOPPED
 
+    async def _prepare_user_accounts(self) -> None:
+        user_accounts_service = self._services.user_accounts_service
+        if not self._services.database_service.is_in_memory:
+            if not await user_accounts_service.get_all_user_accounts():
+                self._logger.warning(
+                    "No user accounts exist, so nobody can log in. Create one with "
+                    "`consortium account create <username> --role ADMIN`."
+                )
+            return
+        # A new in-memory database always holds the default roles, ADMIN included.
+        admin_role = next(
+            role
+            for role in await self._services.authorization_service.get_all_roles()
+            if role.name == "ADMIN"
+        )
+        await user_accounts_service.create_user_account(
+            username=self._in_memory_admin_username,
+            password=self._in_memory_admin_password.get_secret_value(),
+            role_id=admin_role.role_id,
+        )
+        self._logger.warning(
+            "The database is in memory: created user account '{}' with role ADMIN. "
+            "Accounts and all other data are discarded when the server stops.",
+            self._in_memory_admin_username,
+        )
+
     async def _server_startup_procedure(self) -> None:
         if self._status == ServerStatus.RUNNING:
             return
@@ -229,6 +264,7 @@ class Server:
         # Everything below, including plugins, may use the database.
         await self._services.database_service.start()
         await self._services.authorization_service.load_roles()
+        await self._prepare_user_accounts()
 
         server_release = self._services.release_service.release
         server_config = self._services.server_config_service.server_config
