@@ -88,9 +88,7 @@ def _register_show_parser(commands: argparse._SubParsersAction) -> None:
 def _register_create_parser(commands: argparse._SubParsersAction) -> None:
     parser = commands.add_parser(name="create", help="Create a user account")
     parser.add_argument("username", nargs="?")
-    parser.add_argument(
-        "--role", default=None, help="Role for the account (default: SPECTATOR)"
-    )
+    parser.add_argument("--role", default=None, help="Role for the account (required)")
     _add_password_options(parser=parser)
     add_interactive_option(parser=parser)
     add_dry_run_option(parser=parser)
@@ -106,7 +104,6 @@ def _register_update_parser(commands: argparse._SubParsersAction) -> None:
     parser.add_argument("--username", default=None, help="New username")
     parser.add_argument("--role", default=None, help="New role")
     _add_password_options(parser=parser)
-    add_yes_option(parser=parser)
     add_dry_run_option(parser=parser)
     _add_server_config_option(parser=parser)
     add_json_option(parser=parser)
@@ -232,6 +229,12 @@ def _run(arguments: argparse.Namespace) -> Any:
             username, role, password = _create_interactive(arguments=arguments)
         elif username is None:
             raise CLIUsageError("A username is required (or pass --interactive).")
+        elif role is None:
+            # Fail before prompting for a password the command could not use.
+            _run_async(
+                arguments=arguments,
+                execute=lambda context: _require_role(context=context, role=None),
+            )
         if password is None:
             password = _read_password(
                 arguments=arguments, required=not arguments.dry_run
@@ -257,7 +260,7 @@ def _run(arguments: argparse.Namespace) -> Any:
                 context=context,
                 username=username,
                 password=password,
-                role=role or accounts.DEFAULT_ROLE,
+                role=role,
                 dry_run=arguments.dry_run,
             )
         raise CLIUsageError(f"Unknown account command '{command}'.")
@@ -267,6 +270,12 @@ def _run(arguments: argparse.Namespace) -> Any:
     if command == "delete":
         return _delete(arguments=arguments)
     return _run_async(arguments=arguments, execute=execute)
+
+
+async def _require_role(context: CLIContext, role: str | None) -> str:
+    from consortium.cli.operations import accounts
+
+    return accounts.require_role(context=context, role=role)
 
 
 def _run_async(
@@ -311,31 +320,14 @@ def _update(arguments: argparse.Namespace, password: str | None) -> Any:
         "password": password,
     }
     dry_run = getattr(arguments, "dry_run", False)
-    preview = _run_async(
-        arguments=arguments,
-        execute=lambda context: accounts.update_account(
-            context=context, dry_run=True, **options
-        ),
-    )
-    if dry_run:
-        return preview
-    confirmed = False
-    if preview.demotes_last_admin:
-        print_warning(
-            message=f"'{preview.account.username}' is the last ADMIN account; this "
-            "change leaves no administrator."
-        )
-        if not getattr(arguments, "yes", False):
-            _require_confirmation_allowed(arguments=arguments)
-            if not _confirm(message="Change the role anyway?"):
-                raise _Cancelled
-        confirmed = True
     result = _run_async(
         arguments=arguments,
         execute=lambda context: accounts.update_account(
-            context=context, confirmed_last_admin=confirmed, **options
+            context=context, dry_run=dry_run, **options
         ),
     )
+    if dry_run:
+        return result
     if "role" in result.changed_fields:
         print_note(message=accounts.LIVE_SESSION_NOTE)
     return result
@@ -359,18 +351,16 @@ def _delete(arguments: argparse.Namespace) -> Any:
         )
         raise CLIUsageError(message)
     if arguments.dry_run:
-        if plan.removes_last_admin:
-            print_warning(message="This would delete the last ADMIN account.")
+        if plan.leaves_no_accounts:
+            print_warning(message=accounts.NO_ACCOUNTS_WARNING_DRY_RUN)
         return accounts.AccountDeleteResult(
             successes=[
                 ItemSuccess(identifier=target.username, changed=False)
                 for target in plan.targets
             ],
             failures=plan.failures,
-            removes_last_admin=plan.removes_last_admin,
+            no_accounts_remain=plan.leaves_no_accounts,
         )
-    if plan.removes_last_admin:
-        print_warning(message="This deletes the last ADMIN account.")
     if not arguments.yes:
         _require_confirmation_allowed(arguments=arguments)
         names = ", ".join(target.username for target in plan.targets)
@@ -381,16 +371,14 @@ def _delete(arguments: argparse.Namespace) -> Any:
         execute=lambda context: accounts.delete_accounts(
             context=context,
             selectors=[target.user_account_id for target in plan.targets],
-            confirmed_last_admin=True,
         ),
     )
     if result.successes:
         print_note(message=accounts.LIVE_SESSION_NOTE)
-    return accounts.AccountDeleteResult(
-        successes=result.successes,
-        failures=[*plan.failures, *result.failures],
-        removes_last_admin=plan.removes_last_admin,
-    )
+    if result.no_accounts_remain:
+        print_warning(message=accounts.NO_ACCOUNTS_WARNING)
+    result.failures = [*plan.failures, *result.failures]
+    return result
 
 
 def _create_interactive(
