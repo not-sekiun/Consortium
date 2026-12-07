@@ -7,7 +7,7 @@ import stat
 import uuid
 import zipfile
 import zlib
-from collections.abc import AsyncGenerator, Callable, Iterator
+from collections.abc import AsyncGenerator, Callable, Generator
 from contextlib import aclosing, contextmanager
 from dataclasses import dataclass
 from typing import IO
@@ -157,7 +157,7 @@ def report_resource_upload_progress(
     file_object: IO[bytes],
     total_size_bytes: int | None = None,
     description: str = "Uploading",
-) -> Iterator[IO[bytes]]:
+) -> Generator[IO[bytes]]:
     with _create_transfer_progress() as progress:
         upload_progress_task = progress.add_task(description, total=total_size_bytes)
 
