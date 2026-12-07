@@ -584,6 +584,34 @@ async def test_user_and_user_account_rest_api_requests(transport):
         "GET", "http://localhost:9999/api/roles/admin-role-id"
     )
 
+    response.status = 201
+    await api.create_role(
+        name="AUDITOR", description="Reads agents.", permissions=["READ_ALL_AGENTS"]
+    )
+    session.request.assert_called_with(
+        "POST",
+        "http://localhost:9999/api/roles",
+        json={
+            "name": "AUDITOR",
+            "description": "Reads agents.",
+            "permissions": ["READ_ALL_AGENTS"],
+        },
+    )
+
+    response.status = 200
+    await api.update_role_by_role_id("role1", name="AUDIT", permissions=[])
+    session.request.assert_called_with(
+        "PATCH",
+        "http://localhost:9999/api/roles/role1",
+        json={"name": "AUDIT", "permissions": []},
+    )
+
+    response.status = 204
+    await api.delete_role_by_role_id("role1")
+    session.request.assert_called_with(
+        "DELETE", "http://localhost:9999/api/roles/role1"
+    )
+
 
 async def _perform(api: RestAPI, session: Mock, operation: str) -> None:
     if operation == "login":

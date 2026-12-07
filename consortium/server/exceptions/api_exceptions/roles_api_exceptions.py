@@ -1,4 +1,8 @@
-from consortium.server.exceptions.api_exceptions.http_exceptions import NotFoundError
+from consortium.server.exceptions.api_exceptions.http_exceptions import (
+    ConflictError,
+    NotFoundError,
+    UnprocessableEntityError,
+)
 
 
 class RoleNotFoundError(NotFoundError):
@@ -9,3 +13,12 @@ class RoleNotFoundError(NotFoundError):
             f"Failed to find the requested role. No role was found with the provided "
             f"role ID '{role_id}'.",
         )
+
+
+class EmptyRoleNameError(UnprocessableEntityError): ...
+
+
+class RoleNameAlreadyExistsError(ConflictError): ...
+
+
+class RoleInUseError(ConflictError): ...

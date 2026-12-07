@@ -478,8 +478,38 @@ class RestAPI:
     async def get_all_roles(self) -> list[dict[str, JsonValue]]:
         return await self._get("/roles/all")
 
+    async def create_role(
+        self,
+        name: str,
+        description: str,
+        permissions: list[str],
+    ) -> dict[str, JsonValue]:
+        return await self._post(
+            "/roles",
+            json={"name": name, "description": description, "permissions": permissions},
+        )
+
     async def get_role_by_role_id(self, role_id: str) -> dict[str, JsonValue]:
         return await self._get(f"/roles/{role_id}")
+
+    async def update_role_by_role_id(
+        self,
+        role_id: str,
+        name: str | None = None,
+        description: str | None = None,
+        permissions: list[str] | None = None,
+    ) -> dict[str, JsonValue]:
+        payload: dict[str, JsonValue] = {}
+        if name is not None:
+            payload["name"] = name
+        if description is not None:
+            payload["description"] = description
+        if permissions is not None:
+            payload["permissions"] = list(permissions)
+        return await self._patch(f"/roles/{role_id}", json=payload)
+
+    async def delete_role_by_role_id(self, role_id: str) -> None:
+        await self._delete(f"/roles/{role_id}")
 
     async def get_all_assets(self) -> list[dict[str, JsonValue]]:
         return await self._get("/assets/all")

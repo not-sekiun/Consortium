@@ -23,6 +23,7 @@ from consortium.server.exceptions.api_exceptions import (
     listener_templates_api_exceptions,
     listeners_api_exceptions,
     repository_api_exceptions,
+    roles_api_exceptions,
     user_accounts_api_exceptions,
 )
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
@@ -35,6 +36,7 @@ from consortium.server.exceptions.api_exceptions.pydantic_validation_api_excepti
 from consortium.server.exceptions.object_exceptions import agent_object_exceptions
 from consortium.server.exceptions.service_exceptions import (
     agent_generators_service_exceptions,
+    authorization_service_exceptions,
     listeners_service_exceptions,
     user_accounts_service_exceptions,
 )
@@ -266,6 +268,13 @@ _invalid_user_account_role_error = user_accounts_api_exceptions.InvalidUserAccou
     ),
 )
 
+# Roles.
+_empty_role_name_error = (
+    roles_api_exceptions.EmptyRoleNameError.from_consortium_exception(
+        consortium_exception=authorization_service_exceptions.EmptyRoleNameError(),
+    )
+)
+
 # Assets (directory upload archive validation).
 _archive_file_format_not_specified_error = (
     repository_api_exceptions.RepositoryDirectoryArchiveFileFormatNotSpecifiedError()
@@ -411,6 +420,26 @@ UserAccountUpdateValidationErrorResponse = create_union_response_model(
         _empty_user_account_username_error,
         _empty_user_account_password_error,
         _invalid_user_account_role_error,
+        _invalid_uuid_error,
+        _unprocessable_entity_error,
+    ),
+)
+
+# Creating a role: an empty name or a body that fails validation (such as an unknown
+# permission).
+RoleCreationValidationErrorResponse = create_union_response_model(
+    "RoleCreationValidationErrorResponse",
+    (
+        _empty_role_name_error,
+        _unprocessable_entity_error,
+    ),
+)
+
+# Updating a role by id: adds the UUID path parameter.
+RoleUpdateValidationErrorResponse = create_union_response_model(
+    "RoleUpdateValidationErrorResponse",
+    (
+        _empty_role_name_error,
         _invalid_uuid_error,
         _unprocessable_entity_error,
     ),
