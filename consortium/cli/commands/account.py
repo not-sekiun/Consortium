@@ -12,6 +12,7 @@ from consortium.cli.commands.common import (
     add_dry_run_option,
     add_interactive_option,
     add_json_option,
+    add_verbose_option_to_direct_commands,
     add_yes_option,
     json_value,
 )
@@ -157,10 +158,16 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
     _register_update_parser(commands=commands)
     _register_passwd_parser(commands=commands)
     _register_delete_parser(commands=commands)
+    add_verbose_option_to_direct_commands(commands=commands)
 
 
 def _make_context(arguments: argparse.Namespace) -> CLIContext:
-    return CLIContext(server_config_path=arguments.server_config)
+    # The browser shares this factory but never has --verbose (see
+    # add_verbose_option_to_direct_commands).
+    return CLIContext(
+        server_config_path=arguments.server_config,
+        verbose=getattr(arguments, "verbose", False),
+    )
 
 
 def handle(arguments: argparse.Namespace) -> int:

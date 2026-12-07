@@ -36,6 +36,20 @@ def add_interactive_option(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def add_verbose_option_to_direct_commands(
+    commands: argparse._SubParsersAction,
+) -> None:
+    # Only direct commands get --verbose: the interactive browsers draw a full-screen
+    # prompt_toolkit UI, and log lines written to stderr would corrupt it.
+    for name, parser in commands.choices.items():
+        if name != "browse":
+            parser.add_argument(
+                "--verbose",
+                action="store_true",
+                help="Print diagnostic logs to stderr",
+            )
+
+
 def json_value(value: Any) -> Any:
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return {

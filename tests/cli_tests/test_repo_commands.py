@@ -31,8 +31,8 @@ def environment(tmp_path, monkeypatch):
     data = tmp_path / "server-data"
     contexts = []
 
-    def make_context():
-        context = CLIContext(server_data_directory=data)
+    def make_context(**kwargs):
+        context = CLIContext(server_data_directory=data, **kwargs)
         context.get_server_services = Mock(wraps=context.get_server_services)
         contexts.append(context)
         return context

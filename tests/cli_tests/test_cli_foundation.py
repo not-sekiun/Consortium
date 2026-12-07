@@ -601,3 +601,71 @@ def test_password_is_masked_and_confirmation_retries(monkeypatch):
     )
     factory.assert_called_once_with(is_password=True)
     diagnostic.assert_called_once_with(message="Passwords do not match. Try again.")
+
+
+def _group_subcommands(module) -> dict[str, argparse.ArgumentParser]:
+    root = argparse.ArgumentParser()
+    module.register_parser(subparsers=root.add_subparsers())
+    group = next(iter(root._subparsers._group_actions[0].choices.values()))
+    return dict(group._subparsers._group_actions[0].choices)
+
+
+@pytest.mark.parametrize("group", ["component", "repo", "account"])
+def test_verbose_is_offered_on_direct_commands_but_not_browse(group):
+    module = importlib.import_module(f"consortium.cli.commands.{group}")
+    for name, parser in _group_subcommands(module).items():
+        # Browsers draw a full-screen UI that stderr log lines would corrupt.
+        assert ("--verbose" in parser._option_string_actions) is (name != "browse")
+
+
+@pytest.mark.parametrize("group", ["component", "repo"])
+@pytest.mark.parametrize("verbose", [False, True])
+def test_direct_commands_pass_verbose_to_the_context(group, verbose, monkeypatch):
+    module = importlib.import_module(f"consortium.cli.commands.{group}")
+    contexts = []
+
+    def make_context(**kwargs):
+        contexts.append(kwargs)
+        return CLIContext(**kwargs)
+
+    monkeypatch.setattr(module, "CLIContext", make_context)
+    monkeypatch.setattr(module, "execute", Mock(return_value=SimpleNamespace()))
+    monkeypatch.setattr(module, "render_result", Mock())
+
+    argv = [group, "list", *(["--verbose"] if verbose else [])]
+    assert run(argv=argv) == 0
+    assert contexts == [{"verbose": verbose}]
+
+
+def test_account_context_factory_passes_verbose():
+    from consortium.cli.commands import account
+
+    direct = account._make_context(
+        arguments=argparse.Namespace(server_config=None, verbose=True)
+    )
+    # The browser's arguments never carry --verbose.
+    browser = account._make_context(arguments=argparse.Namespace(server_config=None))
+
+    assert direct._verbose is True
+    assert browser._verbose is False
+
+
+@pytest.mark.parametrize("verbose", [False, True])
+def test_paths_service_logging_is_quiet_unless_verbose(verbose):
+    # The component commands only use paths_service, so --verbose must work there too
+    # without showing its "Started Paths Service" startup line.
+    result = _run_python(
+        code=f"""
+from loguru import logger
+from consortium.cli.context import CLIContext
+with CLIContext(verbose={verbose!r}) as context:
+    context.paths_service
+    logger.debug('paths-diagnostic-marker')
+"""
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+    assert ("paths-diagnostic-marker" in result.stderr) is verbose
+    assert "Started " not in result.stderr
+    if not verbose:
+        assert result.stderr == ""
