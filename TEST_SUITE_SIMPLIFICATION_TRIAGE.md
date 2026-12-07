@@ -54,14 +54,14 @@ Immediate, low-risk items (~1,200+ lines removed + 4 broken tests fixed):
 
 - [x] **`FIX`** `tests/framework_tests/c2_types_framework_tests/test_c2_types.py:51-64` — `test_invalid_compatible_listener_types` and `test_invalid_compatible_agent_types` set `name = 123` (and referenced removed `compatible_*_types` attrs). Replaced with real `BaseAgentType` / `BaseListenerType` contract tests (valid capabilities indexing, wrong `name` type, empty `name`, invalid `agent_capabilities`, duplicate capability names).
 - [x] **`FIX`** `tests/framework_tests/options_framework_tests/test_choice_value_option.py:19-25` & `test_toggleable_choices_value_option.py:18-24` — `test_init_with_empty_choices` passed `name=""`, so empty `available_values=set()` was never reached. Fixed `name="test_option"` in `ChoiceValueOption` and removed broken duplicate in `ToggleableChoicesValueOption`.
-- [ ] **`DELETE`** `tests/framework_tests/options_framework_tests/*.py` — Delete **464 lines of commented-out dead tests** referencing removed methods (`set_option_value`, `get_option_value`, `clear_option_value`) across all 5 files, then consolidate into 1 parametrized `test_options.py` (~670 lines saved total).
-- [ ] **`DELETE`** `tests/client_tests/test_resource_management_commands.py:160-228` — `test_artifact_commands_execution` and `test_payload_commands_execution` have **zero assertions**.
-- [ ] **`FIX` / `DELETE`** `tests/api_tests/test_user_accounts_api.py:32-100` — Fix no-op `client` runs: `test_create_user_account_with_duplicate_username` wraps body in `if client == admin_client:` while running 3× with full DB reset; `test_create_user_account` runs 6 non-admin 403s that each wipe/reset the DB.
-- [ ] **`FIX` / `DELETE`** `tests/api_tests/test_assets_api.py:44-61, 129-141` — `test_upload_asset_requires_admin_or_operator` runs 2 no-op `client` branches; `test_get_asset_by_invalid_id_returns_404` has identical `if`/`else` branches.
-- [ ] **`DELETE`** `tests/api_tests/common_json_response_schemas.py:127-141` — Dead unused legacy `ERROR_JSON_SCHEMA`.
-- [ ] **`DELETE`** `tests/api_tests/conftest.py:30-42` — `validate_server_config_json_file_before_tests` asserts exact contents of local `data/server/server_config.json` even though tests run against an in-memory `ServerConfigModel`.
-- [ ] **`DELETE`** `tests/api_tests/utils.py:151-153` — Unused `get_all_agent_generator_ids`.
-- [ ] **`DELETE`** `tests/cli_tests/test_cli_browsers.py:887-897` — One-time migration guard `test_legacy_scripts_deleted_and_install_scripts_preserved`.
+- [ ] **`CONSOLIDATE`** `tests/framework_tests/options_framework_tests/*.py` — *(464 lines of commented-out dead tests deleted)* Still to consolidate 5 files into 1 parametrized `test_options.py`.
+- [x] **`DELETE`** `tests/client_tests/test_resource_management_commands.py:160-228` — `test_artifact_commands_execution` and `test_payload_commands_execution` had **zero assertions**.
+- [x] **`FIX` / `DELETE`** `tests/api_tests/test_user_accounts_api.py:32-100` — Removed no-op `client` runs and unnecessary DB resets on duplicate-username and non-admin 403 tests.
+- [x] **`FIX` / `DELETE`** `tests/api_tests/test_assets_api.py:44-61, 129-141` — Removed 2 no-op `client` branches in `test_upload_asset_requires_admin_or_operator` and collapsed identical `if`/`else` in `test_get_asset_by_invalid_id_returns_404`.
+- [x] **`DELETE`** `tests/api_tests/common_json_response_schemas.py:127-141` — Dead unused legacy `ERROR_JSON_SCHEMA`.
+- [x] **`DELETE`** `tests/api_tests/conftest.py:30-42` — `validate_server_config_json_file_before_tests` asserted exact contents of local `data/server/server_config.json` even though tests run against an in-memory `ServerConfigModel`.
+- [x] **`DELETE`** `tests/api_tests/utils.py:151-153` — Unused `get_all_agent_generator_ids`.
+- [x] **`DELETE`** `tests/cli_tests/test_cli_browsers.py:887-897` — One-time migration guard `test_legacy_scripts_deleted_and_install_scripts_preserved`.
 - [ ] **`DELETE`** Tombstone / negative-`hasattr` tests:
   - `tests/framework_tests/agents_framework_tests/test_payload_spooling.py:46-80` (hardcoded default ratios, `not hasattr(..., "MAX_PAYLOAD_SIZE")`, removed kwarg check)
   - `tests/framework_tests/agents_framework_tests/test_task_messages_queue.py:33-39, 297-306` (sentinel `is` check, `not hasattr(queue, "put_encoded")`)

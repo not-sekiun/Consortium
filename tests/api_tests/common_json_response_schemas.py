@@ -121,21 +121,3 @@ UNPROCESSABLE_ENTITY_ERROR_JSON_SCHEMA = {
     },
     "required": ["error"],
 }
-
-
-# Standard error JSON response schemas for all api endpoints
-ERROR_JSON_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "success": {"type": "boolean", "enum": [False]},
-        "error": {
-            "type": "object",
-            "properties": {
-                "type": {"type": "string"},
-                "message": {"type": "string"},
-            },
-            "required": ["type", "message"],
-        },
-    },
-    "required": ["success", "error"],
-}
