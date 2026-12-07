@@ -94,7 +94,8 @@ if __name__ == "__main__":
     main()
 ```
 
-1. By default the server includes an admin account with username `admin` and password
-   `admin`. Change these constants to match your configuration.
+1. Set these constants to an account that exists on your server. A new server has no
+   accounts; see
+   [Creating the first account](../../server-usage/user-accounts.md#creating-the-first-account).
 2. Use the same `session` object for all subsequent requests: the `Authorization`
    header is set once and reused automatically.
