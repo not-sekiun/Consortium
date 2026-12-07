@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
@@ -64,10 +65,21 @@ def _load_json_config[T: BaseModel](
         ) from exc
 
 
-def load_client_config(path: str | Path | None = None) -> ClientConfig:
-    return _load_json_config(
+def load_client_config(
+    path: str | Path | None = None, overrides: dict[str, Any] | None = None
+) -> ClientConfig:
+    # overrides (the client command's flags) replace the matching fields of the file.
+    config = _load_json_config(
         path or CLIENT_CONFIG_JSON_FILE, ClientConfig, "client configuration"
     )
+    if not overrides:
+        return config
+    try:
+        return ClientConfig.model_validate(config.model_dump() | overrides)
+    except ValidationError as exc:
+        raise ConfigLoadError(
+            f"Invalid client option:\n{format_validation_error(exc)}"
+        ) from exc
 
 
 def load_client_logging_config(
