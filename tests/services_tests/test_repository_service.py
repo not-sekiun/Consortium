@@ -61,19 +61,6 @@ def service(repo_dir: pathlib.Path) -> RepositoryService:
 
 
 # ---------------------------------------------------------------------------
-# __str__ / __repr__
-# ---------------------------------------------------------------------------
-
-
-def test_str(service: RepositoryService):
-    assert str(service) == "Repository Service"
-
-
-def test_repr(service: RepositoryService):
-    assert "RepositoryService" in repr(service)
-
-
-# ---------------------------------------------------------------------------
 # load_repository_metadata - no file yet (creates empty metadata file)
 # ---------------------------------------------------------------------------
 

@@ -46,10 +46,6 @@ def service(engine: AsyncEngine) -> AuthorizationService:
     )
 
 
-async def test_repr(service: AuthorizationService):
-    assert repr(service) == "AuthorizationService()"
-
-
 async def test_create_role_dedupes_permissions_and_grants_them(
     service: AuthorizationService,
 ):

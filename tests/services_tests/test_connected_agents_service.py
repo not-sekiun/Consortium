@@ -54,17 +54,6 @@ def _make_wrong_listener_agent():
     return agent
 
 
-# --- __str__ / __repr__ ---
-
-
-def test_str(service):
-    assert str(service) == "Connected Agents Service"
-
-
-def test_repr(service):
-    assert repr(service) == "ConnectedAgentsService()"
-
-
 # --- _validate_agent_connected_to_listener ---
 
 

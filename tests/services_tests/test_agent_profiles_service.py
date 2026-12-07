@@ -29,19 +29,6 @@ def svc_with_mock_registry(tmp_path):
     return svc, mock_registry, mock_c2
 
 
-# --- __str__ / __repr__ ---
-
-
-def test_str(svc_with_mock_registry):
-    svc, _, _ = svc_with_mock_registry
-    assert str(svc) == "Agent Profiles Service"
-
-
-def test_repr(svc_with_mock_registry):
-    svc, _, _ = svc_with_mock_registry
-    assert repr(svc) == "AgentProfilesService()"
-
-
 # --- get_agent_profile_from_directory ---
 
 

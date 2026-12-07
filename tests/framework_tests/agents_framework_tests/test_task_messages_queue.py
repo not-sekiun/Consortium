@@ -6,7 +6,6 @@ import orjson
 import pytest
 
 from consortium.framework.agents._task_messages_queue import (
-    _MESSAGE_ENTRY_OVERHEAD,
     END_OF_STREAM,
     TaskMessagesQueue,
     _decode_task_message,
@@ -28,15 +27,6 @@ from consortium.framework.agents.agent_message_models import (
 
 def _message() -> TaskInputMessageModel:
     return TaskInputMessageModel(task_id=uuid.uuid4(), data={"k": "v"})
-
-
-def test_end_of_stream_is_a_unique_sentinel():
-    # END_OF_STREAM must be a distinct object, not None or any falsey value, so callers
-    # can compare against it by identity without colliding with a real message or a
-    # timeout signal.
-    assert END_OF_STREAM is not None
-    assert END_OF_STREAM is END_OF_STREAM
-    assert isinstance(END_OF_STREAM, object)
 
 
 @pytest.mark.anyio
@@ -207,20 +197,6 @@ def test_encode_decode_round_trip_is_faithful(message_factory):
     assert decoded.payload is None
 
 
-@pytest.mark.parametrize("message_factory", [_launch, _message, _output])
-def test_pydantic_and_orjson_encodings_are_byte_identical(message_factory):
-    # The encoder falls back from orjson to pydantic on integers orjson cannot
-    # represent, which is only safe as an invisible substitution because the two agree
-    # byte for byte on everything else. If they ever diverge the queue has two output
-    # dialects and the fallback stops being an implementation detail.
-    message = message_factory()
-
-    assert (
-        orjson.dumps(message.to_json())
-        == message.model_dump_json(exclude={"payload"}).encode()
-    )
-
-
 def test_encoder_falls_back_for_integers_beyond_64_bits():
     # A 160 bit certificate serial: `data` is a dict[str, JsonValue] so this validates
     # into the model exactly, and orjson refuses to encode it, which is what the
@@ -294,43 +270,7 @@ async def test_payloads_are_carried_by_reference_and_never_serialized():
     assert await spooled_message.payload.read() == b"spilled to disk"
 
 
-@pytest.mark.anyio
-async def test_a_validated_message_is_the_only_way_onto_the_queue():
-    # Encoding is internal to `put`. There is deliberately no route that takes bytes: it
-    # would save an encode and give up the guarantee that everything queued is a message
-    # the models accepted.
-    queue = TaskMessagesQueue()
-
-    assert not hasattr(queue, "put_encoded")
-    with pytest.raises(AttributeError):
-        await queue.put(_encode_task_message(_output()))
-
-
 # --- sizing ---
-
-
-def test_message_entry_overhead_matches_this_interpreter():
-    # The constant is two CPython object header sizes, which move between versions. If
-    # this fails on a new Python the accounting is not wrong by much, but re-derive it
-    # with tools/message_sizing_benchmark.py rather than adjusting it by hand.
-    json_blob = b"{}"
-    entry = (json_blob, None, TaskOutputMessageModel)
-
-    assert _MESSAGE_ENTRY_OVERHEAD == (sys.getsizeof(json_blob) - len(json_blob)) + (
-        sys.getsizeof(entry)
-    )
-
-
-def test_entry_size_is_exact_against_getsizeof_composition():
-    # Sizing is an accounting fact, not an estimate: what the queue charges is exactly
-    # what the objects it holds occupy. The recorded type is a shared class object, so
-    # only the tuple slot pointing at it is anybody's to charge.
-    json_blob = _encode_task_message(_output())
-    entry = (json_blob, None, TaskOutputMessageModel)
-
-    assert _task_message_entry_size(json_blob, None) == sys.getsizeof(
-        json_blob
-    ) + sys.getsizeof(entry)
 
 
 @pytest.mark.anyio

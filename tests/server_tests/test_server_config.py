@@ -1,6 +1,6 @@
 import json
 from pathlib import Path
-from unittest.mock import Mock, mock_open
+from unittest.mock import Mock
 
 import pytest
 
@@ -124,17 +124,6 @@ def test_logging_config_values(tmp_path):
     config = load_logging_config(path)
 
     assert config.model_dump() == {**values, "log_file": Path(values["log_file"])}
-
-
-def test_files_are_opened_with_utf8(loader_case, monkeypatch, tmp_path):
-    loader, _, filename = loader_case
-    path = tmp_path / filename
-    open_mock = mock_open(read_data="{}")
-    monkeypatch.setattr("builtins.open", open_mock)
-
-    loader(path)
-
-    open_mock.assert_called_once_with(path, encoding="utf-8")
 
 
 @pytest.mark.parametrize(

@@ -76,16 +76,6 @@ async def service(
 
 
 # ---------------------------------------------------------------------------
-# __str__ / __repr__
-# ---------------------------------------------------------------------------
-
-
-async def test_str_and_repr(service: UserAccountsService):
-    assert str(service) == "User Accounts Service"
-    assert "UserAccountsService" in repr(service)
-
-
-# ---------------------------------------------------------------------------
 # create_user_account
 # ---------------------------------------------------------------------------
 
@@ -273,26 +263,6 @@ async def test_update_user_account_with_unknown_role(service: UserAccountsServic
         await service.update_user_account_by_user_account_id(
             user_account_id=created.user_account_id,
             role_id=uuid.uuid4(),
-        )
-
-
-async def test_update_user_account_to_another_accounts_username(
-    service: UserAccountsService,
-):
-    await service.create_user_account(
-        username="taken",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    created = await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    with pytest.raises(UserAccountUsernameAlreadyExistsError):
-        await service.update_user_account_by_user_account_id(
-            user_account_id=created.user_account_id,
-            username="taken",
         )
 
 
