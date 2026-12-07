@@ -86,19 +86,47 @@ def stage_and_place_directory(
         raise CLIOperationError(f"Cannot place {destination}: {error}") from error
 
 
+ARCHIVE_EXTENSIONS = (".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".zip", ".tar")
+
+
+def _derive_source_folder_name(source: str, kind: str) -> str:
+    if kind == "git":
+        raw = urllib.parse.urlsplit(source).path
+        if not raw and ":" in source:
+            raw = source.rsplit(":", 1)[-1]
+        candidate = pathlib.PurePosixPath(raw.rstrip("/")).name
+        if candidate.lower().endswith(".git"):
+            candidate = candidate[:-4]
+    else:
+        raw = urllib.parse.urlsplit(source).path
+        candidate = pathlib.PurePosixPath(raw.rstrip("/")).name
+        lower = candidate.lower()
+        for extension in ARCHIVE_EXTENSIONS:
+            if lower.endswith(extension):
+                candidate = candidate[: -len(extension)]
+                break
+    sanitized = re.sub(r"\W+", "_", candidate, flags=re.UNICODE).strip("_").lower()
+    try:
+        return validate_destination_name(name=sanitized)
+    except CLIUsageError:
+        # Unusable source names fall back to a fixed folder; --name still overrides.
+        return "source"
+
+
 def detect_source_kind(source: str) -> str:
     if pathlib.Path(source).is_dir():
         return "local"
-    path = urllib.parse.urlsplit(source).path.lower()
+    parsed = urllib.parse.urlsplit(source)
+    path = parsed.path.lower()
     if source.startswith(("git@", "ssh://")) or path.endswith(".git"):
         return "git"
-    if source.startswith(("http://", "https://")) and path.endswith(
-        (".zip", ".tar", ".tgz", ".tar.gz", ".tar.bz2", ".tar.xz")
-    ):
-        return "archive"
-    raise CLIUsageError(
-        "Cannot determine source kind; pass --source-kind local, git, or archive."
-    )
+    if parsed.scheme in ("http", "https"):
+        if path.endswith(ARCHIVE_EXTENSIONS):
+            return "archive"
+        raise CLIUsageError(
+            "Cannot determine source kind; pass --source-kind local, git, or archive."
+        )
+    return "local"
 
 
 def _safe_archive_path(name: str, root: pathlib.Path) -> pathlib.Path:
@@ -154,7 +182,9 @@ def acquire_source(
             yield directory
             return
         with tempfile.TemporaryDirectory(prefix="consortium_source_") as temporary:
-            directory = pathlib.Path(temporary) / "source"
+            directory = pathlib.Path(temporary) / _derive_source_folder_name(
+                source=source, kind=kind
+            )
             if kind == "git":
                 subprocess.run(
                     ["git", "clone", "--depth", "1", "--", source, str(directory)],

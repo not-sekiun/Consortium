@@ -11,10 +11,14 @@ from consortium.cli.operations.installation import (
 )
 from consortium.cli.operations.manifests import write_manifest
 from consortium.cli.output import CLIOperationError, CLIUsageError
+from consortium.server.exceptions.service_exceptions.release_service_exceptions import (
+    ReleaseServiceError,
+)
 from consortium.server.models.component_models import (
     ComponentManifestModel,
     ComponentType,
 )
+from consortium.server.services.release_service import ReleaseService
 
 TEMPLATES = pathlib.Path(__file__).resolve().parent.parent / "templates"
 TYPE_FILES = {
@@ -39,12 +43,28 @@ class ScaffoldResult:
     dry_run: bool
 
 
+def default_compatible_framework_version(release_json_file: pathlib.Path) -> str:
+    try:
+        release = ReleaseService(release_json_file=release_json_file).release
+    except ReleaseServiceError as error:
+        raise CLIOperationError(error.message or str(error)) from error
+    return f">={release.version}"
+
+
 def add_component_dependencies(
     project_directory: pathlib.Path, dependencies: list[str]
 ) -> None:
     try:
         subprocess.run(
-            ["uv", "add", "--directory", str(project_directory), "--", *dependencies],
+            [
+                "uv",
+                "add",
+                "--no-sync",
+                "--directory",
+                str(project_directory),
+                "--",
+                *dependencies,
+            ],
             check=True,
             capture_output=True,
             text=True,
@@ -53,6 +73,9 @@ def add_component_dependencies(
         raise CLIOperationError(
             f"Cannot add dependencies in {project_directory}: {error}"
         ) from error
+    # `uv add --no-sync` writes a standalone uv.lock outside the workspace; remove it
+    # so the component matches workspace components that ship only pyproject.toml.
+    (project_directory / "uv.lock").unlink(missing_ok=True)
 
 
 def render_template(filename: str, tokens: dict[str, str]) -> str:
@@ -65,10 +88,10 @@ def create_component(
     components_directory: pathlib.Path,
     component_type: ComponentType,
     name: str,
+    compatible_framework_version: str,
     label: str | None = None,
     description: str = "",
     version: str = "0.1.0",
-    compatible_framework_version: str = ">=0.1.0",
     authors: list[str] | None = None,
     dependencies: list[str] | None = None,
     autostart: bool = False,
@@ -87,7 +110,7 @@ def create_component(
         if any(value not in EventType.__members__ for value in event_types):
             raise CLIUsageError("Unknown event type. Use an EventType member name.")
     # Display names are arbitrary text; only the derived folder is an identifier.
-    if "/" in name or ".." in name:
+    if any(token in name for token in ("/", "\\", "..")):
         raise CLIUsageError("Component name must not contain paths or '..'.")
     folder = re.sub(r"\W+", "_", name, flags=re.UNICODE).strip("_").lower()
     folder = validate_destination_name(name=folder)
@@ -150,12 +173,12 @@ def create_component(
         for filename, content in files.items():
             (staged / filename).write_text(content, encoding="utf-8")
         write_manifest(manifest_path=staged / "manifest.json", manifest=manifest)
+        if dependencies:
+            add_component_dependencies(
+                project_directory=staged, dependencies=dependencies
+            )
 
     stage_and_place_directory(
         staging_parent=destination.parent, populate=populate, destination=destination
     )
-    if dependencies:
-        add_component_dependencies(
-            project_directory=destination, dependencies=dependencies
-        )
     return result

@@ -208,10 +208,12 @@ def confirm(message: str, default: bool = True, danger: bool = False) -> bool | 
         value = not value
 
     @bindings.add("y")
+    @bindings.add("Y")
     def yes(event) -> None:
         event.app.exit(result=True)
 
     @bindings.add("n")
+    @bindings.add("N")
     def no(event) -> None:
         event.app.exit(result=False)
 
@@ -347,10 +349,12 @@ def run_list_browser(
             state.cursor_id = filtered[(index + delta) % len(filtered)].id
 
     @bindings.add("up")
+    @bindings.add("c-p")
     def move_up(event) -> None:
         move(delta=-1)
 
     @bindings.add("down")
+    @bindings.add("c-n")
     def move_down(event) -> None:
         move(delta=1)
 

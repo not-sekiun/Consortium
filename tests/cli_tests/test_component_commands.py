@@ -18,6 +18,7 @@ from consortium.cli.main import run
 from consortium.cli.operations import components, installation, manifests, scaffolding
 from consortium.cli.output import CLIOperationError, CLIUsageError
 from consortium.server.models.component_models import ComponentManifestModel
+from consortium.server.services.paths_service import PathsService
 
 
 @pytest.fixture
@@ -28,7 +29,9 @@ def component_root(tmp_path, monkeypatch):
         "paths_service",
         property(
             lambda self: SimpleNamespace(
-                components_directory=directory, consortium_root=tmp_path
+                components_directory=directory,
+                consortium_root=tmp_path,
+                release_json_file=PathsService().release_json_file,
             )
         ),
     )
@@ -217,7 +220,7 @@ def test_uninstall_confirmation_invalid_dry_run_and_partial_failure(
     assert code == 2 and first.exists()
     code, _result = invoke(capsys=capsys, arguments=["uninstall", "one", "--dry-run"])
     assert code == 0 and first.exists()
-    original = components.shutil.rmtree
+    original = components.rmtree_clearing_readonly
 
     def remove(path):
         if path == second:
@@ -225,7 +228,7 @@ def test_uninstall_confirmation_invalid_dry_run_and_partial_failure(
         original(path=path)
 
     with monkeypatch.context() as patch:
-        patch.setattr(components.shutil, "rmtree", remove)
+        patch.setattr(components, "rmtree_clearing_readonly", remove)
         code, result = invoke(
             capsys=capsys, arguments=["uninstall", "one", "broken", "--yes"]
         )
@@ -237,7 +240,7 @@ def test_uninstall_confirmation_invalid_dry_run_and_partial_failure(
 
 @pytest.mark.parametrize("kind", ["plugin", "event-hook", "listener", "agent"])
 def test_create_safe_templates_all_types(component_root, capsys, kind):
-    name = 'Quoted "Name" \\ line\nnext'
+    name = 'Quoted "Name" line\nnext'
     code, result = invoke(
         capsys=capsys,
         arguments=[
@@ -272,6 +275,16 @@ def test_create_safe_templates_all_types(component_root, capsys, kind):
     assert ast.literal_eval(assignments["name"]) == name
     assert ast.literal_eval(assignments["description"]) == 'Text " \\ \n %%NAME%%'
     assert ast.literal_eval(assignments["authors"]) == {'Author " \\ \n'}
+    assert ast.literal_eval(
+        assignments["compatible_framework_version"]
+    ) == scaffolding.default_compatible_framework_version(
+        release_json_file=PathsService().release_json_file
+    )
+    code, load_result = invoke(
+        capsys=capsys, arguments=["show", result["result"]["identifier"], "--load"]
+    )
+    assert code == 0 and load_result["ok"]
+    assert load_result["result"]["metadata"]["name"] == name
     code, _result = invoke(capsys=capsys, arguments=["create", kind, name])
     assert code == 1
 
@@ -298,28 +311,41 @@ def test_create_dependencies_mock_and_dry_run(component_root, capsys, monkeypatc
         arguments=["create", "plugin", "Test Name", "--dependency", "example>=1"],
     )
     assert code == 0
-    add.assert_called_once_with(
-        project_directory=destination, dependencies=["example>=1"]
-    )
+    add.assert_called_once()
+    assert add.call_args.kwargs["dependencies"] == ["example>=1"]
+    assert add.call_args.kwargs["project_directory"] != destination
     assert "dependencies = []" in (destination / "pyproject.toml").read_text(
         encoding="utf-8"
     )
+
+    # Failed uv add inside staging leaves no destination directory behind
+    fail_add = Mock(side_effect=CLIOperationError("uv failed"))
+    monkeypatch.setattr(scaffolding, "add_component_dependencies", fail_add)
+    code, _result = invoke(
+        capsys=capsys,
+        arguments=["create", "plugin", "Failed Dep", "--dependency", "bad-pkg"],
+    )
+    assert code == 1
+    assert not (component_root / "plugins" / "failed_dep").exists()
 
 
 def test_dependency_helper_uses_uv(tmp_path, monkeypatch):
     runner = Mock()
     monkeypatch.setattr(scaffolding.subprocess, "run", runner)
+    (tmp_path / "uv.lock").write_text("temp", encoding="utf-8")
     scaffolding.add_component_dependencies(
         project_directory=tmp_path, dependencies=["example>=1"]
     )
     assert runner.call_args.args[0] == [
         "uv",
         "add",
+        "--no-sync",
         "--directory",
         str(tmp_path),
         "--",
         "example>=1",
     ]
+    assert not (tmp_path / "uv.lock").exists()
 
 
 @pytest.mark.parametrize(
@@ -334,6 +360,7 @@ def test_dependency_helper_uses_uv(tmp_path, monkeypatch):
         ["create", "plugin", "test", "--event-type", "UNKNOWN"],
         ["create", "event-hook", "test", "--event-type", "UNKNOWN"],
         ["create", "plugin", "../escape"],
+        ["create", "plugin", "foo\\bar"],
         ["list", "--type", "unknown"],
         ["show"],
     ],
@@ -589,12 +616,13 @@ def test_interactive_create_and_uninstall_cancellation(
     monkeypatch.setattr(
         widgets,
         "prompt_text",
-        Mock(side_effect=["interactive", "", "", "0.1.0", ">=0.1.0"]),
+        Mock(side_effect=["interactive", "", "", "0.1.0", ">=0.1.0a1", "", ""]),
     )
-    monkeypatch.setattr(widgets, "confirm", Mock(return_value=False))
+    monkeypatch.setattr(widgets, "confirm", Mock(side_effect=[False, False]))
     code, _result = invoke(capsys=capsys, arguments=["create", "--interactive"])
     assert code == 130 and not component_root.exists()
     project(directory=component_root / "plugins" / "one")
+    monkeypatch.setattr(widgets, "confirm", Mock(return_value=False))
     code, _result = invoke(capsys=capsys, arguments=["uninstall", "one"])
     assert code == 130
     widgets.confirm.assert_called_with(
@@ -739,6 +767,7 @@ def test_interactive_create_confirms_before_writing(
         assert not component_root.exists()
         return True
 
+    monkeypatch.setattr(widgets, "prompt_text", Mock(side_effect=["", ""]))
     monkeypatch.setattr(widgets, "confirm", confirm)
     code, result = invoke(
         capsys=capsys,
@@ -777,3 +806,81 @@ def test_interactive_create_confirms_before_writing(
 def test_destination_name_validation(name):
     with pytest.raises(CLIUsageError):
         installation.validate_destination_name(name=name)
+
+
+def test_root_manifest_git_and_archive_derive_name_from_source(
+    component_root, tmp_path, capsys, monkeypatch
+):
+    def fake_git(args, check, capture_output, text):
+        if args[1] == "clone":
+            project(directory=pathlib.Path(args[-1]))
+
+    monkeypatch.setattr(installation.subprocess, "run", fake_git)
+    code, result = invoke(
+        capsys=capsys,
+        arguments=["install", "https://example.test/my-cool-plugin.git", "--dry-run"],
+    )
+    assert code == 0
+    assert result["result"]["plan"][0]["identifier"] == "plugins/my_cool_plugin"
+
+    payload = io.BytesIO()
+    with zipfile.ZipFile(payload, "w") as archive:
+        archive.writestr(
+            "manifest.json",
+            json.dumps(
+                {"entry_point": "entry:Component", "enabled": True, "type": "plugin"}
+            ),
+        )
+    monkeypatch.setattr(
+        installation.urllib.request,
+        "urlopen",
+        Mock(return_value=io.BytesIO(payload.getvalue())),
+    )
+    code, result = invoke(
+        capsys=capsys,
+        arguments=["install", "https://example.test/my-archive.tar.gz", "--dry-run"],
+    )
+    assert code == 0
+    assert result["result"]["plan"][0]["identifier"] == "plugins/my_archive"
+
+
+def test_component_trailing_slash_nested_fixture_nonexistent_local_and_text_output(
+    component_root, tmp_path, capsys
+):
+    directory = project(directory=component_root / "plugins" / "alpha")
+    # Nested fixture manifest inside a component is ignored by discovery
+    project(directory=directory / "tests" / "fixture")
+    code, result = invoke(capsys=capsys, arguments=["list"])
+    assert code == 0
+    assert [item["identifier"] for item in result["result"]] == ["plugins/alpha"]
+
+    # Trailing slash selector works
+    code, result = invoke(capsys=capsys, arguments=["show", "plugins/alpha/"])
+    assert code == 0 and result["result"]["component"]["identifier"] == "plugins/alpha"
+
+    # Non-JSON show and create render readable text, not raw JSON
+    assert run(argv=["component", "show", "plugins/alpha"]) == 0
+    show_out = capsys.readouterr().out
+    assert "Identifier: plugins/alpha" in show_out
+    assert not show_out.lstrip().startswith("{")
+
+    assert run(argv=["component", "create", "plugin", "Readable", "--dry-run"]) == 0
+    create_out = capsys.readouterr().out
+    assert "Dry run: would create plugins/readable" in create_out
+    assert not create_out.lstrip().startswith("{")
+
+    # Nonexistent local path reports local directory error rather than source-kind error
+    missing = tmp_path / "no_such_dir"
+    code, result = invoke(capsys=capsys, arguments=["install", str(missing)])
+    assert code == 2
+    assert "Local source is not a directory" in result["errors"][0]["message"]
+
+
+def test_uninstall_removes_readonly_files(component_root, capsys):
+    directory = project(directory=component_root / "plugins" / "ro_comp")
+    ro_file = directory / "locked.txt"
+    ro_file.write_text("locked", encoding="utf-8")
+    ro_file.chmod(stat.S_IREAD)
+    code, result = invoke(capsys=capsys, arguments=["uninstall", "ro_comp", "--yes"])
+    assert code == 0 and result["ok"]
+    assert not directory.exists()

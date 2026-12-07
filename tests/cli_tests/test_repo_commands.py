@@ -2,8 +2,10 @@ import hashlib
 import json
 import os
 import pathlib
+import stat
 import subprocess
 import sys
+import tempfile
 import uuid
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -233,12 +235,19 @@ def test_invalid_untracked_paths(seeded, capsys, path):
         ["delete", "assets", FILE_ID, "--untracked", "loose.txt", "--yes"],
         ["list", "invalid"],
         ["list", "assets", "--status", "invalid"],
-        ["browse"],
-        ["--invalid"],
     ],
 )
 def test_usage_errors_are_json(seeded, capsys, arguments):
     invoke(capsys=capsys, arguments=arguments, expected=2)
+
+
+@pytest.mark.parametrize("arguments", [["browse"], ["--invalid"]])
+def test_json_flag_without_json_option_gives_plain_errors(capsys, arguments):
+    # Only subcommands that define --json answer in JSON.
+    assert run(argv=["repo", *arguments, "--json"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "unrecognized arguments" in captured.err
 
 
 @pytest.mark.parametrize(
@@ -273,7 +282,10 @@ def test_export_files_and_directories(
 @pytest.mark.parametrize(
     "name, expected",
     [
-        ('<re>po:rt"/\\|?*.txt', "report.txt"),
+        ('<re>po:rt"|?*.txt', "report.txt"),
+        ("../../dir/sub/report.txt", "report.txt"),
+        ("foo\\bar\\report.txt", "report.txt"),
+        ("foo/bar/", FILE_ID),
         ("v1..2.txt", "v1..2.txt"),
         ("NUL", FILE_ID),
         ("con.txt", FILE_ID),
@@ -716,3 +728,35 @@ def test_nested_junctions_are_validated_before_inspection(seeded, capsys, target
     )
     if target == "valid":
         assert result["size"] == 6 and result["md5_checksum"]
+
+
+def test_repo_open_failure_cleans_up_temp_dir(seeded, tmp_path, monkeypatch, capsys):
+    temp_root = tmp_path / "open_tmp"
+    temp_root.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp_root))
+    invoke(capsys=capsys, arguments=["open", "assets", MISSING_ID], expected=1)
+    assert list(temp_root.iterdir()) == []
+
+
+def test_repo_clear_empty_is_noop_without_yes_in_non_tty(environment, capsys):
+    result = invoke(capsys=capsys, arguments=["clear", "assets"])
+    assert result["successes"] == [] and result["failures"] == []
+
+
+def test_repo_delete_readonly_untracked_and_tracked_dir(seeded, capsys):
+    ro_file = seeded / "ro_loose.txt"
+    ro_file.write_text("locked", encoding="utf-8")
+    ro_file.chmod(stat.S_IREAD)
+    result = invoke(
+        capsys=capsys,
+        arguments=["delete", "assets", "--untracked", "ro_loose.txt", "--yes"],
+    )
+    assert len(result["successes"]) == 1 and not ro_file.exists()
+
+    ro_nested = seeded / DIRECTORY_ID / "ro_inside.txt"
+    ro_nested.write_text("locked", encoding="utf-8")
+    ro_nested.chmod(stat.S_IREAD)
+    result = invoke(
+        capsys=capsys, arguments=["delete", "assets", DIRECTORY_ID, "--yes"]
+    )
+    assert len(result["successes"]) == 1 and not (seeded / DIRECTORY_ID).exists()

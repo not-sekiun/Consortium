@@ -222,6 +222,15 @@ def execute(arguments: argparse.Namespace, context: CLIContext) -> Any:
             + len(plan.missing_ids)
             + (len(plan.untracked_paths) if arguments.include_untracked else 0)
         )
+        if count == 0:
+            return repositories.RepositoryClearResult(
+                repository=plan.repository,
+                tracked_ids=[],
+                missing_ids=[],
+                untracked_paths=[],
+                include_untracked=plan.include_untracked,
+                dry_run=arguments.dry_run,
+            )
         message = f"Clear {count} entries from {arguments.repository}?"
     if not arguments.dry_run and not arguments.yes:
         if not (sys.stdin.isatty() and sys.stdout.isatty()):

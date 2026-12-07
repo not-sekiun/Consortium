@@ -35,8 +35,9 @@ def _run[T](
     return asyncio.run(main())
 
 
-def _tip(arguments: list[str]) -> None:
-    print("Tip: " + shlex.join(["consortium", "account", *arguments]))
+def _tip(arguments: list[str], server_config: str | None) -> None:
+    config_args = ["-s", server_config] if server_config is not None else []
+    print("Tip: " + shlex.join(["consortium", "account", *arguments, *config_args]))
 
 
 def _items(entries: list[accounts.AccountEntry]) -> list[BrowserItem]:
@@ -50,7 +51,11 @@ def _items(entries: list[accounts.AccountEntry]) -> list[BrowserItem]:
     ]
 
 
-def _details(context_factory: ContextFactory, account_id: str) -> None:
+def _details(
+    context_factory: ContextFactory,
+    account_id: str,
+    server_config: str | None,
+) -> None:
     details = _run(
         context_factory,
         lambda context: accounts.show_account(
@@ -67,7 +72,33 @@ def _details(context_factory: ContextFactory, account_id: str) -> None:
         ]
     )
     stdout_console.print(Panel(body, title="Account"))
-    _tip(arguments=["show", account.username, "--permissions"])
+    _tip(
+        arguments=["show", account.username, "--permissions"],
+        server_config=server_config,
+    )
+    choice = widgets.select_one(
+        message=account.username,
+        options=[
+            ("username", "Change username"),
+            ("role", "Change role"),
+            ("password", "Change password"),
+            ("delete", "Delete"),
+            ("back", "Back"),
+        ],
+    )
+    if choice in ("username", "role", "password"):
+        _update(
+            context_factory=context_factory,
+            account_id=account_id,
+            field=choice,
+            server_config=server_config,
+        )
+    elif choice == "delete":
+        _delete(
+            context_factory=context_factory,
+            ids=[account_id],
+            server_config=server_config,
+        )
 
 
 def _prompt_new_password(message: str = "New password") -> str | None:
@@ -82,7 +113,7 @@ def _choose_role(context_factory: ContextFactory) -> str | None:
     return widgets.select_one(message="Role", options=[(name, name) for name in roles])
 
 
-def _create(context_factory: ContextFactory) -> None:
+def _create(context_factory: ContextFactory, server_config: str | None) -> None:
     username = widgets.prompt_text(
         message="Username",
         validator=lambda value: None if value.strip() else "Username cannot be empty.",
@@ -100,14 +131,23 @@ def _create(context_factory: ContextFactory) -> None:
         ),
     )
     print(f"Created account {entry.username} with role {entry.role}.")
-    _tip(arguments=["create", entry.username, "--role", entry.role, "--password-stdin"])
+    _tip(
+        arguments=["create", entry.username, "--role", entry.role, "--password-stdin"],
+        server_config=server_config,
+    )
 
 
 def _update(
     context_factory: ContextFactory,
     account_id: str,
     field: str,
+    server_config: str | None,
 ) -> None:
+    current = _run(
+        context_factory,
+        lambda context: accounts.show_account(context=context, selector=account_id),
+    )
+    original_username = current.account.username
     changes: dict[str, str] = {}
     hint: list[str]
     if field == "username":
@@ -166,10 +206,15 @@ def _update(
     if "role" in result.changed_fields:
         print_note(message=accounts.LIVE_SESSION_NOTE)
     command = "passwd" if field == "password" else "update"
-    _tip(arguments=[command, result.account.username, *hint])
+    target_name = original_username if field == "username" else result.account.username
+    _tip(arguments=[command, target_name, *hint], server_config=server_config)
 
 
-def _delete(context_factory: ContextFactory, ids: list[str]) -> None:
+def _delete(
+    context_factory: ContextFactory,
+    ids: list[str],
+    server_config: str | None,
+) -> None:
     plan = _run(
         context_factory,
         lambda context: accounts.plan_delete_accounts(context=context, selectors=ids),
@@ -207,11 +252,16 @@ def _delete(context_factory: ContextFactory, ids: list[str]) -> None:
                 "delete",
                 *(item.identifier for item in result.successes),
                 "--yes",
-            ]
+            ],
+            server_config=server_config,
         )
 
 
-def _actions(context_factory: ContextFactory, targets: list[str]) -> None:
+def _actions(
+    context_factory: ContextFactory,
+    targets: list[str],
+    server_config: str | None,
+) -> None:
     options: list[tuple[str, str]] = [("create", "Create account")]
     if len(targets) == 1:
         options.extend(
@@ -223,16 +273,28 @@ def _actions(context_factory: ContextFactory, targets: list[str]) -> None:
         )
     if targets:
         options.append(("delete", f"Delete {len(targets)} selected account(s)"))
+    options.append(("back", "Back"))
     choice = widgets.select_one(message="Actions", options=options)
     if choice == "create":
-        _create(context_factory=context_factory)
+        _create(context_factory=context_factory, server_config=server_config)
     elif choice in ("username", "role", "password"):
-        _update(context_factory=context_factory, account_id=targets[0], field=choice)
+        _update(
+            context_factory=context_factory,
+            account_id=targets[0],
+            field=choice,
+            server_config=server_config,
+        )
     elif choice == "delete":
-        _delete(context_factory=context_factory, ids=targets)
+        _delete(
+            context_factory=context_factory,
+            ids=targets,
+            server_config=server_config,
+        )
 
 
-def run_account_browser(context_factory: ContextFactory) -> int:
+def run_account_browser(
+    context_factory: ContextFactory, server_config: str | None
+) -> int:
     widgets.require_interactive_tty(
         direct_command_hint="Use `consortium account list` or `show` instead."
     )
@@ -258,11 +320,21 @@ def run_account_browser(context_factory: ContextFactory) -> int:
             continue
         try:
             if action == "open" and item_id is not None:
-                _details(context_factory=context_factory, account_id=item_id)
+                _details(
+                    context_factory=context_factory,
+                    account_id=item_id,
+                    server_config=server_config,
+                )
             elif action == "actions":
-                targets = sorted(state.selected_ids) or (
+                visible_ids = {item.id for item in state.filtered_items(items=items)}
+                targets = sorted(state.selected_ids & visible_ids) or (
                     [item_id] if item_id is not None else []
                 )
-                _actions(context_factory=context_factory, targets=targets)
+                _actions(
+                    context_factory=context_factory,
+                    targets=targets,
+                    server_config=server_config,
+                )
+                state.selected_ids.clear()
         except CLIError as error:
             print_error(message=str(error))
