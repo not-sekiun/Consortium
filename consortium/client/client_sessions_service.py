@@ -2,6 +2,7 @@ import uuid
 from typing import TYPE_CHECKING
 
 from loguru import logger
+from pydantic import SecretStr
 
 from consortium.client.exceptions.client_sessions_service_exceptions import (
     ClientSessionNotFoundError,
@@ -55,7 +56,7 @@ class ClientSessionsService:
     async def create_client_session(
         self,
         username: str,
-        password: str,
+        password: SecretStr,
         remote_host: str,
         remote_port: int,
     ) -> ClientSession:

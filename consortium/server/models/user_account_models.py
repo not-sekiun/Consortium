@@ -7,7 +7,9 @@ class UserAccountModel(BaseModel):
     user_account_id: UUID4 = Field(default_factory=uuid.uuid4)
     username: str
     # repr=False keeps the plaintext password out of repr(), which neutralises every
-    # {!r} log site that dumps an account or a User wrapping one.
+    # {!r} log site that dumps an account or a User wrapping one. The account endpoints
+    # return this model, password included, on purpose: admins can read account
+    # passwords. A future password hash must never be returned or logged.
     password: str = Field(repr=False)
     role: str
 

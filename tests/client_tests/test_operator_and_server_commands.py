@@ -1,18 +1,23 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from pydantic import SecretStr
 from rich.console import Console
 
 import consortium.client.commands.core_commands.server as server_module
 import consortium.client.commands.core_commands.user as user_module
 import consortium.client.commands.core_commands.user_account as user_account_module
+from consortium.client.client_session import ClientSession
 from consortium.client.commands.core_commands.server import ServerCommand
 from consortium.client.commands.core_commands.user import UserCommand
 from consortium.client.commands.core_commands.user_account import UserAccountCommand
-from consortium.client.exceptions.rest_api_exceptions import RestAPIOperationError
+from consortium.client.exceptions.rest_api_exceptions import (
+    RestAPIConnectionError,
+    RestAPIOperationError,
+)
 from consortium.client.models.interpreter_signal_models import ContinueSignal
 from consortium.client.repl_interface.autocompletes import Autocomplete
 
@@ -32,14 +37,18 @@ def _make_context(
     password: str = "old",
 ):
     rest_api.username = username
-    rest_api.password = password
+    rest_api.password = SecretStr(password)
+    client_session = SimpleNamespace(
+        rest_api=rest_api,
+        completion_store=completion_store,
+        username=username,
+        password=rest_api.password,
+    )
+    client_session.update_credentials = MethodType(
+        ClientSession.update_credentials, client_session
+    )
     return SimpleNamespace(
-        client_session=SimpleNamespace(
-            rest_api=rest_api,
-            completion_store=completion_store,
-            username=username,
-            password=password,
-        ),
+        client_session=client_session,
         parsed_args=parsed_args,
     )
 
@@ -293,7 +302,7 @@ async def test_user_account_create_delete_logout_and_invalidation(capsys):
         )
     )
     rest_api.create_user_account.assert_awaited_once_with(
-        username="bob", password="pw", role="SPECTATOR"
+        username="bob", password=SecretStr("pw"), role="SPECTATOR"
     )
     completion_store.invalidate.assert_called_once_with(Autocomplete.USER_ACCOUNT_ID)
     assert "Created user account 'bob'" in capsys.readouterr().out
@@ -385,8 +394,8 @@ async def test_user_account_update_paths_and_validation(capsys):
     )
     rest_api.update_own_user_account.assert_awaited_once_with(
         username="alice2",
-        old_password="old",
-        new_password="new",
+        old_password=SecretStr("old"),
+        new_password=SecretStr("new"),
     )
     assert "Updated user account 'alice2'" in capsys.readouterr().out
 
@@ -418,13 +427,13 @@ async def test_user_account_update_paths_and_validation(capsys):
     rest_api.update_user_account_by_user_account_id.assert_awaited_once_with(
         user_account_id="33333333-3333-4333-8333-333333333333",
         username="bob2",
-        password="new",
+        password=SecretStr("new"),
         role="ADMIN",
     )
     assert context.client_session.username == "alice2"
-    assert context.client_session.password == "old"
+    assert context.client_session.password == SecretStr("old")
     assert rest_api.username == "alice2"
-    assert rest_api.password == "old"
+    assert rest_api.password == SecretStr("old")
     assert "Updated user account 'bob2'" in capsys.readouterr().out
 
 
@@ -458,9 +467,9 @@ async def test_user_account_update_syncs_local_credentials_for_own_account():
     )
     await cmd.run(context)
     assert context.client_session.username == "alice_renamed"
-    assert context.client_session.password == "new_password"
+    assert context.client_session.password == SecretStr("new_password")
     assert rest_api.username == "alice_renamed"
-    assert rest_api.password == "new_password"
+    assert rest_api.password == SecretStr("new_password")
 
     # Updating own account by ID also syncs both ClientSession and RestAPI credentials.
     rest_api.update_user_account_by_user_account_id.return_value = {
@@ -485,9 +494,9 @@ async def test_user_account_update_syncs_local_credentials_for_own_account():
     )
     await cmd.run(context)
     assert context.client_session.username == "alice_by_id"
-    assert context.client_session.password == "id_password"
+    assert context.client_session.password == SecretStr("id_password")
     assert rest_api.username == "alice_by_id"
-    assert rest_api.password == "id_password"
+    assert rest_api.password == SecretStr("id_password")
 
     # Role-only by-ID update does not query /me or alter credentials.
     rest_api.get_own_user_account.reset_mock()
@@ -512,6 +521,82 @@ async def test_user_account_update_syncs_local_credentials_for_own_account():
     )
     await cmd.run(context)
     assert context.client_session.username == "alice_by_id"
+
+
+async def test_user_account_update_syncs_the_sent_password_not_the_response():
+    cmd = UserAccountCommand()
+    rest_api = AsyncMock()
+    # Once passwords are hashed the response carries no plaintext password.
+    rest_api.update_own_user_account.return_value = {
+        "user_account_id": "22222222-2222-4222-8222-222222222222",
+        "username": "alice",
+        "role": "OPERATOR",
+    }
+
+    context = _make_context(
+        rest_api,
+        cmd.parse_arguments(["update", "-o", "old", "-p", "new_password"]),
+    )
+    await cmd.run(context)
+    assert context.client_session.password == SecretStr("new_password")
+    assert rest_api.password == SecretStr("new_password")
+
+    # A username-only update keeps the stored password.
+    context = _make_context(
+        rest_api,
+        cmd.parse_arguments(["update", "-u", "alice"]),
+        password="kept_password",
+    )
+    await cmd.run(context)
+    assert context.client_session.password == SecretStr("kept_password")
+
+
+@pytest.mark.parametrize(
+    "arguments, rest_method",
+    [
+        (["update", "-o", "old", "-p", "new"], "update_own_user_account"),
+        (
+            ["update", "33333333-3333-4333-8333-333333333333", "-p", "new"],
+            "update_user_account_by_user_account_id",
+        ),
+    ],
+)
+async def test_user_account_password_update_warns_when_connection_is_lost(
+    monkeypatch, arguments, rest_method
+):
+    cmd = UserAccountCommand()
+    rest_api = AsyncMock()
+    getattr(rest_api, rest_method).side_effect = RestAPIConnectionError(
+        method="PATCH", url="http://localhost/user-accounts"
+    )
+    print_warning = Mock()
+    monkeypatch.setattr(user_account_module, "print_warning", print_warning)
+
+    context = _make_context(rest_api, cmd.parse_arguments(arguments))
+    with pytest.raises(RestAPIConnectionError):
+        await cmd.run(context)
+
+    print_warning.assert_called_once()
+    assert "may or may not have been applied" in print_warning.call_args.args[0]
+    assert context.client_session.password == SecretStr("old")
+
+
+async def test_user_account_username_update_does_not_warn_when_connection_is_lost(
+    monkeypatch,
+):
+    cmd = UserAccountCommand()
+    rest_api = AsyncMock()
+    rest_api.update_own_user_account.side_effect = RestAPIConnectionError(
+        method="PATCH", url="http://localhost/user-accounts/me"
+    )
+    print_warning = Mock()
+    monkeypatch.setattr(user_account_module, "print_warning", print_warning)
+
+    context = _make_context(rest_api, cmd.parse_arguments(["update", "-u", "bob"]))
+    with pytest.raises(RestAPIConnectionError):
+        await cmd.run(context)
+
+    print_warning.assert_not_called()
 
 
 async def test_rich_markup_literals_do_not_crash_user_account_or_server_commands(

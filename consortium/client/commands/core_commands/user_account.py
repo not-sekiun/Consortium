@@ -1,10 +1,14 @@
 from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 from typing import Any
 
+from pydantic import SecretStr
 from rich.table import Table
 from rich.text import Text
 
-from consortium.client.exceptions.rest_api_exceptions import RestAPIError
+from consortium.client.exceptions.rest_api_exceptions import (
+    RestAPIConnectionError,
+    RestAPIError,
+)
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
@@ -16,7 +20,12 @@ from consortium.client.utils.formatter_utils import (
     format_argparse_epilog,
     format_role_str_with_color,
 )
-from consortium.client.utils.printer_utils import console, print_error, print_success
+from consortium.client.utils.printer_utils import (
+    console,
+    print_error,
+    print_success,
+    print_warning,
+)
 from consortium.client.utils.ui_utils import add_table_row
 
 
@@ -128,6 +137,7 @@ class UserAccountCommand(BaseConnectedCommand):
         parser_create.add_argument(
             "password",
             help="Password for the new user account.",
+            type=SecretStr,
         )
         parser_create.add_argument(
             "role",
@@ -175,6 +185,7 @@ class UserAccountCommand(BaseConnectedCommand):
             "-p",
             "--password",
             help="New password for the user account.",
+            type=SecretStr,
             default=None,
         )
         parser_update.add_argument(
@@ -184,6 +195,7 @@ class UserAccountCommand(BaseConnectedCommand):
                 "Current password (required when changing your own password without "
                 "specifying a user account ID)."
             ),
+            type=SecretStr,
             default=None,
         )
         parser_update.add_argument(
@@ -240,15 +252,26 @@ class UserAccountCommand(BaseConnectedCommand):
     def _sync_session_credentials(
         context: ConnectedContext,
         updated_account: dict[str, Any],
+        password: SecretStr | None,
     ) -> None:
+        # A successful update is atomic on the server, so the password this client sent
+        # is now the account's password. It is never read back from the response, which
+        # stops carrying one once passwords are hashed.
         client_session = context.client_session
-        rest_api = client_session.rest_api
-        username = str(updated_account["username"])
-        password = str(updated_account["password"])
-        client_session.username = username
-        client_session.password = password
-        rest_api.username = username
-        rest_api.password = password
+        client_session.update_credentials(
+            username=str(updated_account["username"]),
+            password=password if password is not None else client_session.password,
+        )
+
+    @staticmethod
+    def _warn_password_change_outcome_unknown() -> None:
+        # The request may have been committed before the connection dropped, and the
+        # server cannot be asked afterwards without the credential in question.
+        print_warning(
+            "The connection was lost before the server replied, so the password change "
+            "may or may not have been applied. If reconnecting with the old password "
+            "fails, use the new one."
+        )
 
     @staticmethod
     async def _handle_list_sub_command(
@@ -382,19 +405,31 @@ class UserAccountCommand(BaseConnectedCommand):
                 print_error("--password is required when --old-password is provided.")
                 return ContinueSignal()
 
-            updated_account = await rest_api.update_own_user_account(
-                username=parsed_args.username,
-                old_password=parsed_args.old_password,
-                new_password=parsed_args.password,
+            try:
+                updated_account = await rest_api.update_own_user_account(
+                    username=parsed_args.username,
+                    old_password=parsed_args.old_password,
+                    new_password=parsed_args.password,
+                )
+            except RestAPIConnectionError:
+                if parsed_args.password is not None:
+                    cls._warn_password_change_outcome_unknown()
+                raise
+            cls._sync_session_credentials(
+                context, updated_account, password=parsed_args.password
             )
-            cls._sync_session_credentials(context, updated_account)
         else:
-            updated_account = await rest_api.update_user_account_by_user_account_id(
-                user_account_id=parsed_args.user_account_id,
-                username=parsed_args.username,
-                password=parsed_args.password,
-                role=parsed_args.role,
-            )
+            try:
+                updated_account = await rest_api.update_user_account_by_user_account_id(
+                    user_account_id=parsed_args.user_account_id,
+                    username=parsed_args.username,
+                    password=parsed_args.password,
+                    role=parsed_args.role,
+                )
+            except RestAPIConnectionError:
+                if parsed_args.password is not None:
+                    cls._warn_password_change_outcome_unknown()
+                raise
             # If an admin updated their own account by ID, sync local session
             # credentials so the toolbar, session info, and reconnects stay accurate.
             if parsed_args.username is not None or parsed_args.password is not None:
@@ -405,7 +440,9 @@ class UserAccountCommand(BaseConnectedCommand):
                 if isinstance(own_account, dict) and str(
                     own_account.get("user_account_id")
                 ) == str(updated_account["user_account_id"]):
-                    cls._sync_session_credentials(context, updated_account)
+                    cls._sync_session_credentials(
+                        context, updated_account, password=parsed_args.password
+                    )
 
         print_success(
             f"Updated user account '{updated_account['username']}' "

@@ -3,6 +3,7 @@ import sys
 
 import pytest
 from loguru import logger
+from pydantic import SecretStr
 
 from consortium.server.exceptions.service_exceptions.logging_service_exceptions import (
     SinkConfigurationError,
@@ -273,15 +274,32 @@ def test_bound_logger_name_is_emitted_literally_not_parsed():
 # ---------------------------------------------------------------------------
 
 
-def test_secret_redacts_by_default():
+@pytest.mark.parametrize("value", ["session-id", SecretStr("session-id")])
+def test_secret_masks_with_secretstr_by_default(value):
     service = LoggingService()
-    assert service.secret("hunter2") == "<redacted>"
+    masked = service.secret(value=value)
+    assert isinstance(masked, SecretStr)
+    assert masked.get_secret_value() == "session-id"
+    assert f"Session '{masked}'" == "Session '**********'"
 
 
-def test_secret_returns_value_when_log_secrets_enabled():
+@pytest.mark.parametrize("value", ["session-id", SecretStr("session-id")])
+def test_secret_returns_plain_value_when_log_secrets_enabled(value):
     service = LoggingService()
     service.logging_config = LoggingConfigModel(log_secrets=True)
-    assert service.secret("hunter2") == "hunter2"
+    assert service.secret(value=value) == "session-id"
+
+
+def test_secret_is_masked_in_a_loguru_message():
+    service = LoggingService()
+    captured: list[str] = []
+    sink_id = logger.add(lambda message: captured.append(str(message)), level="DEBUG")
+    try:
+        logger.debug("Session '{}'", service.secret(value="session-id"))
+    finally:
+        logger.remove(sink_id)
+    assert "Session '**********'" in "".join(captured)
+    assert "session-id" not in "".join(captured)
 
 
 def test_configure_default_logging_warns_when_log_secrets_enabled():
@@ -307,3 +325,21 @@ def test_configure_default_logging_warns_when_log_secrets_enabled():
         logger.remove(handler_id)
 
     assert any("log_secrets is enabled" in record["message"] for record in warnings)
+
+
+def test_configure_default_logging_writes_log_secrets_warning_to_log_file(tmp_path):
+    log_file = tmp_path / "server.log"
+    service = LoggingService()
+    config = LoggingConfigModel(
+        level="INFO",
+        log_file=str(log_file),
+        rotation=None,
+        retention=None,
+        colorize=False,
+        log_secrets=True,
+    )
+
+    service.configure_default_logging(config)
+    service.remove_all_sinks()
+
+    assert "log_secrets is enabled" in log_file.read_text(encoding="utf-8")

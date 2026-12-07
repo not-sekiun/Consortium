@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 
 import aiohttp
 import pytest
+from pydantic import SecretStr
 
 from consortium.client.client_rest_api import RestAPI
 from consortium.client.commands.agents_interpreter_commands.agent_task import (
@@ -274,7 +275,12 @@ async def test_rest_api_get_all_agent_tasks_query_params(
     session.headers = {}
     session.request.return_value = response
 
-    api = RestAPI("user", "password", "localhost", 9999)
+    api = RestAPI(
+        username="user",
+        password=SecretStr("password"),
+        remote_host="localhost",
+        remote_port=9999,
+    )
     api.logged_in = True
     api._session = session
 

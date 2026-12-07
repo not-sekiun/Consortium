@@ -55,7 +55,10 @@ uv run consortium.py client -c path/to/custom_client_config.json
 ```
 
 Pass `--debug` to raise the log level to `DEBUG`. Client logs are written to
-`data/client/logs/`.
+`data/client/logs/`. At `DEBUG` the client logs one line per REST request with its method,
+URL, status, response length and duration, never the request or response body. Passwords
+are never logged; see
+[Passwords and secrets in logs](../server-usage/logging.md#passwords-and-secrets-in-logs).
 
 If the initial connection succeeds the client opens in the **Home** interpreter. If it
 fails, the client starts in **disconnected mode** instead (see

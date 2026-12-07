@@ -2,6 +2,7 @@ import json
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from pydantic import SecretStr
 
 import consortium.client.commands.core_commands.client_session as session_module
 from consortium.client.client_session import ClientSession
@@ -43,6 +44,7 @@ def command(tmp_path, monkeypatch, connection_details):
     [
         ([], {}),
         (["-u", "cli-user"], {"username": "cli-user"}),
+        (["-p", "cli-password"], {"password": SecretStr("cli-password")}),
         (["-rp", "0"], {"remote_port": 0}),
     ],
 )
@@ -54,7 +56,9 @@ async def test_default_config_fills_missing_details(
     signal = await command._handle_connect_sub_command(parsed_args)
 
     assert isinstance(signal, ContinueSignal)
-    command._connect.assert_awaited_once_with(**(connection_details | overrides))
+    command._connect.assert_awaited_once_with(
+        **(connection_details | {"password": SecretStr("file-password")} | overrides)
+    )
 
 
 async def test_complete_manual_details_do_not_read_a_config(command, monkeypatch):
@@ -78,10 +82,10 @@ async def test_complete_manual_details_do_not_read_a_config(command, monkeypatch
     await command._handle_connect_sub_command(parsed_args)
 
     command._connect.assert_awaited_once_with(
+        username="cli-user",
+        password=SecretStr("cli-password"),
         remote_host="cli-host",
         remote_port=1234,
-        username="cli-user",
-        password="cli-password",
     )
 
 
@@ -98,7 +102,10 @@ async def test_explicit_config_is_used_with_overrides(
     await command._handle_connect_sub_command(parsed_args)
 
     command._connect.assert_awaited_once_with(
-        **(explicit_details | {"username": "cli-user"}),
+        **(
+            explicit_details
+            | {"username": "cli-user", "password": SecretStr("file-password")}
+        ),
     )
 
 
@@ -134,14 +141,33 @@ async def test_explicit_invalid_config_is_reported_even_with_complete_manual_det
     assert config_path.name in capsys.readouterr().out
 
 
-async def test_explicit_empty_values_do_not_fall_back_to_config(command, capsys):
-    parsed_args = command.parse_arguments(["connect", "-u", ""])
+@pytest.mark.parametrize(("option", "field"), [("-u", "username"), ("-p", "password")])
+async def test_explicit_empty_values_do_not_fall_back_to_config(
+    command, capsys, option, field
+):
+    parsed_args = command.parse_arguments(["connect", option, ""])
 
     signal = await command._handle_connect_sub_command(parsed_args)
 
     assert isinstance(signal, ContinueSignal)
     command._connect.assert_not_awaited()
-    assert "Missing connection details: username." in capsys.readouterr().out
+    assert f"Missing connection details: {field}." in capsys.readouterr().out
+
+
+async def test_empty_config_password_does_not_connect(
+    command, tmp_path, connection_details, capsys
+):
+    config_path = tmp_path / "empty-password.json"
+    config_path.write_text(
+        json.dumps(connection_details | {"password": ""}), encoding="utf-8"
+    )
+    parsed_args = command.parse_arguments(["connect", "-c", str(config_path)])
+
+    signal = await command._handle_connect_sub_command(parsed_args=parsed_args)
+
+    assert isinstance(signal, ContinueSignal)
+    command._connect.assert_not_awaited()
+    assert "Missing connection details: password." in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

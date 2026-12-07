@@ -23,15 +23,30 @@ rotation, and retention of the server's logs.
 | `rotation`    | The condition for rotating log files. A file size (e.g. `"10 MB"`), a time period (e.g. `"1 day"`), a specific time (e.g. `"00:00"`), or `null` to disable rotation. | `null`                          |
 | `retention`   | The number of log files to retain before deletion, or a time period (e.g. `"1 week"`). An integer or string, or `null` to keep all logs indefinitely.                | `1`                             |
 | `colorize`    | Whether to enable colorized output in the terminal/console. `true` to enable colored log messages in stdout, or `false` to disable.                                  | `true`                          |
-| `log_secrets` | Whether to log secret values (such as passwords and session tokens) in the clear. `false` redacts them as `<redacted>`; `true` writes them verbatim. See the warning below. | `false`                         |
+| `log_secrets` | Whether to log session diagnostics (such as session ids) in the clear. `false` masks them as `**********`; `true` writes them verbatim. Never affects passwords. See the warning below. | `false`                         |
 
-!!! warning "log_secrets exposes credentials"
+!!! warning "log_secrets exposes session identifiers"
     `log_secrets` is off by default and should stay off outside of local debugging. When
-    it is `true`, secrets such as account passwords and session access tokens are written
-    to the logs (and any log file) in the clear, and the server emits a `WARNING` on
-    startup to make the choice visible. This flag never affects object representations:
-    passwords are always kept out of `repr()` regardless of its value. It only ungates
-    the small number of log lines that deliberately record a secret.
+    it is `true`, session diagnostics such as session ids are written to the logs (and
+    any log file) in the clear, and the server emits a `WARNING` once logging is
+    configured to make the choice visible. Anyone who can read those logs can use a
+    logged session id while the session is still active.
+
+## Passwords and secrets in logs
+
+The server and the client follow the same rules:
+
+- **Passwords are never logged.** This includes password hashes once accounts store
+  them. `log_secrets` does not change this. A password change is logged as an event
+  ("Updated password for user account ..."), never with the old or new value.
+- **Session diagnostics are masked unless `log_secrets` is on.** Masked values appear as
+  `**********`, the same mask Pydantic's `SecretStr` uses.
+- **Object representations never contain passwords.** Account and request models keep
+  password fields out of their `repr()`, and the client stores passwords as `SecretStr`.
+- **Request logs never include bodies.** The client logs one line per REST request with
+  the method, URL, status, response length and duration, at `DEBUG` level.
+- **Database and validation errors are logged without their inputs,** so a failed write
+  cannot leak the credential it carried.
 
 To load a logging configuration file from a different location, use the `-l/--logging-config`
 flag when starting the server. Passing `--debug` at startup overrides `level` and raises it

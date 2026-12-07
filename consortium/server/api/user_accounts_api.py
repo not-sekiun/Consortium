@@ -237,36 +237,22 @@ async def update_own_user_account(
     if user.user_account_id is None:
         raise api_excs.UserAccountNotFoundError(user_account_id="")
     user_account_id = str(user.user_account_id)
-    try:
-        user_account = (
-            await services.user_accounts_service.get_user_account_by_user_account_id(
-                user_account_id=user_account_id,
-            )
-        )
-    except svc_excs.UserAccountsDatabaseError:
-        raise InternalServerError() from None
-    except svc_excs.UserAccountIDNotFoundError:
-        raise api_excs.UserAccountNotFoundError(
-            user_account_id=user_account_id
-        ) from None
-    if request_data.password is not None:
-        if request_data.password.old_password != user_account.password:
-            raise api_excs.UserAccountAuthenticationError()
-    password_changed = (
-        request_data.password is not None
-        and request_data.password.new_password != user_account.password
-    )
-
+    password_update = request_data.password
     try:
         updated_user_account = (
             await services.user_accounts_service.update_user_account_by_user_account_id(
                 user_account_id=user_account_id,
                 username=request_data.username,
-                password=request_data.password.new_password
-                if request_data.password is not None
+                password=password_update.new_password
+                if password_update is not None
+                else None,
+                current_password=password_update.old_password
+                if password_update is not None
                 else None,
             )
         )
+    except svc_excs.UserAccountAuthenticationError:
+        raise api_excs.UserAccountAuthenticationError() from None
     except svc_excs.UserAccountsDatabaseError:
         raise InternalServerError() from None
     except svc_excs.UserAccountUsernameAlreadyExistsError as exc:
@@ -286,7 +272,12 @@ async def update_own_user_account(
             user_account_id=user_account_id,
         ) from None
 
-    if password_changed:
+    # The service matched old_password against the stored password under the same lock
+    # as the write, so the password changed exactly when the new one differs from it.
+    if (
+        password_update is not None
+        and password_update.new_password != password_update.old_password
+    ):
         _revoke_other_account_sessions(
             users_service=services.users_service,
             user_account_id=updated_user_account.user_account_id,

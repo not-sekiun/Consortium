@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from pydantic import SecretStr
 from rich.console import Console
 
 from consortium.client.exceptions.rest_api_exceptions import (
@@ -21,6 +22,7 @@ def anyio_backend():
     return "asyncio"
 
 
+@pytest.mark.parametrize("show_password", [False, True])
 @pytest.mark.parametrize(
     ("released", "expected"),
     [
@@ -29,14 +31,14 @@ def anyio_backend():
     ],
 )
 async def test_session_info_handles_unknown_and_known_release_dates(
-    monkeypatch, capsys, released, expected
+    monkeypatch, capsys, show_password, released, expected
 ):
     session = SimpleNamespace(
         client_session_id=uuid.uuid4(),
         name="Local session",
         description="",
         username="user",
-        password="secret",
+        password=SecretStr("secret"),
         remote_host="localhost",
         remote_port=9999,
         connected=True,
@@ -61,11 +63,14 @@ async def test_session_info_handles_unknown_and_known_release_dates(
     )
     monkeypatch.setattr(session_utils, "console", Console(width=160))
 
-    await session_utils.display_client_session_info(session.client_session_id, False)
+    await session_utils.display_client_session_info(
+        client_session_id=session.client_session_id,
+        show_password=show_password,
+    )
 
     output = capsys.readouterr().out
     assert expected in output
-    assert "secret" not in output
+    assert ("secret" in output) is show_password
 
 
 @pytest.mark.parametrize(

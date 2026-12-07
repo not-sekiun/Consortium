@@ -20,9 +20,9 @@ class LoggingConfigModel(BaseModel):
     rotation: str | int | None = None
     retention: str | int | None = None
     colorize: bool = True
-    # When true, deliberate secret logging (e.g. passwords, session ids) is emitted in
-    # the clear instead of redacted. Off by default: reprs are always redacted, and this
-    # only ungates the explicit secret() log sites. Intended for local debugging only.
+    # When true, session diagnostics passed through LoggingService.secret() (such as
+    # session ids) are logged in the clear instead of masked. Passwords and password
+    # hashes are never logged either way. Intended for local debugging only.
     log_secrets: bool = False
 
 

@@ -235,6 +235,7 @@ class UserAccountsService:
         username: str | None = None,
         password: str | None = None,
         role: str | None = None,
+        current_password: str | None = None,
     ) -> UserAccountModel:
         """Updates a user account's username, password, and/or role.
 
@@ -242,6 +243,13 @@ class UserAccountsService:
         the account already holds is a no op: it is validated, then left unchanged and
         unlogged. Submitting an account's own username is therefore accepted rather than
         reported as a conflict.
+
+        The update is atomic: either every supplied field is applied or, when an
+        exception is raised, none is.
+
+        When `current_password` is given, it must match the account's password at the
+        moment the update is applied, so a concurrent password change cannot be
+        overwritten by a request that only knew the earlier password.
 
         This method only mutates the account fields and does not revoke active
         sessions; callers compose session revocation via `UsersService` according to
@@ -252,11 +260,15 @@ class UserAccountsService:
             username: The new username. When `None`, the username is not changed.
             password: The new password. When `None`, the password is not changed.
             role: The new role. When `None`, the role is not changed.
+            current_password: The password the caller claims the account currently
+                has. When `None`, no password check is made.
 
         Returns:
             The updated user account, whether or not any field changed.
 
         Raises:
+            UserAccountAuthenticationError: If `current_password` is given and does not
+                match the account's password. Nothing is changed.
             UserAccountIDNotFoundError: If no user account with the given ID exists.
             EmptyUserAccountUsernameError: If `username` is an empty string.
             EmptyUserAccountPasswordError: If `password` is an empty string.
@@ -272,6 +284,14 @@ class UserAccountsService:
             user_account = await self.get_user_account_by_user_account_id(
                 user_account_id=user_account_id,
             )
+
+            # Checked under the account lock so it is against the password the write
+            # replaces, not one read before a concurrent change.
+            if (
+                current_password is not None
+                and current_password != user_account.password
+            ):
+                raise UserAccountAuthenticationError()
 
             # Validate every supplied field before changing the account so a failed
             # update cannot leave an earlier field mutated.
@@ -359,11 +379,10 @@ class UserAccountsService:
                 username,
             )
         if password_changed:
+            # Never log account password values, even when secret logging is enabled.
             self._logger.info(
-                "Updated password for user account {} from '{}' to '{}'",
+                "Updated password for user account {}",
                 updated_user_account,
-                self._logging_service.secret(value=user_account.password),
-                self._logging_service.secret(value=password),
             )
         if role_changed:
             self._logger.info(
