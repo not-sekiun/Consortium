@@ -82,7 +82,7 @@ def _require_name_available(
     roles: list[RoleModel], name: str, role: RoleModel | None = None
 ) -> None:
     # Checked here as well as by the service so that dry runs report the same errors.
-    if not name:
+    if not name.strip():
         raise CLIUsageError("A role name cannot be empty.")
     if any(other.name == name and other != role for other in roles):
         raise CLIUsageError(f"A role named '{name}' already exists.")
@@ -140,6 +140,11 @@ async def update_role(
     permissions: list[str] | None = None,
     dry_run: bool = False,
 ) -> RoleUpdateResult:
+    if name is None and description is None and permissions is None:
+        raise CLIUsageError(
+            "Nothing to update; supply --name, --description, --permission or "
+            "--clear-permissions."
+        )
     parsed_permissions = (
         None if permissions is None else parse_permissions(names=permissions)
     )
@@ -158,7 +163,12 @@ async def update_role(
         field_name for field_name, value in changes.items() if value is not None
     ]
     if dry_run or not changed_fields:
-        return RoleUpdateResult(role=_entry(role=role), changed_fields=changed_fields)
+        projected = role.model_copy(
+            update={key: value for key, value in changes.items() if value is not None}
+        )
+        return RoleUpdateResult(
+            role=_entry(role=projected), changed_fields=changed_fields
+        )
     services = await _open_services(context=context)
     with _translate_service_errors():
         updated = await services.authorization_service.update_role_by_role_id(
@@ -170,9 +180,13 @@ async def update_role(
     return RoleUpdateResult(role=_entry(role=updated), changed_fields=changed_fields)
 
 
-async def delete_role(
-    context: CLIContext, selector: str, dry_run: bool = False
-) -> RoleEntry:
+async def plan_delete_role(context: CLIContext, selector: str) -> RoleEntry:
+    """Returns the role `delete_role` would delete, failing as it would."""
+    role = await _deletable_role(context=context, selector=selector)
+    return _entry(role=role)
+
+
+async def _deletable_role(context: CLIContext, selector: str) -> RoleModel:
     role = resolve_role(roles=await list_roles(context=context), selector=selector)
     services = await _open_services(context=context)
     with _translate_service_errors():
@@ -185,7 +199,15 @@ async def delete_role(
             f"Cannot delete role '{role.name}': user accounts still hold it "
             f"({', '.join(holders)}). Move them to another role first."
         )
+    return role
+
+
+async def delete_role(
+    context: CLIContext, selector: str, dry_run: bool = False
+) -> RoleEntry:
+    role = await _deletable_role(context=context, selector=selector)
     if not dry_run:
+        services = await _open_services(context=context)
         with _translate_service_errors():
             await services.authorization_service.delete_role_by_role_id(
                 role_id=role.role_id

@@ -95,13 +95,19 @@ def _register_update_parser(commands: argparse._SubParsersAction) -> None:
     parser.add_argument("role", help="Role name or ID")
     parser.add_argument("--name", default=None, help="New name")
     parser.add_argument("--description", default=None, help="New description")
-    parser.add_argument(
+    permissions = parser.add_mutually_exclusive_group()
+    permissions.add_argument(
         "--permission",
         dest="permissions",
         action="append",
         default=None,
         metavar="PERMISSION",
         help=PERMISSION_HELP + "; replaces all of the role's permissions",
+    )
+    permissions.add_argument(
+        "--clear-permissions",
+        action="store_true",
+        help="Remove every permission from the role",
     )
     add_dry_run_option(parser=parser)
     _add_server_config_option(parser=parser)
@@ -174,7 +180,14 @@ def _run(arguments: argparse.Namespace) -> Any:
 
     command = arguments.role_command
     if command == "delete" and not (arguments.yes or arguments.dry_run):
-        _confirm_delete(role=arguments.role)
+        # The role is checked before asking, so a delete that would fail never asks.
+        target = _run_async(
+            arguments=arguments,
+            execute=lambda context: roles.plan_delete_role(
+                context=context, selector=arguments.role
+            ),
+        )
+        _confirm_delete(role=target.name)
 
     async def execute(context: CLIContext) -> Any:
         if command == "list":
@@ -195,7 +208,9 @@ def _run(arguments: argparse.Namespace) -> Any:
                 selector=arguments.role,
                 name=arguments.name,
                 description=arguments.description,
-                permissions=arguments.permissions,
+                permissions=[]
+                if arguments.clear_permissions
+                else arguments.permissions,
                 dry_run=arguments.dry_run,
             )
         if command == "delete":
@@ -257,7 +272,10 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
         table.add_column("ID")
         for role in result:
             table.add_row(
-                role.name, str(len(role.permissions)), role.description, role.role_id
+                Text(role.name),
+                str(len(role.permissions)),
+                Text(role.description),
+                role.role_id,
             )
         stdout_console.print(table)
     elif command == "show":
