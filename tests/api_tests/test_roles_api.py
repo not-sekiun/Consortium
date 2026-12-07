@@ -145,13 +145,14 @@ async def test_create_role_rejects_bad_names_and_permissions(admin_client):
         expected_json_schema=ROLE_NAME_ALREADY_EXISTS_ERROR_JSON_SCHEMA,
         expected_status_code=409,
     )
-    validate_response(
-        test_response=await admin_client.post(
-            "/api/roles", json={"name": "", "permissions": []}
-        ),
-        expected_json_schema=EMPTY_ROLE_NAME_ERROR_JSON_SCHEMA,
-        expected_status_code=422,
-    )
+    for blank in ("", "   "):
+        validate_response(
+            test_response=await admin_client.post(
+                "/api/roles", json={"name": blank, "permissions": []}
+            ),
+            expected_json_schema=EMPTY_ROLE_NAME_ERROR_JSON_SCHEMA,
+            expected_status_code=422,
+        )
     response = await admin_client.post(
         "/api/roles", json={"name": "BAD", "permissions": ["NOT_A_PERMISSION"]}
     )
@@ -218,13 +219,14 @@ async def test_update_role_rejects_bad_requests(admin_client):
         expected_json_schema=ROLE_NAME_ALREADY_EXISTS_ERROR_JSON_SCHEMA,
         expected_status_code=409,
     )
-    validate_response(
-        test_response=await admin_client.patch(
-            f"/api/roles/{role['role_id']}", json={"name": ""}
-        ),
-        expected_json_schema=EMPTY_ROLE_NAME_ERROR_JSON_SCHEMA,
-        expected_status_code=422,
-    )
+    for blank in ("", "   "):
+        validate_response(
+            test_response=await admin_client.patch(
+                f"/api/roles/{role['role_id']}", json={"name": blank}
+            ),
+            expected_json_schema=EMPTY_ROLE_NAME_ERROR_JSON_SCHEMA,
+            expected_status_code=422,
+        )
     validate_response(
         test_response=await admin_client.patch(
             "/api/roles/00000000-0000-4000-8000-000000000072", json={"name": "X"}

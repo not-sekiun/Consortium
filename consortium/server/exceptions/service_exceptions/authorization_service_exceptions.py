@@ -64,7 +64,7 @@ class RoleManagementError(AuthorizationServiceError):
 
 
 class EmptyRoleNameError(RoleManagementError):
-    """Raised when creating or renaming a role with an empty name."""
+    """Raised when creating or renaming a role with an empty or whitespace-only name."""
 
     code = "EMPTY_ROLE_NAME_ERROR"
 
