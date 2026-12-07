@@ -146,8 +146,3 @@ async def get_all_user_account_ids(admin_client: httpx2.AsyncClient) -> list[str
 async def get_all_agent_template_ids(admin_client: httpx2.AsyncClient) -> list[str]:
     response = await admin_client.get("/api/agent-templates/all")
     return [at["agent_template_id"] for at in response.json()]
-
-
-async def get_all_agent_generator_ids(admin_client: httpx2.AsyncClient) -> list[str]:
-    response = await admin_client.get("/api/agent-generators/all")
-    return [ag["agent_generator_id"] for ag in response.json()]

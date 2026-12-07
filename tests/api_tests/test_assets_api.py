@@ -41,24 +41,14 @@ async def test_get_all_assets(client):
     )
 
 
-async def test_get_asset_by_invalid_id_returns_404(
-    admin_client, operator_client, client
-):
-    """GET /api/assets/{id} with unknown valid UUID4 returns 404."""
+async def test_get_asset_by_invalid_id_returns_404(client):
+    """GET /api/assets/{id} with unknown valid UUID4 returns 404 for all roles."""
     fake_uuid = "00000000-0000-4000-8000-000000000020"
-    if client in (admin_client, operator_client):
-        validate_response(
-            test_response=await client.get(f"/api/assets/{fake_uuid}"),
-            expected_json_schema=RESOURCE_NOT_FOUND_ERROR_JSON_SCHEMA,
-            expected_status_code=404,
-        )
-    else:
-        # Spectator has READ_ASSET_BY_ASSET_ID permission
-        validate_response(
-            test_response=await client.get(f"/api/assets/{fake_uuid}"),
-            expected_json_schema=RESOURCE_NOT_FOUND_ERROR_JSON_SCHEMA,
-            expected_status_code=404,
-        )
+    validate_response(
+        test_response=await client.get(f"/api/assets/{fake_uuid}"),
+        expected_json_schema=RESOURCE_NOT_FOUND_ERROR_JSON_SCHEMA,
+        expected_status_code=404,
+    )
 
 
 async def test_delete_asset_requires_admin_or_operator(
@@ -126,19 +116,16 @@ async def test_download_asset_by_invalid_uuid_returns_422(admin_client):
     )
 
 
-async def test_upload_asset_requires_admin_or_operator(
-    admin_client, operator_client, spectator_client, client
-):
+async def test_upload_asset_requires_admin_or_operator(spectator_client):
     """POST /api/assets/upload returns 403 for spectators."""
-    if client == spectator_client:
-        validate_response(
-            test_response=await client.post(
-                "/api/assets/upload",
-                files={"file": ("test.txt", io.BytesIO(b"test"), "text/plain")},
-            ),
-            expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
-            expected_status_code=403,
-        )
+    validate_response(
+        test_response=await spectator_client.post(
+            "/api/assets/upload",
+            files={"file": ("test.txt", io.BytesIO(b"test"), "text/plain")},
+        ),
+        expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+        expected_status_code=403,
+    )
 
 
 async def test_upload_file_asset_returns_200(admin_client):

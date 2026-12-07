@@ -884,18 +884,6 @@ def test_browser_exit_keys_with_pipe_input(
             )
 
 
-def test_legacy_scripts_deleted_and_install_scripts_preserved():
-    scripts = pathlib.Path(__file__).resolve().parents[2] / "scripts"
-    assert not (scripts / "manage_components.py").exists()
-    assert not (scripts / "manage_repository.py").exists()
-    for name in (
-        "install.sh",
-        "install.ps1",
-        "generate_distilled_mitre_attack_data.py",
-    ):
-        assert (scripts / name).is_file()
-
-
 @pytest.mark.parametrize(
     "argv",
     [

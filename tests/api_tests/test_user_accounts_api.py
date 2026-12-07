@@ -38,40 +38,44 @@ pytestmark = pytest.mark.anyio
         (uuid.uuid4().hex, uuid.uuid4().hex, "SPECTATOR"),
     ],
 )
-async def test_create_user_account(admin_client, client, role_ids, test_user_account):
-    if client == admin_client:
-        user_account = validate_response(
-            test_response=await admin_client.post(
+async def test_create_user_account(admin_client, role_ids, test_user_account):
+    user_account = validate_response(
+        test_response=await admin_client.post(
+            "/api/user-accounts",
+            json={
+                "username": test_user_account[0],
+                "password": test_user_account[1],
+                "role_id": role_ids[test_user_account[2]],
+            },
+        ),
+        expected_json_schema=USER_ACCOUNT_JSON_SCHEMA,
+        expected_status_code=201,
+    ).json()
+    validate_response(
+        test_response=await admin_client.get(
+            f"/api/user-accounts/{user_account['user_account_id']}",
+        ),
+        expected_json_schema=USER_ACCOUNT_JSON_SCHEMA,
+        expected_status_code=200,
+        validator_function=lambda r, u=test_user_account: (
+            r.json()["username"] == u[0]
+            and r.json()["password"] == u[1]
+            and r.json()["role"]["name"] == u[2]
+        ),
+    )
+
+
+async def test_create_user_account_requires_admin(
+    operator_client, spectator_client, role_ids
+):
+    for non_admin_client in (operator_client, spectator_client):
+        validate_response(
+            test_response=await non_admin_client.post(
                 "/api/user-accounts",
                 json={
-                    "username": test_user_account[0],
-                    "password": test_user_account[1],
-                    "role_id": role_ids[test_user_account[2]],
-                },
-            ),
-            expected_json_schema=USER_ACCOUNT_JSON_SCHEMA,
-            expected_status_code=201,
-        ).json()
-        validate_response(
-            test_response=await admin_client.get(
-                f"/api/user-accounts/{user_account['user_account_id']}",
-            ),
-            expected_json_schema=USER_ACCOUNT_JSON_SCHEMA,
-            expected_status_code=200,
-            validator_function=lambda r, u=test_user_account: (
-                r.json()["username"] == u[0]
-                and r.json()["password"] == u[1]
-                and r.json()["role"]["name"] == u[2]
-            ),
-        )
-    else:
-        validate_response(
-            test_response=await client.post(
-                "/api/user-accounts",
-                json={
-                    "username": test_user_account[0],
-                    "password": test_user_account[1],
-                    "role_id": role_ids[test_user_account[2]],
+                    "username": uuid.uuid4().hex,
+                    "password": uuid.uuid4().hex,
+                    "role_id": role_ids["OPERATOR"],
                 },
             ),
             expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
@@ -79,24 +83,20 @@ async def test_create_user_account(admin_client, client, role_ids, test_user_acc
         )
 
 
-@pytest.mark.usefixtures("restore_default_user_accounts_after_test")
-async def test_create_user_account_with_duplicate_username(
-    admin_client, client, role_ids
-):
+async def test_create_user_account_with_duplicate_username(admin_client, role_ids):
     """Duplicate username returns 409 with USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR."""
-    if client == admin_client:
-        validate_response(
-            test_response=await admin_client.post(
-                "/api/user-accounts",
-                json={
-                    "username": "admin",
-                    "password": "somepass",
-                    "role_id": role_ids["OPERATOR"],
-                },
-            ),
-            expected_json_schema=USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR_JSON_SCHEMA,
-            expected_status_code=409,
-        )
+    validate_response(
+        test_response=await admin_client.post(
+            "/api/user-accounts",
+            json={
+                "username": "admin",
+                "password": "somepass",
+                "role_id": role_ids["OPERATOR"],
+            },
+        ),
+        expected_json_schema=USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR_JSON_SCHEMA,
+        expected_status_code=409,
+    )
 
 
 async def test_get_own_user_account(client):

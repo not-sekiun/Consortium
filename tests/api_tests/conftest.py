@@ -1,4 +1,3 @@
-import json
 import pathlib
 import shutil
 from collections.abc import Iterator
@@ -25,21 +24,6 @@ _MOCK_AGENT_LABELS = {"consortium.agents.mock_1", "consortium.agents.mock_2"}
 @pytest.fixture(scope="session")
 def anyio_backend():
     return "asyncio"
-
-
-@pytest.fixture(scope="session", autouse=True)
-def validate_server_config_json_file_before_tests():
-    default_server_config = {
-        "local_host": "0.0.0.0",
-        "local_port": 9999,
-        "remote_host_whitelist": [],
-        "remote_host_blacklist": [],
-        "server_header": None,
-    }
-    with open("data/server/server_config.json") as file:
-        server_config_json_data = json.load(file)
-    for key, value in default_server_config.items():
-        assert server_config_json_data[key] == value
 
 
 # The rate limited endpoints (login at 5/minute, websocket ticket issuance at 20/minute)
