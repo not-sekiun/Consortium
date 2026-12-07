@@ -821,6 +821,16 @@ async def test_role_create_update_and_delete(capsys):
     )
     assert "Updated role 'AUDIT'" in capsys.readouterr().out
 
+    rest_api.update_role_by_role_id.reset_mock()
+    await cmd.run(
+        _make_context(
+            rest_api, cmd.parse_arguments(["update", "AUDITOR", "--clear-permissions"])
+        )
+    )
+    rest_api.update_role_by_role_id.assert_awaited_once_with(
+        role_id=auditor["role_id"], name=None, description=None, permissions=[]
+    )
+
     await cmd.run(
         _make_context(rest_api, cmd.parse_arguments(["delete", auditor["role_id"]]))
     )
