@@ -1,0 +1,305 @@
+from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
+
+from rich.table import Table
+from rich.text import Text
+
+from consortium.client.client_rest_api import RestAPI
+from consortium.client.models.context_models import ConnectedContext
+from consortium.client.models.interpreter_signal_models import (
+    ContinueSignal,
+    InterpreterSignal,
+)
+from consortium.client.repl_interface.base_command import BaseConnectedCommand
+from consortium.client.utils.formatter_utils import (
+    format_argparse_epilog,
+    format_role_str_with_color,
+)
+from consortium.client.utils.printer_utils import console, print_error, print_success
+from consortium.client.utils.ui_utils import add_table_row
+
+
+class RoleCommand(BaseConnectedCommand):
+    name = "role"
+    description = "Manage roles and their permissions through its sub-commands"
+    epilog = format_argparse_epilog(
+        """
+        Examples:
+          role list
+          role info OPERATOR
+          role create AUDITOR -d "Reads agents" -p READ_ALL_AGENTS -p READ_ALL_LISTENERS
+          role update AUDITOR -n AUDIT -p READ_ALL_AGENTS
+          role delete AUDIT
+
+        Notes:
+          Roles are given by name or ID. Every sub-command carries its own help, for
+          example:
+            role update --help
+        """,
+    )
+    autocompletes = {
+        "list": None,
+        "info": None,
+        "create": None,
+        "update": None,
+        "delete": None,
+    }
+
+    def configure_parser(self, parser: ArgumentParser) -> None:
+        subparsers = parser.add_subparsers(
+            help="Available sub-commands", dest="sub_command", required=True
+        )
+
+        subparsers.add_parser(
+            "list",
+            help="List all roles along with their essential information.",
+        )
+
+        parser_info = subparsers.add_parser(
+            "info",
+            help="Display a role and the permissions it grants.",
+            formatter_class=RawDescriptionHelpFormatter,
+            epilog=format_argparse_epilog(
+                """
+                Examples:
+                  role info OPERATOR
+                  role info 123e4567-e89b-12d3-a456-426614174000
+                """,
+            ),
+        )
+        parser_info.add_argument("role", help="Name or ID of the role.")
+
+        parser_create = subparsers.add_parser(
+            "create",
+            help="Create a new role.",
+            formatter_class=RawDescriptionHelpFormatter,
+            epilog=format_argparse_epilog(
+                """
+                Examples:
+                  role create AUDITOR -p READ_ALL_AGENTS -p READ_ALL_LISTENERS
+                  role create EMPTY -d "Grants nothing yet"
+                """,
+            ),
+        )
+        parser_create.add_argument("name", help="Name of the new role.")
+        parser_create.add_argument(
+            "-d",
+            "--description",
+            help="What the role is for.",
+            default="",
+        )
+        parser_create.add_argument(
+            "-p",
+            "--permission",
+            dest="permissions",
+            help="A permission the role grants; repeat for each permission.",
+            action="append",
+            default=[],
+        )
+
+        parser_update = subparsers.add_parser(
+            "update",
+            help="Update a role's name, description or permissions.",
+            formatter_class=RawDescriptionHelpFormatter,
+            epilog=format_argparse_epilog(
+                """
+                Examples:
+                  role update AUDITOR -n AUDIT
+                  role update AUDITOR -p READ_ALL_AGENTS -p READ_ALL_LISTENERS
+
+                Notes:
+                  --permission replaces all of the role's permissions. Permission
+                  changes apply to every session holding the role from its next request.
+                """,
+            ),
+        )
+        parser_update.add_argument("role", help="Name or ID of the role to update.")
+        parser_update.add_argument(
+            "-n", "--name", help="New name for the role.", default=None
+        )
+        parser_update.add_argument(
+            "-d", "--description", help="New description for the role.", default=None
+        )
+        parser_update.add_argument(
+            "-p",
+            "--permission",
+            dest="permissions",
+            help="A permission the role grants; repeat for each permission.",
+            action="append",
+            default=None,
+        )
+
+        parser_delete = subparsers.add_parser(
+            "delete",
+            help="Delete a role that no user account holds.",
+            formatter_class=RawDescriptionHelpFormatter,
+            epilog=format_argparse_epilog(
+                """
+                Examples:
+                  role delete AUDITOR
+                """,
+            ),
+        )
+        parser_delete.add_argument("role", help="Name or ID of the role to delete.")
+
+    @staticmethod
+    async def _resolve_role_id(rest_api: RestAPI, role: str) -> str | None:
+        # Accepts a role name or ID; prints the available roles when neither matches.
+        roles = await rest_api.get_all_roles()
+        for candidate in roles:
+            if role in (candidate["name"], candidate["role_id"]):
+                return str(candidate["role_id"])
+        available = ", ".join(str(candidate["name"]) for candidate in roles) or "none"
+        print_error(f"Unknown role '{role}'. Available roles: {available}.")
+        return None
+
+    @staticmethod
+    def _colored_role_name(name: str) -> Text:
+        return Text.from_markup(format_role_str_with_color(role=name), emoji=False)
+
+    @classmethod
+    async def _handle_list_sub_command(
+        cls,
+        parsed_args: Namespace,
+        context: ConnectedContext,
+    ) -> InterpreterSignal:
+        roles = await context.client_session.rest_api.get_all_roles()
+
+        table = Table(title="Roles", highlight=True)
+        table.add_column("Role ID")
+        table.add_column("Name")
+        table.add_column("Permissions")
+        table.add_column("Description")
+        for role in roles:
+            add_table_row(
+                table,
+                role["role_id"],
+                cls._colored_role_name(name=str(role["name"])),
+                str(len(role["permissions"])),
+                role["description"],
+            )
+        console.print(table, "")
+
+        return ContinueSignal()
+
+    @classmethod
+    async def _handle_info_sub_command(
+        cls,
+        parsed_args: Namespace,
+        context: ConnectedContext,
+    ) -> InterpreterSignal:
+        rest_api = context.client_session.rest_api
+        role_id = await cls._resolve_role_id(rest_api=rest_api, role=parsed_args.role)
+        if role_id is None:
+            return ContinueSignal()
+        role = await rest_api.get_role_by_role_id(role_id=role_id)
+
+        table = Table(title="Role Information", highlight=True)
+        table.add_column("Information")
+        table.add_column("Data")
+        add_table_row(table, "Role ID", role["role_id"])
+        add_table_row(table, "Name", cls._colored_role_name(name=str(role["name"])))
+        add_table_row(table, "Description", role["description"] or "-")
+        add_table_row(
+            table,
+            "Permissions",
+            "\n".join(str(permission) for permission in role["permissions"]) or "none",
+        )
+        console.print(table, "")
+
+        return ContinueSignal()
+
+    @staticmethod
+    async def _handle_create_sub_command(
+        parsed_args: Namespace,
+        context: ConnectedContext,
+    ) -> InterpreterSignal:
+        role = await context.client_session.rest_api.create_role(
+            name=parsed_args.name,
+            description=parsed_args.description,
+            permissions=parsed_args.permissions,
+        )
+        print_success(
+            f"Created role '{role['name']}' ({role['role_id']}) with "
+            f"{len(role['permissions'])} permission(s)"
+        )
+
+        return ContinueSignal()
+
+    @classmethod
+    async def _handle_update_sub_command(
+        cls,
+        parsed_args: Namespace,
+        context: ConnectedContext,
+    ) -> InterpreterSignal:
+        if (
+            parsed_args.name is None
+            and parsed_args.description is None
+            and parsed_args.permissions is None
+        ):
+            print_error(
+                "At least one field to update must be specified "
+                "(--name, --description, or --permission)."
+            )
+            return ContinueSignal()
+        rest_api = context.client_session.rest_api
+        role_id = await cls._resolve_role_id(rest_api=rest_api, role=parsed_args.role)
+        if role_id is None:
+            return ContinueSignal()
+        role = await rest_api.update_role_by_role_id(
+            role_id=role_id,
+            name=parsed_args.name,
+            description=parsed_args.description,
+            permissions=parsed_args.permissions,
+        )
+        print_success(f"Updated role '{role['name']}' ({role['role_id']})")
+
+        return ContinueSignal()
+
+    @classmethod
+    async def _handle_delete_sub_command(
+        cls,
+        parsed_args: Namespace,
+        context: ConnectedContext,
+    ) -> InterpreterSignal:
+        rest_api = context.client_session.rest_api
+        role_id = await cls._resolve_role_id(rest_api=rest_api, role=parsed_args.role)
+        if role_id is None:
+            return ContinueSignal()
+        await rest_api.delete_role_by_role_id(role_id=role_id)
+        print_success(f"Deleted role '{parsed_args.role}'")
+
+        return ContinueSignal()
+
+    async def run(self, context: ConnectedContext) -> InterpreterSignal:
+        parsed_args = context.parsed_args
+
+        match parsed_args.sub_command:
+            case "list":
+                return await self._handle_list_sub_command(
+                    parsed_args=parsed_args,
+                    context=context,
+                )
+            case "info":
+                return await self._handle_info_sub_command(
+                    parsed_args=parsed_args,
+                    context=context,
+                )
+            case "create":
+                return await self._handle_create_sub_command(
+                    parsed_args=parsed_args,
+                    context=context,
+                )
+            case "update":
+                return await self._handle_update_sub_command(
+                    parsed_args=parsed_args,
+                    context=context,
+                )
+            case "delete":
+                return await self._handle_delete_sub_command(
+                    parsed_args=parsed_args,
+                    context=context,
+                )
+            case _:
+                raise AssertionError(
+                    f"Unknown role sub-command '{parsed_args.sub_command}'"
+                )

@@ -8,10 +8,12 @@ import pytest
 from pydantic import SecretStr
 from rich.console import Console
 
+import consortium.client.commands.core_commands.role as role_module
 import consortium.client.commands.core_commands.server as server_module
 import consortium.client.commands.core_commands.user as user_module
 import consortium.client.commands.core_commands.user_account as user_account_module
 from consortium.client.client_session import ClientSession
+from consortium.client.commands.core_commands.role import RoleCommand
 from consortium.client.commands.core_commands.server import ServerCommand
 from consortium.client.commands.core_commands.user import UserCommand
 from consortium.client.commands.core_commands.user_account import UserAccountCommand
@@ -751,3 +753,76 @@ async def test_rich_markup_literals_do_not_crash_user_account_or_server_commands
     server_out = server_capture.export_text()
     assert adversarial in server_out
     assert "[/]/key.pem" in server_out
+
+
+def _full_role(name: str, permissions: list[str]) -> dict:
+    return {**_role(name), "description": f"{name} role", "permissions": permissions}
+
+
+async def test_role_list_and_info(monkeypatch, capsys):
+    capture = _capture_console(monkeypatch, role_module)
+    cmd = RoleCommand()
+    rest_api = AsyncMock()
+    auditor = _full_role("AUDITOR", ["READ_ALL_AGENTS", "READ_ALL_LISTENERS"])
+    rest_api.get_all_roles.return_value = [auditor, _full_role("ADMIN", [])]
+    rest_api.get_role_by_role_id.return_value = auditor
+
+    await cmd.run(_make_context(rest_api, cmd.parse_arguments(["list"])))
+    listed = capture.export_text()
+    assert "AUDITOR" in listed and auditor["role_id"] in listed
+    assert "AUDITOR role" in listed and "2" in listed
+
+    await cmd.run(_make_context(rest_api, cmd.parse_arguments(["info", "AUDITOR"])))
+    rest_api.get_role_by_role_id.assert_awaited_once_with(role_id=auditor["role_id"])
+    info = capture.export_text()
+    assert "READ_ALL_AGENTS" in info and "READ_ALL_LISTENERS" in info
+
+    rest_api.get_role_by_role_id.reset_mock()
+    await cmd.run(_make_context(rest_api, cmd.parse_arguments(["info", "ROOT"])))
+    rest_api.get_role_by_role_id.assert_not_awaited()
+    assert "Unknown role 'ROOT'. Available roles: AUDITOR, ADMIN." in (
+        capsys.readouterr().out
+    )
+
+
+async def test_role_create_update_and_delete(capsys):
+    cmd = RoleCommand()
+    rest_api = AsyncMock()
+    auditor = _full_role("AUDITOR", ["READ_ALL_AGENTS"])
+    rest_api.get_all_roles.return_value = [auditor]
+    rest_api.create_role.return_value = auditor
+    rest_api.update_role_by_role_id.return_value = {**auditor, "name": "AUDIT"}
+
+    await cmd.run(
+        _make_context(
+            rest_api,
+            cmd.parse_arguments(
+                ["create", "AUDITOR", "-d", "Reads agents", "-p", "READ_ALL_AGENTS"]
+            ),
+        )
+    )
+    rest_api.create_role.assert_awaited_once_with(
+        name="AUDITOR", description="Reads agents", permissions=["READ_ALL_AGENTS"]
+    )
+    assert "Created role 'AUDITOR'" in capsys.readouterr().out
+
+    # An update with no fields is rejected before any request.
+    await cmd.run(_make_context(rest_api, cmd.parse_arguments(["update", "AUDITOR"])))
+    rest_api.update_role_by_role_id.assert_not_awaited()
+    assert "At least one field to update" in capsys.readouterr().out
+
+    await cmd.run(
+        _make_context(
+            rest_api, cmd.parse_arguments(["update", "AUDITOR", "-n", "AUDIT"])
+        )
+    )
+    rest_api.update_role_by_role_id.assert_awaited_once_with(
+        role_id=auditor["role_id"], name="AUDIT", description=None, permissions=None
+    )
+    assert "Updated role 'AUDIT'" in capsys.readouterr().out
+
+    await cmd.run(
+        _make_context(rest_api, cmd.parse_arguments(["delete", auditor["role_id"]]))
+    )
+    rest_api.delete_role_by_role_id.assert_awaited_once_with(role_id=auditor["role_id"])
+    assert "Deleted role" in capsys.readouterr().out
