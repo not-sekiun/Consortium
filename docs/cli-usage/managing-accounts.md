@@ -40,15 +40,16 @@ shown or included in JSON output.
 ## Creating and changing accounts
 
 ```shell
-uv run consortium.py account create <username> [--role <role>] [--password-stdin] [--dry-run] [--json]
+uv run consortium.py account create <username> --role <role> [--password-stdin] [--dry-run] [--json]
 uv run consortium.py account create --interactive
-uv run consortium.py account update <account> [--username <name>] [--role <role>] [--password-stdin] [--yes] [--dry-run] [--json]
+uv run consortium.py account update <account> [--username <name>] [--role <role>] [--password-stdin] [--dry-run] [--json]
 uv run consortium.py account passwd <account> [--password-stdin] [--json]
 ```
 
-New accounts get the `SPECTATOR` role unless you pass `--role`. Roles must exist in
-`data/server/role_permissions.json` (see [Roles and Permissions](../server-usage/roles-and-permissions.md));
-an unknown role lists the valid ones.
+`create` requires `--role` (or picks one interactively with `--interactive`). Roles must
+exist in `data/server/role_permissions.json` (see
+[Roles and Permissions](../server-usage/roles-and-permissions.md)); a missing or unknown
+role lists the available ones.
 
 ### Supplying passwords
 
@@ -82,11 +83,9 @@ uv run consortium.py account delete <account> [<account> ...] [--yes] [--dry-run
 `delete` asks for confirmation first, defaulting to **No**. Pass `--yes` to skip the prompt;
 without a terminal, `--yes` or `--dry-run` is required.
 
-## Keeping an administrator
-
-Deleting the last `ADMIN` account, or changing its role, would leave the server with no
-administrator. `account` warns before either, and asks for confirmation even when other
-confirmations would not be needed. `--yes` accepts it.
+`account` does not stop you from deleting or demoting your administrators. When a delete
+leaves no accounts at all, nobody can log in to the server, so `delete` warns and the JSON
+result reports `no_accounts_remain`. Create a new account with `account create`.
 
 ## Running servers and sessions
 

@@ -12,6 +12,7 @@ from consortium.cli.output import (
     CLIError,
     print_error,
     print_note,
+    print_warning,
     stdout_console,
 )
 from consortium.cli.ui import widgets
@@ -174,31 +175,10 @@ def _update(
         changes["password"] = value
         hint = ["--password-stdin"]
 
-    preview = _run(
-        context_factory,
-        lambda context: accounts.update_account(
-            context=context, selector=account_id, dry_run=True, **changes
-        ),
-    )
-    confirmed = False
-    if preview.demotes_last_admin:
-        confirmed = (
-            widgets.confirm(
-                message=f"{preview.account.username} is the last ADMIN. Change anyway?",
-                default=False,
-                danger=True,
-            )
-            is True
-        )
-        if not confirmed:
-            return
     result = _run(
         context_factory,
         lambda context: accounts.update_account(
-            context=context,
-            selector=account_id,
-            confirmed_last_admin=confirmed,
-            **changes,
+            context=context, selector=account_id, **changes
         ),
     )
     fields = ", ".join(result.changed_fields) or "nothing (already up to date)"
@@ -220,10 +200,10 @@ def _delete(
         lambda context: accounts.plan_delete_accounts(context=context, selectors=ids),
     )
     if not plan.targets:
-        result = accounts.BatchResult(failures=plan.failures)
+        result = accounts.AccountDeleteResult(failures=plan.failures)
     else:
         names = ", ".join(target.username for target in plan.targets)
-        warning = " This removes the last ADMIN." if plan.removes_last_admin else ""
+        warning = " This leaves no user accounts." if plan.leaves_no_accounts else ""
         if (
             widgets.confirm(
                 message=f"Delete {names}?{warning}",
@@ -238,13 +218,14 @@ def _delete(
             lambda context: accounts.delete_accounts(
                 context=context,
                 selectors=[target.user_account_id for target in plan.targets],
-                confirmed_last_admin=True,
             ),
         )
         result.failures = [*plan.failures, *result.failures]
     print(f"Deleted {len(result.successes)} accounts; {len(result.failures)} failed.")
     for failure in result.failures:
         print_error(message=f"{failure.identifier}: {failure.error}")
+    if result.no_accounts_remain:
+        print_warning(message=accounts.NO_ACCOUNTS_WARNING)
     if result.successes:
         print_note(message=accounts.LIVE_SESSION_NOTE)
         _tip(

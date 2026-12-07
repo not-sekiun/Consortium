@@ -14,7 +14,6 @@ from consortium.cli.context import CLIContext
 from consortium.cli.main import run
 from consortium.cli.operations import accounts
 from consortium.cli.output import (
-    EXIT_CANCELLED,
     EXIT_ERROR,
     EXIT_OK,
     EXIT_USAGE,
@@ -299,7 +298,9 @@ def test_password_stdin_mutual_exclusion_and_non_tty(account_env, monkeypatch, c
     # Non-TTY without password flag exits 2 with guidance
     fake_stdin = io.StringIO("")
     monkeypatch.setattr(sys, "stdin", fake_stdin)
-    payload = _invoke_json(capsys, ["create", "carol"], expected=EXIT_USAGE)
+    payload = _invoke_json(
+        capsys, ["create", "carol", "--role", "OPERATOR"], expected=EXIT_USAGE
+    )
     assert "--password-stdin" in payload["errors"][0]["message"]
 
     # --password-stdin reads first line cleanly (handles CRLF)
@@ -332,7 +333,7 @@ def test_errors_duplicates_invalid_roles_ambiguous_prefix_and_dry_run(
     # Duplicate username
     dup = _invoke_json(
         capsys,
-        ["create", "admin", "--password", "x"],
+        ["create", "admin", "--role", "OPERATOR", "--password", "x"],
         expected=EXIT_ERROR,
     )
     assert "already in use" in dup["errors"][0]["message"]
@@ -343,7 +344,10 @@ def test_errors_duplicates_invalid_roles_ambiguous_prefix_and_dry_run(
         ["create", "dave", "--role", "SUPERUSER", "--password", "x"],
         expected=EXIT_USAGE,
     )
-    assert "Unknown role" in bad_role["errors"][0]["message"]
+    assert bad_role["errors"][0]["message"] == (
+        "Unknown role 'SUPERUSER'. Available roles: ADMIN, AUDITOR, OPERATOR, "
+        "SPECTATOR."
+    )
 
     # Update with no fields
     no_fields = _invoke_json(capsys, ["update", "admin"], expected=EXIT_USAGE)
@@ -411,37 +415,51 @@ def test_errors_duplicates_invalid_roles_ambiguous_prefix_and_dry_run(
     assert partial_del["errors"][0]["identifier"] == "nobody"
 
 
-def test_last_admin_guard_on_demote_and_delete(account_env, monkeypatch, capsys):
-    # Non-TTY demoting last ADMIN without --yes exits 2
-    monkeypatch.setattr(sys.stdin, "isatty", lambda: False, raising=False)
-    monkeypatch.setattr(sys.stdout, "isatty", lambda: False, raising=False)
-    res = _invoke_json(
-        capsys, ["update", "admin", "--role", "OPERATOR"], expected=EXIT_USAGE
-    )
-    assert res["ok"] is False
-
-    # Non-TTY deleting last ADMIN without --yes exits 2
-    res = _invoke_json(capsys, ["delete", "admin"], expected=EXIT_USAGE)
-    assert res["ok"] is False
-
-    # TTY declining confirmation cancels (exit 130) and leaves admin untouched
+def test_create_requires_a_role_and_lists_the_available_roles(
+    account_env, monkeypatch, capsys
+):
+    read_password = Mock()
+    monkeypatch.setattr(widgets, "prompt_password", read_password)
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
-    monkeypatch.setattr(widgets, "confirm", Mock(return_value=False))
-    res = _invoke_json(
-        capsys, ["update", "admin", "--role", "OPERATOR"], expected=EXIT_CANCELLED
-    )
-    assert res["ok"] is False
-    assert (
-        _invoke_json(capsys, ["show", "admin"])["result"]["account"]["role"] == "ADMIN"
-    )
 
-    # With --yes, demoting last ADMIN succeeds with warning on stderr
-    res = _invoke_json(
-        capsys, ["update", "admin", "--role", "OPERATOR", "--yes"], expected=EXIT_OK
+    res = _invoke_json(capsys, ["create", "carol"], expected=EXIT_USAGE)
+
+    assert res["errors"][0]["message"] == (
+        "A role is required (--role). Available roles: ADMIN, AUDITOR, OPERATOR, "
+        "SPECTATOR."
     )
-    assert res["ok"] is True
+    # The role is checked before prompting for a password the command cannot use.
+    read_password.assert_not_called()
+
+
+def test_demoting_the_only_admin_needs_no_confirmation(account_env, capsys):
+    res = _invoke_json(capsys, ["update", "admin", "--role", "OPERATOR"])
     assert res["result"]["account"]["role"] == "OPERATOR"
+
+
+def test_deleting_every_account_warns_that_none_remain(account_env, capsys):
+    usernames = [
+        entry["username"] for entry in _invoke_json(capsys, ["list"])["result"]
+    ]
+
+    code = run(argv=["account", "delete", *usernames, "--dry-run", "--json"])
+    captured = capsys.readouterr()
+    assert code == EXIT_OK
+    assert json.loads(captured.out)["result"]["no_accounts_remain"] is True
+    assert "would leave no user accounts" in captured.err
+
+    code = run(argv=["account", "delete", *usernames[1:], "--yes", "--json"])
+    captured = capsys.readouterr()
+    assert code == EXIT_OK
+    assert json.loads(captured.out)["result"]["no_accounts_remain"] is False
+    assert "No user accounts remain" not in captured.err
+
+    code = run(argv=["account", "delete", usernames[0], "--yes", "--json"])
+    captured = capsys.readouterr()
+    assert code == EXIT_OK
+    assert json.loads(captured.out)["result"]["no_accounts_remain"] is True
+    assert "No user accounts remain" in captured.err
 
 
 def test_server_config_flag_before_and_after_subcommand(account_env, capsys):
@@ -593,11 +611,11 @@ def test_account_browser_refresh_details_actions_and_no_open_db_across_prompts(
     assert "ext-password" not in captured.out
 
 
-def test_account_whitespace_short_prefix_and_last_admin_dry_run(account_env, capsys):
+def test_account_whitespace_and_short_prefix(account_env, capsys):
     # Whitespace-only usernames are rejected on create and update
     res = _invoke_json(
         capsys,
-        ["create", "   ", "--password", "pw"],
+        ["create", "   ", "--role", "OPERATOR", "--password", "pw"],
         expected=EXIT_USAGE,
     )
     assert res["ok"] is False
@@ -614,14 +632,6 @@ def test_account_whitespace_short_prefix_and_last_admin_dry_run(account_env, cap
     ]
     short_res = _invoke_json(capsys, ["show", admin_id[:3]], expected=EXIT_USAGE)
     assert "at least 4 characters" in short_res["errors"][0]["message"]
-
-    # Deleting last admin with --dry-run warns and surfaces removes_last_admin
-    code = run(argv=["account", "delete", "admin", "--dry-run", "--json"])
-    captured = capsys.readouterr()
-    assert code == EXIT_OK
-    envelope = json.loads(captured.out)
-    assert envelope["result"]["removes_last_admin"] is True
-    assert "last ADMIN" in captured.err
 
 
 def test_account_browser_rename_tip_includes_old_username_and_server_config(

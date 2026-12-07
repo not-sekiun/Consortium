@@ -21,13 +21,18 @@ from consortium.server.exceptions.service_exceptions.user_accounts_service_excep
 from consortium.server.models.user_account_models import UserAccountModel
 from consortium.server.services.user_accounts_service import UserAccountsService
 
-ADMIN_ROLE = "ADMIN"
-DEFAULT_ROLE = "SPECTATOR"
 MINIMUM_PREFIX_LENGTH = 4
 LIVE_SESSION_NOTE = (
     "Account changes are saved to the database immediately, but sessions already "
     "active on a running server are not revoked until they expire or the server "
     "restarts. Use the REST API to revoke sessions immediately."
+)
+NO_ACCOUNTS_WARNING = (
+    "No user accounts remain, so nobody can log in to the server. Create one with "
+    "`consortium account create`."
+)
+NO_ACCOUNTS_WARNING_DRY_RUN = (
+    "This would leave no user accounts, so nobody could log in to the server."
 )
 _PREFIX_PATTERN = re.compile(r"[0-9a-fA-F-]+")
 
@@ -52,23 +57,18 @@ class AccountUpdateResult:
     account: AccountEntry
     changed_fields: list[str] = field(default_factory=list)
     dry_run: bool = False
-    demotes_last_admin: bool = False
 
 
 @dataclass
 class AccountDeletePlan:
     targets: list[AccountEntry] = field(default_factory=list)
-    removes_last_admin: bool = False
+    leaves_no_accounts: bool = False
     failures: list[ItemFailure] = field(default_factory=list)
 
 
 @dataclass
 class AccountDeleteResult(BatchResult):
-    removes_last_admin: bool = False
-
-
-class LastAdminConfirmationRequired(CLIUsageError):
-    """Raised when a change would remove the last ADMIN without confirmation."""
+    no_accounts_remain: bool = False
 
 
 def _entry(account: UserAccountModel) -> AccountEntry:
@@ -106,12 +106,17 @@ def _valid_roles(context: CLIContext) -> dict[str, set[str]]:
     return context.get_server_services().authorization_service.get_all_roles()
 
 
-def _validate_role(context: CLIContext, role: str) -> None:
+def require_role(context: CLIContext, role: str | None) -> str:
+    """Returns `role` if it exists; otherwise fails listing the available roles."""
     roles = _valid_roles(context=context)
-    if role not in roles:
+    if role in roles:
+        return role
+    available = ", ".join(sorted(roles)) or "none"
+    if role is None:
         raise CLIUsageError(
-            f"Unknown role '{role}'. Valid roles: {', '.join(sorted(roles))}."
+            f"A role is required (--role). Available roles: {available}."
         )
+    raise CLIUsageError(f"Unknown role '{role}'. Available roles: {available}.")
 
 
 async def _all_accounts(service: UserAccountsService) -> list[UserAccountModel]:
@@ -153,17 +158,11 @@ def _resolve(accounts: list[UserAccountModel], selector: str) -> UserAccountMode
     return matches[0]
 
 
-def _admin_ids(accounts: list[UserAccountModel]) -> set[uuid.UUID]:
-    return {
-        account.user_account_id for account in accounts if account.role == ADMIN_ROLE
-    }
-
-
 async def list_accounts(
     context: CLIContext, role: str | None = None
 ) -> list[AccountEntry]:
     if role is not None:
-        _validate_role(context=context, role=role)
+        require_role(context=context, role=role)
     service = await _open_service(context=context)
     accounts = await _all_accounts(service=service)
     return [_entry(account) for account in accounts if role in (None, account.role)]
@@ -184,14 +183,14 @@ async def create_account(
     context: CLIContext,
     username: str,
     password: str | None,
-    role: str = DEFAULT_ROLE,
+    role: str | None,
     dry_run: bool = False,
 ) -> AccountEntry:
+    role = require_role(context=context, role=role)
     if not username or not username.strip():
         raise CLIUsageError("Username cannot be empty.")
     if password == "" or (password is None and not dry_run):
         raise CLIUsageError("Password cannot be empty.")
-    _validate_role(context=context, role=role)
     service = await _open_service(context=context)
     if dry_run:
         accounts = await _all_accounts(service=service)
@@ -216,7 +215,6 @@ async def update_account(
     role: str | None = None,
     password: str | None = None,
     dry_run: bool = False,
-    confirmed_last_admin: bool = False,
 ) -> AccountUpdateResult:
     if username is None and role is None and password is None:
         raise CLIUsageError(
@@ -227,7 +225,7 @@ async def update_account(
     if password == "":
         raise CLIUsageError("Password cannot be empty.")
     if role is not None:
-        _validate_role(context=context, role=role)
+        require_role(context=context, role=role)
     service = await _open_service(context=context)
     accounts = await _all_accounts(service=service)
     account = _resolve(accounts=accounts, selector=selector)
@@ -238,16 +236,6 @@ async def update_account(
         changed.append("role")
     if password is not None and password != account.password:
         changed.append("password")
-    demotes = (
-        "role" in changed
-        and account.role == ADMIN_ROLE
-        and _admin_ids(accounts) == {account.user_account_id}
-    )
-    if demotes and not confirmed_last_admin and not dry_run:
-        raise LastAdminConfirmationRequired(
-            f"'{account.username}' is the last {ADMIN_ROLE} account; changing its "
-            "role would leave no administrator. Confirmation is required."
-        )
     if dry_run:
         projected = AccountEntry(
             user_account_id=str(account.user_account_id),
@@ -266,7 +254,6 @@ async def update_account(
             account=projected,
             changed_fields=changed,
             dry_run=True,
-            demotes_last_admin=demotes,
         )
     with _translate_service_errors():
         updated = await service.update_user_account_by_user_account_id(
@@ -275,9 +262,7 @@ async def update_account(
             password=password,
             role=role,
         )
-    return AccountUpdateResult(
-        account=_entry(updated), changed_fields=changed, demotes_last_admin=demotes
-    )
+    return AccountUpdateResult(account=_entry(updated), changed_fields=changed)
 
 
 async def plan_delete_accounts(
@@ -297,25 +282,16 @@ async def plan_delete_accounts(
             continue
         targets[account.user_account_id] = account
     plan.targets = [_entry(account) for account in targets.values()]
-    admins = _admin_ids(accounts)
-    plan.removes_last_admin = bool(admins & targets.keys()) and not (
-        admins - targets.keys()
-    )
+    plan.leaves_no_accounts = bool(targets) and len(targets) == len(accounts)
     return plan
 
 
 async def delete_accounts(
-    context: CLIContext,
-    selectors: list[str],
-    confirmed_last_admin: bool = False,
-) -> BatchResult:
+    context: CLIContext, selectors: list[str]
+) -> AccountDeleteResult:
     """Deletes the selected accounts, re-resolving them against current state."""
     plan = await plan_delete_accounts(context=context, selectors=selectors)
-    result = BatchResult(failures=list(plan.failures))
-    if plan.removes_last_admin and not confirmed_last_admin:
-        raise LastAdminConfirmationRequired(
-            f"This would delete the last {ADMIN_ROLE} account. Confirmation is required."
-        )
+    result = AccountDeleteResult(failures=list(plan.failures))
     service = await _open_service(context=context)
     for target in plan.targets:
         try:
@@ -331,4 +307,5 @@ async def delete_accounts(
             result.successes.append(
                 ItemSuccess(identifier=target.username, changed=True)
             )
+    result.no_accounts_remain = not await _all_accounts(service=service)
     return result
