@@ -40,10 +40,10 @@ shown or included in JSON output.
 ## Creating and changing accounts
 
 ```shell
-uv run consortium.py account create <username> --role <role> [--password-stdin] [--dry-run] [--json]
+uv run consortium.py account create <username> --role <role> [--password [<password>]] [--dry-run] [--json]
 uv run consortium.py account create --interactive
-uv run consortium.py account update <account> [--username <name>] [--role <role>] [--password-stdin] [--dry-run] [--json]
-uv run consortium.py account passwd <account> [--password-stdin] [--json]
+uv run consortium.py account update <account> [--username <name>] [--role <role>] [--password [<password>]] [--dry-run] [--json]
+uv run consortium.py account passwd <account> [--password [<password>]] [--json]
 ```
 
 `create` requires `--role` (or picks one interactively with `--interactive`). `--role`
@@ -52,24 +52,28 @@ takes a role's name or ID, and the role must exist in the database (see
 
 ### Supplying passwords
 
-A password can come from three places:
+`--password` takes the password in one of two ways:
 
-| Source                | Use                                                                                                      |
-|-----------------------|----------------------------------------------------------------------------------------------------------|
-| Interactive prompt    | The default in a terminal: the password is typed twice and never echoed.                                 |
-| `--password-stdin`    | Reads the first line of standard input. Recommended for scripts.                                         |
-| `--password <value>`  | Takes the password as an argument.                                                                       |
+| Form                   | Use                                                                                                    |
+|------------------------|--------------------------------------------------------------------------------------------------------|
+| `--password`           | Reads the first line of standard input, or in a terminal prompts for it twice without echoing it. Recommended. |
+| `--password <value>`   | Takes the password as an argument.                                                                     |
+
+`create` and `passwd` prompt in a terminal even without `--password`. `update` only changes
+the password when `--password` is given.
 
 !!! warning
-    `--password` exposes the password through shell history and process listings, where
-    other users of the machine may see it. Prefer `--password-stdin` or the interactive
-    prompt.
+    `--password <value>` exposes the password through shell history and process listings,
+    where other users of the machine may see it. Prefer a bare `--password`.
 
 ```shell
-printf '%s\n' "$NEW_PASSWORD" | uv run consortium.py account passwd alice --password-stdin
+printf '%s\n' "$NEW_PASSWORD" | uv run consortium.py account passwd alice --password
 ```
 
-Without a terminal, a command that needs a password and has neither flag exits with a usage
+Because the value is optional, put a bare `--password` after any positional arguments:
+`account create --password alice` takes `alice` as the password.
+
+Without a terminal, a command that needs a password and has no `--password` exits with a usage
 error. The interactive browser never prints passwords, including in the equivalent direct
 commands it shows after an action.
 

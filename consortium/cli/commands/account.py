@@ -8,13 +8,16 @@ from rich.table import Table
 from rich.text import Text
 
 from consortium.cli.commands.common import (
+    PASSWORD_FROM_INPUT,
     CLIArgumentParser,
     add_dry_run_option,
     add_interactive_option,
     add_json_option,
+    add_password_option,
     add_verbose_option_to_direct_commands,
     add_yes_option,
     json_value,
+    read_password_option,
 )
 from consortium.cli.context import CLIContext
 from consortium.cli.output import (
@@ -30,10 +33,6 @@ from consortium.cli.output import (
     stdout_console,
 )
 
-PASSWORD_HAZARD = (
-    "--password can expose the secret through shell history and process listings; "
-    "prefer --password-stdin or the interactive prompt."
-)
 SERVER_CONFIG_HELP = (
     "Server configuration file naming the database to use. Defaults to "
     "data/server/server_config.json."
@@ -59,12 +58,8 @@ def _add_server_config_option(
 
 
 def _add_password_options(parser: argparse.ArgumentParser) -> None:
-    group = parser.add_mutually_exclusive_group()
-    group.add_argument("--password", default=None, help=PASSWORD_HAZARD)
-    group.add_argument(
-        "--password-stdin",
-        action="store_true",
-        help="Read the password from the first line of standard input",
+    add_password_option(
+        parser=parser, flag="--password", help="The account's new password."
     )
 
 
@@ -140,7 +135,7 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
         description=(
             "Manage server user accounts stored in the configured database. Changes "
             "are saved immediately; sessions on an already-running server are not "
-            "revoked. " + PASSWORD_HAZARD
+            "revoked."
         ),
     )
     parser.set_defaults(handler=handle, account_parser=parser)
@@ -200,23 +195,15 @@ def handle(arguments: argparse.Namespace) -> int:
 
 
 def _read_password(arguments: argparse.Namespace, required: bool) -> str | None:
-    if arguments.password is not None:
-        return arguments.password
-    if arguments.password_stdin:
-        line = sys.stdin.readline()
-        return line[:-2] if line.endswith("\r\n") else line.rstrip("\n")
-    if not required:
-        return None
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise CLIUsageError(
-            "A password is required; pass --password-stdin (recommended) or --password."
-        )
-    from consortium.cli.ui import widgets
-
-    password = widgets.prompt_password(message="Password", confirm_password=True)
-    if password is None:
-        raise _Cancelled
-    return password
+    value = arguments.password
+    if value is None and required:
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            raise CLIUsageError(
+                "A password is required; pass --password to read it from standard "
+                "input."
+            )
+        value = PASSWORD_FROM_INPUT
+    return read_password_option(value=value, confirm_password=True)
 
 
 def _run(arguments: argparse.Namespace) -> Any:

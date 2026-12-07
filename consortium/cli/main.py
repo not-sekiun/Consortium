@@ -58,7 +58,7 @@ def run(argv: list[str] | None = None) -> int:
                     consortium repo
                     consortium repo list --json
                     consortium account list --json
-                    consortium account create alice --role OPERATOR --password-stdin
+                    consortium account create alice --role OPERATOR --password
                     consortium role create AUDITOR --permission READ_ALL_AGENTS
                 """,
             ),

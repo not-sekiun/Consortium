@@ -289,34 +289,35 @@ def test_text_output_never_leaks_passwords_and_emits_session_note(account_env, c
     assert "not revoked" in out.err
 
 
-def test_password_stdin_mutual_exclusion_and_non_tty(account_env, monkeypatch, capsys):
-    # --password and --password-stdin are mutually exclusive
-    payload = _invoke_json(
-        capsys,
-        ["create", "carol", "--password", "a", "--password-stdin"],
-        expected=EXIT_USAGE,
-    )
-    assert payload["ok"] is False
-
+def test_bare_password_flag_reads_standard_input(account_env, monkeypatch, capsys):
     # Non-TTY without password flag exits 2 with guidance
-    fake_stdin = io.StringIO("")
-    monkeypatch.setattr(sys, "stdin", fake_stdin)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
     payload = _invoke_json(
         capsys, ["create", "carol", "--role", "OPERATOR"], expected=EXIT_USAGE
     )
-    assert "--password-stdin" in payload["errors"][0]["message"]
+    assert "--password" in payload["errors"][0]["message"]
 
-    # --password-stdin reads first line cleanly (handles CRLF)
+    # A bare --password with nothing on standard input is rejected
+    empty = _invoke_json(
+        capsys,
+        ["create", "carol", "--role", "OPERATOR", "--password"],
+        expected=EXIT_USAGE,
+    )
+    assert empty["errors"][0]["message"] == (
+        "The password read from standard input is empty."
+    )
+
+    # A bare --password reads the first line cleanly (handles CRLF)
     monkeypatch.setattr(sys, "stdin", io.StringIO("stdin-secret\r\nsecond-line\n"))
     created = _invoke_json(
-        capsys, ["create", "carol", "--role", "OPERATOR", "--password-stdin"]
+        capsys, ["create", "carol", "--role", "OPERATOR", "--password"]
     )
     assert created["ok"] is True
     assert "stdin-secret" not in json.dumps(created)
 
-    # passwd with --password-stdin
+    # passwd with a bare --password
     monkeypatch.setattr(sys, "stdin", io.StringIO("rotated-secret\n"))
-    updated = _invoke_json(capsys, ["passwd", "carol", "--password-stdin"])
+    updated = _invoke_json(capsys, ["passwd", "carol", "--password"])
     assert updated["ok"] is True
     assert updated["result"]["changed_fields"] == ["password"]
 
@@ -654,10 +655,10 @@ def test_account_browser_refresh_details_actions_and_no_open_db_across_prompts(
     assert "READ_ALL_AGENTS" in captured.out
     assert "Tip: consortium account show ext_user --permissions" in captured.out
     assert (
-        "Tip: consortium account create browser_u --role OPERATOR --password-stdin"
+        "Tip: consortium account create browser_u --role OPERATOR --password"
         in captured.out
     )
-    assert "Tip: consortium account passwd browser_u --password-stdin" in captured.out
+    assert "Tip: consortium account passwd browser_u --password" in captured.out
     assert "Tip: consortium account delete browser_u --yes" in captured.out
     assert "browser-secret-1" not in captured.out
     assert "browser-secret-2" not in captured.out
@@ -707,3 +708,14 @@ def test_account_browser_rename_tip_includes_old_username_and_server_config(
         "Tip: consortium account update bob --username bobby -s custom_server.json"
         in output
     )
+
+
+def test_bare_password_flag_prompts_in_a_terminal(account_env, monkeypatch, capsys):
+    prompt = Mock(return_value="typed-secret")
+    monkeypatch.setattr(widgets, "prompt_password", prompt)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+
+    updated = _invoke_json(capsys, ["update", "operator", "--password"])
+
+    assert updated["result"]["changed_fields"] == ["password"]
+    prompt.assert_called_once_with(message="Password", confirm_password=True)

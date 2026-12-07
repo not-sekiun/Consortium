@@ -2,9 +2,17 @@ import argparse
 import dataclasses
 import enum
 import pathlib
+import sys
 from typing import Any
 
 from consortium.cli.output import CLIUsageError
+
+# Stored by argparse when a password option is given without a value.
+PASSWORD_FROM_INPUT = object()
+PASSWORD_HELP = (
+    "With no value, reads the password from standard input (a hidden prompt in a "
+    "terminal). A value given here is visible in shell history and process listings."
+)
 
 
 class CLIArgumentParser(argparse.ArgumentParser):
@@ -34,6 +42,40 @@ def add_interactive_option(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--interactive", action="store_true", help="Prompt interactively for inputs"
     )
+
+
+def add_password_option(parser: argparse.ArgumentParser, flag: str, help: str) -> None:
+    # A bare flag must not be followed by a positional argument, which argparse would
+    # take as the password.
+    parser.add_argument(
+        flag,
+        nargs="?",
+        const=PASSWORD_FROM_INPUT,
+        default=None,
+        metavar="PASSWORD",
+        help=f"{help} {PASSWORD_HELP}",
+    )
+
+
+def read_password_option(value: Any, confirm_password: bool) -> str | None:
+    # Returns the option's value, or for a bare flag the password from standard input.
+    # Cancelling the terminal prompt raises KeyboardInterrupt.
+    if value is not PASSWORD_FROM_INPUT:
+        return value
+    if sys.stdin.isatty():
+        from consortium.cli.ui import widgets
+
+        password = widgets.prompt_password(
+            message="Password", confirm_password=confirm_password
+        )
+        if password is None:
+            raise KeyboardInterrupt
+    else:
+        line = sys.stdin.readline()
+        password = line[:-2] if line.endswith("\r\n") else line.rstrip("\n")
+    if not password:
+        raise CLIUsageError("The password read from standard input is empty.")
+    return password
 
 
 def add_verbose_option_to_direct_commands(
