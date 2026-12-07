@@ -32,7 +32,8 @@ nav = [
         "cli-usage/cli-usage-overview.md",
         "cli-usage/managing-components.md",
         "cli-usage/managing-repositories.md",
-        "cli-usage/managing-accounts.md"
+        "cli-usage/managing-accounts.md",
+        "cli-usage/managing-roles.md"
     ] },
     { "Client Usage" = [
         "client-usage/client-usage-overview.md",

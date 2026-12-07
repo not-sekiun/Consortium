@@ -5,54 +5,44 @@ the connection URL in `data/server/server_config.json` or override it with
 `CONSORTIUM_DATABASE_URL` (see [Server Configuration](server-configuration.md)). Accounts
 hold the credentials and roles used to connect over the REST API and Events WebSockets API.
 
-At startup, `data/server/user_accounts.json` is used only as the initial seed file when
-the `user_accounts` table does not yet exist. Editing this file after the table exists,
-even if the table is empty, does not update the database. Account mutations through the
-API update the database and do not write back to `user_accounts.json`.
+## Creating the first account
+
+A new database has no user accounts, so nobody can log in until you create one. When the
+server creates a new database it logs a reminder to do so. Create the first administrator
+on the server host with the [`consortium account`](../cli-usage/managing-accounts.md)
+command, which writes to the same database the server uses:
+
+```shell
+uv run consortium.py account create admin --role ADMIN
+```
+
+With the Docker install, run it inside the server container:
+
+```shell
+docker compose exec server python /consortium/consortium.py account create admin --role ADMIN
+```
+
+The command prompts for the password. Once an administrator exists, further accounts can
+also be created from the client with `user_account create`.
 
 !!! warning
-    It is **highly recommended** to change the default user accounts before deploying the
-    server to prevent unauthorized access.
+    If the server falls back to an in-memory database (see
+    [Server Configuration](server-configuration.md#database)), that database also starts
+    with no accounts and `consortium account` cannot reach it, so nobody can log in.
+    Configure a persistent database instead.
 
-These are the default user accounts in the seed file.
-
-```json title="user_accounts.json"
-[
-    {
-        "username": "admin",
-        "password": "admin",
-        "role": "ADMIN"
-    },
-    {
-        "username": "operator",
-        "password": "operator",
-        "role": "OPERATOR"
-    },
-    {
-        "username": "spectator",
-        "password": "spectator",
-        "role": "SPECTATOR"
-    }
-]
-```
+## Account fields
 
 | Field      | Description                                           | Restrictions                                                                                                                                                                            |
 |------------|-------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `username` | The username of the user.                             | - Cannot contain leading or trailing whitespace characters.<br>- Cannot be an empty string.<br>- Can only contain printable ASCII characters.<br>- Must be unique across user accounts. |
 | `password` | The password of the user.                             | - Cannot be an empty string.<br>- Can only contain printable ASCII characters.                                                                                                          |
-| `role`     | The role controlling the user's access to the server. | - Must correspond to a role defined in [`role_permissions.json`](roles-and-permissions.md).                                                                                             |
+| `role`     | The role controlling the user's access to the server. | - Must be a role stored in the database. Commands accept the role's name or ID.                                                                                                        |
 
-The `role` field determines the permissions a user has when connecting to the server. The
-three roles shipped by default provide the following broad levels of access:
-
-| Role        | Permissions                                                                                                   |
-|-------------|---------------------------------------------------------------------------------------------------------------|
-| `ADMIN`     | Can perform all actions on the server.                                                                        |
-| `OPERATOR`  | Can perform most actions on the server except actions that **involve managing other user accounts or users**. |
-| `SPECTATOR` | Can only perform actions that **read** information from the server.                                           |
-
-The exact permissions granted by each role, and how to customize roles or define your own,
-are covered in [Roles and Permissions](roles-and-permissions.md).
+The `role` field determines the permissions a user has when connecting to the server. A new
+database has three roles, `ADMIN`, `OPERATOR` and `SPECTATOR`. What each one grants, and
+how to change roles or define your own, is covered in
+[Roles and Permissions](roles-and-permissions.md).
 
 ## Updating accounts
 

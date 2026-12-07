@@ -22,9 +22,10 @@ Running `consortium` with no command prints the command list with examples.
 | `component` | Scaffold, install, enable, disable, inspect and uninstall framework components.                 | [Managing Components](managing-components.md)     |
 | `repo`      | Inspect, export and delete entries in the `assets`, `artifacts` and `payloads` repositories.    | [Managing Repositories](managing-repositories.md) |
 | `account`   | Create, update, inspect and delete server user accounts stored in the database.                 | [Managing Accounts](managing-accounts.md)         |
+| `role`      | Create, update, inspect and delete server roles stored in the database.                         | [Managing Roles](managing-roles.md)               |
 
-`server` and `client` keep their existing flags. The rest of this page covers the three
-management commands, `component`, `repo` and `account`.
+`server` and `client` keep their existing flags. The rest of this page covers the
+management commands, `component`, `repo`, `account` and `role`.
 
 ## Interactive browsers and direct commands
 
@@ -92,3 +93,5 @@ not go through a running server:
   until the server restarts.
 - `account` changes are saved to the database immediately, but sessions already active on
   a running server are not revoked. See [Managing Accounts](managing-accounts.md).
+- `role` changes are saved to the database immediately, but a running server keeps the role
+  permissions it loaded at startup until it restarts. See [Managing Roles](managing-roles.md).

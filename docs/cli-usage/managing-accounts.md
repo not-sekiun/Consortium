@@ -19,8 +19,8 @@ Unlike the server, `account` never falls back to a temporary in-memory database.
 configured database cannot be reached, the command fails instead of appearing to succeed
 against a database that is thrown away when it exits.
 
-`data/server/user_accounts.json` only seeds a newly created database (see
-[User Accounts](../server-usage/user-accounts.md)). `account` never reads or writes it.
+A new database has no user accounts. Create the first one with `account create` (see
+[User Accounts](../server-usage/user-accounts.md#creating-the-first-account)).
 
 ## Identifying accounts
 
@@ -46,10 +46,9 @@ uv run consortium.py account update <account> [--username <name>] [--role <role>
 uv run consortium.py account passwd <account> [--password-stdin] [--json]
 ```
 
-`create` requires `--role` (or picks one interactively with `--interactive`). Roles must
-exist in `data/server/role_permissions.json` (see
-[Roles and Permissions](../server-usage/roles-and-permissions.md)); a missing or unknown
-role lists the available ones.
+`create` requires `--role` (or picks one interactively with `--interactive`). `--role`
+takes a role's name or ID, and the role must exist in the database (see
+[Managing Roles](managing-roles.md)); a missing or unknown role lists the available ones.
 
 ### Supplying passwords
 
