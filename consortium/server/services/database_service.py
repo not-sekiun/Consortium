@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from consortium.server.database.engine import (
     create_session_factory,
     initialize_database,
+    is_in_memory_sqlite_url,
 )
 from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
     DatabaseNotStartedError,
@@ -77,6 +78,15 @@ class DatabaseService:
     @property
     def is_started(self) -> bool:
         return self._engine is not None
+
+    @property
+    def is_in_memory(self) -> bool:
+        """Whether the database is an in-memory database, discarded when it stops.
+
+        Raises:
+            DatabaseNotStartedError: If the service has not been started.
+        """
+        return is_in_memory_sqlite_url(url=self.engine.url)
 
     @property
     def session_factory(self) -> Any:

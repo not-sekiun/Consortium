@@ -1,6 +1,8 @@
 from unittest.mock import AsyncMock
 
 import pytest
+from loguru import logger
+from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -327,18 +329,59 @@ async def test_server_startup_and_shutdown_manage_database_lifecycle(tmp_path):
     )
     assert not services.database_service.is_started
 
-    server = Server(services=services)
+    server = Server(
+        services=services,
+        in_memory_admin_username="root",
+        in_memory_admin_password=SecretStr("root-secret"),
+    )
     server._prepare_app()
     await server._server_startup_procedure()
     try:
         assert services.database_service.is_started
+        assert services.database_service.is_in_memory
         roles = await services.authorization_service.get_all_roles()
         assert {role.name for role in roles} == {"ADMIN", "OPERATOR", "SPECTATOR"}
-        assert await services.user_accounts_service.get_all_user_accounts() == []
+        # An in-memory database gets the configured admin account.
+        [account] = await services.user_accounts_service.get_all_user_accounts()
+        assert (account.username, account.role.name) == ("root", "ADMIN")
+        await services.user_accounts_service.authenticate_user_account_credentials(
+            username="root", password="root-secret"
+        )
     finally:
         await server._server_shutdown_procedure()
 
     assert not services.database_service.is_started
+
+
+@pytest.mark.anyio
+async def test_server_startup_warns_when_a_persistent_database_has_no_accounts(
+    tmp_path,
+):
+    services = build_server_services(
+        server_config=ServerConfigModel(
+            local_host="127.0.0.1",
+            local_port=0,
+            database=f"sqlite+aiosqlite:///{(tmp_path / 'consortium.db').as_posix()}",
+        ),
+        logging_config=LoggingConfigModel(),
+        server_data_directory=tmp_path,
+    )
+    server = Server(
+        services=services,
+        in_memory_admin_username="root",
+        in_memory_admin_password=SecretStr("root-secret"),
+    )
+    warnings: list[str] = []
+    sink_id = logger.add(lambda message: warnings.append(str(message)), level="WARNING")
+    server._prepare_app()
+    try:
+        await server._server_startup_procedure()
+        assert not services.database_service.is_in_memory
+        assert await services.user_accounts_service.get_all_user_accounts() == []
+        assert any("No user accounts exist" in warning for warning in warnings)
+    finally:
+        logger.remove(sink_id)
+        await server._server_shutdown_procedure()
 
 
 # --- Scoped handles & server-only operations ---

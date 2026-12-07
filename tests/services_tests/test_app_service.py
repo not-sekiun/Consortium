@@ -9,7 +9,7 @@ import jwt
 import pytest
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 from starlette.staticfiles import StaticFiles
 
 from consortium.framework._core.components.component_status import State
@@ -78,7 +78,11 @@ def make_app_service(server_config):
         server_config_service=config_service,
         users_service=MagicMock(),
     )
-    Server(services=services)._prepare_app()
+    Server(
+        services=services,
+        in_memory_admin_username="admin",
+        in_memory_admin_password=SecretStr("admin"),
+    )._prepare_app()
     return service
 
 
@@ -757,7 +761,11 @@ async def test_prepare_app_resets_all_run_state(app_service, owner):
         pass
     app_service.request_shutdown()
     app_service._uvicorn_server = MagicMock()
-    new_app = Server(services=old_app.state.services)._prepare_app()
+    new_app = Server(
+        services=old_app.state.services,
+        in_memory_admin_username="admin",
+        in_memory_admin_password=SecretStr("admin"),
+    )._prepare_app()
     assert new_app is not old_app
     assert not hasattr(new_app.state, "server")
     assert not app_service.is_shutting_down
@@ -999,7 +1007,11 @@ async def test_server_orders_preparation_and_always_shuts_down(failure_at):
             raise error
 
     service.serve = serve
-    server = Server(services=SimpleNamespace(app_service=service))
+    server = Server(
+        services=SimpleNamespace(app_service=service),
+        in_memory_admin_username="admin",
+        in_memory_admin_password=SecretStr("admin"),
+    )
     server._prepare_app = lambda: step(name="prepare")
 
     async def startup():
@@ -1141,7 +1153,11 @@ async def test_stop_event_failure_does_not_prevent_component_cleanup(app_service
             get_all_plugins=lambda: [plugin], stop_plugin_by_plugin_id=AsyncMock()
         ),
     )
-    server = Server(services=services)
+    server = Server(
+        services=services,
+        in_memory_admin_username="admin",
+        in_memory_admin_password=SecretStr("admin"),
+    )
     server._logger = MagicMock()
     server._logger.complete = AsyncMock()
     await server._server_shutdown_procedure()
@@ -1227,7 +1243,11 @@ def test_services_and_app_expose_config_without_server_control(server_services):
         component_services.server_config_service
         is server_services.server_config_service
     )
-    server = Server(services=server_services)
+    server = Server(
+        services=server_services,
+        in_memory_admin_username="admin",
+        in_memory_admin_password=SecretStr("admin"),
+    )
     app = server._prepare_app()
     assert not hasattr(app.state, "server")
     assert not hasattr(server, "server_config")
@@ -1245,7 +1265,11 @@ def test_services_and_app_expose_config_without_server_control(server_services):
 
 @pytest.mark.parametrize("binding", ["loader", "registration"])
 def test_plugin_app_service_is_bound_automatically(server_services, owner, binding):
-    app = Server(services=server_services)._prepare_app()
+    app = Server(
+        services=server_services,
+        in_memory_admin_username="admin",
+        in_memory_admin_password=SecretStr("admin"),
+    )._prepare_app()
     if binding == "loader":
         plugin = server_services.plugins_service.get_plugin_from_directory(
             directory=owner.root_directory

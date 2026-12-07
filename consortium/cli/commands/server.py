@@ -1,5 +1,6 @@
 import argparse
 
+from consortium.cli.commands.common import add_password_option, read_password_option
 from consortium.cli.main import format_argparse_epilog
 from consortium.cli.output import EXIT_OK
 
@@ -65,6 +66,25 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
         action="store_true",
     )
     _add_config_override_options(parser=server_parser)
+    in_memory = server_parser.add_argument_group(
+        title="in-memory database",
+        description=(
+            "An in-memory database starts empty every time, so the server creates an "
+            "ADMIN account in it, admin/admin unless these options say otherwise. They "
+            "have no effect on a persistent database."
+        ),
+    )
+    in_memory.add_argument(
+        "--admin-username",
+        default=None,
+        metavar="USERNAME",
+        help="Username of the account created in an in-memory database.",
+    )
+    add_password_option(
+        parser=in_memory,
+        flag="--admin-password",
+        help="Password of the account created in an in-memory database.",
+    )
 
     server_parser.set_defaults(handler=handle)
 
@@ -138,5 +158,11 @@ def _add_config_override_options(parser: argparse.ArgumentParser) -> None:
 def handle(arguments: argparse.Namespace) -> int:
     from consortium.server import start_server
 
+    # With --reload, the server subprocess parses these same arguments and reads the
+    # password itself.
+    if not arguments.reload:
+        arguments.admin_password = read_password_option(
+            value=arguments.admin_password, confirm_password=True
+        )
     start_server.main(arguments=arguments)
     return EXIT_OK

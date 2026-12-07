@@ -10,6 +10,7 @@ from fastapi import FastAPI, Request
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.server.http import set_http_request
+from pydantic import SecretStr
 
 from consortium.components.plugins.consortium_mcp.plugin import _DeferredMCPApp
 from consortium.framework._core.components.component_status import State
@@ -97,6 +98,8 @@ async def test_consortium_mcp_plugin_end_to_end(tmp_path, policy, external_host)
     await create_test_accounts(services=services)
     server = Server(
         services=services,
+        in_memory_admin_username="admin",
+        in_memory_admin_password=SecretStr("admin"),
     )
     app = server._prepare_app()
     server._status = ServerStatus.RUNNING

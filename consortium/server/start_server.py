@@ -3,8 +3,12 @@ import asyncio
 import pathlib
 from typing import Any
 
+from loguru import logger
+from pydantic import SecretStr
+
 import consortium.server.server_component_dependency_syncer as server_component_dependency_syncer
 import consortium.server.server_reloader as server_reloader
+from consortium.server.database.engine import is_in_memory_sqlite_url
 from consortium.server.exceptions.infrastructure_exceptions.config_exceptions import (
     LoggingConfigLoadError,
     ServerConfigLoadError,
@@ -12,6 +16,7 @@ from consortium.server.exceptions.infrastructure_exceptions.config_exceptions im
 from consortium.server.exceptions.service_exceptions.logging_service_exceptions import (
     LoggingServiceError,
 )
+from consortium.server.models.logging_models import LoggerType
 from consortium.server.server import Server
 from consortium.server.server_config import load_logging_config, load_server_config
 from consortium.server.server_services import build_server_services
@@ -20,6 +25,12 @@ from consortium.server.services.paths_service import (
     SERVER_CONFIG_FILE_NAME,
     default_server_data_directory,
 )
+
+# The account created in an in-memory database unless the command line names another.
+IN_MEMORY_ADMIN_USERNAME = "admin"
+IN_MEMORY_ADMIN_PASSWORD = "admin"
+
+_logger = logger.bind(logger_name="Server", logger_type=LoggerType.SERVER_LOGGER)
 
 
 def _server_config_overrides(arguments: argparse.Namespace) -> dict[str, Any]:
@@ -95,7 +106,26 @@ async def _start_server(arguments: argparse.Namespace) -> None:
         )
         return
 
-    server = Server(services=services)
+    admin_options_given = (
+        arguments.admin_username is not None or arguments.admin_password is not None
+    )
+    if (
+        admin_options_given
+        and server_config.database is not None
+        and not is_in_memory_sqlite_url(url=server_config.database)
+    ):
+        _logger.warning(
+            "--admin-username and --admin-password only apply to an in-memory "
+            "database, so they are ignored unless the configured database cannot be "
+            "used and the server falls back to one."
+        )
+    server = Server(
+        services=services,
+        in_memory_admin_username=arguments.admin_username or IN_MEMORY_ADMIN_USERNAME,
+        in_memory_admin_password=SecretStr(
+            arguments.admin_password or IN_MEMORY_ADMIN_PASSWORD
+        ),
+    )
     await server.start_server()
 
 

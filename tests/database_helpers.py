@@ -18,7 +18,9 @@ async def create_in_memory_test_engine(create_tables: bool = True) -> AsyncEngin
     return engine
 
 
-async def create_test_accounts(services: ServerServices) -> list[UserAccountModel]:
+async def create_test_accounts(
+    services: ServerServices, usernames: tuple[str, ...] = TEST_ACCOUNT_USERNAMES
+) -> list[UserAccountModel]:
     """Creates the test accounts (password = username) on a started database."""
     roles = {
         role.name: role for role in await services.authorization_service.get_all_roles()
@@ -29,5 +31,5 @@ async def create_test_accounts(services: ServerServices) -> list[UserAccountMode
             password=username,
             role_id=roles[username.upper()].role_id,
         )
-        for username in TEST_ACCOUNT_USERNAMES
+        for username in usernames
     ]
