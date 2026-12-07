@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import pathlib
 import sys
+from typing import Any
 
 from loguru import logger
 
@@ -17,9 +18,22 @@ from consortium.client.utils.logging_utils import log_formatter
 from consortium.client.utils.printer_utils import console, print_error, print_info
 
 
+def _client_config_overrides(arguments: argparse.Namespace) -> dict[str, Any]:
+    overrides = {
+        "username": arguments.username,
+        "password": arguments.password,
+        "remote_host": arguments.host,
+        "remote_port": arguments.port,
+    }
+    return {field: value for field, value in overrides.items() if value is not None}
+
+
 async def _start_client(arguments: argparse.Namespace) -> None:
     try:
-        client_config = load_client_config(arguments.client_config)
+        client_config = load_client_config(
+            arguments.client_config,
+            overrides=_client_config_overrides(arguments=arguments),
+        )
         logging_config = load_client_logging_config(
             arguments.logging_config, debug=arguments.debug
         )

@@ -1,5 +1,6 @@
+import io
 import json
-from argparse import Namespace
+from argparse import ArgumentParser, Namespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 import consortium.client.client as client_module
 import consortium.client.client_config as client_config_module
 import consortium.client.start_client as start_client_module
+from consortium.cli.commands import client as client_command
 from consortium.client.client import Client
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
 from consortium.client.models.alias_models import Alias
@@ -40,12 +42,14 @@ def startup(tmp_path, monkeypatch):
     logger = Mock()
     monkeypatch.setattr(start_client_module, "Client", client_factory)
     monkeypatch.setattr(start_client_module, "logger", logger)
-    arguments = Namespace(
-        client_config=str(config_path),
-        logging_config=str(logging_path),
-        debug=False,
-    )
+    arguments = _client_arguments(["-c", str(config_path), "-l", str(logging_path)])
     return arguments, client_factory, logger
+
+
+def _client_arguments(argv: list[str]) -> Namespace:
+    parser = ArgumentParser()
+    client_command.register_parser(subparsers=parser.add_subparsers())
+    return parser.parse_args(["client", *argv])
 
 
 @pytest.mark.anyio
@@ -223,3 +227,46 @@ async def test_startup_reports_invalid_release_file(
     output = capsys.readouterr().out
     assert "Failed to start client" in output
     assert "client release metadata" in output
+
+
+@pytest.mark.anyio
+async def test_startup_applies_command_line_overrides(startup, capsys):
+    arguments, client_factory, _ = startup
+    overridden = _client_arguments(
+        [
+            "-c",
+            arguments.client_config,
+            "-l",
+            arguments.logging_config,
+            "--username",
+            "alice",
+            "--password",
+            "alice-secret",
+            "--host",
+            "10.0.0.5",
+            "--port",
+            "1234",
+        ]
+    )
+
+    await start_client_module._start_client(overridden)
+
+    config = client_factory.call_args.kwargs["client_config"]
+    assert (config.username, config.remote_host, config.remote_port) == (
+        "alice",
+        "10.0.0.5",
+        1234,
+    )
+    assert config.password.get_secret_value() == "alice-secret"
+
+
+def test_client_command_reads_a_bare_password_from_stdin(monkeypatch):
+    from consortium.cli.main import run
+
+    started = Mock()
+    monkeypatch.setattr(start_client_module, "main", started)
+    monkeypatch.setattr("sys.stdin", io.StringIO("piped-secret\n"))
+
+    run(argv=["client", "--username", "alice", "--password"])
+
+    assert started.call_args.kwargs["arguments"].password == "piped-secret"

@@ -1,5 +1,6 @@
 import argparse
 
+from consortium.cli.commands.common import add_password_option, read_password_option
 from consortium.cli.main import format_argparse_epilog
 from consortium.cli.output import EXIT_OK
 
@@ -14,6 +15,7 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
             Examples:
                 consortium client
                 consortium client -d
+                consortium client --host 10.0.0.5 --username alice --password
             """,
         ),
     )
@@ -47,6 +49,25 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
         help="Start the Consortium client in debug mode",
         action="store_true",
     )
+    overrides = client_parser.add_argument_group(
+        title="client configuration overrides",
+        description="Each option replaces the matching field of the client configuration file.",
+    )
+    overrides.add_argument(
+        "--username", default=None, help="Username to log in as (username)."
+    )
+    add_password_option(
+        parser=overrides, flag="--password", help="Password to log in with (password)."
+    )
+    overrides.add_argument(
+        "--host", default=None, help="Server address to connect to (remote_host)."
+    )
+    overrides.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help="Server port to connect to (remote_port).",
+    )
 
     client_parser.set_defaults(handler=handle)
 
@@ -54,5 +75,8 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
 def handle(arguments: argparse.Namespace) -> int:
     from consortium.client import start_client
 
+    arguments.password = read_password_option(
+        value=arguments.password, confirm_password=False
+    )
     start_client.main(arguments=arguments)
     return EXIT_OK

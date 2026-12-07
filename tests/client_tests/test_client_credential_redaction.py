@@ -6,6 +6,7 @@ import pytest
 from loguru import logger
 from pydantic import SecretStr
 
+from consortium.cli.commands import client as client_command
 from consortium.client import start_client
 from consortium.client.client_rest_api import RestAPI
 from consortium.client.client_session import ClientSession
@@ -229,7 +230,9 @@ async def test_start_client_unhandled_exception_hides_locals(monkeypatch):
     monkeypatch.setattr(start_client.logger, "level", Mock())
     monkeypatch.setattr(start_client.logger, "add", Mock())
 
-    args = argparse.Namespace(client_config=None, logging_config=None, debug=False)
+    parser = argparse.ArgumentParser()
+    client_command.register_parser(subparsers=parser.add_subparsers())
+    args = parser.parse_args(["client"])
     with pytest.raises(SystemExit) as exc_info:
         await start_client._start_client(arguments=args)
 
