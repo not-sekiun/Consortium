@@ -229,7 +229,11 @@ def execute(arguments: argparse.Namespace, context: CLIContext) -> Any:
             dry_run=arguments.dry_run,
         )
     if command == "create":
-        return create(arguments=arguments, directory=directory)
+        return create(
+            arguments=arguments,
+            directory=directory,
+            release_json_file=paths.release_json_file,
+        )
     if arguments.interactive:
         return interactive_install(arguments=arguments, directory=directory)
     if not arguments.source:
@@ -248,9 +252,16 @@ def execute(arguments: argparse.Namespace, context: CLIContext) -> Any:
     )
 
 
-def create(arguments: argparse.Namespace, directory: pathlib.Path) -> Any:
+def create(
+    arguments: argparse.Namespace,
+    directory: pathlib.Path,
+    release_json_file: pathlib.Path,
+) -> Any:
     from consortium.cli.operations import scaffolding
 
+    default_compat = scaffolding.default_compatible_framework_version(
+        release_json_file=release_json_file
+    )
     if arguments.interactive:
         from consortium.cli.ui import widgets
 
@@ -271,13 +282,54 @@ def create(arguments: argparse.Namespace, directory: pathlib.Path) -> Any:
             ("label", "Label", ""),
             ("description", "Description", ""),
             ("version", "Version", "0.1.0"),
-            ("compatible_framework_version", "Compatible framework version", ">=0.1.0"),
+            (
+                "compatible_framework_version",
+                "Compatible framework version",
+                default_compat,
+            ),
         ):
             if getattr(arguments, field) is None:
                 value = widgets.prompt_text(message=prompt, default=default)
                 if value is None:
                     return None
                 setattr(arguments, field, value or None)
+        if not arguments.author:
+            raw_authors = widgets.prompt_text(
+                message="Authors (comma-separated, optional)", default=""
+            )
+            if raw_authors is None:
+                return None
+            arguments.author = [
+                item.strip() for item in raw_authors.split(",") if item.strip()
+            ]
+        if not arguments.dependency:
+            raw_deps = widgets.prompt_text(
+                message="Python dependencies (comma-separated, optional)", default=""
+            )
+            if raw_deps is None:
+                return None
+            arguments.dependency = [
+                item.strip() for item in raw_deps.split(",") if item.strip()
+            ]
+        if arguments.type == "plugin" and not arguments.autostart:
+            autostart = widgets.confirm(
+                message="Autostart plugin when the server starts?",
+                default=False,
+                danger=False,
+            )
+            if autostart is None:
+                return None
+            arguments.autostart = autostart
+        if arguments.type == "event-hook" and not arguments.event_type:
+            from consortium.framework.event_hooks import EventType
+
+            selected_events = widgets.select_many(
+                message="Event types to subscribe to (optional)",
+                options=[(name, name) for name in sorted(EventType.__members__)],
+            )
+            if selected_events is None:
+                return None
+            arguments.event_type = selected_events
     if not arguments.type or not arguments.name:
         raise CLIUsageError(
             "create requires <type> and <name>; use --interactive for prompts."
@@ -286,11 +338,11 @@ def create(arguments: argparse.Namespace, directory: pathlib.Path) -> Any:
         "components_directory": directory,
         "component_type": arguments.type,
         "name": arguments.name,
+        "compatible_framework_version": arguments.compatible_framework_version
+        or default_compat,
         "label": arguments.label,
         "description": arguments.description or "",
         "version": arguments.version or "0.1.0",
-        "compatible_framework_version": arguments.compatible_framework_version
-        or ">=0.1.0",
         "authors": arguments.author,
         "dependencies": arguments.dependency,
         "autostart": arguments.autostart,
@@ -431,5 +483,34 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
             print(("Dry run: " if arguments.dry_run else "") + message)
         for failure in result.failures:
             print_error(message=f"{failure.identifier}: {failure.error}")
+    elif command == "show":
+        component = result["component"]
+        state = (
+            "invalid"
+            if not component["valid"]
+            else "enabled"
+            if component["enabled"]
+            else "disabled"
+        )
+        print(f"Identifier: {component['identifier']}")
+        print(f"Type: {component['component_type']}")
+        print(f"Manifest state: {state}")
+        print(f"Entry point: {component['entry_point'] or 'unavailable'}")
+        print(f"Location: {component['directory']}")
+        print("Dependencies: " + (", ".join(component["dependencies"]) or "none"))
+        if component["error"]:
+            print(f"Validation error: {component['error']}")
+        if "metadata" in result:
+            print("Metadata:")
+            for key, value in result["metadata"].items():
+                if isinstance(value, list):
+                    formatted = ", ".join(str(item) for item in value) or "none"
+                else:
+                    formatted = str(value)
+                print(f"  {key}: {formatted}")
+    elif command == "create":
+        prefix = "Dry run: would create" if result.dry_run else "Created"
+        print(f"{prefix} {result.identifier} at {result.destination}.")
+        print("Files: " + ", ".join(result.files))
     else:
         show_plan(result=result, json_output=False)

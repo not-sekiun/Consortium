@@ -2,7 +2,6 @@ import importlib
 import json
 import os
 import pathlib
-import shutil
 import sys
 import tomllib
 from dataclasses import dataclass, field
@@ -11,6 +10,7 @@ from typing import Any, Literal
 from consortium.cli.operations import manifests
 from consortium.cli.output import CLIOperationError, CLIUsageError
 from consortium.server.models.component_models import ComponentType
+from consortium.server.utils import rmtree_clearing_readonly
 
 COMPONENT_DIRECTORIES: dict[ComponentType, str] = {
     "plugin": "plugins",
@@ -79,6 +79,9 @@ def find_manifests(directory: pathlib.Path) -> list[pathlib.Path]:
         )
         if "manifest.json" in files:
             found.append(pathlib.Path(root) / "manifest.json")
+            # A component root cannot contain nested components; skip subdirs such as
+            # test fixtures so they are neither discovered nor treated as multi-projects.
+            directories.clear()
     return sorted(found)
 
 
@@ -140,7 +143,7 @@ def resolve_component(
     components_directory: pathlib.Path, selector: str
 ) -> DiscoveredComponent:
     components = discover_components(components_directory=components_directory)
-    normalized = selector.replace("\\", "/")
+    normalized = selector.replace("\\", "/").rstrip("/")
     for component in components:
         if component.identifier == normalized:
             return component
@@ -272,7 +275,7 @@ def uninstall_components(
     for component in components:
         try:
             if not dry_run:
-                shutil.rmtree(path=component.directory)
+                rmtree_clearing_readonly(path=component.directory)
             result.successes.append(
                 ItemSuccess(identifier=component.identifier, changed=True)
             )

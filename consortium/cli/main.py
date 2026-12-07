@@ -15,9 +15,28 @@ def format_argparse_epilog(epilog_str: str) -> str:
     return textwrap.dedent(epilog_str) + " "
 
 
+def _supports_json_errors(
+    subparsers: argparse._SubParsersAction, argv: list[str]
+) -> bool:
+    # Emit a JSON error only when the deepest subcommand named in argv defines --json,
+    # so `--json` on the root, `server`, `client` or `browse` gets plain text errors.
+    if "--json" not in argv:
+        return False
+    choices = subparsers.choices
+    parser: argparse.ArgumentParser | None = None
+    for token in argv:
+        if token not in choices:
+            break
+        parser = choices[token]
+        nested = parser._subparsers
+        choices = nested._group_actions[0].choices if nested is not None else {}
+    return parser is not None and "--json" in parser._option_string_actions
+
+
 def run(argv: list[str] | None = None) -> int:
     from consortium.cli.commands import account, client, component, repo, server
 
+    subparsers: argparse._SubParsersAction | None = None
     try:
         command_arguments = sys.argv[1:] if argv is None else argv
         parser_class = (
@@ -62,7 +81,9 @@ def run(argv: list[str] | None = None) -> int:
     except CLIError as error:
         if argv is None:
             argv = sys.argv[1:]
-        if argv and argv[0] not in ("server", "client") and "--json" in argv:
+        if subparsers is not None and _supports_json_errors(
+            subparsers=subparsers, argv=argv
+        ):
             from consortium.cli.output import emit_json
 
             emit_json(ok=False, errors=[{"message": str(error)}])

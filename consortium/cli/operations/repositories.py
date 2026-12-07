@@ -25,6 +25,7 @@ from consortium.server.objects.repository_objects import (
     RepositoryFile,
 )
 from consortium.server.services.repository_service import RepositoryService
+from consortium.server.utils import rmtree_clearing_readonly, unlink_clearing_readonly
 
 REPOSITORY_NAMES = ("assets", "artifacts", "payloads")
 PROTECTED_NAMES = {".repository.json", ".gitkeep"}
@@ -356,6 +357,7 @@ def show_repository_entry(
     repository: str,
     resource_id: str | None = None,
     untracked_path: str | None = None,
+    include_checksum: bool = True,
 ) -> RepositoryResourceEntry:
     with _loaded_repository(context=context, repository=repository) as service:
         resource = _select(
@@ -371,15 +373,18 @@ def show_repository_entry(
             ).as_posix()
             if untracked_path is not None
             else None,
-            checksum=True,
+            checksum=include_checksum,
         )
 
 
 def safe_export_filename(name: str, resource_id: str) -> str:
-    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", name).rstrip(" .")
-    if not name or name in (".", "..") or ntpath.isreserved(name):
+    # Keep only the final path segment so names containing separators cannot write
+    # outside the export directory or concatenate parent path segments.
+    leaf = re.split(r"[/\\]", name)[-1]
+    sanitized = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", leaf).rstrip(" .")
+    if not sanitized or sanitized in (".", "..") or ntpath.isreserved(sanitized):
         return resource_id
-    return name
+    return sanitized
 
 
 def export_repository_entry(
@@ -458,14 +463,18 @@ def open_repository_entry(
         directory = pathlib.Path(tempfile.mkdtemp(prefix="consortium_repo_open_"))
     except OSError as error:
         raise CLIOperationError(str(error)) from error
-    result = export_repository_entry(
-        context=context,
-        repository=repository,
-        destination_directory=directory,
-        resource_id=resource_id,
-        untracked_path=untracked_path,
-    )
-    open_path_in_viewer(path=result.destination)
+    try:
+        result = export_repository_entry(
+            context=context,
+            repository=repository,
+            destination_directory=directory,
+            resource_id=resource_id,
+            untracked_path=untracked_path,
+        )
+        open_path_in_viewer(path=result.destination)
+    except BaseException:
+        shutil.rmtree(path=directory, ignore_errors=True)
+        raise
     return RepositoryOpenResult(
         repository=repository,
         source=result.source,
@@ -476,11 +485,11 @@ def open_repository_entry(
 
 def _remove_path(path: pathlib.Path) -> None:
     if path.is_symlink() or not path.is_dir():
-        path.unlink()
+        unlink_clearing_readonly(path=path)
     elif path.is_junction():
         path.rmdir()
     else:
-        shutil.rmtree(path=path)
+        rmtree_clearing_readonly(path=path)
 
 
 def _delete_targets(

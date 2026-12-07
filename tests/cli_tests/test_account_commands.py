@@ -393,12 +393,22 @@ def test_errors_duplicates_invalid_roles_ambiguous_prefix_and_dry_run(
     assert dry_del["ok"] is True
     assert _invoke_json(capsys, ["show", "twin1"])["ok"] is True
 
-    # Delete unknown account returns exit 1 with failure item
+    # Delete unknown account when zero targets resolve exits 2 (usage error)
     missing_del = _invoke_json(
-        capsys, ["delete", "nobody", "--yes"], expected=EXIT_ERROR
+        capsys, ["delete", "nobody", "--yes"], expected=EXIT_USAGE
     )
     assert missing_del["ok"] is False
-    assert missing_del["errors"][0]["identifier"] == "nobody"
+    assert "nobody" in missing_del["errors"][0]["message"]
+
+    # Partial batch delete (one valid + one missing) deletes valid and exits 1
+    partial_del = _invoke_json(
+        capsys, ["delete", "twin1", "nobody", "--yes"], expected=EXIT_ERROR
+    )
+    assert partial_del["ok"] is False
+    assert [item["identifier"] for item in partial_del["result"]["successes"]] == [
+        "twin1"
+    ]
+    assert partial_del["errors"][0]["identifier"] == "nobody"
 
 
 def test_last_admin_guard_on_demote_and_delete(account_env, monkeypatch, capsys):
@@ -535,7 +545,7 @@ def test_account_browser_refresh_details_actions_and_no_open_db_across_prompts(
             return "actions", target.id
         return "back", None
 
-    select_answers = iter(["create", "OPERATOR", "password", "delete"])
+    select_answers = iter(["back", "create", "OPERATOR", "password", "delete"])
 
     def fake_select_one(message, options):
         assert_no_db_open()
@@ -562,7 +572,10 @@ def test_account_browser_refresh_details_actions_and_no_open_db_across_prompts(
     monkeypatch.setattr(widgets, "confirm", fake_confirm)
 
     assert (
-        account_browser.run_account_browser(context_factory=context_factory) == EXIT_OK
+        account_browser.run_account_browser(
+            context_factory=context_factory, server_config=None
+        )
+        == EXIT_OK
     )
     assert_no_db_open()
     captured = capsys.readouterr()
@@ -578,3 +591,56 @@ def test_account_browser_refresh_details_actions_and_no_open_db_across_prompts(
     assert "browser-secret-1" not in captured.out
     assert "browser-secret-2" not in captured.out
     assert "ext-password" not in captured.out
+
+
+def test_account_whitespace_short_prefix_and_last_admin_dry_run(account_env, capsys):
+    # Whitespace-only usernames are rejected on create and update
+    res = _invoke_json(
+        capsys,
+        ["create", "   ", "--password", "pw"],
+        expected=EXIT_USAGE,
+    )
+    assert res["ok"] is False
+    res = _invoke_json(
+        capsys,
+        ["update", "admin", "--username", "   "],
+        expected=EXIT_USAGE,
+    )
+    assert res["ok"] is False
+
+    # 3-char hex prefix explains minimum 4-character requirement
+    admin_id = _invoke_json(capsys, ["show", "admin"])["result"]["account"][
+        "user_account_id"
+    ]
+    short_res = _invoke_json(capsys, ["show", admin_id[:3]], expected=EXIT_USAGE)
+    assert "at least 4 characters" in short_res["errors"][0]["message"]
+
+    # Deleting last admin with --dry-run warns and surfaces removes_last_admin
+    code = run(argv=["account", "delete", "admin", "--dry-run", "--json"])
+    captured = capsys.readouterr()
+    assert code == EXIT_OK
+    envelope = json.loads(captured.out)
+    assert envelope["result"]["removes_last_admin"] is True
+    assert "last ADMIN" in captured.err
+
+
+def test_account_browser_rename_tip_includes_old_username_and_server_config(
+    account_env, monkeypatch, capsys
+):
+    monkeypatch.setattr(widgets, "is_interactive_tty", lambda: True)
+    _invoke_json(capsys, ["create", "bob", "--password", "pw", "--role", "OPERATOR"])
+    bob_id = _invoke_json(capsys, ["show", "bob"])["result"]["account"][
+        "user_account_id"
+    ]
+    monkeypatch.setattr(widgets, "prompt_text", Mock(return_value="bobby"))
+    account_browser._update(
+        context_factory=account_env.make_context,
+        account_id=bob_id,
+        field="username",
+        server_config="custom_server.json",
+    )
+    output = capsys.readouterr().out
+    assert (
+        "Tip: consortium account update bob --username bobby -s custom_server.json"
+        in output
+    )

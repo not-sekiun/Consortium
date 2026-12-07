@@ -1,6 +1,7 @@
 import json
 import pathlib
 import shlex
+from typing import TypedDict
 
 from rich.filesize import decimal
 from rich.panel import Panel
@@ -33,7 +34,12 @@ def _key(entry: repositories.RepositoryResourceEntry) -> str:
     )
 
 
-def _selector(key: str) -> dict[str, str | None]:
+class _Selector(TypedDict):
+    resource_id: str | None
+    untracked_path: str | None
+
+
+def _selector(key: str) -> _Selector:
     kind, value = key.split(":", 1)
     return {
         "resource_id": value if kind == "id" else None,
@@ -217,7 +223,10 @@ def _actions(context: CLIContext, repository: str, targets: list[str]) -> None:
         options.append(("delete", "Delete selected"))
     if len(targets) == 1:
         entry = repositories.show_repository_entry(
-            context=context, repository=repository, **_selector(key=targets[0])
+            context=context,
+            repository=repository,
+            **_selector(key=targets[0]),
+            include_checksum=False,
         )
         options.extend(_entry_options(entry=entry))
     options.extend(
@@ -274,10 +283,12 @@ def _resources(context: CLIContext, repository: str) -> int:
             if action == "open" and cursor_id is not None:
                 _details(context=context, repository=repository, key=cursor_id)
             elif action == "actions":
-                targets = sorted(state.selected_ids) or (
+                visible_ids = {item.id for item in state.filtered_items(items=items)}
+                targets = sorted(state.selected_ids & visible_ids) or (
                     [cursor_id] if cursor_id is not None else []
                 )
                 _actions(context=context, repository=repository, targets=targets)
+                state.selected_ids.clear()
         except CLIError as error:
             print_error(message=str(error))
 

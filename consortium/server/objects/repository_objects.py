@@ -20,7 +20,12 @@ from consortium.server.exceptions.object_exceptions.repository_object_exceptions
     RepositoryFileDoesNotExistError,
     RepositoryResourceFileSystemError,
 )
-from consortium.server.utils import utc_now, wrap_filesystem_errors
+from consortium.server.utils import (
+    rmtree_clearing_readonly,
+    unlink_clearing_readonly,
+    utc_now,
+    wrap_filesystem_errors,
+)
 
 _DEFAULT_CHUNK_SIZE = 64000  # 64 KB, mimics shutil.copyfileobj default chunk size
 
@@ -339,7 +344,7 @@ class RepositoryFile:
         # exactly when the resource is being removed concurrently.
         with _wrap_filesystem_errors(operation="delete the file", path=self.path):
             try:
-                self.path.unlink()
+                unlink_clearing_readonly(path=self.path)
             except _RESOURCE_MISSING_ERRORS:
                 raise RepositoryFileDoesNotExistError(
                     repository_file_str=str(self)
@@ -694,7 +699,7 @@ class RepositoryDirectory:
         # for the same reason as `RepositoryFile.delete`.
         with _wrap_filesystem_errors(operation="delete the directory", path=self.path):
             try:
-                shutil.rmtree(self.path)
+                rmtree_clearing_readonly(path=self.path)
             except _RESOURCE_MISSING_ERRORS:
                 raise RepositoryDirectoryDoesNotExistError(
                     repository_directory_str=str(self),

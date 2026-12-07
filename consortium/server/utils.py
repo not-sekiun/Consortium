@@ -8,7 +8,9 @@ import operator
 import os
 import pathlib
 import random
+import shutil
 import socket
+import stat
 import uuid
 from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime
@@ -115,6 +117,28 @@ def atomic_write_bytes(path: pathlib.Path, data: bytes) -> int:
         os.fsync(temp_file.fileno())
     os.replace(temp_path, path)
     return len(data)
+
+
+def _clear_readonly_and_retry(
+    func: Callable[[str], object], path: str, exc: BaseException
+) -> None:
+    # Windows refuses to delete files with the read-only attribute (common in .git
+    # objects). Clearing it and retrying once lets other PermissionErrors propagate.
+    if not isinstance(exc, PermissionError):
+        raise exc
+    os.chmod(path, os.stat(path).st_mode | stat.S_IWRITE)
+    func(path)
+
+
+def unlink_clearing_readonly(path: pathlib.Path) -> None:
+    try:
+        path.unlink()
+    except PermissionError as exc:
+        _clear_readonly_and_retry(func=os.unlink, path=str(path), exc=exc)
+
+
+def rmtree_clearing_readonly(path: pathlib.Path) -> None:
+    shutil.rmtree(path, onexc=_clear_readonly_and_retry)
 
 
 def use_route_name_as_operation_id(route: APIRoute) -> str:

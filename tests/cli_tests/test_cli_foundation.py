@@ -3,6 +3,7 @@ import asyncio
 import importlib
 import io
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -251,6 +252,47 @@ def test_reloader_strips_both_flags():
         executable="python",
         argv=["consortium.py", "server", "-r", "--reload"],
     ) == ["python", "-m", "consortium", "server"]
+
+
+def test_reloader_delimiter_works_without_tty(monkeypatch):
+    from consortium.server import server_reloader
+
+    printed = []
+    monkeypatch.setattr(
+        server_reloader,
+        "print_formatted_text",
+        lambda value: printed.append(str(value)),
+    )
+    monkeypatch.setattr(
+        server_reloader.shutil,
+        "get_terminal_size",
+        lambda fallback=(80, 24): os.terminal_size(fallback),
+    )
+    server_reloader._print_delimiter_text("reloading")
+    assert printed
+
+
+def test_root_invalid_json_flag_does_not_emit_json_envelope(capsys):
+    code = run(argv=["--json"])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.out == ""
+    assert "unrecognized arguments: --json" in captured.err
+
+
+def test_json_errors_only_for_subcommands_that_define_json(capsys):
+    code = run(argv=["account", "browse", "--json"])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.out == ""
+    assert "unrecognized arguments: --json" in captured.err
+
+    code = run(argv=["account", "list", "--json", "--bogus"])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert json.loads(captured.out)["errors"] == [
+        {"message": "unrecognized arguments: --bogus"}
+    ]
 
 
 def test_paths_service_is_lazy_and_does_not_validate():

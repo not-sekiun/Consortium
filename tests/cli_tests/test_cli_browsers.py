@@ -18,6 +18,7 @@ from consortium.cli.operations import (
     scaffolding,
 )
 from consortium.cli.ui import component_browser, repo_browser, widgets
+from consortium.server.services.paths_service import PathsService
 
 
 @pytest.fixture
@@ -36,7 +37,9 @@ def component_environment(tmp_path, monkeypatch):
         "paths_service",
         property(
             lambda self: SimpleNamespace(
-                components_directory=directory, consortium_root=tmp_path
+                components_directory=directory,
+                consortium_root=tmp_path,
+                release_json_file=PathsService().release_json_file,
             )
         ),
     )
@@ -323,7 +326,7 @@ def test_component_wizards_reuse_real_operations(
         operation = Mock(wraps=scaffolding.create_component)
         monkeypatch.setattr(scaffolding, "create_component", operation)
         choices = ["create", "plugin"]
-        answers = ["created", "Label", "Description", "0.2.0", ">=0.1.0"]
+        answers = ["created", "Label", "Description", "0.2.0", ">=0.1.0a1", "", ""]
         expected = "created"
     else:
         source = _project(directory=tmp_path / "source").parent
@@ -358,6 +361,90 @@ def test_component_exit(component_environment, ui, monkeypatch, event, expected)
         component_browser.run_component_browser(context=component_environment.context)
         == expected
     )
+
+
+def test_component_browser_handles_discovery_error_and_ignores_hidden_selections(
+    component_environment, ui, monkeypatch, capsys
+):
+    from consortium.cli.output import CLIOperationError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            components,
+            "discover_components",
+            Mock(side_effect=CLIOperationError("Permission denied")),
+        )
+        assert (
+            component_browser.run_component_browser(
+                context=component_environment.context
+            )
+            == 1
+        )
+    assert "Permission denied" in capsys.readouterr().err
+
+    _project(directory=component_environment.directory / "plugins" / "hidden_p")
+    listener_dir = component_environment.directory / "listeners" / "visible_l"
+    listener_dir.mkdir(parents=True)
+    (listener_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "type": "listener",
+                "entry_point": "entry:Component",
+                "enabled": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+    events = iter([("actions", "listeners/visible_l"), ("back", None)])
+
+    def fake_browser(message, items, state):
+        action, cursor_id = next(events)
+        if action == "actions":
+            state.selected_ids.add("plugins/hidden_p")
+            state.category = "listener"
+            state.reconcile(items=items)
+        return action, cursor_id
+
+    monkeypatch.setattr(widgets, "run_list_browser", fake_browser)
+    monkeypatch.setattr(widgets, "select_one", Mock(return_value="disable"))
+    assert (
+        component_browser.run_component_browser(context=component_environment.context)
+        == 0
+    )
+    assert (
+        json.loads(
+            (
+                component_environment.directory
+                / "plugins"
+                / "hidden_p"
+                / "manifest.json"
+            ).read_text(encoding="utf-8")
+        )["enabled"]
+        is True
+    )
+    assert (
+        json.loads(
+            (
+                component_environment.directory
+                / "listeners"
+                / "visible_l"
+                / "manifest.json"
+            ).read_text(encoding="utf-8")
+        )["enabled"]
+        is False
+    )
+
+
+def test_repo_browser_actions_skips_checksum(seeded_repository, ui, monkeypatch):
+    spy = Mock(wraps=repositories.show_repository_entry)
+    monkeypatch.setattr(repositories, "show_repository_entry", spy)
+    monkeypatch.setattr(widgets, "select_one", Mock(return_value="back"))
+    repo_browser._actions(
+        context=seeded_repository.context,
+        repository="assets",
+        targets=[seeded_repository.key],
+    )
+    assert spy.call_args.kwargs["include_checksum"] is False
 
 
 @pytest.mark.parametrize(

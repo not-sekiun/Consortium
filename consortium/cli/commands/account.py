@@ -175,7 +175,8 @@ def handle(arguments: argparse.Namespace) -> int:
         from consortium.cli.ui import account_browser
 
         return account_browser.run_account_browser(
-            context_factory=lambda: _make_context(arguments=arguments)
+            context_factory=lambda: _make_context(arguments=arguments),
+            server_config=arguments.server_config,
         )
     try:
         result = _run(arguments=arguments)
@@ -342,10 +343,7 @@ def _update(arguments: argparse.Namespace, password: str | None) -> Any:
 
 def _delete(arguments: argparse.Namespace) -> Any:
     from consortium.cli.operations import accounts
-    from consortium.cli.operations.components import (
-        BatchResult,
-        ItemSuccess,
-    )
+    from consortium.cli.operations.components import ItemSuccess
 
     plan = _run_async(
         arguments=arguments,
@@ -353,16 +351,24 @@ def _delete(arguments: argparse.Namespace) -> Any:
             context=context, selectors=arguments.accounts
         ),
     )
+    if not plan.targets:
+        message = (
+            "; ".join(item.error for item in plan.failures)
+            if plan.failures
+            else "Specify at least one account to delete."
+        )
+        raise CLIUsageError(message)
     if arguments.dry_run:
-        return BatchResult(
+        if plan.removes_last_admin:
+            print_warning(message="This would delete the last ADMIN account.")
+        return accounts.AccountDeleteResult(
             successes=[
                 ItemSuccess(identifier=target.username, changed=False)
                 for target in plan.targets
             ],
             failures=plan.failures,
+            removes_last_admin=plan.removes_last_admin,
         )
-    if not plan.targets:
-        return BatchResult(successes=[], failures=plan.failures)
     if plan.removes_last_admin:
         print_warning(message="This deletes the last ADMIN account.")
     if not arguments.yes:
@@ -378,10 +384,13 @@ def _delete(arguments: argparse.Namespace) -> Any:
             confirmed_last_admin=True,
         ),
     )
-    result.failures = [*plan.failures, *result.failures]
     if result.successes:
         print_note(message=accounts.LIVE_SESSION_NOTE)
-    return result
+    return accounts.AccountDeleteResult(
+        successes=result.successes,
+        failures=[*plan.failures, *result.failures],
+        removes_last_admin=plan.removes_last_admin,
+    )
 
 
 def _create_interactive(

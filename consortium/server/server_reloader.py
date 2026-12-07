@@ -1,5 +1,5 @@
-import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import time
@@ -50,7 +50,7 @@ class _ServerReloaderEventHandler(FileSystemEventHandler):
 
 
 def _print_delimiter_text(text) -> None:
-    terminal_width = os.get_terminal_size()[0]
+    terminal_width = shutil.get_terminal_size(fallback=(80, 24)).columns
     if terminal_width < len(text) + 2:
         output = text
     else:

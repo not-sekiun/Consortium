@@ -72,6 +72,14 @@ def _wizard(context: CLIContext, action: str) -> None:
             value = getattr(arguments, option)
             if value is not None:
                 hint.extend(["--" + option.replace("_", "-"), value])
+        for author in arguments.author:
+            hint.extend(["--author", author])
+        for dependency in arguments.dependency:
+            hint.extend(["--dependency", dependency])
+        if arguments.autostart:
+            hint.append("--autostart")
+        for event_type in arguments.event_type:
+            hint.extend(["--event-type", event_type])
         _tip(arguments=hint)
     else:
         command.render_result(arguments=arguments, result=result)
@@ -173,9 +181,13 @@ def run_component_browser(
     )
     state = widgets.BrowserState(category=initial_type)
     while True:
-        discovered = components.discover_components(
-            components_directory=context.paths_service.components_directory
-        )
+        try:
+            discovered = components.discover_components(
+                components_directory=context.paths_service.components_directory
+            )
+        except CLIError as error:
+            print_error(message=str(error))
+            return error.exit_code
         items = [
             widgets.BrowserItem(
                 id=item.identifier,
@@ -198,9 +210,11 @@ def run_component_browser(
             if action == "open" and cursor_id is not None:
                 _open_component(context=context, identifier=cursor_id)
             elif action == "actions":
-                targets = sorted(state.selected_ids) or (
+                visible_ids = {item.id for item in state.filtered_items(items=items)}
+                targets = sorted(state.selected_ids & visible_ids) or (
                     [cursor_id] if cursor_id is not None else []
                 )
                 _actions(context=context, targets=targets)
+                state.selected_ids.clear()
         except CLIError as error:
             print_error(message=str(error))

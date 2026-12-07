@@ -62,6 +62,11 @@ class AccountDeletePlan:
     failures: list[ItemFailure] = field(default_factory=list)
 
 
+@dataclass
+class AccountDeleteResult(BatchResult):
+    removes_last_admin: bool = False
+
+
 class LastAdminConfirmationRequired(CLIUsageError):
     """Raised when a change would remove the last ADMIN without confirmation."""
 
@@ -132,6 +137,13 @@ def _resolve(accounts: list[UserAccountModel], selector: str) -> UserAccountMode
             if str(account.user_account_id).startswith(prefix)
         ]
     if not matches:
+        if 0 < len(selector) < MINIMUM_PREFIX_LENGTH and _PREFIX_PATTERN.fullmatch(
+            selector
+        ):
+            raise CLIUsageError(
+                f"No account matches '{selector}'. UUID prefixes must be at least "
+                f"{MINIMUM_PREFIX_LENGTH} characters."
+            )
         raise CLIUsageError(f"No account matches '{selector}'.")
     if len(matches) > 1:
         listing = ", ".join(
@@ -175,7 +187,7 @@ async def create_account(
     role: str = DEFAULT_ROLE,
     dry_run: bool = False,
 ) -> AccountEntry:
-    if not username:
+    if not username or not username.strip():
         raise CLIUsageError("Username cannot be empty.")
     if password == "" or (password is None and not dry_run):
         raise CLIUsageError("Password cannot be empty.")
@@ -210,7 +222,7 @@ async def update_account(
         raise CLIUsageError(
             "Nothing to update; supply --username, --role or a password."
         )
-    if username == "":
+    if username is not None and not username.strip():
         raise CLIUsageError("Username cannot be empty.")
     if password == "":
         raise CLIUsageError("Password cannot be empty.")
