@@ -60,6 +60,9 @@ async def list_roles(context: CLIContext) -> list[RoleModel]:
         return await services.authorization_service.get_all_roles()
 
 
+NO_ROLES_MESSAGE = "No roles exist. Create one with `consortium role create`."
+
+
 def available_roles(roles: list[RoleModel]) -> str:
     return ", ".join(role.name for role in roles) or "none"
 

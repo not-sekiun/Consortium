@@ -231,12 +231,12 @@ def _run(arguments: argparse.Namespace) -> Any:
             username, role, password = _create_interactive(arguments=arguments)
         elif username is None:
             raise CLIUsageError("A username is required (or pass --interactive).")
-        elif role is None:
+        else:
             # Fail before prompting for a password the command could not use.
             _run_async(
                 arguments=arguments,
                 execute=lambda context: accounts.require_role(
-                    context=context, role=None
+                    context=context, role=role
                 ),
             )
         if password is None:
@@ -385,26 +385,28 @@ def _create_interactive(
     widgets.require_interactive_tty(
         direct_command_hint="Use `consortium account create <username>` instead."
     )
+    from consortium.cli.operations import roles as role_operations
+
+    # Roles are checked first so nothing is prompted for when no role could be used.
+    roles = _run_async(
+        arguments=arguments,
+        execute=lambda context: role_operations.list_roles(context=context),
+    )
+    if not roles:
+        raise CLIUsageError(role_operations.NO_ROLES_MESSAGE)
+    if arguments.role is not None:
+        role_operations.resolve_role(roles=roles, selector=arguments.role)
     username = arguments.username or widgets.prompt_text(
         message="Username",
         validator=lambda value: None if value.strip() else "Username cannot be empty.",
     )
     if username is None:
         raise _Cancelled
-    from consortium.cli.operations import roles as role_operations
-
-    roles = [
-        role.name
-        for role in _run_async(
-            arguments=arguments,
-            execute=lambda context: role_operations.list_roles(context=context),
-        )
-    ]
     role = arguments.role
     if role is None:
         role = widgets.select_one(
             message="Role",
-            options=[(name, name) for name in roles],
+            options=[(candidate.name, candidate.name) for candidate in roles],
         )
         if role is None:
             raise _Cancelled
@@ -418,7 +420,9 @@ def _account_table(entries: list[Any]) -> Table:
     table.add_column("Role")
     table.add_column("ID")
     for entry in entries:
-        table.add_row(entry.username, entry.role, entry.user_account_id or "-")
+        table.add_row(
+            Text(entry.username), Text(entry.role), entry.user_account_id or "-"
+        )
     return table
 
 
