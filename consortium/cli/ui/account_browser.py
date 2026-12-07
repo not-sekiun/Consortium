@@ -5,7 +5,10 @@ from collections.abc import Awaitable, Callable
 from rich.panel import Panel
 
 from consortium.cli.context import CLIContext
-from consortium.cli.operations import accounts
+from consortium.cli.operations import (
+    accounts,
+    roles as role_operations,
+)
 from consortium.cli.output import (
     EXIT_CANCELLED,
     EXIT_OK,
@@ -107,7 +110,9 @@ def _prompt_new_password(message: str = "New password") -> str | None:
 
 
 def _choose_role(context_factory: ContextFactory) -> str | None:
-    roles = _run(context_factory, lambda context: accounts.list_roles(context=context))
+    roles = _run(
+        context_factory, lambda context: role_operations.list_roles(context=context)
+    )
     return widgets.select_one(
         message="Role", options=[(role.name, role.name) for role in roles]
     )

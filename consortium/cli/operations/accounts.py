@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pydantic import ValidationError
 
 from consortium.cli.context import CLIContext
+from consortium.cli.operations import roles
 from consortium.cli.operations.components import BatchResult, ItemFailure, ItemSuccess
 from consortium.cli.output import CLIOperationError, CLIUsageError
 from consortium.server.exceptions.service_exceptions.base_service_exception import (
@@ -103,25 +104,16 @@ async def _open_service(context: CLIContext) -> UserAccountsService:
     return services.user_accounts_service
 
 
-async def list_roles(context: CLIContext) -> list[RoleModel]:
-    with _translate_service_errors():
-        services = await context.open_database()
-        return await services.authorization_service.get_all_roles()
-
-
 async def require_role(context: CLIContext, role: str | None) -> RoleModel:
     """Returns the role named `role` (or with that ID); otherwise fails listing the
     available roles."""
-    roles = await list_roles(context=context)
-    for candidate in roles:
-        if role in (candidate.name, str(candidate.role_id)):
-            return candidate
-    available = ", ".join(candidate.name for candidate in roles) or "none"
+    available = await roles.list_roles(context=context)
     if role is None:
         raise CLIUsageError(
-            f"A role is required (--role). Available roles: {available}."
+            "A role is required (--role). Available roles: "
+            f"{roles.available_roles(roles=available)}."
         )
-    raise CLIUsageError(f"Unknown role '{role}'. Available roles: {available}.")
+    return roles.resolve_role(roles=available, selector=role)
 
 
 async def _all_accounts(service: UserAccountsService) -> list[UserAccountModel]:
