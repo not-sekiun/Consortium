@@ -7,16 +7,20 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from consortium.cli.commands import account
 from consortium.cli.context import CLIContext
 from consortium.cli.main import run
-from consortium.cli.operations import accounts
+from consortium.cli.operations import (
+    accounts,
+    roles as role_operations,
+)
 from consortium.cli.output import (
     EXIT_ERROR,
     EXIT_OK,
     EXIT_USAGE,
+    CLIUsageError,
 )
 from consortium.cli.ui import account_browser, widgets
 from consortium.server.database.database_models import RoleDBModel, UserAccountDBModel
@@ -409,22 +413,77 @@ def test_errors_duplicates_invalid_roles_ambiguous_prefix_and_dry_run(
     assert partial_del["errors"][0]["identifier"] == "nobody"
 
 
-def test_create_requires_a_role_and_lists_the_available_roles(
-    account_env, monkeypatch, capsys
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (
+            ["create", "carol"],
+            "A role is required (--role). Available roles: ADMIN, AUDITOR, OPERATOR, "
+            "SPECTATOR.",
+        ),
+        (
+            ["create", "carol", "--role", "BOGUS"],
+            "Unknown role 'BOGUS'. Available roles: ADMIN, AUDITOR, OPERATOR, "
+            "SPECTATOR.",
+        ),
+        (
+            ["create", "--interactive", "--role", "BOGUS"],
+            "Unknown role 'BOGUS'. Available roles: ADMIN, AUDITOR, OPERATOR, "
+            "SPECTATOR.",
+        ),
+    ],
+)
+def test_create_checks_the_role_before_prompting(
+    account_env, monkeypatch, capsys, argv, message
 ):
     read_password = Mock()
+    read_text = Mock()
     monkeypatch.setattr(widgets, "prompt_password", read_password)
+    monkeypatch.setattr(widgets, "prompt_text", read_text)
+    monkeypatch.setattr(widgets, "is_interactive_tty", lambda: True)
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
 
-    res = _invoke_json(capsys, ["create", "carol"], expected=EXIT_USAGE)
+    res = _invoke_json(capsys, argv, expected=EXIT_USAGE)
 
-    assert res["errors"][0]["message"] == (
-        "A role is required (--role). Available roles: ADMIN, AUDITOR, OPERATOR, "
-        "SPECTATOR."
-    )
-    # The role is checked before prompting for a password the command cannot use.
+    assert res["errors"][0]["message"] == message
     read_password.assert_not_called()
+    read_text.assert_not_called()
+
+
+def _delete_every_account_and_role(account_env) -> None:
+    async def delete_all():
+        async with account_env.make_context(account_env.config_path) as ctx:
+            services = await ctx.open_database()
+            async with services.database_service.session_factory.begin() as session:
+                await session.execute(delete(UserAccountDBModel))
+                await session.execute(delete(RoleDBModel))
+
+    asyncio.run(delete_all())
+
+
+def test_choosing_a_role_when_none_exist_fails_with_a_hint(
+    account_env, monkeypatch, capsys
+):
+    _delete_every_account_and_role(account_env=account_env)
+    read_text = Mock()
+    monkeypatch.setattr(widgets, "prompt_text", read_text)
+    monkeypatch.setattr(widgets, "is_interactive_tty", lambda: True)
+
+    res = _invoke_json(capsys, ["create", "--interactive"], expected=EXIT_USAGE)
+    assert res["errors"][0]["message"] == role_operations.NO_ROLES_MESSAGE
+    read_text.assert_not_called()
+
+    with pytest.raises(CLIUsageError, match="No roles exist"):
+        account_browser._choose_role(
+            context_factory=lambda: account_env.make_context(account_env.config_path)
+        )
+
+
+def test_text_output_shows_markup_characters_literally(account_env, capsys):
+    _invoke_json(capsys, ["create", "x[/]y", "--role", "AUDITOR", "--password", "pw"])
+    assert run(argv=["account", "list"]) == EXIT_OK
+    assert "x[/]y" in capsys.readouterr().out
 
 
 def test_demoting_the_only_admin_needs_no_confirmation(account_env, capsys):

@@ -3,6 +3,7 @@ import shlex
 from collections.abc import Awaitable, Callable
 
 from rich.panel import Panel
+from rich.text import Text
 
 from consortium.cli.context import CLIContext
 from consortium.cli.operations import (
@@ -13,6 +14,7 @@ from consortium.cli.output import (
     EXIT_CANCELLED,
     EXIT_OK,
     CLIError,
+    CLIUsageError,
     print_error,
     print_note,
     print_warning,
@@ -75,7 +77,7 @@ def _details(
             "Permissions: " + (", ".join(details.permissions or []) or "none"),
         ]
     )
-    stdout_console.print(Panel(body, title="Account"))
+    stdout_console.print(Panel(Text(body), title="Account"))
     _tip(
         arguments=["show", account.username, "--permissions"],
         server_config=server_config,
@@ -113,6 +115,8 @@ def _choose_role(context_factory: ContextFactory) -> str | None:
     roles = _run(
         context_factory, lambda context: role_operations.list_roles(context=context)
     )
+    if not roles:
+        raise CLIUsageError(role_operations.NO_ROLES_MESSAGE)
     return widgets.select_one(
         message="Role", options=[(role.name, role.name) for role in roles]
     )
