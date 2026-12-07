@@ -491,6 +491,109 @@ async def test_update_user_account_validates_all_fields_before_mutating(
     assert persisted.role == "OPERATOR"
 
 
+async def test_update_user_account_with_matching_current_password(
+    service: UserAccountsService,
+):
+    created = await service.create_user_account(
+        username="operator",
+        password="password",
+        role="OPERATOR",
+    )
+    updated = await service.update_user_account_by_user_account_id(
+        user_account_id=created.user_account_id,
+        username="renamed",
+        password="new-password",
+        current_password="password",
+    )
+    assert updated.username == "renamed"
+    assert updated.password == "new-password"
+
+
+async def test_update_user_account_with_wrong_current_password_changes_nothing(
+    service: UserAccountsService,
+):
+    created = await service.create_user_account(
+        username="operator",
+        password="password",
+        role="OPERATOR",
+    )
+    with pytest.raises(UserAccountAuthenticationError):
+        await service.update_user_account_by_user_account_id(
+            user_account_id=created.user_account_id,
+            username="renamed",
+            password="new-password",
+            current_password="wrong-password",
+        )
+    persisted = await service.get_user_account_by_user_account_id(
+        user_account_id=created.user_account_id,
+    )
+    assert persisted.username == "operator"
+    assert persisted.password == "password"
+
+
+async def test_concurrent_password_changes_with_the_same_current_password(
+    service: UserAccountsService,
+):
+    created = await service.create_user_account(
+        username="operator",
+        password="password",
+        role="OPERATOR",
+    )
+    results = await asyncio.gather(
+        service.update_user_account_by_user_account_id(
+            user_account_id=created.user_account_id,
+            password="first-new-password",
+            current_password="password",
+        ),
+        service.update_user_account_by_user_account_id(
+            user_account_id=created.user_account_id,
+            password="second-new-password",
+            current_password="password",
+        ),
+        return_exceptions=True,
+    )
+    failures = [r for r in results if isinstance(r, Exception)]
+    successes = [r for r in results if not isinstance(r, Exception)]
+    assert len(successes) == 1
+    assert len(failures) == 1
+    assert isinstance(failures[0], UserAccountAuthenticationError)
+    persisted = await service.get_user_account_by_user_account_id(
+        user_account_id=created.user_account_id,
+    )
+    assert persisted.password == successes[0].password
+
+
+async def test_password_update_never_logs_passwords_even_with_log_secrets(
+    service: UserAccountsService,
+    logging_service: LoggingService,
+):
+    from loguru import logger
+
+    old_secret = "old-super-secret-pw"
+    new_secret = "new-super-secret-pw"
+    created = await service.create_user_account(
+        username="operator",
+        password=old_secret,
+        role="OPERATOR",
+    )
+    logging_service.logging_config.log_secrets = True
+    captured: list[str] = []
+    sink_id = logger.add(lambda message: captured.append(str(message)), level="DEBUG")
+    try:
+        await service.update_user_account_by_user_account_id(
+            user_account_id=created.user_account_id,
+            password=new_secret,
+            current_password=old_secret,
+        )
+    finally:
+        logger.remove(sink_id)
+
+    combined = "\n".join(captured)
+    assert "Updated password for user account" in combined
+    assert old_secret not in combined
+    assert new_secret not in combined
+
+
 # ---------------------------------------------------------------------------
 # delete_user_account_by_user_account_id
 # ---------------------------------------------------------------------------

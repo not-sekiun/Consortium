@@ -1,10 +1,11 @@
+import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import IO, Any, Literal, NoReturn
 
 import aiohttp
 from loguru import logger
-from pydantic import JsonValue
+from pydantic import JsonValue, SecretStr
 
 from consortium.client.exceptions.rest_api_exceptions import (
     InvalidRestAPICredentialsError,
@@ -43,7 +44,7 @@ class RestAPI:
     def __init__(
         self,
         username: str,
-        password: str,
+        password: SecretStr,
         remote_host: str,
         remote_port: int,
     ):
@@ -68,7 +69,7 @@ class RestAPI:
         return (
             f"RestAPI("
             f"username={self.username!r}, "
-            f"password={self.password!r},"
+            f"password={self.password!r}, "
             f"remote_host={self.remote_host!r}, "
             f"remote_port={self.remote_port!r}"
             f")"
@@ -87,10 +88,13 @@ class RestAPI:
 
         try:
             async with self._request(
-                "POST",
-                "/login",
+                method="POST",
+                path="/login",
                 authenticated=False,
-                data={"username": self.username, "password": self.password},
+                data={
+                    "username": self.username,
+                    "password": self.password.get_secret_value(),
+                },
                 timeout=aiohttp.ClientTimeout(total=10),
             ) as response:
                 try:
@@ -102,12 +106,6 @@ class RestAPI:
                         username=self.username,
                         status_code=response.status,
                     ) from exc
-                self._log_request_and_response(
-                    "POST",
-                    response,
-                    response_json,
-                    url=f"{self._api_base_url}/login",
-                )
                 if (
                     response.status != 200
                     or not isinstance(response_json, dict)
@@ -424,19 +422,23 @@ class RestAPI:
     async def create_user_account(
         self,
         username: str,
-        password: str,
+        password: SecretStr,
         role: str,
     ) -> dict[str, JsonValue]:
         return await self._post(
             "/user-accounts",
-            json={"username": username, "password": password, "role": role},
+            json={
+                "username": username,
+                "password": password.get_secret_value(),
+                "role": role,
+            },
         )
 
     async def update_own_user_account(
         self,
         username: str | None = None,
-        old_password: str | None = None,
-        new_password: str | None = None,
+        old_password: SecretStr | None = None,
+        new_password: SecretStr | None = None,
     ) -> dict[str, JsonValue]:
         if (old_password is None) != (new_password is None):
             raise ValueError(
@@ -447,8 +449,8 @@ class RestAPI:
             payload["username"] = username
         if old_password is not None and new_password is not None:
             payload["password"] = {
-                "old_password": old_password,
-                "new_password": new_password,
+                "old_password": old_password.get_secret_value(),
+                "new_password": new_password.get_secret_value(),
             }
         return await self._patch("/user-accounts/me", json=payload)
 
@@ -456,14 +458,14 @@ class RestAPI:
         self,
         user_account_id: str,
         username: str | None = None,
-        password: str | None = None,
+        password: SecretStr | None = None,
         role: str | None = None,
     ) -> dict[str, JsonValue]:
         payload: dict[str, JsonValue] = {}
         if username is not None:
             payload["username"] = username
         if password is not None:
-            payload["password"] = password
+            payload["password"] = password.get_secret_value()
         if role is not None:
             payload["role"] = role
         return await self._patch(f"/user-accounts/{user_account_id}", json=payload)
@@ -620,18 +622,19 @@ class RestAPI:
             )
 
         url = f"{self._api_base_url}{path}"
+        started_at = time.perf_counter()
+        response: aiohttp.ClientResponse | None = None
         try:
             assert self._session is not None
             async with self._session.request(method, url, **kwargs) as response:
                 if response.status >= 400:
-                    await self._raise_for_api_error(method, url, response)
+                    await self._raise_for_api_error(response=response)
                 if not 200 <= response.status < 300:
-                    self._log_request_and_response(method, response, None, url=url)
                     raise RestAPIProtocolError(
-                        method,
-                        url,
-                        response.status,
-                        "Unexpected HTTP status.",
+                        method=method,
+                        url=url,
+                        status_code=response.status,
+                        message="Unexpected HTTP status.",
                     )
                 yield response
         except (
@@ -640,15 +643,19 @@ class RestAPI:
             TimeoutError,
         ) as exc:
             raise RestAPIConnectionError(method=method, url=url) from exc
+        finally:
+            self._log_request(
+                method=method,
+                url=url,
+                response=response,
+                elapsed_ms=(time.perf_counter() - started_at) * 1000,
+            )
 
     async def _raise_for_api_error(
         self,
-        method: str,
-        url: str,
         response: aiohttp.ClientResponse,
     ) -> NoReturn:
         if response.status == 401:
-            self._log_request_and_response(method, response, None, url=url)
             raise RestAPIOperationError(
                 status_code=401,
                 code="UNAUTHORIZED_ERROR",
@@ -663,8 +670,6 @@ class RestAPI:
             response_json = await response.json()
         except aiohttp.ContentTypeError, ValueError:
             response_json = None
-
-        self._log_request_and_response(method, response, response_json, url=url)
 
         # Server errors wrap structured details in an `{"error": ...}` envelope.
         error = response_json.get("error") if isinstance(response_json, dict) else None
@@ -697,21 +702,18 @@ class RestAPI:
         **kwargs: Any,
     ) -> Any:
         url = f"{self._api_base_url}{path}"
-        async with self._request(method, path, **kwargs) as response:
+        async with self._request(method=method, path=path, **kwargs) as response:
             if response.status == 204 or response.content_length == 0:
-                self._log_request_and_response(method, response, None, url=url)
                 return None
             try:
-                response_json = await response.json()
+                return await response.json()
             except (aiohttp.ContentTypeError, ValueError) as exc:
                 raise RestAPIProtocolError(
-                    method,
-                    url,
-                    response.status,
-                    "Expected a valid JSON response.",
+                    method=method,
+                    url=url,
+                    status_code=response.status,
+                    message="Expected a valid JSON response.",
                 ) from exc
-            self._log_request_and_response(method, response, response_json, url=url)
-            return response_json
 
     async def _get(self, path: str, **kwargs: Any) -> Any:
         return await self._make_api_request("GET", path, **kwargs)
@@ -730,11 +732,9 @@ class RestAPI:
         path: str,
         maximum_chunk_size: int,
     ) -> AsyncGenerator[bytes]:
-        url = f"{self._api_base_url}{path}"
         async with self._request(
-            "GET", path, timeout=_RESOURCE_TRANSFER_TIMEOUT
+            method="GET", path=path, timeout=_RESOURCE_TRANSFER_TIMEOUT
         ) as response:
-            self._log_request_and_response("GET", response, "<stream>", url=url)
             async for chunk in response.content.iter_chunked(maximum_chunk_size):
                 yield chunk
 
@@ -750,24 +750,33 @@ class RestAPI:
             params["offset"] = offset
         return params or None
 
-    def _log_request_and_response(
+    def _log_request(
         self,
         method: str,
-        response: aiohttp.ClientResponse,
-        response_body: Any,
-        *,
         url: str,
+        response: aiohttp.ClientResponse | None,
+        elapsed_ms: float,
     ) -> None:
+        duration = f"{elapsed_ms:.1f}ms"
+        if response is None:
+            self._logger.opt(colors=True).debug(
+                "<bold><blue>{}</></> {} <bold><red>FAILED</></> {}",
+                method.upper(),
+                url,
+                duration,
+            )
+            return
+
         log_format = _HTTP_RESPONSE_LOG_FORMATS.get(
             response.status // 100,
             "<bold><blue>{}</></> {} {} {} {} {}",
         )
-        self._logger.opt(colors=True, lazy=True).debug(
+        self._logger.opt(colors=True).debug(
             log_format,
-            lambda: method.upper(),
-            lambda: url,
-            lambda: response.status,
-            lambda: response.reason,
-            lambda: response.content_length,
-            lambda: response_body,
+            method.upper(),
+            url,
+            response.status,
+            response.reason,
+            response.content_length,
+            duration,
         )

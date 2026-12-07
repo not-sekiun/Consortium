@@ -3,6 +3,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime
 
 from loguru import logger
+from pydantic import SecretStr
 
 from consortium.client.client_rest_api import RestAPI
 from consortium.client.client_websockets_events_api import (
@@ -22,7 +23,7 @@ class ClientSession:
     def __init__(
         self,
         username: str,
-        password: str,
+        password: SecretStr,
         remote_host: str,
         remote_port: int,
     ):
@@ -57,6 +58,23 @@ class ClientSession:
 
     def __str__(self) -> str:
         return f"'{self.name}' ({self.client_session_id})"
+
+    def __repr__(self) -> str:
+        return (
+            f"ClientSession("
+            f"username={self.username!r}, "
+            f"password={self.password!r}, "
+            f"remote_host={self.remote_host!r}, "
+            f"remote_port={self.remote_port!r}, "
+            f"connected={self.connected!r}"
+            f")"
+        )
+
+    def update_credentials(self, username: str, password: SecretStr) -> None:
+        self.username = username
+        self.password = password
+        self.rest_api.username = username
+        self.rest_api.password = password
 
     def _completion_data_error(self, label: str, exc: Exception) -> None:
         message = f"Failed to refresh {label} completion data."

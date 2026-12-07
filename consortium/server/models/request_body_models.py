@@ -1,7 +1,7 @@
 from typing import Any, Literal
 
 from fastapi import UploadFile
-from pydantic import BaseModel, JsonValue
+from pydantic import BaseModel, Field, JsonValue
 
 
 class AgentTaskRequestBodyModel(BaseModel):
@@ -11,7 +11,7 @@ class AgentTaskRequestBodyModel(BaseModel):
 
 class CreateUserAccountRequestBodyModel(BaseModel):
     username: str
-    password: str
+    password: str = Field(repr=False)
     role: str
 
 

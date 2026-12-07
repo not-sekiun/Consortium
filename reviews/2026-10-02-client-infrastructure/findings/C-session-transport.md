@@ -15,7 +15,7 @@ The following disposition supersedes earlier status notes. See the
 | C1 | Implemented: transport rollback and independent local cleanup |
 | C2 | Implemented: response/stream ownership |
 | C3 | Implemented: preferred shared REST boundary and recovery |
-| C4 | Deferred: credential and authentication-response diagnostics |
+| C4 | Implemented (uncommitted on `fix/client-password-logging`): credential reprs and REST response logging redacted |
 
 C3 uses the preferred refactor from `a2d435b2`: login fields and JSON decoding are
 validated, while successful JSON values are returned without endpoint-specific root-shape
@@ -23,8 +23,15 @@ validation. HTTP 204 or an explicit zero content length returns `None`; HTTP 202
 null responses are valid. Local `close()` is idempotent; `ClientSession.disconnect()`
 requires a connected session following `6115adbd`.
 
-C4 remains applicable to the final code: password representations and DEBUG logging of
-login/ticket response bodies have not been redacted. It is explicitly deferred.
+C4 is addressed on `fix/client-password-logging`: `ClientConfig`, `ClientSession`, and
+`RestAPI` store passwords as `SecretStr` and include the masked password field in their
+reprs. CLI parsing wraps passwords before the connection flow, whose internal parameters
+require `SecretStr`. Session creation and password updates preserve the wrapper, with
+plaintext retrieved only for login requests and explicit password display. REST requests
+log once when their response context exits, including failures, with method, URL, status,
+length, and total duration without response bodies. All request logs use DEBUG,
+including rejected statuses and transport failures.
+`start_client` disables `show_locals` in crash tracebacks.
 
 ## Original finding evidence (2026-10-02)
 

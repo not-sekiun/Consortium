@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, create_autospec
 
 import aiohttp
 import pytest
+from pydantic import SecretStr
 
 import consortium.client.client_session as session_module
 import consortium.client.repl_interface.base_interpreter as interpreter_module
@@ -60,7 +61,16 @@ def rest_transport(monkeypatch):
     session.close = AsyncMock(side_effect=close)
     session.request.return_value = response
     monkeypatch.setattr(aiohttp, "ClientSession", Mock(return_value=session))
-    return RestAPI("user", "password", "localhost", 9999), session, response
+    return (
+        RestAPI(
+            username="user",
+            password=SecretStr("password"),
+            remote_host="localhost",
+            remote_port=9999,
+        ),
+        session,
+        response,
+    )
 
 
 @pytest.mark.parametrize(
@@ -158,7 +168,12 @@ async def test_partial_session_connection_rolls_back_both_transports(
     monkeypatch.setattr(
         session_module, "WebsocketsEventsAPI", Mock(return_value=websocket)
     )
-    session = ClientSession("user", "password", "localhost", 9999)
+    session = ClientSession(
+        username="user",
+        password=SecretStr("password"),
+        remote_host="localhost",
+        remote_port=9999,
+    )
     with pytest.raises(error_type) as raised:
         await session.connect()
     assert raised.value is cause
@@ -205,7 +220,12 @@ async def test_session_connect_starts_completion_store_and_disconnect_stops_it(
     monkeypatch.setattr(
         session_module, "WebsocketsEventsAPI", Mock(return_value=websocket)
     )
-    session = ClientSession("user", "password", "localhost", 9999)
+    session = ClientSession(
+        username="user",
+        password=SecretStr("password"),
+        remote_host="localhost",
+        remote_port=9999,
+    )
 
     await session.connect()
     assert session.connected
@@ -225,8 +245,12 @@ async def test_session_connect_starts_completion_store_and_disconnect_stops_it(
 
 
 async def test_session_disconnect_attempts_both_transports_and_registry_removes_failed_logout():
-    session = object.__new__(ClientSession)
-    session.client_session_id = "session"
+    session = ClientSession(
+        username="user",
+        password=SecretStr("password"),
+        remote_host="localhost",
+        remote_port=9999,
+    )
     session.connected = True
     error = RestAPIOperationError(503, "UNAVAILABLE", "Unavailable", None)
     session.completion_store = SimpleNamespace(stop=AsyncMock())
@@ -235,9 +259,12 @@ async def test_session_disconnect_attempts_both_transports_and_registry_removes_
     )
     session.rest_api = SimpleNamespace(disconnect=AsyncMock(side_effect=error))
     service = ClientSessionsService()
-    service._client_sessions["session"] = session
+    session_id = str(session.client_session_id)
+    service._client_sessions[session_id] = session
     with pytest.raises(RestAPIOperationError) as raised:
-        await service.remove_client_session_by_client_session_id("session")
+        await service.remove_client_session_by_client_session_id(
+            client_session_id=session_id
+        )
     assert raised.value is error
     assert service.get_all_client_sessions() == []
     assert not session.connected

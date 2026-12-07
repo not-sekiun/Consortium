@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
+from pydantic import SecretStr
 
 import consortium.client.client_session as session_module
 import consortium.client.interpreters.agents_interpreter as agents_module
@@ -103,7 +104,12 @@ async def session(monkeypatch):
     monkeypatch.setattr(
         session_module, "WebsocketsEventsAPI", Mock(return_value=websockets_api)
     )
-    client_session = ClientSession("user", "password", "localhost", 9999)
+    client_session = ClientSession(
+        username="user",
+        password=SecretStr("password"),
+        remote_host="localhost",
+        remote_port=9999,
+    )
     yield client_session
     if client_session.connected:
         await client_session.disconnect()

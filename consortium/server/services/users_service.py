@@ -89,7 +89,7 @@ class UsersService:
             if str(user.json_web_token.subject) == access_token:
                 self._logger.debug(
                     "Retrieved user by access value '{}': {!r}",
-                    self._logging_service.secret(access_token),
+                    self._logging_service.secret(value=access_token),
                     user,
                 )
                 return user

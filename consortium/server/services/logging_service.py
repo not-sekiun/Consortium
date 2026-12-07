@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from loguru import logger
+from pydantic import SecretStr
 
 from consortium.server.exceptions.service_exceptions.logging_service_exceptions import (
     SinkConfigurationError,
@@ -50,16 +51,28 @@ class LoggingService:
     def __repr__(self) -> str:
         return "LoggingService()"
 
-    def secret(self, value: Any) -> Any:
-        """Returns `value` for logging only when secret logging is enabled.
+    def secret(self, value: str | SecretStr) -> str | SecretStr:
+        """Gates a session secret for logging behind the `log_secrets` setting.
 
-        Deliberate secret logging (for example a password or session id) is gated
-        behind the `log_secrets` config flag, which is off by default. When it is off
-        this returns a redaction placeholder instead of the value, so a log line that
-        interpolates `secret(...)` never leaks the secret unless an operator has opted
-        in. This does not affect reprs, which are always redacted at the model level.
+        Interpolate the result into a log message in place of the secret. When
+        `log_secrets` is enabled the plain value is returned. When it is disabled, the
+        default, the value is returned as a `pydantic.SecretStr`, which formats as
+        `**********`.
+
+        Only session diagnostics, such as session ids, go through this method. Account
+        passwords and password hashes are never logged, even when `log_secrets` is
+        enabled, so they must not be passed here.
+
+        Args:
+            value: The secret to gate, as a plain string or a `SecretStr`.
+
+        Returns:
+            The plain value when `log_secrets` is enabled, otherwise a `SecretStr`
+            wrapping it.
         """
-        return value if self.logging_config.log_secrets else "<redacted>"
+        if self.logging_config.log_secrets:
+            return value.get_secret_value() if isinstance(value, SecretStr) else value
+        return value if isinstance(value, SecretStr) else SecretStr(value)
 
     @staticmethod
     def _log_formatter(record) -> str:
@@ -365,12 +378,6 @@ class LoggingService:
         """
         self.logging_config = logging_config
 
-        if logging_config.log_secrets:
-            self._logger.warning(
-                "log_secrets is enabled: secrets such as passwords and session ids "
-                "will be written to the logs in the clear. Use for local debugging only."
-            )
-
         # Find all server default sinks and remove them first.
         for label in [
             sink_label
@@ -409,4 +416,12 @@ class LoggingService:
                 rotation=logging_config.rotation,
                 retention=logging_config.retention,
                 is_server_default=True,
+            )
+
+        # Emit after sinks are rebuilt so the audit warning reaches the log file too.
+        if logging_config.log_secrets:
+            self._logger.warning(
+                "log_secrets is enabled: sensitive diagnostic values such as session "
+                "ids will be written to the logs in the clear. Use for local "
+                "debugging only."
             )

@@ -142,7 +142,9 @@ async def display_client_session_info(
     add_table_row(
         table,
         "Password",
-        Text(str(client_session.password)) if show_password else "********",
+        Text(client_session.password.get_secret_value())
+        if show_password
+        else "********",
     )
     add_table_row(table, "Remote Host", client_session.remote_host)
     add_table_row(table, "Remote Port", str(client_session.remote_port))

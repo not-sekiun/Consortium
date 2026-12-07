@@ -1,10 +1,10 @@
 import asyncio
-import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from loguru import logger
+from pydantic import SecretStr
 
 import consortium.client.client as client_module
 import consortium.client.client_session as session_module
@@ -12,10 +12,8 @@ import consortium.client.commands.core_commands.client_session as command_module
 import consortium.client.repl_interface.base_interpreter as interpreter_module
 import consortium.client.utils.client_session_command_utils as helper_module
 from consortium.client.client import Client
-from consortium.client.client_rest_api import RestAPI
 from consortium.client.client_session import ClientSession
 from consortium.client.client_sessions_service import ClientSessionsService
-from consortium.client.client_websockets_events_api import WebsocketsEventsAPI
 from consortium.client.commands.core_commands.client_session import (
     ConnectedSessionCommand,
     DisconnectedSessionCommand,
@@ -34,7 +32,6 @@ from consortium.client.models.interpreter_signal_models import (
 from consortium.client.models.logging_models import LoggerType
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_interpreter import BaseConnectedInterpreter
-from consortium.client.repl_interface.completion_store import CompletionStore
 
 pytestmark = pytest.mark.anyio
 
@@ -45,7 +42,13 @@ def anyio_backend():
 
 
 def _session(logout_error=None):
-    rest = object.__new__(RestAPI)
+    session = ClientSession(
+        username="user",
+        password=SecretStr("password"),
+        remote_host="localhost",
+        remote_port=9999,
+    )
+    rest = session.rest_api
     rest.logged_in = True
     rest.json_web_token = "token"
     rest.logout = AsyncMock(side_effect=logout_error)
@@ -53,18 +56,11 @@ def _session(logout_error=None):
         headers={"Authorization": "Bearer token"}, close=AsyncMock()
     )
     rest._session = http_session
-    websocket = WebsocketsEventsAPI("localhost", 9999)
+    websocket = session.websockets_api
     websocket.connected = True
     websocket._websocket = SimpleNamespace(close=AsyncMock())
-    session = object.__new__(ClientSession)
-    session.client_session_id = uuid.uuid4()
     session.name = "session"
-    session.remote_host = "localhost"
-    session.remote_port = 9999
     session.connected = True
-    session.rest_api = rest
-    session.websockets_api = websocket
-    session.completion_store = CompletionStore(rest, websocket)
     session._http_session = http_session
     return session
 
@@ -268,7 +264,12 @@ async def test_teardown_runs_remaining_steps_on_cancellation():
 
 
 def test_completion_error_logs_and_prints(monkeypatch):
-    session = ClientSession("user", "password", "localhost", 9999)
+    session = ClientSession(
+        username="user",
+        password=SecretStr("password"),
+        remote_host="localhost",
+        remote_port=9999,
+    )
     print_error_mock = Mock()
     monkeypatch.setattr(session_module, "print_error", print_error_mock)
     records = []

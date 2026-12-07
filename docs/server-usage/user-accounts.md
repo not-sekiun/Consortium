@@ -54,6 +54,21 @@ three roles shipped by default provide the following broad levels of access:
 The exact permissions granted by each role, and how to customize roles or define your own,
 are covered in [Roles and Permissions](roles-and-permissions.md).
 
+## Updating accounts
+
+An update request can change several fields at once: username and password for your own
+account, or any of username, password and role for another account. Updates are atomic.
+Every supplied field is validated before anything is written, and the change is saved in a
+single step, so an error response means nothing changed and a success response means every
+field you sent was applied.
+
+Changing your own password requires your current password. The server checks it at the
+moment the update is applied, so two requests racing to change the same password cannot
+both succeed with the old one.
+
+If the connection drops before the response arrives, the update may or may not have been
+applied. The client warns when this happens during a password change.
+
 ## Session revocation
 
 Deleting a user account through the API immediately revokes all of its active sessions.

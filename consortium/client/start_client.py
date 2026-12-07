@@ -88,7 +88,7 @@ async def _start_client(arguments: argparse.Namespace) -> None:
         await Client(client_config=client_config).run()
     except Exception as exc:
         print_error("Unhandled exception occurred", exc=exc)
-        console.print_exception(show_locals=True)
+        console.print_exception(show_locals=False)
         print_info("Exiting...")
         sys.exit(1)
 

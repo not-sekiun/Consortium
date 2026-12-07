@@ -1,6 +1,8 @@
 from abc import ABC, abstractmethod
 from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 
+from pydantic import SecretStr
+
 import consortium.client.client_singletons as client_singletons
 from consortium.client.client_config import CLIENT_CONFIG_JSON_FILE
 from consortium.client.client_session import ClientSession
@@ -127,7 +129,10 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
             "-u", "--username", help="Username of the account to login as."
         )
         parser_connect.add_argument(
-            "-p", "--password", help="Password of the account to login with."
+            "-p",
+            "--password",
+            help="Password of the account to login with.",
+            type=SecretStr,
         )
 
         parser_disconnect = subparsers.add_parser(
@@ -237,7 +242,11 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
 
     @with_spinner()
     async def _connect(
-        self, username: str, password: str, remote_host: str, remote_port: int
+        self,
+        username: str,
+        password: SecretStr,
+        remote_host: str,
+        remote_port: int,
     ) -> ClientSession:
         return await client_sessions_service.create_client_session(
             username=username,
@@ -251,10 +260,10 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
         parsed_args: Namespace,
     ) -> InterpreterSignal:
         connection_details = {
-            "remote_host": parsed_args.remote_host,
-            "remote_port": parsed_args.remote_port,
             "username": parsed_args.username,
             "password": parsed_args.password,
+            "remote_host": parsed_args.remote_host,
+            "remote_port": parsed_args.remote_port,
         }
         config_path = parsed_args.config
         if config_path is None and any(
@@ -282,7 +291,7 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
         missing_fields = [
             name
             for name, value in connection_details.items()
-            if value is None or value == ""
+            if value is None or (isinstance(value, (str, SecretStr)) and not value)
         ]
         if missing_fields:
             print_error(f"Missing connection details: {', '.join(missing_fields)}.")
