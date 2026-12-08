@@ -1,12 +1,12 @@
 import asyncio
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import pytest
 
 from consortium.client.exceptions.rest_api_exceptions import RestAPIOperationError
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.completion_store import CompletionStore
+from tests.client_tests.conftest import make_rest_stub
 
 pytestmark = pytest.mark.anyio
 
@@ -34,25 +34,9 @@ class _Events:
             await self.handlers[event_type]({"type": event_type, "data": data})
 
 
-def _make_rest():
-    return SimpleNamespace(
-        get_all_assets=AsyncMock(return_value=[]),
-        get_all_artifacts=AsyncMock(return_value=[]),
-        get_all_payloads=AsyncMock(return_value=[]),
-        get_all_agents=AsyncMock(return_value=[]),
-        get_all_agent_tasks=AsyncMock(return_value=[]),
-        get_all_listeners=AsyncMock(return_value=[]),
-        get_all_listener_templates=AsyncMock(return_value=[]),
-        get_all_agent_generators=AsyncMock(return_value=[]),
-        get_all_agent_templates=AsyncMock(return_value=[]),
-        get_all_users_info=AsyncMock(return_value=[]),
-        get_all_user_accounts=AsyncMock(return_value=[]),
-    )
-
-
 @pytest.fixture
 def completion():
-    rest = _make_rest()
+    rest = make_rest_stub()
     events = _Events()
     errors = Mock()
     store = CompletionStore(rest, events, on_error=errors)

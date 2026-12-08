@@ -4,6 +4,7 @@ from argparse import ArgumentParser, Namespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from pydantic import ValidationError
 
 import consortium.client.client as client_module
 import consortium.client.client_config as client_config_module
@@ -265,3 +266,48 @@ def test_client_command_reads_a_bare_password_from_stdin(monkeypatch):
     run(argv=["client", "--username", "alice", "--password"])
 
     assert started.call_args.kwargs["arguments"].password == "piped-secret"
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (FileNotFoundError("missing"), "Could not find"),
+        (IsADirectoryError("directory"), "is a directory"),
+        (PermissionError("denied"), "Permission denied"),
+        (OSError("read failed"), "Could not read"),
+    ],
+)
+def test_load_aliases_wraps_filesystem_errors(monkeypatch, error, message, capsys):
+    monkeypatch.setattr("builtins.open", Mock(side_effect=error))
+
+    with pytest.raises(ConfigLoadError) as caught:
+        client_config_module.load_aliases(path="aliases.json")
+
+    assert message in str(caught.value)
+    assert "aliases.json" in str(caught.value)
+    assert caught.value.__cause__ is error
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize(
+    ("contents", "cause_type", "message"),
+    [
+        (b"\xff", UnicodeDecodeError, "valid UTF-8 text"),
+        (b"invalid JSON", json.JSONDecodeError, "valid JSON data"),
+        (b"[]", ValidationError, "expected alias configuration format"),
+        (b"{}", ValidationError, "local_aliases"),
+    ],
+)
+def test_load_aliases_wraps_content_errors(
+    tmp_path, contents, cause_type, message, capsys
+):
+    path = tmp_path / "aliases.json"
+    path.write_bytes(contents)
+
+    with pytest.raises(ConfigLoadError) as caught:
+        client_config_module.load_aliases(path=path)
+
+    assert message in str(caught.value)
+    assert str(path) in str(caught.value)
+    assert isinstance(caught.value.__cause__, cause_type)
+    assert capsys.readouterr().out == ""

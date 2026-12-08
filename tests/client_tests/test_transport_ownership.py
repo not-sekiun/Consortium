@@ -1,6 +1,6 @@
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, Mock, create_autospec
+from unittest.mock import AsyncMock, Mock, create_autospec
 
 import aiohttp
 import pytest
@@ -8,7 +8,6 @@ from pydantic import SecretStr
 
 import consortium.client.client_session as session_module
 import consortium.client.repl_interface.base_interpreter as interpreter_module
-from consortium.client.client_rest_api import RestAPI
 from consortium.client.client_session import ClientSession
 from consortium.client.client_sessions_service import ClientSessionsService
 from consortium.client.client_websockets_events_api import WebsocketsEventsAPI
@@ -32,40 +31,8 @@ from consortium.client.utils.lifecycle_utils import complete_cleanup
 from consortium.client.utils.repository_resource_command_utils import (
     download_resource_stream_to_file,
 )
-from tests.client_tests.test_websocket_lifecycle import connection as connection
 
 pytestmark = pytest.mark.anyio
-
-
-@pytest.fixture
-def rest_transport(monkeypatch):
-    response = MagicMock(spec=aiohttp.ClientResponse)
-    response.status = 200
-    response.reason = "OK"
-    response.content_length = None
-    response.__aenter__.return_value = response
-    response.json = AsyncMock(
-        return_value={"token_type": "bearer", "access_token": "token"}
-    )
-    session = Mock(closed=False)
-    session.headers = {}
-
-    async def close():
-        session.closed = True
-
-    session.close = AsyncMock(side_effect=close)
-    session.request.return_value = response
-    monkeypatch.setattr(aiohttp, "ClientSession", Mock(return_value=session))
-    return (
-        RestAPI(
-            username="user",
-            password=SecretStr("password"),
-            remote_host="localhost",
-            remote_port=9999,
-        ),
-        session,
-        response,
-    )
 
 
 @pytest.mark.parametrize(

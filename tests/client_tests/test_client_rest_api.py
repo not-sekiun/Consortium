@@ -1,7 +1,7 @@
 import asyncio
 from http import HTTPStatus
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, Mock
+from unittest.mock import Mock
 
 import aiohttp
 import pytest
@@ -39,34 +39,6 @@ def request_clock(monkeypatch):
     clock = Mock(return_value=10.0)
     monkeypatch.setattr(rest_api_module, "time", SimpleNamespace(perf_counter=clock))
     return clock
-
-
-@pytest.fixture
-def transport(monkeypatch):
-    response = MagicMock(spec=aiohttp.ClientResponse)
-    response.status = 200
-    response.reason = "OK"
-    response.content_length = None
-    response.json = AsyncMock(return_value={})
-    response.__aenter__.return_value = response
-    session = Mock(closed=False)
-    session.headers = {}
-
-    async def close():
-        session.closed = True
-
-    session.close = AsyncMock(side_effect=close)
-    session.request.return_value = response
-    session_factory = Mock(return_value=session)
-    monkeypatch.setattr(aiohttp, "ClientSession", session_factory)
-    api = RestAPI(
-        username="user",
-        password=SecretStr("password"),
-        remote_host="localhost",
-        remote_port=9999,
-    )
-    session_factory.assert_not_called()
-    return api, session, response
 
 
 def _authenticate(api: RestAPI, session: Mock) -> None:

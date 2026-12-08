@@ -31,6 +31,7 @@ from consortium.client.models.interpreter_signal_models import ContinueSignal
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
+from tests.client_tests.conftest import make_rest_stub
 
 pytestmark = pytest.mark.anyio
 
@@ -72,27 +73,11 @@ class _Events:
 @pytest.fixture
 async def session(monkeypatch):
     monkeypatch.setattr(session_module, "print_error", Mock())
-    rest_api = SimpleNamespace(
+    rest_api = make_rest_stub(
         json_web_token="token",
         connect=AsyncMock(),
         close=AsyncMock(),
         disconnect=AsyncMock(),
-        **{
-            method: AsyncMock(return_value=[])
-            for method in (
-                "get_all_assets",
-                "get_all_artifacts",
-                "get_all_payloads",
-                "get_all_agents",
-                "get_all_agent_tasks",
-                "get_all_listeners",
-                "get_all_listener_templates",
-                "get_all_agent_generators",
-                "get_all_agent_templates",
-                "get_all_users_info",
-                "get_all_user_accounts",
-            )
-        },
     )
     websockets_api = _Events()
     monkeypatch.setattr(session_module, "RestAPI", Mock(return_value=rest_api))
@@ -476,3 +461,65 @@ async def test_home_interpreter_completes_user_and_user_account_ids_on_demand(se
     assert await _completions_for(interpreter, "server ") == {"config", "release"}
 
     await interpreter._exit()
+
+
+@pytest.mark.parametrize("shows_listing", [True, False])
+async def test_generator_entry_displays_lists_only_in_generator_context(
+    session, monkeypatch, capsys, shows_listing
+):
+    import consortium.client.repl_interface.base_interpreter as base_module
+
+    generators = [
+        {
+            "agent_generator_id": "gen-1",
+            "agent_type": {"name": "TypeOne"},
+            "name": "GenOne",
+            "agent_generator_build_steps": [],
+            "status": {"state": "COMPLETED"},
+            "parameters": {"retry_count": 3},
+        }
+    ]
+    templates = [
+        {
+            "agent_template_id": "tpl-1",
+            "agent_type": {"name": "TypeOne"},
+            "name": "TplOne",
+            "options": {},
+        }
+    ]
+    session.rest_api.get_all_agent_generators.return_value = generators
+    session.rest_api.get_all_agent_templates.return_value = templates
+    monkeypatch.setattr(base_module, "print_error", Mock())
+    await session.connect()
+
+    interpreter = (
+        GeneratorsInterpreter(client_session=session, repl_state=ReplState())
+        if shows_listing
+        else UseAgentTemplateInterpreter(
+            client_session=session,
+            repl_state=ReplState(),
+            agent_template=templates[0],
+        )
+    )
+    try:
+        await interpreter._enter()
+        output = capsys.readouterr().out
+        if shows_listing:
+            assert "Agent Generators" in output
+            assert "GenOne" in output
+            assert "Agent Templates" in output
+            assert "TplOne" in output
+        else:
+            assert output == ""
+
+        assert await session.completion_store.get(Autocomplete.AGENT_GENERATOR_ID) == [
+            "gen-1"
+        ]
+        assert await session.completion_store.get(Autocomplete.AGENT_TEMPLATE_ID) == [
+            "tpl-1"
+        ]
+        session.rest_api.get_all_agents.assert_not_awaited()
+        session.rest_api.get_all_listeners.assert_not_awaited()
+        base_module.print_error.assert_not_called()
+    finally:
+        await interpreter._exit()
