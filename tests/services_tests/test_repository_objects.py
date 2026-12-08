@@ -15,152 +15,74 @@ from consortium.server.objects.repository_objects import (
     RepositoryFile,
 )
 
+# What files and directories share, run for each.
+_KINDS = {
+    "file": (RepositoryFile, RepositoryFileDoesNotExistError),
+    "directory": (RepositoryDirectory, RepositoryDirectoryDoesNotExistError),
+}
 
-@pytest.fixture
-def source_file(tmp_path: pathlib.Path) -> pathlib.Path:
-    path = tmp_path / "source.txt"
-    path.write_text("content", encoding="utf-8")
-    return path
 
-
-@pytest.fixture
-def source_directory(tmp_path: pathlib.Path) -> pathlib.Path:
-    path = tmp_path / "source_dir"
-    path.mkdir()
-    (path / "inner.txt").write_text("inner", encoding="utf-8")
-    return path
+@pytest.fixture(params=list(_KINDS))
+def kind(request):
+    return request.param
 
 
 @pytest.fixture
-def destination(tmp_path: pathlib.Path) -> pathlib.Path:
-    path = tmp_path / "destination"
-    path.mkdir()
+def resource_class(kind):
+    return _KINDS[kind][0]
+
+
+@pytest.fixture
+def source(tmp_path: pathlib.Path, kind) -> pathlib.Path:
+    path = tmp_path / "source.dat"
+    if kind == "file":
+        path.write_text("content", encoding="utf-8")
+    else:
+        path.mkdir()
+        (path / "inner.txt").write_text("content", encoding="utf-8")
     return path
+
+
+def _content(path: pathlib.Path, kind) -> str:
+    return (path / "inner.txt" if kind == "directory" else path).read_text(
+        encoding="utf-8"
+    )
 
 
 # ---------------------------------------------------------------------------
-# RepositoryFile.from_existing_path
+# from_existing_path
 # ---------------------------------------------------------------------------
 
 
-def test_file_from_existing_path_moves_by_default(
-    source_file: pathlib.Path, destination: pathlib.Path
+@pytest.mark.parametrize("copy", [False, True])
+@pytest.mark.parametrize("as_string", [False, True], ids=["path", "string"])
+def test_an_existing_path_is_moved_or_copied_and_keeps_its_name(
+    resource_class, kind, source, tmp_path, copy, as_string
 ):
-    target = destination / "moved.txt"
+    target = tmp_path / "destination" / "renamed"
+    target.parent.mkdir()
 
-    repository_file = RepositoryFile.from_existing_path(
-        source_path=source_file, path=target
+    resource = resource_class.from_existing_path(
+        source_path=str(source) if as_string else source,
+        path=str(target) if as_string else target,
+        copy=copy,
     )
 
-    assert repository_file.path == target
-    assert target.read_text(encoding="utf-8") == "content"
-    assert not source_file.exists()
+    assert resource.path == target
+    assert resource.name == "source.dat"
+    assert _content(target, kind) == "content"
+    assert source.exists() is copy
 
 
-def test_file_from_existing_path_copy_leaves_source(
-    source_file: pathlib.Path, destination: pathlib.Path
-):
-    target = destination / "copied.txt"
-
-    RepositoryFile.from_existing_path(source_path=source_file, path=target, copy=True)
-
-    assert target.read_text(encoding="utf-8") == "content"
-    assert source_file.exists()
-
-
-def test_file_from_existing_path_defaults_name_to_source_name(
-    source_file: pathlib.Path, destination: pathlib.Path
-):
-    repository_file = RepositoryFile.from_existing_path(
-        source_path=source_file, path=destination / "renamed.txt"
-    )
-
-    assert repository_file.name == "source.txt"
-
-
-def test_file_from_existing_path_accepts_string_paths(
-    source_file: pathlib.Path, destination: pathlib.Path
-):
-    target = destination / "moved.txt"
-
-    repository_file = RepositoryFile.from_existing_path(
-        source_path=str(source_file), path=str(target)
-    )
-
-    assert repository_file.path == target
-
-
-def test_file_from_existing_path_missing_source_raises(
-    tmp_path: pathlib.Path, destination: pathlib.Path
-):
-    with pytest.raises(RepositoryResourceFileSystemError):
-        RepositoryFile.from_existing_path(
-            source_path=tmp_path / "absent.txt", path=destination / "moved.txt"
-        )
-
-
-def test_file_from_existing_path_error_message_omits_repository_vocabulary(
-    tmp_path: pathlib.Path, destination: pathlib.Path
-):
-    # A `RepositoryFile` only tracks a file: it has no idea whether a repository is what
-    # the caller is putting it into, so the failure must not claim otherwise.
+def test_a_missing_existing_path_is_a_filesystem_error(resource_class, tmp_path):
     with pytest.raises(RepositoryResourceFileSystemError) as exc_info:
-        RepositoryFile.from_existing_path(
-            source_path=tmp_path / "absent.txt", path=destination / "moved.txt"
+        resource_class.from_existing_path(
+            source_path=tmp_path / "absent", path=tmp_path / "moved"
         )
 
+    # A resource only tracks a path: it has no idea whether a repository is what the
+    # caller is putting it into, so the failure must not claim otherwise.
     assert "repository" not in exc_info.value.detail["operation"]
-
-
-# ---------------------------------------------------------------------------
-# RepositoryDirectory.from_existing_path
-# ---------------------------------------------------------------------------
-
-
-def test_directory_from_existing_path_moves_by_default(
-    source_directory: pathlib.Path, destination: pathlib.Path
-):
-    target = destination / "moved_dir"
-
-    repository_directory = RepositoryDirectory.from_existing_path(
-        source_path=source_directory, path=target
-    )
-
-    assert repository_directory.path == target
-    assert (target / "inner.txt").read_text(encoding="utf-8") == "inner"
-    assert not source_directory.exists()
-
-
-def test_directory_from_existing_path_copy_leaves_source(
-    source_directory: pathlib.Path, destination: pathlib.Path
-):
-    target = destination / "copied_dir"
-
-    RepositoryDirectory.from_existing_path(
-        source_path=source_directory, path=target, copy=True
-    )
-
-    assert (target / "inner.txt").read_text(encoding="utf-8") == "inner"
-    assert source_directory.exists()
-
-
-def test_directory_from_existing_path_defaults_name_to_source_name(
-    source_directory: pathlib.Path, destination: pathlib.Path
-):
-    repository_directory = RepositoryDirectory.from_existing_path(
-        source_path=source_directory, path=destination / "renamed_dir"
-    )
-
-    assert repository_directory.name == "source_dir"
-
-
-def test_directory_from_existing_path_missing_source_raises(
-    tmp_path: pathlib.Path, destination: pathlib.Path
-):
-    with pytest.raises(RepositoryResourceFileSystemError):
-        RepositoryDirectory.from_existing_path(
-            source_path=tmp_path / "absent_dir", path=destination / "moved_dir"
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -168,18 +90,11 @@ def test_directory_from_existing_path_missing_source_raises(
 # ---------------------------------------------------------------------------
 
 
-def test_file_delete_missing_raises_does_not_exist(tmp_path: pathlib.Path):
-    repository_file = RepositoryFile(path=tmp_path / "absent.txt")
+def test_deleting_a_missing_resource_reports_it_missing(kind, tmp_path):
+    resource_class, does_not_exist = _KINDS[kind]
 
-    with pytest.raises(RepositoryFileDoesNotExistError):
-        repository_file.delete()
-
-
-def test_directory_delete_missing_raises_does_not_exist(tmp_path: pathlib.Path):
-    repository_directory = RepositoryDirectory(path=tmp_path / "absent_dir")
-
-    with pytest.raises(RepositoryDirectoryDoesNotExistError):
-        repository_directory.delete()
+    with pytest.raises(does_not_exist):
+        resource_class(path=tmp_path / "absent").delete()
 
 
 def test_file_read_missing_raises_does_not_exist(tmp_path: pathlib.Path):
@@ -236,74 +151,39 @@ def test_chunked_file_read_reports_missing_when_removed_after_the_existence_chec
 
 
 # ---------------------------------------------------------------------------
-# RepositoryFile.create / RepositoryDirectory.create content typing
+# create: content typing
 # ---------------------------------------------------------------------------
 
 
-def test_file_create_with_no_content_makes_an_empty_file(tmp_path: pathlib.Path):
-    repository_file = RepositoryFile.create(path=tmp_path / "empty.txt")
-
-    assert repository_file.path.is_file()
-    assert repository_file.path.read_text(encoding="utf-8") == ""
-
-
-def test_file_create_rejects_unsupported_content(tmp_path: pathlib.Path):
-    # Anything that is neither a string, bytes nor a readable file object used to fall
-    # through to `touch()`, so the caller got an empty file and no indication that the
-    # content had been dropped. A generator is the case that motivated this: it reads
-    # as a plausible way to supply content and writes nothing at all.
-    def _chunks():
-        yield "written"
-
-    with pytest.raises(TypeError):
-        RepositoryFile.create(path=tmp_path / "generator.txt", content=_chunks())
-
-    with pytest.raises(TypeError):
-        RepositoryFile.create(path=tmp_path / "integer.txt", content=1)
-
-
-def test_file_create_leaves_nothing_behind_when_content_is_rejected(
-    tmp_path: pathlib.Path,
+def test_creating_with_no_content_makes_an_empty_resource(
+    resource_class, kind, tmp_path
 ):
-    # The type is checked before the parent directories are made, so a rejected call
-    # does not leave a half-created tree.
-    path = tmp_path / "nested" / "generator.txt"
+    resource = resource_class.create(path=tmp_path / "empty")
+
+    if kind == "file":
+        assert resource.path.read_text(encoding="utf-8") == ""
+    else:
+        assert list(resource.path.iterdir()) == []
+
+
+# Content that is neither a string, bytes, a readable file object nor (for a directory)
+# an archive used to be dropped silently, leaving an empty resource. A generator is the
+# case that motivated this: it reads as a plausible way to supply content. The type is
+# checked before anything is made, so a rejected call leaves nothing behind.
+@pytest.mark.parametrize("content", ["generator", "integer"])
+def test_unsupported_content_is_rejected_and_leaves_nothing_behind(
+    resource_class, tmp_path, content
+):
+    path = tmp_path / "nested" / "resource"
 
     with pytest.raises(TypeError):
-        RepositoryFile.create(path=path, content=(chunk for chunk in ("a", "b")))
+        resource_class.create(
+            path=path,
+            content=(chunk for chunk in (b"a", b"b")) if content == "generator" else 1,
+        )
 
     assert not path.exists()
     assert not path.parent.exists()
-
-
-def test_directory_create_with_no_content_makes_an_empty_directory(
-    tmp_path: pathlib.Path,
-):
-    repository_directory = RepositoryDirectory.create(path=tmp_path / "empty_dir")
-
-    assert repository_directory.path.is_dir()
-    assert list(repository_directory.path.iterdir()) == []
-
-
-def test_directory_create_rejects_unsupported_content(tmp_path: pathlib.Path):
-    # The directory path had no fallback branch at all, so unsupported content was
-    # silently ignored and left an empty directory behind.
-    def _chunks():
-        yield b"archive"
-
-    with pytest.raises(TypeError):
-        RepositoryDirectory.create(path=tmp_path / "generator_dir", content=_chunks())
-
-
-def test_directory_create_leaves_nothing_behind_when_content_is_rejected(
-    tmp_path: pathlib.Path,
-):
-    path = tmp_path / "generator_dir"
-
-    with pytest.raises(TypeError):
-        RepositoryDirectory.create(path=path, content=(chunk for chunk in (b"a", b"b")))
-
-    assert not path.exists()
 
 
 # ---------------------------------------------------------------------------
@@ -311,54 +191,24 @@ def test_directory_create_leaves_nothing_behind_when_content_is_rejected(
 # ---------------------------------------------------------------------------
 
 
-def test_file_name_is_held_verbatim_including_its_extension(tmp_path: pathlib.Path):
-    # The name is the name the resource is served and downloaded under, so nothing is
-    # stripped from it, and the path it happens to be stored at does not shape it.
-    repository_file = RepositoryFile(path=tmp_path / "abcd-1234", name="report.tar.gz")
-
-    assert repository_file.name == "report.tar.gz"
-
-
-def test_file_name_falls_back_to_the_resource_id(tmp_path: pathlib.Path):
-    repository_file = RepositoryFile(path=tmp_path / "abcd-1234")
-
-    assert repository_file.name == str(repository_file.resource_id)
-
-
-def test_directory_name_is_held_verbatim(tmp_path: pathlib.Path):
-    repository_directory = RepositoryDirectory(
-        path=tmp_path / "abcd-1234", name="collection.v2"
-    )
-
-    assert repository_directory.name == "collection.v2"
-
-
-def test_directory_name_falls_back_to_the_resource_id(tmp_path: pathlib.Path):
-    repository_directory = RepositoryDirectory(path=tmp_path / "abcd-1234")
-
-    assert repository_directory.name == str(repository_directory.resource_id)
-
-
-def test_file_to_json_carries_the_whole_name_and_no_extension(tmp_path: pathlib.Path):
+def test_a_name_is_held_verbatim_and_defaults_to_the_resource_id(
+    resource_class, kind, tmp_path
+):
+    # The name is the one the resource is served and downloaded under, so nothing is
+    # stripped from it, and the path it is stored at does not shape it.
     path = tmp_path / "abcd-1234"
-    path.write_text("content", encoding="utf-8")
-    repository_file = RepositoryFile(path=path, name="report.tar.gz")
+    if kind == "file":
+        path.write_text("content", encoding="utf-8")
+    else:
+        path.mkdir()
 
-    resource_json = repository_file.to_json()
+    named = resource_class(path=path, name="report.tar.gz")
+    unnamed = resource_class(path=path)
 
-    assert resource_json["name"] == "report.tar.gz"
-    assert "extension" not in resource_json
-
-
-def test_directory_to_json_carries_no_extension(tmp_path: pathlib.Path):
-    path = tmp_path / "abcd-1234"
-    path.mkdir()
-    repository_directory = RepositoryDirectory(path=path, name="collection.v2")
-
-    resource_json = repository_directory.to_json()
-
-    assert resource_json["name"] == "collection.v2"
-    assert "extension" not in resource_json
+    assert named.name == "report.tar.gz"
+    assert named.to_json()["name"] == "report.tar.gz"
+    assert "extension" not in named.to_json()
+    assert unnamed.name == str(unnamed.resource_id)
 
 
 # ---------------------------------------------------------------------------
