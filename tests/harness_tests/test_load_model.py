@@ -41,8 +41,7 @@ def test_missing_backends_explain_installation_options(
         pytest.raises(BackendUnavailableError) as raised,
     ):
         load_model(config_path=config)
-    assert f"uv sync --all-packages --extra {provider}" in str(raised.value)
-    assert f"langchain[{provider}]" in str(raised.value)
+    assert f"uv sync --all-packages --group harness-{provider}" in str(raised.value)
 
 
 @pytest.mark.parametrize(
