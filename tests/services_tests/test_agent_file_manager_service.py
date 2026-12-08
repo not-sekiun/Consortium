@@ -1,189 +1,119 @@
+import io
 import uuid
-from unittest.mock import AsyncMock, MagicMock
+import zipfile
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
 from consortium.server.services.agent_file_manager_service import (
     AgentFileManagerService,
 )
+from consortium.server.services.artifacts_service import ArtifactsService
+from consortium.server.services.assets_service import AssetsService
+from consortium.server.services.repository_service import RepositoryService
+from tests.services_tests.conftest import RecordingEventsService
 
 pytestmark = pytest.mark.anyio
 
-
-@pytest.fixture
-def mock_agent():
-    agent = MagicMock()
-    agent.agent_id = uuid.uuid4()
-    return agent
+# The file manager an agent is given, over real assets and artifacts services sharing
+# one repository. Only the agents service, which looks up the owning agent to attribute
+# artifacts to it, is a stand-in.
 
 
 @pytest.fixture
-def mock_assets_service():
-    return MagicMock()
-
-
-@pytest.fixture
-def mock_artifacts_service():
-    return MagicMock()
-
-
-@pytest.fixture
-def service(mock_agent, mock_assets_service, mock_artifacts_service):
-    svc = AgentFileManagerService(
-        agent=mock_agent,
-        assets_service=mock_assets_service,
-        artifacts_service=mock_artifacts_service,
-    )
-    return svc, mock_assets_service, mock_artifacts_service
-
-
-def test_get_all_assets_delegates(service):
-    svc, assets, _ = service
-    expected = [MagicMock()]
-    assets.get_all_assets.return_value = expected
-    result = svc.get_all_assets()
-    assert result == expected
-    assets.get_all_assets.assert_called_once()
-
-
-def test_get_asset_by_asset_id_delegates(service):
-    svc, assets, _ = service
-    asset_id = uuid.uuid4()
-    expected = MagicMock()
-    assets.get_asset_by_resource_id.return_value = expected
-    result = svc.get_asset_by_asset_id(asset_id=asset_id)
-    assert result == expected
-    assets.get_asset_by_resource_id.assert_called_once_with(resource_id=asset_id)
-
-
-def test_get_all_artifacts_delegates(service):
-    svc, _, artifacts = service
-    expected = [MagicMock()]
-    artifacts.get_all_artifacts.return_value = expected
-    result = svc.get_all_artifacts()
-    assert result == expected
-    artifacts.get_all_artifacts.assert_called_once()
-
-
-def test_get_artifact_by_artifact_id_delegates(service):
-    svc, _, artifacts = service
-    artifact_id = uuid.uuid4()
-    expected = MagicMock()
-    artifacts.get_artifact_by_resource_id.return_value = expected
-    result = svc.get_artifact_by_artifact_id(artifact_id=artifact_id)
-    assert result == expected
-    artifacts.get_artifact_by_resource_id.assert_called_once_with(
-        resource_id=artifact_id
+def agent():
+    return SimpleNamespace(
+        agent_id=uuid.uuid4(),
+        name="agent-name",
+        agent_type=SimpleNamespace(name="test_agent_type"),
     )
 
 
-def test_read_asset_by_asset_id_delegates_to_asset_read(service):
-    svc, assets, _ = service
-    asset_id = uuid.uuid4()
-    asset = MagicMock()
-    asset.is_directory = False
-    asset.read.return_value = b"asset content"
-    assets.get_asset_by_resource_id.return_value = asset
-
-    result = svc.read_asset_by_asset_id(asset_id=asset_id, binary=True, chunk_size=1024)
-
-    assert result == b"asset content"
-    assets.get_asset_by_resource_id.assert_called_once_with(resource_id=asset_id)
-    asset.read.assert_called_once_with(binary=True, encoding="utf-8", chunk_size=1024)
-
-
-def test_read_asset_by_asset_id_defaults_to_text_full_read(service):
-    svc, assets, _ = service
-    asset_id = uuid.uuid4()
-    asset = MagicMock()
-    asset.is_directory = False
-    asset.read.return_value = "asset content"
-    assets.get_asset_by_resource_id.return_value = asset
-
-    result = svc.read_asset_by_asset_id(asset_id=asset_id)
-
-    assert result == "asset content"
-    asset.read.assert_called_once_with(binary=False, encoding="utf-8", chunk_size=None)
+@pytest.fixture
+def services(tmp_path, agent):
+    repository_directory = tmp_path / "repository"
+    repository_directory.mkdir()
+    repository = RepositoryService(repository_directory_path=repository_directory)
+    events = RecordingEventsService()
+    agents_service = MagicMock(spec=["get_agent_by_agent_id"])
+    agents_service.get_agent_by_agent_id.return_value = agent
+    assets = AssetsService(
+        events_service=events,
+        repository_service=repository,
+        user_accounts_service=MagicMock(spec=["get_user_account_by_user_account_id"]),
+    )
+    artifacts = ArtifactsService(
+        events_service=events,
+        repository_service=repository,
+        agents_service=agents_service,
+    )
+    return SimpleNamespace(
+        assets=assets,
+        artifacts=artifacts,
+        file_manager=AgentFileManagerService(
+            agent=agent, assets_service=assets, artifacts_service=artifacts
+        ),
+    )
 
 
-def test_read_asset_by_asset_id_raises_on_directory(service):
-    svc, assets, _ = service
-    asset = MagicMock()
-    asset.is_directory = True
-    assets.get_asset_by_resource_id.return_value = asset
+def _zip() -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("inner.txt", "inner")
+    return buffer.getvalue()
 
+
+@pytest.mark.parametrize(
+    "create",
+    ["create_file", "add_file", "create_directory", "add_directory"],
+)
+async def test_artifacts_the_agent_creates_are_attributed_to_it(
+    services, agent, tmp_path, create
+):
+    file_manager = services.file_manager
+    source = tmp_path / "source"
+    if create == "create_file":
+        artifact = await file_manager.create_artifact_file(
+            content=b"bytes", name="report"
+        )
+    elif create == "add_file":
+        source.write_bytes(b"bytes")
+        artifact = await file_manager.add_artifact_file(path=source, copy=True)
+    elif create == "create_directory":
+        artifact = await file_manager.create_artifact_directory(
+            content=_zip(), archive_file_format="zip", name="bundle"
+        )
+    else:
+        source.mkdir()
+        (source / "inner.txt").write_text("inner", encoding="utf-8")
+        artifact = await file_manager.add_artifact_directory(path=source, copy=True)
+
+    assert artifact.data["agent"]["agent_id"] == str(agent.agent_id)
+    found = file_manager.get_artifact_by_artifact_id(artifact_id=artifact.resource_id)
+    assert found.resource_id == artifact.resource_id
+    assert [a.resource_id for a in file_manager.get_all_artifacts()] == [
+        artifact.resource_id
+    ]
+
+
+async def test_the_agent_reads_file_assets_but_not_directories(services):
+    file_manager = services.file_manager
+    asset = await services.assets.create_asset_file(content=b"asset content")
+    directory = await services.assets.create_asset_directory(name="folder")
+
+    found = file_manager.get_asset_by_asset_id(asset_id=asset.resource_id)
+    assert found.resource_id == asset.resource_id
+    assert {a.resource_id for a in file_manager.get_all_assets()} == {
+        asset.resource_id,
+        directory.resource_id,
+    }
+    assert file_manager.read_asset_by_asset_id(asset_id=asset.resource_id) == (
+        "asset content"
+    )
+    chunks = file_manager.read_asset_by_asset_id(
+        asset_id=asset.resource_id, binary=True, chunk_size=5
+    )
+    assert b"".join(chunks) == b"asset content"
     with pytest.raises(IsADirectoryError):
-        svc.read_asset_by_asset_id(asset_id="some_id")
-
-    asset.read.assert_not_called()
-
-
-async def test_create_artifact_file_attributes_owning_agent(service, mock_agent):
-    svc, _, artifacts = service
-    expected = MagicMock()
-    artifacts.create_artifact_file = AsyncMock(return_value=expected)
-
-    result = await svc.create_artifact_file(
-        content=b"bytes", name="report", description="a report"
-    )
-
-    assert result == expected
-    artifacts.create_artifact_file.assert_awaited_once_with(
-        content=b"bytes",
-        name="report",
-        description="a report",
-        agent_id=mock_agent.agent_id,
-    )
-
-
-async def test_add_artifact_file_attributes_owning_agent(service, mock_agent):
-    svc, _, artifacts = service
-    expected = MagicMock()
-    artifacts.add_artifact_file = AsyncMock(return_value=expected)
-
-    result = await svc.add_artifact_file(path="/tmp/out.bin", copy=True)
-
-    assert result == expected
-    artifacts.add_artifact_file.assert_awaited_once_with(
-        path="/tmp/out.bin",
-        name=None,
-        description="",
-        copy=True,
-        agent_id=mock_agent.agent_id,
-    )
-
-
-async def test_create_artifact_directory_attributes_owning_agent(service, mock_agent):
-    svc, _, artifacts = service
-    expected = MagicMock()
-    artifacts.create_artifact_directory = AsyncMock(return_value=expected)
-
-    result = await svc.create_artifact_directory(
-        content=b"archive", archive_file_format="zip", name="bundle"
-    )
-
-    assert result == expected
-    artifacts.create_artifact_directory.assert_awaited_once_with(
-        content=b"archive",
-        archive_file_format="zip",
-        name="bundle",
-        description="",
-        agent_id=mock_agent.agent_id,
-    )
-
-
-async def test_add_artifact_directory_attributes_owning_agent(service, mock_agent):
-    svc, _, artifacts = service
-    expected = MagicMock()
-    artifacts.add_artifact_directory = AsyncMock(return_value=expected)
-
-    result = await svc.add_artifact_directory(path="/tmp/outdir")
-
-    assert result == expected
-    artifacts.add_artifact_directory.assert_awaited_once_with(
-        path="/tmp/outdir",
-        name=None,
-        description="",
-        copy=False,
-        agent_id=mock_agent.agent_id,
-    )
+        file_manager.read_asset_by_asset_id(asset_id=directory.resource_id)
