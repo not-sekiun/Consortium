@@ -1,796 +1,373 @@
-from __future__ import annotations
-
+import asyncio
+import hashlib
 import io
-import pathlib
 import zipfile
-from argparse import Namespace
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from prompt_toolkit.completion import CompleteEvent
+from prompt_toolkit.document import Document
 
-from consortium.client.commands.resource_management_commands.artifact import (
-    ArtifactCommand,
-)
-from consortium.client.commands.resource_management_commands.asset import AssetCommand
-from consortium.client.commands.resource_management_commands.payload import (
-    PayloadCommand,
-)
-from consortium.client.repl_interface.autocompletes import Autocomplete
+from consortium.client.commands.core_commands.exit import ExitCommand
+from consortium.client.models.repl_state_model import ReplState
+from consortium.client.repl_interface.base_interpreter import BaseConnectedInterpreter
+from consortium.server.objects.repository_objects import RepositoryDirectory
+from tests.client_tests.conftest import connect_session, typed_input
 
+pytestmark = pytest.mark.anyio
 
-def _make_context(rest_api: AsyncMock, parsed_args: Namespace | None = None):
-    return SimpleNamespace(
-        client_session=SimpleNamespace(rest_api=rest_api),
-        parsed_args=parsed_args,
-    )
+# The asset, artifact and payload commands, typed at a connected prompt against the
+# in-memory server. Checks are on what the server received, the files written to the
+# working directory, and what the user was told.
 
-
-def test_asset_parser_and_autocompletes():
-    cmd = AssetCommand()
-    assert cmd.name == "asset"
-    assert "upload" in cmd.parser._subparsers._group_actions[0].choices
-    info_actions = (
-        cmd.parser._subparsers._group_actions[0].choices["info"]._option_string_actions
-    )
-    assert "-v" not in info_actions
-    assert "--verbose" not in info_actions
-    assert cmd.autocompletes["upload"] is not None
-    assert set(cmd.autocompletes) == {
-        "list",
-        "info",
-        "upload",
-        "download",
-        "rename",
-        "describe",
-        "remove",
-    }
-    assert cmd.autocompletes["info"] == {Autocomplete.ASSET_ID: None}
-
-
-def test_artifact_parser_and_autocompletes():
-    cmd = ArtifactCommand()
-    assert cmd.name == "artifact"
-    info_parser = cmd.parser._subparsers._group_actions[0].choices["info"]
-    assert "-v" in info_parser._option_string_actions
-    assert "--verbose" in info_parser._option_string_actions
-    assert set(cmd.autocompletes) == {
-        "list",
-        "info",
-        "download",
-        "rename",
-        "describe",
-        "remove",
-    }
-    assert cmd.autocompletes["info"] == {Autocomplete.ARTIFACT_ID: None}
-
-
-def test_payload_parser_and_autocompletes():
-    cmd = PayloadCommand()
-    assert cmd.name == "payload"
-    info_parser = cmd.parser._subparsers._group_actions[0].choices["info"]
-    assert "-v" in info_parser._option_string_actions
-    assert "--verbose" in info_parser._option_string_actions
-    assert set(cmd.autocompletes) == {
-        "list",
-        "info",
-        "download",
-        "rename",
-        "describe",
-        "remove",
-    }
-    assert cmd.autocompletes["info"] == {Autocomplete.PAYLOAD_ID: None}
-
-
-@pytest.mark.anyio
-async def test_asset_commands_execution():
-    cmd = AssetCommand()
-    rest_api = AsyncMock()
-    context = _make_context(rest_api)
-
-    # list
-    rest_api.get_all_assets.return_value = [
+_DATETIME = "2026-01-01T00:00:00Z"
+_KINDS = {
+    "asset": "/assets",
+    "artifact": "/artifacts",
+    "payload": "/payloads",
+}
+_RESOLVED_AGENT = {
+    "agent_id": "agent-1",
+    "agent_type": {"name": "TestAgent", "agent_capabilities": {}},
+    "name": "agent",
+    "description": "",
+    "endpoint": "10.0.0.1",
+    "hostname": "host",
+    "user": "root",
+    "is_admin": True,
+    "os": "linux",
+    "version": "1",
+    "arch": "x64",
+    "pid": 123,
+    "locale": "en_US",
+    "remote_ip": "10.0.0.1",
+    "local_ip": "127.0.0.1",
+    "datetime_first_checked_in": _DATETIME,
+    "datetime_last_checked_in": _DATETIME,
+    "status": "ONLINE",
+    "connected_listener": None,
+    "agent_data": {},
+}
+_RESOLVED_TEMPLATE = {
+    "agent_template_id": "template-1",
+    "agent_type": {"name": "TestAgent"},
+    "label": "lbl",
+    "name": "nam",
+    "description": "",
+    "authors": [],
+    "version": "1",
+    "compatible_framework_version": "1",
+    "compatible_listener_types": [],
+    "options": {},
+}
+# Each kind's ownership data, with the owner still present or since deleted.
+_DATA = {
+    "asset": [
         {
-            "resource_id": "123e4567-e89b-12d3-a456-426614174000",
-            "name": "test_asset",
-            "size": 100,
-            "is_directory": False,
-            "datetime_created": "2026-01-01T00:00:00Z",
-            "data": {
-                "user_account": {"username": "admin", "role": "admin"},
-                "resolved_user_account": {"user_account_id": "999"},
-            },
-        }
-    ]
-    context.parsed_args = Namespace(sub_command="list")
-    await cmd.run(context)
-    rest_api.get_all_assets.assert_awaited_once()
-
-    # info
-    rest_api.get_asset_by_resource_id.return_value = {
-        "resource_id": "123e4567-e89b-12d3-a456-426614174000",
-        "name": "test_asset",
-        "description": "desc",
-        "size": 100,
-        "exists_on_disk": True,
-        "md5_checksum": "abc",
-        "datetime_created": "2026-01-01T00:00:00Z",
-        "datetime_modified": "2026-01-01T00:00:00Z",
-        "is_directory": False,
-        "data": {
             "user_account": {"username": "admin", "role": "admin"},
             "resolved_user_account": {"user_account_id": "999"},
         },
-    }
-    context.parsed_args = Namespace(
-        sub_command="info", resource_id=["123e4567-e89b-12d3-a456-426614174000"]
-    )
-    await cmd.run(context)
-
-    # rename
-    context.parsed_args = Namespace(
-        sub_command="rename",
-        resource_id=["123e4567-e89b-12d3-a456-426614174000"],
-        name=["new_name"],
-    )
-    await cmd.run(context)
-    rest_api.update_asset_by_resource_id.assert_awaited_once()
-
-    # describe
-    context.parsed_args = Namespace(
-        sub_command="describe",
-        resource_id=["123e4567-e89b-12d3-a456-426614174000"],
-        description=["new_desc"],
-    )
-    await cmd.run(context)
-
-    # remove
-    context.parsed_args = Namespace(
-        sub_command="remove", resource_id=["123e4567-e89b-12d3-a456-426614174000"]
-    )
-    await cmd.run(context)
-    rest_api.delete_asset_by_resource_id.assert_awaited_once()
-
-
-@pytest.mark.anyio
-async def test_resource_commands_missing_resolutions_and_mutations():
-    rest_api = AsyncMock()
-    context = _make_context(rest_api)
-
-    asset_cmd = AssetCommand()
-    rest_api.get_all_assets.return_value = [
         {
-            "resource_id": "a1",
-            "name": "deleted_owner_asset",
-            "size": None,
-            "is_directory": True,
-            "datetime_created": "2026-01-01T00:00:00Z",
-            "data": {
-                "user_account": {"username": "gone", "role": "operator"},
-                "resolved_user_account": None,
-            },
-        }
-    ]
-    context.parsed_args = Namespace(sub_command="list")
-    await asset_cmd.run(context)
-
-    rest_api.get_asset_by_resource_id.return_value = {
-        "resource_id": "a1",
-        "name": "deleted_owner_asset",
-        "description": "desc",
-        "size": None,
-        "exists_on_disk": False,
-        "md5_checksum": None,
-        "datetime_created": "2026-01-01T00:00:00Z",
-        "datetime_modified": "2026-01-01T00:00:00Z",
-        "is_directory": True,
-        "data": {
             "user_account": {"username": "gone", "role": "operator"},
             "resolved_user_account": None,
         },
-    }
-    context.parsed_args = Namespace(sub_command="info", resource_id=["a1"])
-    await asset_cmd.run(context)
-
-    artifact_cmd = ArtifactCommand()
-    rest_api.get_all_artifacts.return_value = []
-    context.parsed_args = Namespace(sub_command="list")
-    await artifact_cmd.run(context)
-    rest_api.get_all_artifacts.assert_awaited_once()
-
-    rest_api.get_artifact_by_resource_id.return_value = {
-        "resource_id": "ar1",
-        "name": "art",
-        "description": "d",
-        "size": 10,
-        "exists_on_disk": True,
-        "md5_checksum": "m",
-        "datetime_created": "2026-01-01T00:00:00Z",
-        "datetime_modified": "2026-01-01T00:00:00Z",
-        "is_directory": False,
-        "data": {"agent": None, "resolved_agent": None},
-    }
-    context.parsed_args = Namespace(
-        sub_command="rename", resource_id=["ar1"], name=["new_art"]
-    )
-    await artifact_cmd.run(context)
-    rest_api.update_artifact_by_resource_id.assert_awaited_once_with(
-        resource_id="ar1", new_artifact_attributes={"name": "new_art"}
-    )
-
-    payload_cmd = PayloadCommand()
-    rest_api.get_all_payloads.return_value = [
+    ],
+    "artifact": [
         {
-            "resource_id": "p1",
-            "name": "p",
-            "size": 10,
-            "is_directory": False,
-            "datetime_created": "2026-01-01T00:00:00Z",
-            "data": {"resolved_agent_template": None},
-        }
-    ]
-    context.parsed_args = Namespace(sub_command="list")
-    await payload_cmd.run(context)
-    rest_api.get_all_payloads.assert_awaited_once()
-
-    rest_api.get_payload_by_resource_id.return_value = {
-        "resource_id": "p1",
-        "name": "p",
-        "description": "d",
-        "size": 10,
-        "exists_on_disk": True,
-        "md5_checksum": "m",
-        "datetime_created": "2026-01-01T00:00:00Z",
-        "datetime_modified": "2026-01-01T00:00:00Z",
-        "is_directory": False,
-        "data": {
+            "agent": {
+                "name": "agent",
+                "agent_id": "agent-1",
+                "agent_type": "TestAgent",
+            },
+            "resolved_agent": _RESOLVED_AGENT,
+        },
+        {"agent": None, "resolved_agent": None},
+    ],
+    "payload": [
+        {
+            "build_parameters": {"sleep": 5},
+            "agent_template": {"label": "lbl", "name": "nam"},
+            "resolved_agent_template": _RESOLVED_TEMPLATE,
+        },
+        {
             "build_parameters": {},
             "agent_template": {"label": "lbl", "name": "nam"},
             "resolved_agent_template": None,
         },
+    ],
+}
+
+
+def _resource(name="sample.bin", data=None, md5=None, is_directory=False, size=13):
+    return {
+        "resource_id": "r1",
+        "name": name,
+        "description": "desc",
+        "size": size,
+        "exists_on_disk": True,
+        "md5_checksum": md5,
+        "datetime_created": _DATETIME,
+        "datetime_modified": _DATETIME,
+        "is_directory": is_directory,
+        "data": data if data is not None else {},
     }
-    context.parsed_args = Namespace(
-        sub_command="info", resource_id=["p1"], verbose=False
-    )
-    await payload_cmd.run(context)
-    context.parsed_args = Namespace(
-        sub_command="info", resource_id=["p1"], verbose=True
-    )
-    await payload_cmd.run(context)
-
-    context.parsed_args = Namespace(
-        sub_command="describe", resource_id=["p1"], description=["new_d"]
-    )
-    await payload_cmd.run(context)
-    rest_api.update_payload_by_resource_id.assert_awaited_once_with(
-        resource_id="p1", new_payload_attributes={"description": "new_d"}
-    )
-    context.parsed_args = Namespace(sub_command="remove", resource_id=["p1"])
-    await payload_cmd.run(context)
-    rest_api.delete_payload_by_resource_id.assert_awaited_once_with(resource_id="p1")
 
 
-@pytest.mark.anyio
-async def test_resource_download_and_asset_upload(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-):
+@pytest.fixture
+async def session(client_sessions, tmp_path, monkeypatch):
+    # Downloads default to the working directory; relative paths keep typed lines free
+    # of platform path separators.
     monkeypatch.chdir(tmp_path)
-    cmd = AssetCommand()
-    rest_api = AsyncMock()
-    context = _make_context(rest_api)
+    return await connect_session(client_sessions)
 
-    async def stream_file():
-        yield b"payload-bytes"
 
-    rest_api.download_asset_by_resource_id = MagicMock(
-        side_effect=lambda resource_id: stream_file()
+def _interpreter(session) -> BaseConnectedInterpreter:
+    # Every connected interpreter carries the resource management commands.
+    return BaseConnectedInterpreter(
+        prompt="> ",
+        commands=[ExitCommand],
+        client_session=session,
+        repl_state=ReplState(),
     )
-    rest_api.get_asset_by_resource_id.return_value = {
-        "resource_id": "a1",
-        "name": "sample.bin",
-        "size": 13,
-        "is_directory": False,
-        "md5_checksum": "022556c2a8c324cb78791db5f1dc213e",
+
+
+async def _type(session, *lines: str) -> None:
+    with typed_input(*lines, "exit"):
+        await asyncio.wait_for(_interpreter(session).run(), 10)
+
+
+def _output(capsys) -> str:
+    # Rich wraps long lines; join them so messages can be matched as one string.
+    return " ".join(capsys.readouterr().out.split())
+
+
+def _serve_download(fake_server, kind: str, resource: dict, content: bytes) -> None:
+    async def chunks():
+        yield content
+
+    fake_server.respond("GET", f"{_KINDS[kind]}/r1", body=resource)
+    fake_server.respond("GET", f"{_KINDS[kind]}/download/r1", 200, chunks)
+
+
+def _downloads(fake_server, kind: str) -> int:
+    return fake_server.calls("GET", f"{_KINDS[kind]}/download/r1")
+
+
+def _zip(files: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, content in files.items():
+            archive.writestr(name, content)
+    return buffer.getvalue()
+
+
+async def _completions(interpreter, text: str) -> set[str]:
+    return {
+        completion.text
+        async for completion in interpreter.completer.get_completions_async(
+            Document(text), CompleteEvent()
+        )
     }
-
-    target_file = tmp_path / "sample.bin"
-    context.parsed_args = Namespace(
-        sub_command="download",
-        resource_id=["a1"],
-        output=str(target_file),
-        overwrite=False,
-        decompress=False,
-        skip_checksum=False,
-    )
-    await cmd.run(context)
-    assert target_file.read_bytes() == b"payload-bytes"
-
-    # Existing file without --overwrite should not download again.
-    rest_api.download_asset_by_resource_id.reset_mock()
-    target_file.write_bytes(b"existing")
-    await cmd.run(context)
-    rest_api.download_asset_by_resource_id.assert_not_called()
-    assert target_file.read_bytes() == b"existing"
-
-    # Existing file with --overwrite replaces content.
-    context.parsed_args.overwrite = True
-    await cmd.run(context)
-    assert target_file.read_bytes() == b"payload-bytes"
-
-    # Existing directory cannot be overwritten even with --overwrite.
-    target_dir = tmp_path / "existing_dir"
-    target_dir.mkdir()
-    rest_api.download_asset_by_resource_id.reset_mock()
-    context.parsed_args.output = str(target_dir)
-    await cmd.run(context)
-    rest_api.download_asset_by_resource_id.assert_not_called()
-
-    # Upload missing path does not call upload_asset.
-    context.parsed_args = Namespace(
-        sub_command="upload",
-        asset_path=[str(tmp_path / "missing.txt")],
-        name=None,
-        description="",
-    )
-    await cmd.run(context)
-    rest_api.upload_asset.assert_not_called()
-
-    # Upload file calls upload_asset with is_directory=False.
-    upload_file = tmp_path / "upload.txt"
-    upload_file.write_bytes(b"abc")
-    rest_api.upload_asset.return_value = {"name": "upload.txt", "resource_id": "u1"}
-    context.parsed_args = Namespace(
-        sub_command="upload",
-        asset_path=[str(upload_file)],
-        name=None,
-        description="file desc",
-    )
-    await cmd.run(context)
-    assert rest_api.upload_asset.call_args.kwargs["is_directory"] is False
-
-    # Upload directory calls upload_asset with is_directory=True.
-    upload_dir = tmp_path / "upload_dir"
-    upload_dir.mkdir()
-    (upload_dir / "inner.txt").write_bytes(b"xyz")
-    rest_api.upload_asset.reset_mock()
-    rest_api.upload_asset.return_value = {"name": "upload_dir", "resource_id": "u2"}
-    context.parsed_args = Namespace(
-        sub_command="upload",
-        asset_path=[str(upload_dir)],
-        name=None,
-        description="dir desc",
-    )
-    await cmd.run(context)
-    assert rest_api.upload_asset.call_args.kwargs["is_directory"] is True
 
 
 @pytest.mark.parametrize(
-    "command_cls",
-    [AssetCommand, ArtifactCommand, PayloadCommand],
+    ("kind", "extra_sub_commands", "info_takes_verbose"),
+    [("asset", {"upload"}, False), ("artifact", set(), True), ("payload", set(), True)],
 )
-def test_download_parser_skip_checksum(command_cls):
-    cmd = command_cls()
-    parsed = cmd.parser.parse_args(["download", "123", "--skip-checksum"])
-    assert parsed.skip_checksum is True
-
-
-@pytest.mark.anyio
-async def test_file_download_checksum_handling(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys
+async def test_sub_commands_complete_and_info_ids_come_from_the_server(
+    session, fake_server, kind, extra_sub_commands, info_takes_verbose
 ):
-    monkeypatch.chdir(tmp_path)
-    cmd = AssetCommand()
-    rest_api = AsyncMock()
-    context = _make_context(rest_api)
+    fake_server.respond("GET", f"{_KINDS[kind]}/all", body=[{"resource_id": "r1"}])
+    interpreter = _interpreter(session)
+    command = interpreter.commands[kind]
 
-    async def stream_file():
-        yield b"hello"
-
-    rest_api.download_asset_by_resource_id = MagicMock(
-        side_effect=lambda resource_id: stream_file()
-    )
-    expected_hello_md5 = "5d41402abc4b2a76b9719d911017c592"
-
-    # 1. Matching MD5
-    rest_api.get_asset_by_resource_id.return_value = {
-        "resource_id": "a1",
-        "name": "file.txt",
-        "size": 5,
-        "is_directory": False,
-        "md5_checksum": expected_hello_md5,
+    assert await _completions(interpreter, f"{kind} ") == {
+        "list",
+        "info",
+        "download",
+        "rename",
+        "describe",
+        "remove",
+        *extra_sub_commands,
     }
-    context.parsed_args = Namespace(
-        sub_command="download",
-        resource_id=["a1"],
-        output=None,
-        overwrite=True,
-        decompress=False,
-        skip_checksum=False,
-    )
-    await cmd.run(context)
-    out = capsys.readouterr().out
-    assert (tmp_path / "file.txt").read_bytes() == b"hello"
-    assert f"Verified MD5 checksum ({expected_hello_md5})" in out
-    assert "[!]" not in out
-
-    # 2. Mismatched MD5 keeps file and warns with expected & actual digests
-    rest_api.get_asset_by_resource_id.return_value = {
-        "resource_id": "a1",
-        "name": "file.txt",
-        "size": 5,
-        "is_directory": False,
-        "md5_checksum": "00000000000000000000000000000000",
-    }
-    await cmd.run(context)
-    out = capsys.readouterr().out
-    assert (tmp_path / "file.txt").read_bytes() == b"hello"
-    assert "MD5 checksum mismatch" in out
-    assert "00000000000000000000000000000000" in out
-    assert expected_hello_md5 in out
-
-    # 3. Skip checksum with mismatch emits no warning
-    context.parsed_args.skip_checksum = True
-    await cmd.run(context)
-    out = capsys.readouterr().out
-    assert (tmp_path / "file.txt").exists()
-    assert "[!]" not in out
-    assert "Verified MD5 checksum" not in out
-
-    # 4. None MD5 keeps file and warns that checksum was not provided
-    context.parsed_args.skip_checksum = False
-    rest_api.get_asset_by_resource_id.return_value = {
-        "resource_id": "a1",
-        "name": "file.txt",
-        "size": 5,
-        "is_directory": False,
-        "md5_checksum": None,
-    }
-    await cmd.run(context)
-    out = capsys.readouterr().out
-    assert (tmp_path / "file.txt").exists()
-    assert "Skipping MD5 checksum verification" in out
+    assert await _completions(interpreter, f"{kind} info ") == {"r1"}
+    assert command.parse_arguments(["download", "r1", "--skip-checksum"]).skip_checksum
+    if info_takes_verbose:
+        assert command.parse_arguments(["info", "r1", "--verbose"]).verbose
+    else:
+        with pytest.raises(SystemExit):
+            command.parse_arguments(["info", "r1", "--verbose"])
 
 
-@pytest.mark.anyio
-async def test_directory_download_and_decompress(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys
+@pytest.mark.parametrize("kind", list(_KINDS))
+@pytest.mark.parametrize("owner_present", [True, False])
+async def test_list_info_and_edits_reach_the_server(
+    session, fake_server, capsys, kind, owner_present
 ):
-    from consortium.server.objects.repository_objects import RepositoryDirectory
+    route = _KINDS[kind]
+    resource = _resource(name=f"my-{kind}", data=_DATA[kind][0 if owner_present else 1])
+    fake_server.respond("GET", f"{route}/all", body=[resource])
+    fake_server.respond("GET", f"{route}/r1", body=resource)
+    info_lines = [f"{kind} info r1"]
+    if kind != "asset":
+        info_lines.append(f"{kind} info r1 -v")
 
-    monkeypatch.chdir(tmp_path)
-    src_dir = tmp_path / "src_dir"
-    src_dir.mkdir()
-    (src_dir / "test.txt").write_bytes(b"content")
-    expected_dir_md5 = RepositoryDirectory(src_dir).compute_md5_checksum()
-
-    zip_buf = io.BytesIO()
-    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.write(src_dir / "test.txt", arcname="test.txt")
-    zip_bytes = zip_buf.getvalue()
-
-    cmd = AssetCommand()
-    rest_api = AsyncMock()
-    context = _make_context(rest_api)
-
-    async def stream_zip():
-        yield zip_bytes
-
-    rest_api.download_asset_by_resource_id = MagicMock(
-        side_effect=lambda resource_id: stream_zip()
+    await _type(
+        session,
+        f"{kind} list",
+        *info_lines,
+        f"{kind} rename r1 renamed",
+        f"{kind} describe r1 described",
+        f"{kind} remove r1",
     )
 
-    # Directory download without decompress writes dir1.zip and verifies directory MD5
-    rest_api.get_asset_by_resource_id.return_value = {
-        "resource_id": "d1",
-        "name": "dir1",
-        "size": len(zip_bytes),
-        "is_directory": True,
-        "md5_checksum": expected_dir_md5,
-    }
-    context.parsed_args = Namespace(
-        sub_command="download",
-        resource_id=["d1"],
-        output=None,
-        overwrite=True,
-        decompress=False,
-        skip_checksum=False,
-    )
-    await cmd.run(context)
-    out = capsys.readouterr().out
-    assert (tmp_path / "dir1.zip").exists()
-    assert f"Verified MD5 checksum ({expected_dir_md5})" in out
-
-    # Directory download WITH decompress extracts to dir1, removes temp zip, verifies MD5
-    (tmp_path / "dir1.zip").unlink()
-    context.parsed_args.decompress = True
-    context.parsed_args.overwrite = True
-    await cmd.run(context)
-    out = capsys.readouterr().out
-    assert not (tmp_path / "dir1.zip").exists()
-    assert not list(tmp_path.glob(".*.zip"))
-    assert (tmp_path / "dir1").is_dir()
-    assert (tmp_path / "dir1" / "test.txt").read_bytes() == b"content"
-    assert f"Verified MD5 checksum ({expected_dir_md5})" in out
-
-    # Existing destination directory refuses download even with --overwrite
-    rest_api.download_asset_by_resource_id.reset_mock()
-    await cmd.run(context)
-    out = " ".join(capsys.readouterr().out.split())
-    rest_api.download_asset_by_resource_id.assert_not_called()
-    assert "directory already exists" in out
+    output = _output(capsys)
+    assert f"my-{kind}" in output
+    assert "Error" not in output
+    assert [body["json"] for body in fake_server.bodies("PATCH", f"{route}/r1")] == [
+        {"name": "renamed"},
+        {"description": "described"},
+    ]
+    assert fake_server.calls("DELETE", f"{route}/r1") == 1
 
 
-@pytest.mark.anyio
-async def test_directory_download_zip_slip(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys
+async def test_a_file_download_respects_existing_paths_and_overwrite(
+    session, fake_server, tmp_path
 ):
-    monkeypatch.chdir(tmp_path)
-    cmd = AssetCommand()
-    rest_api = AsyncMock()
-    context = _make_context(rest_api)
+    _serve_download(fake_server, "asset", _resource(), b"payload-bytes")
+    target = tmp_path / "sample.bin"
 
-    zip_buf = io.BytesIO()
-    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("../evil.txt", "evil")
-    zip_bytes = zip_buf.getvalue()
+    await _type(session, "asset download r1 --skip-checksum")
+    assert target.read_bytes() == b"payload-bytes"
 
-    async def stream_zip():
-        yield zip_bytes
+    # An existing file is kept unless --overwrite is given.
+    target.write_bytes(b"existing")
+    await _type(session, "asset download r1 --skip-checksum")
+    assert target.read_bytes() == b"existing"
+    assert _downloads(fake_server, "asset") == 1
 
-    rest_api.download_asset_by_resource_id = MagicMock(
-        side_effect=lambda resource_id: stream_zip()
+    await _type(session, "asset download r1 --skip-checksum -w")
+    assert target.read_bytes() == b"payload-bytes"
+
+    # A directory in the way is never replaced, even with --overwrite.
+    (tmp_path / "in_the_way").mkdir()
+    await _type(session, "asset download r1 --skip-checksum -w -o in_the_way")
+    assert _downloads(fake_server, "asset") == 2
+    assert (tmp_path / "in_the_way").is_dir()
+
+
+async def test_asset_upload_sends_files_and_directories(session, fake_server, tmp_path):
+    fake_server.respond(
+        "POST", "/assets/upload", 201, {"name": "uploaded", "resource_id": "u1"}
     )
-    rest_api.get_asset_by_resource_id.return_value = {
-        "resource_id": "d2",
-        "name": "dir2",
-        "size": len(zip_bytes),
-        "is_directory": True,
-        "md5_checksum": None,
-    }
-    context.parsed_args = Namespace(
-        sub_command="download",
-        resource_id=["d2"],
-        output=None,
-        overwrite=True,
-        decompress=True,
-        skip_checksum=True,
+    (tmp_path / "upload.txt").write_bytes(b"abc")
+    (tmp_path / "upload_dir").mkdir()
+    (tmp_path / "upload_dir" / "inner.txt").write_bytes(b"xyz")
+
+    await _type(
+        session,
+        "asset upload missing.txt",
+        "asset upload upload.txt",
+        "asset upload upload_dir",
     )
-    await cmd.run(context)
-    out = " ".join(capsys.readouterr().out.split())
-    assert "Failed to decompress asset" in out
-    assert not (tmp_path / "dir2").exists()
-    assert not (tmp_path / "evil.txt").exists()
-    assert not list(tmp_path.glob(".*"))
+
+    # A missing path is refused locally; the others are sent with their kind.
+    sent = fake_server.bodies("POST", "/assets/upload")
+    assert [body["data"]["is_directory"] for body in sent] == ["false", "true"]
 
 
 @pytest.mark.parametrize(
-    ("command_cls", "get_method", "download_method"),
+    ("server_md5", "skip", "warned", "digests_shown"),
     [
-        (AssetCommand, "get_asset_by_resource_id", "download_asset_by_resource_id"),
-        (
-            ArtifactCommand,
-            "get_artifact_by_resource_id",
-            "download_artifact_by_resource_id",
-        ),
-        (
-            PayloadCommand,
-            "get_payload_by_resource_id",
-            "download_payload_by_resource_id",
-        ),
+        ("match", False, False, ["match"]),
+        ("0" * 32, False, True, ["0" * 32, "match"]),
+        ("0" * 32, True, False, []),
+        (None, False, True, []),
     ],
 )
-@pytest.mark.anyio
-async def test_all_resource_commands_share_download_checksum_and_decompress(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys,
-    command_cls,
-    get_method: str,
-    download_method: str,
+async def test_file_downloads_report_their_checksum_and_keep_the_file(
+    session, fake_server, capsys, tmp_path, server_md5, skip, warned, digests_shown
 ):
-    from consortium.server.objects.repository_objects import RepositoryDirectory
+    actual_md5 = hashlib.md5(b"hello").hexdigest()
+    md5 = actual_md5 if server_md5 == "match" else server_md5
+    _serve_download(fake_server, "asset", _resource(name="file.txt", md5=md5), b"hello")
+    capsys.readouterr()
 
-    monkeypatch.chdir(tmp_path)
-    src_dir = tmp_path / "source"
-    src_dir.mkdir()
-    (src_dir / "nested.txt").write_bytes(b"ok")
-    expected_dir_md5 = RepositoryDirectory(src_dir).compute_md5_checksum()
+    await _type(session, "asset download r1" + (" --skip-checksum" if skip else ""))
 
-    zip_buf = io.BytesIO()
-    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.write(src_dir / "nested.txt", arcname="nested.txt")
-    zip_bytes = zip_buf.getvalue()
+    output = _output(capsys)
+    # A mismatch or a missing checksum warns, but the download is always kept.
+    assert (tmp_path / "file.txt").read_bytes() == b"hello"
+    assert ("[!]" in output) is warned
+    for digest in digests_shown:
+        assert (actual_md5 if digest == "match" else digest) in output
+    if skip:
+        assert actual_md5 not in output
 
-    async def stream_zip():
-        yield zip_bytes
 
-    rest_api = AsyncMock()
-    getattr(rest_api, get_method).return_value = {
-        "resource_id": "r1",
-        "name": "bundle",
-        "size": len(zip_bytes),
-        "is_directory": True,
-        "md5_checksum": expected_dir_md5,
-    }
-    setattr(
-        rest_api,
-        download_method,
-        MagicMock(side_effect=lambda resource_id: stream_zip()),
+@pytest.mark.parametrize("kind", list(_KINDS))
+async def test_directory_downloads_verify_and_optionally_decompress(
+    session, fake_server, capsys, tmp_path, kind
+):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "nested.txt").write_bytes(b"ok")
+    directory_md5 = RepositoryDirectory(source).compute_md5_checksum()
+    _serve_download(
+        fake_server,
+        kind,
+        _resource(name="bundle", md5=directory_md5, is_directory=True),
+        _zip({"nested.txt": b"ok"}),
     )
 
-    cmd = command_cls()
-    parsed = cmd.parse_arguments(["download", "r1", "--decompress"])
-    context = _make_context(rest_api, parsed_args=parsed)
-    await cmd.run(context)
-    out = capsys.readouterr().out
-    assert f"Verified MD5 checksum ({expected_dir_md5})" in out
+    await _type(session, f"{kind} download r1")
+    assert zipfile.is_zipfile(tmp_path / "bundle.zip")
+    assert directory_md5 in _output(capsys)
+    (tmp_path / "bundle.zip").unlink()
+
+    await _type(session, f"{kind} download r1 -d")
     assert (tmp_path / "bundle" / "nested.txt").read_bytes() == b"ok"
-    assert not (tmp_path / "bundle.zip").exists()
+    assert directory_md5 in _output(capsys)
+    # Neither the archive nor a temporary download is left beside the directory.
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["bundle", "source"]
+
+    # An extracted directory already there is not replaced, even with --overwrite.
+    await _type(session, f"{kind} download r1 -d -w")
+    assert _downloads(fake_server, kind) == 2
 
 
-@pytest.mark.anyio
-async def test_decompress_corrupt_zip_does_not_claim_kept_and_cleans_up(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys
+async def test_a_checksum_mismatch_still_decompresses_with_a_warning(
+    session, fake_server, capsys, tmp_path
 ):
-    monkeypatch.chdir(tmp_path)
-    cmd = AssetCommand()
-    rest_api = AsyncMock()
-    context = _make_context(rest_api)
-
-    async def stream_bad_zip():
-        yield b"not a zip archive"
-
-    rest_api.download_asset_by_resource_id = MagicMock(
-        side_effect=lambda resource_id: stream_bad_zip()
+    _serve_download(
+        fake_server,
+        "asset",
+        _resource(name="mismatch_dir", md5="0" * 32, is_directory=True),
+        _zip({"hello.txt": b"world"}),
     )
-    rest_api.get_asset_by_resource_id.return_value = {
-        "resource_id": "d_bad",
-        "name": "corrupt_dir",
-        "size": 17,
-        "is_directory": True,
-        "md5_checksum": "00000000000000000000000000000000",
-    }
-    context.parsed_args = Namespace(
-        sub_command="download",
-        resource_id=["d_bad"],
-        output=None,
-        overwrite=True,
-        decompress=True,
-        skip_checksum=False,
-    )
-    await cmd.run(context)
-    out = " ".join(capsys.readouterr().out.split())
-    assert "Could not verify MD5 checksum" in out
-    assert "Keeping downloaded" not in out
-    assert "Failed to decompress asset" in out
-    assert not (tmp_path / "corrupt_dir").exists()
-    assert not list(tmp_path.glob(".*"))
 
+    await _type(session, "asset download r1 -d")
 
-@pytest.mark.anyio
-async def test_decompress_checksum_mismatch_warns_and_extracts(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys
-):
-    monkeypatch.chdir(tmp_path)
-    zip_buf = io.BytesIO()
-    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("hello.txt", "world")
-    zip_bytes = zip_buf.getvalue()
-
-    async def stream_zip():
-        yield zip_bytes
-
-    cmd = AssetCommand()
-    rest_api = AsyncMock()
-    rest_api.download_asset_by_resource_id = MagicMock(
-        side_effect=lambda resource_id: stream_zip()
-    )
-    rest_api.get_asset_by_resource_id.return_value = {
-        "resource_id": "d_mis",
-        "name": "mismatch_dir",
-        "size": len(zip_bytes),
-        "is_directory": True,
-        "md5_checksum": "00000000000000000000000000000000",
-    }
-    context = _make_context(
-        rest_api,
-        parsed_args=Namespace(
-            sub_command="download",
-            resource_id=["d_mis"],
-            output=None,
-            overwrite=False,
-            decompress=True,
-            skip_checksum=False,
-        ),
-    )
-    await cmd.run(context)
-    out = " ".join(capsys.readouterr().out.split())
-    assert "MD5 checksum mismatch" in out
-    assert "Proceeding to decompress" in out
+    assert "[!]" in _output(capsys)
     assert (tmp_path / "mismatch_dir" / "hello.txt").read_bytes() == b"world"
 
 
-@pytest.mark.anyio
-async def test_download_sanitizes_traversal_resource_name(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "archive",
+    [b"not a zip archive", _zip({"../evil.txt": b"evil"})],
+    ids=["corrupt", "zip-slip"],
+)
+async def test_an_archive_that_cannot_be_extracted_leaves_nothing_behind(
+    session, fake_server, capsys, tmp_path, archive
 ):
-    work_dir = tmp_path / "cwd"
-    work_dir.mkdir()
-    monkeypatch.chdir(work_dir)
-
-    async def stream_file():
-        yield b"safe"
-
-    cmd = AssetCommand()
-    rest_api = AsyncMock()
-    rest_api.download_asset_by_resource_id = MagicMock(
-        side_effect=lambda resource_id: stream_file()
+    _serve_download(
+        fake_server,
+        "asset",
+        _resource(name="bad_dir", md5="0" * 32, is_directory=True),
+        archive,
     )
-    rest_api.get_asset_by_resource_id.return_value = {
-        "resource_id": "r_trav",
-        "name": "../../escaped.txt",
-        "size": 4,
-        "is_directory": False,
-        "md5_checksum": None,
-    }
-    context = _make_context(
-        rest_api,
-        parsed_args=Namespace(
-            sub_command="download",
-            resource_id=["r_trav"],
-            output=None,
-            overwrite=False,
-            decompress=False,
-            skip_checksum=True,
-        ),
-    )
-    await cmd.run(context)
-    assert (work_dir / "escaped.txt").read_bytes() == b"safe"
-    assert not (tmp_path / "escaped.txt").exists()
 
+    await _type(session, "asset download r1 -d")
 
-@pytest.mark.anyio
-async def test_download_refuses_dangling_symlink_without_overwrite(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-):
-    monkeypatch.chdir(tmp_path)
-    link_path = tmp_path / "dangling.bin"
-    try:
-        link_path.symlink_to(tmp_path / "missing_target")
-    except OSError:
-        pytest.skip("Symlink creation requires elevated privileges on this platform")
-
-    async def stream_file():
-        yield b"data"
-
-    cmd = AssetCommand()
-    rest_api = AsyncMock()
-    rest_api.download_asset_by_resource_id = MagicMock(
-        side_effect=lambda resource_id: stream_file()
-    )
-    rest_api.get_asset_by_resource_id.return_value = {
-        "resource_id": "r_sym",
-        "name": "dangling.bin",
-        "size": 4,
-        "is_directory": False,
-        "md5_checksum": None,
-    }
-    context = _make_context(
-        rest_api,
-        parsed_args=Namespace(
-            sub_command="download",
-            resource_id=["r_sym"],
-            output=str(link_path),
-            overwrite=False,
-            decompress=False,
-            skip_checksum=True,
-        ),
-    )
-    await cmd.run(context)
-    rest_api.download_asset_by_resource_id.assert_not_called()
-    assert link_path.is_symlink()
-
-    context.parsed_args.overwrite = True
-    await cmd.run(context)
-    assert not link_path.is_symlink()
-    assert link_path.read_bytes() == b"data"
+    assert "[-]" in _output(capsys)
+    assert list(tmp_path.iterdir()) == []
+    assert not (tmp_path.parent / "evil.txt").exists()

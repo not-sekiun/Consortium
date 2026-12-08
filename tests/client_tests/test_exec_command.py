@@ -2,7 +2,6 @@ import asyncio
 import os
 import shlex
 import subprocess
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -15,78 +14,76 @@ from consortium.client.repl_interface.lexer import tokenize
 pytestmark = pytest.mark.anyio
 
 
-def _build_context(
-    command_obj: ExecCommand,
-    raw_input: str,
-    command: str = "exec",
-    arguments: list[str] | None = None,
-) -> DisconnectedContext:
+class _ShellProcess:
+    # A child process that exits once released; released at once unless a test holds it.
+    def __init__(self) -> None:
+        self.returncode: int | None = None
+        self.terminated = False
+        self.waiting = asyncio.Event()
+        self.released = asyncio.Event()
+        self.released.set()
+
+    def terminate(self) -> None:
+        self.terminated = True
+
+    async def wait(self) -> int:
+        self.waiting.set()
+        await self.released.wait()
+        self.returncode = -15 if self.terminated else 0
+        return self.returncode
+
+
+class _Shell:
+    def __init__(self) -> None:
+        self.commands: list[str] = []
+        self.process = _ShellProcess()
+
+    async def create_subprocess_shell(self, command: str) -> _ShellProcess:
+        self.commands.append(command)
+        return self.process
+
+
+# The operating system's shell, the process boundary `exec` crosses. Records each
+# command line it is given and hands back one controllable child process.
+@pytest.fixture
+def shell(monkeypatch) -> _Shell:
+    fake = _Shell()
+    monkeypatch.setattr(
+        asyncio, "create_subprocess_shell", fake.create_subprocess_shell
+    )
+    return fake
+
+
+def _context(raw_input: str, arguments: list[str] | None = None) -> DisconnectedContext:
+    # `arguments` stands in for an alias expansion, which differs from the raw input.
     resolved_arguments = (
         tokenize(raw_input).tokens[1:] if arguments is None else arguments
     )
     return DisconnectedContext(
-        command=command,
+        command="exec",
         arguments=resolved_arguments,
-        parsed_args=command_obj.parse_arguments(resolved_arguments),
+        parsed_args=ExecCommand().parse_arguments(resolved_arguments),
         raw_input=raw_input,
         repl_state=ReplState(),
     )
 
 
-async def test_direct_exec_passes_single_string_and_returns_continue_signal(
-    monkeypatch,
-):
-    command = ExecCommand()
-    process = AsyncMock()
-    process.returncode = 0
-    process.wait = AsyncMock(return_value=0)
-    create_subprocess_shell = AsyncMock(return_value=process)
-    monkeypatch.setattr(
-        "consortium.client.commands.core_commands.exec.asyncio.create_subprocess_shell",
-        create_subprocess_shell,
-    )
-    context = _build_context(command, "exec echo Hello, world!")
+@pytest.mark.parametrize(
+    ("raw_input", "command_line"),
+    [
+        ("exec echo Hello, world!", "echo Hello, world!"),
+        # Quotes, runs of spaces and pipes reach the shell verbatim.
+        ('exec echo "a   b" | cat', 'echo "a   b" | cat'),
+        # A leading -- separator is not part of the command.
+        ('exec -- echo -n "hi  there"', 'echo -n "hi  there"'),
+    ],
+)
+async def test_typed_commands_reach_the_shell_verbatim(shell, raw_input, command_line):
+    signal = await ExecCommand().run(_context(raw_input))
 
-    signal = await command.run(context)
-
-    create_subprocess_shell.assert_awaited_once_with("echo Hello, world!")
-    assert isinstance(create_subprocess_shell.call_args.args[0], str)
-    process.wait.assert_awaited_once()
+    assert shell.commands == [command_line]
+    assert shell.process.returncode == 0
     assert isinstance(signal, ContinueSignal)
-
-
-async def test_direct_exec_preserves_quotes_spaces_and_pipes_verbatim(monkeypatch):
-    command = ExecCommand()
-    process = AsyncMock()
-    process.returncode = 0
-    process.wait = AsyncMock(return_value=0)
-    create_subprocess_shell = AsyncMock(return_value=process)
-    monkeypatch.setattr(
-        "consortium.client.commands.core_commands.exec.asyncio.create_subprocess_shell",
-        create_subprocess_shell,
-    )
-    context = _build_context(command, 'exec echo "a   b" | cat')
-
-    await command.run(context)
-
-    create_subprocess_shell.assert_awaited_once_with('echo "a   b" | cat')
-
-
-async def test_direct_exec_strips_double_dash_separator(monkeypatch):
-    command = ExecCommand()
-    process = AsyncMock()
-    process.returncode = 0
-    process.wait = AsyncMock(return_value=0)
-    create_subprocess_shell = AsyncMock(return_value=process)
-    monkeypatch.setattr(
-        "consortium.client.commands.core_commands.exec.asyncio.create_subprocess_shell",
-        create_subprocess_shell,
-    )
-    context = _build_context(command, 'exec -- echo -n "hi  there"')
-
-    await command.run(context)
-
-    create_subprocess_shell.assert_awaited_once_with('echo -n "hi  there"')
 
 
 @pytest.mark.parametrize(
@@ -96,115 +93,45 @@ async def test_direct_exec_strips_double_dash_separator(monkeypatch):
         ("nt", subprocess.list2cmdline(["ls", "-la", "/tmp/my dir"])),
     ],
 )
-async def test_alias_expanded_invocation_formats_command_for_platform(
-    monkeypatch, os_name, expected
+async def test_alias_expanded_arguments_are_quoted_for_the_platform_shell(
+    shell, monkeypatch, os_name, expected
 ):
-    command = ExecCommand()
-    process = AsyncMock()
-    process.returncode = 0
-    process.wait = AsyncMock(return_value=0)
-    create_subprocess_shell = AsyncMock(return_value=process)
-    monkeypatch.setattr(
-        "consortium.client.commands.core_commands.exec.asyncio.create_subprocess_shell",
-        create_subprocess_shell,
-    )
     monkeypatch.setattr(os, "name", os_name)
-    context = _build_context(
-        command,
-        raw_input=r"ll /tmp/my\ dir",
-        command="exec",
-        arguments=["ls", "-la", "/tmp/my dir"],
+
+    await ExecCommand().run(
+        _context(r"ll /tmp/my\ dir", arguments=["ls", "-la", "/tmp/my dir"])
     )
 
-    await command.run(context)
-
-    create_subprocess_shell.assert_awaited_once_with(expected)
+    assert shell.commands == [expected]
 
 
-async def test_cancellation_terminates_and_waits_for_child_process(monkeypatch):
-    class _FakeProcess:
-        def __init__(self) -> None:
-            self.returncode: int | None = None
-            self.terminated = False
-            self.wait_calls = 0
-            self.wait_started = asyncio.Event()
-            self.allow_cleanup_wait = asyncio.Event()
-            self.cleanup_waited = False
+async def test_cancelling_terminates_the_child_and_waits_for_it_to_exit(shell):
+    shell.process.released.clear()
+    run = asyncio.create_task(ExecCommand().run(_context("exec sleep 60")))
+    await shell.process.waiting.wait()
 
-        def terminate(self) -> None:
-            self.terminated = True
-
-        async def wait(self) -> int:
-            self.wait_calls += 1
-            if self.wait_calls == 1:
-                self.wait_started.set()
-                await asyncio.get_running_loop().create_future()
-            await self.allow_cleanup_wait.wait()
-            self.returncode = -15
-            self.cleanup_waited = True
-            return self.returncode
-
-    command = ExecCommand()
-    process = _FakeProcess()
-    create_subprocess_shell = AsyncMock(return_value=process)
-    monkeypatch.setattr(
-        "consortium.client.commands.core_commands.exec.asyncio.create_subprocess_shell",
-        create_subprocess_shell,
-    )
-    context = _build_context(command, "exec sleep 60")
-
-    run_task = asyncio.create_task(command.run(context))
-    await process.wait_started.wait()
-    run_task.cancel()
-    # Yield so the task enters cleanup and awaits process.wait() before finishing.
+    run.cancel()
+    # Yield so the cancelled command reaches its cleanup and waits on the child.
     await asyncio.sleep(0)
     await asyncio.sleep(0)
 
-    assert process.terminated
-    assert not run_task.done()
+    assert shell.process.terminated
+    assert not run.done()
 
-    process.allow_cleanup_wait.set()
+    shell.process.released.set()
     with pytest.raises(asyncio.CancelledError):
-        await run_task
-
-    assert process.cleanup_waited
-    assert process.wait_calls == 2
+        await run
+    assert shell.process.returncode is not None
 
 
-async def test_concurrent_asyncio_task_runs_while_waiting_on_subprocess(monkeypatch):
-    class _FakeProcess:
-        def __init__(self) -> None:
-            self.returncode: int | None = None
-            self.wait_started = asyncio.Event()
-            self.release_process = asyncio.Event()
+async def test_other_tasks_run_while_the_child_is_running(shell):
+    shell.process.released.clear()
+    run = asyncio.create_task(ExecCommand().run(_context("exec echo concurrent")))
+    await shell.process.waiting.wait()
 
-        async def wait(self) -> int:
-            self.wait_started.set()
-            await self.release_process.wait()
-            self.returncode = 0
-            return 0
+    async def release_the_child() -> None:
+        shell.process.released.set()
 
-    command = ExecCommand()
-    process = _FakeProcess()
-    create_subprocess_shell = AsyncMock(return_value=process)
-    monkeypatch.setattr(
-        "consortium.client.commands.core_commands.exec.asyncio.create_subprocess_shell",
-        create_subprocess_shell,
-    )
-    context = _build_context(command, "exec echo concurrent")
+    await asyncio.create_task(release_the_child())
 
-    run_task = asyncio.create_task(command.run(context))
-    await process.wait_started.wait()
-
-    ran_concurrently = False
-
-    async def concurrent_task() -> None:
-        nonlocal ran_concurrently
-        ran_concurrently = True
-        process.release_process.set()
-
-    await asyncio.create_task(concurrent_task())
-    signal = await run_task
-
-    assert ran_concurrently
-    assert isinstance(signal, ContinueSignal)
+    assert isinstance(await asyncio.wait_for(run, 5), ContinueSignal)
