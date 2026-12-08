@@ -1,12 +1,7 @@
 import httpx2
 import pytest
 
-from tests.api_tests.common_json_response_schemas import (
-    BAD_REQUEST_ERROR_JSON_SCHEMA,
-)
-from tests.api_tests.framework_components_json_response_schemas import (
-    JSON_WEB_TOKEN_JSON_SCHEMA,
-)
+from consortium.server.models.user_models import JSONWebTokenModel
 from tests.api_tests.utils import validate_response
 
 pytestmark = pytest.mark.anyio
@@ -22,7 +17,7 @@ async def test_login_with_valid_credentials(app):
                 "/api/login",
                 data={"username": "admin", "password": "admin"},
             ),
-            expected_json_schema=JSON_WEB_TOKEN_JSON_SCHEMA,
+            expected_model=JSONWebTokenModel,
             expected_status_code=200,
         )
         await client.post("/api/logout")
@@ -63,7 +58,7 @@ async def test_login_while_already_logged_in_returns_new_jwt(admin_client):
     )
     validate_response(
         test_response=response,
-        expected_json_schema=JSON_WEB_TOKEN_JSON_SCHEMA,
+        expected_model=JSONWebTokenModel,
         expected_status_code=200,
     )
     new_token = f"Bearer {response.json()['access_token']}"
@@ -88,7 +83,7 @@ async def test_all_user_roles_can_login(app):
                     "/api/login",
                     data={"username": username, "password": password},
                 ),
-                expected_json_schema=JSON_WEB_TOKEN_JSON_SCHEMA,
+                expected_model=JSONWebTokenModel,
                 expected_status_code=200,
             )
             await client.post("/api/logout")
@@ -107,7 +102,7 @@ async def test_login_with_malformed_multipart_returns_400_authenticated_and_401_
             headers={"Content-Type": "multipart/form-data"},
             content=b"not-a-valid-multipart-body",
         ),
-        expected_json_schema=BAD_REQUEST_ERROR_JSON_SCHEMA,
+        expected_error_code="BAD_REQUEST_ERROR",
         expected_status_code=400,
     )
 

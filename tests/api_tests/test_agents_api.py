@@ -1,13 +1,7 @@
 import pytest
 
-from tests.api_tests.common_json_response_schemas import FORBIDDEN_ERROR_JSON_SCHEMA
-from tests.api_tests.framework_components_json_response_schemas import (
-    AGENT_CAPABILITY_NOT_FOUND_ERROR_JSON_SCHEMA,
-    AGENT_JSON_SCHEMA,
-    AGENT_NOT_FOUND_ERROR_JSON_SCHEMA,
-    ALL_AGENTS_JSON_SCHEMA,
-    TASK_JSON_SCHEMA,
-)
+from consortium.server.models.agent_models import AgentModel
+from consortium.server.models.task_models import TaskModel
 from tests.api_tests.utils import validate_response
 
 pytestmark = pytest.mark.anyio
@@ -22,7 +16,7 @@ async def test_get_all_agents_returns_empty_list(client):
     """GET /api/agents/all returns empty list when no agents are connected."""
     validate_response(
         test_response=await client.get("/api/agents/all"),
-        expected_json_schema=ALL_AGENTS_JSON_SCHEMA,
+        expected_model=list[AgentModel],
         expected_status_code=200,
         validator_function=lambda r: r.json() == [],
     )
@@ -33,7 +27,7 @@ async def test_get_agent_by_invalid_id_returns_404(client):
     fake_uuid = "00000000-0000-4000-8000-000000000010"
     validate_response(
         test_response=await client.get(f"/api/agents/{fake_uuid}"),
-        expected_json_schema=AGENT_NOT_FOUND_ERROR_JSON_SCHEMA,
+        expected_error_code="AGENT_NOT_FOUND_ERROR",
         expected_status_code=404,
     )
 
@@ -49,7 +43,7 @@ async def test_update_agent_requires_admin_or_operator(
                 f"/api/agents/{fake_uuid}",
                 json={"name": "new-name"},
             ),
-            expected_json_schema=AGENT_NOT_FOUND_ERROR_JSON_SCHEMA,
+            expected_error_code="AGENT_NOT_FOUND_ERROR",
             expected_status_code=404,
         )
     else:
@@ -58,7 +52,7 @@ async def test_update_agent_requires_admin_or_operator(
                 f"/api/agents/{fake_uuid}",
                 json={"name": "new-name"},
             ),
-            expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+            expected_error_code="FORBIDDEN_ERROR",
             expected_status_code=403,
         )
 
@@ -74,7 +68,7 @@ async def test_task_agent_requires_admin_or_operator(
                 f"/api/agents/{fake_uuid}/tasks",
                 json={"command": "shell", "arguments": {}},
             ),
-            expected_json_schema=AGENT_NOT_FOUND_ERROR_JSON_SCHEMA,
+            expected_error_code="AGENT_NOT_FOUND_ERROR",
             expected_status_code=404,
         )
     else:
@@ -83,7 +77,7 @@ async def test_task_agent_requires_admin_or_operator(
                 f"/api/agents/{fake_uuid}/tasks",
                 json={"command": "shell", "arguments": {}},
             ),
-            expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+            expected_error_code="FORBIDDEN_ERROR",
             expected_status_code=403,
         )
 
@@ -98,7 +92,7 @@ async def test_get_all_agents_returns_connected_agent(admin_client, mock_agent):
     agent_id = mock_agent["agent_id"]
     validate_response(
         test_response=await admin_client.get("/api/agents/all"),
-        expected_json_schema=ALL_AGENTS_JSON_SCHEMA,
+        expected_model=list[AgentModel],
         expected_status_code=200,
         validator_function=lambda r: any(a["agent_id"] == agent_id for a in r.json()),
     )
@@ -109,7 +103,7 @@ async def test_get_agent_by_id_returns_agent(admin_client, mock_agent):
     agent_id = mock_agent["agent_id"]
     validate_response(
         test_response=await admin_client.get(f"/api/agents/{agent_id}"),
-        expected_json_schema=AGENT_JSON_SCHEMA,
+        expected_model=AgentModel,
         expected_status_code=200,
         validator_function=lambda r: r.json()["agent_id"] == agent_id,
     )
@@ -123,7 +117,7 @@ async def test_task_agent_returns_task_model(admin_client, mock_agent):
             f"/api/agents/{agent_id}/tasks",
             json={"command": "mock_cmd", "arguments": {}},
         ),
-        expected_json_schema=TASK_JSON_SCHEMA,
+        expected_model=TaskModel,
         expected_status_code=200,
         validator_function=lambda r: r.json()["command"] == "mock_cmd",
     )
@@ -137,7 +131,7 @@ async def test_task_agent_with_unknown_capability_returns_422(admin_client, mock
             f"/api/agents/{agent_id}/tasks",
             json={"command": "nonexistent_cmd", "arguments": {}},
         ),
-        expected_json_schema=AGENT_CAPABILITY_NOT_FOUND_ERROR_JSON_SCHEMA,
+        expected_error_code="AGENT_CAPABILITY_NOT_FOUND_ERROR",
         expected_status_code=422,
     )
 
@@ -150,7 +144,7 @@ async def test_update_agent_name(admin_client, mock_agent):
             f"/api/agents/{agent_id}",
             json={"name": "updated-name"},
         ),
-        expected_json_schema=AGENT_JSON_SCHEMA,
+        expected_model=AgentModel,
         expected_status_code=200,
         validator_function=lambda r: r.json()["name"] == "updated-name",
     )
@@ -164,7 +158,7 @@ async def test_update_agent_description(admin_client, mock_agent):
             f"/api/agents/{agent_id}",
             json={"description": "updated description"},
         ),
-        expected_json_schema=AGENT_JSON_SCHEMA,
+        expected_model=AgentModel,
         expected_status_code=200,
         validator_function=lambda r: r.json()["description"] == "updated description",
     )

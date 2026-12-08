@@ -76,7 +76,7 @@ Immediate, low-risk items (~1,200+ lines removed + 4 broken tests fixed):
 ## 4. `tests/api_tests/` Triage (~3,300–3,700 lines removable)
 
 ### Hand-Maintained JSON Schemas (~950 lines)
-- [ ] **`DELETE` / `REWRITE`** `tests/api_tests/framework_components_json_response_schemas.py` (860 lines) & `common_json_response_schemas.py` (141 lines) — Replace hand-written dict schemas mirroring Pydantic response models (many with `"additionalProperties": False`) with real Pydantic `model_validate` / `TypeAdapter` checks in `utils.py::validate_response` + a compact `assert_error_response(response, status_code, error_code, detail=None)` helper.
+- [x] **`DELETE` / `REWRITE`** `tests/api_tests/framework_components_json_response_schemas.py` (860 lines) & `common_json_response_schemas.py` (141 lines) — Replace hand-written dict schemas mirroring Pydantic response models (many with `"additionalProperties": False`) with real Pydantic `model_validate` / `TypeAdapter` checks in `utils.py::validate_response` + a compact `assert_error_response(response, status_code, error_code, detail=None)` helper. *(Done: both files deleted. `validate_response` takes `expected_model` (the route's own response model, e.g. `list[AgentModel]`) and fails on any body field the model does not declare, which keeps the old `additionalProperties: false` strictness; errors take `expected_error_code` and are checked against the shared `ErrorModel` envelope.)*
 
 ### WebSocket Duplication (~800 lines)
 - [x] **`DELETE` / `CONSOLIDATE`** `tests/api_tests/test_websocket_authentication_e2e.py` (325 lines) — Folded cold-start login→ticket→WS→event E2E test into `test_events_api.py` and deleted file.

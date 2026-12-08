@@ -1,10 +1,6 @@
 import httpx2
 import pytest
 
-from tests.api_tests.common_json_response_schemas import (
-    FORBIDDEN_ERROR_JSON_SCHEMA,
-    INVALID_UUID_ERROR_JSON_SCHEMA,
-)
 from tests.api_tests.utils import validate_response
 
 pytestmark = pytest.mark.anyio
@@ -73,7 +69,7 @@ async def test_logout_user_by_user_id(
         # Non-UUID string: 422 (UUID validation fires before lookup for admin)
         validate_response(
             test_response=await admin_client.post("/api/logout/user/invalid-user-id"),
-            expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
+            expected_error_code="INVALID_UUID_ERROR",
             expected_status_code=422,
         )
 
@@ -83,12 +79,12 @@ async def test_logout_user_by_user_id(
                 test_response=await non_admin.post(
                     f"/api/logout/user/{target_user_id}"
                 ),
-                expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+                expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,
             )
             validate_response(
                 test_response=await non_admin.post("/api/logout/user/invalid-user-id"),
-                expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+                expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,
             )
     finally:
@@ -144,7 +140,7 @@ async def test_logout_user_account_by_user_account_id(
             test_response=await admin_client.post(
                 "/api/logout/user-account/invalid-user-account-id"
             ),
-            expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
+            expected_error_code="INVALID_UUID_ERROR",
             expected_status_code=422,
         )
 
@@ -164,14 +160,14 @@ async def test_logout_user_account_by_user_account_id(
                 test_response=await non_admin.post(
                     f"/api/logout/user-account/{target_user_account_id}"
                 ),
-                expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+                expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,
             )
             validate_response(
                 test_response=await non_admin.post(
                     "/api/logout/user-account/invalid-user-account-id"
                 ),
-                expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+                expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,
             )
     finally:

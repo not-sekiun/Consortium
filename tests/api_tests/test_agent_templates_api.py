@@ -1,17 +1,7 @@
 import pytest
 
-from tests.api_tests.common_json_response_schemas import (
-    FORBIDDEN_ERROR_JSON_SCHEMA,
-    INVALID_UUID_ERROR_JSON_SCHEMA,
-)
-from tests.api_tests.framework_components_json_response_schemas import (
-    AGENT_GENERATOR_JSON_SCHEMA,
-    AGENT_TEMPLATE_JSON_SCHEMA,
-    AGENT_TEMPLATE_NOT_FOUND_ERROR_JSON_SCHEMA,
-    AGENT_TEMPLATE_OPTION_NOT_FOUND_ERROR_JSON_SCHEMA,
-    AGENT_TEMPLATE_OPTION_VALUE_VALIDATION_ERROR_JSON_SCHEMA,
-    ALL_AGENT_TEMPLATES_JSON_SCHEMA,
-)
+from consortium.server.models.agent_generator_models import AgentGeneratorModel
+from consortium.server.models.agent_template_models import AgentTemplateModel
 from tests.api_tests.utils import (
     build_create_request_body,
     create_agent_generator_from_template,
@@ -25,7 +15,7 @@ pytestmark = pytest.mark.anyio
 async def test_get_all_agent_templates(client):
     validate_response(
         test_response=await client.get("/api/agent-templates/all"),
-        expected_json_schema=ALL_AGENT_TEMPLATES_JSON_SCHEMA,
+        expected_model=list[AgentTemplateModel],
         expected_status_code=200,
     )
 
@@ -34,7 +24,7 @@ async def test_get_agent_template_by_agent_template_id(admin_client, client):
     for template_id in await get_all_agent_template_ids(admin_client):
         validate_response(
             test_response=await client.get(f"/api/agent-templates/{template_id}"),
-            expected_json_schema=AGENT_TEMPLATE_JSON_SCHEMA,
+            expected_model=AgentTemplateModel,
             expected_status_code=200,
         )
 
@@ -43,7 +33,7 @@ async def test_get_agent_template_by_agent_template_id(admin_client, client):
         test_response=await client.get(
             "/api/agent-templates/invalid-agent-template-id"
         ),
-        expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
+        expected_error_code="INVALID_UUID_ERROR",
         expected_status_code=422,
     )
     # Valid UUID4 that does not exist: 404
@@ -51,7 +41,7 @@ async def test_get_agent_template_by_agent_template_id(admin_client, client):
         test_response=await client.get(
             "/api/agent-templates/00000000-0000-4000-8000-000000000060"
         ),
-        expected_json_schema=AGENT_TEMPLATE_NOT_FOUND_ERROR_JSON_SCHEMA,
+        expected_error_code="AGENT_TEMPLATE_NOT_FOUND_ERROR",
         expected_status_code=404,
     )
 
@@ -74,7 +64,7 @@ async def test_create_agent_generator_through_agent_template(
                     f"/api/agent-templates/{template_id}",
                     json=build_create_request_body(options=options_payload),
                 ),
-                expected_json_schema=AGENT_GENERATOR_JSON_SCHEMA,
+                expected_model=AgentGeneratorModel,
                 expected_status_code=201,
             )
         else:
@@ -83,7 +73,7 @@ async def test_create_agent_generator_through_agent_template(
                     f"/api/agent-templates/{template_id}",
                     json=build_create_request_body(options=options_payload),
                 ),
-                expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+                expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,
             )
 
@@ -96,7 +86,7 @@ async def test_create_agent_generator_with_nonexistent_template_id(admin_client)
             f"/api/agent-templates/{fake_uuid}",
             json=build_create_request_body(options={}),
         ),
-        expected_json_schema=AGENT_TEMPLATE_NOT_FOUND_ERROR_JSON_SCHEMA,
+        expected_error_code="AGENT_TEMPLATE_NOT_FOUND_ERROR",
         expected_status_code=404,
     )
 
@@ -114,7 +104,7 @@ async def test_create_agent_generator_with_unknown_option_key_returns_422(
                     options={"nonexistent_option_key": "value"},
                 ),
             ),
-            expected_json_schema=AGENT_TEMPLATE_OPTION_NOT_FOUND_ERROR_JSON_SCHEMA,
+            expected_error_code="AGENT_TEMPLATE_OPTION_NOT_FOUND_ERROR",
             expected_status_code=422,
         )
 
@@ -131,7 +121,7 @@ async def test_create_agent_generator_with_invalid_option_value_type_returns_422
                 # retry_count is an int option; passing a string triggers the value error
                 json=build_create_request_body(options={"retry_count": "not_an_int"}),
             ),
-            expected_json_schema=AGENT_TEMPLATE_OPTION_VALUE_VALIDATION_ERROR_JSON_SCHEMA,
+            expected_error_code="AGENT_TEMPLATE_OPTION_VALUE_VALIDATION_ERROR",
             expected_status_code=422,
         )
 
