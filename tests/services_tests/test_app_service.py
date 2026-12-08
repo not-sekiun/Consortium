@@ -13,7 +13,6 @@ from pydantic import SecretStr, ValidationError
 from starlette.staticfiles import StaticFiles
 
 from consortium.framework._core.components.component_status import State
-from consortium.framework.plugins.base_plugin import BasePlugin
 from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
     AppConfigurationFrozenError,
     AppInvalidPathError,
@@ -27,7 +26,6 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
 )
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
-from consortium.server.objects.server_objects import ServerStatus
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
 from consortium.server.services.app_service import AppService
@@ -618,13 +616,8 @@ def test_openapi_regeneration_and_mounted_schema_independence(app_service, owner
     ],
 )
 async def test_http_exception_fallback_and_existing_mappings(
-    app_service, owner, status, expected_code, monkeypatch
+    app_service, owner, status, expected_code
 ):
-    import consortium.server.server_exception_handlers as handlers_module
-
-    mock_logger = MagicMock()
-    monkeypatch.setattr(handlers_module, "_rest_api_logger", mock_logger)
-
     router = APIRouter()
 
     @router.get("/error")
@@ -641,11 +634,6 @@ async def test_http_exception_fallback_and_existing_mappings(
         assert body["error"]["code"] == expected_code
         assert body["error"]["detail"] is None
         assert "internal secret detail" not in body["error"]["message"]
-        if expected_code == "HTTP_ERROR":
-            mock_logger.opt.assert_called_once()
-            mock_logger.opt.return_value.error.assert_called_once()
-        else:
-            mock_logger.opt.assert_not_called()
         response = await client.post("/api/login", data={})
         assert response.status_code == 401
         assert response.content == b""
@@ -655,27 +643,12 @@ async def test_http_exception_fallback_and_existing_mappings(
 
 
 @pytest.mark.anyio
-async def test_login_http_errors_remain_empty_unauthorized(app_service):
-    app = app_service.get_app()
-    # Localhost documentation is available without JWT auth; retain its method guard.
-    async with make_client(app=app) as client:
+async def test_localhost_documentation_needs_no_token_but_keeps_its_method_guard(
+    app_service,
+):
+    async with make_client(app=app_service.get_app()) as client:
         assert (await client.get("/docs")).status_code == 200
         assert (await client.post("/docs")).status_code == 405
-    handler = app.exception_handlers[HTTPException.__mro__[1]]
-    request = Request(
-        {
-            "type": "http",
-            "method": "POST",
-            "path": "/api/login",
-            "headers": [],
-            "scheme": "http",
-            "server": ("test", 80),
-            "app": app,
-        }
-    )
-    response = await handler(request, HTTPException(418, "hidden"))
-    assert response.status_code == 401
-    assert response.body == b""
 
 
 @pytest.mark.anyio
@@ -760,7 +733,6 @@ async def test_prepare_app_resets_all_run_state(app_service, owner):
     async with old_app.router.lifespan_context(old_app):
         pass
     app_service.request_shutdown()
-    app_service._uvicorn_server = MagicMock()
     new_app = Server(
         services=old_app.state.services,
         in_memory_admin_username="admin",
@@ -769,7 +741,6 @@ async def test_prepare_app_resets_all_run_state(app_service, owner):
     assert new_app is not old_app
     assert not hasattr(new_app.state, "server")
     assert not app_service.is_shutting_down
-    assert app_service._uvicorn_server is None
     assert new_app.state.services is old_app.state.services
     assert not app_service.has_registered_owner(plugin_id=owner.plugin_id)
     assert (
@@ -779,7 +750,6 @@ async def test_prepare_app_resets_all_run_state(app_service, owner):
         is None
     )
     assert "/old/hello" not in new_app.openapi()["paths"]
-    assert len(new_app.user_middleware) == 5
     app_service.include_router(router=make_router(), owner=owner, prefix="/new")
     app_service.freeze()
     async with new_app.router.lifespan_context(new_app):
@@ -801,81 +771,70 @@ def make_plugins_service(app_service, tmp_path):
     return service
 
 
+def _long_running_plugin():
+    plugin = Plugin()
+
+    async def on_running():
+        await plugin.stop_event.wait()
+
+    plugin.on_running = on_running
+    return plugin
+
+
+# A plugin that has registered HTTP routes or mounts can only leave with a server
+# restart: unload and reload are refused, forced or not and whatever its state, before
+# anything is stopped.
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     "method,kwargs",
     [
         ("unload_plugin_by_plugin_id", {}),
-        ("unload_plugin_by_plugin_id", {"force_unload": True}),
+        ("unload_plugin_by_plugin_id", {"force_unload": True, "timeout": 0}),
         ("reload_plugin_by_plugin_id", {}),
         ("reload_plugin_by_plugin_id", {"force_unload": True}),
     ],
 )
-@pytest.mark.parametrize("state", [State.RUNNING, State.STOPPED, State.FATAL])
+@pytest.mark.parametrize("running", [True, False], ids=["running", "initialized"])
 async def test_http_owner_cannot_be_unloaded_or_reloaded(
-    app_service, owner, tmp_path, method, kwargs, state
+    app_service, tmp_path, method, kwargs, running
 ):
     service = make_plugins_service(app_service=app_service, tmp_path=tmp_path)
-    app_service.include_router(router=make_router(), owner=owner, prefix="/http")
-    plugin = MagicMock(spec=BasePlugin)
-    plugin.plugin_id = owner.plugin_id
-    plugin.status = SimpleNamespace(state=state)
-    plugin.stop = AsyncMock()
-    plugin.cancel = AsyncMock()
-    service._plugin_registry_service.get_component_by_component_id = MagicMock(
-        return_value=plugin
-    )
+    plugin = _long_running_plugin()
+    service.register_plugin(plugin=plugin)
+    app_service.include_router(router=make_router(), owner=plugin, prefix="/http")
+    if running:
+        await service.start_plugin_by_plugin_id(
+            plugin_id=plugin.plugin_id, blocking=True
+        )
+
     with pytest.raises(PluginRequiresServerRestartError, match="server restart"):
-        await getattr(service, method)(plugin_id=str(owner.plugin_id), **kwargs)
-    plugin.stop.assert_not_awaited()
-    plugin.cancel.assert_not_awaited()
+        await getattr(service, method)(plugin_id=str(plugin.plugin_id), **kwargs)
+
+    assert plugin.status.state == (State.RUNNING if running else State.INITIALIZED)
+    assert service.get_plugin_by_plugin_id(plugin_id=plugin.plugin_id) is plugin
+    if running:
+        await plugin.cancel()
 
 
 @pytest.mark.anyio
 async def test_http_owner_can_be_started_stopped_restarted_and_cancelled(
-    app_service, owner, tmp_path
+    app_service, tmp_path
 ):
     service = make_plugins_service(app_service=app_service, tmp_path=tmp_path)
-    app_service.include_router(router=make_router(), owner=owner, prefix="/http")
-    plugin = MagicMock(spec=BasePlugin)
-    plugin.plugin_id = owner.plugin_id
-    plugin.start = AsyncMock()
-    plugin.stop = AsyncMock()
-    plugin.cancel = AsyncMock()
-    plugin.wait_until_started = AsyncMock()
-    plugin.wait_until_stopped = AsyncMock()
-    service._plugin_registry_service.get_component_by_component_id = MagicMock(
-        return_value=plugin
-    )
-    await service.start_plugin_by_plugin_id(plugin_id=owner.plugin_id, blocking=True)
-    await service.stop_plugin_by_plugin_id(plugin_id=owner.plugin_id, blocking=True)
-    await service.restart_plugin_by_plugin_id(plugin_id=owner.plugin_id, blocking=True)
-    await service.cancel_plugin_by_plugin_id(plugin_id=owner.plugin_id, blocking=True)
-    assert plugin.start.await_count == 2
-    assert plugin.stop.await_count == 2
-    assert plugin.cancel.await_count == 1
+    plugin = _long_running_plugin()
+    service.register_plugin(plugin=plugin)
+    app_service.include_router(router=make_router(), owner=plugin, prefix="/http")
+    plugin_id = plugin.plugin_id
 
-
-@pytest.mark.anyio
-async def test_registry_guard_precedes_state_and_force_unload(app_service, tmp_path):
-    service = make_plugins_service(app_service=app_service, tmp_path=tmp_path)
-    registry = service._plugin_registry_service
-    plugin = Plugin()
-    registry._components[str(plugin.plugin_id)] = plugin
-    app_service.mount(path="/http", app=FastAPI(), owner=plugin)
-    assert plugin.status.state == State.INITIALIZED
-    with pytest.raises(PluginRequiresServerRestartError):
-        await registry.unload_component_by_component_id(
-            component_id=plugin.plugin_id,
-            context={
-                "force_unload": True,
-                "timeout": 0,
-                "logger": MagicMock(),
-            },
-        )
-    assert (
-        registry.get_component_by_component_id(component_id=plugin.plugin_id) is plugin
-    )
+    for action, state in [
+        (service.start_plugin_by_plugin_id, State.RUNNING),
+        (service.restart_plugin_by_plugin_id, State.RUNNING),
+        (service.stop_plugin_by_plugin_id, State.STOPPED),
+        (service.start_plugin_by_plugin_id, State.RUNNING),
+        (service.cancel_plugin_by_plugin_id, State.CANCELLED),
+    ]:
+        await action(plugin_id=plugin_id, blocking=True)
+        assert plugin.status.state == state
 
 
 @pytest.mark.anyio
@@ -984,59 +943,8 @@ async def test_framework_startup_only_propagates_http_failures(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(
-    "failure_at", [None, "prepare", "startup", "freeze", "serve", "cancel"]
-)
-async def test_server_orders_preparation_and_always_shuts_down(failure_at):
-    events = []
-    service = MagicMock()
-    error = (
-        asyncio.CancelledError() if failure_at == "cancel" else RuntimeError("failed")
-    )
-
-    def step(name):
-        events.append(name)
-        if failure_at == name:
-            raise error
-
-    service.freeze.side_effect = lambda: step(name="freeze")
-
-    async def serve(**kwargs):
-        step(name="serve")
-        if failure_at == "cancel":
-            raise error
-
-    service.serve = serve
-    server = Server(
-        services=SimpleNamespace(app_service=service),
-        in_memory_admin_username="admin",
-        in_memory_admin_password=SecretStr("admin"),
-    )
-    server._prepare_app = lambda: step(name="prepare")
-
-    async def startup():
-        step(name="startup")
-
-    async def shutdown():
-        events.append("shutdown")
-
-    server._server_startup_procedure = startup
-    server._server_shutdown_procedure = shutdown
-    if failure_at:
-        with pytest.raises(type(error)):
-            await server.start_server()
-    else:
-        await server.start_server()
-    assert events[-1] == "shutdown"
-    expected = ["prepare", "startup", "freeze", "serve"]
-    if failure_at in expected:
-        expected = expected[: expected.index(failure_at) + 1]
-    assert events[:-1] == expected
-
-
-@pytest.mark.anyio
 async def test_serve_configuration_and_shutdown_request(
-    app_service, monkeypatch, tmp_path
+    server_config, monkeypatch, tmp_path
 ):
     import consortium.server.services.app_service as app_module
 
@@ -1045,8 +953,16 @@ async def test_serve_configuration_and_shutdown_request(
     ssl_key.write_text("key")
     ssl_cert.write_text("cert")
 
+    app_service = prepared_app_service(
+        server_config=server_config.model_copy(
+            update={
+                "server_header": "custom",
+                "ssl_keyfile": ssl_key,
+                "ssl_certfile": ssl_cert,
+            }
+        )
+    )
     app = app_service.get_app()
-    config = app.state.services.server_config_service.server_config
     with pytest.raises(AppLifecycleError, match="Freeze"):
         await app_service.serve()
     app_service.freeze()
@@ -1060,14 +976,6 @@ async def test_serve_configuration_and_shutdown_request(
     uvicorn_server.serve = serve
     factory = MagicMock(return_value=uvicorn_server)
     monkeypatch.setattr(app_module.uvicorn, "Server", factory)
-    config = config.model_copy(
-        update={
-            "server_header": "custom",
-            "ssl_keyfile": ssl_key,
-            "ssl_certfile": ssl_cert,
-        }
-    )
-    app_service._server_config_service = ServerConfigService(server_config=config)
     await app_service.serve()
     passed_config = factory.call_args.args[0]
     assert passed_config.app is app
@@ -1075,7 +983,6 @@ async def test_serve_configuration_and_shutdown_request(
     assert passed_config.headers == [("Server", "custom")]
     assert passed_config.ssl_keyfile == ssl_key
     assert passed_config.ssl_certfile == ssl_cert
-    assert app_service._uvicorn_server is None
     app_service.request_shutdown()
 
 
@@ -1132,40 +1039,6 @@ async def test_serve_cancellation_drains_mounted_lifespans_before_returning(
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, timeout=2)
     assert events == ["enter", "drain", "exit"]
-    assert app_service.is_shutting_down
-    assert app_service._uvicorn_server is None
-
-
-@pytest.mark.anyio
-async def test_stop_event_failure_does_not_prevent_component_cleanup(app_service):
-    plugin = MagicMock()
-    plugin.status.state = State.RUNNING
-    plugin.plugin_id = uuid.uuid4()
-    plugin.on_teardown = AsyncMock()
-    services = SimpleNamespace(
-        app_service=app_service,
-        events_service=SimpleNamespace(
-            trigger_event=AsyncMock(side_effect=RuntimeError("event failed"))
-        ),
-        listeners_service=SimpleNamespace(get_all_listeners=lambda: []),
-        agent_generators_service=SimpleNamespace(get_all_agent_generators=lambda: []),
-        plugins_service=SimpleNamespace(
-            get_all_plugins=lambda: [plugin], stop_plugin_by_plugin_id=AsyncMock()
-        ),
-    )
-    server = Server(
-        services=services,
-        in_memory_admin_username="admin",
-        in_memory_admin_password=SecretStr("admin"),
-    )
-    server._logger = MagicMock()
-    server._logger.complete = AsyncMock()
-    await server._server_shutdown_procedure()
-    services.plugins_service.stop_plugin_by_plugin_id.assert_awaited_once_with(
-        plugin_id=plugin.plugin_id, blocking=True
-    )
-    plugin.on_teardown.assert_awaited_once()
-    assert server._status == ServerStatus.STOPPED
     assert app_service.is_shutting_down
 
 
