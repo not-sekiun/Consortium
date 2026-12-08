@@ -271,3 +271,128 @@ async def test_full_help_needs_no_required_arguments_and_restores_epilog(
     assert "usage:" in captured.out
     assert "Examples:" in captured.out
     assert not captured.err
+
+
+# ---------------------------------------------------------------------------
+# CommandRegistry management & ExtendedHelpAction
+# ---------------------------------------------------------------------------
+
+
+async def test_registry_register_replace_unregister_and_class_instantiation():
+    from consortium.client.repl_interface.autocompletes import Autocomplete
+    from consortium.client.repl_interface.command_registry import CommandRegistry
+
+    class _ManagedCommand(BaseCommand):
+        name = "manage"
+        description = "Initial"
+        autocompletes = {
+            Autocomplete.COMMANDS: None,
+            "target": Autocomplete.AGENT_ID,
+        }
+
+        async def run(self, context):
+            return ContinueSignal()
+
+    registry = CommandRegistry()
+    command = _ManagedCommand()
+    registry.register(command)
+    commands_ref = registry.commands
+    assert commands_ref == {"manage": command}
+    assert registry.get_autocompletes_root() == {
+        "manage": {
+            Autocomplete.COMMANDS: None,
+            "target": {Autocomplete.AGENT_ID: None},
+        }
+    }
+
+    replacement = _ManagedCommand()
+    replacement.description = "Replaced"
+    registry.register(replacement)
+    assert registry.commands is commands_ref
+    assert registry.commands["manage"] is replacement
+
+    registry.unregister("manage")
+    assert registry.commands == {}
+    assert registry.get_autocompletes_root() == {}
+    with pytest.raises(KeyError):
+        registry.unregister("manage")
+
+    first = CommandRegistry([_ManagedCommand])
+    second = CommandRegistry([_ManagedCommand])
+    assert first.commands["manage"] is not second.commands["manage"]
+
+
+async def test_registry_from_registry_unknown_command_and_invalid_specs(capsys):
+    from consortium.client.repl_interface.command_registry import CommandRegistry
+
+    seen = []
+
+    class _RegistryAwareCommand(BaseCommand):
+        name = "aware"
+
+        def __init__(self, command_registry):
+            self.command_registry = command_registry
+            seen.append(command_registry)
+            super().__init__()
+
+        @classmethod
+        def from_registry(cls, command_registry):
+            return cls(command_registry)
+
+        async def run(self, context):
+            return ContinueSignal()
+
+    registry = CommandRegistry([_RegistryAwareCommand])
+    assert seen == [registry]
+    assert registry.commands["aware"].command_registry is registry
+
+    factory = Mock()
+    signal = await registry.dispatch(registry.parse_input_string("missing"), factory)
+    assert isinstance(signal, ContinueSignal)
+    factory.assert_not_called()
+    assert "Command 'missing' not found" in capsys.readouterr().out
+
+    for invalid in (object, "inspect", 123):
+        with pytest.raises(TypeError):
+            registry.register(invalid)
+
+
+def test_extended_help_action_order_double_dash_and_restore(capsys, monkeypatch):
+    from consortium.client.repl_interface.argparse_actions import ExtendedHelpAction
+
+    parser = ArgumentParser(epilog="Brief help")
+    parser.add_argument("value")
+    parser.add_argument("--count", type=int)
+    parser.add_argument(
+        "--help-full",
+        action=ExtendedHelpAction,
+        epilog="Extended examples",
+    )
+
+    with pytest.raises(SystemExit) as raised:
+        parser.parse_args(["--help-full"])
+    assert raised.value.code == 0
+    assert "Extended examples" in capsys.readouterr().out
+
+    with pytest.raises(SystemExit) as raised:
+        parser.parse_args(["--help"])
+    assert raised.value.code == 0
+    normal_out = capsys.readouterr().out
+    assert "Brief help" in normal_out
+    assert "Extended examples" not in normal_out
+
+    with pytest.raises(SystemExit) as raised:
+        parser.parse_args(["--count", "invalid", "--help-full"])
+    assert raised.value.code == 2
+    assert "invalid int value" in capsys.readouterr().err
+
+    parsed = parser.parse_args(["--", "--help-full"])
+    assert parsed.value == "--help-full"
+    assert not hasattr(parsed, "help_full")
+
+    monkeypatch.setattr(
+        parser, "print_help", Mock(side_effect=RuntimeError("rendering"))
+    )
+    with pytest.raises(RuntimeError, match="rendering"):
+        parser.parse_args(["--help-full"])
+    assert parser.epilog == "Brief help"
