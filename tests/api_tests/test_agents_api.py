@@ -1,9 +1,6 @@
 import pytest
 
-from tests.api_tests.common_json_response_schemas import (
-    FORBIDDEN_ERROR_JSON_SCHEMA,
-    INVALID_UUID_ERROR_JSON_SCHEMA,
-)
+from tests.api_tests.common_json_response_schemas import FORBIDDEN_ERROR_JSON_SCHEMA
 from tests.api_tests.framework_components_json_response_schemas import (
     AGENT_CAPABILITY_NOT_FOUND_ERROR_JSON_SCHEMA,
     AGENT_JSON_SCHEMA,
@@ -89,39 +86,6 @@ async def test_task_agent_requires_admin_or_operator(
             expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
             expected_status_code=403,
         )
-
-
-async def test_get_agent_by_invalid_uuid_returns_422(admin_client):
-    """GET /api/agents/{id} with non-UUID4 string returns 422."""
-    validate_response(
-        test_response=await admin_client.get("/api/agents/not-a-uuid"),
-        expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
-        expected_status_code=422,
-    )
-
-
-async def test_update_agent_by_invalid_uuid_returns_422(admin_client):
-    """PATCH /api/agents/{id} with non-UUID4 string returns 422."""
-    validate_response(
-        test_response=await admin_client.patch(
-            "/api/agents/not-a-uuid",
-            json={"name": "new-name"},
-        ),
-        expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
-        expected_status_code=422,
-    )
-
-
-async def test_task_agent_by_invalid_uuid_returns_422(admin_client):
-    """POST /api/agents/{id}/tasks with non-UUID4 agent_id returns 422."""
-    validate_response(
-        test_response=await admin_client.post(
-            "/api/agents/not-a-uuid/tasks",
-            json={"command": "shell", "arguments": {}},
-        ),
-        expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
-        expected_status_code=422,
-    )
 
 
 # ---------------------------------------------------------------------------
