@@ -73,10 +73,13 @@ def _validate_body(test_response: httpx2.Response, model: Any, context: str) -> 
     return parsed
 
 
-# Checks a response against the API's contract: its status code, its body against the
-# server's own response model (`expected_model`, e.g. `AgentModel` or
-# `list[AgentModel]`) or, for an error, the error envelope and its `code`. A body field
-# the model does not declare fails the check, so nothing leaks unnoticed.
+# Checks a response's status code, its body against a server response model
+# (`expected_model`, e.g. `AgentModel` or `list[AgentModel]`) or, for an error, the
+# error envelope and its `code`. The model check is a smoke test, not contract
+# coverage: routes with a return annotation are already validated and filtered by
+# FastAPI against the same model, so it can only fail where a route returns an
+# unfiltered dict or object, or returns something other than the model it documents.
+# There, a body field the model does not declare fails the check.
 def validate_response(
     test_response: httpx2.Response,
     expected_model: Any = None,
