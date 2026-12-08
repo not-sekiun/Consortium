@@ -231,8 +231,12 @@ async def test_subscribe_to_events_batches_new_events_into_one_message(
     )
     sent = await asyncio.wait_for(socket.sent.get(), 1)
     assert sent == {"action": "subscribe", "events": ["EV_ONE", "EV_TWO", "EV_THREE"]}
-    # Handlers must be registered before ack so early events are not dropped.
-    assert api._event_handlers == {"EV_ONE": [h1], "EV_TWO": [h2], "EV_THREE": [h3]}
+    # Handlers must be registered before the ack so early events are not dropped.
+    assert await api.get_all_event_handlers() == {
+        "EV_ONE": [h1],
+        "EV_TWO": [h2],
+        "EV_THREE": [h3],
+    }
     socket.reply()
     await asyncio.wait_for(operation, 1)
     assert socket.sent.empty()
@@ -260,7 +264,7 @@ async def test_subscribe_to_events_only_sends_unsubscribed_events(
     socket.reply()
     await asyncio.wait_for(batch, 1)
     assert socket.sent.empty()
-    assert api._event_handlers == {"EV_ONE": [h1, h2], "EV_TWO": [h3]}
+    assert await api.get_all_event_handlers() == {"EV_ONE": [h1, h2], "EV_TWO": [h3]}
 
 
 async def test_subscribe_to_events_skips_wire_when_empty_or_all_subscribed(
@@ -279,7 +283,7 @@ async def test_subscribe_to_events_skips_wire_when_empty_or_all_subscribed(
 
     await api.subscribe_to_events({"EV_ONE": h2})
     assert socket.sent.empty()
-    assert api._event_handlers == {"EV_ONE": [h1, h2]}
+    assert await api.get_all_event_handlers() == {"EV_ONE": [h1, h2]}
 
 
 async def test_subscribe_to_events_rolls_back_local_mutations_on_wire_failure(
@@ -307,7 +311,7 @@ async def test_subscribe_to_events_rolls_back_local_mutations_on_wire_failure(
         await asyncio.wait_for(batch, 1)
 
     assert socket.sent.empty()
-    assert api._event_handlers == {"EV_ONE": [h1]}
+    assert await api.get_all_event_handlers() == {"EV_ONE": [h1]}
 
 
 async def test_unsubscribe_from_events_batches_only_last_handler_removals(
@@ -334,7 +338,7 @@ async def test_unsubscribe_from_events_batches_only_last_handler_removals(
     socket.reply()
     await asyncio.wait_for(unsub, 1)
     assert socket.sent.empty()
-    assert api._event_handlers == {"EV_SHARED": [h2]}
+    assert await api.get_all_event_handlers() == {"EV_SHARED": [h2]}
 
 
 async def test_unsubscribe_from_events_skips_wire_when_empty_or_shared_only(
@@ -354,7 +358,7 @@ async def test_unsubscribe_from_events_skips_wire_when_empty_or_shared_only(
 
     await api.unsubscribe_from_events({"EV_SHARED": h1})
     assert socket.sent.empty()
-    assert api._event_handlers == {"EV_SHARED": [h2]}
+    assert await api.get_all_event_handlers() == {"EV_SHARED": [h2]}
 
 
 async def test_unsubscribe_from_events_processes_valid_entries_and_raises_first_error(
@@ -379,11 +383,11 @@ async def test_unsubscribe_from_events_processes_valid_entries_and_raises_first_
 
     with pytest.raises(EventTypeNotSubscribedError):
         await asyncio.wait_for(unsub, 1)
-    assert api._event_handlers == {"EV_ONE": [h1]}
+    assert await api.get_all_event_handlers() == {"EV_ONE": [h1]}
 
     with pytest.raises(EventHandlerNotSubscribedError):
         await api.unsubscribe_from_events({"EV_ONE": h2})
-    assert api._event_handlers == {"EV_ONE": [h1]}
+    assert await api.get_all_event_handlers() == {"EV_ONE": [h1]}
 
 
 # ---------------------------------------------------------------------------
@@ -533,10 +537,10 @@ async def test_unknown_callback_cannot_remove_real_subscribers(
     await _subscribe(api, socket, handler)
     if subscriber_count == 2:
         await api.subscribe_to_event("CHANGED", AsyncMock())
-    before = list(api._event_handlers["CHANGED"])
+    before = list(await api.get_event_handlers_by_event_type("CHANGED"))
     with pytest.raises(EventHandlerNotSubscribedError):
         await api.unsubscribe_from_event("CHANGED", AsyncMock())
-    assert api._event_handlers["CHANGED"] == before
+    assert (await api.get_event_handlers_by_event_type("CHANGED")) == before
     assert socket.sent.empty()
 
 

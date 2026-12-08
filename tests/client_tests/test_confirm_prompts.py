@@ -1,8 +1,6 @@
 import asyncio
 import contextlib
 import json
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 from prompt_toolkit.application import create_app_session
@@ -10,19 +8,16 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
 import consortium.client.utils.ui_utils as ui_utils
-from consortium.client.client_session import ClientSession
-from consortium.client.commands.agents_interpreter_commands.agent_task import (
-    TaskCommand,
-)
 from consortium.client.commands.core_commands.alias import AliasCommand
+from consortium.client.interpreters.agents_interpreter import AgentsInterpreter
 from consortium.client.models.alias_models import Alias
 from consortium.client.models.context_models import (
-    ConnectedContext,
     DisconnectedContext,
 )
 from consortium.client.models.interpreter_signal_models import ContinueSignal
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.utils.ui_utils import confirm_yes_no
+from tests.client_tests.conftest import connect_session, typed_input
 
 pytestmark = pytest.mark.anyio
 
@@ -168,71 +163,42 @@ async def test_alias_set_confirmed_overwrites_existing_alias(alias_file):
     }
 
 
-def _make_task_context(command: TaskCommand, args: list[str], rest_api):
-    client_session = object.__new__(ClientSession)
-    client_session.rest_api = rest_api
-    return ConnectedContext(
-        command="task",
-        arguments=args,
-        parsed_args=command.parse_arguments(args),
-        raw_input="task " + " ".join(args),
-        repl_state=ReplState(aliases={}),
-        client_session=client_session,
+# A watch past the limit asks first. It runs at the agents prompt on a session against
+# the in-memory server, the answer typed as the next line.
+async def _watch_task(client_sessions, answer: str) -> None:
+    session = await connect_session(client_sessions)
+    interpreter = AgentsInterpreter(client_session=session, repl_state=ReplState())
+    with typed_input("task watch task-123 --limit 150", answer, "exit"):
+        await asyncio.wait_for(interpreter.run(), 5)
+
+
+async def test_task_watch_high_limit_declined_cancels_without_rest_call(
+    client_sessions, fake_server
+):
+    await _watch_task(client_sessions, "n")
+
+    assert fake_server.calls("GET", "/tasks/task-123") == 0
+
+
+async def test_task_watch_high_limit_confirmed_fetches_task(
+    client_sessions, fake_server
+):
+    fake_server.respond(
+        "GET",
+        "/tasks/task-123",
+        body={
+            "task_id": "task-123",
+            "command": "pwd",
+            "arguments": {},
+            "status": {"state": "SUCCEEDED", "error": None},
+            "datetime_created": "2026-01-01T00:00:00+00:00",
+            "datetime_started": "2026-01-01T00:00:00+00:00",
+            "datetime_completed": "2026-01-01T00:00:01+00:00",
+            "event_log": {"current_progress": None, "total_count": 0, "entries": []},
+        },
     )
 
+    await _watch_task(client_sessions, "y")
 
-async def test_task_watch_high_limit_declined_cancels_without_rest_call():
-    command = TaskCommand()
-    rest_api = SimpleNamespace(get_agent_task_by_task_id=AsyncMock())
-    context = _make_task_context(
-        command, ["watch", "task-123", "--limit", "150"], rest_api
-    )
-
-    with (
-        create_pipe_input() as pipe,
-        create_app_session(input=pipe, output=DummyOutput()),
-    ):
-        pipe.send_text("n\n")
-        signal = await command.run(context)
-
-    assert isinstance(signal, ContinueSignal)
-    rest_api.get_agent_task_by_task_id.assert_not_awaited()
-
-
-async def test_task_watch_high_limit_confirmed_fetches_task():
-    command = TaskCommand()
-    rest_api = SimpleNamespace(
-        get_agent_task_by_task_id=AsyncMock(
-            return_value={
-                "task_id": "task-123",
-                "command": "pwd",
-                "arguments": {},
-                "status": {"state": "SUCCEEDED", "error": None},
-                "datetime_created": "2026-01-01T00:00:00+00:00",
-                "datetime_started": "2026-01-01T00:00:00+00:00",
-                "datetime_completed": "2026-01-01T00:00:01+00:00",
-                "event_log": {
-                    "current_progress": None,
-                    "total_count": 0,
-                    "entries": [],
-                },
-            }
-        )
-    )
-    context = _make_task_context(
-        command, ["watch", "task-123", "--limit", "150"], rest_api
-    )
-
-    with (
-        create_pipe_input() as pipe,
-        create_app_session(input=pipe, output=DummyOutput()),
-    ):
-        pipe.send_text("y\n")
-        signal = await command.run(context)
-
-    assert isinstance(signal, ContinueSignal)
-    rest_api.get_agent_task_by_task_id.assert_awaited_once_with(
-        task_id="task-123",
-        limit=150,
-        offset=None,
-    )
+    assert fake_server.calls("GET", "/tasks/task-123") == 1
+    assert fake_server.bodies("GET", "/tasks/task-123")[0]["params"] == {"limit": 150}

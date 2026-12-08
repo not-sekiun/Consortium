@@ -107,7 +107,9 @@ async def test_queued_commands_echo_in_order_without_creating_a_terminal(termina
 
 async def test_interactive_reads_reuse_session_and_bind_live_toolbar(terminal):
     session, factory, echo, state = terminal
-    reader = _reader()
+    completer = CustomCompleter(lambda: {})
+    toolbar = lambda: HTML("toolbar")  # noqa: E731
+    reader = PromptReader(prompt="> ", completer=completer, toolbar_callback=toolbar)
     session.lines.extend(["help", "alias"])
 
     assert await reader.read_complete_input() == "help"
@@ -115,8 +117,8 @@ async def test_interactive_reads_reuse_session_and_bind_live_toolbar(terminal):
 
     factory.assert_called_once()
     assert factory.call_args.kwargs["message"] == "> "
-    assert factory.call_args.kwargs["completer"] is reader._completer
-    assert factory.call_args.kwargs["bottom_toolbar"] is reader._toolbar_callback
+    assert factory.call_args.kwargs["completer"] is completer
+    assert factory.call_args.kwargs["bottom_toolbar"] is toolbar
     assert factory.call_args.kwargs["complete_while_typing"] is True
     assert state == {"patched": False, "patch_count": 2}
     echo.assert_not_called()
@@ -227,8 +229,8 @@ async def test_shared_history_persists_across_prompt_readers():
         ),
     ],
 )
-def test_dynamic_prompts_escape_xml_special_characters(
-    interpreter_type, focus_kwargs_factory
+async def test_dynamic_prompts_escape_xml_special_characters(
+    terminal, interpreter_type, focus_kwargs_factory
 ):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
@@ -273,9 +275,13 @@ def test_dynamic_prompts_escape_xml_special_characters(
         **focus_kwargs_factory(name, identifier),
     )
 
-    assert isinstance(interpreter.prompt_reader._prompt, HTML)
-    rendered = "".join(
-        text for _, text in to_formatted_text(interpreter.prompt_reader._prompt)
-    )
+    # The prompt is what the terminal is asked to show when a line is read.
+    prompt_session, _, _, _ = terminal
+    prompt_session.lines.append("help")
+    await interpreter.prompt_reader.read_complete_input()
+    shown = prompt_session.messages[0]
+
+    assert isinstance(shown, HTML)
+    rendered = "".join(text for _, text in to_formatted_text(shown))
     assert name in rendered
     assert identifier in rendered
