@@ -49,14 +49,6 @@ async def test_start_and_events_do_not_fetch_until_get_is_requested(completion):
     await store.start()
     await events.emit("AGENT_TASKED", {"task_id": "task-1"})
 
-    assert {
-        "ASSET_CREATED",
-        "ASSET_DELETED",
-        "AGENT_REGISTERED",
-        "AGENT_DEREGISTERED",
-        "AGENT_DELETED",
-        "LISTENER_CREATED",
-    } <= events.handlers.keys()
     for method in (
         "get_all_assets",
         "get_all_artifacts",
@@ -230,7 +222,7 @@ async def test_malformed_completion_snapshots_are_reported_without_publication(
 
 
 async def test_listener_id_and_parameter_sentinels_share_one_fetch(completion):
-    store, rest, events, _ = completion
+    store, rest, _, _ = completion
     rest.get_all_listeners.return_value = [
         {"listener_id": "listener", "parameters": {"port": 80}}
     ]
@@ -245,41 +237,77 @@ async def test_listener_id_and_parameter_sentinels_share_one_fetch(completion):
     assert await store.get(Autocomplete.LISTENER_ID) == ["listener"]
     rest.get_all_listeners.assert_awaited_once()
     assert await store.get(Autocomplete.LISTENER_TEMPLATE_ID) == ["template"]
-    assert {
-        "LISTENER_CREATED",
-        "LISTENER_ADDED",
-        "LISTENER_UPDATED",
-        "LISTENER_REMOVED",
-    } <= events.handlers.keys()
     await store.stop()
 
 
-async def test_agent_and_task_lifecycle_subscriptions_are_complete(completion):
+# Each server event and the completions it must refresh.
+_REFRESHING_EVENTS = [
+    *(
+        (event, Autocomplete.ASSET_ID, "get_all_assets", "resource_id")
+        for event in ("ASSET_CREATED", "ASSET_DELETED")
+    ),
+    *(
+        (event, Autocomplete.ARTIFACT_ID, "get_all_artifacts", "resource_id")
+        for event in ("ARTIFACT_CREATED", "ARTIFACT_DELETED")
+    ),
+    *(
+        (event, Autocomplete.PAYLOAD_ID, "get_all_payloads", "resource_id")
+        for event in ("PAYLOAD_CREATED", "PAYLOAD_DELETED")
+    ),
+    *(
+        (event, Autocomplete.AGENT_ID, "get_all_agents", "agent_id")
+        for event in ("AGENT_REGISTERED", "AGENT_DEREGISTERED", "AGENT_DELETED")
+    ),
+    *(
+        (event, Autocomplete.AGENT_TASK_ID, "get_all_agent_tasks", "task_id")
+        for event in ("AGENT_TASKED", "TASK_DELETED")
+    ),
+    *(
+        (event, Autocomplete.LISTENER_ID, "get_all_listeners", "listener_id")
+        for event in (
+            "LISTENER_CREATED",
+            "LISTENER_ADDED",
+            "LISTENER_UPDATED",
+            "LISTENER_REMOVED",
+        )
+    ),
+    *(
+        (
+            event,
+            Autocomplete.AGENT_GENERATOR_ID,
+            "get_all_agent_generators",
+            "agent_generator_id",
+        )
+        for event in (
+            "AGENT_GENERATOR_CREATED",
+            "AGENT_GENERATOR_ADDED",
+            "AGENT_GENERATOR_UPDATED",
+            "AGENT_GENERATOR_REMOVED",
+        )
+    ),
+    *(
+        (event, Autocomplete.USER_ID, "get_all_users_info", "user_id")
+        for event in ("USER_LOGGED_IN", "USER_LOGGED_OUT")
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("event_type", "sentinel", "fetch_method", "id_key"), _REFRESHING_EVENTS
+)
+async def test_each_event_refreshes_the_completions_it_affects(
+    completion, event_type, sentinel, fetch_method, id_key
+):
     store, rest, events, _ = completion
+    # Rows carry parameters so sources with a parameter sentinel accept them too.
+    getattr(rest, fetch_method).return_value = [{id_key: "before", "parameters": {}}]
     await store.start()
-    assert {
-        "AGENT_REGISTERED",
-        "AGENT_DEREGISTERED",
-        "AGENT_DELETED",
-        "AGENT_TASKED",
-        "TASK_DELETED",
-    } <= events.handlers.keys()
+    assert await store.get(sentinel) == ["before"]
 
-    rest.get_all_agents.return_value = [{"agent_id": "new"}]
-    await events.emit("AGENT_REGISTERED")
-    assert await store.get(Autocomplete.AGENT_ID) == ["new"]
+    getattr(rest, fetch_method).return_value = [{id_key: "after", "parameters": {}}]
+    await events.emit(event_type, {})
 
-    rest.get_all_agents.return_value = []
-    await events.emit("AGENT_DEREGISTERED")
-    assert await store.get(Autocomplete.AGENT_ID) == []
-
-    rest.get_all_agents.return_value = [{"agent_id": "returned"}]
-    await events.emit("AGENT_REGISTERED")
-    assert await store.get(Autocomplete.AGENT_ID) == ["returned"]
-
-    rest.get_all_agents.return_value = []
-    await events.emit("AGENT_DELETED")
-    assert await store.get(Autocomplete.AGENT_ID) == []
+    assert await store.get(sentinel) == ["after"]
     await store.stop()
 
 
@@ -299,9 +327,7 @@ async def test_stop_cancels_all_in_flight_fetches_and_ignores_stale_handlers(
             try:
                 await asyncio.Future()
             finally:
-                cancelled.set() if isinstance(
-                    cancelled, asyncio.Event
-                ) else cancelled.add(name)
+                cancelled.add(name)
 
         return fetch
 
@@ -340,7 +366,6 @@ async def test_user_and_user_account_completion_sources(completion):
     rest.get_all_users_info.return_value = [{"user_id": "user-1"}]
     rest.get_all_user_accounts.return_value = [{"user_account_id": "ua-1"}]
     await store.start()
-    assert {"USER_LOGGED_IN", "USER_LOGGED_OUT"} <= events.handlers.keys()
 
     assert await store.get(Autocomplete.USER_ID) == ["user-1"]
     rest.get_all_users_info.return_value = [
