@@ -1,11 +1,10 @@
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import pytest
 from prompt_toolkit.completion import (
     CompleteEvent,
     Completer,
     Completion,
-    PathCompleter,
 )
 from prompt_toolkit.document import Document
 
@@ -198,13 +197,13 @@ async def test_empty_quoted_branch_is_not_skipped():
     ],
 )
 async def test_path_completion_preserves_quoted_and_escaped_arguments(
-    tmp_path, text, closing_quote, arguments
+    tmp_path, monkeypatch, text, closing_quote, arguments
 ):
     directory = tmp_path / "My Folder"
     directory.mkdir()
     (directory / "file name.txt").touch()
     completer = CustomCompleter(lambda: {"open": None})
-    completer._path_completer = PathCompleter(get_paths=lambda: [str(tmp_path)])
+    monkeypatch.chdir(tmp_path)
     document = Document(text)
 
     completions = await _collect(
@@ -230,8 +229,11 @@ async def test_completion_in_a_quoted_argument_preserves_text_after_the_cursor()
     ['cmd "two words" ', "cmd two\\ words\t", "\tcmd\t'two words'\t"],
 )
 async def test_custom_completer_receives_remaining_document_and_preserves_completion(
-    prefix,
+    prefix, tmp_path, monkeypatch
 ):
+    # A file matching the word under the cursor shows whether path completion also ran.
+    (tmp_path / "second_file.txt").touch()
+    monkeypatch.chdir(tmp_path)
     delegate = _RecordingCompleter()
     subtree = normalize_autocompletes([Autocomplete.AGENT_ID, delegate])
     completer = CustomCompleter(
@@ -242,7 +244,6 @@ async def test_custom_completer_receives_remaining_document_and_preserves_comple
             )
         ),
     )
-    completer._path_completer = Mock(spec=Completer)
     document = Document(
         prefix + "first sec tail", cursor_position=len(prefix + "first sec")
     )
@@ -256,7 +257,6 @@ async def test_custom_completer_receives_remaining_document_and_preserves_comple
     assert delegate.documents[0].cursor_position == len("first sec")
     assert delegate.events == [event]
     assert _apply_completion(document, completions[0]) == prefix + "first second tail"
-    completer._path_completer.get_completions_async.assert_not_called()
 
 
 async def test_custom_completer_is_called_immediately_after_its_command():
@@ -307,11 +307,11 @@ async def test_custom_completer_preserves_literal_whitespace_and_quoting(remaind
     ],
 )
 async def test_while_typing_completes_declared_branches_and_defers_paths_to_tab(
-    tmp_path, text, expected_while_typing
+    tmp_path, monkeypatch, text, expected_while_typing
 ):
     (tmp_path / "two_file.txt").touch()
     completer = CustomCompleter(lambda: {"cmd": _RecordingCompleter(), "path": None})
-    completer._path_completer = PathCompleter(get_paths=lambda: [str(tmp_path)])
+    monkeypatch.chdir(tmp_path)
 
     typing_results = await _collect(
         completer,
@@ -394,6 +394,7 @@ async def test_async_resolver_only_evaluates_sentinels_on_active_branch():
 
 async def test_typing_past_unmatched_parameterized_id_skips_path_fallback_until_tab(
     tmp_path,
+    monkeypatch,
 ):
     (tmp_path / "file.txt").touch()
     completer = CustomCompleter(
@@ -402,7 +403,7 @@ async def test_typing_past_unmatched_parameterized_id_skips_path_fallback_until_
         },
         resolver=AsyncMock(return_value={"listener-1": {"port": None}}),
     )
-    completer._path_completer = PathCompleter(get_paths=lambda: [str(tmp_path)])
+    monkeypatch.chdir(tmp_path)
     document = Document("update unknown-id ")
 
     while_typing = await _collect(

@@ -1,4 +1,3 @@
-import argparse
 from unittest.mock import AsyncMock, MagicMock, Mock
 
 import aiohttp
@@ -6,7 +5,7 @@ import pytest
 from loguru import logger
 from pydantic import SecretStr
 
-from consortium.cli.commands import client as client_command
+from consortium.cli.main import run
 from consortium.client import start_client
 from consortium.client.client_rest_api import RestAPI
 from consortium.client.client_session import ClientSession
@@ -195,7 +194,7 @@ async def test_validation_error_inputs_are_not_logged(
     assert "validation_errors" not in combined
 
 
-async def test_start_client_unhandled_exception_hides_locals(monkeypatch):
+def test_start_client_unhandled_exception_hides_locals(monkeypatch):
     config = ClientConfig(
         username="alice",
         password="super-secret-password",
@@ -225,11 +224,8 @@ async def test_start_client_unhandled_exception_hides_locals(monkeypatch):
     monkeypatch.setattr(start_client.logger, "level", Mock())
     monkeypatch.setattr(start_client.logger, "add", Mock())
 
-    parser = argparse.ArgumentParser()
-    client_command.register_parser(subparsers=parser.add_subparsers())
-    args = parser.parse_args(["client"])
     with pytest.raises(SystemExit) as exc_info:
-        await start_client._start_client(arguments=args)
+        run(argv=["client"])
 
     assert exc_info.value.code == 1
     print_exception.assert_called_once_with(show_locals=False)
