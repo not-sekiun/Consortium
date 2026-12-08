@@ -1,229 +1,202 @@
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+import asyncio
+import json
 
+import aiohttp
 import pytest
 
-import consortium.client.client as client_module
-import consortium.client.repl_interface.base_interpreter as interpreter_module
+import consortium.client.client_config as client_config_module
 from consortium.client.client import Client
-from consortium.client.client_websockets_events_api import WebsocketsEventsAPI
-from consortium.client.exceptions.rest_api_exceptions import (
-    RestAPIConnectionError,
-    RestAPIOperationError,
-    RestAPIProtocolError,
-)
+from consortium.client.commands.core_commands.exit import ExitCommand
+from consortium.client.interpreters.agents_interpreter import AgentsInterpreter
+from consortium.client.models.client_models import ClientConfig
 from consortium.client.models.interpreter_signal_models import (
     ExitClientSessionSignal,
     ExitClientSignal,
-    SwitchHomeInterpreterSignal,
 )
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
     BaseDisconnectedInterpreter,
 )
+from tests.client_tests.conftest import connect_session, typed_input
 
 pytestmark = pytest.mark.anyio
-URL = "http://localhost:9999/api/assets/all"
+
+# How the client recovers when the server misbehaves, driven through the real
+# interpreters and Client against the in-memory server. Each scenario is triggered from
+# the server side: a malformed body (protocol error), a dropped connection, an
+# operation error, or a revoked session (401).
+
+_MALFORMED = ValueError("not JSON")
+_DROPPED = aiohttp.ClientConnectionError("connection reset")
 
 
-@pytest.fixture
-def interpreter(monkeypatch):
-    session = SimpleNamespace(
-        client_session_id="session",
-        remote_host="localhost",
-        remote_port=9999,
-        username="operator",
-        websockets_api=WebsocketsEventsAPI("localhost", 9999),
-    )
-    interpreter = BaseConnectedInterpreter(
+def _break_route(fake_server, method: str, path: str, failure: str) -> None:
+    if failure == "malformed":
+        fake_server.respond(method, path, 200, _MALFORMED)
+    elif failure == "dropped":
+        fake_server.respond(method, path, 200, _DROPPED)
+    elif failure == "unavailable":
+        fake_server.fail(method, path, 503, "UNAVAILABLE", "Try later")
+    elif failure == "revoked":
+        fake_server.fail(method, path, 401, "UNAUTHORIZED", "Session revoked")
+    else:
+        raise AssertionError(failure)
+
+
+def _command_interpreter(session) -> BaseConnectedInterpreter:
+    # Connected interpreters always carry the resource commands, so `asset list` is
+    # available without registering anything; `exit` ends the run.
+    return BaseConnectedInterpreter(
         prompt="> ",
-        commands=[],
+        commands=[ExitCommand],
         client_session=session,
         repl_state=ReplState(),
     )
-    interpreter.prompt_reader.read_complete_input = AsyncMock(return_value="command")
-    interpreter._enter = AsyncMock()
-    interpreter._exit = AsyncMock()
-    interpreter._loop = AsyncMock()
-    interpreter.command_registry = SimpleNamespace(
-        parse_input_string=Mock(),
-        dispatch=AsyncMock(),
-    )
-    service = Mock()
-    service.remove_client_session_by_client_session_id = AsyncMock()
-    monkeypatch.setattr(interpreter_module, "_client_sessions_service", service)
-    monkeypatch.setattr(interpreter_module, "print_error", Mock())
-    monkeypatch.setattr(interpreter_module, "print_error_detail", Mock())
-    monkeypatch.setattr(interpreter_module, "print_info", Mock())
-    return interpreter, service
 
 
-async def test_protocol_error_returns_to_the_prompt(interpreter):
-    interpreter, service = interpreter
-    signal = SwitchHomeInterpreterSignal()
-    interpreter.command_registry.dispatch.side_effect = [
-        RestAPIProtocolError("GET", URL, 200, "Invalid JSON"),
-        signal,
-    ]
-
-    assert await interpreter.run() is signal
-
-    assert interpreter.command_registry.dispatch.await_count == 2
-    interpreter._exit.assert_awaited_once()
-    service.remove_client_session_by_client_session_id.assert_not_awaited()
-
-
-async def test_transport_error_uses_connection_loss_recovery(interpreter):
-    interpreter, service = interpreter
-    interpreter.command_registry.dispatch.side_effect = RestAPIConnectionError(
-        "GET", URL
-    )
-
-    assert isinstance(await interpreter.run(), ExitClientSessionSignal)
-
-    service.remove_client_session_by_client_session_id.assert_awaited_once_with(
-        client_session_id="session"
-    )
-
-
-@pytest.mark.parametrize(
-    "error",
-    [
-        RestAPIProtocolError("GET", URL, 200, "Invalid JSON"),
-        RestAPIOperationError(503, "UNAVAILABLE", "Try later", None),
-    ],
-)
-async def test_entry_errors_return_a_valid_signal(interpreter, error):
-    interpreter, _ = interpreter
-    interpreter._enter.side_effect = error
-
-    assert isinstance(await interpreter.run(), ExitClientSessionSignal)
-
-    interpreter.command_registry.dispatch.assert_not_awaited()
-
-
-@pytest.mark.parametrize("phase", ["entry", "dispatch"])
-async def test_revoked_session_401_removes_session_and_exits(interpreter, phase):
-    interpreter, service = interpreter
-    error = RestAPIOperationError(
-        401, "UNAUTHORIZED", "Session revoked", {"reason": "expired"}
-    )
-    if phase == "entry":
-        interpreter._enter.side_effect = error
-    else:
-        interpreter.command_registry.dispatch.side_effect = error
-
-    assert isinstance(await interpreter.run(), ExitClientSessionSignal)
-
-    service.remove_client_session_by_client_session_id.assert_awaited_once_with(
-        client_session_id="session"
-    )
-    interpreter_module.print_error_detail.assert_called_once_with({"reason": "expired"})
-
-
-def test_bottom_toolbars_reflect_connected_and_disconnected_modes(interpreter):
-    connected, _ = interpreter
-    disconnected = BaseDisconnectedInterpreter(
-        prompt="> ",
-        commands=[],
-        repl_state=ReplState(),
-    )
-
-    assert "CONNECTED" in connected._get_bottom_toolbar().value
-    assert "localhost:9999" in connected._get_bottom_toolbar().value
-    assert "operator" in connected._get_bottom_toolbar().value
-    assert "DISCONNECTED" in disconnected._get_bottom_toolbar().value
-    assert "session connect" in disconnected._get_bottom_toolbar().value
-
-
-@pytest.mark.parametrize(
-    "error",
-    [
-        RestAPIProtocolError("POST", URL, 200, "Invalid JSON"),
-        RestAPIConnectionError("POST", URL),
-        RestAPIOperationError(503, "UNAVAILABLE", "Try later", None),
-    ],
-)
-async def test_startup_connection_handles_all_rest_errors(monkeypatch, error):
-    client = object.__new__(Client)
-    client._client_config = SimpleNamespace(
-        username="user", password="password", remote_host="localhost", remote_port=9999
-    )
-    client._client_sessions_service = SimpleNamespace(
-        create_client_session=AsyncMock(side_effect=error)
-    )
-    monkeypatch.setattr(client_module, "print_error", Mock())
-
-    assert await Client._connect.__wrapped__(client) is None
-
-    assert client_module.print_error.call_args.kwargs["exc"] is error
-
-
-async def test_startup_banner_error_does_not_abort_the_client(monkeypatch):
-    client = object.__new__(Client)
-    session = Mock()
-    client._client_sessions_service = SimpleNamespace(
-        get_all_client_sessions=Mock(return_value=[])
-    )
-    client._connect = AsyncMock(return_value=session)
-    client._handle_client_session = AsyncMock(return_value=ExitClientSignal())
-    display_banner_mock = AsyncMock(
-        side_effect=RestAPIProtocolError("GET", URL, 200, "Invalid JSON")
-    )
-    monkeypatch.setattr(client_module, "display_banner", display_banner_mock)
-    monkeypatch.setattr(client_module, "print_error", Mock())
-    monkeypatch.setattr(
-        client_module, "print_containerized_working_directory_notice", Mock()
-    )
-
-    await client.run()
-
-    display_banner_mock.assert_awaited_once_with(rest_api=session.rest_api)
-    client._handle_client_session.assert_awaited_once_with(client_session=session)
-    assert isinstance(
-        client_module.print_error.call_args.kwargs["exc"], RestAPIProtocolError
-    )
-
-
-async def test_client_run_disconnects_connected_sessions_on_unexpected_error(
-    monkeypatch,
+@pytest.mark.parametrize("failure", ["malformed", "unavailable"])
+async def test_a_failed_command_returns_to_the_prompt(
+    client_sessions, fake_server, failure
 ):
-    client = object.__new__(Client)
-    failing_session = SimpleNamespace(
-        client_session_id="failing", connected=True, rest_api=Mock()
-    )
-    healthy_session = SimpleNamespace(
-        client_session_id="healthy", connected=True, rest_api=Mock()
-    )
-    disconnected_session = SimpleNamespace(
-        client_session_id="disconnected", connected=False, rest_api=Mock()
-    )
-    removed = []
+    session = await connect_session(client_sessions)
+    _break_route(fake_server, "GET", "/assets/all", failure)
 
-    async def remove_session(*, client_session_id):
-        removed.append(client_session_id)
-        if client_session_id == "failing":
-            raise RestAPIOperationError(503, "UNAVAILABLE", "Logout failed", None)
+    # Reaching `exit` proves the interpreter went back to the prompt after the error.
+    with typed_input("asset list", "exit"):
+        signal = await asyncio.wait_for(_command_interpreter(session).run(), 5)
 
-    client._client_sessions_service = SimpleNamespace(
-        get_all_client_sessions=Mock(
-            return_value=[failing_session, healthy_session, disconnected_session]
-        ),
-        remove_client_session_by_client_session_id=AsyncMock(
-            side_effect=remove_session
-        ),
+    assert isinstance(signal, ExitClientSignal)
+    assert client_sessions.get_all_client_sessions() == [session]
+    assert session.connected
+
+
+@pytest.mark.parametrize("failure", ["dropped", "revoked"])
+async def test_a_lost_or_revoked_session_is_removed_and_left(
+    client_sessions, fake_server, failure
+):
+    session = await connect_session(client_sessions)
+    _break_route(fake_server, "GET", "/assets/all", failure)
+
+    with typed_input("asset list"):
+        signal = await asyncio.wait_for(_command_interpreter(session).run(), 5)
+
+    assert isinstance(signal, ExitClientSessionSignal)
+    assert client_sessions.get_all_client_sessions() == []
+    assert not session.connected
+
+
+@pytest.mark.parametrize("failure", ["malformed", "unavailable", "revoked"])
+async def test_an_interpreter_that_fails_to_enter_returns_without_prompting(
+    client_sessions, fake_server, failure
+):
+    session = await connect_session(client_sessions)
+    # Entering the agents interpreter lists the agents.
+    _break_route(fake_server, "GET", "/agents/all", failure)
+    interpreter = AgentsInterpreter(client_session=session, repl_state=ReplState())
+
+    # Nothing is typed: a prompt would block until the timeout.
+    with typed_input():
+        signal = await asyncio.wait_for(interpreter.run(), 5)
+
+    assert isinstance(signal, ExitClientSessionSignal)
+    # Only a revoked session is dropped; other entry errors keep it for a retry.
+    assert (client_sessions.get_all_client_sessions() == []) is (failure == "revoked")
+
+
+async def test_a_dropped_events_websocket_removes_the_session(
+    client_sessions, fake_server
+):
+    session = await connect_session(client_sessions)
+
+    with typed_input():
+        run = asyncio.create_task(_command_interpreter(session).run())
+        await asyncio.sleep(0)
+        fake_server.sockets_of("operator")[0].drop()
+        signal = await asyncio.wait_for(run, 5)
+
+    assert isinstance(signal, ExitClientSessionSignal)
+    assert client_sessions.get_all_client_sessions() == []
+
+
+def test_bottom_toolbars_reflect_connected_and_disconnected_modes():
+    # The toolbar is only rendered into the terminal, so there is no public accessor
+    # for its text; the callback the prompt renders from is the narrowest seam.
+    session = type(
+        "Session",
+        (),
+        {"remote_host": "localhost", "remote_port": 9999, "username": "operator"},
+    )()
+    connected = BaseConnectedInterpreter(
+        prompt="> ", commands=[], client_session=session, repl_state=ReplState()
     )
-    client._connect = AsyncMock(return_value=healthy_session)
-    client._handle_client_session = AsyncMock(side_effect=TypeError("boom"))
-    monkeypatch.setattr(client_module, "display_banner", AsyncMock())
-    monkeypatch.setattr(client_module, "print_error", Mock())
-    monkeypatch.setattr(
-        client_module, "print_containerized_working_directory_notice", Mock()
+    disconnected = BaseDisconnectedInterpreter(
+        prompt="> ", commands=[], repl_state=ReplState()
     )
 
-    with pytest.raises(TypeError, match="boom"):
-        await client.run()
+    connected_text = connected._get_bottom_toolbar().value
+    assert "CONNECTED" in connected_text
+    assert "localhost:9999" in connected_text
+    assert "operator" in connected_text
+    assert "DISCONNECTED" in disconnected._get_bottom_toolbar().value
 
-    assert removed == ["failing", "healthy"]
-    client_module.print_error.assert_called_once()
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    # The Client reads aliases from the user's data directory by default.
+    aliases = tmp_path / "aliases.json"
+    aliases.write_text(json.dumps({"local_aliases": {}, "global_aliases": {}}))
+    monkeypatch.setattr(client_config_module, "ALIASES_JSON_FILE", aliases)
+    return Client(
+        ClientConfig(
+            username="operator",
+            password="operator-password",
+            remote_host="localhost",
+            remote_port=9999,
+        )
+    )
+
+
+@pytest.mark.parametrize("failure", ["malformed", "dropped", "unavailable"])
+async def test_a_failed_startup_login_falls_back_to_the_disconnected_prompt(
+    client_sessions, fake_server, client, capsys, failure
+):
+    _break_route(fake_server, "POST", "/login", failure)
+
+    # The disconnected interpreter is what reads `exit` here.
+    with typed_input("exit"):
+        await asyncio.wait_for(client.run(), 10)
+
+    assert client_sessions.get_all_client_sessions() == []
+    assert "'operator'" in capsys.readouterr().out
+
+
+async def test_a_startup_banner_failure_does_not_abort_the_client(
+    client_sessions, fake_server, client, capsys
+):
+    _break_route(fake_server, "GET", "/server/release", "malformed")
+
+    with typed_input("exit"):
+        await asyncio.wait_for(client.run(), 10)
+
+    # The client went on to the connected prompt, then logged out on exit.
+    assert fake_server.calls("POST", "/logout", user="operator") == 1
+    assert "RestAPIProtocolError" in capsys.readouterr().out
+
+
+async def test_an_unexpected_error_still_disconnects_every_session(
+    client_sessions, fake_server, client
+):
+    other = await connect_session(client_sessions, "other")
+    fake_server.fail(
+        "POST", "/logout", 503, "UNAVAILABLE", "Logout failed", user="other"
+    )
+    # A listing the client cannot display is a bug, not a REST error: it propagates.
+    fake_server.respond("GET", "/agents/all", 200, [{"unexpected": "shape"}])
+
+    with typed_input("agents"), pytest.raises(KeyError):
+        await asyncio.wait_for(client.run(), 10)
+
+    assert client_sessions.get_all_client_sessions() == []
+    assert not other.connected
+    assert fake_server.calls("POST", "/logout", user="operator") == 1

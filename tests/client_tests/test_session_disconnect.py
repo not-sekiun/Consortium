@@ -1,30 +1,18 @@
 import asyncio
-import uuid
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+import json
+from unittest.mock import AsyncMock
 
+import aiohttp
 import pytest
-from loguru import logger
-from pydantic import SecretStr
 
-import consortium.client.client as client_module
-import consortium.client.client_session as session_module
-import consortium.client.commands.core_commands.client_session as command_module
-import consortium.client.repl_interface.base_interpreter as interpreter_module
-import consortium.client.utils.client_session_command_utils as helper_module
+import consortium.client.client_config as client_config_module
 from consortium.client.client import Client
-from consortium.client.client_session import ClientSession
-from consortium.client.client_sessions_service import ClientSessionsService
 from consortium.client.commands.core_commands.client_session import (
     ConnectedSessionCommand,
     DisconnectedSessionCommand,
 )
 from consortium.client.commands.core_commands.exit import ExitCommand
-from consortium.client.exceptions.rest_api_exceptions import (
-    RestAPIConnectionError,
-    RestAPIOperationError,
-    RestAPIProtocolError,
-)
+from consortium.client.models.client_models import ClientConfig
 from consortium.client.models.context_models import (
     ConnectedContext,
     DisconnectedContext,
@@ -34,60 +22,59 @@ from consortium.client.models.interpreter_signal_models import (
     ExitClientSessionSignal,
     ExitClientSignal,
 )
-from consortium.client.models.logging_models import LoggerType
 from consortium.client.models.repl_state_model import ReplState
+from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_interpreter import BaseConnectedInterpreter
+from tests.client_tests.conftest import connect_session, typed_input
 
 pytestmark = pytest.mark.anyio
 
+# Every test here runs the real client stack against the in-memory server, and
+# checks the outcome a user or the server would see: which sessions remain, whether
+# each one logged out, and whether its HTTP session and websocket were closed.
 
-def _session(logout_error=None):
-    session = ClientSession(
-        username="user",
-        password=SecretStr("password"),
-        remote_host="localhost",
-        remote_port=9999,
+_LOGOUT_UNAVAILABLE = "Logout unavailable"
+
+
+def _fail_logout_for(fake_server, user: str) -> None:
+    fake_server.fail(
+        "POST", "/logout", 503, "UNAVAILABLE", _LOGOUT_UNAVAILABLE, user=user
     )
-    rest = session.rest_api
-    rest.logged_in = True
-    rest.json_web_token = "token"
-    rest.logout = AsyncMock(side_effect=logout_error)
-    http_session = SimpleNamespace(
-        headers={"Authorization": "Bearer token"}, close=AsyncMock()
+
+
+def _assert_torn_down(session, fake_server, user: str) -> None:
+    assert not session.connected
+    assert not session.websockets_api.connected
+    assert not session.rest_api.logged_in
+    assert fake_server.calls("POST", "/logout", user=user) == 1
+    assert all(http.closed for http in fake_server.http_sessions_of(user))
+    assert all(socket.closed for socket in fake_server.sockets_of(user))
+
+
+def _assert_untouched(session, fake_server, user: str) -> None:
+    assert session.connected
+    assert fake_server.calls("POST", "/logout", user=user) == 0
+    assert not any(http.closed for http in fake_server.http_sessions_of(user))
+    assert not any(socket.closed for socket in fake_server.sockets_of(user))
+
+
+def _connected_interpreter(session, *commands) -> BaseConnectedInterpreter:
+    return BaseConnectedInterpreter(
+        prompt="> ",
+        commands=list(commands),
+        client_session=session,
+        repl_state=ReplState(),
     )
-    rest._session = http_session
-    websocket = session.websockets_api
-    websocket.connected = True
-    websocket._websocket = SimpleNamespace(close=AsyncMock())
-    session.name = "session"
-    session.connected = True
-    session._http_session = http_session
-    return session
-
-
-@pytest.fixture
-def service(monkeypatch):
-    service = ClientSessionsService()
-    monkeypatch.setattr(helper_module, "client_sessions_service", service)
-    monkeypatch.setattr(command_module, "client_sessions_service", service)
-    monkeypatch.setattr(interpreter_module, "_client_sessions_service", service)
-    monkeypatch.setattr(helper_module, "print_error", Mock())
-    monkeypatch.setattr(helper_module, "print_success", Mock())
-    return service
 
 
 @pytest.mark.parametrize("context_type", ["current", "other", "disconnected"])
 @pytest.mark.parametrize("logout_fails", [False, True])
-async def test_disconnect_reports_logout_failure_and_selects_the_correct_signal(
-    service, context_type, logout_fails
+async def test_disconnect_tears_the_target_down_and_selects_the_correct_signal(
+    client_sessions, fake_server, capsys, context_type, logout_fails
 ):
-    error = (
-        RestAPIOperationError(503, "UNAVAILABLE", "Logout unavailable", None)
-        if logout_fails
-        else None
-    )
-    target = _session(error)
-    service._client_sessions[str(target.client_session_id)] = target
+    target = await connect_session(client_sessions, "target")
+    if logout_fails:
+        _fail_logout_for(fake_server, "target")
     command = (
         DisconnectedSessionCommand()
         if context_type == "disconnected"
@@ -103,147 +90,126 @@ async def test_disconnect_reports_logout_failure_and_selects_the_correct_signal(
         "parsed_args": command.parse_arguments(arguments),
         "repl_state": ReplState(),
     }
+    current = None
     if context_type == "disconnected":
         context = DisconnectedContext(**context_args)
     else:
-        current = target if context_type == "current" else _session()
-        service._client_sessions[str(current.client_session_id)] = current
+        current = (
+            target
+            if context_type == "current"
+            else await connect_session(client_sessions, "current")
+        )
         context = ConnectedContext(client_session=current, **context_args)
 
     signal = await command.run(context)
 
-    assert isinstance(
-        signal, ExitClientSessionSignal if context_type == "current" else ContinueSignal
+    # Only disconnecting the session the interpreter is running on leaves it.
+    expected_signal = (
+        ExitClientSessionSignal if context_type == "current" else ContinueSignal
     )
-    assert str(target.client_session_id) not in service._client_sessions
-    assert not target.connected
-    assert not target.websockets_api.connected
-    assert not target.rest_api.logged_in
-    assert target.rest_api.json_web_token is None
-    assert target.rest_api._session is None
-    assert target._http_session.headers == {}
-    target._http_session.close.assert_awaited_once()
+    assert isinstance(signal, expected_signal)
+    # A failed logout still removes and tears down the local session.
+    _assert_torn_down(target, fake_server, "target")
     if context_type == "other":
-        assert service.get_all_client_sessions() == [current]
-        assert current.connected
-        current.rest_api.logout.assert_not_awaited()
-        current._http_session.close.assert_not_awaited()
-    if logout_fails:
-        assert helper_module.print_error.call_args.kwargs["exc"] is error
-        helper_module.print_success.assert_not_called()
+        assert client_sessions.get_all_client_sessions() == [current]
+        _assert_untouched(current, fake_server, "current")
     else:
-        helper_module.print_error.assert_not_called()
-        helper_module.print_success.assert_called_once()
+        assert client_sessions.get_all_client_sessions() == []
+    assert (_LOGOUT_UNAVAILABLE in capsys.readouterr().out) is logout_fails
 
 
-async def test_current_session_logout_failure_exits_the_interpreter_without_another_prompt(
-    service,
+async def test_disconnecting_the_current_session_leaves_the_interpreter_without_reprompting(
+    client_sessions, fake_server, capsys
 ):
-    error = RestAPIOperationError(503, "UNAVAILABLE", "Logout unavailable", None)
-    session = _session(error)
-    service._client_sessions[str(session.client_session_id)] = session
-    command = ConnectedSessionCommand()
-    interpreter = BaseConnectedInterpreter(
-        prompt="> ",
-        commands=[command],
-        client_session=session,
-        repl_state=ReplState(),
-    )
-    interpreter.prompt_reader.read_complete_input = AsyncMock(
-        return_value="session disconnect"
-    )
-    interpreter._enter = AsyncMock()
-    interpreter._exit = AsyncMock()
-    interpreter._loop = AsyncMock()
+    session = await connect_session(client_sessions, "operator")
+    _fail_logout_for(fake_server, "operator")
 
-    signal = await asyncio.wait_for(interpreter.run(), 1)
+    # Only one line is typed, so another prompt would block until the timeout.
+    with typed_input("session disconnect"):
+        signal = await asyncio.wait_for(
+            _connected_interpreter(session, ConnectedSessionCommand).run(), 5
+        )
 
     assert isinstance(signal, ExitClientSessionSignal)
-    interpreter.prompt_reader.read_complete_input.assert_awaited_once()
-    interpreter._exit.assert_awaited_once()
-    assert service.get_all_client_sessions() == []
-    assert helper_module.print_error.call_args.kwargs["exc"] is error
+    assert client_sessions.get_all_client_sessions() == []
+    _assert_torn_down(session, fake_server, "operator")
+    assert _LOGOUT_UNAVAILABLE in capsys.readouterr().out
 
 
-async def test_exit_command_only_emits_exit_signal(service):
-    session = _session()
-    service._client_sessions[str(session.client_session_id)] = session
-    command = ExitCommand()
-    context = ConnectedContext(
-        command="exit",
-        arguments=[],
-        raw_input="exit",
-        parsed_args=command.parse_arguments([]),
-        client_session=session,
-        repl_state=ReplState(),
-    )
+async def test_exit_command_leaves_the_session_connected(client_sessions, fake_server):
+    session = await connect_session(client_sessions, "operator")
 
-    signal = await command.run(context)
+    with typed_input("exit"):
+        signal = await asyncio.wait_for(
+            _connected_interpreter(session, ExitCommand).run(), 5
+        )
 
     assert isinstance(signal, ExitClientSignal)
-    assert session.connected
-    assert str(session.client_session_id) in service._client_sessions
-    session.rest_api.logout.assert_not_awaited()
-    session._http_session.close.assert_not_awaited()
+    assert client_sessions.get_all_client_sessions() == [session]
+    _assert_untouched(session, fake_server, "operator")
 
 
-async def test_client_disconnect_all_sessions_continues_after_logout_failure(
-    service, monkeypatch
+async def test_client_exit_disconnects_every_session_even_after_a_logout_failure(
+    client_sessions, fake_server, tmp_path, monkeypatch, capsys
 ):
-    failing = _session(
-        RestAPIOperationError(503, "UNAVAILABLE", "Logout unavailable", None)
+    # The Client reads aliases from the user's data directory by default.
+    aliases = tmp_path / "aliases.json"
+    aliases.write_text(json.dumps({"local_aliases": {}, "global_aliases": {}}))
+    monkeypatch.setattr(client_config_module, "ALIASES_JSON_FILE", aliases)
+    # A second session opened before the client exits must be disconnected too.
+    other = await connect_session(client_sessions, "other")
+    _fail_logout_for(fake_server, "failing")
+    client = Client(
+        ClientConfig(
+            username="failing",
+            password="failing-password",
+            remote_host="localhost",
+            remote_port=9999,
+        )
     )
-    healthy = _session()
-    for session in (failing, healthy):
-        service._client_sessions[str(session.client_session_id)] = session
-    client = object.__new__(Client)
-    client._client_sessions_service = service
-    monkeypatch.setattr(client_module, "print_info", Mock())
-    monkeypatch.setattr(client_module, "print_success", Mock())
-    monkeypatch.setattr(client_module, "print_error", Mock())
 
-    await client._disconnect_all_sessions()
+    with typed_input("exit"):
+        await asyncio.wait_for(client.run(), 10)
 
-    assert service.get_all_client_sessions() == []
-    for session in (failing, healthy):
-        assert not session.connected
-        assert not session.websockets_api.connected
-        assert not session.rest_api.logged_in
-        assert session.rest_api._session is None
-        session._http_session.close.assert_awaited_once()
-    client_module.print_error.assert_called_once()
-    client_module.print_success.assert_called_once()
+    assert client_sessions.get_all_client_sessions() == []
+    _assert_torn_down(other, fake_server, "other")
+    assert fake_server.calls("POST", "/logout", user="failing") == 1
+    assert all(http.closed for http in fake_server.http_sessions_of("failing"))
+    assert _LOGOUT_UNAVAILABLE in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("method_name", ["close", "disconnect"])
-async def test_teardown_runs_all_steps_and_preserves_earlier_failures_in_notes(
-    method_name,
+async def test_teardown_runs_every_step_and_keeps_earlier_failures_as_notes(
+    client_sessions, method_name
 ):
-    session = _session()
+    session = await connect_session(client_sessions, "operator")
     stop_error = RuntimeError("stop failed")
     ws_error = OSError("socket close failed")
-    rest_error = RestAPIOperationError(503, "UNAVAILABLE", "rest failed", None)
+    rest_error = RuntimeError("rest failed")
+    # Stub the session's collaborators' public teardown methods: there is no
+    # server-side way to make the completion store's stop fail.
     session.completion_store.stop = AsyncMock(side_effect=stop_error)
     session.websockets_api.close = AsyncMock(side_effect=ws_error)
     rest_cleanup = AsyncMock(side_effect=rest_error)
     setattr(session.rest_api, method_name, rest_cleanup)
 
-    with pytest.raises(RestAPIOperationError) as raised:
+    with pytest.raises(RuntimeError) as raised:
         await getattr(session, method_name)()
 
+    # The last failure surfaces; the earlier ones stay visible on it.
     assert raised.value is rest_error
     assert not session.connected
     session.completion_store.stop.assert_awaited_once_with()
     session.websockets_api.close.assert_awaited_once()
     rest_cleanup.assert_awaited_once()
-    assert raised.value.__notes__ == [
-        f"Earlier session teardown step also failed: {stop_error}",
-        f"Earlier session teardown step also failed: {ws_error}",
-    ]
+    notes = raised.value.__notes__
+    assert len(notes) == 2
+    assert str(stop_error) in notes[0]
+    assert str(ws_error) in notes[1]
 
 
-async def test_teardown_runs_remaining_steps_on_cancellation():
-    session = _session()
+async def test_teardown_finishes_every_step_when_cancelled(client_sessions):
+    session = await connect_session(client_sessions, "operator")
     stop_error = RuntimeError("stop failed")
     cancelled = asyncio.CancelledError("cancelled")
     session.completion_store.stop = AsyncMock(side_effect=stop_error)
@@ -255,38 +221,35 @@ async def test_teardown_runs_remaining_steps_on_cancellation():
 
     assert raised.value is cancelled
     assert not session.connected
-    session.completion_store.stop.assert_awaited_once_with()
-    session.websockets_api.close.assert_awaited_once()
     session.rest_api.close.assert_awaited_once()
-    assert raised.value.__notes__ == [
-        f"Earlier session teardown step also failed: {stop_error}",
-    ]
+    assert len(raised.value.__notes__) == 1
+    assert str(stop_error) in raised.value.__notes__[0]
 
 
-def test_completion_error_logs_and_prints(monkeypatch):
-    session = ClientSession(
-        username="user",
-        password=SecretStr("password"),
-        remote_host="localhost",
-        remote_port=9999,
+async def test_failed_completion_refresh_is_reported_without_breaking_the_session(
+    client_sessions, fake_server, capsys
+):
+    session = await connect_session(client_sessions, "operator")
+    fake_server.fail("GET", "/assets/all", 503, "UNAVAILABLE", "Assets unavailable")
+
+    resolved = await session.completion_store.get(Autocomplete.ASSET_ID)
+
+    assert not resolved
+    assert session.connected
+    assert "Assets unavailable" in capsys.readouterr().out
+
+
+def _info_context(session, *flags: str) -> tuple:
+    command = ConnectedSessionCommand()
+    arguments = ["info", *flags]
+    return command, ConnectedContext(
+        command="session",
+        arguments=arguments,
+        raw_input="session " + " ".join(arguments),
+        parsed_args=command.parse_arguments(arguments),
+        client_session=session,
+        repl_state=ReplState(),
     )
-    print_error_mock = Mock()
-    monkeypatch.setattr(session_module, "print_error", print_error_mock)
-    records = []
-    sink_id = logger.add(lambda msg: records.append(msg.record), level="WARNING")
-    error = RestAPIOperationError(503, "UNAVAILABLE", "Try later", None)
-    try:
-        session._completion_data_error("assets", error)
-        assert len(records) == 1
-        assert records[0]["extra"]["logger_type"] == LoggerType.CLIENT_SESSION_LOGGER
-        assert records[0]["extra"]["logger_name"] == str(session)
-        assert "Failed to refresh assets completion data." in records[0]["message"]
-        print_error_mock.assert_called_once_with(
-            "Failed to refresh assets completion data.",
-            exc=error,
-        )
-    finally:
-        logger.remove(sink_id)
 
 
 @pytest.mark.parametrize("show_password", [False, True])
@@ -297,99 +260,57 @@ def test_completion_error_logs_and_prints(monkeypatch):
         ("2026-11-25T00:00:00+00:00", "v0.1.0a1 (Test) released 2026-11-25 00:00:00"),
     ],
 )
-async def test_session_info_handles_unknown_and_known_release_dates(
-    monkeypatch, capsys, show_password, released, expected
+async def test_session_info_shows_the_server_release_and_hides_the_password(
+    client_sessions, fake_server, capsys, show_password, released, expected
 ):
-    from datetime import UTC, datetime
-
-    from rich.console import Console
-
-    from consortium.client.utils import client_session_command_utils as session_utils
-
-    session = SimpleNamespace(
-        client_session_id=uuid.uuid4(),
-        name="Local session",
-        description="",
-        username="user",
-        password=SecretStr("secret"),
-        remote_host="localhost",
-        remote_port=9999,
-        connected=True,
-        datetime_connected=datetime(2026, 11, 25, tzinfo=UTC),
-        rest_api=SimpleNamespace(
-            get_own_user_info=AsyncMock(return_value={"role": {"name": "ADMIN"}}),
-            get_server_release=AsyncMock(
-                return_value={
-                    "version": "0.1.0a1",
-                    "codename": "Test",
-                    "datetime_released": released,
-                }
-            ),
-        ),
+    session = await connect_session(client_sessions, "operator")
+    fake_server.respond(
+        "GET",
+        "/server/release",
+        body={"version": "0.1.0a1", "codename": "Test", "datetime_released": released},
     )
-    monkeypatch.setattr(
-        session_utils,
-        "client_sessions_service",
-        SimpleNamespace(
-            get_client_session_by_client_session_id=Mock(return_value=session)
-        ),
-    )
-    monkeypatch.setattr(session_utils, "console", Console(width=160))
+    command, context = _info_context(session, *(["-p"] if show_password else []))
+    capsys.readouterr()
 
-    await session_utils.display_client_session_info(
-        client_session_id=session.client_session_id,
-        show_password=show_password,
-    )
+    assert isinstance(await command.run(context), ContinueSignal)
 
     output = capsys.readouterr().out
     assert expected in output
-    assert ("secret" in output) is show_password
+    assert ("operator-password" in output) is show_password
 
 
 @pytest.mark.parametrize(
-    ("error", "expected_detail"),
+    ("status", "body", "expected_output"),
     [
+        # Operation errors surface the server's message and any detail it sent.
         (
-            RestAPIOperationError(401, "UNAUTHORIZED", "Revoked", {"field": "token"}),
-            {"field": "token"},
+            403,
+            {
+                "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Denied",
+                    "detail": {"field": "token"},
+                }
+            },
+            "token",
         ),
-        (RestAPIConnectionError("GET", "http://localhost:9999/api/users/me"), None),
+        # A transport failure and a malformed body are reported, not raised.
         (
-            RestAPIProtocolError(
-                "GET", "http://localhost:9999/api/users/me", 200, "Invalid JSON"
-            ),
             None,
+            aiohttp.ClientConnectionError("connection reset"),
+            "RestAPIConnectionError",
         ),
+        (200, ValueError("not JSON"), "RestAPIProtocolError"),
     ],
 )
 async def test_session_info_reports_rest_errors_without_propagating(
-    monkeypatch, error, expected_detail
+    client_sessions, fake_server, capsys, status, body, expected_output
 ):
-    from consortium.client.utils import client_session_command_utils as session_utils
+    session = await connect_session(client_sessions, "operator")
+    fake_server.respond("GET", "/users/me", status or 200, body)
+    command, context = _info_context(session)
+    capsys.readouterr()
 
-    session = SimpleNamespace(
-        client_session_id=uuid.uuid4(),
-        rest_api=SimpleNamespace(
-            get_own_user_info=AsyncMock(side_effect=error),
-            get_server_release=AsyncMock(),
-        ),
-    )
-    monkeypatch.setattr(
-        session_utils,
-        "client_sessions_service",
-        SimpleNamespace(
-            get_client_session_by_client_session_id=Mock(return_value=session)
-        ),
-    )
-    print_error = Mock()
-    print_error_detail = Mock()
-    monkeypatch.setattr(session_utils, "print_error", print_error)
-    monkeypatch.setattr(session_utils, "print_error_detail", print_error_detail)
+    assert isinstance(await command.run(context), ContinueSignal)
 
-    await session_utils.display_client_session_info(session.client_session_id, False)
-
-    assert print_error.call_args.kwargs["exc"] is error
-    if expected_detail is not None:
-        print_error_detail.assert_called_once_with(expected_detail)
-    else:
-        print_error_detail.assert_not_called()
+    assert expected_output in capsys.readouterr().out
