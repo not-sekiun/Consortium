@@ -1,4 +1,3 @@
-<br>
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" width="75%" srcset="docs/assets/banner_dark_mode.png">
@@ -6,9 +5,6 @@
     <img alt="Consortium Logo" src="docs/assets/banner_light_mode.png">
   </picture>
 </p>
-
-
-<br>
 
 <p align="center"><b>Modern C2 framework built for extensibility</b></p>
 
@@ -42,6 +38,11 @@
   <a href="https://not-sekiun.github.io/Consortium/scripts/scripts-overview/">Scripts</a>
 </p>
 
+---
+
+<p align="center">
+  <img alt="Consortium Client Demo" src="docs/assets/demo.webp" width="75%">
+</p>
 
 Consortium is a <i>programming language agnostic</i>, and
 <i>networking protocol agnostic</i> command and control (C2) framework that is designed
