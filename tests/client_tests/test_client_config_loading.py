@@ -1,6 +1,7 @@
+import asyncio
 import io
 import json
-from argparse import ArgumentParser, Namespace
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -8,11 +9,12 @@ from pydantic import ValidationError
 
 import consortium.client.client_config as client_config_module
 import consortium.client.start_client as start_client_module
-from consortium.cli.commands import client as client_command
+from consortium.cli.main import run
 from consortium.client.client import Client
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
 from consortium.client.models.alias_models import Alias
 from consortium.client.models.client_models import ClientConfig
+from tests.client_tests.conftest import typed_input
 
 
 @pytest.fixture
@@ -31,72 +33,78 @@ def startup(tmp_path, monkeypatch):
     )
     logging_path = tmp_path / "logging.json"
     logging_path.write_text("{}", encoding="utf-8")
+    # The client is started through `consortium client`. The REPL it would run is
+    # replaced, and so is the logger, whose setup would remove the test run's sinks.
     client = Mock()
     client.run = AsyncMock()
     client_factory = Mock(return_value=client)
     logger = Mock()
     monkeypatch.setattr(start_client_module, "Client", client_factory)
     monkeypatch.setattr(start_client_module, "logger", logger)
-    arguments = _client_arguments(["-c", str(config_path), "-l", str(logging_path)])
-    return arguments, client_factory, logger
+
+    def start(*options: str) -> None:
+        run(
+            argv=[
+                "client",
+                "-c",
+                str(config_path),
+                "-l",
+                str(logging_path),
+                *options,
+            ]
+        )
+
+    return SimpleNamespace(
+        client_config=config_path,
+        logging_config=logging_path,
+        start=start,
+        client_factory=client_factory,
+        logger=logger,
+    )
 
 
-def _client_arguments(argv: list[str]) -> Namespace:
-    parser = ArgumentParser()
-    client_command.register_parser(subparsers=parser.add_subparsers())
-    return parser.parse_args(["client", *argv])
-
-
-@pytest.mark.anyio
 @pytest.mark.parametrize("config_kind", ["client", "logging"])
 @pytest.mark.parametrize("contents", ["invalid JSON", "[]", "null", '"text"'])
-async def test_startup_reports_invalid_config(startup, config_kind, contents, capsys):
-    arguments, client_factory, logger = startup
-    config_path = getattr(arguments, f"{config_kind}_config")
-    with open(config_path, "w", encoding="utf-8") as file:
-        file.write(contents)
+def test_startup_reports_invalid_config(startup, config_kind, contents, capsys):
+    config_path = getattr(startup, f"{config_kind}_config")
+    config_path.write_text(contents, encoding="utf-8")
 
-    await start_client_module._start_client(arguments)
+    startup.start()
 
-    client_factory.assert_not_called()
-    logger.remove.assert_not_called()
+    startup.client_factory.assert_not_called()
+    startup.logger.remove.assert_not_called()
     output = capsys.readouterr().out
     assert f"'{config_path}'" in output
     assert "Failed to start client" in output
 
 
-@pytest.mark.anyio
 @pytest.mark.parametrize("invalid_fields", [{"remote_port": "9999"}, {"extra": 1}])
-async def test_startup_uses_the_connection_config_contract(
-    startup, invalid_fields, capsys
-):
-    arguments, client_factory, _ = startup
-    with open(arguments.client_config, encoding="utf-8") as file:
-        config = json.load(file)
-    with open(arguments.client_config, "w", encoding="utf-8") as file:
-        json.dump(config | invalid_fields, file)
+def test_startup_uses_the_connection_config_contract(startup, invalid_fields, capsys):
+    config = json.loads(startup.client_config.read_text(encoding="utf-8"))
+    startup.client_config.write_text(
+        json.dumps(config | invalid_fields), encoding="utf-8"
+    )
 
-    await start_client_module._start_client(arguments)
+    startup.start()
 
-    client_factory.assert_not_called()
+    startup.client_factory.assert_not_called()
     output = capsys.readouterr().out
     assert "expected client configuration format" in output
     assert "secret" not in output
 
 
-@pytest.mark.anyio
 @pytest.mark.parametrize("debug", [False, True])
-async def test_startup_preserves_logging_defaults_and_debug_override(startup, debug):
-    arguments, client_factory, logger = startup
-    arguments.debug = debug
-    with open(arguments.logging_config, "w", encoding="utf-8") as file:
-        json.dump({"log_file": "client.log", "level": "ERROR"}, file)
+def test_startup_preserves_logging_defaults_and_debug_override(startup, debug):
+    startup.logging_config.write_text(
+        json.dumps({"log_file": "client.log", "level": "ERROR"}), encoding="utf-8"
+    )
 
-    await start_client_module._start_client(arguments)
+    startup.start(*(["--debug"] if debug else []))
 
-    config = client_factory.call_args.kwargs["client_config"]
+    config = startup.client_factory.call_args.kwargs["client_config"]
     assert config.remote_port == 9999
-    client_factory.return_value.run.assert_awaited_once()
+    startup.client_factory.return_value.run.assert_awaited_once()
+    logger = startup.logger
     file_logging = logger.add.call_args_list[1].kwargs
     assert file_logging["sink"] == str(
         start_client_module.CONSORTIUM_ROOT / "client.log"
@@ -159,7 +167,10 @@ def test_empty_alias_groups_are_valid(alias_file, capsys):
     assert capsys.readouterr().out == ""
 
 
-def test_client_continues_without_aliases_when_loading_fails(alias_file, capsys):
+@pytest.mark.anyio
+async def test_client_continues_without_aliases_when_loading_fails(
+    alias_file, client_sessions, fake_server, capsys
+):
     alias_file.write_text("invalid JSON", encoding="utf-8")
     client = Client(
         ClientConfig(
@@ -169,9 +180,13 @@ def test_client_continues_without_aliases_when_loading_fails(alias_file, capsys)
             remote_port=9999,
         )
     )
-
-    assert client._repl_state.aliases == {}
     assert "Failed to load client aliases" in capsys.readouterr().out
+
+    # The client still connects, runs its prompt and exits normally.
+    with typed_input("exit"):
+        await asyncio.wait_for(client.run(), 10)
+
+    assert fake_server.calls("POST", "/login", user="user") == 1
 
 
 def test_client_release_is_loaded_lazily_and_cached(tmp_path, monkeypatch):
@@ -200,47 +215,33 @@ def test_client_release_is_loaded_lazily_and_cached(tmp_path, monkeypatch):
     assert first.codename == "TestRelease"
 
 
-@pytest.mark.anyio
-async def test_startup_reports_invalid_release_file(
-    startup, tmp_path, monkeypatch, capsys
-):
-    arguments, client_factory, logger = startup
+def test_startup_reports_invalid_release_file(startup, tmp_path, monkeypatch, capsys):
     missing_release = tmp_path / "missing_release.json"
     monkeypatch.setattr(client_config_module, "RELEASE_JSON_FILE", missing_release)
     monkeypatch.setattr(client_config_module, "_cached_client_release", None)
 
-    await start_client_module._start_client(arguments)
+    startup.start()
 
-    client_factory.assert_not_called()
-    logger.remove.assert_not_called()
+    startup.client_factory.assert_not_called()
+    startup.logger.remove.assert_not_called()
     output = capsys.readouterr().out
     assert "Failed to start client" in output
     assert "client release metadata" in output
 
 
-@pytest.mark.anyio
-async def test_startup_applies_command_line_overrides(startup, capsys):
-    arguments, client_factory, _ = startup
-    overridden = _client_arguments(
-        [
-            "-c",
-            arguments.client_config,
-            "-l",
-            arguments.logging_config,
-            "--username",
-            "alice",
-            "--password",
-            "alice-secret",
-            "--host",
-            "10.0.0.5",
-            "--port",
-            "1234",
-        ]
+def test_startup_applies_command_line_overrides(startup):
+    startup.start(
+        "--username",
+        "alice",
+        "--password",
+        "alice-secret",
+        "--host",
+        "10.0.0.5",
+        "--port",
+        "1234",
     )
 
-    await start_client_module._start_client(overridden)
-
-    config = client_factory.call_args.kwargs["client_config"]
+    config = startup.client_factory.call_args.kwargs["client_config"]
     assert (config.username, config.remote_host, config.remote_port) == (
         "alice",
         "10.0.0.5",
@@ -250,8 +251,6 @@ async def test_startup_applies_command_line_overrides(startup, capsys):
 
 
 def test_client_command_reads_a_bare_password_from_stdin(monkeypatch):
-    from consortium.cli.main import run
-
     started = Mock()
     monkeypatch.setattr(start_client_module, "main", started)
     monkeypatch.setattr("sys.stdin", io.StringIO("piped-secret\n"))

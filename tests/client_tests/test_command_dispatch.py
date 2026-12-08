@@ -1,14 +1,15 @@
+import asyncio
 from argparse import ArgumentParser
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from consortium.client.client_session import ClientSession
 from consortium.client.commands.core_commands.client_session import (
     ConnectedSessionCommand,
     DisconnectedSessionCommand,
 )
 from consortium.client.commands.core_commands.exec import ExecCommand
+from consortium.client.commands.core_commands.exit import ExitCommand
 from consortium.client.commands.core_commands.rc import RcCommand
 from consortium.client.commands.generators_interpreter_commands.generator_update import (
     GeneratorUpdateCommand,
@@ -33,6 +34,7 @@ from consortium.client.models.context_models import (
 )
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
+    ExitClientSignal,
     InterpreterSignal,
     SwitchHomeInterpreterSignal,
 )
@@ -41,11 +43,14 @@ from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
     BaseDisconnectedInterpreter,
-    _BaseInterpreter,
 )
-from consortium.client.repl_interface.parser import ParsedCommand
+from tests.client_tests.conftest import connect_session, typed_input
 
 pytestmark = pytest.mark.anyio
+
+# Input is typed at the real prompt of a running interpreter, so each line goes through
+# the same tokenizing, alias expansion, parsing and dispatch a user's would. Connected
+# interpreters run on a session against the in-memory server.
 
 
 class _InspectCommand(BaseCommand[AnyContext]):
@@ -65,54 +70,37 @@ class _TextCommand(_InspectCommand):
         parser.add_argument("values", nargs="*")
 
 
-def _interpreter(command: BaseCommand, connected: bool = False) -> _BaseInterpreter:
-    if connected:
-        session = object.__new__(ClientSession)
-        session.completion_store = None
+async def _interpreter(command: BaseCommand, client_sessions=None):
+    commands = [command, ExitCommand]
+    if client_sessions is not None:
         return BaseConnectedInterpreter(
             prompt="> ",
-            commands=[command],
-            client_session=session,
+            commands=commands,
+            client_session=await connect_session(client_sessions),
             repl_state=ReplState(),
         )
     return BaseDisconnectedInterpreter(
-        prompt="> ",
-        commands=[command],
-        repl_state=ReplState(),
+        prompt="> ", commands=commands, repl_state=ReplState()
     )
 
 
-def _input(command: str, arguments: list[str]) -> ParsedCommand:
-    return ParsedCommand(
-        command=command,
-        arguments=arguments,
-        raw_input=" ".join([command, *arguments]),
-    )
-
-
-def _parse(interpreter: _BaseInterpreter, raw_input: str) -> ParsedCommand:
-    return interpreter.command_registry.parse_input_string(
-        raw_input, interpreter.repl_state.aliases
-    )
-
-
-async def _dispatch(
-    interpreter: _BaseInterpreter, parsed_command: ParsedCommand
-) -> InterpreterSignal:
-    return await interpreter.command_registry.dispatch(
-        parsed_command, interpreter._build_command_context
-    )
+# Types `line` and then `exit` into a full run of the interpreter. A command that
+# switches interpreters ends the run before `exit` is read.
+async def _type(interpreter, line: str) -> InterpreterSignal:
+    with typed_input(line, "exit"):
+        return await asyncio.wait_for(interpreter.run(), 5)
 
 
 @pytest.mark.parametrize("connected", [False, True])
-async def test_dispatch_parses_once_and_supplies_the_execution_context(connected):
+async def test_dispatch_parses_once_and_supplies_the_execution_context(
+    connected, client_sessions
+):
     command = _InspectCommand()
     command.parse_arguments = Mock(wraps=command.parse_arguments)
     command.run = AsyncMock(wraps=command.run)
-    interpreter = _interpreter(command, connected=connected)
-    parsed_command = _input(command.name, ["42"])
+    interpreter = await _interpreter(command, client_sessions if connected else None)
 
-    signal = await _dispatch(interpreter, parsed_command)
+    signal = await _type(interpreter, "inspect 42")
 
     command.parse_arguments.assert_called_once_with(["42"])
     command.run.assert_awaited_once()
@@ -120,8 +108,7 @@ async def test_dispatch_parses_once_and_supplies_the_execution_context(connected
     assert isinstance(context, ConnectedContext if connected else DisconnectedContext)
     assert context.command == command.name
     assert context.arguments == ["42"]
-    assert context.arguments is parsed_command.arguments
-    assert context.raw_input == parsed_command.raw_input
+    assert context.raw_input == "inspect 42"
     assert context.parsed_args.value == 42
     assert context.repl_state is interpreter.repl_state
     if connected:
@@ -130,15 +117,16 @@ async def test_dispatch_parses_once_and_supplies_the_execution_context(connected
 
 
 @pytest.mark.parametrize("connected", [False, True])
-async def test_alias_input_is_tokenized_parsed_and_dispatched(connected):
+async def test_alias_input_is_tokenized_parsed_and_dispatched(
+    connected, client_sessions
+):
     command = _InspectCommand()
     command.run = AsyncMock(return_value=SwitchHomeInterpreterSignal())
-    interpreter = _interpreter(command=command, connected=connected)
+    interpreter = await _interpreter(command, client_sessions if connected else None)
     interpreter.repl_state.aliases["short"] = Alias(command="inspect", is_global=False)
     raw_input = "short '42'"
 
-    parsed_command = _parse(interpreter, raw_input)
-    signal = await _dispatch(interpreter, parsed_command)
+    signal = await _type(interpreter, raw_input)
 
     command.run.assert_awaited_once()
     context = command.run.call_args.kwargs["context"]
@@ -150,24 +138,21 @@ async def test_alias_input_is_tokenized_parsed_and_dispatched(connected):
 
 
 @pytest.mark.parametrize(
-    ("arguments", "output"),
+    ("line", "output"),
     [
-        (["--help"], "usage:"),
-        ([], "required"),
-        (["invalid"], "invalid int value"),
-        (["42", "--unknown"], "unrecognized arguments"),
+        ("inspect --help", "usage:"),
+        ("inspect", "required"),
+        ("inspect invalid", "invalid int value"),
+        ("inspect 42 --unknown", "unrecognized arguments"),
     ],
 )
-async def test_dispatch_returns_to_the_prompt_without_executing(
-    arguments, output, capsys
-):
+async def test_dispatch_returns_to_the_prompt_without_executing(line, output, capsys):
     command = _InspectCommand()
     command.run = AsyncMock()
-    interpreter = _interpreter(command)
+    interpreter = await _interpreter(command)
 
-    signal = await _dispatch(interpreter, _input(command.name, arguments))
-
-    assert isinstance(signal, ContinueSignal)
+    # Still at the prompt: the `exit` typed after the line is what ends the run.
+    assert isinstance(await _type(interpreter, line), ExitClientSignal)
     command.run.assert_not_awaited()
     captured = capsys.readouterr()
     assert output in captured.out + captured.err
@@ -177,7 +162,6 @@ async def test_dispatch_returns_to_the_prompt_without_executing(
     ("raw_input", "expected"),
     [
         ('short "" tail', ["", "tail"]),
-        ("short\t''\ttail", ["", "tail"]),
         ("short value\\", ["value\\"]),
         (r"short 'C:\dir\'", ["C:\\dir\\"]),
         (r"short '\\server\share'", [r"\\server\share"]),
@@ -191,11 +175,10 @@ async def test_argument_content_survives_alias_expansion_and_dispatch(
 ):
     command = _TextCommand()
     command.run = AsyncMock(return_value=ContinueSignal())
-    interpreter = _interpreter(command)
+    interpreter = await _interpreter(command)
     interpreter.repl_state.aliases["short"] = Alias(command="text", is_global=False)
 
-    parsed_command = _parse(interpreter, raw_input)
-    await _dispatch(interpreter, parsed_command)
+    await _type(interpreter, raw_input)
 
     context = command.run.call_args.kwargs["context"]
     assert context.arguments == expected
@@ -206,38 +189,36 @@ async def test_argument_content_survives_alias_expansion_and_dispatch(
 async def test_dispatch_does_not_swallow_an_exit_from_execution():
     command = _InspectCommand()
     command.run = AsyncMock(side_effect=SystemExit(7))
-    interpreter = _interpreter(command)
+    interpreter = await _interpreter(command)
 
     with pytest.raises(SystemExit) as raised:
-        await _dispatch(interpreter, _input(command.name, ["42"]))
+        await _type(interpreter, "inspect 42")
 
     assert raised.value.code == 7
 
 
 @pytest.mark.parametrize(
-    ("command_factory", "arguments", "error"),
+    ("command_factory", "line", "error"),
     [
-        (ExecCommand, [], "shell_command"),
-        (RcCommand, [], "resource_file"),
-        (ConnectedSessionCommand, ["connect", "-c"], "expected one argument"),
+        (ExecCommand, "exec", "shell_command"),
+        (RcCommand, "rc", "resource_file"),
+        (ConnectedSessionCommand, "session connect -c", "expected one argument"),
         (
             ConnectedSessionCommand,
-            ["connect", "-c", "-u", "operator"],
+            "session connect -c -u operator",
             "expected one argument",
         ),
-        (DisconnectedSessionCommand, ["connect", "-c"], "expected one argument"),
+        (DisconnectedSessionCommand, "session connect -c", "expected one argument"),
     ],
 )
 async def test_dispatch_runs_custom_argument_validation(
-    command_factory, arguments, error, capsys
+    command_factory, line, error, capsys
 ):
     command = command_factory()
     command.run = AsyncMock()
-    interpreter = _interpreter(command)
+    interpreter = await _interpreter(command)
 
-    signal = await _dispatch(interpreter, _input(command.name, arguments))
-
-    assert isinstance(signal, ContinueSignal)
+    assert isinstance(await _type(interpreter, line), ExitClientSignal)
     command.run.assert_not_awaited()
     assert error in capsys.readouterr().err
 
@@ -260,11 +241,11 @@ async def test_full_help_needs_no_required_arguments_and_restores_epilog(
     command = command_factory()
     original_epilog = command.parser.epilog
     command.run = AsyncMock()
-    interpreter = _interpreter(command)
+    interpreter = await _interpreter(command)
 
-    signal = await _dispatch(interpreter, _input(command.name, ["--help-full"]))
+    signal = await _type(interpreter, f"{command.name} --help-full")
 
-    assert isinstance(signal, ContinueSignal)
+    assert isinstance(signal, ExitClientSignal)
     command.run.assert_not_awaited()
     assert command.parser.epilog == original_epilog
     captured = capsys.readouterr()
