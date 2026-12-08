@@ -5,11 +5,16 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from consortium.framework._core.framework_exceptions.agent_templates_framework_exceptions import (
+    InvalidAgentTemplateConfigurationParameterTypeError,
+)
 from consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions import (
     AgentProfileNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.c2_types_service_exceptions import (
+    DuplicateAgentTypeNameError,
     ListenerTypeNotFoundError,
+    UnresolvableAgentTypeReferenceError,
 )
 from consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions import (
     ListenerProfileNotFoundError,
@@ -99,6 +104,7 @@ def c2(component_directory):
             listener_profile_registry_service=listener_registry,
             c2_types_service=c2_types,
         ),
+        root=component_directory,
         agent_directory=agent_directory,
         listener_directory=listener_directory,
     )
@@ -188,3 +194,76 @@ async def test_unloaded_profiles_and_their_types_are_gone(c2):
         )
     with pytest.raises(ListenerTypeNotFoundError):
         c2.types.get_listener_type_by_name(listener_type_name=_LISTENER_TYPE)
+
+
+# A second agent profile, copied from the API suite's other mock agent, whose template's
+# agent type is replaced: by a string naming another profile's agent type, by a class of
+# its own with the given name ("class:<name>"), or by a literal value ("raw:<value>").
+async def _load_second_agent(c2, agent_type: str):
+    directory = c2.root / "second_agent"
+    shutil.copytree(_API_MOCKS / "mock_agent_2", directory)
+    template = directory / "agent_template.py"
+    source = template.read_text(encoding="utf-8")
+    assert source.count("agent_type = AgentType") == 1
+    if agent_type.startswith("class:"):
+        type_module = directory / "agent_type.py"
+        type_source = type_module.read_text(encoding="utf-8")
+        assert 'name = "mock_beta"' in type_source
+        type_module.write_text(
+            type_source.replace('name = "mock_beta"', f"name = {agent_type[6:]!r}"),
+            encoding="utf-8",
+        )
+    else:
+        template.write_text(
+            source.replace(
+                "agent_type = AgentType",
+                "agent_type = "
+                + (
+                    agent_type[4:]
+                    if agent_type.startswith("raw:")
+                    else repr(agent_type)
+                ),
+            ),
+            encoding="utf-8",
+        )
+    return await c2.agents.load_agent_profile_from_directory(directory=directory)
+
+
+@pytest.mark.parametrize("referencing_first", [False, True], ids=["after", "before"])
+async def test_an_agent_type_named_by_reference_resolves_to_the_shared_instance(
+    c2, referencing_first
+):
+    # Loading a reference before the profile it names raises, but the referencing
+    # profile stays registered and is resolved once the named profile loads. Every
+    # later load resolves again, which has to leave it unchanged.
+    if referencing_first:
+        with pytest.raises(UnresolvableAgentTypeReferenceError):
+            await _load_second_agent(c2, _AGENT_TYPE)
+        referencing = c2.agents.get_all_agent_profiles()[0]
+        agent = await _load_agent(c2)
+    else:
+        agent = await _load_agent(c2)
+        referencing = await _load_second_agent(c2, _AGENT_TYPE)
+    await _load_listener(c2)
+
+    assert referencing.agent_type is agent.agent_type
+    assert referencing.agent_template.agent_type is agent.agent_type
+    assert c2.types.get_all_agent_types() == [agent.agent_type]
+
+
+@pytest.mark.parametrize(
+    ("second_agent_type", "error"),
+    [
+        ("missing_type", UnresolvableAgentTypeReferenceError),
+        (f"class:{_AGENT_TYPE}", DuplicateAgentTypeNameError),
+        ("raw:42", InvalidAgentTemplateConfigurationParameterTypeError),
+    ],
+    ids=["unresolvable reference", "duplicate name", "neither class nor name"],
+)
+async def test_agent_types_that_cannot_be_told_apart_are_refused(
+    c2, second_agent_type, error
+):
+    await _load_agent(c2)
+
+    with pytest.raises(error):
+        await _load_second_agent(c2, second_agent_type)
