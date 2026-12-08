@@ -12,11 +12,9 @@ from consortium.server.exceptions.service_exceptions.components_service_exceptio
 from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
     DuplicatePluginLabelError,
 )
-from consortium.server.models.server_models import ServerConfigModel
-from consortium.server.services.app_service import AppService
 from consortium.server.services.plugins_service import PluginsService
 from consortium.server.services.release_service import ReleaseService
-from consortium.server.services.server_config_service import ServerConfigService
+from tests.services_tests.conftest import make_app_service
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
 from tests.services_tests.mocks.plugins.mock_plugin_valid.plugin import Plugin
 
@@ -34,17 +32,7 @@ def release_service():
 @pytest.fixture(scope="module")
 def plugins_service(release_service):
     return PluginsService(
-        app_service=AppService(
-            server_config_service=ServerConfigService(
-                server_config=ServerConfigModel(
-                    local_host="127.0.0.1",
-                    local_port=0,
-                    remote_host_whitelist=[],
-                    remote_host_blacklist=[],
-                    server_header=None,
-                )
-            )
-        ),
+        app_service=make_app_service(),
         plugin_store_service=MagicMock(),
         release_service=release_service,
         paths_service=make_mock_paths_service(
@@ -58,17 +46,7 @@ def plugins_service(release_service):
 @pytest.fixture
 def plugins_service_with_mock_registry(release_service):
     svc = PluginsService(
-        app_service=AppService(
-            server_config_service=ServerConfigService(
-                server_config=ServerConfigModel(
-                    local_host="127.0.0.1",
-                    local_port=0,
-                    remote_host_whitelist=[],
-                    remote_host_blacklist=[],
-                    server_header=None,
-                )
-            )
-        ),
+        app_service=make_app_service(),
         plugin_store_service=MagicMock(),
         release_service=release_service,
         paths_service=make_mock_paths_service(

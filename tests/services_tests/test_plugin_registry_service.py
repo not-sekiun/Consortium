@@ -19,15 +19,13 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
     PluginStopTimeoutError,
     PluginTeardownError,
 )
-from consortium.server.models.server_models import ServerConfigModel
-from consortium.server.services.app_service import AppService
 from consortium.server.services.component_loader_services.component_loader_service import (
     ComponentLoadingExceptions,
 )
 from consortium.server.services.component_registry_services.plugin_registry_service import (
     PluginRegistryService,
 )
-from consortium.server.services.server_config_service import ServerConfigService
+from tests.services_tests.conftest import make_app_service
 
 
 def _closing_side_effect(exc: Exception):
@@ -78,17 +76,7 @@ def _make_plugin(autostart=False, state=State.STOPPED):
 @pytest.fixture
 def registry():
     return PluginRegistryService(
-        app_service=AppService(
-            server_config_service=ServerConfigService(
-                server_config=ServerConfigModel(
-                    local_host="127.0.0.1",
-                    local_port=0,
-                    remote_host_whitelist=[],
-                    remote_host_blacklist=[],
-                    server_header=None,
-                )
-            )
-        ),
+        app_service=make_app_service(),
         plugin_store_service=MagicMock(),
         component_loader_service=_make_mock_loader(),
         component_framework_directory=pathlib.Path("/tmp"),
