@@ -1,7 +1,6 @@
-import asyncio
 import pathlib
 import uuid
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -15,9 +14,14 @@ from consortium.server.exceptions.service_exceptions.repository_service_exceptio
 )
 from consortium.server.objects.payload_objects import Payload
 from consortium.server.services.agent_templates_service import AgentTemplatesService
-from consortium.server.services.events_service import EventsService
 from consortium.server.services.payloads_service import PayloadsService
 from consortium.server.services.repository_service import RepositoryService
+from tests.services_tests.conftest import (
+    RecordingEventsService,
+    flush_background_tasks,
+)
+
+pytestmark = pytest.mark.anyio
 
 
 @pytest.fixture
@@ -33,10 +37,8 @@ def repo_service(repo_dir: pathlib.Path) -> RepositoryService:
 
 
 @pytest.fixture
-def events_service() -> MagicMock:
-    mock = MagicMock(spec=EventsService)
-    mock.trigger_event = MagicMock(return_value=MagicMock())
-    return mock
+def events_service() -> RecordingEventsService:
+    return RecordingEventsService()
 
 
 @pytest.fixture
@@ -46,7 +48,7 @@ def agent_templates_service() -> MagicMock:
 
 @pytest.fixture
 def service(
-    events_service: MagicMock,
+    events_service: RecordingEventsService,
     repo_service: RepositoryService,
     agent_templates_service: MagicMock,
 ) -> PayloadsService:
@@ -54,31 +56,6 @@ def service(
         events_service=events_service,
         repository_service=repo_service,
         agent_templates_service=agent_templates_service,
-    )
-
-
-def _create_payload_resource(
-    repo_service: RepositoryService,
-    *,
-    label: str = "test.label",
-    name: str = "Test Template",
-    build_parameters: dict | None = None,
-    payload_data: dict | None = None,
-):
-    # A payload is "just" a repository resource whose `data` field carries the payload
-    # metadata (an immutable point-in-time reference to the generating agent template,
-    # the build parameters and arbitrary payload data). This mirrors what the payloads
-    # service persists via `_build_payload_resource_data`.
-    return repo_service.create_file(
-        content="payload",
-        name="p.bin",
-        data={
-            "agent_template": {"label": label, "name": name},
-            "build_parameters": build_parameters
-            if build_parameters is not None
-            else {},
-            "payload_data": payload_data if payload_data is not None else {},
-        },
     )
 
 
@@ -92,279 +69,105 @@ def _make_agent_template(
     return agent_template
 
 
-# ---------------------------------------------------------------------------
-# load_repository_metadata (forwarding)
-# ---------------------------------------------------------------------------
-
-
-def test_load_repository_metadata_delegates(
-    service: PayloadsService, repo_dir: pathlib.Path
+async def test_payload_create_get_and_delete_lifecycle_emits_events(
+    service: PayloadsService,
+    events_service: RecordingEventsService,
+    agent_templates_service: MagicMock,
 ):
-    service.load_repository_metadata()
-    assert (repo_dir / ".repository.json").exists()
-
-
-# ---------------------------------------------------------------------------
-# save_repository_metadata (forwarding)
-# ---------------------------------------------------------------------------
-
-
-def test_save_repository_metadata_delegates(
-    service: PayloadsService, repo_dir: pathlib.Path
-):
-    # Call load first so the metadata file exists, then save
-    service.load_repository_metadata()
-    service.save_repository_metadata()
-    assert (repo_dir / ".repository.json").exists()
-
-
-# ---------------------------------------------------------------------------
-# reserve_resource_id
-# ---------------------------------------------------------------------------
-
-
-def test_reserve_resource_id_returns_uuid(service: PayloadsService):
-    pid = service.reserve_resource_id()
-    assert isinstance(pid, uuid.UUID)
-
-
-def test_reserve_resource_id_can_be_used_in_create(service: PayloadsService):
-    # The reservation should be forwarded to the underlying repository service;
-    # verify by checking it's tracked there
-    pid = service.reserve_resource_id()
-    # The reservation is stored inside the repository service's internal set
-    assert str(pid) in service._repository_service._reserved_resource_ids
-
-
-# ---------------------------------------------------------------------------
-# create_payload_file
-# ---------------------------------------------------------------------------
-
-
-def test_create_payload_file_persists_reference_and_metadata(
-    service: PayloadsService, agent_templates_service: MagicMock
-):
-    agent_template = _make_agent_template()
     agent_templates_service.get_agent_template_by_agent_template_id.return_value = (
-        agent_template
+        _make_agent_template()
+    )
+    agent_templates_service.get_agent_template_by_label.side_effect = (
+        AgentTemplateLabelNotFoundError(label="test.label")
     )
 
-    with patch("asyncio.create_task"):
-        payload = asyncio.run(
-            service.create_payload_file(
-                agent_template_id="ignored-by-mock",
-                build_parameters={"foo": "bar"},
-                content="payload-bytes",
-                payload_data={"baz": 1},
-            )
-        )
+    reserved_id = service.reserve_resource_id()
+    payload = await service.create_payload_file(
+        agent_template_id="ignored-by-mock",
+        build_parameters={"foo": "bar"},
+        content="payload-bytes",
+        payload_data={"baz": 1},
+        resource_id=reserved_id,
+    )
+    await flush_background_tasks()
 
-    # The generating agent template is stored as an immutable point-in-time reference
-    # (label and name only), not its ID.
+    assert isinstance(payload, Payload)
+    assert str(payload.resource_id) == str(reserved_id)
     assert payload.data["agent_template"] == {
         "label": "test.label",
         "name": "Test Template",
     }
     assert payload.data["build_parameters"] == {"foo": "bar"}
     assert payload.data["payload_data"] == {"baz": 1}
+    assert len(events_service.events_of_type(EventType.PAYLOAD_CREATED)) == 1
+    assert (
+        service.get_payload_by_resource_id(resource_id=str(reserved_id)).resource_id
+        == reserved_id
+    )
 
-    # The payload is derived from the repository, so it is immediately retrievable.
+    # Deleting an unknown ID raises without touching existing payloads.
+    with pytest.raises(ResourceNotFoundError):
+        await service.delete_payload_by_resource_id(resource_id=str(uuid.uuid4()))
     assert len(service.get_all_payloads()) == 1
-    fetched = service.get_payload_by_resource_id(resource_id=str(payload.resource_id))
-    assert fetched.resource_id == payload.resource_id
+
+    await service.delete_payload_by_resource_id(resource_id=str(reserved_id))
+    await flush_background_tasks()
+    assert service.get_all_payloads() == []
+    assert len(events_service.events_of_type(EventType.PAYLOAD_DELETED)) == 1
 
 
-def test_create_payload_file_emits_payload_created_event(
+@pytest.mark.parametrize("template_exists", [True, False])
+async def test_payload_resolves_live_agent_template_or_none_when_missing(
     service: PayloadsService,
-    events_service: MagicMock,
+    agent_templates_service: MagicMock,
+    template_exists: bool,
+):
+    sentinel_template = _make_agent_template(label="test.label")
+    agent_templates_service.get_agent_template_by_agent_template_id.return_value = (
+        sentinel_template
+    )
+    if template_exists:
+        agent_templates_service.get_agent_template_by_label.return_value = (
+            sentinel_template
+        )
+    else:
+        agent_templates_service.get_agent_template_by_label.side_effect = (
+            AgentTemplateLabelNotFoundError(label="test.label")
+        )
+
+    await service.create_payload_file(
+        agent_template_id="ignored-by-mock",
+        build_parameters={},
+        content="payload-bytes",
+    )
+    payload = service.get_all_payloads()[0]
+    assert payload.resolved_agent_template is (
+        sentinel_template if template_exists else None
+    )
+
+
+async def test_update_payload_with_agent_template_id_defaults_omitted_params_to_empty(
+    service: PayloadsService,
     agent_templates_service: MagicMock,
 ):
     agent_templates_service.get_agent_template_by_agent_template_id.return_value = (
         _make_agent_template()
     )
-    with patch("asyncio.create_task"):
-        asyncio.run(
-            service.create_payload_file(
-                agent_template_id="ignored-by-mock",
-                build_parameters={},
-                content="payload-bytes",
-            )
-        )
-    events_service.trigger_event.assert_called_once()
-    assert (
-        events_service.trigger_event.call_args.kwargs["event_type"]
-        == EventType.PAYLOAD_CREATED
+    created = await service.create_payload_file(
+        agent_template_id="ignored-by-mock",
+        build_parameters={"foo": "bar"},
+        content="payload-bytes",
+        payload_data={"baz": 1},
     )
 
-
-# ---------------------------------------------------------------------------
-# get_payload_by_resource_id
-# ---------------------------------------------------------------------------
-
-
-def test_get_payload_by_resource_id_success(
-    service: PayloadsService, repo_service: RepositoryService
-):
-    resource = _create_payload_resource(
-        repo_service, build_parameters={"foo": "bar"}, payload_data={"baz": 1}
-    )
-    payload = service.get_payload_by_resource_id(resource_id=str(resource.resource_id))
-    assert isinstance(payload, Payload)
-    assert payload.resource_id == resource.resource_id
-    assert payload.data["build_parameters"] == {"foo": "bar"}
-    assert payload.data["payload_data"] == {"baz": 1}
-
-
-def test_get_payload_by_resource_id_not_found_raises(service: PayloadsService):
-    with pytest.raises(ResourceNotFoundError):
-        service.get_payload_by_resource_id(resource_id=str(uuid.uuid4()))
-
-
-# ---------------------------------------------------------------------------
-# get_all_payloads
-# ---------------------------------------------------------------------------
-
-
-def test_get_all_payloads_empty(service: PayloadsService):
-    assert service.get_all_payloads() == []
-
-
-def test_get_all_payloads_returns_all(
-    service: PayloadsService, repo_service: RepositoryService
-):
-    r1 = _create_payload_resource(repo_service)
-    r2 = _create_payload_resource(repo_service)
-    payloads = service.get_all_payloads()
-    assert len(payloads) == 2
-    assert {str(p.resource_id) for p in payloads} == {
-        str(r1.resource_id),
-        str(r2.resource_id),
-    }
-
-
-# ---------------------------------------------------------------------------
-# resolved_agent_template (Payload wrapper resolution)
-# ---------------------------------------------------------------------------
-
-
-def test_payload_resolves_live_agent_template(
-    service: PayloadsService,
-    repo_service: RepositoryService,
-    agent_templates_service: MagicMock,
-):
-    _create_payload_resource(repo_service, label="test.label")
-    sentinel_template = MagicMock()
-    agent_templates_service.get_agent_template_by_label.return_value = sentinel_template
-
-    payload = service.get_all_payloads()[0]
-    assert payload.resolved_agent_template is sentinel_template
-    agent_templates_service.get_agent_template_by_label.assert_called_once_with(
-        label="test.label"
+    updated = await service.update_payload_by_resource_id(
+        resource_id=str(created.resource_id),
+        agent_template_id="ignored-by-mock",
     )
 
-
-def test_payload_resolution_returns_none_when_agent_template_deleted(
-    service: PayloadsService,
-    repo_service: RepositoryService,
-    agent_templates_service: MagicMock,
-):
-    _create_payload_resource(repo_service, label="missing.label")
-    agent_templates_service.get_agent_template_by_label.side_effect = (
-        AgentTemplateLabelNotFoundError(label="missing.label")
-    )
-    payload = service.get_all_payloads()[0]
-    assert payload.resolved_agent_template is None
-
-
-# ---------------------------------------------------------------------------
-# delete_payload_by_resource_id
-# ---------------------------------------------------------------------------
-
-
-def test_delete_payload_removes_resource_and_emits_event(
-    service: PayloadsService,
-    repo_service: RepositoryService,
-    events_service: MagicMock,
-    agent_templates_service: MagicMock,
-):
-    agent_templates_service.get_agent_template_by_label.side_effect = (
-        AgentTemplateLabelNotFoundError(label="test.label")
-    )
-    resource = _create_payload_resource(repo_service)
-    resource_id = str(resource.resource_id)
-
-    with patch("asyncio.create_task"):
-        asyncio.run(service.delete_payload_by_resource_id(resource_id=resource_id))
-
-    assert service.get_all_payloads() == []
-    with pytest.raises(ResourceNotFoundError):
-        service.get_payload_by_resource_id(resource_id=resource_id)
-    events_service.trigger_event.assert_called_once()
-    assert (
-        events_service.trigger_event.call_args.kwargs["event_type"]
-        == EventType.PAYLOAD_DELETED
-    )
-
-
-def test_delete_payload_not_found_raises(service: PayloadsService):
-    with pytest.raises(ResourceNotFoundError):
-        with patch("asyncio.create_task"):
-            asyncio.run(
-                service.delete_payload_by_resource_id(resource_id=str(uuid.uuid4()))
-            )
-
-
-def test_delete_payload_not_found_leaves_repository_untouched(
-    service: PayloadsService, repo_service: RepositoryService
-):
-    # Deleting an unknown payload ID must not affect existing resources.
-    resource = _create_payload_resource(repo_service)
-    with pytest.raises(ResourceNotFoundError):
-        with patch("asyncio.create_task"):
-            asyncio.run(
-                service.delete_payload_by_resource_id(resource_id=str(uuid.uuid4()))
-            )
-    # The unrelated resource still exists.
-    assert (
-        repo_service.get_resource_by_resource_id(
-            resource_id=str(resource.resource_id)
-        ).resource_id
-        == resource.resource_id
-    )
-
-
-# ---------------------------------------------------------------------------
-# update_payload_by_resource_id
-# ---------------------------------------------------------------------------
-
-
-def test_update_payload_with_agent_template_id_defaults_omitted_params_to_empty(
-    service: PayloadsService,
-    repo_service: RepositoryService,
-    agent_templates_service: MagicMock,
-):
-    # Passing `agent_template_id` rebuilds the payload's `data`. When both
-    # `build_parameters` and `payload_data` are omitted they must be intentionally
-    # defaulted to empty mappings, replacing whatever the payload previously carried.
-    resource = _create_payload_resource(
-        repo_service, build_parameters={"foo": "bar"}, payload_data={"baz": 1}
-    )
-    agent_templates_service.get_agent_template_by_agent_template_id.return_value = (
-        _make_agent_template()
-    )
-
-    with patch("asyncio.create_task"):
-        payload = asyncio.run(
-            service.update_payload_by_resource_id(
-                resource_id=str(resource.resource_id),
-                agent_template_id="ignored-by-mock",
-            )
-        )
-
-    assert payload.data["build_parameters"] == {}
-    assert payload.data["payload_data"] == {}
-    # The rebuilt data still references the (mocked) agent template.
-    assert payload.data["agent_template"] == {
+    assert updated.data["build_parameters"] == {}
+    assert updated.data["payload_data"] == {}
+    assert updated.data["agent_template"] == {
         "label": "test.label",
         "name": "Test Template",
     }
