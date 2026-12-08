@@ -8,7 +8,7 @@ import re
 import sys
 import urllib.parse
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, Mock
+from unittest.mock import AsyncMock
 
 import aiohttp
 import pytest
@@ -22,7 +22,6 @@ import consortium.client.client_config as client_config
 import consortium.client.client_singletons as client_singletons
 import consortium.client.client_websockets_events_api as websocket_module
 import consortium.client.utils.printer_utils as printer_utils
-from consortium.client.client_rest_api import RestAPI
 from consortium.client.client_websockets_events_api import WebsocketsEventsAPI
 from consortium.client.models.context_models import AnyContext
 from consortium.client.models.interpreter_signal_models import (
@@ -139,45 +138,6 @@ def alias_file(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(client_config, "ALIASES_JSON_FILE", path)
     return path
-
-
-def build_rest_transport(monkeypatch, json_return: dict | None = None):
-    response = MagicMock(spec=aiohttp.ClientResponse)
-    response.status = 200
-    response.reason = "OK"
-    response.content_length = None
-    response.json = AsyncMock(return_value={} if json_return is None else json_return)
-    response.__aenter__.return_value = response
-    session = Mock(closed=False)
-    session.headers = {}
-
-    async def close():
-        session.closed = True
-
-    session.close = AsyncMock(side_effect=close)
-    session.request.return_value = response
-    session_factory = Mock(return_value=session)
-    monkeypatch.setattr(aiohttp, "ClientSession", session_factory)
-    api = RestAPI(
-        username="user",
-        password=SecretStr("password"),
-        remote_host="localhost",
-        remote_port=9999,
-    )
-    session_factory.assert_not_called()
-    return api, session, response
-
-
-@pytest.fixture
-def transport(monkeypatch):
-    return build_rest_transport(monkeypatch, json_return={})
-
-
-@pytest.fixture
-def rest_transport(monkeypatch):
-    return build_rest_transport(
-        monkeypatch, json_return={"token_type": "bearer", "access_token": "token"}
-    )
 
 
 # --- In-memory Consortium server ---------------------------------------------------

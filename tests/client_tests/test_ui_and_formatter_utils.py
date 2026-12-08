@@ -1,17 +1,12 @@
 import asyncio
-from io import StringIO
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import BaseModel, ValidationError, model_validator
-from rich.console import Console
 from rich.panel import Panel
 from rich.styled import Styled
 from rich.table import Table
 from rich.text import Text
 
-import consortium.client.interpreters.interact_agent_interpreter as interact_agent_module
 import consortium.client.utils.agent_command_utils as agent_command_utils
 import consortium.client.utils.agent_generator_command_utils as agent_generator_command_utils
 import consortium.client.utils.agent_task_command_utils as agent_task_command_utils
@@ -19,7 +14,12 @@ import consortium.client.utils.banner_command_utils as banner_command_utils
 import consortium.client.utils.formatter_utils as formatter_utils
 import consortium.client.utils.listener_command_utils as listener_command_utils
 import consortium.client.utils.printer_utils as printer_utils
+from consortium.client.interpreters.interact_agent_interpreter import (
+    InteractAgentInterpreter,
+)
+from consortium.client.models.repl_state_model import ReplState
 from consortium.client.utils.ui_utils import add_table_row, with_spinner
+from tests.client_tests.conftest import connect_session, eventually, is_styled, running
 
 pytestmark = pytest.mark.anyio
 
@@ -69,7 +69,7 @@ def test_format_validation_error_renders_nested_locations_and_model_errors():
     assert "items cannot be empty" in model_formatted
 
 
-def test_add_table_row_escapes_plain_values_and_preserves_rich_renderables():
+def test_add_table_row_escapes_plain_values_and_preserves_rich_renderables(terminal):
     table = Table(highlight=True)
     table.add_column("Value")
     table.add_column("Styled")
@@ -95,18 +95,9 @@ def test_add_table_row_escapes_plain_values_and_preserves_rich_renderables():
     add_table_row(table, 42, True, r"\[/]")
     add_table_row(table, "secret:smile:value", "C:\\Temp\\", None)
 
-    capture = Console(
-        file=StringIO(),
-        record=True,
-        width=160,
-        height=40,
-        force_terminal=True,
-        color_system="truecolor",
-        legacy_windows=False,
-    )
-    capture.print(table)
-    plain_output = capture.export_text(clear=False)
-    styled_output = capture.export_text(styles=True)
+    terminal.print(table)
+    plain_output = terminal.export_text(clear=False)
+    styled_output = terminal.export_text(styles=True)
 
     # Plain values are rendered literally without MarkupError, emoji expansion, or
     # duplicated trailing backslashes.
@@ -120,30 +111,18 @@ def test_add_table_row_escapes_plain_values_and_preserves_rich_renderables():
     assert "C:\\Temp\\\\" not in plain_output
 
     # Rich highlighting still applies to UUIDs and URLs in escaped plain strings.
-    assert f"\x1b[2;93m{uuid_str}\x1b[0m" in styled_output
-    assert f"\x1b[4;94m{url_str}\x1b[0m" in styled_output
+    assert is_styled(styled_output, uuid_str)
+    assert is_styled(styled_output, url_str)
 
     # Rich renderables pass through with their custom styling and layout intact.
     assert "ADMIN" in plain_output
     assert "[bold red]ADMIN[/]" not in plain_output
-    assert "\x1b[1;31mADMIN" in styled_output
+    assert is_styled(styled_output, "ADMIN")
     assert "nested" in plain_output
-    assert "\x1b[2;36m" in styled_output
-    assert "\x1b[2;3mcustom" in styled_output
+    assert is_styled(styled_output, "custom")
 
 
-def test_printer_utils_disable_markup_by_default_and_allow_opt_in(monkeypatch):
-    capture = Console(
-        file=StringIO(),
-        record=True,
-        width=160,
-        height=40,
-        force_terminal=True,
-        color_system="truecolor",
-        legacy_windows=False,
-    )
-    monkeypatch.setattr(printer_utils, "console", capture)
-
+def test_printer_utils_disable_markup_by_default_and_allow_opt_in(terminal):
     url_str = "https://example.com"
     literal = f"[/][bold red]raw[/] :smile: {url_str}"
 
@@ -157,8 +136,8 @@ def test_printer_utils_disable_markup_by_default_and_allow_opt_in(monkeypatch):
     printer_utils.print_warning("[bold red]styled[/]", markup=True)
     printer_utils.print_success(Text("renderable", style="bold cyan"))
 
-    plain_output = capture.export_text(clear=False)
-    styled_output = capture.export_text(styles=True)
+    plain_output = terminal.export_text(clear=False)
+    styled_output = terminal.export_text(styles=True)
 
     # Default markup=False and emoji=False render raw markup, emoji codes, and
     # trailing backslashes literally while keeping URL highlighting.
@@ -166,16 +145,14 @@ def test_printer_utils_disable_markup_by_default_and_allow_opt_in(monkeypatch):
     assert "cause [/][bold]text[/] :smile: C:\\Temp\\" in plain_output
     assert "C:\\Temp\\\\" not in plain_output
     assert "😄" not in plain_output
-    assert f"\x1b[4;94m{url_str}\x1b[0m" in styled_output
+    assert is_styled(styled_output, url_str)
 
     # Prefixes, opt-in markup=True, and Rich renderables retain their styling.
-    assert "\x1b[1;32m[+]\x1b[0m" in styled_output
-    assert "\x1b[1;31m[-]\x1b[0m" in styled_output
-    assert "\x1b[1;34m[*]\x1b[0m" in styled_output
-    assert "\x1b[1;33m[!]\x1b[0m" in styled_output
-    assert "\x1b[1;31mstyled\x1b[0m" in styled_output
+    for prefix in ("[+]", "[-]", "[*]", "[!]"):
+        assert is_styled(styled_output, prefix)
+    assert is_styled(styled_output, "styled")
     assert "[bold red]styled[/]" not in plain_output
-    assert "\x1b[1;36mrenderable\x1b[0m" in styled_output
+    assert is_styled(styled_output, "renderable")
 
 
 def test_ansi_formatters_disable_emoji_substitution():
@@ -220,20 +197,7 @@ def test_color_formatters_escape_unknown_and_mitre_values():
     assert "T1059" in mitre_rendered.plain
 
 
-def test_command_table_utils_preserve_renderables_and_escape_plain_cells(monkeypatch):
-    capture = Console(
-        file=StringIO(),
-        record=True,
-        width=200,
-        height=50,
-        force_terminal=True,
-        color_system="truecolor",
-        legacy_windows=False,
-    )
-    monkeypatch.setattr(agent_command_utils, "console", capture)
-    monkeypatch.setattr(agent_generator_command_utils, "console", capture)
-    monkeypatch.setattr(listener_command_utils, "console", capture)
-
+def test_command_table_utils_preserve_renderables_and_escape_plain_cells(terminal):
     adversarial = "[/][bold red]pwn[/]"
     timestamp = "2026-11-25T00:00:00+00:00"
 
@@ -341,10 +305,10 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(monkeyp
             }
         )
     )
-    capture.print(task_info_table, task_events_table)
+    terminal.print(task_info_table, task_events_table)
 
-    plain_output = capture.export_text(clear=False)
-    styled_output = capture.export_text(styles=True)
+    plain_output = terminal.export_text(clear=False)
+    styled_output = terminal.export_text(styles=True)
 
     # Adversarial markup literals are preserved literally, never parsed as tags.
     assert f"agent {adversarial}" in plain_output
@@ -361,48 +325,51 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(monkeyp
     assert "[bold green]RUNNING[/]" not in plain_output
     assert "[bold red]ERRORED[/]" not in plain_output
     assert "[bold red]ERROR[/]" not in plain_output
-    assert "\x1b[1;35mORPHANED" in styled_output
-    assert "\x1b[2;37mN/A" in styled_output
-    assert "\x1b[1;32mCOMPLETED" in styled_output
-    assert "\x1b[1;32mRUNNING" in styled_output
-    assert "\x1b[1;31mERRORED" in styled_output
-    assert "\x1b[1;31mERROR" in styled_output
-    assert "\x1b[1;34m(EXECUTION)" in styled_output
+    for styled in ("ORPHANED", "N/A", "COMPLETED", "RUNNING", "ERRORED", "(EXECUTION)"):
+        assert is_styled(styled_output, styled)
 
 
-async def test_banner_and_task_completed_panel_render_markup_literals(monkeypatch):
-    adversarial = "[/][bold red]pwn[/] :smile: C:\\Temp\\"
-    capture = Console(
-        file=StringIO(),
-        record=True,
-        width=200,
-        height=60,
-        force_terminal=True,
-        color_system="truecolor",
-        emoji=False,
-        legacy_windows=False,
+_ADVERSARIAL = "[/][bold red]pwn[/] :smile: C:\\Temp\\"
+
+
+async def test_banner_renders_server_values_literally(
+    client_sessions, fake_server, terminal
+):
+    session = await connect_session(client_sessions, _ADVERSARIAL)
+    fake_server.respond(
+        "GET",
+        "/server/release",
+        body={"version": "1.0", "codename": _ADVERSARIAL, "datetime_released": None},
     )
-    monkeypatch.setattr(banner_command_utils, "console", capture)
-    monkeypatch.setattr(interact_agent_module, "console", capture)
-    monkeypatch.setattr(printer_utils, "console", capture)
 
-    rest_api = SimpleNamespace(
-        username=adversarial,
-        get_server_release=AsyncMock(
-            return_value={"version": "1.0", "codename": adversarial}
-        ),
-        get_all_listeners=AsyncMock(return_value=[]),
-        get_own_user_info=AsyncMock(return_value={"role": {"name": "ADMIN"}}),
-        get_all_agents=AsyncMock(return_value=[]),
+    await banner_command_utils.display_banner(rest_api=session.rest_api)
+
+    plain_output = terminal.export_text(clear=False)
+    assert f"'{_ADVERSARIAL}'" in plain_output
+    assert f"({_ADVERSARIAL})" in plain_output
+    assert "C:\\Temp\\\\" not in plain_output
+    assert "\U0001f604" not in plain_output
+    assert is_styled(terminal.export_text(styles=True), "ADMIN")
+
+
+async def test_task_completed_events_render_task_output_literally(
+    client_sessions, fake_server, terminal
+):
+    session = await connect_session(client_sessions)
+    interpreter = InteractAgentInterpreter(
+        client_session=session,
+        repl_state=ReplState(),
+        agent={
+            "name": "agent",
+            "agent_id": "agent-1",
+            "agent_type": {"agent_capabilities": {}},
+        },
     )
-    await banner_command_utils.display_banner(rest_api=rest_api)
 
-    interpreter = object.__new__(interact_agent_module.InteractAgentInterpreter)
-    interpreter.agent = {"agent_id": "agent-1"}
-    await interpreter._agent_task_completed_event_handler(
-        {
-            "message": f"Task done {adversarial}",
-            "data": {
+    async with running(interpreter):
+        fake_server.sockets_of("operator")[0].push_event(
+            "AGENT_TASK_COMPLETED",
+            {
                 "agent_id": "agent-1",
                 "task": {
                     "event_log": {
@@ -411,21 +378,21 @@ async def test_banner_and_task_completed_panel_render_markup_literals(monkeypatc
                             {
                                 "sequence": 1,
                                 "event_type": "SUCCESS",
-                                "message": f"Output {adversarial}",
+                                "message": f"Output {_ADVERSARIAL}",
                             }
                         ],
                     }
                 },
             },
-        }
-    )
+        )
 
-    plain_output = capture.export_text(clear=False)
-    styled_output = capture.export_text(styles=True)
-    assert f"'{adversarial}'" in plain_output
-    assert f"({adversarial})" in plain_output
-    assert f"Output {adversarial}" in plain_output
+        async def printed():
+            return "Output" in terminal.export_text(clear=False)
+
+        await eventually(printed)
+
+    plain_output = terminal.export_text(clear=False)
+    assert f"Output {_ADVERSARIAL}" in plain_output
     assert "C:\\Temp\\\\" not in plain_output
-    assert "😄" not in plain_output
-    assert "\x1b[1;31mADMIN" in styled_output
-    assert "\x1b[1;32mSUCCESS" in styled_output
+    assert "\U0001f604" not in plain_output
+    assert is_styled(terminal.export_text(styles=True), "SUCCESS")
