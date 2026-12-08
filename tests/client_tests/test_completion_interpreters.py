@@ -1,18 +1,10 @@
 import asyncio
 from argparse import ArgumentParser
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
 
 import pytest
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
-from pydantic import SecretStr
 
-import consortium.client.client_session as session_module
-import consortium.client.interpreters.agents_interpreter as agents_module
-import consortium.client.repl_interface.base_interpreter as base_interpreter_module
-from consortium.client.client_session import ClientSession
-from consortium.client.exceptions.rest_api_exceptions import RestAPIOperationError
 from consortium.client.interpreters.agents_interpreter import AgentsInterpreter
 from consortium.client.interpreters.generators_interpreter import GeneratorsInterpreter
 from consortium.client.interpreters.home_interpreter import HomeInterpreter
@@ -27,108 +19,56 @@ from consortium.client.interpreters.use_listener_template_interpreter import (
     UseListenerTemplateInterpreter,
 )
 from consortium.client.models.context_models import ConnectedContext
-from consortium.client.models.interpreter_signal_models import ContinueSignal
+from consortium.client.models.interpreter_signal_models import (
+    ContinueSignal,
+    ExitClientSignal,
+)
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
-from tests.client_tests.conftest import make_rest_stub
+from tests.client_tests.conftest import connect_session, eventually, running
 
 pytestmark = pytest.mark.anyio
 
+# Tab completion inside running interpreters, against the in-memory server. The
+# server's request log shows what each completion fetched, and server-pushed events
+# show how completions follow changes.
 
-class _Events:
-    def __init__(self):
-        self.connected = False
-        self.running = False
-        self.handlers = {}
-        self.subscribe_calls = []
-        self.unsubscribe_calls = []
-
-    async def connect(self, rest_api=None):
-        self.connected = True
-        self.running = True
-
-    async def close(self):
-        self.connected = False
-        self.running = False
-        self.handlers.clear()
-
-    async def subscribe_to_events(self, event_handlers):
-        self.subscribe_calls.append(tuple(event_handlers))
-        for event_type, handler in event_handlers.items():
-            self.handlers.setdefault(event_type, []).append(handler)
-
-    async def unsubscribe_from_events(self, event_handlers):
-        self.unsubscribe_calls.append(tuple(event_handlers))
-        for event_type, handler in event_handlers.items():
-            self.handlers[event_type].remove(handler)
-            if not self.handlers[event_type]:
-                del self.handlers[event_type]
-
-    async def emit(self, event_type, data=None):
-        for handler in tuple(self.handlers.get(event_type, [])):
-            await handler({"type": event_type, "data": data})
+_AGENT = {
+    "agent_id": "agent-1",
+    "agent_type": {"name": "TypeOne", "agent_capabilities": {}},
+    "name": "agent",
+    "endpoint": "10.0.0.1",
+    "datetime_last_checked_in": "2026-11-25T00:00:00+00:00",
+    "status": "ONLINE",
+}
+_AGENT_TEMPLATE = {
+    "name": "template",
+    "agent_template_id": "tpl-1",
+    "agent_type": {"name": "TypeOne"},
+    "options": {"sleep": {"default_value": 5}},
+}
+_LISTENER_TEMPLATE = {
+    "name": "template",
+    "listener_template_id": "template",
+    "options": {"port": {"default_value": 8080}},
+}
 
 
 @pytest.fixture
-async def session(monkeypatch):
-    monkeypatch.setattr(session_module, "print_error", Mock())
-    rest_api = make_rest_stub(
-        json_web_token="token",
-        connect=AsyncMock(),
-        close=AsyncMock(),
-        disconnect=AsyncMock(),
-    )
-    websockets_api = _Events()
-    monkeypatch.setattr(session_module, "RestAPI", Mock(return_value=rest_api))
-    monkeypatch.setattr(
-        session_module, "WebsocketsEventsAPI", Mock(return_value=websockets_api)
-    )
-    client_session = ClientSession(
-        username="user",
-        password=SecretStr("password"),
-        remote_host="localhost",
-        remote_port=9999,
-    )
-    yield client_session
-    if client_session.connected:
-        await client_session.disconnect()
-    else:
-        await client_session.close()
+async def session(client_sessions):
+    return await connect_session(client_sessions)
 
 
-def _build_interpreter(interpreter_type, session):
+def _build_interpreter(interpreter_type, session, agent=_AGENT):
+    extra = {}
     if interpreter_type is InteractAgentInterpreter:
-        return InteractAgentInterpreter(
-            client_session=session,
-            repl_state=ReplState(),
-            agent={
-                "name": "agent",
-                "agent_id": "agent",
-                "agent_type": {"agent_capabilities": {}},
-            },
-        )
-    if interpreter_type is UseAgentTemplateInterpreter:
-        return UseAgentTemplateInterpreter(
-            client_session=session,
-            repl_state=ReplState(),
-            agent_template={
-                "name": "template",
-                "agent_template_id": "template",
-                "options": {"sleep": {"default_value": 5}},
-            },
-        )
-    if interpreter_type is UseListenerTemplateInterpreter:
-        return UseListenerTemplateInterpreter(
-            client_session=session,
-            repl_state=ReplState(),
-            listener_template={
-                "name": "template",
-                "listener_template_id": "template",
-                "options": {"port": {"default_value": 8080}},
-            },
-        )
-    return interpreter_type(client_session=session, repl_state=ReplState())
+        extra["agent"] = agent
+    elif interpreter_type is UseAgentTemplateInterpreter:
+        extra["agent_template"] = _AGENT_TEMPLATE
+    elif interpreter_type is UseListenerTemplateInterpreter:
+        extra["listener_template"] = _LISTENER_TEMPLATE
+    return interpreter_type(client_session=session, repl_state=ReplState(), **extra)
 
 
 async def _completions_for(interpreter, text: str) -> set[str]:
@@ -140,218 +80,182 @@ async def _completions_for(interpreter, text: str) -> set[str]:
     }
 
 
+def _fetches(fake_server, path: str) -> int:
+    return fake_server.calls("GET", path)
+
+
 @pytest.mark.parametrize(
-    ("interpreter_type", "failing_method", "prompt_prefix"),
+    ("interpreter_type", "failing_path", "prompt_prefix"),
     [
-        (HomeInterpreter, "get_all_assets", "asset info "),
-        (AgentsInterpreter, "get_all_agent_tasks", "task info "),
-        (InteractAgentInterpreter, "get_all_agents", "info "),
-        (ListenersInterpreter, "get_all_artifacts", "artifact info "),
-        (GeneratorsInterpreter, "get_all_payloads", "payload info "),
-        (UseAgentTemplateInterpreter, "get_all_agent_templates", "use "),
-        (UseListenerTemplateInterpreter, "get_all_listener_templates", "use "),
+        (HomeInterpreter, "/assets/all", "asset info "),
+        (AgentsInterpreter, "/tasks/all", "task info "),
+        (InteractAgentInterpreter, "/agents/all", "info "),
+        (ListenersInterpreter, "/artifacts/all", "artifact info "),
+        (GeneratorsInterpreter, "/payloads/all", "payload info "),
+        (UseAgentTemplateInterpreter, "/agent-templates/all", "use "),
+        (UseListenerTemplateInterpreter, "/listener-templates/all", "use "),
     ],
 )
 async def test_completion_fetch_failures_do_not_block_entry_or_crash_completion(
-    session, interpreter_type, failing_method, prompt_prefix
+    session, fake_server, capsys, interpreter_type, failing_path, prompt_prefix
 ):
-    error = RestAPIOperationError(503, "UNAVAILABLE", "Try later", None)
-    getattr(session.rest_api, failing_method).side_effect = error
-    await asyncio.wait_for(session.connect(), timeout=1)
+    fake_server.fail("GET", failing_path, 503, "UNAVAILABLE", "Try later")
+    subscribed_before = fake_server.sockets_of("operator")[0].subscribed_events()
     interpreter = _build_interpreter(interpreter_type, session)
 
-    await asyncio.wait_for(interpreter._enter(), timeout=1)
-    await interpreter._loop()
-    # No completion fetch runs until the user actually requests completions.
-    session_module.print_error.assert_not_called()
+    async with running(interpreter) as outcome:
+        # No completion fetch runs until the user asks for completions.
+        assert _fetches(fake_server, failing_path) == 0
+        assert "Try later" not in capsys.readouterr().out
 
-    assert await _completions_for(interpreter, prompt_prefix) == set()
-    session_module.print_error.assert_called_once()
-    assert session_module.print_error.call_args.kwargs["exc"] is error
+        assert await _completions_for(interpreter, prompt_prefix) == set()
+        assert "Try later" in capsys.readouterr().out
 
-    await interpreter._exit()
-    await session.disconnect()
-    assert session.websockets_api.handlers == {}
+    assert isinstance(outcome.signal, ExitClientSignal)
+    # Leaving removed every subscription the interpreter added.
+    assert (
+        fake_server.sockets_of("operator")[0].subscribed_events() == subscribed_before
+    )
 
 
-async def test_slow_on_demand_completion_cancels_cleanly_on_disconnect(session):
-    fetching = asyncio.Event()
-    cancelled = asyncio.Event()
+async def test_slow_on_demand_completion_is_cancelled_by_disconnect_not_by_leaving(
+    client_sessions, session, fake_server
+):
+    fetching, cancelled = asyncio.Event(), asyncio.Event()
 
-    async def fetch():
+    async def slow_assets():
         fetching.set()
         try:
             await asyncio.Future()
         finally:
             cancelled.set()
 
-    session.rest_api.get_all_assets.side_effect = fetch
-    await asyncio.wait_for(session.connect(), timeout=1)
+    fake_server.respond("GET", "/assets/all", 200, slow_assets)
     interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
 
-    await asyncio.wait_for(interpreter._enter(), timeout=1)
-    await interpreter._loop()
+    async with running(interpreter):
+        completion = asyncio.create_task(_completions_for(interpreter, "asset info "))
+        await asyncio.wait_for(fetching.wait(), 5)
 
-    completion_task = asyncio.create_task(_completions_for(interpreter, "asset info "))
-    await fetching.wait()
-    await interpreter._exit()
-
-    # Leaving an interpreter keeps the session store fetch alive until disconnect.
+    # Leaving an interpreter keeps the session's shared fetch alive.
     assert not cancelled.is_set()
 
-    await session.disconnect()
+    await asyncio.wait_for(
+        client_sessions.remove_client_session_by_client_session_id(
+            session.client_session_id
+        ),
+        5,
+    )
     assert cancelled.is_set()
-    assert session.websockets_api.handlers == {}
-    await asyncio.gather(completion_task, return_exceptions=True)
+    await asyncio.gather(completion, return_exceptions=True)
 
 
-async def test_interaction_agent_ids_follow_registration_deregistration_and_deletion(
-    session,
+async def test_agent_completions_follow_registration_deregistration_and_deletion(
+    session, fake_server
 ):
-    await session.connect()
+    socket = fake_server.sockets_of("operator")[0]
     interpreter = _build_interpreter(InteractAgentInterpreter, session)
-    await interpreter._enter()
-    assert {
-        "AGENT_REGISTERED",
-        "AGENT_DEREGISTERED",
-        "AGENT_DELETED",
-    } <= session.websockets_api.handlers.keys()
 
-    session.rest_api.get_all_agents.return_value = [{"agent_id": "other"}]
-    await session.websockets_api.emit("AGENT_REGISTERED", {"agent_id": "other"})
-    assert await _completions_for(interpreter, "info ") == {"other"}
+    async with running(interpreter):
+        for event_type, agents in [
+            ("AGENT_REGISTERED", ["other"]),
+            ("AGENT_DEREGISTERED", []),
+            ("AGENT_REGISTERED", ["returned"]),
+            ("AGENT_DELETED", []),
+        ]:
+            fake_server.respond(
+                "GET", "/agents/all", body=[{"agent_id": agent} for agent in agents]
+            )
+            socket.push_event(event_type, {"agent_id": "changed"})
+            expected = set(agents)
 
-    session.rest_api.get_all_agents.return_value = []
-    await session.websockets_api.emit("AGENT_DEREGISTERED", {"agent_id": "other"})
-    assert await _completions_for(interpreter, "info ") == set()
+            async def caught_up(expected=expected):
+                return await _completions_for(interpreter, "info ") == expected
 
-    session.rest_api.get_all_agents.return_value = [{"agent_id": "returned"}]
-    await session.websockets_api.emit("AGENT_REGISTERED", {"agent_id": "returned"})
-    assert await _completions_for(interpreter, "info ") == {"returned"}
-
-    session.rest_api.get_all_agents.return_value = []
-    await session.websockets_api.emit("AGENT_DELETED", {"agent_id": "returned"})
-    assert await _completions_for(interpreter, "info ") == set()
-    await interpreter._exit()
+            await eventually(caught_up)
 
 
 @pytest.mark.parametrize(
-    ("interpreter_type", "fetch_methods"),
+    ("interpreter_type", "listed_paths"),
     [
-        (AgentsInterpreter, ("get_all_agents",)),
-        (ListenersInterpreter, ("get_all_listeners", "get_all_listener_templates")),
-        (
-            GeneratorsInterpreter,
-            ("get_all_agent_generators", "get_all_agent_templates"),
-        ),
+        (AgentsInterpreter, ("/agents/all",)),
+        (ListenersInterpreter, ("/listeners/all", "/listener-templates/all")),
+        (GeneratorsInterpreter, ("/agent-generators/all", "/agent-templates/all")),
     ],
 )
-async def test_initial_lists_always_fetch_fresh_on_entry(
-    session, interpreter_type, fetch_methods
+async def test_initial_lists_are_fetched_fresh_on_every_entry(
+    session, fake_server, capsys, interpreter_type, listed_paths
 ):
-    await session.connect()
+    for _ in range(2):
+        async with running(_build_interpreter(interpreter_type, session)):
+            pass
 
-    first = _build_interpreter(interpreter_type, session)
-    await first._enter()
-    await first._exit()
-
-    for method in fetch_methods:
-        getattr(session.rest_api, method).reset_mock()
-
-    second = _build_interpreter(interpreter_type, session)
-    await second._enter()
-
-    for method in fetch_methods:
-        assert getattr(session.rest_api, method).await_count == 1
-    session_module.print_error.assert_not_called()
-    await second._exit()
+    for path in listed_paths:
+        assert _fetches(fake_server, path) == 2
+    assert "Error" not in capsys.readouterr().out
 
 
-async def test_session_snapshots_survive_navigation_and_failed_reload(session):
-    session.rest_api.get_all_assets.return_value = [{"resource_id": "existing"}]
-    await session.connect()
+async def test_completions_survive_navigation_and_a_failed_reload(session, fake_server):
+    fake_server.respond("GET", "/assets/all", body=[{"resource_id": "existing"}])
 
     first = HomeInterpreter(client_session=session, repl_state=ReplState())
-    await first._enter()
-    assert await _completions_for(first, "asset info ") == {"existing"}
-    await first._exit()
+    async with running(first):
+        assert await _completions_for(first, "asset info ") == {"existing"}
 
-    session.rest_api.get_all_assets.side_effect = RestAPIOperationError(
-        503, "UNAVAILABLE", "Try later", None
-    )
-    await session.websockets_api.emit("ASSET_CREATED", {"resource_id": "other"})
+    fake_server.fail("GET", "/assets/all", 503, "UNAVAILABLE", "Try later")
+    fake_server.sockets_of("operator")[0].push_event("ASSET_CREATED")
 
     second = HomeInterpreter(client_session=session, repl_state=ReplState())
-    await second._enter()
-    assert await _completions_for(second, "asset info ") == {"existing"}
-    await second._exit()
+    async with running(second):
+
+        async def reload_attempted():
+            completions = await _completions_for(second, "asset info ")
+            return completions if _fetches(fake_server, "/assets/all") == 2 else None
+
+        # The failed reload keeps the last good snapshot.
+        assert await eventually(reload_attempted) == {"existing"}
 
 
-async def test_switching_interpreters_reuses_cached_completions_without_resubscribing(
-    session, monkeypatch
-):
-    monkeypatch.setattr(agents_module, "display_all_agents", Mock())
-    session.rest_api.get_all_assets.return_value = [{"resource_id": "asset-1"}]
-    session.rest_api.get_all_agents.return_value = [{"agent_id": "agent-1"}]
-    await session.connect()
-
-    session.websockets_api.subscribe_calls.clear()
-    session.websockets_api.unsubscribe_calls.clear()
+async def test_switching_interpreters_reuses_cached_completions(session, fake_server):
+    fake_server.respond("GET", "/assets/all", body=[{"resource_id": "asset-1"}])
+    fake_server.respond("GET", "/agents/all", body=[_AGENT])
+    socket = fake_server.sockets_of("operator")[0]
+    subscribed_before = socket.subscribed_events()
 
     agents_first = _build_interpreter(AgentsInterpreter, session)
-    await agents_first._enter()
-    assert await _completions_for(agents_first, "interact ") == {"agent-1"}
-    assert await _completions_for(agents_first, "asset info ") == {"asset-1"}
-    await agents_first._exit()
-
-    # Reset after warming agents and assets via completion requests.
-    for method in (
-        "get_all_assets",
-        "get_all_artifacts",
-        "get_all_payloads",
-        "get_all_agents",
-        "get_all_agent_tasks",
-    ):
-        getattr(session.rest_api, method).reset_mock()
+    async with running(agents_first):
+        assert await _completions_for(agents_first, "interact ") == {"agent-1"}
+        assert await _completions_for(agents_first, "asset info ") == {"asset-1"}
 
     interact = _build_interpreter(InteractAgentInterpreter, session)
-    await interact._enter()
-    assert await _completions_for(interact, "info ") == {"agent-1"}
-    assert await _completions_for(interact, "asset info ") == {"asset-1"}
-    await interact._exit()
+    async with running(interact):
+        assert await _completions_for(interact, "info ") == {"agent-1"}
+        assert await _completions_for(interact, "asset info ") == {"asset-1"}
 
     agents_second = _build_interpreter(AgentsInterpreter, session)
-    await agents_second._enter()
-    assert await _completions_for(agents_second, "interact ") == {"agent-1"}
-    await agents_second._exit()
+    async with running(agents_second):
+        assert await _completions_for(agents_second, "interact ") == {"agent-1"}
 
-    assert session.websockets_api.subscribe_calls == [
-        ("AGENT_REGISTERED",),
-        ("AGENT_TASK_COMPLETED",),
-        ("AGENT_REGISTERED",),
-    ]
-    assert session.websockets_api.unsubscribe_calls == [
-        ("AGENT_REGISTERED",),
-        ("AGENT_TASK_COMPLETED",),
-        ("AGENT_REGISTERED",),
-    ]
-    # Only AgentsInterpreter.on_enter fetched agents for display; completions hit cache.
-    assert session.rest_api.get_all_agents.await_count == 1
-    for method in (
-        "get_all_assets",
-        "get_all_artifacts",
-        "get_all_payloads",
-        "get_all_agent_tasks",
-        "get_all_listeners",
-        "get_all_listener_templates",
-        "get_all_agent_generators",
-        "get_all_agent_templates",
+    # Each AgentsInterpreter entry lists agents; completions fetched them only once.
+    assert _fetches(fake_server, "/agents/all") == 3
+    assert _fetches(fake_server, "/assets/all") == 1
+    for path in (
+        "/artifacts/all",
+        "/payloads/all",
+        "/tasks/all",
+        "/listeners/all",
+        "/listener-templates/all",
+        "/agent-generators/all",
+        "/agent-templates/all",
     ):
-        getattr(session.rest_api, method).assert_not_awaited()
+        assert _fetches(fake_server, path) == 0
+    assert socket.subscribed_events() == subscribed_before
 
 
-async def test_command_registered_after_enter_resolves_live_completion_data(session):
-    class DynamicAgentCommand(BaseConnectedCommand):
+async def test_command_registered_while_running_resolves_live_completion_data(
+    session, fake_server
+):
+    class InspectAgentCommand(BaseConnectedCommand):
         name = "inspect_agent"
         autocompletes = Autocomplete.AGENT_ID
 
@@ -361,165 +265,128 @@ async def test_command_registered_after_enter_resolves_live_completion_data(sess
         async def run(self, context: ConnectedContext):
             return ContinueSignal()
 
-    session.rest_api.get_all_agents.return_value = [{"agent_id": "agent-1"}]
-    await session.connect()
-
+    fake_server.respond("GET", "/agents/all", body=[{"agent_id": "agent-1"}])
     interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
-    await interpreter._enter()
-    interpreter.register_command(DynamicAgentCommand)
-    session.rest_api.get_all_agents.assert_not_awaited()
 
-    assert await _completions_for(interpreter, "inspect_agent ") == {"agent-1"}
-    session.rest_api.get_all_agents.assert_awaited_once()
+    async with running(interpreter):
+        interpreter.register_command(InspectAgentCommand)
+        assert _fetches(fake_server, "/agents/all") == 0
 
-    session.rest_api.get_all_agents.return_value = [
-        {"agent_id": "agent-1"},
-        {"agent_id": "agent-2"},
-    ]
-    await session.websockets_api.emit("AGENT_REGISTERED", {"agent_id": "agent-2"})
-    assert await _completions_for(interpreter, "inspect_agent ") == {
-        "agent-1",
-        "agent-2",
-    }
+        assert await _completions_for(interpreter, "inspect_agent ") == {"agent-1"}
+        assert _fetches(fake_server, "/agents/all") == 1
 
-    await interpreter._exit()
+        fake_server.respond(
+            "GET",
+            "/agents/all",
+            body=[{"agent_id": "agent-1"}, {"agent_id": "agent-2"}],
+        )
+        fake_server.sockets_of("operator")[0].push_event("AGENT_REGISTERED")
+
+        async def caught_up():
+            completions = await _completions_for(interpreter, "inspect_agent ")
+            return completions == {"agent-1", "agent-2"}
+
+        await eventually(caught_up)
 
 
 async def test_session_and_template_option_completions_resolve_dynamically(
-    session, monkeypatch
+    client_sessions, session
 ):
-    sessions = [SimpleNamespace(client_session_id="sess-1")]
-    monkeypatch.setattr(
-        base_interpreter_module,
-        "_client_sessions_service",
-        SimpleNamespace(get_all_client_sessions=lambda: list(sessions)),
-    )
-    await session.connect()
-
     use_listener = _build_interpreter(UseListenerTemplateInterpreter, session)
-    await use_listener._enter()
-    assert await _completions_for(use_listener, "set ") == {"port"}
-    assert await _completions_for(use_listener, "session info ") == {"sess-1"}
+    async with running(use_listener):
+        assert await _completions_for(use_listener, "set ") == {"port"}
+        assert await _completions_for(use_listener, "session info ") == {
+            str(session.client_session_id)
+        }
 
-    sessions.append(SimpleNamespace(client_session_id="sess-2"))
-    assert await _completions_for(use_listener, "session info ") == {"sess-1", "sess-2"}
-    await use_listener._exit()
+        other = await connect_session(client_sessions, "other")
+        assert await _completions_for(use_listener, "session info ") == {
+            str(session.client_session_id),
+            str(other.client_session_id),
+        }
 
     use_agent = _build_interpreter(UseAgentTemplateInterpreter, session)
-    await use_agent._enter()
-    assert await _completions_for(use_agent, "set ") == {"sleep"}
-    await use_agent._exit()
+    async with running(use_agent):
+        assert await _completions_for(use_agent, "set ") == {"sleep"}
 
 
 async def test_interact_agent_interpreter_resolves_capabilities_and_store_on_demand(
-    session,
+    session, fake_server
 ):
-    session.rest_api.get_all_assets.return_value = [{"resource_id": "asset-1"}]
-    await session.connect()
-
-    interpreter = InteractAgentInterpreter(
-        client_session=session,
-        repl_state=ReplState(),
-        agent={
-            "name": "agent",
-            "agent_id": "agent",
-            "agent_type": {
-                "agent_capabilities": {
-                    "whoami": {
-                        "name": "whoami",
-                        "description": "Print current user",
-                        "options": {},
-                    }
+    fake_server.respond("GET", "/assets/all", body=[{"resource_id": "asset-1"}])
+    agent = _AGENT | {
+        "agent_type": {
+            "name": "TypeOne",
+            "agent_capabilities": {
+                "whoami": {
+                    "name": "whoami",
+                    "description": "Print current user",
+                    "options": {},
                 }
             },
-        },
-    )
-    await interpreter._enter()
-    session.rest_api.get_all_assets.assert_not_awaited()
+        }
+    }
+    interpreter = _build_interpreter(InteractAgentInterpreter, session, agent=agent)
 
-    assert "whoami" in await _completions_for(interpreter, "")
-    session.rest_api.get_all_assets.assert_not_awaited()
+    async with running(interpreter):
+        assert "whoami" in await _completions_for(interpreter, "")
+        assert _fetches(fake_server, "/assets/all") == 0
 
-    assert await _completions_for(interpreter, "asset info ") == {"asset-1"}
-    session.rest_api.get_all_assets.assert_awaited_once()
-
-    await interpreter._exit()
+        assert await _completions_for(interpreter, "asset info ") == {"asset-1"}
+        assert _fetches(fake_server, "/assets/all") == 1
 
 
-async def test_home_interpreter_completes_user_and_user_account_ids_on_demand(session):
-    session.rest_api.get_all_users_info.return_value = [{"user_id": "user-1"}]
-    session.rest_api.get_all_user_accounts.return_value = [{"user_account_id": "ua-1"}]
-    await session.connect()
-
+async def test_home_interpreter_completes_user_and_user_account_ids_on_demand(
+    session, fake_server
+):
+    fake_server.respond("GET", "/users/all", body=[{"user_id": "user-1"}])
+    fake_server.respond("GET", "/user-accounts/all", body=[{"user_account_id": "ua-1"}])
     interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
-    await interpreter._enter()
-    session.rest_api.get_all_users_info.assert_not_awaited()
-    session.rest_api.get_all_user_accounts.assert_not_awaited()
 
-    assert await _completions_for(interpreter, "user info ") == {"user-1"}
-    assert await _completions_for(interpreter, "user_account update ") == {"ua-1"}
-    assert await _completions_for(interpreter, "server ") == {"config", "release"}
+    async with running(interpreter):
+        assert _fetches(fake_server, "/users/all") == 0
+        assert _fetches(fake_server, "/user-accounts/all") == 0
 
-    await interpreter._exit()
+        assert await _completions_for(interpreter, "user info ") == {"user-1"}
+        assert await _completions_for(interpreter, "user_account update ") == {"ua-1"}
+        assert await _completions_for(interpreter, "server ") == {"config", "release"}
 
 
 @pytest.mark.parametrize("shows_listing", [True, False])
-async def test_generator_entry_displays_lists_only_in_generator_context(
-    session, monkeypatch, capsys, shows_listing
+async def test_generator_listings_are_shown_only_in_the_generators_interpreter(
+    session, fake_server, capsys, shows_listing
 ):
-    import consortium.client.repl_interface.base_interpreter as base_module
-
-    generators = [
-        {
-            "agent_generator_id": "gen-1",
-            "agent_type": {"name": "TypeOne"},
-            "name": "GenOne",
-            "agent_generator_build_steps": [],
-            "status": {"state": "COMPLETED"},
-            "parameters": {"retry_count": 3},
-        }
-    ]
-    templates = [
-        {
-            "agent_template_id": "tpl-1",
-            "agent_type": {"name": "TypeOne"},
-            "name": "TplOne",
-            "options": {},
-        }
-    ]
-    session.rest_api.get_all_agent_generators.return_value = generators
-    session.rest_api.get_all_agent_templates.return_value = templates
-    monkeypatch.setattr(base_module, "print_error", Mock())
-    await session.connect()
-
-    interpreter = (
-        GeneratorsInterpreter(client_session=session, repl_state=ReplState())
-        if shows_listing
-        else UseAgentTemplateInterpreter(
-            client_session=session,
-            repl_state=ReplState(),
-            agent_template=templates[0],
-        )
+    fake_server.respond(
+        "GET",
+        "/agent-generators/all",
+        body=[
+            {
+                "agent_generator_id": "gen-1",
+                "agent_type": {"name": "TypeOne"},
+                "name": "GenOne",
+                "agent_generator_build_steps": [],
+                "status": {"state": "COMPLETED"},
+                "parameters": {"retry_count": 3},
+            }
+        ],
     )
-    try:
-        await interpreter._enter()
-        output = capsys.readouterr().out
-        if shows_listing:
-            assert "Agent Generators" in output
-            assert "GenOne" in output
-            assert "Agent Templates" in output
-            assert "TplOne" in output
-        else:
-            assert output == ""
+    fake_server.respond("GET", "/agent-templates/all", body=[_AGENT_TEMPLATE])
+    interpreter = _build_interpreter(
+        GeneratorsInterpreter if shows_listing else UseAgentTemplateInterpreter,
+        session,
+    )
+    capsys.readouterr()
 
+    async with running(interpreter):
+        output = capsys.readouterr().out
+        for listed in ("Agent Generators", "GenOne", "Agent Templates", "template"):
+            assert (listed in output) is shows_listing
         assert await session.completion_store.get(Autocomplete.AGENT_GENERATOR_ID) == [
             "gen-1"
         ]
         assert await session.completion_store.get(Autocomplete.AGENT_TEMPLATE_ID) == [
             "tpl-1"
         ]
-        session.rest_api.get_all_agents.assert_not_awaited()
-        session.rest_api.get_all_listeners.assert_not_awaited()
-        base_module.print_error.assert_not_called()
-    finally:
-        await interpreter._exit()
+
+    assert _fetches(fake_server, "/agents/all") == 0
+    assert _fetches(fake_server, "/listeners/all") == 0

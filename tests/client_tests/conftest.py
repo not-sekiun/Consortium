@@ -1,5 +1,7 @@
 import asyncio
+import collections
 import contextlib
+import inspect
 import json
 import urllib.parse
 from types import SimpleNamespace
@@ -16,6 +18,12 @@ import consortium.client.client_singletons as client_singletons
 import consortium.client.client_websockets_events_api as websocket_module
 from consortium.client.client_rest_api import RestAPI
 from consortium.client.client_websockets_events_api import WebsocketsEventsAPI
+from consortium.client.models.context_models import AnyContext
+from consortium.client.models.interpreter_signal_models import (
+    ContinueSignal,
+    InterpreterSignal,
+)
+from consortium.client.repl_interface.base_command import BaseCommand
 
 
 @pytest.fixture(scope="session")
@@ -142,16 +150,24 @@ class FakeResponse:
         self.reason = ""
         self._body = body
         self.content_length = 0 if body is None else None
+        self.closed = False
+        # A route answered by an async generator function streams its chunks.
+        if inspect.isasyncgenfunction(body):
+            self.content = SimpleNamespace(iter_chunked=lambda _size: body())
 
     async def json(self):
         if isinstance(self._body, Exception):
             raise self._body
+        if inspect.iscoroutinefunction(self._body):
+            # A route answered by a coroutine: lets a test hold a request open.
+            return await self._body()
         return self._body
 
     async def __aenter__(self):
         return self
 
     async def __aexit__(self, *_exc_info) -> bool:
+        self.closed = True
         return False
 
 
@@ -172,11 +188,19 @@ class FakeHTTPSession:
 class FakeServerSocket:
     """The server end of an events websocket: acknowledges every control action."""
 
-    def __init__(self, username: str | None) -> None:
+    def __init__(
+        self,
+        username: str | None,
+        *,
+        send_error: BaseException | None = None,
+        rejected_actions: frozenset[str] = frozenset(),
+    ) -> None:
         self.username = username
         self.incoming: asyncio.Queue = asyncio.Queue()
         self.actions: list[dict] = []
         self.closed = False
+        self._send_error = send_error
+        self._rejected_actions = rejected_actions
 
     async def recv(self) -> str:
         frame = await self.incoming.get()
@@ -185,7 +209,18 @@ class FakeServerSocket:
         return json.dumps(frame)
 
     async def send(self, frame: str) -> None:
+        if self._send_error is not None:
+            raise self._send_error
         message = json.loads(frame)
+        if message["action"] in self._rejected_actions:
+            self.incoming.put_nowait(
+                {
+                    "type": "response",
+                    "success": False,
+                    "errors": [{"code": "REJECTED", "message": "Action rejected"}],
+                }
+            )
+            return
         self.actions.append(message)
         self.incoming.put_nowait(
             {"type": "response", "success": True, "message": "OK", "data": None}
@@ -198,6 +233,25 @@ class FakeServerSocket:
         # The server going away mid-session.
         self.incoming.put_nowait(ConnectionResetError("server went away"))
 
+    def push_event(self, event_type: str, data: dict | None = None) -> None:
+        self.incoming.put_nowait(
+            {
+                "type": "event",
+                "event_type": event_type,
+                "message": event_type,
+                "data": data or {},
+            }
+        )
+
+    def subscribed_events(self) -> collections.Counter:
+        # Net subscriptions per event type, as the server would track them.
+        counts: collections.Counter = collections.Counter()
+        for action in self.actions:
+            sign = {"subscribe": 1, "unsubscribe": -1}.get(action["action"], 0)
+            for event_type in action.get("events", ()):
+                counts[event_type] += sign
+        return +counts
+
 
 class FakeServer:
     def __init__(self) -> None:
@@ -205,6 +259,12 @@ class FakeServer:
         self.sockets: list[FakeServerSocket] = []
         self.requests: list[tuple[str, str, str | None]] = []
         self.logins: list[dict] = []
+        self.responses: list[FakeResponse] = []
+        # Socket failure modes: refuse the handshake, fail every send, or reply with an
+        # error to the named control actions.
+        self.socket_open_error: BaseException | None = None
+        self.socket_send_error: BaseException | None = None
+        self.rejected_socket_actions: frozenset[str] = frozenset()
         self._overrides: dict[tuple[str, str, str | None], tuple[int, object]] = {}
         self._tokens: dict[str, str] = {}
         self._tickets: dict[str, str] = {}
@@ -270,7 +330,9 @@ class FakeServer:
         status, body = override if override is not None else self._default(path, user)
         if isinstance(body, aiohttp.ClientError):
             raise body
-        return FakeResponse(status, body)
+        response = FakeResponse(status, body)
+        self.responses.append(response)
+        return response
 
     def _default(self, path: str, user: str | None) -> tuple[int, object]:
         if path == "/login":
@@ -294,8 +356,14 @@ class FakeServer:
         return 204, None
 
     async def open_socket(self, url: str, **_kwargs) -> FakeServerSocket:
+        if self.socket_open_error is not None:
+            raise self.socket_open_error
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
-        socket = FakeServerSocket(self._tickets.pop(query["ticket"][0], None))
+        socket = FakeServerSocket(
+            self._tickets.pop(query["ticket"][0], None),
+            send_error=self.socket_send_error,
+            rejected_actions=self.rejected_socket_actions,
+        )
         self.sockets.append(socket)
         return socket
 
@@ -352,6 +420,63 @@ def typed_input(*lines: str):
     ):
         pipe_input.send_text("".join(f"{line}\r" for line in lines))
         yield
+
+
+class _ProbeCommand(BaseCommand[AnyContext]):
+    # Holds a running interpreter inside a command so a test can act on it live.
+    name = "probe"
+
+    def __init__(self, entered: asyncio.Event, release: asyncio.Event) -> None:
+        super().__init__()
+        self._entered = entered
+        self._release = release
+
+    async def run(self, context: AnyContext) -> InterpreterSignal:
+        self._entered.set()
+        await self._release.wait()
+        return ContinueSignal()
+
+
+# Runs `interpreter` through its real entry and prompt for the duration of the block.
+# The block starts once the interpreter has entered and is inside a command; on leaving,
+# `exit_line` is typed and the run awaited. `outcome.signal` holds what the run returned.
+@contextlib.asynccontextmanager
+async def running(interpreter, *, exit_line: str = "exit"):
+    entered, release = asyncio.Event(), asyncio.Event()
+    interpreter.register_command(_ProbeCommand(entered, release))
+    outcome = SimpleNamespace(signal=None)
+    with (
+        create_pipe_input() as pipe_input,
+        create_app_session(input=pipe_input, output=DummyOutput()),
+    ):
+        pipe_input.send_text("probe\r")
+        run = asyncio.create_task(interpreter.run())
+        entered_wait = asyncio.create_task(entered.wait())
+        try:
+            await asyncio.wait(
+                {run, entered_wait}, timeout=5, return_when=asyncio.FIRST_COMPLETED
+            )
+            if run.done():
+                raise AssertionError(
+                    f"interpreter left before entering: {run.result()}"
+                )
+            assert entered.is_set(), "interpreter did not enter within 5s"
+            yield outcome
+        finally:
+            entered_wait.cancel()
+            release.set()
+            pipe_input.send_text(f"{exit_line}\r")
+            outcome.signal = await asyncio.wait_for(run, 5)
+
+
+# Awaits `check()` until truthy: for client state that updates on pushed server events.
+async def eventually(check, timeout: float = 2.0):
+    deadline = asyncio.get_running_loop().time() + timeout
+    while not (result := await check()):
+        if asyncio.get_running_loop().time() > deadline:
+            raise AssertionError(f"condition not met within {timeout}s: {result!r}")
+        await asyncio.sleep(0.01)
+    return result
 
 
 def make_rest_stub(**overrides) -> SimpleNamespace:
