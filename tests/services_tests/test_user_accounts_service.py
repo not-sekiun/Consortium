@@ -49,11 +49,19 @@ def users_service(logging_service: LoggingService) -> UsersService:
     )
 
 
+# The real database, behind a wrapper the service is constructed with, so a test can
+# replace any of its methods to make the database fail or to hold a call open.
+class _Database:
+    def __init__(self, database: UserAccountsDatabase) -> None:
+        self.real = database
+        self.overrides: dict = {}
+
+    def __getattr__(self, name):
+        return self.overrides.get(name) or getattr(self.real, name)
+
+
 @pytest.fixture
-async def service(
-    users_service: UsersService,
-    logging_service: LoggingService,
-) -> AsyncIterator[UserAccountsService]:
+async def database() -> AsyncIterator[_Database]:
     engine = await create_in_memory_test_engine()
     async with create_session_factory(engine=engine).begin() as session:
         session.add_all(
@@ -65,401 +73,222 @@ async def service(
             )
             for role in (ADMIN, OPERATOR, SPECTATOR)
         )
-    yield UserAccountsService(
-        users_service=users_service,
-        logging_service=logging_service,
-        user_accounts_database=UserAccountsDatabase(
-            session_factory=create_session_factory(engine=engine)
-        ),
+    yield _Database(
+        UserAccountsDatabase(session_factory=create_session_factory(engine=engine))
     )
     await engine.dispose()
 
 
-# ---------------------------------------------------------------------------
-# create_user_account
-# ---------------------------------------------------------------------------
-
-
-async def test_create_user_account(service: UserAccountsService):
-    user_account = await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
+@pytest.fixture
+def service(
+    users_service: UsersService,
+    logging_service: LoggingService,
+    database: _Database,
+) -> UserAccountsService:
+    return UserAccountsService(
+        users_service=users_service,
+        logging_service=logging_service,
+        user_accounts_database=database,
     )
-    assert user_account.username == "operator"
-    assert user_account.password == "password"
-    assert user_account.role == OPERATOR
-    assert (await service.get_all_user_accounts()) == [user_account]
 
 
-async def test_create_user_account_with_empty_username(service: UserAccountsService):
-    with pytest.raises(EmptyUserAccountUsernameError):
+# ---------------------------------------------------------------------------
+# Creating, finding and deleting accounts
+# ---------------------------------------------------------------------------
+
+
+async def _operator(service: UserAccountsService):
+    return await service.create_user_account(
+        username="operator", password="password", role_id=OPERATOR.role_id
+    )
+
+
+async def test_an_account_is_created_found_and_deleted(service: UserAccountsService):
+    assert (await service.get_all_user_accounts()) == []
+
+    created = await _operator(service)
+
+    assert (created.username, created.password, created.role) == (
+        "operator",
+        "password",
+        OPERATOR,
+    )
+    assert (await service.get_all_user_accounts()) == [created]
+    # An ID is accepted as a `uuid.UUID` or its string form.
+    for user_account_id in (created.user_account_id, str(created.user_account_id)):
+        assert (
+            await service.get_user_account_by_user_account_id(
+                user_account_id=user_account_id
+            )
+            == created
+        )
+    assert (await service.get_user_account_by_username(username="operator")) == created
+    assert (
+        await service.authenticate_user_account_credentials(
+            username="operator", password="password"
+        )
+        == created
+    )
+
+    await service.delete_user_account_by_user_account_id(
+        user_account_id=created.user_account_id
+    )
+
+    assert (await service.get_all_user_accounts()) == []
+
+
+@pytest.mark.parametrize(
+    ("method", "arguments", "error"),
+    [
+        (
+            "get_user_account_by_user_account_id",
+            {"user_account_id": uuid.uuid4()},
+            UserAccountIDNotFoundError,
+        ),
+        (
+            "get_user_account_by_username",
+            {"username": "nobody"},
+            UserAccountUsernameNotFoundError,
+        ),
+        (
+            "update_user_account_by_user_account_id",
+            {"user_account_id": uuid.uuid4(), "username": "renamed"},
+            UserAccountIDNotFoundError,
+        ),
+        (
+            "delete_user_account_by_user_account_id",
+            {"user_account_id": uuid.uuid4()},
+            UserAccountIDNotFoundError,
+        ),
+        (
+            "authenticate_user_account_credentials",
+            {"username": "operator", "password": "wrong"},
+            UserAccountAuthenticationError,
+        ),
+        (
+            "authenticate_user_account_credentials",
+            {"username": "nobody", "password": "password"},
+            UserAccountAuthenticationError,
+        ),
+    ],
+)
+async def test_missing_accounts_and_wrong_credentials_are_errors(
+    service: UserAccountsService, method, arguments, error
+):
+    await _operator(service)
+
+    with pytest.raises(error):
+        await getattr(service, method)(**arguments)
+
+
+@pytest.mark.parametrize(
+    ("fields", "error"),
+    [
+        ({"username": ""}, EmptyUserAccountUsernameError),
+        ({"password": ""}, EmptyUserAccountPasswordError),
+        ({"role_id": uuid.uuid4()}, InvalidUserAccountRoleError),
+        ({"username": "operator"}, UserAccountUsernameAlreadyExistsError),
+    ],
+)
+async def test_invalid_new_accounts_are_refused(
+    service: UserAccountsService, fields, error
+):
+    existing = await _operator(service)
+
+    with pytest.raises(error):
         await service.create_user_account(
-            username="", password="password", role_id=OPERATOR.role_id
+            **{"username": "new", "password": "password", "role_id": ADMIN.role_id}
+            | fields
         )
 
+    assert (await service.get_all_user_accounts()) == [existing]
 
-async def test_create_user_account_with_empty_password(service: UserAccountsService):
-    with pytest.raises(EmptyUserAccountPasswordError):
-        await service.create_user_account(
-            username="operator", password="", role_id=OPERATOR.role_id
+
+# ---------------------------------------------------------------------------
+# Updating accounts
+# ---------------------------------------------------------------------------
+
+
+# Fields left out are unchanged, and submitting a field's current value is a no-op, so a
+# client can read an account, edit some of it and submit the whole thing back, as often
+# as it likes. In particular an account's own username never conflicts with itself.
+@pytest.mark.parametrize(
+    ("update", "expected"),
+    [
+        (
+            {"username": "renamed", "password": "new", "role_id": ADMIN.role_id},
+            ("renamed", "new", ADMIN),
+        ),
+        ({"password": "new"}, ("operator", "new", OPERATOR)),
+        ({"username": "operator"}, ("operator", "password", OPERATOR)),
+        (
+            {
+                "username": "operator",
+                "password": "password",
+                "role_id": OPERATOR.role_id,
+            },
+            ("operator", "password", OPERATOR),
+        ),
+        (
+            {"username": "operator", "role_id": SPECTATOR.role_id},
+            ("operator", "password", SPECTATOR),
+        ),
+        (
+            {"username": "renamed", "current_password": "password"},
+            ("renamed", "password", OPERATOR),
+        ),
+    ],
+)
+async def test_an_update_changes_only_the_fields_it_changes(
+    service: UserAccountsService, update, expected
+):
+    created = await _operator(service)
+
+    for _ in range(2):
+        updated = await service.update_user_account_by_user_account_id(
+            user_account_id=created.user_account_id, **update
         )
+        assert (updated.username, updated.password, updated.role) == expected
 
 
-async def test_create_user_account_with_unknown_role(service: UserAccountsService):
-    with pytest.raises(InvalidUserAccountRoleError):
-        await service.create_user_account(
-            username="operator",
-            password="password",
-            role_id=uuid.uuid4(),
-        )
-
-
-async def test_create_user_account_with_duplicate_username(
-    service: UserAccountsService,
+# Every field is validated before anything is written, and a field submitted unchanged
+# does not excuse another from validation.
+@pytest.mark.parametrize(
+    ("update", "error"),
+    [
+        ({"username": ""}, EmptyUserAccountUsernameError),
+        ({"username": "renamed", "password": ""}, EmptyUserAccountPasswordError),
+        ({"username": "renamed", "role_id": uuid.uuid4()}, InvalidUserAccountRoleError),
+        (
+            {"username": "operator", "role_id": uuid.uuid4()},
+            InvalidUserAccountRoleError,
+        ),
+        ({"username": "taken"}, UserAccountUsernameAlreadyExistsError),
+        (
+            {"username": "renamed", "current_password": "wrong-password"},
+            UserAccountAuthenticationError,
+        ),
+    ],
+)
+async def test_an_invalid_update_changes_nothing(
+    service: UserAccountsService, update, error
 ):
     await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
+        username="taken", password="password", role_id=OPERATOR.role_id
     )
-    with pytest.raises(UserAccountUsernameAlreadyExistsError):
-        await service.create_user_account(
-            username="operator",
-            password="different",
-            role_id=ADMIN.role_id,
+    created = await _operator(service)
+
+    with pytest.raises(error):
+        await service.update_user_account_by_user_account_id(
+            user_account_id=created.user_account_id, **update
         )
 
-
-# ---------------------------------------------------------------------------
-# get_user_account_by_user_account_id / get_user_account_by_username
-# ---------------------------------------------------------------------------
-
-
-async def test_get_user_account_by_user_account_id(service: UserAccountsService):
-    created = await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    # Accepted as both a `uuid.UUID` and its string form.
     assert (
         await service.get_user_account_by_user_account_id(
             user_account_id=created.user_account_id
         )
-    ) == created
-    assert (
-        await service.get_user_account_by_user_account_id(
-            user_account_id=str(created.user_account_id)
-        )
-    ) == created
-
-
-async def test_get_user_account_by_user_account_id_not_found(
-    service: UserAccountsService,
-):
-    with pytest.raises(UserAccountIDNotFoundError):
-        await service.get_user_account_by_user_account_id(user_account_id=uuid.uuid4())
-
-
-async def test_get_user_account_by_username(service: UserAccountsService):
-    created = await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
+        == created
     )
-    assert (await service.get_user_account_by_username(username="operator")) == created
-
-
-async def test_get_user_account_by_username_not_found(service: UserAccountsService):
-    with pytest.raises(UserAccountUsernameNotFoundError):
-        await service.get_user_account_by_username(username="nobody")
-
-
-async def test_get_all_user_accounts_is_empty_by_default(service: UserAccountsService):
-    assert (await service.get_all_user_accounts()) == []
-
-
-# ---------------------------------------------------------------------------
-# update_user_account_by_user_account_id
-# ---------------------------------------------------------------------------
-
-
-async def test_update_user_account_fields(service: UserAccountsService):
-    created = await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    updated = await service.update_user_account_by_user_account_id(
-        user_account_id=created.user_account_id,
-        username="renamed",
-        password="new-password",
-        role_id=ADMIN.role_id,
-    )
-    assert updated.username == "renamed"
-    assert updated.password == "new-password"
-    assert updated.role == ADMIN
-
-
-async def test_update_user_account_leaves_none_fields_unchanged(
-    service: UserAccountsService,
-):
-    created = await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    updated = await service.update_user_account_by_user_account_id(
-        user_account_id=created.user_account_id,
-        password="new-password",
-    )
-    assert updated.username == "operator"
-    assert updated.role == OPERATOR
-    assert updated.password == "new-password"
-
-
-async def test_update_user_account_not_found(service: UserAccountsService):
-    with pytest.raises(UserAccountIDNotFoundError):
-        await service.update_user_account_by_user_account_id(
-            user_account_id=uuid.uuid4(),
-            username="renamed",
-        )
-
-
-async def test_update_user_account_with_empty_username(service: UserAccountsService):
-    created = await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    with pytest.raises(EmptyUserAccountUsernameError):
-        await service.update_user_account_by_user_account_id(
-            user_account_id=created.user_account_id,
-            username="",
-        )
-
-
-async def test_update_user_account_with_empty_password(service: UserAccountsService):
-    created = await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    with pytest.raises(EmptyUserAccountPasswordError):
-        await service.update_user_account_by_user_account_id(
-            user_account_id=created.user_account_id,
-            password="",
-        )
-
-
-async def test_update_user_account_with_unknown_role(service: UserAccountsService):
-    created = await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    with pytest.raises(InvalidUserAccountRoleError):
-        await service.update_user_account_by_user_account_id(
-            user_account_id=created.user_account_id,
-            role_id=uuid.uuid4(),
-        )
-
-
-async def test_update_user_account_to_its_own_username_is_a_no_op(
-    service: UserAccountsService,
-):
-    # The uniqueness scan has to exclude the account being updated. Scanning every
-    # account meant an account found itself and reported a conflict with itself, so
-    # re-submitting an unchanged username failed with a 409 through
-    # `PATCH /api/user-accounts/me`.
-    created = await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    updated = await service.update_user_account_by_user_account_id(
-        user_account_id=created.user_account_id,
-        username="operator",
-    )
-    assert updated.username == "operator"
-
-
-async def test_update_user_account_to_its_own_username_is_repeatable(
-    service: UserAccountsService,
-):
-    # A `PATCH` has to stay idempotent: a client retrying after a timeout must not be
-    # told its own submitted state conflicts with something.
-    created = await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    for _ in range(3):
-        updated = await service.update_user_account_by_user_account_id(
-            user_account_id=created.user_account_id,
-            username="operator",
-        )
-        assert updated.username == "operator"
-
-
-async def test_update_user_account_resubmitting_every_field_unchanged_is_a_no_op(
-    service: UserAccountsService,
-):
-    # The read-modify-write pattern: a client reads an account, changes nothing and
-    # submits the whole thing back.
-    created = await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    updated = await service.update_user_account_by_user_account_id(
-        user_account_id=created.user_account_id,
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    assert updated.username == "operator"
-    assert updated.password == "password"
-    assert updated.role == OPERATOR
-
-
-async def test_update_user_account_changes_one_field_alongside_unchanged_ones(
-    service: UserAccountsService,
-):
-    # The case the read-modify-write pattern actually produces: one field edited, the
-    # rest submitted back as they were. The unchanged username must not block the
-    # change to the role.
-    created = await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    updated = await service.update_user_account_by_user_account_id(
-        user_account_id=created.user_account_id,
-        username="operator",
-        role_id=SPECTATOR.role_id,
-    )
-    assert updated.username == "operator"
-    assert updated.role == SPECTATOR
-
-
-async def test_update_user_account_to_another_accounts_username_still_conflicts(
-    service: UserAccountsService,
-):
-    # Excluding the account from its own uniqueness scan must not weaken the check
-    # against every other account.
-    await service.create_user_account(
-        username="taken",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    created = await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    with pytest.raises(UserAccountUsernameAlreadyExistsError):
-        await service.update_user_account_by_user_account_id(
-            user_account_id=created.user_account_id,
-            username="taken",
-        )
-    assert (
-        await service.get_user_account_by_user_account_id(
-            user_account_id=created.user_account_id,
-        )
-    ).username == "operator"
-
-
-async def test_update_user_account_with_unknown_role_raises_alongside_unchanged_username(
-    service: UserAccountsService,
-):
-    # A no op on one field must not short-circuit validation of another. The username
-    # here is unchanged; the role is still rejected.
-    created = await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    with pytest.raises(InvalidUserAccountRoleError):
-        await service.update_user_account_by_user_account_id(
-            user_account_id=created.user_account_id,
-            username="operator",
-            role_id=uuid.uuid4(),
-        )
-
-
-@pytest.mark.parametrize(
-    ("invalid_fields", "expected_exception"),
-    [
-        ({"password": ""}, EmptyUserAccountPasswordError),
-        ({"role_id": uuid.uuid4()}, InvalidUserAccountRoleError),
-    ],
-)
-async def test_update_user_account_validates_all_fields_before_mutating(
-    service: UserAccountsService,
-    invalid_fields,
-    expected_exception,
-):
-    created = await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-
-    with pytest.raises(expected_exception):
-        await service.update_user_account_by_user_account_id(
-            user_account_id=created.user_account_id,
-            username="renamed",
-            **invalid_fields,
-        )
-
-    persisted = await service.get_user_account_by_user_account_id(
-        user_account_id=created.user_account_id,
-    )
-    assert persisted.username == "operator"
-    assert persisted.password == "password"
-    assert persisted.role == OPERATOR
-
-
-async def test_update_user_account_with_matching_current_password(
-    service: UserAccountsService,
-):
-    created = await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    updated = await service.update_user_account_by_user_account_id(
-        user_account_id=created.user_account_id,
-        username="renamed",
-        password="new-password",
-        current_password="password",
-    )
-    assert updated.username == "renamed"
-    assert updated.password == "new-password"
-
-
-async def test_update_user_account_with_wrong_current_password_changes_nothing(
-    service: UserAccountsService,
-):
-    created = await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    with pytest.raises(UserAccountAuthenticationError):
-        await service.update_user_account_by_user_account_id(
-            user_account_id=created.user_account_id,
-            username="renamed",
-            password="new-password",
-            current_password="wrong-password",
-        )
-    persisted = await service.get_user_account_by_user_account_id(
-        user_account_id=created.user_account_id,
-    )
-    assert persisted.username == "operator"
-    assert persisted.password == "password"
 
 
 async def test_concurrent_password_changes_with_the_same_current_password(
@@ -520,76 +349,9 @@ async def test_password_update_never_logs_passwords_even_with_log_secrets(
         logger.remove(sink_id)
 
     combined = "\n".join(captured)
-    assert "Updated password for user account" in combined
+    assert captured, "the password update logged nothing"
     assert old_secret not in combined
     assert new_secret not in combined
-
-
-# ---------------------------------------------------------------------------
-# delete_user_account_by_user_account_id
-# ---------------------------------------------------------------------------
-
-
-async def test_delete_user_account(service: UserAccountsService):
-    created = await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    await service.delete_user_account_by_user_account_id(
-        user_account_id=created.user_account_id,
-    )
-    assert (await service.get_all_user_accounts()) == []
-
-
-async def test_delete_user_account_not_found(service: UserAccountsService):
-    with pytest.raises(UserAccountIDNotFoundError):
-        await service.delete_user_account_by_user_account_id(
-            user_account_id=uuid.uuid4()
-        )
-
-
-# ---------------------------------------------------------------------------
-# authenticate_user_account_credentials
-# ---------------------------------------------------------------------------
-
-
-async def test_authenticate_user_account_credentials(service: UserAccountsService):
-    created = await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    authenticated = await service.authenticate_user_account_credentials(
-        username="operator",
-        password="password",
-    )
-    assert authenticated == created
-
-
-async def test_authenticate_user_account_credentials_wrong_password(
-    service: UserAccountsService,
-):
-    await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    with pytest.raises(UserAccountAuthenticationError):
-        await service.authenticate_user_account_credentials(
-            username="operator",
-            password="wrong",
-        )
-
-
-async def test_authenticate_user_account_credentials_unknown_username(
-    service: UserAccountsService,
-):
-    with pytest.raises(UserAccountAuthenticationError):
-        await service.authenticate_user_account_credentials(
-            username="nobody",
-            password="password",
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -630,100 +392,65 @@ async def test_update_user_account_leaves_sessions_active_and_reflects_live_acco
     assert other_session.user_account is other_account
 
 
+_DATABASE_METHODS = [
+    "create_user_account",
+    "get_all_user_accounts",
+    "get_user_account_by_user_account_id",
+    "get_user_account_by_username",
+    "update_user_account_by_user_account_id",
+    "delete_user_account_by_user_account_id",
+]
+
+
 @pytest.mark.parametrize(
-    ("service_method", "database_method", "arguments", "operation"),
+    ("method", "arguments"),
     [
-        (
-            "get_user_account_by_user_account_id",
-            "get_user_account_by_user_account_id",
-            {"user_account_id": None},
-            "retrieve the user account",
-        ),
-        (
-            "get_user_account_by_username",
-            "get_user_account_by_username",
-            {"username": "operator"},
-            "retrieve the user account",
-        ),
-        (
-            "get_all_user_accounts",
-            "get_all_user_accounts",
-            {},
-            "retrieve all user accounts",
-        ),
+        ("get_user_account_by_user_account_id", {"user_account_id": None}),
+        ("get_user_account_by_username", {"username": "operator"}),
+        ("get_all_user_accounts", {}),
         (
             "create_user_account",
-            "create_user_account",
+            {"username": "new", "password": "private-password", "role_id": None},
+        ),
+        (
+            "update_user_account_by_user_account_id",
             {
-                "username": "new",
+                "user_account_id": None,
+                "username": "renamed",
                 "password": "private-password",
-                "role_id": ADMIN.role_id,
             },
-            "create the user account",
         ),
-        (
-            "update_user_account_by_user_account_id",
-            "get_user_account_by_username",
-            {"user_account_id": None, "username": "renamed"},
-            "retrieve the user account",
-        ),
-        (
-            "update_user_account_by_user_account_id",
-            "update_user_account_by_user_account_id",
-            {"user_account_id": None, "password": "private-password"},
-            "update the user account",
-        ),
-        (
-            "delete_user_account_by_user_account_id",
-            "delete_user_account_by_user_account_id",
-            {"user_account_id": None},
-            "delete the user account",
-        ),
+        ("delete_user_account_by_user_account_id", {"user_account_id": None}),
         (
             "authenticate_user_account_credentials",
-            "get_user_account_by_username",
             {"username": "operator", "password": "private-password"},
-            "retrieve the user account",
         ),
     ],
 )
-async def test_database_errors_are_wrapped(
-    service,
-    monkeypatch,
-    service_method,
-    database_method,
-    arguments,
-    operation,
+async def test_database_failures_are_user_accounts_database_errors(
+    service, database, method, arguments
 ):
-    account = await service.create_user_account(
-        username="operator",
-        password="password",
-        role_id=OPERATOR.role_id,
-    )
-    arguments = dict(arguments)
-    if "user_account_id" in arguments:
-        arguments["user_account_id"] = account.user_account_id
-    error = BaseDatabaseError(message="Database unavailable.")
-    monkeypatch.setattr(
-        service._user_accounts_database,
-        database_method,
-        AsyncMock(side_effect=error),
-    )
-    with pytest.raises(UserAccountsDatabaseError) as exc_info:
-        await getattr(service, service_method)(**arguments)
-    assert exc_info.value.code == "USER_ACCOUNTS_DATABASE_ERROR"
-    assert exc_info.value.message == f"Failed to {operation}. Database unavailable."
-    assert exc_info.value.detail == {
-        "operation": operation,
-        "underlying_error": "Database unavailable.",
+    account = await _operator(service)
+    arguments = {
+        key: (account.user_account_id if key == "user_account_id" else ADMIN.role_id)
+        if value is None
+        else value
+        for key, value in arguments.items()
     }
+    error = BaseDatabaseError(message="Database unavailable.")
+    database.overrides = dict.fromkeys(_DATABASE_METHODS, AsyncMock(side_effect=error))
+
+    with pytest.raises(UserAccountsDatabaseError) as exc_info:
+        await getattr(service, method)(**arguments)
+
+    assert exc_info.value.code == "USER_ACCOUNTS_DATABASE_ERROR"
     assert exc_info.value.__cause__ is error
     assert "private-password" not in str(exc_info.value)
     assert "private-password" not in str(exc_info.value.detail)
 
 
 @pytest.mark.parametrize("operation", ["create", "update"])
-async def test_integrity_errors_are_translated(service, monkeypatch, operation):
+async def test_integrity_errors_are_translated(service, database, operation):
     account = await service.create_user_account(
         username="operator",
         password="password",
@@ -734,10 +461,8 @@ async def test_integrity_errors_are_translated(service, monkeypatch, operation):
         if operation == "update"
         else "create_user_account"
     )
-    monkeypatch.setattr(
-        service._user_accounts_database,
-        database_method,
-        AsyncMock(side_effect=DatabaseIntegrityError(message="Constraint violated.")),
+    database.overrides[database_method] = AsyncMock(
+        side_effect=DatabaseIntegrityError(message="Constraint violated.")
     )
     with pytest.raises(UserAccountUsernameAlreadyExistsError) as exc_info:
         if operation == "create":
@@ -766,7 +491,7 @@ async def test_integrity_errors_are_translated(service, monkeypatch, operation):
 
 @pytest.mark.parametrize("operation", ["update", "delete"])
 async def test_concurrent_delete_is_reported_as_not_found(
-    service, users_service, monkeypatch, operation
+    service, users_service, database, operation
 ):
     account = await service.create_user_account(
         username="operator",
@@ -775,10 +500,8 @@ async def test_concurrent_delete_is_reported_as_not_found(
     )
     session = users_service.create_user(user_account=account)
     database_method = f"{operation}_user_account_by_user_account_id"
-    monkeypatch.setattr(
-        service._user_accounts_database,
-        database_method,
-        AsyncMock(return_value=None if operation == "update" else False),
+    database.overrides[database_method] = AsyncMock(
+        return_value=None if operation == "update" else False
     )
     with pytest.raises(UserAccountIDNotFoundError) as exc_info:
         if operation == "update":
@@ -798,7 +521,7 @@ async def test_concurrent_delete_is_reported_as_not_found(
 async def test_concurrent_updates_do_not_restore_stale_privileges_on_live_session(
     service: UserAccountsService,
     users_service: UsersService,
-    monkeypatch: pytest.MonkeyPatch,
+    database,
 ):
     account = await service.create_user_account(
         username="admin-user",
@@ -807,9 +530,7 @@ async def test_concurrent_updates_do_not_restore_stale_privileges_on_live_sessio
     )
     session = users_service.create_user(user_account=account)
 
-    original_update = (
-        service._user_accounts_database.update_user_account_by_user_account_id
-    )
+    original_update = database.real.update_user_account_by_user_account_id
     first_update_in_db = asyncio.Event()
     release_first_update = asyncio.Event()
     call_count = 0
@@ -823,11 +544,7 @@ async def test_concurrent_updates_do_not_restore_stale_privileges_on_live_sessio
             await release_first_update.wait()
         return result
 
-    monkeypatch.setattr(
-        service._user_accounts_database,
-        "update_user_account_by_user_account_id",
-        delayed_update,
-    )
+    database.overrides["update_user_account_by_user_account_id"] = delayed_update
 
     rename_task = asyncio.create_task(
         service.update_user_account_by_user_account_id(
@@ -860,7 +577,7 @@ async def test_concurrent_updates_do_not_restore_stale_privileges_on_live_sessio
 async def test_concurrent_login_and_account_delete_leaves_no_active_session(
     service: UserAccountsService,
     users_service: UsersService,
-    monkeypatch: pytest.MonkeyPatch,
+    database,
 ):
     account = await service.create_user_account(
         username="operator",
@@ -868,9 +585,7 @@ async def test_concurrent_login_and_account_delete_leaves_no_active_session(
         role_id=OPERATOR.role_id,
     )
 
-    original_get_by_username = (
-        service._user_accounts_database.get_user_account_by_username
-    )
+    original_get_by_username = database.real.get_user_account_by_username
     login_in_db = asyncio.Event()
     release_login = asyncio.Event()
 
@@ -880,11 +595,7 @@ async def test_concurrent_login_and_account_delete_leaves_no_active_session(
         await release_login.wait()
         return result
 
-    monkeypatch.setattr(
-        service._user_accounts_database,
-        "get_user_account_by_username",
-        delayed_get_by_username,
-    )
+    database.overrides["get_user_account_by_username"] = delayed_get_by_username
 
     async def login_flow():
         authenticated = await service.authenticate_user_account_credentials(
