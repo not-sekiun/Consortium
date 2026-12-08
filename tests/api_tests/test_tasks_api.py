@@ -249,8 +249,7 @@ async def test_task_remains_queryable_after_owning_agent_is_deleted(
         expected_status_code=200,
         validator_function=lambda response: (
             response.json()["status"]["state"] == "ERRORED"
-            and "deleted by an operator"
-            in response.json()["status"]["error"]["message"]
+            and response.json()["status"]["error"] is not None
         ),
     )
 

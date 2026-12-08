@@ -1,3 +1,4 @@
+import contextlib
 import pathlib
 import shutil
 from collections.abc import Iterator
@@ -114,52 +115,36 @@ def services(app) -> ServerServices:
     return app.state.services
 
 
+# A client logged in as `username` against the in-process app, closed on exit.
+@contextlib.asynccontextmanager
+async def login_as(app, username: str, password: str):
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/login", data={"username": username, "password": password}
+        )
+        assert response.status_code == 200, f"{username} login failed: {response.text}"
+        client.headers["Authorization"] = f"Bearer {response.json()['access_token']}"
+        yield client
+
+
 @pytest.fixture(scope="session")
 async def admin_client(app):
-    client = httpx2.AsyncClient(
-        transport=httpx2.ASGITransport(app=app),
-        base_url="http://test",
-    )
-    response = await client.post(
-        "/api/login",
-        data={"username": "admin", "password": "admin"},
-    )
-    assert response.status_code == 200, f"Admin login failed: {response.text}"
-    client.headers["Authorization"] = f"Bearer {response.json()['access_token']}"
-    yield client
-    await client.aclose()
+    async with login_as(app, "admin", "admin") as client:
+        yield client
 
 
 @pytest.fixture(scope="session")
 async def operator_client(app):
-    client = httpx2.AsyncClient(
-        transport=httpx2.ASGITransport(app=app),
-        base_url="http://test",
-    )
-    response = await client.post(
-        "/api/login",
-        data={"username": "operator", "password": "operator"},
-    )
-    assert response.status_code == 200, f"Operator login failed: {response.text}"
-    client.headers["Authorization"] = f"Bearer {response.json()['access_token']}"
-    yield client
-    await client.aclose()
+    async with login_as(app, "operator", "operator") as client:
+        yield client
 
 
 @pytest.fixture(scope="session")
 async def spectator_client(app):
-    client = httpx2.AsyncClient(
-        transport=httpx2.ASGITransport(app=app),
-        base_url="http://test",
-    )
-    response = await client.post(
-        "/api/login",
-        data={"username": "spectator", "password": "spectator"},
-    )
-    assert response.status_code == 200, f"Spectator login failed: {response.text}"
-    client.headers["Authorization"] = f"Bearer {response.json()['access_token']}"
-    yield client
-    await client.aclose()
+    async with login_as(app, "spectator", "spectator") as client:
+        yield client
 
 
 @pytest.fixture(params=["admin", "operator", "spectator"])

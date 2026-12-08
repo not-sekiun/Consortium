@@ -7,15 +7,14 @@ from tests.api_tests.utils import validate_response
 pytestmark = pytest.mark.anyio
 
 
-async def test_login_with_valid_credentials(app):
-    """Successful login returns a JWT with access_token and token_type."""
+@pytest.mark.parametrize("username", ["admin", "operator", "spectator"])
+async def test_every_role_can_log_in(app, username):
     async with httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=app), base_url="http://test"
     ) as client:
         validate_response(
             test_response=await client.post(
-                "/api/login",
-                data={"username": "admin", "password": "admin"},
+                "/api/login", data={"username": username, "password": username}
             ),
             expected_model=JSONWebTokenModel,
             expected_status_code=200,
@@ -23,30 +22,20 @@ async def test_login_with_valid_credentials(app):
         await client.post("/api/logout")
 
 
-async def test_login_with_wrong_password_returns_401(app):
-    """Login with an incorrect password returns an empty 401."""
+# A failed login says nothing, so a wrong password and an unknown user look the same.
+@pytest.mark.parametrize(
+    ("username", "password"),
+    [("admin", "wrong-password"), ("does-not-exist", "somepassword")],
+)
+async def test_failed_login_returns_an_empty_401(app, username, password):
     async with httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=app), base_url="http://test"
     ) as client:
         response = await client.post(
-            "/api/login",
-            data={"username": "admin", "password": "wrong-password"},
+            "/api/login", data={"username": username, "password": password}
         )
-        assert response.status_code == 401
-        assert not response.content, "Expected empty body on failed login"
-
-
-async def test_login_with_unknown_username_returns_401(app):
-    """Login with an unknown username returns an empty 401."""
-    async with httpx2.AsyncClient(
-        transport=httpx2.ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        response = await client.post(
-            "/api/login",
-            data={"username": "does-not-exist", "password": "somepassword"},
-        )
-        assert response.status_code == 401
-        assert not response.content, "Expected empty body on failed login"
+    assert response.status_code == 401
+    assert not response.content
 
 
 async def test_login_while_already_logged_in_returns_new_jwt(admin_client):
@@ -65,28 +54,6 @@ async def test_login_while_already_logged_in_returns_new_jwt(admin_client):
     assert new_token != old_token, "Expected a new JWT to be issued on re-login"
     # Restore original token so session-scoped client is unaffected by this test.
     admin_client.headers["Authorization"] = old_token
-
-
-async def test_all_user_roles_can_login(app):
-    """Admin, operator, and spectator can all log in successfully."""
-    credentials = [
-        ("admin", "admin"),
-        ("operator", "operator"),
-        ("spectator", "spectator"),
-    ]
-    for username, password in credentials:
-        async with httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app=app), base_url="http://test"
-        ) as client:
-            validate_response(
-                test_response=await client.post(
-                    "/api/login",
-                    data={"username": username, "password": password},
-                ),
-                expected_model=JSONWebTokenModel,
-                expected_status_code=200,
-            )
-            await client.post("/api/logout")
 
 
 async def test_login_with_malformed_multipart_returns_400_authenticated_and_401_unauthenticated(
