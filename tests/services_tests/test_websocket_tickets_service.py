@@ -66,19 +66,17 @@ def test_uuid_user_id_is_normalized_to_a_string_on_redemption(service, clock):
     assert isinstance(redeemed, str)
 
 
-def test_expired_ticket_fails_and_is_reaped_from_store(service, clock):
-    # Issue a ticket, let it expire, then issue a second ticket. The second issue triggers
-    # the lazy reap, which must remove the expired first ticket from the internal store.
+def test_expired_ticket_fails_and_is_reaped_from_store(service, clock, monkeypatch):
+    # With room for one outstanding ticket, a second can only be issued once the first
+    # has been reaped, and issuing reaps expired tickets before checking the cap.
+    monkeypatch.setattr(service_module, "MAX_OUTSTANDING_TICKETS", 1)
     expired_ticket = service.issue_ticket(user_id=str(uuid.uuid4()))
-    assert expired_ticket in service._tickets
+    with pytest.raises(TooManyOutstandingWebsocketTicketsError):
+        service.issue_ticket(user_id=str(uuid.uuid4()))
 
     clock.advance(service_module.TICKET_TIME_TO_LIVE_SECONDS + 1)
 
-    # Issuing sweeps expired entries before inserting, so the expired ticket must be gone.
     service.issue_ticket(user_id=str(uuid.uuid4()))
-
-    assert expired_ticket not in service._tickets
-    # And redeeming the expired ticket fails.
     with pytest.raises(InvalidWebsocketTicketError):
         service.redeem_ticket(ticket=expired_ticket)
 

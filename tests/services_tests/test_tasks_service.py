@@ -164,22 +164,10 @@ async def test_deleting_a_queued_task_destroys_the_record_and_its_runtime():
     # rather than the deleted task's buffered output.
     assert await inbox.get(timeout=0) is END_OF_STREAM
     assert await outbox.get(timeout=0) is END_OF_STREAM
-
-
-async def test_deleting_a_queued_task_reports_it_as_queued_in_the_event():
-    # Deletion never transitions the record. A task deleted before the agent picked it
-    # up is reported as QUEUED, which is the truthful account: it never ran.
-    tasks_service, task_runtime_service, events_service = _make_services()
-    agent = _StubAgent()
-    task = _register_task(tasks_service, agent)
-    _attach_runtime(task_runtime_service, task, agent)
-
-    await tasks_service.delete_task_by_task_id(task_id=task.task_id)
-    await asyncio.sleep(0)
-
+    # Deletion never transitions the record: a task deleted before the agent picked it
+    # up is reported as QUEUED, which is the truthful account, since it never ran.
     deleted_events = events_service.events_of_type(EventType.TASK_DELETED)
-    assert len(deleted_events) == 1
-    assert deleted_events[0]["status"]["state"] == TaskState.QUEUED
+    assert [event["status"]["state"] for event in deleted_events] == [TaskState.QUEUED]
 
 
 @pytest.mark.parametrize(
