@@ -70,7 +70,7 @@ def server_config():
     )
 
 
-def make_app_service(server_config):
+def prepared_app_service(server_config):
     config_service = ServerConfigService(server_config=server_config)
     service = AppService(server_config_service=config_service)
     services = SimpleNamespace(
@@ -88,7 +88,7 @@ def make_app_service(server_config):
 
 @pytest.fixture
 def app_service(server_config):
-    return make_app_service(server_config=server_config)
+    return prepared_app_service(server_config=server_config)
 
 
 def make_router(path="/hello", name="plugin_hello", operation_id=None):
@@ -296,7 +296,7 @@ async def test_mount_auth_does_not_skip_host_or_shutdown_guards(
         server_config = server_config.model_copy(
             update={"remote_host_blacklist": ("127.0.0.1",)}
         )
-    app_service = make_app_service(server_config=server_config)
+    app_service = prepared_app_service(server_config=server_config)
     child = FastAPI()
     child.include_router(router=make_router())
     app_service.mount(path="/ui", app=child, owner=owner, auth=auth)

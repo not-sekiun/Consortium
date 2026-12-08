@@ -95,7 +95,7 @@ Immediate, low-risk items (~1,200+ lines removed + 4 broken tests fixed):
 ## 5. `tests/services_tests/` Triage (~3,300–4,000 lines removable)
 
 ### Shared `conftest.py` Infrastructure
-- [ ] **`CONSOLIDATE`** Add shared helpers in `tests/services_tests/conftest.py`: (a) `make_app_service(...)` factory (currently copy-pasted in 7+ files), and (b) real/recording `EventsService` helper to replace `MagicMock(spec=EventsService)` + `patch("asyncio.create_task")` everywhere.
+- [x] **`CONSOLIDATE`** Add shared helpers in `tests/services_tests/conftest.py`: (a) `make_app_service(...)` factory (currently copy-pasted in 7+ files), and (b) real/recording `EventsService` helper to replace `MagicMock(spec=EventsService)` + `patch("asyncio.create_task")` everywhere. *(Done: `make_app_service()` in the conftest replaces the nested `AppService` builds in the plugin, loader and manifest suites; `test_app_service.py`'s own helper, which also prepares the app, is renamed `prepared_app_service`. `RecordingEventsService` was already there.)*
 
 ### Pure Mock-Wiring & Delegation Suites (~1,020–1,145 lines)
 - [ ] **`DELETE` / `REWRITE`** `tests/services_tests/test_plugins_service.py` (461 L → cut ~280–310 L) — Delete `plugins_service_with_mock_registry` (`svc._plugin_registry_service = ...`), 12 pure delegation tests (`L140-336`), duplicate loader tests (`L100-134`), and self-mocked `test_load_framework_plugins_loads_from_directory` (`L343-359`); rewrite `reload_framework_plugins` (`L366-461`) without mutating `_plugins_directory` or mocking SUT methods; dedupe `test_load_plugin_validates_before_setup` vs `test_plugin_registry_service.py`.
