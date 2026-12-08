@@ -157,280 +157,126 @@ def test_load_repository_metadata_loads_directory_resource(
 
 
 # ---------------------------------------------------------------------------
-# reserve_resource_id
+# Creating, adding, finding and deleting resources, for files and directories alike
 # ---------------------------------------------------------------------------
 
 
-def test_reserve_resource_id_returns_uuid(service: RepositoryService):
-    import uuid
-
-    rid = service.reserve_resource_id()
-    assert isinstance(rid, uuid.UUID)
+@pytest.fixture(params=["file", "directory"])
+def kind(request):
+    return request.param
 
 
-def test_reserve_resource_id_is_usable_in_create_file(service: RepositoryService):
-    rid = service.reserve_resource_id()
-    f = service.create_file(content="data", resource_id=rid)
-    assert str(f.resource_id) == str(rid)
+def _create(service, kind, **kwargs):
+    if kind == "file":
+        return service.create_file(content=kwargs.pop("content", "data"), **kwargs)
+    return service.create_directory(**kwargs)
 
 
-# ---------------------------------------------------------------------------
-# create_file
-# ---------------------------------------------------------------------------
+def _source(tmp_path, kind, name="source"):
+    source = tmp_path / name
+    if kind == "file":
+        source.write_text("hello")
+    else:
+        source.mkdir()
+        (source / "inner.txt").write_text("hello")
+    return source
 
 
-def test_create_file_with_auto_id(service: RepositoryService):
-    f = service.create_file(content="test content", name="test.txt")
-    assert f.resource_id is not None
-    assert f.name == "test.txt"
-    # The name says nothing about where the file lives: it is stored under its bare
-    # resource ID, exactly as a directory resource is.
-    assert f.path.name == str(f.resource_id)
-    resources = service.get_all_resources()
-    assert len(resources) == 1
+def _add(service, kind, **kwargs):
+    return getattr(service, f"add_{kind}")(**kwargs)
 
 
-def test_create_file_with_reserved_id(service: RepositoryService):
-    rid = service.reserve_resource_id()
-    f = service.create_file(content="content", name="file.txt", resource_id=rid)
-    assert str(f.resource_id) == str(rid)
+def test_created_resources_are_stored_under_their_id_and_recorded(
+    service: RepositoryService, repo_dir: pathlib.Path, kind
+):
+    resource = _create(service, kind, name="archive.tar.gz")
+
+    # The name is recorded whole, multi-part suffix included, and none of it reaches
+    # the on-disk path.
+    assert resource.name == "archive.tar.gz"
+    assert resource.path == repo_dir / str(resource.resource_id)
+    assert resource.path.is_dir() is (kind == "directory")
+    assert service.get_all_resources() == [resource]
+    assert (
+        service.get_resource_by_resource_id(resource_id=str(resource.resource_id))
+        is resource
+    )
+    assert list(json.loads((repo_dir / ".repository.json").read_text())) == [
+        str(resource.resource_id)
+    ]
 
 
-def test_create_file_with_unreserved_id_raises(service: RepositoryService):
-    import uuid
+def test_binary_file_content_is_stored(service: RepositoryService):
+    assert service.create_file(content=b"\x00\x01\x02").path.read_bytes() == (
+        b"\x00\x01\x02"
+    )
 
+
+@pytest.mark.parametrize("copy", [False, True])
+@pytest.mark.parametrize("as_string", [False, True], ids=["path", "string"])
+def test_added_resources_move_or_copy_the_source_and_keep_its_name(
+    service: RepositoryService, tmp_path: pathlib.Path, kind, copy, as_string
+):
+    source = _source(tmp_path, kind, name="original.dat")
+
+    resource = _add(service, kind, path=str(source) if as_string else source, copy=copy)
+
+    assert source.exists() is copy
+    assert resource.path.exists()
+    assert resource.name == "original.dat"
+    assert resource.path.name == str(resource.resource_id)
+
+
+@pytest.mark.parametrize("operation", ["create", "add"])
+def test_a_resource_id_must_be_reserved_before_use(
+    service: RepositoryService, tmp_path: pathlib.Path, kind, operation
+):
+    def _make(resource_id):
+        if operation == "create":
+            return _create(service, kind, resource_id=resource_id)
+        return _add(
+            service,
+            kind,
+            path=_source(tmp_path, kind, str(resource_id)),
+            resource_id=resource_id,
+        )
+
+    reserved = service.reserve_resource_id()
+    assert isinstance(reserved, uuid.UUID)
+    assert str(_make(reserved).resource_id) == str(reserved)
     with pytest.raises(ResourceIDReservationNotFoundError):
-        service.create_file(content="content", resource_id=uuid.uuid4())
+        _make(uuid.uuid4())
 
 
-def test_create_file_persists_metadata(
-    service: RepositoryService, repo_dir: pathlib.Path
+def test_adding_a_missing_source_is_a_resource_error(
+    service: RepositoryService, tmp_path: pathlib.Path, kind
 ):
-    service.create_file(content="persisted", name="p.txt")
-    assert (repo_dir / ".repository.json").exists()
-    data = json.loads((repo_dir / ".repository.json").read_text())
-    assert len(data) == 1
+    # Placement failures keep the object layer's resource error.
+    with pytest.raises(RepositoryResourceFileSystemError):
+        _add(service, kind, path=tmp_path / "does_not_exist")
 
 
-def test_create_file_keeps_the_whole_name_and_stores_it_without_an_extension(
-    service: RepositoryService, repo_dir: pathlib.Path
-):
-    f = service.create_file(content="data", name="archive.tar.gz")
-    # Multi-part suffixes are the case a name-splitting scheme gets wrong. The name is
-    # recorded whole, and none of it reaches the on-disk path.
-    assert f.name == "archive.tar.gz"
-    assert f.path.name == str(f.resource_id)
-    assert f.path.suffix == ""
+@pytest.mark.parametrize("already_gone", [False, True])
+def test_deleted_resources_are_gone(service: RepositoryService, kind, already_gone):
+    # A resource already removed from disk still deletes: refusing would leave its record
+    # permanently undeletable.
+    resource = _create(service, kind)
+    if already_gone:
+        if kind == "file":
+            resource.path.unlink()
+        else:
+            shutil.rmtree(resource.path)
 
+    service.delete_resource_by_resource_id(resource_id=str(resource.resource_id))
 
-def test_create_file_bytes_content(service: RepositoryService):
-    f = service.create_file(content=b"\x00\x01\x02", name="binary.bin")
-    assert f.resource_id is not None
-
-
-# ---------------------------------------------------------------------------
-# add_file
-# ---------------------------------------------------------------------------
-
-
-def test_add_file_moves_by_default(
-    service: RepositoryService, tmp_path: pathlib.Path, repo_dir: pathlib.Path
-):
-    src = tmp_path / "source.txt"
-    src.write_text("hello")
-    f = service.add_file(path=src)
-    assert not src.exists()
-    assert f.path.exists()
-
-
-def test_add_file_copy_leaves_original(
-    service: RepositoryService, tmp_path: pathlib.Path
-):
-    src = tmp_path / "source.txt"
-    src.write_text("hello")
-    service.add_file(path=src, copy=True)
-    assert src.exists()
-
-
-def test_add_file_with_reserved_id(service: RepositoryService, tmp_path: pathlib.Path):
-    src = tmp_path / "source.txt"
-    src.write_text("hello")
-    rid = service.reserve_resource_id()
-    f = service.add_file(path=src, resource_id=rid)
-    assert str(f.resource_id) == str(rid)
-
-
-def test_add_file_with_unreserved_id_raises(
-    service: RepositoryService, tmp_path: pathlib.Path
-):
-    import uuid
-
-    src = tmp_path / "source.txt"
-    src.write_text("hello")
-    with pytest.raises(ResourceIDReservationNotFoundError):
-        service.add_file(path=src, resource_id=uuid.uuid4())
-
-
-def test_add_file_uses_original_name_when_name_not_provided(
-    service: RepositoryService, tmp_path: pathlib.Path
-):
-    src = tmp_path / "myfile.dat"
-    src.write_text("data")
-    f = service.add_file(path=src)
-    assert f.name == "myfile.dat"
-    assert f.path.name == str(f.resource_id)
-
-
-def test_add_file_string_path(service: RepositoryService, tmp_path: pathlib.Path):
-    src = tmp_path / "str_path.txt"
-    src.write_text("hello")
-    f = service.add_file(path=str(src))
-    assert f.resource_id is not None
-
-
-# ---------------------------------------------------------------------------
-# create_directory
-# ---------------------------------------------------------------------------
-
-
-def test_create_directory_empty(service: RepositoryService, repo_dir: pathlib.Path):
-    d = service.create_directory(name="mydir")
-    assert d.resource_id is not None
-    assert (repo_dir / str(d.resource_id)).is_dir()
-
-
-def test_create_directory_with_reserved_id(service: RepositoryService):
-    rid = service.reserve_resource_id()
-    d = service.create_directory(name="reserved_dir", resource_id=rid)
-    assert str(d.resource_id) == str(rid)
-
-
-def test_create_directory_with_unreserved_id_raises(service: RepositoryService):
-    import uuid
-
-    with pytest.raises(ResourceIDReservationNotFoundError):
-        service.create_directory(resource_id=uuid.uuid4())
-
-
-def test_create_directory_persists_metadata(
-    service: RepositoryService, repo_dir: pathlib.Path
-):
-    service.create_directory()
-    data = json.loads((repo_dir / ".repository.json").read_text())
-    assert len(data) == 1
-
-
-# ---------------------------------------------------------------------------
-# add_directory
-# ---------------------------------------------------------------------------
-
-
-def test_add_directory_moves_by_default(
-    service: RepositoryService, tmp_path: pathlib.Path, repo_dir: pathlib.Path
-):
-    src = tmp_path / "mydir"
-    src.mkdir()
-    (src / "file.txt").write_text("hello")
-    d = service.add_directory(path=src)
-    assert not src.exists()
-    assert d.path.is_dir()
-
-
-def test_add_directory_copy_leaves_original(
-    service: RepositoryService, tmp_path: pathlib.Path
-):
-    src = tmp_path / "mydir2"
-    src.mkdir()
-    service.add_directory(path=src, copy=True)
-    assert src.exists()
-
-
-def test_add_directory_with_reserved_id(
-    service: RepositoryService, tmp_path: pathlib.Path
-):
-    src = tmp_path / "reserved"
-    src.mkdir()
-    rid = service.reserve_resource_id()
-    d = service.add_directory(path=src, resource_id=rid)
-    assert str(d.resource_id) == str(rid)
-
-
-def test_add_directory_with_unreserved_id_raises(
-    service: RepositoryService, tmp_path: pathlib.Path
-):
-    import uuid
-
-    src = tmp_path / "unreserved"
-    src.mkdir()
-    with pytest.raises(ResourceIDReservationNotFoundError):
-        service.add_directory(path=src, resource_id=uuid.uuid4())
-
-
-def test_add_directory_string_path(service: RepositoryService, tmp_path: pathlib.Path):
-    src = tmp_path / "strdir"
-    src.mkdir()
-    d = service.add_directory(path=str(src))
-    assert d.resource_id is not None
-
-
-# ---------------------------------------------------------------------------
-# delete_resource_by_resource_id
-# ---------------------------------------------------------------------------
-
-
-def test_delete_file_resource(service: RepositoryService):
-    f = service.create_file(content="delete me", name="del.txt")
-    rid = str(f.resource_id)
-    service.delete_resource_by_resource_id(resource_id=rid)
     assert service.get_all_resources() == []
-
-
-def test_delete_directory_resource(service: RepositoryService):
-    d = service.create_directory(name="del_dir")
-    rid = str(d.resource_id)
-    service.delete_resource_by_resource_id(resource_id=rid)
-    assert service.get_all_resources() == []
-
-
-def test_delete_resource_not_found_raises(service: RepositoryService):
-    import uuid
-
-    with pytest.raises(ResourceNotFoundError):
-        service.delete_resource_by_resource_id(resource_id=str(uuid.uuid4()))
-
-
-# ---------------------------------------------------------------------------
-# get_resource_by_resource_id
-# ---------------------------------------------------------------------------
-
-
-def test_get_resource_by_resource_id_not_found_raises(service: RepositoryService):
-    import uuid
-
-    with pytest.raises(ResourceNotFoundError):
-        service.get_resource_by_resource_id(resource_id=str(uuid.uuid4()))
-
-
-def test_get_resource_by_resource_id_success(service: RepositoryService):
-    f = service.create_file(content="find me", name="find.txt")
-    result = service.get_resource_by_resource_id(resource_id=str(f.resource_id))
-    assert str(result.resource_id) == str(f.resource_id)
-
-
-# ---------------------------------------------------------------------------
-# get_all_resources
-# ---------------------------------------------------------------------------
-
-
-def test_get_all_resources_returns_all(service: RepositoryService):
-    service.create_file(content="a", name="a.txt")
-    service.create_file(content="b", name="b.txt")
-    service.create_directory(name="c")
-    assert len(service.get_all_resources()) == 3
-
-
-def test_get_all_resources_empty_on_fresh_service(service: RepositoryService):
-    assert service.get_all_resources() == []
+    assert not resource.path.exists()
+    for lookup in (
+        service.get_resource_by_resource_id,
+        service.delete_resource_by_resource_id,
+    ):
+        with pytest.raises(ResourceNotFoundError):
+            lookup(resource_id=str(resource.resource_id))
 
 
 # ---------------------------------------------------------------------------
@@ -572,50 +418,6 @@ def test_load_repository_metadata_filesystem_error_is_metadata_scoped(
 
     with pytest.raises(RepositoryMetadataFileSystemError):
         service.load_repository_metadata()
-
-
-def test_add_file_missing_source_raises_resource_error(
-    service: RepositoryService, tmp_path: pathlib.Path
-):
-    # Placement failures retain the object layer's resource error.
-    with pytest.raises(RepositoryResourceFileSystemError):
-        service.add_file(path=tmp_path / "does_not_exist.txt")
-
-
-def test_add_directory_missing_source_raises_resource_error(
-    service: RepositoryService, tmp_path: pathlib.Path
-):
-    with pytest.raises(RepositoryResourceFileSystemError):
-        service.add_directory(path=tmp_path / "does_not_exist_dir")
-
-
-# ---------------------------------------------------------------------------
-# delete tolerates a resource already gone from disk
-# ---------------------------------------------------------------------------
-
-
-def test_delete_resource_tolerates_file_already_missing(service: RepositoryService):
-    # Refusing here would leave the record permanently undeletable, since deregistration
-    # never runs. The caller asked for the resource not to exist, and it does not.
-    resource = service.create_file(content="x", name="x.txt")
-    resource.path.unlink()
-
-    service.delete_resource_by_resource_id(resource_id=resource.resource_id)
-
-    with pytest.raises(ResourceNotFoundError):
-        service.get_resource_by_resource_id(resource_id=resource.resource_id)
-
-
-def test_delete_resource_tolerates_directory_already_missing(
-    service: RepositoryService,
-):
-    resource = service.create_directory(name="d")
-    shutil.rmtree(resource.path)
-
-    service.delete_resource_by_resource_id(resource_id=resource.resource_id)
-
-    with pytest.raises(ResourceNotFoundError):
-        service.get_resource_by_resource_id(resource_id=resource.resource_id)
 
 
 # ---------------------------------------------------------------------------
