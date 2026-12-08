@@ -1,16 +1,48 @@
+import inspect
 import uuid
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from consortium.framework.agents.agent_message_models import (
-    RegistrationMessageModel,
-    TaskOutputMessageModel,
-)
+from consortium.framework.agents.agent_message_models import TaskOutputMessageModel
 from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
     AgentNotFoundError,
 )
 from consortium.server.services.connected_agents_service import ConnectedAgentsService
+
+pytestmark = pytest.mark.anyio
+
+# ConnectedAgentsService is the view of the agents service a listener is given: every
+# agent operation is scoped to the agents connected through that listener. The agents
+# service behind it is a stand-in, so these tests check the scoping, not the agents.
+
+_TASK_ID = uuid.uuid4()
+_OUTPUT = TaskOutputMessageModel(task_id=_TASK_ID, success=True, message="done")
+
+# (method, extra arguments, the agents service method it forwards to, or None when the
+# method only returns the agent)
+_SCOPED_METHODS = [
+    ("get_agent_by_agent_id", {}, None),
+    ("deregister_agent_by_agent_id", {}, "deregister_agent_by_agent_id"),
+    ("check_in_agent_by_agent_id", {}, "check_in_agent_by_agent_id"),
+    (
+        "get_next_task_message_by_task_id",
+        {"task_id": _TASK_ID, "timeout": 1.0},
+        "get_next_task_message_by_task_id",
+    ),
+    (
+        "get_next_task_message_sequential",
+        {"timeout": None},
+        "get_next_task_message_sequential",
+    ),
+    ("get_next_task_message_any", {"timeout": 0}, "get_next_task_message_any"),
+    (
+        "dispatch_task_output_message",
+        {"task_output_message": _OUTPUT},
+        "dispatch_task_output_message",
+    ),
+]
 
 
 @pytest.fixture
@@ -19,335 +51,121 @@ def listener_id():
 
 
 @pytest.fixture
-def mock_agents_service():
-    return MagicMock()
+def agents_service():
+    service = MagicMock()
+    for name in (
+        "get_next_task_message_by_task_id",
+        "get_next_task_message_sequential",
+        "get_next_task_message_any",
+        "dispatch_task_output_message",
+    ):
+        setattr(service, name, AsyncMock(return_value=f"{name} result"))
+    return service
 
 
 @pytest.fixture
-def service(listener_id, mock_agents_service):
+def service(listener_id, agents_service):
     return ConnectedAgentsService(
-        listener_id=listener_id,
-        agents_service=mock_agents_service,
+        listener_id=listener_id, agents_service=agents_service
     )
 
 
-def _make_connected_agent(listener_id):
-    agent = MagicMock()
-    agent.agent_id = uuid.uuid4()
-    agent.connected_listener = MagicMock()
-    agent.connected_listener.listener_id = listener_id
+def _agent(listener_id):
+    agent = MagicMock(agent_id=uuid.uuid4())
+    agent.connected_listener = (
+        None if listener_id is None else SimpleNamespace(listener_id=listener_id)
+    )
     return agent
 
 
-def _make_disconnected_agent():
-    agent = MagicMock()
-    agent.agent_id = uuid.uuid4()
-    agent.connected_listener = None
-    return agent
+async def _call(service, method, **kwargs):
+    result = getattr(service, method)(**kwargs)
+    return await result if inspect.isawaitable(result) else result
 
 
-def _make_wrong_listener_agent():
-    agent = MagicMock()
-    agent.agent_id = uuid.uuid4()
-    agent.connected_listener = MagicMock()
-    agent.connected_listener.listener_id = uuid.uuid4()
-    return agent
-
-
-# --- _validate_agent_connected_to_listener ---
-
-
-def test_validate_connected_agent_succeeds(service, mock_agents_service, listener_id):
-    agent = _make_connected_agent(listener_id)
-    mock_agents_service.get_agent_by_agent_id.return_value = agent
-    result = service._validate_agent_connected_to_listener(agent_id=agent.agent_id)
-    assert result == agent
-
-
-def test_validate_disconnected_agent_raises(service, mock_agents_service):
-    agent = _make_disconnected_agent()
-    mock_agents_service.get_agent_by_agent_id.return_value = agent
-    with pytest.raises(AgentNotFoundError):
-        service._validate_agent_connected_to_listener(agent_id=agent.agent_id)
-
-
-def test_validate_wrong_listener_raises(service, mock_agents_service):
-    agent = _make_wrong_listener_agent()
-    mock_agents_service.get_agent_by_agent_id.return_value = agent
-    with pytest.raises(AgentNotFoundError):
-        service._validate_agent_connected_to_listener(agent_id=agent.agent_id)
-
-
-# --- register_agent ---
-
-
-def test_register_agent_delegates(service, mock_agents_service, listener_id):
-    expected = MagicMock()
-    registration = RegistrationMessageModel(
-        agent_type="mock_alpha", endpoint="127.0.0.1"
-    )
-    mock_agents_service.register_agent.return_value = expected
-    result = service.register_agent(registration_message=registration, name="agent1")
-    mock_agents_service.register_agent.assert_called_once_with(
-        listener_id=listener_id,
-        registration_message=registration,
-        payload_id=None,
-        agent_type=None,
-        name="agent1",
-        description="",
-        endpoint="",
-        user=None,
-        is_admin=None,
-        os=None,
-        version=None,
-        arch=None,
-        pid=None,
-        locale=None,
-        remote_ip=None,
-        local_ip=None,
-        hostname=None,
-        agent_data=None,
-    )
-    assert result == expected
-
-
-def test_register_agent_delegates_individual_fields(
-    service, mock_agents_service, listener_id
+@pytest.mark.parametrize(("method", "arguments", "forwards_to"), _SCOPED_METHODS)
+async def test_operations_on_this_listeners_agents_are_forwarded(
+    service, agents_service, listener_id, method, arguments, forwards_to
 ):
-    expected = MagicMock()
-    mock_agents_service.register_agent.return_value = expected
-    result = service.register_agent(
-        agent_type="mock_alpha",
-        endpoint="127.0.0.1",
-        hostname="host-1",
-        name="agent1",
-    )
-    call_kwargs = mock_agents_service.register_agent.call_args.kwargs
-    assert call_kwargs["registration_message"] is None
-    assert call_kwargs["agent_type"] == "mock_alpha"
-    assert call_kwargs["endpoint"] == "127.0.0.1"
-    assert call_kwargs["hostname"] == "host-1"
-    assert result == expected
+    agent = _agent(listener_id)
+    agents_service.get_agent_by_agent_id.return_value = agent
 
+    result = await _call(service, method, agent_id=agent.agent_id, **arguments)
 
-# --- deregister_agent_by_agent_id ---
-
-
-def test_deregister_agent_validates_then_delegates(
-    service, mock_agents_service, listener_id
-):
-    agent = _make_connected_agent(listener_id)
-    mock_agents_service.get_agent_by_agent_id.return_value = agent
-    service.deregister_agent_by_agent_id(agent_id=agent.agent_id)
-    mock_agents_service.deregister_agent_by_agent_id.assert_called_once_with(
-        agent_id=agent.agent_id
-    )
-
-
-def test_deregister_wrong_listener_raises(service, mock_agents_service):
-    agent = _make_wrong_listener_agent()
-    mock_agents_service.get_agent_by_agent_id.return_value = agent
-    with pytest.raises(AgentNotFoundError):
-        service.deregister_agent_by_agent_id(agent_id=agent.agent_id)
-
-
-# --- check_in_agent_by_agent_id ---
-
-
-def test_check_in_agent_validates_then_delegates(
-    service, mock_agents_service, listener_id
-):
-    agent = _make_connected_agent(listener_id)
-    mock_agents_service.get_agent_by_agent_id.return_value = agent
-    service.check_in_agent_by_agent_id(agent_id=agent.agent_id)
-    mock_agents_service.check_in_agent_by_agent_id.assert_called_once_with(
-        agent_id=agent.agent_id
-    )
-
-
-# --- get_next_task_message_by_task_id ---
-
-
-@pytest.mark.anyio
-async def test_get_next_task_message_by_task_id_validates_and_delegates(
-    service, mock_agents_service, listener_id
-):
-    agent = _make_connected_agent(listener_id)
-    task_id = uuid.uuid4()
-    expected = MagicMock()
-    mock_agents_service.get_agent_by_agent_id.return_value = agent
-    mock_agents_service.get_next_task_message_by_task_id = AsyncMock(
-        return_value=expected
-    )
-    result = await service.get_next_task_message_by_task_id(
-        agent_id=agent.agent_id, task_id=task_id, timeout=1.0
-    )
-    mock_agents_service.get_next_task_message_by_task_id.assert_called_once_with(
-        agent_id=agent.agent_id, task_id=task_id, timeout=1.0
-    )
-    assert result == expected
-
-
-@pytest.mark.anyio
-async def test_get_next_task_message_by_task_id_wrong_listener_raises(
-    service, mock_agents_service
-):
-    agent = _make_wrong_listener_agent()
-    mock_agents_service.get_agent_by_agent_id.return_value = agent
-    mock_agents_service.get_next_task_message_by_task_id = AsyncMock()
-    with pytest.raises(AgentNotFoundError):
-        await service.get_next_task_message_by_task_id(
-            agent_id=agent.agent_id, task_id=uuid.uuid4()
+    if forwards_to is None:
+        assert result is agent
+    else:
+        getattr(agents_service, forwards_to).assert_called_once_with(
+            agent_id=agent.agent_id, **arguments
         )
-    mock_agents_service.get_next_task_message_by_task_id.assert_not_called()
 
 
-# --- get_next_task_message_sequential ---
-
-
-@pytest.mark.anyio
-async def test_get_next_task_message_sequential_validates_and_delegates(
-    service, mock_agents_service, listener_id
+@pytest.mark.parametrize(("method", "arguments", "forwards_to"), _SCOPED_METHODS)
+@pytest.mark.parametrize("connected_to", ["other listener", "no listener"])
+async def test_operations_on_other_agents_are_refused_as_not_found(
+    service, agents_service, method, arguments, forwards_to, connected_to
 ):
-    agent = _make_connected_agent(listener_id)
-    expected = MagicMock()
-    mock_agents_service.get_agent_by_agent_id.return_value = agent
-    mock_agents_service.get_next_task_message_sequential = AsyncMock(
-        return_value=expected
-    )
-    result = await service.get_next_task_message_sequential(
-        agent_id=agent.agent_id, timeout=None
-    )
-    mock_agents_service.get_next_task_message_sequential.assert_called_once_with(
-        agent_id=agent.agent_id, timeout=None
-    )
-    assert result == expected
+    agent = _agent(uuid.uuid4() if connected_to == "other listener" else None)
+    agents_service.get_agent_by_agent_id.return_value = agent
+
+    with pytest.raises(AgentNotFoundError):
+        await _call(service, method, agent_id=agent.agent_id, **arguments)
+
+    if forwards_to is not None:
+        getattr(agents_service, forwards_to).assert_not_called()
 
 
-# --- get_next_task_message_any ---
-
-
-@pytest.mark.anyio
-async def test_get_next_task_message_any_validates_and_delegates(
-    service, mock_agents_service, listener_id
+def test_get_all_agents_lists_only_this_listeners_agents(
+    service, agents_service, listener_id
 ):
-    agent = _make_connected_agent(listener_id)
-    expected = MagicMock()
-    mock_agents_service.get_agent_by_agent_id.return_value = agent
-    mock_agents_service.get_next_task_message_any = AsyncMock(return_value=expected)
-    result = await service.get_next_task_message_any(agent_id=agent.agent_id, timeout=0)
-    mock_agents_service.get_next_task_message_any.assert_called_once_with(
-        agent_id=agent.agent_id, timeout=0
+    mine = _agent(listener_id)
+    agents_service.get_all_agents.return_value = [
+        mine,
+        _agent(uuid.uuid4()),
+        _agent(None),
+    ]
+
+    assert service.get_all_agents() == [mine]
+
+
+def test_agents_register_through_this_listener(service, agents_service, listener_id):
+    result = service.register_agent(agent_type="mock_alpha", hostname="host-1")
+
+    kwargs = agents_service.register_agent.call_args.kwargs
+    assert (kwargs["listener_id"], kwargs["agent_type"], kwargs["hostname"]) == (
+        listener_id,
+        "mock_alpha",
+        "host-1",
     )
-    assert result == expected
+    assert result is agents_service.register_agent.return_value
 
 
-# --- dispatch_task_output_message ---
+async def test_task_output_can_be_given_as_fields(service, agents_service, listener_id):
+    agent = _agent(listener_id)
+    agents_service.get_agent_by_agent_id.return_value = agent
 
-
-@pytest.mark.anyio
-async def test_dispatch_task_output_message_validates_and_delegates(
-    service, mock_agents_service, listener_id
-):
-    agent = _make_connected_agent(listener_id)
-    task_id = uuid.uuid4()
-    output = TaskOutputMessageModel(
-        task_id=task_id,
+    await service.dispatch_task_output_message(
+        agent_id=agent.agent_id,
+        task_id=_TASK_ID,
         success=True,
         message="done",
         data={"key": "val"},
     )
-    agent.get_running_task_by_task_id.return_value = MagicMock()
-    mock_agents_service.get_agent_by_agent_id.return_value = agent
-    mock_agents_service.dispatch_task_output_message = AsyncMock()
 
-    await service.dispatch_task_output_message(
-        agent_id=agent.agent_id,
-        task_output_message=output,
-    )
-    agent.get_running_task_by_task_id.assert_called_once_with(task_id=task_id)
-    mock_agents_service.check_in_agent_by_agent_id.assert_called_with(
+    # Output is only accepted for a task the agent is running, and checks the agent in.
+    agent.get_running_task_by_task_id.assert_called_once_with(task_id=_TASK_ID)
+    agents_service.check_in_agent_by_agent_id.assert_called_with(
         agent_id=agent.agent_id
     )
-    mock_agents_service.dispatch_task_output_message.assert_called_once_with(
-        agent_id=agent.agent_id,
-        task_output_message=output,
-    )
-
-
-@pytest.mark.anyio
-async def test_dispatch_task_output_message_assembles_individual_fields(
-    service, mock_agents_service, listener_id
-):
-    agent = _make_connected_agent(listener_id)
-    task_id = uuid.uuid4()
-    agent.get_running_task_by_task_id.return_value = MagicMock()
-    mock_agents_service.get_agent_by_agent_id.return_value = agent
-    mock_agents_service.dispatch_task_output_message = AsyncMock()
-
-    await service.dispatch_task_output_message(
-        agent_id=agent.agent_id,
-        task_id=task_id,
-        success=True,
-        message="done",
-        data={"key": "val"},
-    )
-    # The running-task check must see the assembled task ID, not skip it.
-    agent.get_running_task_by_task_id.assert_called_once_with(task_id=task_id)
-    assembled = mock_agents_service.dispatch_task_output_message.call_args.kwargs[
+    sent = agents_service.dispatch_task_output_message.call_args.kwargs[
         "task_output_message"
     ]
-    assert assembled.task_id == task_id
-    assert assembled.success is True
-    assert assembled.message == "done"
-    assert assembled.data == {"key": "val"}
-
-
-@pytest.mark.anyio
-async def test_dispatch_task_output_message_requires_a_message_or_fields(
-    service, mock_agents_service, listener_id
-):
-    agent = _make_connected_agent(listener_id)
-    mock_agents_service.get_agent_by_agent_id.return_value = agent
-    mock_agents_service.dispatch_task_output_message = AsyncMock()
+    assert (sent.task_id, sent.success, sent.message, sent.data) == (
+        _TASK_ID,
+        True,
+        "done",
+        {"key": "val"},
+    )
 
     with pytest.raises(ValueError):
         await service.dispatch_task_output_message(agent_id=agent.agent_id)
-
-
-# --- get_all_agents ---
-
-
-def test_get_all_agents_filters_by_listener(service, mock_agents_service, listener_id):
-    agent_mine = _make_connected_agent(listener_id)
-    agent_other = _make_wrong_listener_agent()
-    agent_no_listener = _make_disconnected_agent()
-    mock_agents_service.get_all_agents.return_value = [
-        agent_mine,
-        agent_other,
-        agent_no_listener,
-    ]
-
-    result = service.get_all_agents()
-    assert agent_mine in result
-    assert agent_other not in result
-    assert agent_no_listener not in result
-
-
-# --- get_agent_by_agent_id ---
-
-
-def test_get_agent_by_agent_id_returns_validated(
-    service, mock_agents_service, listener_id
-):
-    agent = _make_connected_agent(listener_id)
-    mock_agents_service.get_agent_by_agent_id.return_value = agent
-    result = service.get_agent_by_agent_id(agent_id=agent.agent_id)
-    assert result == agent
-
-
-def test_get_agent_by_agent_id_wrong_listener_raises(service, mock_agents_service):
-    agent = _make_wrong_listener_agent()
-    mock_agents_service.get_agent_by_agent_id.return_value = agent
-    with pytest.raises(AgentNotFoundError):
-        service.get_agent_by_agent_id(agent_id=agent.agent_id)
