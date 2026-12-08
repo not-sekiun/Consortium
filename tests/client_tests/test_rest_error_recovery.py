@@ -1,10 +1,8 @@
 import asyncio
-import json
 
 import aiohttp
 import pytest
 
-import consortium.client.client_config as client_config_module
 from consortium.client.client import Client
 from consortium.client.commands.core_commands.exit import ExitCommand
 from consortium.client.interpreters.agents_interpreter import AgentsInterpreter
@@ -35,7 +33,7 @@ def _break_route(fake_server, method: str, path: str, failure: str) -> None:
     if failure == "malformed":
         fake_server.respond(method, path, 200, _MALFORMED)
     elif failure == "dropped":
-        fake_server.respond(method, path, 200, _DROPPED)
+        fake_server.refuse(method, path, _DROPPED)
     elif failure == "unavailable":
         fake_server.fail(method, path, 503, "UNAVAILABLE", "Try later")
     elif failure == "revoked":
@@ -142,11 +140,7 @@ def test_bottom_toolbars_reflect_connected_and_disconnected_modes():
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
-    # The Client reads aliases from the user's data directory by default.
-    aliases = tmp_path / "aliases.json"
-    aliases.write_text(json.dumps({"local_aliases": {}, "global_aliases": {}}))
-    monkeypatch.setattr(client_config_module, "ALIASES_JSON_FILE", aliases)
+def client(alias_file):
     return Client(
         ClientConfig(
             username="operator",

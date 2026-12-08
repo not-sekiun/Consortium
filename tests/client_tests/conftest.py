@@ -2,7 +2,10 @@ import asyncio
 import collections
 import contextlib
 import inspect
+import io
 import json
+import re
+import sys
 import urllib.parse
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
@@ -13,9 +16,12 @@ from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 from pydantic import SecretStr
+from rich.console import Console
 
+import consortium.client.client_config as client_config
 import consortium.client.client_singletons as client_singletons
 import consortium.client.client_websockets_events_api as websocket_module
+import consortium.client.utils.printer_utils as printer_utils
 from consortium.client.client_rest_api import RestAPI
 from consortium.client.client_websockets_events_api import WebsocketsEventsAPI
 from consortium.client.models.context_models import AnyContext
@@ -31,9 +37,8 @@ def anyio_backend():
     return "asyncio"
 
 
+# In-memory WebSocket double for WebsocketsEventsAPI lifecycle and control tests.
 class FakeControlSocket:
-    """In-memory WebSocket double for WebsocketsEventsAPI lifecycle and control tests."""
-
     def __init__(self) -> None:
         self.incoming: asyncio.Queue = asyncio.Queue()
         self.sent: asyncio.Queue = asyncio.Queue()
@@ -94,7 +99,49 @@ async def connection(monkeypatch):
         await api.close()
 
 
-def build_rest_transport(monkeypatch, *, json_return: dict | None = None):
+# The terminal the client prints to. Every client module imports the one shared console
+# by name, so each of those names is pointed at a recording console that renders styles
+# as a real terminal would: `.export_text()` gives what the user reads,
+# `.export_text(styles=True)` what the terminal received.
+@pytest.fixture
+def terminal(monkeypatch):
+    recording = Console(
+        file=io.StringIO(),
+        record=True,
+        width=200,
+        height=60,
+        force_terminal=True,
+        color_system="truecolor",
+        emoji=False,
+        legacy_windows=False,
+    )
+    shared = printer_utils.console
+    for module in list(sys.modules.values()):
+        if (module.__name__ or "").startswith("consortium.client") and (
+            getattr(module, "console", None) is shared
+        ):
+            monkeypatch.setattr(module, "console", recording)
+    return recording
+
+
+# Whether `text` is rendered with a style applied (any style) in the styled output.
+def is_styled(styled_output: str, text: str) -> bool:
+    return re.search(r"\x1b\[[0-9;]+m" + re.escape(text), styled_output) is not None
+
+
+# The client reads and saves aliases in the user's data directory. Points that file at
+# an empty alias configuration under tmp_path, which a test may overwrite.
+@pytest.fixture
+def alias_file(tmp_path, monkeypatch):
+    path = tmp_path / "aliases.json"
+    path.write_text(
+        json.dumps({"local_aliases": {}, "global_aliases": {}}), encoding="utf-8"
+    )
+    monkeypatch.setattr(client_config, "ALIASES_JSON_FILE", path)
+    return path
+
+
+def build_rest_transport(monkeypatch, json_return: dict | None = None):
     response = MagicMock(spec=aiohttp.ClientResponse)
     response.status = 200
     response.reason = "OK"
@@ -156,7 +203,7 @@ class FakeResponse:
             self.content = SimpleNamespace(iter_chunked=lambda _size: body())
 
     async def json(self):
-        if isinstance(self._body, Exception):
+        if isinstance(self._body, BaseException):
             raise self._body
         if inspect.iscoroutinefunction(self._body):
             # A route answered by a coroutine: lets a test hold a request open.
@@ -169,6 +216,11 @@ class FakeResponse:
     async def __aexit__(self, *_exc_info) -> bool:
         self.closed = True
         return False
+
+
+class _Refused:
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
 
 
 class FakeHTTPSession:
@@ -186,12 +238,11 @@ class FakeHTTPSession:
 
 
 class FakeServerSocket:
-    """The server end of an events websocket: acknowledges every control action."""
+    # The server end of an events websocket: acknowledges every control action.
 
     def __init__(
         self,
         username: str | None,
-        *,
         send_error: BaseException | None = None,
         rejected_actions: frozenset[str] = frozenset(),
     ) -> None:
@@ -276,15 +327,23 @@ class FakeServer:
         path: str,
         status: int = 200,
         body=None,
-        *,
         user: str | None = None,
     ) -> None:
-        """Override one route, for every user or only for requests made as `user`.
-
-        `body` may be an exception: aiohttp errors are raised from the request itself,
-        anything else from `response.json()` (a malformed body).
-        """
+        # Overrides one route, for every user or only for requests made as `user`.
+        # `body` may be an exception raised while the client reads the response, a
+        # coroutine function to await for it, or an async generator function that
+        # streams it.
         self._overrides[(method, path, user)] = (status, body)
+
+    # Fails the request itself with `error`, before any response exists.
+    def refuse(
+        self,
+        method: str,
+        path: str,
+        error: BaseException,
+        user: str | None = None,
+    ) -> None:
+        self._overrides[(method, path, user)] = (0, _Refused(error))
 
     def fail(
         self,
@@ -294,7 +353,6 @@ class FakeServer:
         code: str,
         message: str,
         detail=None,
-        *,
         user: str | None = None,
     ) -> None:
         error = {"code": code, "message": message}
@@ -336,8 +394,8 @@ class FakeServer:
             (method, path, user), self._overrides.get((method, path, None))
         )
         status, body = override if override is not None else self._default(path, user)
-        if isinstance(body, aiohttp.ClientError):
-            raise body
+        if isinstance(body, _Refused):
+            raise body.error
         response = FakeResponse(status, body)
         self.responses.append(response)
         return response
@@ -453,7 +511,7 @@ class _ProbeCommand(BaseCommand[AnyContext]):
 # The block starts once the interpreter has entered and is inside a command; on leaving,
 # `exit_line` is typed and the run awaited. `outcome.signal` holds what the run returned.
 @contextlib.asynccontextmanager
-async def running(interpreter, *, exit_line: str = "exit"):
+async def running(interpreter, exit_line: str = "exit"):
     entered, release = asyncio.Event(), asyncio.Event()
     interpreter.register_command(_ProbeCommand(entered, release))
     outcome = SimpleNamespace(signal=None)

@@ -6,7 +6,6 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from pydantic import ValidationError
 
-import consortium.client.client as client_module
 import consortium.client.client_config as client_config_module
 import consortium.client.start_client as start_client_module
 from consortium.cli.commands import client as client_command
@@ -108,15 +107,8 @@ async def test_startup_preserves_logging_defaults_and_debug_override(startup, de
     assert logger.add.call_args_list[0].kwargs["colorize"] is True
 
 
-@pytest.fixture
-def aliases_path(tmp_path, monkeypatch):
-    path = tmp_path / "aliases.json"
-    monkeypatch.setattr(client_module.client_config_module, "ALIASES_JSON_FILE", path)
-    return path
-
-
-def test_alias_config_preserves_scopes_and_global_precedence(aliases_path):
-    aliases_path.write_text(
+def test_alias_config_preserves_scopes_and_global_precedence(alias_file):
+    alias_file.write_text(
         json.dumps(
             {
                 "local_aliases": {"local": "help", "shared": "local command"},
@@ -126,7 +118,7 @@ def test_alias_config_preserves_scopes_and_global_precedence(aliases_path):
         encoding="utf-8",
     )
 
-    aliases = client_config_module.load_aliases(aliases_path)
+    aliases = client_config_module.load_aliases(alias_file)
 
     assert aliases == {
         "local": Alias(command="help", is_global=False),
@@ -147,27 +139,28 @@ def test_alias_config_preserves_scopes_and_global_precedence(aliases_path):
         '{"local_aliases": {}, "global_aliases": {"a": false}}',
     ],
 )
-def test_invalid_alias_config_raises_without_printing(aliases_path, contents, capsys):
-    aliases_path.write_text(contents, encoding="utf-8")
+def test_invalid_alias_config_raises_without_printing(alias_file, contents, capsys):
+    alias_file.write_text(contents, encoding="utf-8")
 
     with pytest.raises(ConfigLoadError) as caught:
-        client_config_module.load_aliases(aliases_path)
+        client_config_module.load_aliases(alias_file)
 
-    assert aliases_path.name in str(caught.value)
+    assert alias_file.name in str(caught.value)
     assert caught.value.__cause__ is not None
     assert capsys.readouterr().out == ""
 
 
-def test_empty_alias_groups_are_valid(aliases_path, capsys):
-    aliases_path.write_text(
+def test_empty_alias_groups_are_valid(alias_file, capsys):
+    alias_file.write_text(
         '{"local_aliases": {}, "global_aliases": {}}', encoding="utf-8"
     )
 
-    assert client_config_module.load_aliases(aliases_path) == {}
+    assert client_config_module.load_aliases(alias_file) == {}
     assert capsys.readouterr().out == ""
 
 
-def test_client_continues_without_aliases_when_loading_fails(aliases_path, capsys):
+def test_client_continues_without_aliases_when_loading_fails(alias_file, capsys):
+    alias_file.write_text("invalid JSON", encoding="utf-8")
     client = Client(
         ClientConfig(
             username="user",
