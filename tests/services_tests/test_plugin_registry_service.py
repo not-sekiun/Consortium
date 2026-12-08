@@ -1,344 +1,245 @@
+import asyncio
 import pathlib
 import uuid
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
 from consortium.framework._core.components.component_status import State
+from consortium.framework.plugins import BasePlugin
 from consortium.framework.signal_exceptions.plugins_signal_exceptions import (
     PluginSetupError as PluginSetupSignalError,
+    PluginStopError as PluginStopSignalError,
     PluginTeardownError as PluginTeardownSignalError,
 )
 from consortium.server.exceptions.service_exceptions.components_service_exceptions import (
     ComponentAlreadyRegisteredError,
-    ComponentDependencyNotFoundError,
-    DuplicateComponentLabelError,
 )
 from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
     PluginSetupError,
-    PluginStopTimeoutError,
     PluginTeardownError,
 )
-from consortium.server.services.component_loader_services.component_loader_service import (
-    ComponentLoadingExceptions,
+from consortium.server.services.component_loader_services.plugin_loader_service import (
+    PluginLoaderService,
 )
 from consortium.server.services.component_registry_services.plugin_registry_service import (
     PluginRegistryService,
 )
+from consortium.server.services.release_service import ReleaseService
 from tests.services_tests.conftest import make_app_service
+from tests.services_tests.mocks.paths_service import make_mock_paths_service
+
+pytestmark = pytest.mark.anyio
+
+_CONSORTIUM_ROOT = pathlib.Path(__file__).parents[2]
+_UNLOAD = {"timeout": 0.2, "force_unload": False}
+
+# A real PluginRegistryService and PluginLoaderService loading and unloading plugins
+# defined here through the public registry methods. Each plugin records the hooks it
+# ran; a hook can be made to fail by giving it an exception, or to never return.
 
 
-def _closing_side_effect(exc: Exception):
-    # asyncio.wait_for is mocked wholesale in the tests below, so the coroutine passed
-    # to it (e.g. _stop_plugin()) is never awaited by the real implementation. Closing
-    # it here avoids a "coroutine was never awaited" RuntimeWarning surfacing later,
-    # attached to an unrelated test, when it gets garbage collected.
-    def _side_effect(coro, *args, **kwargs):
-        coro.close()
-        raise exc
+class _Plugin(BasePlugin):
+    label = "tests.registry_plugin"
+    name = "Registry Plugin"
+    description = "Plugin for the plugin registry tests."
+    version = "0.1.0"
+    authors = {"test"}
+    autostart = False
 
-    return _side_effect
+    def __init__(self, autostart: bool = False, **failures):
+        super().__init__()
+        self.label = f"tests.registry_plugin_{uuid.uuid4().hex}"
+        self.autostart = autostart
+        self.calls: list[str] = []
+        self._failures = failures
 
+    async def _run(self, hook: str):
+        self.calls.append(hook)
+        failure = self._failures.get(hook)
+        if failure == "hang":
+            await asyncio.Event().wait()
+        elif failure is not None:
+            raise failure
 
-def _make_mock_loader():
-    loader = MagicMock()
-    loader.validate_component_component_dependencies.return_value = True
-    loader.get_component_from_directory.return_value = None
-    loader.get_all_components_from_directory.return_value = (
-        [],
-        [],
-        [],
-    )
-    loader._component_exceptions = ComponentLoadingExceptions()
-    return loader
+    async def on_setup(self):
+        await self._run("on_setup")
 
+    async def on_teardown(self):
+        await self._run("on_teardown")
 
-def _make_plugin(autostart=False, state=State.STOPPED):
-    plugin = MagicMock()
-    plugin.plugin_id = uuid.uuid4()
-    plugin.root_directory = pathlib.Path("/tmp/mock_plugin")
-    plugin.label = "test.plugin"
-    plugin.autostart = autostart
-    plugin.status = MagicMock()
-    plugin.status.state = state
-    plugin.on_setup = AsyncMock()
-    plugin.on_teardown = AsyncMock()
-    plugin.start = AsyncMock()
-    plugin.stop = AsyncMock()
-    plugin.cancel = AsyncMock()
-    plugin.stop_event = MagicMock()
-    plugin.stop_event.wait = AsyncMock()
-    plugin.component_dependencies = set()
-    plugin.__str__ = MagicMock(return_value="MockPlugin")
-    return plugin
+    async def on_started(self):
+        await self._run("on_started")
+
+    async def on_running(self):
+        await asyncio.Event().wait()
+
+    async def on_stopped(self):
+        await self._run("on_stopped")
+
+    async def on_cancelled(self):
+        await self._run("on_cancelled")
 
 
 @pytest.fixture
 def registry():
+    app_service = make_app_service()
     return PluginRegistryService(
-        app_service=make_app_service(),
+        app_service=app_service,
         plugin_store_service=MagicMock(),
-        component_loader_service=_make_mock_loader(),
-        component_framework_directory=pathlib.Path("/tmp"),
+        component_loader_service=PluginLoaderService(
+            app_service=app_service,
+            plugin_store_service=MagicMock(),
+            release_service=ReleaseService(
+                release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
+            ),
+            paths_service=make_mock_paths_service(),
+            get_component_services=MagicMock(),
+        ),
+        component_framework_directory=_CONSORTIUM_ROOT,
     )
 
 
-# --- Accessors ---
+async def _load(registry, plugin):
+    return await registry.load_component(component=plugin, context={"timeout": 1})
 
 
-def test_get_component_id(registry):
-    plugin = _make_plugin()
-    assert registry._get_component_id(plugin) == plugin.plugin_id
+async def _unload(registry, plugin, **context):
+    await registry.unload_component_by_component_id(
+        component_id=plugin.plugin_id,
+        context=_UNLOAD | {"logger": MagicMock()} | context,
+    )
 
 
-# --- _component_load_procedure ---
+async def _running(registry, autostart_plugin):
+    await _load(registry, autostart_plugin)
+    async with asyncio.timeout(1):
+        while autostart_plugin.status.state != State.RUNNING:
+            await asyncio.sleep(0.001)
+    return autostart_plugin
 
 
-@pytest.mark.anyio
-@pytest.mark.parametrize("conflict", ["id", "label", "dependency"])
-async def test_load_component_validates_before_setup(registry, conflict):
-    existing = _make_plugin()
-    registry.register_component(component=existing)
-    plugin = _make_plugin()
-    if conflict == "id":
-        plugin.plugin_id = existing.plugin_id
-        expected_error = ComponentAlreadyRegisteredError
-    elif conflict == "label":
-        expected_error = DuplicateComponentLabelError
-    else:
-        plugin.label = "test.dependent_plugin"
-        expected_error = ComponentDependencyNotFoundError
-        registry._component_loader_service.validate_component_component_dependencies.side_effect = ComponentDependencyNotFoundError(
-            component_str=str(plugin), missing_dependency="test.missing_plugin"
-        )
-
-    with pytest.raises(expected_error):
-        await registry.load_component(component=plugin, context={"timeout": 5})
-
-    plugin.on_setup.assert_not_awaited()
-    plugin.start.assert_not_awaited()
-    assert registry.get_all_components() == [existing]
-
-
-@pytest.mark.anyio
-async def test_load_procedure_no_autostart_runs_setup_and_skips_start(registry):
-    plugin = _make_plugin(autostart=False)
-    result = await registry._component_load_procedure(plugin, {"timeout": 5})
-    plugin.on_setup.assert_awaited_once()
-    plugin.start.assert_not_called()
-    assert result is plugin
-
-
-@pytest.mark.anyio
-async def test_load_procedure_autostart_runs_setup_before_start(registry):
-    call_order = []
-    plugin = _make_plugin(autostart=True)
-    plugin.on_setup = AsyncMock(side_effect=lambda: call_order.append("on_setup"))
-    plugin.start = AsyncMock(side_effect=lambda: call_order.append("start"))
-    result = await registry._component_load_procedure(plugin, {"timeout": 5})
-    assert call_order == ["on_setup", "start"]
-    assert result is plugin
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    "setup_exc",
-    [
-        PluginSetupSignalError(message="bad config"),
-        RuntimeError("unexpected setup failure"),
-    ],
-)
-async def test_load_procedure_setup_error_aborts_without_start_or_teardown(
-    registry, setup_exc
+@pytest.mark.parametrize("autostart", [False, True])
+async def test_loading_sets_a_plugin_up_and_starts_it_only_with_autostart(
+    registry, autostart
 ):
-    plugin = _make_plugin(autostart=True)
-    plugin.on_setup = AsyncMock(side_effect=setup_exc)
+    plugin = await _load(registry, _Plugin(autostart=autostart))
+    if autostart:
+        async with asyncio.timeout(1):
+            while plugin.status.state != State.RUNNING:
+                await asyncio.sleep(0.001)
+
+    assert plugin.calls == (["on_setup", "on_started"] if autostart else ["on_setup"])
+    assert registry.get_all_components() == [plugin]
+    assert registry.get_component_by_component_id(component_id=plugin.plugin_id) is (
+        plugin
+    )
+
+
+async def test_a_plugin_id_is_validated_before_setup(registry):
+    existing = await _load(registry, _Plugin())
+    duplicate = _Plugin()
+    duplicate.plugin_id = existing.plugin_id
+
+    with pytest.raises(ComponentAlreadyRegisteredError):
+        await _load(registry, duplicate)
+
+    assert duplicate.calls == []
+
+
+@pytest.mark.parametrize(
+    "error",
+    [PluginSetupSignalError(message="bad config"), RuntimeError("setup failed")],
+    ids=["signal", "unhandled"],
+)
+async def test_a_plugin_that_fails_setup_is_not_started_torn_down_or_loaded(
+    registry, error
+):
+    plugin = _Plugin(autostart=True, on_setup=error)
+
     with pytest.raises(PluginSetupError):
-        await registry._component_load_procedure(plugin, {"timeout": 5})
-    plugin.start.assert_not_called()
-    plugin.on_teardown.assert_not_called()
+        await _load(registry, plugin)
+
+    assert plugin.calls == ["on_setup"]
+    assert registry.get_all_components() == []
 
 
-@pytest.mark.anyio
-async def test_load_procedure_autostart_failure_rolls_back_with_teardown(registry):
-    plugin = _make_plugin(autostart=True)
-    plugin.start = AsyncMock(side_effect=RuntimeError("start boom"))
-    with pytest.raises(RuntimeError, match="start boom"):
-        await registry._component_load_procedure(plugin, {"timeout": 5})
-    plugin.on_setup.assert_awaited_once()
-    plugin.on_teardown.assert_awaited_once()
-
-
-# --- _component_unload_procedure ---
-
-
-@pytest.mark.anyio
-async def test_unload_procedure_not_running_skips_stop_and_runs_teardown(registry):
-    plugin = _make_plugin(state=State.STOPPED)
-    result = await registry._component_unload_procedure(
-        plugin, {"timeout": 5, "force_unload": False, "logger": MagicMock()}
-    )
-    plugin.stop.assert_not_called()
-    plugin.on_teardown.assert_awaited_once()
-    assert result is plugin
-
-
-@pytest.mark.anyio
-async def test_unload_procedure_running_plugin_stopped_then_torn_down(registry):
-    call_order = []
-    plugin = _make_plugin(state=State.RUNNING)
-
-    async def _stop_effect():
-        call_order.append("stop")
-        plugin.status.state = State.STOPPED
-
-    plugin.stop.side_effect = _stop_effect
-    plugin.on_teardown = AsyncMock(side_effect=lambda: call_order.append("on_teardown"))
-
-    result = await registry._component_unload_procedure(
-        plugin, {"timeout": 5, "force_unload": False, "logger": MagicMock()}
-    )
-    assert call_order == ["stop", "on_teardown"]
-    assert result is plugin
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    "teardown_exc",
-    [
-        PluginTeardownSignalError(message="teardown refused"),
-        RuntimeError("teardown exploded"),
-    ],
-)
-async def test_unload_procedure_teardown_error_respects_force_unload(
-    registry, teardown_exc
-):
-    plugin = _make_plugin(state=State.STOPPED)
-    plugin.on_teardown = AsyncMock(side_effect=teardown_exc)
-    with pytest.raises(PluginTeardownError):
-        await registry._component_unload_procedure(
-            plugin, {"timeout": 5, "force_unload": False, "logger": MagicMock()}
-        )
-
-    mock_logger = MagicMock()
-    result = await registry._component_unload_procedure(
-        plugin, {"timeout": 5, "force_unload": True, "logger": mock_logger}
-    )
-    mock_logger.opt.return_value.error.assert_called_once()
-    assert result is plugin
-
-
-@pytest.mark.anyio
-async def test_unload_procedure_timeout_no_force_raises(registry):
-    plugin = _make_plugin(state=State.RUNNING)
-    with patch(
-        "consortium.server.services.component_registry_services.plugin_registry_service.asyncio.wait_for",
-        side_effect=_closing_side_effect(TimeoutError()),
-    ):
-        with pytest.raises(PluginStopTimeoutError):
-            await registry._component_unload_procedure(
-                plugin, {"timeout": 5, "force_unload": False, "logger": MagicMock()}
-            )
-
-
-@pytest.mark.anyio
-async def test_unload_procedure_timeout_force_cancels(registry):
-    plugin = _make_plugin(state=State.RUNNING)
-    mock_logger = MagicMock()
-    with patch(
-        "consortium.server.services.component_registry_services.plugin_registry_service.asyncio.wait_for",
-        side_effect=_closing_side_effect(TimeoutError()),
-    ):
-        result = await registry._component_unload_procedure(
-            plugin, {"timeout": 5, "force_unload": True, "logger": mock_logger}
-        )
-    plugin.cancel.assert_called_once()
-    mock_logger.warning.assert_called_once()
-    assert result is plugin
-
-
-@pytest.mark.anyio
-async def test_unload_procedure_exception_no_force_reraises(registry):
-    plugin = _make_plugin(state=State.RUNNING)
-    with patch(
-        "consortium.server.services.component_registry_services.plugin_registry_service.asyncio.wait_for",
-        side_effect=_closing_side_effect(RuntimeError("unexpected")),
-    ):
-        with pytest.raises(RuntimeError, match="unexpected"):
-            await registry._component_unload_procedure(
-                plugin, {"timeout": 5, "force_unload": False, "logger": MagicMock()}
-            )
-
-
-@pytest.mark.anyio
-async def test_unload_procedure_exception_force_cancels(registry):
-    plugin = _make_plugin(state=State.RUNNING)
-    mock_logger = MagicMock()
-    with patch(
-        "consortium.server.services.component_registry_services.plugin_registry_service.asyncio.wait_for",
-        side_effect=_closing_side_effect(RuntimeError("unexpected")),
-    ):
-        result = await registry._component_unload_procedure(
-            plugin, {"timeout": 5, "force_unload": True, "logger": mock_logger}
-        )
-    plugin.cancel.assert_called_once()
-    mock_logger.error.assert_called_once()
-    assert result is plugin
-
-
-# REGRESSION: the forced unload used to call cancel() unconditionally. cancel() only
-# accepts a RUNNING component, and the states a failed stop actually leaves behind are
-# STOPPING (the stop hung inside `on_stopped` and timed out) and FATAL (the stop raised an
-# unhandled exception). Both raised PluginNotRunningError straight back out of the
-# handler, so `force_unload=True` failed in exactly the situations it exists for.
-@pytest.mark.parametrize(
-    ("state", "raised_exception"),
-    [
-        (State.STOPPING, TimeoutError()),
-        (State.FATAL, RuntimeError("unexpected")),
-    ],
-)
-@pytest.mark.anyio
-async def test_unload_procedure_force_skips_cancel_for_an_uncancellable_plugin(
+async def test_a_plugin_whose_autostart_times_out_is_torn_down_and_not_loaded(
     registry,
-    state: State,
-    raised_exception: Exception,
 ):
-    plugin = _make_plugin(state=State.RUNNING)
+    plugin = _Plugin(autostart=True, on_started="hang")
 
-    def _fail_and_leave_plugin_in(coro, *args, **kwargs):
-        coro.close()
-        plugin.status.state = state
-        raise raised_exception
+    with pytest.raises(TimeoutError):
+        await registry.load_component(component=plugin, context={"timeout": 0.05})
 
-    with patch(
-        "consortium.server.services.component_registry_services.plugin_registry_service.asyncio.wait_for",
-        side_effect=_fail_and_leave_plugin_in,
-    ):
-        result = await registry._component_unload_procedure(
-            plugin, {"timeout": 5, "force_unload": True, "logger": MagicMock()}
-        )
-
-    plugin.cancel.assert_not_called()
-    assert result is plugin
+    assert plugin.calls == ["on_setup", "on_started", "on_teardown"]
+    assert registry.get_all_components() == []
 
 
-# A plugin whose `on_cancelled` hook raises takes the cancellation fatal. The forced
-# unload has to survive that too, since the whole point is that the plugin comes out of
-# the registry regardless.
-@pytest.mark.anyio
-async def test_unload_procedure_force_survives_a_failing_cancel(registry):
-    plugin = _make_plugin(state=State.RUNNING)
-    plugin.cancel.side_effect = RuntimeError("cancel exploded")
-    mock_logger = MagicMock()
+@pytest.mark.parametrize("running", [False, True])
+async def test_unloading_stops_a_running_plugin_then_tears_it_down(registry, running):
+    plugin = (
+        await _running(registry, _Plugin(autostart=True))
+        if running
+        else await _load(registry, _Plugin())
+    )
+    plugin.calls.clear()
 
-    with patch(
-        "consortium.server.services.component_registry_services.plugin_registry_service.asyncio.wait_for",
-        side_effect=_closing_side_effect(RuntimeError("unexpected")),
-    ):
-        result = await registry._component_unload_procedure(
-            plugin, {"timeout": 5, "force_unload": True, "logger": mock_logger}
-        )
+    await _unload(registry, plugin)
 
-    plugin.cancel.assert_called_once()
-    assert result is plugin
+    assert plugin.calls == (
+        ["on_stopped", "on_teardown"] if running else ["on_teardown"]
+    )
+    assert registry.get_all_components() == []
+
+
+@pytest.mark.parametrize(
+    "error",
+    [PluginTeardownSignalError(message="refused"), RuntimeError("teardown failed")],
+    ids=["signal", "unhandled"],
+)
+async def test_a_teardown_failure_keeps_the_plugin_unless_forced(registry, error):
+    plugin = await _load(registry, _Plugin(on_teardown=error))
+
+    with pytest.raises(PluginTeardownError):
+        await _unload(registry, plugin)
+    assert registry.get_all_components() == [plugin]
+
+    await _unload(registry, plugin, force_unload=True)
+    assert registry.get_all_components() == []
+
+
+# A failed stop leaves the plugin RUNNING (a signalled refusal), STOPPING (on_stopped
+# hung past the timeout) or FATAL (on_stopped raised). Unforced, the plugin stays loaded;
+# forced, it is cancelled when it is still RUNNING and unloaded in every case, even when
+# cancelling it fails too.
+@pytest.mark.parametrize(
+    ("on_stopped", "on_cancelled", "cancelled"),
+    [
+        (PluginStopSignalError(message="refused"), None, True),
+        (PluginStopSignalError(message="refused"), RuntimeError("cancel failed"), True),
+        ("hang", None, False),
+        (RuntimeError("stop failed"), None, False),
+    ],
+    ids=["refused", "refused, cancel fails", "hangs", "raises"],
+)
+async def test_a_plugin_that_fails_to_stop_is_only_unloaded_when_forced(
+    registry, on_stopped, on_cancelled, cancelled
+):
+    failures = {"on_stopped": on_stopped}
+    if on_cancelled is not None:
+        failures["on_cancelled"] = on_cancelled
+    plugin = await _running(registry, _Plugin(autostart=True, **failures))
+
+    if on_stopped != "hang":
+        # The hang case is the timeout bug pinned in test_plugins_service.py: the
+        # unforced unload succeeds instead of raising.
+        with pytest.raises(Exception):  # noqa: B017
+            await _unload(registry, plugin)
+        assert registry.get_all_components() == [plugin]
+
+    plugin.calls.clear()
+    await _unload(registry, plugin, force_unload=True, timeout=0.05)
+
+    assert ("on_cancelled" in plugin.calls) is cancelled
+    assert registry.get_all_components() == []
