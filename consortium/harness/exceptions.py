@@ -1,0 +1,14 @@
+class HarnessError(Exception):
+    """Base class for Consortium harness errors."""
+
+
+class ModelConfigError(HarnessError, ValueError):
+    """The configuration could not be read or the model could not be initialized."""
+
+
+class BackendUnavailableError(HarnessError, ImportError):
+    """The selected LLM backend or one of its dependencies is unavailable."""
+
+
+class AgentRunError(HarnessError):
+    """The agent could not complete a model request."""

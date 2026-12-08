@@ -1,0 +1,26 @@
+# Install the selected backend, then run the hello-world harness agent:
+#   uv sync --all-packages --extra ollama
+#   uv run python consortium.py harness
+# Ollama must be running with the selected model installed before inference.
+# By default the command sends "Say hello world." and prints the model's response.
+llm:
+  provider: ollama
+  model: llama3.2
+  options:
+    base_url: http://localhost:11434
+    temperature: 0.7
+
+# OpenAI alternative (set OPENAI_API_KEY in your environment):
+#   uv sync --all-packages --extra openai
+# llm:
+#   provider: openai
+#   model: gpt-4o-mini
+#   options: {}
+
+# Anthropic alternative (set ANTHROPIC_API_KEY in your environment):
+#   uv sync --all-packages --extra anthropic
+# llm:
+#   provider: anthropic
+#   model: claude-sonnet-4-5
+#   options:
+#     max_tokens: 1024

@@ -34,25 +34,35 @@ def _supports_json_errors(
 
 
 def run(argv: list[str] | None = None) -> int:
-    from consortium.cli.commands import account, client, component, repo, role, server
+    from consortium.cli.commands import (
+        account,
+        client,
+        component,
+        harness,
+        repo,
+        role,
+        server,
+    )
 
     subparsers: argparse._SubParsersAction | None = None
     try:
         command_arguments = sys.argv[1:] if argv is None else argv
         parser_class = (
             CLIArgumentParser
-            if command_arguments and command_arguments[0] not in ("server", "client")
+            if command_arguments
+            and command_arguments[0] not in ("server", "client", "harness")
             else argparse.ArgumentParser
         )
         parser = parser_class(
             prog="consortium",
-            description="Run the Consortium server or client, browse components, and manage local repositories, user accounts and roles.",
+            description="Run the Consortium server, client, or harness, browse components, and manage local repositories, user accounts and roles.",
             formatter_class=argparse.RawDescriptionHelpFormatter,
             epilog=format_argparse_epilog(
                 epilog_str="""
                 Examples:
                     consortium server --help
                     consortium client --help
+                    consortium harness --help
                     consortium component
                     consortium component list --json
                     consortium repo
@@ -64,11 +74,12 @@ def run(argv: list[str] | None = None) -> int:
             ),
         )
         subparsers = parser.add_subparsers(
-            help="Commands for the server, client, components, repositories, accounts and roles",
+            help="Commands for the server, client, harness, components, repositories, accounts and roles",
             dest="command",
         )
         server.register_parser(subparsers=subparsers)
         client.register_parser(subparsers=subparsers)
+        harness.register_parser(subparsers=subparsers)
         component.register_parser(subparsers=subparsers)
         repo.register_parser(subparsers=subparsers)
         account.register_parser(subparsers=subparsers)

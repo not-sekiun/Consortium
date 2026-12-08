@@ -47,7 +47,15 @@ def test_bare_command_prints_help(capsys):
     assert run(argv=[]) == output.EXIT_OK
     captured = capsys.readouterr()
     assert "usage: consortium" in captured.out
-    for command in ("server", "client", "component", "repo", "account", "role"):
+    for command in (
+        "server",
+        "client",
+        "harness",
+        "component",
+        "repo",
+        "account",
+        "role",
+    ):
         assert command in captured.out
     assert captured.err == ""
 
@@ -65,6 +73,7 @@ for argv in (
     ["--help"],
     ["server", "--help"],
     ["client", "--help"],
+    ["harness", "--help"],
     ["component", "--help"],
     ["repo", "--help"],
     ["account", "--help"],
@@ -79,6 +88,7 @@ for argv in (
 for forbidden in (
     "consortium.server.start_server",
     "consortium.client.start_client",
+    "consortium.harness.start_harness",
     "consortium.server.server_services",
     "consortium.cli.ui.widgets",
     "prompt_toolkit",
@@ -98,6 +108,7 @@ for forbidden in (
 ):
     assert forbidden not in sys.modules, forbidden
 assert not any(name.startswith("consortium.client") for name in sys.modules)
+assert not any(name.startswith("consortium.harness") for name in sys.modules)
 """
     )
     assert result.returncode == 0, result.stderr
