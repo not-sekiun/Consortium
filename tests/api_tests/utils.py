@@ -177,21 +177,6 @@ async def create_agent_generator_from_template(
     )
 
 
-async def get_all_listener_template_ids(admin_client: httpx2.AsyncClient) -> list[str]:
-    response = await admin_client.get("/api/listener-templates/all")
-    return [lt["listener_template_id"] for lt in response.json()]
-
-
-async def get_all_listener_ids(admin_client: httpx2.AsyncClient) -> list[str]:
-    response = await admin_client.get("/api/listeners/all")
-    return [listener["listener_id"] for listener in response.json()]
-
-
 async def get_all_user_account_ids(admin_client: httpx2.AsyncClient) -> list[str]:
     response = await admin_client.get("/api/user-accounts/all")
     return [ua["user_account_id"] for ua in response.json()]
-
-
-async def get_all_agent_template_ids(admin_client: httpx2.AsyncClient) -> list[str]:
-    response = await admin_client.get("/api/agent-templates/all")
-    return [at["agent_template_id"] for at in response.json()]

@@ -17,7 +17,6 @@ from consortium.server.services import websocket_tickets_service as tickets_modu
 from tests.api_tests.websocket_helpers import FakeClock, WebSocketSession
 from tests.database_helpers import create_test_accounts
 
-_MOCK_LISTENER_LABELS = {"consortium.listeners.mock_1", "consortium.listeners.mock_2"}
 _MOCK_AGENT_LABELS = {"consortium.agents.mock_1", "consortium.agents.mock_2"}
 
 
@@ -191,16 +190,6 @@ async def load_mock_agent_profiles(app, services: ServerServices):
 
 
 @pytest.fixture
-async def mock_listener_template_ids(admin_client, load_mock_listener_profiles):
-    templates_response = await admin_client.get("/api/listener-templates/all")
-    return [
-        t["listener_template_id"]
-        for t in templates_response.json()
-        if t["label"] in _MOCK_LISTENER_LABELS
-    ]
-
-
-@pytest.fixture
 async def mock_agent_template_ids(admin_client, load_mock_agent_profiles):
     templates_response = await admin_client.get("/api/agent-templates/all")
     return [
@@ -208,28 +197,6 @@ async def mock_agent_template_ids(admin_client, load_mock_agent_profiles):
         for t in templates_response.json()
         if t["label"] in _MOCK_AGENT_LABELS
     ]
-
-
-@pytest.fixture
-async def create_listeners_before_test(admin_client, load_mock_listener_profiles):
-    templates_response = await admin_client.get("/api/listener-templates/all")
-    for template in templates_response.json():
-        if template["label"] not in _MOCK_LISTENER_LABELS:
-            continue
-        template_id = template["listener_template_id"]
-        detail_response = await admin_client.get(
-            f"/api/listener-templates/{template_id}"
-        )
-        options = detail_response.json()["options"]
-        await admin_client.post(
-            f"/api/listener-templates/{template_id}",
-            json={
-                "options": {
-                    name: opt["default_value"] for name, opt in options.items()
-                },
-            },
-        )
-    yield
 
 
 @pytest.fixture
