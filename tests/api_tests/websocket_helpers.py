@@ -139,10 +139,16 @@ class WebSocketSession:
         text = msg.get("text") or (msg.get("bytes") or b"").decode()
         return json.loads(text)
 
-    async def close(self) -> None:
-        await self._to_app.put({"type": "websocket.disconnect", "code": 1000})
+    def has_pending_messages(self) -> bool:
+        return not self._from_app.empty()
+
+    async def wait_closed(self) -> None:
         if self._task:
             await asyncio.wait_for(self._task, timeout=2.0)
+
+    async def close(self) -> None:
+        await self._to_app.put({"type": "websocket.disconnect", "code": 1000})
+        await self.wait_closed()
 
 
 # ---------------------------------------------------------------------------
@@ -218,9 +224,3 @@ async def open_with_ticket(ws, client) -> bool:
     # authenticates exactly one handshake, so each session a test opens mints one of its
     # own: there is deliberately no shared ticket to hand around.
     return await ws.open(query_params={"ticket": await issue_ticket_over_http(client)})
-
-
-def outstanding_ticket_count(services) -> int:
-    # Reaches into the ticket store so a test can assert that a rejected request minted
-    # nothing at all, rather than only that it got an error response back.
-    return len(services.websocket_tickets_service._tickets)

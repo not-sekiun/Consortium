@@ -4,12 +4,10 @@ import pytest
 
 from tests.api_tests.common_json_response_schemas import (
     FORBIDDEN_ERROR_JSON_SCHEMA,
-    INVALID_UUID_ERROR_JSON_SCHEMA,
 )
 from tests.api_tests.framework_components_json_response_schemas import (
     AGENT_GENERATOR_ALREADY_RUNNING_ERROR_JSON_SCHEMA,
     AGENT_GENERATOR_JSON_SCHEMA,
-    AGENT_GENERATOR_NOT_FOUND_ERROR_JSON_SCHEMA,
     AGENT_GENERATOR_NOT_RUNNING_ERROR_JSON_SCHEMA,
     ALL_AGENT_GENERATORS_JSON_SCHEMA,
     INVALID_AGENT_GENERATOR_PARAMETER_NAME_ERROR_JSON_SCHEMA,
@@ -79,16 +77,6 @@ async def test_get_agent_generator_by_agent_generator_id(
             expected_json_schema=AGENT_GENERATOR_JSON_SCHEMA,
             expected_status_code=200,
         )
-
-
-async def test_get_agent_generator_by_invalid_id_returns_404(admin_client):
-    """A valid UUID4 that does not match any agent generator returns 404."""
-    fake_uuid = "00000000-0000-4000-8000-000000000002"
-    validate_response(
-        test_response=await admin_client.get(f"/api/agent-generators/{fake_uuid}"),
-        expected_json_schema=AGENT_GENERATOR_NOT_FOUND_ERROR_JSON_SCHEMA,
-        expected_status_code=404,
-    )
 
 
 @pytest.mark.usefixtures("delete_agent_generators_after_test")
@@ -423,88 +411,6 @@ async def test_delete_agent_generator_by_agent_generator_id(
             await admin_client.delete(f"/api/agent-generators/{ag_id}")
 
 
-async def test_delete_agent_generator_not_found(admin_client):
-    """Deleting a non-existent agent generator returns 404."""
-    fake_uuid = "00000000-0000-4000-8000-000000000003"
-    validate_response(
-        test_response=await admin_client.delete(f"/api/agent-generators/{fake_uuid}"),
-        expected_json_schema=AGENT_GENERATOR_NOT_FOUND_ERROR_JSON_SCHEMA,
-        expected_status_code=404,
-    )
-
-
-async def test_get_agent_generator_by_invalid_uuid_returns_422(admin_client):
-    """GET /api/agent-generators/{id} with non-UUID4 string returns 422."""
-    validate_response(
-        test_response=await admin_client.get("/api/agent-generators/not-a-uuid"),
-        expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
-        expected_status_code=422,
-    )
-
-
-async def test_delete_agent_generator_by_invalid_uuid_returns_422(admin_client):
-    """DELETE /api/agent-generators/{id} with non-UUID4 string returns 422."""
-    validate_response(
-        test_response=await admin_client.delete("/api/agent-generators/not-a-uuid"),
-        expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
-        expected_status_code=422,
-    )
-
-
-async def test_start_agent_generator_not_found_returns_404(admin_client):
-    """POST /{id}/start with a valid UUID4 that has no matching generator returns 404."""
-    fake_uuid = "00000000-0000-4000-8000-000000000040"
-    validate_response(
-        test_response=await admin_client.post(
-            f"/api/agent-generators/{fake_uuid}/start"
-        ),
-        expected_json_schema=AGENT_GENERATOR_NOT_FOUND_ERROR_JSON_SCHEMA,
-        expected_status_code=404,
-    )
-
-
-async def test_start_agent_generator_by_invalid_uuid_returns_422(admin_client):
-    """POST /{id}/start with a non-UUID4 string returns 422."""
-    validate_response(
-        test_response=await admin_client.post("/api/agent-generators/not-a-uuid/start"),
-        expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
-        expected_status_code=422,
-    )
-
-
-async def test_stop_agent_generator_not_found_returns_404(admin_client):
-    """POST /{id}/stop with a valid UUID4 that has no matching generator returns 404."""
-    fake_uuid = "00000000-0000-4000-8000-000000000041"
-    validate_response(
-        test_response=await admin_client.post(
-            f"/api/agent-generators/{fake_uuid}/stop"
-        ),
-        expected_json_schema=AGENT_GENERATOR_NOT_FOUND_ERROR_JSON_SCHEMA,
-        expected_status_code=404,
-    )
-
-
-async def test_stop_agent_generator_by_invalid_uuid_returns_422(admin_client):
-    """POST /{id}/stop with a non-UUID4 string returns 422."""
-    validate_response(
-        test_response=await admin_client.post("/api/agent-generators/not-a-uuid/stop"),
-        expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
-        expected_status_code=422,
-    )
-
-
-async def test_cancel_agent_generator_not_found_returns_404(admin_client):
-    """POST /{id}/cancel with a valid UUID4 that has no matching generator returns 404."""
-    fake_uuid = "00000000-0000-4000-8000-000000000042"
-    validate_response(
-        test_response=await admin_client.post(
-            f"/api/agent-generators/{fake_uuid}/cancel"
-        ),
-        expected_json_schema=AGENT_GENERATOR_NOT_FOUND_ERROR_JSON_SCHEMA,
-        expected_status_code=404,
-    )
-
-
 @pytest.mark.usefixtures("delete_agent_generators_after_test")
 async def test_cancel_agent_generator_not_running_returns_409(
     admin_client, mock_agent_template_ids
@@ -521,42 +427,6 @@ async def test_cancel_agent_generator_not_running_returns_409(
             expected_json_schema=AGENT_GENERATOR_NOT_RUNNING_ERROR_JSON_SCHEMA,
             expected_status_code=409,
         )
-
-
-async def test_cancel_agent_generator_by_invalid_uuid_returns_422(admin_client):
-    """POST /{id}/cancel with a non-UUID4 string returns 422."""
-    validate_response(
-        test_response=await admin_client.post(
-            "/api/agent-generators/not-a-uuid/cancel"
-        ),
-        expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
-        expected_status_code=422,
-    )
-
-
-async def test_update_agent_generator_not_found_returns_404(admin_client):
-    """PATCH /{id} with a valid UUID4 that has no matching generator returns 404."""
-    fake_uuid = "00000000-0000-4000-8000-000000000043"
-    validate_response(
-        test_response=await admin_client.patch(
-            f"/api/agent-generators/{fake_uuid}",
-            json={"name": "new-name"},
-        ),
-        expected_json_schema=AGENT_GENERATOR_NOT_FOUND_ERROR_JSON_SCHEMA,
-        expected_status_code=404,
-    )
-
-
-async def test_update_agent_generator_by_invalid_uuid_returns_422(admin_client):
-    """PATCH /{id} with a non-UUID4 string returns 422."""
-    validate_response(
-        test_response=await admin_client.patch(
-            "/api/agent-generators/not-a-uuid",
-            json={"name": "new-name"},
-        ),
-        expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
-        expected_status_code=422,
-    )
 
 
 @pytest.mark.usefixtures("delete_agent_generators_after_test")

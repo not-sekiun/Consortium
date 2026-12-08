@@ -5,10 +5,18 @@ import jsonschema
 import pytest
 
 from tests.api_tests.common_json_response_schemas import (
+    INVALID_UUID_ERROR_JSON_SCHEMA,
     METHOD_NOT_ALLOWED_ERROR_JSON_SCHEMA,
     NOT_FOUND_ERROR_JSON_SCHEMA,
 )
-from tests.api_tests.utils import validate_response
+from tests.api_tests.framework_components_json_response_schemas import (
+    AGENT_GENERATOR_NOT_FOUND_ERROR_JSON_SCHEMA,
+    LISTENER_NOT_FOUND_ERROR_JSON_SCHEMA,
+    LISTENER_TEMPLATE_NOT_FOUND_ERROR_JSON_SCHEMA,
+    USER_ACCOUNT_NOT_FOUND_ERROR_JSON_SCHEMA,
+    USER_NOT_FOUND_ERROR_JSON_SCHEMA,
+)
+from tests.api_tests.utils import build_create_request_body, validate_response
 
 pytestmark = pytest.mark.anyio
 
@@ -127,3 +135,171 @@ async def test_method_not_allowed_error_response(app, admin_client):
                     f"Response body at {test_method} {endpoint} did not match "
                     f"METHOD_NOT_ALLOWED schema: {exc}"
                 ) from None
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "json_body"),
+    [
+        ("GET", "/api/assets/not-a-uuid", None),
+        ("PATCH", "/api/assets/not-a-uuid", {"name": "new-name"}),
+        ("DELETE", "/api/assets/not-a-uuid", None),
+        ("GET", "/api/assets/download/not-a-uuid", None),
+        ("GET", "/api/artifacts/not-a-uuid", None),
+        ("PATCH", "/api/artifacts/not-a-uuid", {"name": "new-name"}),
+        ("DELETE", "/api/artifacts/not-a-uuid", None),
+        ("GET", "/api/artifacts/download/not-a-uuid", None),
+        ("GET", "/api/payloads/not-a-uuid", None),
+        ("PATCH", "/api/payloads/not-a-uuid", {"name": "new-name"}),
+        ("DELETE", "/api/payloads/not-a-uuid", None),
+        ("GET", "/api/payloads/download/not-a-uuid", None),
+        ("GET", "/api/agents/not-a-uuid", None),
+        ("PATCH", "/api/agents/not-a-uuid", {"name": "new-name"}),
+        ("POST", "/api/agents/not-a-uuid/tasks", {"command": "shell", "arguments": {}}),
+        ("GET", "/api/agent-generators/not-a-uuid", None),
+        ("PATCH", "/api/agent-generators/not-a-uuid", {"name": "new-name"}),
+        ("DELETE", "/api/agent-generators/not-a-uuid", None),
+        ("POST", "/api/agent-generators/not-a-uuid/start", None),
+        ("POST", "/api/agent-generators/not-a-uuid/stop", None),
+        ("POST", "/api/agent-generators/not-a-uuid/cancel", None),
+        ("GET", "/api/listeners/not-a-uuid", None),
+        ("DELETE", "/api/listeners/not-a-uuid", None),
+        ("POST", "/api/listeners/not-a-uuid/start", None),
+        ("POST", "/api/listeners/not-a-uuid/stop", None),
+        ("POST", "/api/listeners/not-a-uuid/cancel", None),
+        (
+            "POST",
+            "/api/listener-templates/not-a-uuid",
+            build_create_request_body(options={}),
+        ),
+        ("PATCH", "/api/user-accounts/not-a-uuid", {"username": "newname"}),
+        ("DELETE", "/api/user-accounts/not-a-uuid", None),
+    ],
+)
+async def test_routes_reject_invalid_uuid_path_parameters(
+    admin_client, method, path, json_body
+):
+    validate_response(
+        test_response=await admin_client.request(method, path, json=json_body),
+        expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
+        expected_status_code=422,
+    )
+
+
+_MISSING_UUID = "00000000-0000-4000-8000-000000000099"
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "json_body", "expected_schema"),
+    [
+        (
+            "GET",
+            f"/api/agent-generators/{_MISSING_UUID}",
+            None,
+            AGENT_GENERATOR_NOT_FOUND_ERROR_JSON_SCHEMA,
+        ),
+        (
+            "PATCH",
+            f"/api/agent-generators/{_MISSING_UUID}",
+            {"name": "new-name"},
+            AGENT_GENERATOR_NOT_FOUND_ERROR_JSON_SCHEMA,
+        ),
+        (
+            "DELETE",
+            f"/api/agent-generators/{_MISSING_UUID}",
+            None,
+            AGENT_GENERATOR_NOT_FOUND_ERROR_JSON_SCHEMA,
+        ),
+        (
+            "POST",
+            f"/api/agent-generators/{_MISSING_UUID}/start",
+            None,
+            AGENT_GENERATOR_NOT_FOUND_ERROR_JSON_SCHEMA,
+        ),
+        (
+            "POST",
+            f"/api/agent-generators/{_MISSING_UUID}/stop",
+            None,
+            AGENT_GENERATOR_NOT_FOUND_ERROR_JSON_SCHEMA,
+        ),
+        (
+            "POST",
+            f"/api/agent-generators/{_MISSING_UUID}/cancel",
+            None,
+            AGENT_GENERATOR_NOT_FOUND_ERROR_JSON_SCHEMA,
+        ),
+        (
+            "GET",
+            f"/api/listeners/{_MISSING_UUID}",
+            None,
+            LISTENER_NOT_FOUND_ERROR_JSON_SCHEMA,
+        ),
+        (
+            "PATCH",
+            f"/api/listeners/{_MISSING_UUID}",
+            {"name": "new-name"},
+            LISTENER_NOT_FOUND_ERROR_JSON_SCHEMA,
+        ),
+        (
+            "DELETE",
+            f"/api/listeners/{_MISSING_UUID}",
+            None,
+            LISTENER_NOT_FOUND_ERROR_JSON_SCHEMA,
+        ),
+        (
+            "POST",
+            f"/api/listeners/{_MISSING_UUID}/start",
+            None,
+            LISTENER_NOT_FOUND_ERROR_JSON_SCHEMA,
+        ),
+        (
+            "POST",
+            f"/api/listeners/{_MISSING_UUID}/stop",
+            None,
+            LISTENER_NOT_FOUND_ERROR_JSON_SCHEMA,
+        ),
+        (
+            "POST",
+            f"/api/listeners/{_MISSING_UUID}/cancel",
+            None,
+            LISTENER_NOT_FOUND_ERROR_JSON_SCHEMA,
+        ),
+        (
+            "POST",
+            f"/api/listener-templates/{_MISSING_UUID}",
+            build_create_request_body(options={}),
+            LISTENER_TEMPLATE_NOT_FOUND_ERROR_JSON_SCHEMA,
+        ),
+        (
+            "PATCH",
+            f"/api/user-accounts/{_MISSING_UUID}",
+            {"username": "newname"},
+            USER_ACCOUNT_NOT_FOUND_ERROR_JSON_SCHEMA,
+        ),
+        (
+            "DELETE",
+            f"/api/user-accounts/{_MISSING_UUID}",
+            None,
+            USER_ACCOUNT_NOT_FOUND_ERROR_JSON_SCHEMA,
+        ),
+        (
+            "POST",
+            f"/api/logout/user-account/{_MISSING_UUID}",
+            None,
+            USER_ACCOUNT_NOT_FOUND_ERROR_JSON_SCHEMA,
+        ),
+        (
+            "POST",
+            f"/api/logout/user/{_MISSING_UUID}",
+            None,
+            USER_NOT_FOUND_ERROR_JSON_SCHEMA,
+        ),
+    ],
+)
+async def test_routes_return_404_for_unknown_uuid(
+    admin_client, method, path, json_body, expected_schema
+):
+    validate_response(
+        test_response=await admin_client.request(method, path, json=json_body),
+        expected_json_schema=expected_schema,
+        expected_status_code=404,
+    )

@@ -290,32 +290,6 @@ async def test_update_user_account_by_user_account_id(admin_client, client, role
 
 
 @pytest.mark.usefixtures("restore_default_user_accounts_after_test")
-async def test_update_user_account_by_user_account_id_not_found(admin_client):
-    """Patching a non-existent (valid UUID4) user account returns 404."""
-    fake_uuid = "00000000-0000-4000-8000-000000000000"
-    validate_response(
-        test_response=await admin_client.patch(
-            f"/api/user-accounts/{fake_uuid}",
-            json={"username": "newname"},
-        ),
-        expected_json_schema=USER_ACCOUNT_NOT_FOUND_ERROR_JSON_SCHEMA,
-        expected_status_code=404,
-    )
-
-
-async def test_update_user_account_by_invalid_uuid_returns_422(admin_client):
-    """PATCH /api/user-accounts/{id} with non-UUID4 string returns 422."""
-    validate_response(
-        test_response=await admin_client.patch(
-            "/api/user-accounts/not-a-valid-uuid",
-            json={"username": "newname"},
-        ),
-        expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
-        expected_status_code=422,
-    )
-
-
-@pytest.mark.usefixtures("restore_default_user_accounts_after_test")
 async def test_update_own_user_account(admin_client, operator_client, client):
     """PATCH /api/user-accounts/me — admins and operators can update own account."""
     new_username = uuid.uuid4().hex
@@ -404,26 +378,6 @@ async def test_delete_user_account_by_user_account_id(admin_client, client):
                 expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
                 expected_status_code=403,
             )
-
-
-@pytest.mark.usefixtures("restore_default_user_accounts_after_test")
-async def test_delete_user_account_not_found(admin_client):
-    """Deleting a non-existent (valid UUID4) user account returns 404."""
-    fake_uuid = "00000000-0000-4000-8000-000000000001"
-    validate_response(
-        test_response=await admin_client.delete(f"/api/user-accounts/{fake_uuid}"),
-        expected_json_schema=USER_ACCOUNT_NOT_FOUND_ERROR_JSON_SCHEMA,
-        expected_status_code=404,
-    )
-
-
-async def test_delete_user_account_by_invalid_uuid_returns_422(admin_client):
-    """DELETE /api/user-accounts/{id} with non-UUID4 string returns 422."""
-    validate_response(
-        test_response=await admin_client.delete("/api/user-accounts/not-a-valid-uuid"),
-        expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
-        expected_status_code=422,
-    )
 
 
 async def test_create_user_account_with_empty_username(admin_client, role_ids):

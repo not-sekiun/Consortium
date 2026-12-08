@@ -5,10 +5,6 @@ from tests.api_tests.common_json_response_schemas import (
     FORBIDDEN_ERROR_JSON_SCHEMA,
     INVALID_UUID_ERROR_JSON_SCHEMA,
 )
-from tests.api_tests.framework_components_json_response_schemas import (
-    USER_ACCOUNT_NOT_FOUND_ERROR_JSON_SCHEMA,
-    USER_NOT_FOUND_ERROR_JSON_SCHEMA,
-)
 from tests.api_tests.utils import validate_response
 
 pytestmark = pytest.mark.anyio
@@ -180,25 +176,3 @@ async def test_logout_user_account_by_user_account_id(
             )
     finally:
         await second_spectator.aclose()
-
-
-async def test_logout_user_account_by_nonexistent_user_account_id_returns_404(
-    admin_client,
-):
-    """POST /logout/user-account/{id} with a valid UUID4 for a non-existent account returns 404."""
-    fake_uuid = "00000000-0000-4000-8000-000000000080"
-    validate_response(
-        test_response=await admin_client.post(f"/api/logout/user-account/{fake_uuid}"),
-        expected_json_schema=USER_ACCOUNT_NOT_FOUND_ERROR_JSON_SCHEMA,
-        expected_status_code=404,
-    )
-
-
-async def test_logout_user_by_nonexistent_user_id_returns_404(admin_client):
-    """POST /logout/user/{id} with a valid UUID4 for a non-existent user returns 404."""
-    fake_uuid = "00000000-0000-4000-8000-000000000081"
-    validate_response(
-        test_response=await admin_client.post(f"/api/logout/user/{fake_uuid}"),
-        expected_json_schema=USER_NOT_FOUND_ERROR_JSON_SCHEMA,
-        expected_status_code=404,
-    )

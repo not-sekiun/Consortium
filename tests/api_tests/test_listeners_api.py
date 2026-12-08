@@ -4,7 +4,6 @@ import pytest
 
 from tests.api_tests.common_json_response_schemas import (
     FORBIDDEN_ERROR_JSON_SCHEMA,
-    INVALID_UUID_ERROR_JSON_SCHEMA,
 )
 from tests.api_tests.framework_components_json_response_schemas import (
     ALL_LISTENERS_JSON_SCHEMA,
@@ -12,7 +11,6 @@ from tests.api_tests.framework_components_json_response_schemas import (
     INVALID_LISTENER_PARAMETER_VALUE_ERROR_JSON_SCHEMA,
     LISTENER_ALREADY_RUNNING_ERROR_JSON_SCHEMA,
     LISTENER_JSON_SCHEMA,
-    LISTENER_NOT_FOUND_ERROR_JSON_SCHEMA,
     LISTENER_NOT_RUNNING_ERROR_JSON_SCHEMA,
 )
 from tests.api_tests.utils import (
@@ -43,25 +41,6 @@ async def test_get_listener_by_listener_id(admin_client, client):
             expected_json_schema=LISTENER_JSON_SCHEMA,
             expected_status_code=200,
         )
-
-
-async def test_get_listener_by_invalid_listener_id_returns_404(admin_client):
-    """A valid UUID4 that does not correspond to a listener returns 404."""
-    fake_uuid = "00000000-0000-4000-8000-000000000000"
-    validate_response(
-        test_response=await admin_client.get(f"/api/listeners/{fake_uuid}"),
-        expected_json_schema=LISTENER_NOT_FOUND_ERROR_JSON_SCHEMA,
-        expected_status_code=404,
-    )
-
-
-async def test_get_listener_by_invalid_uuid_returns_422(admin_client):
-    """GET /api/listeners/{id} with non-UUID4 string returns 422."""
-    validate_response(
-        test_response=await admin_client.get("/api/listeners/not-a-uuid"),
-        expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
-        expected_status_code=422,
-    )
 
 
 @pytest.mark.usefixtures("create_listeners_before_test")
@@ -436,54 +415,6 @@ async def test_delete_listener_by_listener_id(admin_client, spectator_client, cl
             await admin_client.delete(f"/api/listeners/{listener_id}")
 
 
-async def test_start_listener_not_found_returns_404(admin_client):
-    """POST /{id}/start with a valid UUID4 that has no matching listener returns 404."""
-    fake_uuid = "00000000-0000-4000-8000-000000000030"
-    validate_response(
-        test_response=await admin_client.post(f"/api/listeners/{fake_uuid}/start"),
-        expected_json_schema=LISTENER_NOT_FOUND_ERROR_JSON_SCHEMA,
-        expected_status_code=404,
-    )
-
-
-async def test_start_listener_by_invalid_uuid_returns_422(admin_client):
-    """POST /{id}/start with a non-UUID4 string returns 422."""
-    validate_response(
-        test_response=await admin_client.post("/api/listeners/not-a-uuid/start"),
-        expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
-        expected_status_code=422,
-    )
-
-
-async def test_stop_listener_not_found_returns_404(admin_client):
-    """POST /{id}/stop with a valid UUID4 that has no matching listener returns 404."""
-    fake_uuid = "00000000-0000-4000-8000-000000000031"
-    validate_response(
-        test_response=await admin_client.post(f"/api/listeners/{fake_uuid}/stop"),
-        expected_json_schema=LISTENER_NOT_FOUND_ERROR_JSON_SCHEMA,
-        expected_status_code=404,
-    )
-
-
-async def test_stop_listener_by_invalid_uuid_returns_422(admin_client):
-    """POST /{id}/stop with a non-UUID4 string returns 422."""
-    validate_response(
-        test_response=await admin_client.post("/api/listeners/not-a-uuid/stop"),
-        expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
-        expected_status_code=422,
-    )
-
-
-async def test_cancel_listener_not_found_returns_404(admin_client):
-    """POST /{id}/cancel with a valid UUID4 that has no matching listener returns 404."""
-    fake_uuid = "00000000-0000-4000-8000-000000000032"
-    validate_response(
-        test_response=await admin_client.post(f"/api/listeners/{fake_uuid}/cancel"),
-        expected_json_schema=LISTENER_NOT_FOUND_ERROR_JSON_SCHEMA,
-        expected_status_code=404,
-    )
-
-
 @pytest.mark.usefixtures("create_listeners_before_test")
 @pytest.mark.usefixtures("delete_listeners_after_test")
 async def test_cancel_listener_not_running_returns_409(admin_client):
@@ -496,28 +427,6 @@ async def test_cancel_listener_not_running_returns_409(admin_client):
             expected_json_schema=LISTENER_NOT_RUNNING_ERROR_JSON_SCHEMA,
             expected_status_code=409,
         )
-
-
-async def test_cancel_listener_by_invalid_uuid_returns_422(admin_client):
-    """POST /{id}/cancel with a non-UUID4 string returns 422."""
-    validate_response(
-        test_response=await admin_client.post("/api/listeners/not-a-uuid/cancel"),
-        expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
-        expected_status_code=422,
-    )
-
-
-async def test_update_listener_not_found_returns_404(admin_client):
-    """PATCH /{id} with a valid UUID4 that has no matching listener returns 404."""
-    fake_uuid = "00000000-0000-4000-8000-000000000033"
-    validate_response(
-        test_response=await admin_client.patch(
-            f"/api/listeners/{fake_uuid}",
-            json={"name": "new-name"},
-        ),
-        expected_json_schema=LISTENER_NOT_FOUND_ERROR_JSON_SCHEMA,
-        expected_status_code=404,
-    )
 
 
 @pytest.mark.usefixtures("create_listeners_before_test")
@@ -563,22 +472,3 @@ async def test_delete_running_listener_returns_409(admin_client):
             expected_status_code=409,
         )
         await admin_client.post(f"/api/listeners/{listener_id}/stop")
-
-
-async def test_delete_listener_not_found_returns_404(admin_client):
-    """DELETE /{id} with a valid UUID4 that has no matching listener returns 404."""
-    fake_uuid = "00000000-0000-4000-8000-000000000034"
-    validate_response(
-        test_response=await admin_client.delete(f"/api/listeners/{fake_uuid}"),
-        expected_json_schema=LISTENER_NOT_FOUND_ERROR_JSON_SCHEMA,
-        expected_status_code=404,
-    )
-
-
-async def test_delete_listener_by_invalid_uuid_returns_422(admin_client):
-    """DELETE /{id} with a non-UUID4 string returns 422."""
-    validate_response(
-        test_response=await admin_client.delete("/api/listeners/not-a-uuid"),
-        expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
-        expected_status_code=422,
-    )

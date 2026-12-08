@@ -91,32 +91,6 @@ async def test_create_listener_through_listener_template(
 
 
 @pytest.mark.usefixtures("delete_listeners_after_test")
-async def test_create_listener_with_invalid_template_id(admin_client):
-    """POST /api/listener-templates/{id} with non-UUID4 string returns 422."""
-    validate_response(
-        test_response=await admin_client.post(
-            "/api/listener-templates/invalid-template-id",
-            json=build_create_request_body(options={}),
-        ),
-        expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
-        expected_status_code=422,
-    )
-
-
-@pytest.mark.usefixtures("delete_listeners_after_test")
-async def test_create_listener_with_nonexistent_template_id(admin_client):
-    """POST /api/listener-templates/{id} with valid UUID4 that does not exist returns 404."""
-    validate_response(
-        test_response=await admin_client.post(
-            "/api/listener-templates/00000000-0000-4000-8000-000000000062",
-            json=build_create_request_body(options={}),
-        ),
-        expected_json_schema=LISTENER_TEMPLATE_NOT_FOUND_ERROR_JSON_SCHEMA,
-        expected_status_code=404,
-    )
-
-
-@pytest.mark.usefixtures("delete_listeners_after_test")
 async def test_create_listener_with_missing_required_option(
     admin_client, mock_listener_template_ids
 ):
