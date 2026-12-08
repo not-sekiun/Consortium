@@ -210,7 +210,7 @@ async def test_interpreter_skips_blank_input_and_returns_command_signal(capsys):
 
     interpreter = _base_interpreter([StopCommand()])
 
-    with typed_input("", "stop"):
+    with typed_input("", "   ", "\t", "stop"):
         assert isinstance(
             await asyncio.wait_for(interpreter.run(), 5), ExitClientSignal
         )

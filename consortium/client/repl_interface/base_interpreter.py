@@ -136,7 +136,7 @@ class _BaseInterpreter(ABC):
         await self._loop()
 
         input_string = await self.prompt_reader.read_complete_input()
-        if not input_string:
+        if not input_string.strip():
             return ContinueSignal()
 
         parsed_command = self.command_registry.parse_input_string(
