@@ -260,6 +260,7 @@ class FakeServer:
         self.requests: list[tuple[str, str, str | None]] = []
         self.logins: list[dict] = []
         self.responses: list[FakeResponse] = []
+        self.request_kwargs: list[tuple[str, str, dict]] = []
         # Socket failure modes: refuse the handshake, fail every send, or reply with an
         # error to the named control actions.
         self.socket_open_error: BaseException | None = None
@@ -309,6 +310,12 @@ class FakeServer:
             and (user is None or call_user == user)
         )
 
+    # The keyword arguments (json, data, params) of each matching request.
+    def bodies(self, method: str, path: str) -> list[dict]:
+        return [
+            kwargs for (m, p, kwargs) in self.request_kwargs if (m, p) == (method, path)
+        ]
+
     def http_sessions_of(self, user: str) -> list[FakeHTTPSession]:
         return [session for session in self.http_sessions if session.user == user]
 
@@ -323,6 +330,7 @@ class FakeServer:
             self.logins.append(dict(kwargs.get("data", {})))
             user = http_session.user = self.logins[-1].get("username")
         self.requests.append((method, path, user))
+        self.request_kwargs.append((method, path, kwargs))
 
         override = self._overrides.get(
             (method, path, user), self._overrides.get((method, path, None))
@@ -407,19 +415,23 @@ async def connect_session(service, username: str = "operator"):
     )
 
 
+# Feeds lines to the real prompt as if typed, for the duration of the block; the
+# yielded function types more. Use it in the test body, not a fixture: prompt_toolkit
+# keeps the input in a context variable, which a fixture would set outside the test's
+# task. An interpreter keeps the input it first prompted on, so running one interpreter
+# several times needs one block around all of its runs.
 @contextlib.contextmanager
 def typed_input(*lines: str):
-    """Feed lines to the real prompt as if typed, for the duration of the block.
-
-    Use it inside the test body: prompt_toolkit keeps the input in a context variable,
-    which a fixture would set outside the task the test runs in.
-    """
     with (
         create_pipe_input() as pipe_input,
         create_app_session(input=pipe_input, output=DummyOutput()),
     ):
-        pipe_input.send_text("".join(f"{line}\r" for line in lines))
-        yield
+
+        def type_lines(*more: str) -> None:
+            pipe_input.send_text("".join(f"{line}\r" for line in more))
+
+        type_lines(*lines)
+        yield type_lines
 
 
 class _ProbeCommand(BaseCommand[AnyContext]):
