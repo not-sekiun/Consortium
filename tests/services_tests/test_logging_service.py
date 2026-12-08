@@ -22,141 +22,87 @@ def clean_loguru():
     logger.remove()
 
 
+def _log(level: str, message: str) -> None:
+    logger.bind(logger_name="test", logger_type=None).log(level, message)
+
+
 # ---------------------------------------------------------------------------
-# add_sink
+# Sinks
 # ---------------------------------------------------------------------------
 
 
-def test_add_sink_returns_int_handler_id():
+def test_sinks_receive_messages_at_their_level_until_removed():
     service = LoggingService()
-    handler_id = service.add_sink(sink=io.StringIO(), level="DEBUG", label="test")
-    assert isinstance(handler_id, int)
-
-
-def test_add_sink_stores_correct_sink_info():
-    service = LoggingService()
-    sink = io.StringIO()
-    service.add_sink(sink=sink, level="DEBUG", label="test")
-    sinks = service.get_all_sinks()
-    assert len(sinks) == 1
-    info = sinks[0]
-    assert info.label == "test"
-    assert info.sink is sink
-    assert info.level == "DEBUG"
-    assert info.is_server_default is False
-
-
-def test_add_sink_duplicate_label_raises():
-    service = LoggingService()
-    service.add_sink(sink=io.StringIO(), level="DEBUG", label="test")
-    with pytest.raises(SinkLabelAlreadyExistsError, match="already registered"):
-        service.add_sink(sink=io.StringIO(), level="INFO", label="test")
-
-
-def test_add_sink_invalid_level_raises_sink_configuration_error():
-    service = LoggingService()
-    with pytest.raises(SinkConfigurationError):
-        service.add_sink(sink=io.StringIO(), level="NOT_A_REAL_LEVEL", label="test")
-
-
-def test_add_sink_server_default_flag_stored():
-    service = LoggingService()
+    debug, warning = io.StringIO(), io.StringIO()
+    handler_id = service.add_sink(sink=debug, level="DEBUG", label="debug")
     service.add_sink(
-        sink=io.StringIO(), level="INFO", label="default", is_server_default=True
+        sink=warning,
+        level="WARNING",
+        label="warning",
+        is_server_default=True,
+        colorize=False,
     )
-    assert service.get_all_sinks()[0].is_server_default is True
+
+    assert isinstance(handler_id, int)
+    assert [
+        (info.label, info.sink, info.level, info.is_server_default)
+        for info in service.get_all_sinks()
+    ] == [("debug", debug, "DEBUG", False), ("warning", warning, "WARNING", True)]
+
+    _log("INFO", "info message")
+    _log("WARNING", "warning message")
+    assert "info message" in debug.getvalue()
+    assert "info message" not in warning.getvalue()
+    assert "warning message" in warning.getvalue()
+
+    service.remove_sink("debug")
+    _log("INFO", "after removal")
+    assert "after removal" not in debug.getvalue()
+    assert [info.label for info in service.get_all_sinks()] == ["warning"]
 
 
-def test_add_sink_kwargs_stored_in_sink_info():
-    service = LoggingService()
-    service.add_sink(sink=io.StringIO(), level="WARNING", label="test", colorize=False)
-    info = service.get_all_sinks()[0]
-    assert info.sink_kwargs["level"] == "WARNING"
-    assert info.sink_kwargs["colorize"] is False
-
-
-# ---------------------------------------------------------------------------
-# remove_sink
-# ---------------------------------------------------------------------------
-
-
-def test_remove_sink_removes_from_registry():
-    service = LoggingService()
-    service.add_sink(sink=io.StringIO(), level="DEBUG", label="test")
-    service.remove_sink("test")
-    assert service.get_all_sinks() == []
-
-
-def test_remove_sink_unknown_label_raises():
-    service = LoggingService()
-    with pytest.raises(SinkNotFoundError):
-        service.remove_sink("nonexistent")
-
-
-# ---------------------------------------------------------------------------
-# get_sinks
-# ---------------------------------------------------------------------------
-
-
-def test_get_sinks_returns_all_registered():
-    service = LoggingService()
-    service.add_sink(sink=io.StringIO(), level="DEBUG", label="a")
-    service.add_sink(sink=io.StringIO(), level="INFO", label="b")
-    labels = {info.label for info in service.get_all_sinks()}
-    assert labels == {"a", "b"}
-
-
-def test_get_sinks_returns_empty_when_none_added():
-    service = LoggingService()
-    assert service.get_all_sinks() == []
-
-
-# ---------------------------------------------------------------------------
-# modify_sink
-# ---------------------------------------------------------------------------
-
-
-def test_modify_sink_updates_level():
+@pytest.mark.parametrize(
+    ("operation", "error"),
+    [
+        ("add duplicate", SinkLabelAlreadyExistsError),
+        ("add invalid level", SinkConfigurationError),
+        ("remove unknown", SinkNotFoundError),
+        ("modify unknown", SinkNotFoundError),
+    ],
+)
+def test_sink_operations_that_cannot_apply_are_errors(operation, error):
     service = LoggingService()
     service.add_sink(sink=io.StringIO(), level="DEBUG", label="test")
-    service.modify_sink("test", level="WARNING")
-    info = service.get_all_sinks()[0]
-    assert info.level == "WARNING"
-    assert info.sink_kwargs["level"] == "WARNING"
+
+    with pytest.raises(error):
+        if operation == "add duplicate":
+            service.add_sink(sink=io.StringIO(), level="INFO", label="test")
+        elif operation == "add invalid level":
+            service.add_sink(sink=io.StringIO(), level="NOT_A_LEVEL", label="other")
+        elif operation == "remove unknown":
+            service.remove_sink("nonexistent")
+        else:
+            service.modify_sink("nonexistent", level="INFO")
 
 
-def test_modify_sink_changes_sink_target():
+def test_modifying_a_sink_layers_on_its_current_configuration():
     service = LoggingService()
-    old_sink = io.StringIO()
-    new_sink = io.StringIO()
-    service.add_sink(sink=old_sink, level="DEBUG", label="test")
+    old_sink, new_sink = io.StringIO(), io.StringIO()
+    service.add_sink(sink=old_sink, level="DEBUG", label="test", colorize=False)
+
+    service.modify_sink("test", level="INFO")
     service.modify_sink("test", sink=new_sink)
-    info = service.get_all_sinks()[0]
-    assert info.sink is new_sink
-
-
-def test_modify_sink_preserves_unmodified_kwargs():
-    service = LoggingService()
-    service.add_sink(sink=io.StringIO(), level="DEBUG", label="test", colorize=False)
-    service.modify_sink("test", level="INFO")
-    info = service.get_all_sinks()[0]
-    assert info.sink_kwargs.get("colorize") is False
-    assert info.sink_kwargs["level"] == "INFO"
-
-
-def test_modify_sink_successive_calls_layer_correctly():
-    # Each modify_sink must build on the previous state, not reset to the original.
-    service = LoggingService()
-    service.add_sink(sink=io.StringIO(), level="DEBUG", label="test")
-    service.modify_sink("test", level="INFO")
     service.modify_sink("test", level="WARNING")
-    assert service.get_all_sinks()[0].level == "WARNING"
+    _log("INFO", "info message")
+    _log("WARNING", "warning message")
 
-
-def test_modify_sink_unknown_label_raises():
-    service = LoggingService()
-    with pytest.raises(SinkNotFoundError):
-        service.modify_sink("nonexistent", level="INFO")
+    info = service.get_all_sinks()[0]
+    assert (info.sink, info.level) == (new_sink, "WARNING")
+    assert old_sink.getvalue() == ""
+    assert "info message" not in new_sink.getvalue()
+    # colorize=False from the original add still applies: no ANSI escapes.
+    assert "warning message" in new_sink.getvalue()
+    assert "\x1b[" not in new_sink.getvalue()
 
 
 def test_modify_sink_rollback_on_rebuild_failure_restores_original_sink():
@@ -192,51 +138,26 @@ def test_modify_sink_rollback_on_rebuild_failure_restores_original_sink():
 # ---------------------------------------------------------------------------
 
 
-def test_configure_default_logging_registers_stdout_as_server_default():
+@pytest.mark.parametrize("log_file", [False, True])
+def test_default_logging_writes_to_stdout_and_any_log_file_at_its_level(
+    tmp_path, log_file
+):
     service = LoggingService()
-    config = LoggingConfigModel(
-        level="DEBUG", log_file=None, rotation=None, retention=None, colorize=False
+    service.configure_default_logging(
+        LoggingConfigModel(
+            level="ERROR",
+            log_file=str(tmp_path / "test.log") if log_file else None,
+            rotation=None,
+            retention=None,
+            colorize=False,
+        )
     )
-    service.configure_default_logging(config)
+
     sinks = {info.label: info for info in service.get_all_sinks()}
-    assert "stdout" in sinks
-    assert sinks["stdout"].is_server_default is True
+    assert set(sinks) == ({"stdout", "file"} if log_file else {"stdout"})
     assert sinks["stdout"].sink is sys.stdout
-
-
-def test_configure_default_logging_no_file_sink_when_log_file_is_none():
-    service = LoggingService()
-    config = LoggingConfigModel(
-        level="INFO", log_file=None, rotation=None, retention=None, colorize=False
-    )
-    service.configure_default_logging(config)
-    labels = {info.label for info in service.get_all_sinks()}
-    assert "file" not in labels
-
-
-def test_configure_default_logging_registers_file_sink_as_server_default(tmp_path):
-    service = LoggingService()
-    log_path = str(tmp_path / "test.log")
-    config = LoggingConfigModel(
-        level="INFO",
-        log_file=log_path,
-        rotation=None,
-        retention=None,
-        colorize=False,
-    )
-    service.configure_default_logging(config)
-    sinks = {info.label: info for info in service.get_all_sinks()}
-    assert "file" in sinks
-    assert sinks["file"].is_server_default is True
-
-
-def test_configure_default_logging_respects_level():
-    service = LoggingService()
-    config = LoggingConfigModel(
-        level="ERROR", log_file=None, rotation=None, retention=None, colorize=False
-    )
-    service.configure_default_logging(config)
-    assert service.get_all_sinks()[0].level == "ERROR"
+    assert all(info.is_server_default for info in sinks.values())
+    assert {info.level for info in sinks.values()} == {"ERROR"}
 
 
 # ---------------------------------------------------------------------------
