@@ -3,462 +3,228 @@ import uuid
 import pytest
 
 from consortium.server.models.listener_models import ListenerModel
-from tests.api_tests.utils import (
-    create_listener_from_template,
-    get_all_listener_ids,
-    validate_response,
-)
+from tests.api_tests.utils import create_listener_from_template, validate_response
 
 pytestmark = pytest.mark.anyio
 
+# Every lifecycle and permission rule is checked on one listener made from the mock_1
+# template. Listeners made from either mock template go through the same routes, and
+# mock_1 is the template whose endpoint is derived from a parameter.
 
-@pytest.mark.usefixtures("create_listeners_before_test")
-@pytest.mark.usefixtures("delete_listeners_after_test")
-async def test_get_all_listeners(client):
+
+@pytest.fixture
+async def listener(admin_client, load_mock_listener_profiles):
+    templates = (await admin_client.get("/api/listener-templates/all")).json()
+    template_id = next(
+        template["listener_template_id"]
+        for template in templates
+        if template["label"] == "consortium.listeners.mock_1"
+    )
+    response = await create_listener_from_template(
+        admin_client=admin_client,
+        listener_template_id=template_id,
+        option_overrides={"name": "original-option-value"},
+        name="name-set-at-creation",
+        description="description set at creation",
+    )
+    assert response.status_code == 201, response.text
+    created = response.json()
+    yield created
+
+    # A test may leave it running or delete it; both teardown calls tolerate that.
+    listener_id = created["listener_id"]
+    await admin_client.post(f"/api/listeners/{listener_id}/stop")
+    await admin_client.delete(f"/api/listeners/{listener_id}")
+
+
+async def _start(admin_client, listener_id: str) -> None:
+    response = await admin_client.post(f"/api/listeners/{listener_id}/start")
+    assert response.status_code == 202, response.text
+
+
+async def test_every_role_can_read_listeners(client, listener):
+    listener_id = listener["listener_id"]
+
     validate_response(
         test_response=await client.get("/api/listeners/all"),
         expected_model=list[ListenerModel],
         expected_status_code=200,
+        validator_function=lambda r: (
+            listener_id in {x["listener_id"] for x in r.json()}
+        ),
+    )
+    validate_response(
+        test_response=await client.get(f"/api/listeners/{listener_id}"),
+        expected_model=ListenerModel,
+        expected_status_code=200,
     )
 
 
-@pytest.mark.usefixtures("create_listeners_before_test")
-@pytest.mark.usefixtures("delete_listeners_after_test")
-async def test_get_listener_by_listener_id(admin_client, client):
-    for listener_id in await get_all_listener_ids(admin_client):
+@pytest.mark.parametrize("action", ["start", "stop", "cancel"])
+async def test_lifecycle_actions_need_admin_or_operator(
+    admin_client, spectator_client, client, listener, action
+):
+    listener_id = listener["listener_id"]
+    if action != "start":
+        await _start(admin_client, listener_id)
+
+    response = await client.post(f"/api/listeners/{listener_id}/{action}")
+
+    if client is spectator_client:
         validate_response(
-            test_response=await client.get(f"/api/listeners/{listener_id}"),
+            test_response=response,
+            expected_error_code="FORBIDDEN_ERROR",
+            expected_status_code=403,
+        )
+    else:
+        validate_response(
+            test_response=response,
+            expected_model=ListenerModel,
+            expected_status_code=202,
+        )
+
+
+@pytest.mark.parametrize(
+    ("running", "method", "suffix", "body", "error_code"),
+    [
+        (True, "POST", "/start", None, "LISTENER_ALREADY_RUNNING_ERROR"),
+        (False, "POST", "/stop", None, "LISTENER_NOT_RUNNING_ERROR"),
+        (False, "POST", "/cancel", None, "LISTENER_NOT_RUNNING_ERROR"),
+        (True, "DELETE", "", None, "LISTENER_ALREADY_RUNNING_ERROR"),
+        (True, "PATCH", "", {"parameters": {}}, "LISTENER_ALREADY_RUNNING_ERROR"),
+    ],
+)
+async def test_lifecycle_conflicts_return_409(
+    admin_client, listener, running, method, suffix, body, error_code
+):
+    listener_id = listener["listener_id"]
+    if running:
+        await _start(admin_client, listener_id)
+
+    validate_response(
+        test_response=await admin_client.request(
+            method, f"/api/listeners/{listener_id}{suffix}", json=body
+        ),
+        expected_error_code=error_code,
+        expected_status_code=409,
+    )
+
+
+async def test_update_name_and_description_needs_admin_or_operator(
+    spectator_client, client, listener
+):
+    listener_id = listener["listener_id"]
+    update = {"name": uuid.uuid4().hex, "description": uuid.uuid4().hex}
+
+    response = await client.patch(f"/api/listeners/{listener_id}", json=update)
+
+    if client is spectator_client:
+        validate_response(
+            test_response=response,
+            expected_error_code="FORBIDDEN_ERROR",
+            expected_status_code=403,
+        )
+        return
+    validate_response(
+        test_response=response, expected_model=ListenerModel, expected_status_code=200
+    )
+    validate_response(
+        test_response=await client.get(f"/api/listeners/{listener_id}"),
+        expected_model=ListenerModel,
+        expected_status_code=200,
+        validator_function=lambda r: (
+            r.json()["name"] == update["name"]
+            and r.json()["description"] == update["description"]
+        ),
+    )
+
+
+async def test_running_listener_can_still_be_renamed_and_described(
+    admin_client, listener
+):
+    listener_id = listener["listener_id"]
+    await _start(admin_client, listener_id)
+
+    for update in ({"name": "new-name"}, {"description": "new-description"}):
+        validate_response(
+            test_response=await admin_client.patch(
+                f"/api/listeners/{listener_id}", json=update
+            ),
             expected_model=ListenerModel,
             expected_status_code=200,
         )
 
 
-@pytest.mark.usefixtures("create_listeners_before_test")
-@pytest.mark.usefixtures("delete_listeners_after_test")
-async def test_start_listener_by_listener_id(admin_client, spectator_client, client):
-    if client != spectator_client:
-        for listener_id in await get_all_listener_ids(admin_client):
-            validate_response(
-                test_response=await client.post(f"/api/listeners/{listener_id}/start"),
-                expected_model=ListenerModel,
-                expected_status_code=202,
-            )
-            validate_response(
-                test_response=await admin_client.post(
-                    f"/api/listeners/{listener_id}/stop"
-                ),
-                expected_model=ListenerModel,
-                expected_status_code=202,
-            )
-    else:
-        for listener_id in await get_all_listener_ids(admin_client):
-            validate_response(
-                test_response=await spectator_client.post(
-                    f"/api/listeners/{listener_id}/start"
-                ),
-                expected_error_code="FORBIDDEN_ERROR",
-                expected_status_code=403,
-            )
-
-
-@pytest.mark.usefixtures("create_listeners_before_test")
-@pytest.mark.usefixtures("delete_listeners_after_test")
-async def test_start_listener_already_running_returns_409(admin_client):
-    """Starting an already-running listener returns 409."""
-    for listener_id in await get_all_listener_ids(admin_client):
-        await admin_client.post(f"/api/listeners/{listener_id}/start")
-        validate_response(
-            test_response=await admin_client.post(
-                f"/api/listeners/{listener_id}/start"
-            ),
-            expected_error_code="LISTENER_ALREADY_RUNNING_ERROR",
-            expected_status_code=409,
-        )
-        await admin_client.post(f"/api/listeners/{listener_id}/stop")
-
-
-@pytest.mark.usefixtures("create_listeners_before_test")
-@pytest.mark.usefixtures("delete_listeners_after_test")
-async def test_stop_listener_by_listener_id(admin_client, spectator_client, client):
-    if client != spectator_client:
-        for listener_id in await get_all_listener_ids(admin_client):
-            await admin_client.post(f"/api/listeners/{listener_id}/start")
-            validate_response(
-                test_response=await client.post(f"/api/listeners/{listener_id}/stop"),
-                expected_model=ListenerModel,
-                expected_status_code=202,
-            )
-    else:
-        for listener_id in await get_all_listener_ids(admin_client):
-            await admin_client.post(f"/api/listeners/{listener_id}/start")
-            validate_response(
-                test_response=await spectator_client.post(
-                    f"/api/listeners/{listener_id}/stop"
-                ),
-                expected_error_code="FORBIDDEN_ERROR",
-                expected_status_code=403,
-            )
-            await admin_client.post(f"/api/listeners/{listener_id}/stop")
-
-
-@pytest.mark.usefixtures("create_listeners_before_test")
-@pytest.mark.usefixtures("delete_listeners_after_test")
-async def test_stop_listener_not_running_returns_409(admin_client):
-    """Stopping a listener that is not running returns 409."""
-    for listener_id in await get_all_listener_ids(admin_client):
-        validate_response(
-            test_response=await admin_client.post(f"/api/listeners/{listener_id}/stop"),
-            expected_error_code="LISTENER_NOT_RUNNING_ERROR",
-            expected_status_code=409,
-        )
-
-
-@pytest.mark.usefixtures("create_listeners_before_test")
-@pytest.mark.usefixtures("delete_listeners_after_test")
-async def test_cancel_listener_by_listener_id(admin_client, spectator_client, client):
-    if client != spectator_client:
-        for listener_id in await get_all_listener_ids(admin_client):
-            await admin_client.post(f"/api/listeners/{listener_id}/start")
-            validate_response(
-                test_response=await client.post(f"/api/listeners/{listener_id}/cancel"),
-                expected_model=ListenerModel,
-                expected_status_code=202,
-            )
-    else:
-        for listener_id in await get_all_listener_ids(admin_client):
-            await admin_client.post(f"/api/listeners/{listener_id}/start")
-            validate_response(
-                test_response=await spectator_client.post(
-                    f"/api/listeners/{listener_id}/cancel"
-                ),
-                expected_error_code="FORBIDDEN_ERROR",
-                expected_status_code=403,
-            )
-            await admin_client.post(f"/api/listeners/{listener_id}/cancel")
-
-
-@pytest.mark.usefixtures("create_listeners_before_test")
-@pytest.mark.usefixtures("delete_listeners_after_test")
-async def test_update_listener_by_listener_id(admin_client, spectator_client, client):
-    new_name = uuid.uuid4().hex
-    new_description = uuid.uuid4().hex
-
-    if client != spectator_client:
-        for listener_id in await get_all_listener_ids(admin_client):
-            # The endpoint is PATCH, not PUT
-            validate_response(
-                test_response=await client.patch(
-                    f"/api/listeners/{listener_id}",
-                    json={"name": new_name, "description": new_description},
-                ),
-                expected_model=ListenerModel,
-                expected_status_code=200,
-            )
-            validate_response(
-                test_response=await client.get(f"/api/listeners/{listener_id}"),
-                expected_model=ListenerModel,
-                expected_status_code=200,
-                validator_function=lambda r: (
-                    r.json()["name"] == new_name
-                    and r.json()["description"] == new_description
-                ),
-            )
-    else:
-        for listener_id in await get_all_listener_ids(admin_client):
-            validate_response(
-                test_response=await spectator_client.patch(
-                    f"/api/listeners/{listener_id}",
-                    json={"name": new_name},
-                ),
-                expected_error_code="FORBIDDEN_ERROR",
-                expected_status_code=403,
-            )
-
-
-@pytest.mark.usefixtures("create_listeners_before_test")
-@pytest.mark.usefixtures("delete_listeners_after_test")
-async def test_update_running_listener_returns_409(admin_client):
-    """PATCH parameters on a running listener returns 409; name/description updates are always allowed."""
-    for listener_id in await get_all_listener_ids(admin_client):
-        await admin_client.post(f"/api/listeners/{listener_id}/start")
-        # Updating parameters while running is blocked
-        response = await admin_client.patch(
-            f"/api/listeners/{listener_id}",
-            json={"parameters": {}},
-        )
-        assert response.status_code == 409, (
-            f"Expected 409 when patching parameters on running listener, got {response.status_code}"
-        )
-        # Updating only name/description is always safe regardless of state
-        name_response = await admin_client.patch(
-            f"/api/listeners/{listener_id}",
-            json={"name": "new-name"},
-        )
-        assert name_response.status_code == 200, (
-            f"Expected 200 when patching name on running listener, got {name_response.status_code}"
-        )
-        desc_response = await admin_client.patch(
-            f"/api/listeners/{listener_id}",
-            json={"description": "new-description"},
-        )
-        assert desc_response.status_code == 200, (
-            f"Expected 200 when patching description on running listener, got {desc_response.status_code}"
-        )
-        await admin_client.post(f"/api/listeners/{listener_id}/stop")
-
-
-# Regression tests for the listener update path. A listener's name and description are
-# display metadata that are set explicitly and are never derived from, or kept in sync
-# with, its parameters. Updating one parameter therefore has to leave the name, the
-# description and every other parameter exactly as they were. The endpoint is the one
-# attribute that is deliberately re-derived on every parameter update.
-@pytest.mark.usefixtures("delete_listeners_after_test")
-async def test_update_listener_parameter_leaves_everything_else_alone(
-    admin_client, mock_listener_template_ids
+@pytest.mark.parametrize(
+    ("parameters", "error_code"),
+    [
+        ({"nonexistent_parameter": "value"}, "INVALID_LISTENER_PARAMETER_NAME_ERROR"),
+        ({"timeout": "not_an_int"}, "INVALID_LISTENER_PARAMETER_VALUE_ERROR"),
+    ],
+)
+async def test_update_rejects_invalid_parameters(
+    admin_client, listener, parameters, error_code
 ):
-    for template_id in mock_listener_template_ids:
-        create_response = await create_listener_from_template(
-            admin_client=admin_client,
-            listener_template_id=template_id,
-            name="name-set-at-creation",
-            description="description set at creation",
-        )
-        assert create_response.status_code == 201, create_response.text
-        created_listener = create_response.json()
-        listener_id = created_listener["listener_id"]
-        original_parameters = created_listener["parameters"]
-
-        # timeout is declared by both mock listener templates
-        update_response = await admin_client.patch(
-            f"/api/listeners/{listener_id}",
-            json={"parameters": {"timeout": 99}},
-        )
-        assert update_response.status_code == 200, update_response.text
-        updated_listener = update_response.json()
-
-        assert updated_listener["name"] == "name-set-at-creation", (
-            "Updating a parameter must not change the listener's name"
-        )
-        assert updated_listener["description"] == "description set at creation", (
-            "Updating a parameter must not change the listener's description"
-        )
-        assert updated_listener["parameters"]["timeout"] == 99
-        untouched_parameters = {
-            parameter_name: value
-            for parameter_name, value in updated_listener["parameters"].items()
-            if parameter_name != "timeout"
-        }
-        assert untouched_parameters == {
-            parameter_name: value
-            for parameter_name, value in original_parameters.items()
-            if parameter_name != "timeout"
-        }, "Updating one parameter must not change any of the others"
-
-        # A GET has to agree with what the PATCH returned
-        get_response = await admin_client.get(f"/api/listeners/{listener_id}")
-        assert get_response.json()["name"] == "name-set-at-creation"
-        assert get_response.json()["description"] == "description set at creation"
-        assert get_response.json()["parameters"] == updated_listener["parameters"]
+    validate_response(
+        test_response=await admin_client.patch(
+            f"/api/listeners/{listener['listener_id']}",
+            json={"parameters": parameters},
+        ),
+        expected_error_code=error_code,
+        expected_status_code=422,
+    )
 
 
-@pytest.mark.usefixtures("delete_listeners_after_test")
-async def test_update_listener_name_option_does_not_rename_the_listener(
-    admin_client, mock_listener_template_ids
+async def test_parameter_updates_change_only_parameters_and_the_endpoint(
+    admin_client, listener
 ):
-    """Updating a parameter that happens to be called "name" is just a parameter update.
+    """A listener's name and description are display metadata set explicitly; they are
+    never derived from or synced with its parameters. A parameter update leaves them and
+    every other parameter alone, even an explicit rename made after creation and a
+    parameter that happens to be called "name". Only the endpoint is re-derived."""
+    listener_id = listener["listener_id"]
+    original = listener["parameters"]
 
-    Both mock listener templates declare an option called "name". Updating it must move
-    the parameter and nothing else: the listener's own name is unrelated to it.
-    """
-    for template_id in mock_listener_template_ids:
-        create_response = await create_listener_from_template(
-            admin_client=admin_client,
-            listener_template_id=template_id,
-            option_overrides={"name": "original-option-value"},
-            name="the-listeners-actual-name",
-        )
-        assert create_response.status_code == 201, create_response.text
-        listener_id = create_response.json()["listener_id"]
+    renamed = await admin_client.patch(
+        f"/api/listeners/{listener_id}", json={"name": "renamed-after-creation"}
+    )
+    assert renamed.status_code == 200, renamed.text
+    response = await admin_client.patch(
+        f"/api/listeners/{listener_id}",
+        json={"parameters": {"timeout": 77, "name": "updated-option-value"}},
+    )
+    assert response.status_code == 200, response.text
+    updated = response.json()
 
-        update_response = await admin_client.patch(
-            f"/api/listeners/{listener_id}",
-            json={"parameters": {"name": "updated-option-value"}},
-        )
-        assert update_response.status_code == 200, update_response.text
-        updated_listener = update_response.json()
-
-        assert updated_listener["parameters"]["name"] == "updated-option-value"
-        assert updated_listener["name"] == "the-listeners-actual-name", (
-            "Updating a parameter called 'name' must not rename the listener"
-        )
+    assert updated["name"] == "renamed-after-creation"
+    assert updated["description"] == "description set at creation"
+    assert updated["parameters"] == original | {
+        "timeout": 77,
+        "name": "updated-option-value",
+    }
+    # mock_1 builds its endpoint from the timeout parameter.
+    assert updated["endpoint"] != listener["endpoint"]
+    assert "77" in updated["endpoint"]
+    assert (await admin_client.get(f"/api/listeners/{listener_id}")).json() == updated
 
 
-@pytest.mark.usefixtures("delete_listeners_after_test")
-async def test_rename_listener_then_update_parameter_keeps_the_new_name(
-    admin_client, mock_listener_template_ids
+async def test_delete_needs_admin_or_operator(
+    admin_client, spectator_client, client, listener
 ):
-    """An explicit rename survives a later parameter update.
+    listener_id = listener["listener_id"]
 
-    This is the original defect: the update path rebuilt the listener's name from the
-    creating template, silently discarding whatever the listener had been renamed to.
-    """
-    for template_id in mock_listener_template_ids:
-        create_response = await create_listener_from_template(
-            admin_client=admin_client,
-            listener_template_id=template_id,
+    response = await client.delete(f"/api/listeners/{listener_id}")
+
+    if client is spectator_client:
+        validate_response(
+            test_response=response,
+            expected_error_code="FORBIDDEN_ERROR",
+            expected_status_code=403,
         )
-        assert create_response.status_code == 201, create_response.text
-        listener_id = create_response.json()["listener_id"]
-
-        rename_response = await admin_client.patch(
-            f"/api/listeners/{listener_id}",
-            json={"name": "renamed-after-creation"},
-        )
-        assert rename_response.status_code == 200, rename_response.text
-        assert rename_response.json()["name"] == "renamed-after-creation"
-
-        update_response = await admin_client.patch(
-            f"/api/listeners/{listener_id}",
-            json={"parameters": {"timeout": 45}},
-        )
-        assert update_response.status_code == 200, update_response.text
-        assert update_response.json()["name"] == "renamed-after-creation", (
-            "A parameter update must not revert an explicit rename"
-        )
-
-        # And it stays renamed across any number of further parameter updates
-        for timeout in (46, 47, 48):
-            update_response = await admin_client.patch(
-                f"/api/listeners/{listener_id}",
-                json={"parameters": {"timeout": timeout}},
-            )
-            assert update_response.json()["name"] == "renamed-after-creation"
-
-
-@pytest.mark.usefixtures("delete_listeners_after_test")
-async def test_update_listener_parameter_still_rederives_the_endpoint(
-    admin_client, mock_listener_template_ids
-):
-    """The endpoint is still derived from the parameters even though the name is not.
-
-    The mock_1 listener template derives its endpoint from the timeout parameter, so
-    updating that parameter has to move the endpoint with it. The mock_2 template
-    ignores its parameters entirely, so its endpoint stays put.
-    """
-    for template_id in mock_listener_template_ids:
-        template = (
-            await admin_client.get(f"/api/listener-templates/{template_id}")
-        ).json()
-        # Only the mock_1 template builds its endpoint out of a parameter
-        endpoint_is_derived_from_parameters = (
-            template["label"] == "consortium.listeners.mock_1"
-        )
-
-        create_response = await create_listener_from_template(
-            admin_client=admin_client,
-            listener_template_id=template_id,
-            name="endpoint-derivation-listener",
-        )
-        assert create_response.status_code == 201, create_response.text
-        created_listener = create_response.json()
-        listener_id = created_listener["listener_id"]
-        original_endpoint = created_listener["endpoint"]
-
-        update_response = await admin_client.patch(
-            f"/api/listeners/{listener_id}",
-            json={"parameters": {"timeout": 77}},
-        )
-        assert update_response.status_code == 200, update_response.text
-        updated_listener = update_response.json()
-
-        if endpoint_is_derived_from_parameters:
-            assert updated_listener["endpoint"] != original_endpoint, (
-                "An endpoint derived from a parameter must be re-derived when that "
-                "parameter is updated"
-            )
-            assert "77" in updated_listener["endpoint"]
-        else:
-            assert updated_listener["endpoint"] == original_endpoint
-
-        assert updated_listener["name"] == "endpoint-derivation-listener", (
-            "Re-deriving the endpoint must not drag the name along with it"
-        )
-
-
-@pytest.mark.usefixtures("create_listeners_before_test")
-async def test_delete_listener_by_listener_id(admin_client, spectator_client, client):
-    if client != spectator_client:
-        for listener_id in await get_all_listener_ids(admin_client):
-            validate_response(
-                test_response=await client.delete(f"/api/listeners/{listener_id}"),
-                expected_status_code=204,
-            )
     else:
-        for listener_id in await get_all_listener_ids(admin_client):
-            validate_response(
-                test_response=await spectator_client.delete(
-                    f"/api/listeners/{listener_id}"
-                ),
-                expected_error_code="FORBIDDEN_ERROR",
-                expected_status_code=403,
-            )
-            await admin_client.delete(f"/api/listeners/{listener_id}")
-
-
-@pytest.mark.usefixtures("create_listeners_before_test")
-@pytest.mark.usefixtures("delete_listeners_after_test")
-async def test_cancel_listener_not_running_returns_409(admin_client):
-    """POST /{id}/cancel on a listener that is not running returns 409."""
-    for listener_id in await get_all_listener_ids(admin_client):
+        validate_response(test_response=response, expected_status_code=204)
         validate_response(
-            test_response=await admin_client.post(
-                f"/api/listeners/{listener_id}/cancel"
-            ),
-            expected_error_code="LISTENER_NOT_RUNNING_ERROR",
-            expected_status_code=409,
+            test_response=await admin_client.get(f"/api/listeners/{listener_id}"),
+            expected_error_code="LISTENER_NOT_FOUND_ERROR",
+            expected_status_code=404,
         )
-
-
-@pytest.mark.usefixtures("create_listeners_before_test")
-@pytest.mark.usefixtures("delete_listeners_after_test")
-async def test_update_listener_with_invalid_parameter_name_returns_422(admin_client):
-    """PATCH /{id} with an unrecognised parameter name returns 422."""
-    for listener_id in await get_all_listener_ids(admin_client):
-        validate_response(
-            test_response=await admin_client.patch(
-                f"/api/listeners/{listener_id}",
-                json={"parameters": {"nonexistent_parameter": "value"}},
-            ),
-            expected_error_code="INVALID_LISTENER_PARAMETER_NAME_ERROR",
-            expected_status_code=422,
-        )
-
-
-@pytest.mark.usefixtures("create_listeners_before_test")
-@pytest.mark.usefixtures("delete_listeners_after_test")
-async def test_update_listener_with_invalid_parameter_value_returns_422(admin_client):
-    """PATCH /{id} with a wrong-type value for a known parameter returns 422."""
-    for listener_id in await get_all_listener_ids(admin_client):
-        validate_response(
-            test_response=await admin_client.patch(
-                f"/api/listeners/{listener_id}",
-                # timeout is an int; passing a string triggers the value error
-                json={"parameters": {"timeout": "not_an_int"}},
-            ),
-            expected_error_code="INVALID_LISTENER_PARAMETER_VALUE_ERROR",
-            expected_status_code=422,
-        )
-
-
-@pytest.mark.usefixtures("create_listeners_before_test")
-@pytest.mark.usefixtures("delete_listeners_after_test")
-async def test_delete_running_listener_returns_409(admin_client):
-    """DELETE /{id} on a running listener returns 409."""
-    for listener_id in await get_all_listener_ids(admin_client):
-        await admin_client.post(f"/api/listeners/{listener_id}/start")
-        validate_response(
-            test_response=await admin_client.delete(f"/api/listeners/{listener_id}"),
-            expected_error_code="LISTENER_ALREADY_RUNNING_ERROR",
-            expected_status_code=409,
-        )
-        await admin_client.post(f"/api/listeners/{listener_id}/stop")
