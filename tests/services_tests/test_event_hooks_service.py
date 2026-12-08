@@ -1,250 +1,154 @@
+import json
 import pathlib
-import uuid
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
 
+from consortium.framework.event_hooks import EventType
+from consortium.framework.event_hooks._event import Event
+from consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions import (
+    EventHookNotFoundError,
+)
 from consortium.server.services.event_hooks_service import EventHooksService
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.release_service import ReleaseService
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
 
+pytestmark = pytest.mark.anyio
+
 _HERE = pathlib.Path(__file__).parent
 _MOCK_EVENT_HOOKS = _HERE / "mocks" / "event_hooks"
 _CONSORTIUM_ROOT = _HERE.parent.parent
-_RELEASE_JSON = _CONSORTIUM_ROOT / "data" / "release.json"
+_VALID_LABEL = "consortium.tests.services.mock_event_hook_valid"
+
+# Every test runs a real EventHooksService on a real EventsService, over the mock event
+# hooks shipped with the tests or event hooks written into a temporary root.
 
 
 @pytest.fixture(scope="module")
 def release_service():
-    return ReleaseService(release_json_file=_RELEASE_JSON)
+    return ReleaseService(release_json_file=_CONSORTIUM_ROOT / "data" / "release.json")
 
 
-@pytest.fixture(scope="module")
-def events_service():
-    return EventsService()
-
-
-@pytest.fixture(scope="module")
-def event_hooks_service(release_service, events_service):
+def _event_hooks_service(
+    release_service,
+    event_hooks_directory: pathlib.Path,
+    consortium_root: pathlib.Path = _CONSORTIUM_ROOT,
+):
     return EventHooksService(
-        events_service=events_service,
+        events_service=EventsService(),
         release_service=release_service,
         paths_service=make_mock_paths_service(
-            event_hooks_directory=_MOCK_EVENT_HOOKS,
-            consortium_root=_CONSORTIUM_ROOT,
+            event_hooks_directory=event_hooks_directory,
+            consortium_root=consortium_root,
         ),
         get_component_services=MagicMock(),
     )
 
 
 @pytest.fixture
-def svc_with_mock_registry(release_service, events_service):
-    svc = EventHooksService(
-        events_service=events_service,
-        release_service=release_service,
-        paths_service=make_mock_paths_service(
-            event_hooks_directory=_MOCK_EVENT_HOOKS,
-            consortium_root=_CONSORTIUM_ROOT,
-        ),
-        get_component_services=MagicMock(),
+def event_hooks_service(release_service):
+    return _event_hooks_service(release_service, _MOCK_EVENT_HOOKS)
+
+
+# An event hook that records every event it is triggered with.
+@pytest.fixture
+async def recording_hook(release_service, component_directory):
+    directory = component_directory / "recording"
+    directory.mkdir()
+    (directory / "event_hook.py").write_text(
+        """from consortium.framework.event_hooks import BaseEventHook, EventType
+
+
+class EventHook(BaseEventHook):
+    label = "tests.recording"
+    name = "Recording Event Hook"
+    description = "Records the events it is triggered with."
+    version = "0.1.0"
+    compatible_framework_version = ">=0.1.0a1"
+    authors = {"test"}
+    event_types = {EventType.AGENT_REGISTERED}
+
+    async def on_setup(self):
+        self.events = []
+
+    async def on_triggered(self, event):
+        self.events.append(event)
+""",
+        encoding="utf-8",
     )
-    mock_registry = MagicMock()
-    mock_registry.get_all_components.return_value = []
-    svc._event_hook_registry_service = mock_registry
-    return svc, mock_registry
-
-
-# --- get_event_hook_from_directory ---
-
-
-def test_get_event_hook_from_folder_enabled(event_hooks_service):
-    hook = event_hooks_service.get_event_hook_from_directory(
-        directory=_MOCK_EVENT_HOOKS / "mock_event_hook_valid"
+    (directory / "manifest.json").write_text(
+        json.dumps({"entry_point": "event_hook:EventHook", "enabled": True}),
+        encoding="utf-8",
     )
-    assert hook is not None
-    assert hook.label == "consortium.tests.services.mock_event_hook_valid"
-
-
-def test_get_event_hook_from_folder_disabled_returns_none(event_hooks_service):
-    result = event_hooks_service.get_event_hook_from_directory(
-        directory=_MOCK_EVENT_HOOKS / "mock_event_hook_disabled"
+    service = _event_hooks_service(
+        release_service, component_directory, consortium_root=component_directory.parent
     )
-    assert result is None
+    hook = await service.load_event_hook_from_directory(directory=directory)
+    return service, hook
 
 
-def test_get_event_hook_from_folder_disabled_with_flag(event_hooks_service):
-    result = event_hooks_service.get_event_hook_from_directory(
-        directory=_MOCK_EVENT_HOOKS / "mock_event_hook_disabled",
-        ignore_enabled_flag=True,
+def test_discovery_honours_the_enabled_flag(event_hooks_service):
+    assert (
+        event_hooks_service.get_event_hook_from_directory(
+            directory=_MOCK_EVENT_HOOKS / "mock_event_hook_valid"
+        ).label
+        == _VALID_LABEL
     )
-    assert result is not None
-
-
-# --- get_event_hooks_from_directories ---
-
-
-def test_get_event_hooks_from_directories(event_hooks_service):
-    retrieved, skipped, errored = (
-        event_hooks_service.get_all_event_hooks_from_directory(
-            directory=_MOCK_EVENT_HOOKS
+    disabled = _MOCK_EVENT_HOOKS / "mock_event_hook_disabled"
+    assert event_hooks_service.get_event_hook_from_directory(directory=disabled) is None
+    assert (
+        event_hooks_service.get_event_hook_from_directory(
+            directory=disabled, ignore_enabled_flag=True
         )
+        is not None
     )
-    assert isinstance(retrieved, list)
-    assert isinstance(skipped, list)
-    assert isinstance(errored, list)
 
 
-# --- register_event_hook ---
-
-
-def test_register_event_hook_delegates(svc_with_mock_registry):
-    svc, registry = svc_with_mock_registry
-    mock_hook = MagicMock()
-    svc.register_event_hook(event_hook=mock_hook)
-    registry.register_component.assert_called_once_with(component=mock_hook)
-
-
-# --- register_event_hook_from_folder ---
-
-
-def test_register_event_hook_from_folder_delegates(svc_with_mock_registry):
-    svc, registry = svc_with_mock_registry
-    folder = pathlib.Path("/tmp/some_hook")
-    mock_hook = MagicMock()
-    registry.register_component_from_directory.return_value = mock_hook
-    result = svc.register_event_hook_from_directory(directory=folder)
-    registry.register_component_from_directory.assert_called_once_with(
-        directory=folder,
-        ignore_enabled_component_flag=False,
-    )
-    assert result == mock_hook
-
-
-def test_register_event_hook_from_folder_disabled_returns_none(svc_with_mock_registry):
-    svc, registry = svc_with_mock_registry
-    folder = pathlib.Path("/tmp/disabled_hook")
-    registry.register_component_from_directory.return_value = None
-    result = svc.register_event_hook_from_directory(directory=folder)
-    assert result is None
-
-
-# --- load_event_hook ---
-
-
-@pytest.mark.anyio
-async def test_load_event_hook_delegates(svc_with_mock_registry):
-    svc, registry = svc_with_mock_registry
-    mock_hook = MagicMock()
-    registry.load_component = AsyncMock(return_value=mock_hook)
-    result = await svc.load_event_hook(event_hook=mock_hook)
-    registry.load_component.assert_called_once_with(component=mock_hook)
-    assert result == mock_hook
-
-
-# --- load_event_hook_from_folder ---
-
-
-@pytest.mark.anyio
-async def test_load_event_hook_from_folder_delegates(svc_with_mock_registry):
-    svc, registry = svc_with_mock_registry
-    folder = pathlib.Path("/tmp/some_hook")
-    mock_hook = MagicMock()
-    registry.load_component_from_directory = AsyncMock(return_value=mock_hook)
-    result = await svc.load_event_hook_from_directory(directory=folder)
-    registry.load_component_from_directory.assert_called_once_with(
-        directory=folder,
-        ignore_enabled_component_flag=False,
-    )
-    assert result == mock_hook
-
-
-@pytest.mark.anyio
-async def test_load_event_hook_from_folder_disabled_returns_none(
-    svc_with_mock_registry,
+async def test_framework_load_skips_disabled_hooks_and_hooks_that_fail_setup(
+    event_hooks_service,
 ):
-    svc, registry = svc_with_mock_registry
-    registry.load_component_from_directory = AsyncMock(return_value=None)
-    result = await svc.load_event_hook_from_directory(
-        directory=pathlib.Path("/tmp/disabled")
+    await event_hooks_service.load_framework_event_hooks()
+
+    assert {hook.label for hook in event_hooks_service.get_all_event_hooks()} == {
+        _VALID_LABEL,
+        "consortium.tests.services.mock_event_hook_teardown_error",
+    }
+
+
+async def test_a_loaded_hook_is_triggered_only_by_its_event_types(recording_hook):
+    service, hook = recording_hook
+
+    await service.trigger_event(Event(event_type=EventType.AGENT_REGISTERED))
+    await service.trigger_event(Event(event_type=EventType.AGENT_DELETED))
+
+    assert [event.event_type for event in hook.events] == [EventType.AGENT_REGISTERED]
+
+
+async def test_an_unloaded_hook_is_gone_and_no_longer_triggered(recording_hook):
+    service, hook = recording_hook
+    assert (
+        service.get_event_hook_by_event_hook_id(event_hook_id=hook.event_hook_id)
+        is hook
     )
-    assert result is None
+
+    await service.unload_event_hook_by_event_hook_id(event_hook_id=hook.event_hook_id)
+    await service.trigger_event(Event(event_type=EventType.AGENT_REGISTERED))
+
+    assert hook.events == []
+    assert service.get_all_event_hooks() == []
+    with pytest.raises(EventHookNotFoundError):
+        service.get_event_hook_by_event_hook_id(event_hook_id=hook.event_hook_id)
 
 
-# --- unload_event_hook_by_event_hook_id ---
+async def test_a_reloaded_hook_is_a_new_instance_that_is_triggered(recording_hook):
+    service, old = recording_hook
 
-
-@pytest.mark.anyio
-async def test_unload_event_hook_delegates(svc_with_mock_registry):
-    svc, registry = svc_with_mock_registry
-    hook_id = uuid.uuid4()
-    registry.unload_component_by_component_id = AsyncMock(return_value=None)
-    await svc.unload_event_hook_by_event_hook_id(event_hook_id=hook_id)
-    registry.unload_component_by_component_id.assert_called_once_with(
-        component_id=hook_id,
+    new = await service.reload_event_hook_by_event_hook_id(
+        event_hook_id=old.event_hook_id
     )
+    await service.trigger_event(Event(event_type=EventType.AGENT_REGISTERED))
 
-
-# --- reload_event_hook_by_event_hook_id ---
-
-
-@pytest.mark.anyio
-async def test_reload_event_hook_delegates(svc_with_mock_registry):
-    svc, registry = svc_with_mock_registry
-    hook_id = uuid.uuid4()
-    mock_hook = MagicMock()
-    registry.reload_component_by_component_id = AsyncMock(return_value=mock_hook)
-    result = await svc.reload_event_hook_by_event_hook_id(event_hook_id=hook_id)
-    registry.reload_component_by_component_id.assert_called_once_with(
-        component_id=hook_id,
-        ignore_enabled_component_flag=False,
-    )
-    assert result == mock_hook
-
-
-@pytest.mark.anyio
-async def test_reload_event_hook_disabled_returns_none(svc_with_mock_registry):
-    svc, registry = svc_with_mock_registry
-    hook_id = uuid.uuid4()
-    registry.reload_component_by_component_id = AsyncMock(return_value=None)
-    result = await svc.reload_event_hook_by_event_hook_id(event_hook_id=hook_id)
-    assert result is None
-
-
-# --- get_event_hook_by_event_hook_id ---
-
-
-def test_get_event_hook_by_id_delegates(svc_with_mock_registry):
-    svc, registry = svc_with_mock_registry
-    mock_hook = MagicMock()
-    hook_id = uuid.uuid4()
-    registry.get_component_by_component_id.return_value = mock_hook
-    result = svc.get_event_hook_by_event_hook_id(event_hook_id=hook_id)
-    registry.get_component_by_component_id.assert_called_once_with(component_id=hook_id)
-    assert result == mock_hook
-
-
-# --- get_all_event_hooks ---
-
-
-def test_get_all_event_hooks_delegates(svc_with_mock_registry):
-    svc, registry = svc_with_mock_registry
-    mock_hooks = [MagicMock(), MagicMock()]
-    registry.get_all_components.return_value = mock_hooks
-    result = svc.get_all_event_hooks()
-    assert result == mock_hooks
-
-
-# --- load_framework_event_hooks ---
-
-
-@pytest.mark.anyio
-async def test_load_framework_event_hooks_registers_and_loads(svc_with_mock_registry):
-    svc, registry = svc_with_mock_registry
-    mock_hook = MagicMock()
-    svc.get_all_event_hooks_from_directory = MagicMock(
-        return_value=([mock_hook], [], [])
-    )
-    svc.load_event_hook = AsyncMock(return_value=mock_hook)
-    await svc.load_framework_event_hooks()
-    svc.load_event_hook.assert_called_once_with(event_hook=mock_hook)
+    assert new.event_hook_id != old.event_hook_id
+    assert service.get_all_event_hooks() == [new]
+    assert (old.events, len(new.events)) == ([], 1)
