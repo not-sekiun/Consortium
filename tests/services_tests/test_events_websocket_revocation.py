@@ -1,6 +1,7 @@
 import asyncio
 import json
 import uuid
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -143,22 +144,18 @@ async def stack():
         logging_service=logging_service,
         user_accounts_database=UserAccountsDatabase(session_factory=session_factory),
     )
-    yield (
-        events_service,
-        authorization_service,
-        user_accounts_service,
-        users_service,
-        events_websocket_service,
+    yield SimpleNamespace(
+        events=events_service,
+        authorization=authorization_service,
+        accounts=user_accounts_service,
+        users=users_service,
+        websockets=events_websocket_service,
     )
     await engine.dispose()
 
 
 def _attach_session(users_service: UsersService, user_account) -> User:
-    user = User(
-        user_account=user_account,
-    )
-    users_service._users[str(user.user_id)] = user
-    return user
+    return users_service.create_user(user_account=user_account)
 
 
 async def _open_and_subscribe(
@@ -179,13 +176,10 @@ async def _open_and_subscribe(
 async def test_event_send_blocks_revoked_session_drops_subscriptions_and_wakes_receive(
     stack,
 ):
-    (
-        events_service,
-        _auth_service,
-        accounts_service,
-        users_service,
-        ws_service,
-    ) = stack
+    events_service = stack.events
+    accounts_service = stack.accounts
+    users_service = stack.users
+    ws_service = stack.websockets
 
     target_account = await accounts_service.create_user_account(
         username="victim", password="pw", role_id=OPERATOR_ID
@@ -241,13 +235,10 @@ async def test_event_send_blocks_revoked_session_drops_subscriptions_and_wakes_r
 async def test_receive_blocks_logged_out_session_before_handling_or_replying(
     stack,
 ):
-    (
-        events_service,
-        _auth_service,
-        accounts_service,
-        users_service,
-        ws_service,
-    ) = stack
+    events_service = stack.events
+    accounts_service = stack.accounts
+    users_service = stack.users
+    ws_service = stack.websockets
 
     account = await accounts_service.create_user_account(
         username="op1", password="pw", role_id=OPERATOR_ID
@@ -283,13 +274,10 @@ async def test_receive_blocks_logged_out_session_before_handling_or_replying(
 async def test_role_change_invalidates_socket_while_non_role_updates_keep_it_alive(
     stack,
 ):
-    (
-        events_service,
-        _auth_service,
-        accounts_service,
-        users_service,
-        ws_service,
-    ) = stack
+    events_service = stack.events
+    accounts_service = stack.accounts
+    users_service = stack.users
+    ws_service = stack.websockets
 
     account = await accounts_service.create_user_account(
         username="op1", password="pw", role_id=OPERATOR_ID
@@ -336,13 +324,11 @@ async def test_role_change_invalidates_socket_while_non_role_updates_keep_it_ali
 async def test_permission_removal_update_and_role_delete_close_on_send_or_receive(
     stack,
 ):
-    (
-        events_service,
-        auth_service,
-        accounts_service,
-        users_service,
-        ws_service,
-    ) = stack
+    events_service = stack.events
+    auth_service = stack.authorization
+    accounts_service = stack.accounts
+    users_service = stack.users
+    ws_service = stack.websockets
 
     admin_account = await accounts_service.create_user_account(
         username="adm", password="pw", role_id=ADMIN_ID
@@ -401,8 +387,9 @@ async def test_permission_removal_update_and_role_delete_close_on_send_or_receiv
     temporary_role = await auth_service.create_role(
         name="TEMPORARY", description="", permissions=OPERATOR_PERMISSIONS
     )
-    op_user_3 = User(username="plugin-user", role=temporary_role.to_reference())
-    users_service._users[str(op_user_3.user_id)] = op_user_3
+    op_user_3 = users_service.create_user(
+        username="plugin-user", role=temporary_role.to_reference()
+    )
     op_ws_3 = FakeWebSocket()
     op_task_3 = await _open_and_subscribe(ws_service, op_user_3, op_ws_3)
 
@@ -428,13 +415,9 @@ async def test_permission_removal_update_and_role_delete_close_on_send_or_receiv
 async def test_handshake_race_rejects_session_revoked_before_serving(
     stack,
 ):
-    (
-        _events_service,
-        _auth_service,
-        accounts_service,
-        users_service,
-        ws_service,
-    ) = stack
+    accounts_service = stack.accounts
+    users_service = stack.users
+    ws_service = stack.websockets
 
     account = await accounts_service.create_user_account(
         username="op1", password="pw", role_id=OPERATOR_ID
@@ -457,13 +440,10 @@ async def test_handshake_race_rejects_session_revoked_before_serving(
 async def test_failing_close_on_revoked_socket_does_not_disrupt_event_delivery(
     stack,
 ):
-    (
-        events_service,
-        _auth_service,
-        accounts_service,
-        users_service,
-        ws_service,
-    ) = stack
+    events_service = stack.events
+    accounts_service = stack.accounts
+    users_service = stack.users
+    ws_service = stack.websockets
 
     revoked_account = await accounts_service.create_user_account(
         username="op1", password="pw", role_id=OPERATOR_ID
@@ -514,13 +494,10 @@ async def test_failing_close_on_revoked_socket_does_not_disrupt_event_delivery(
 async def test_parent_cancellation_propagates_and_cleans_up_subscriptions(
     stack,
 ):
-    (
-        events_service,
-        _auth_service,
-        accounts_service,
-        users_service,
-        ws_service,
-    ) = stack
+    events_service = stack.events
+    accounts_service = stack.accounts
+    users_service = stack.users
+    ws_service = stack.websockets
 
     account = await accounts_service.create_user_account(
         username="op1", password="pw", role_id=OPERATOR_ID
@@ -550,13 +527,10 @@ async def test_parent_cancellation_propagates_and_cleans_up_subscriptions(
 async def test_event_publisher_does_not_block_on_slow_revoked_socket_close(
     stack,
 ):
-    (
-        events_service,
-        _auth_service,
-        accounts_service,
-        users_service,
-        ws_service,
-    ) = stack
+    events_service = stack.events
+    accounts_service = stack.accounts
+    users_service = stack.users
+    ws_service = stack.websockets
 
     account = await accounts_service.create_user_account(
         username="op1",
