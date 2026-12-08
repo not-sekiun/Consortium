@@ -1,833 +1,444 @@
-from __future__ import annotations
-
+import asyncio
 import uuid
-from types import MethodType, SimpleNamespace
-from unittest.mock import AsyncMock, Mock
 
+import aiohttp
 import pytest
-from pydantic import SecretStr
-from rich.console import Console
+from prompt_toolkit.completion import CompleteEvent
+from prompt_toolkit.document import Document
 
-import consortium.client.commands.core_commands.role as role_module
-import consortium.client.commands.core_commands.server as server_module
-import consortium.client.commands.core_commands.user as user_module
-import consortium.client.commands.core_commands.user_account as user_account_module
-from consortium.client.client_session import ClientSession
-from consortium.client.commands.core_commands.role import RoleCommand
-from consortium.client.commands.core_commands.server import ServerCommand
-from consortium.client.commands.core_commands.user import UserCommand
-from consortium.client.commands.core_commands.user_account import UserAccountCommand
-from consortium.client.exceptions.rest_api_exceptions import (
-    RestAPIConnectionError,
-    RestAPIOperationError,
-)
-from consortium.client.models.interpreter_signal_models import ContinueSignal
-from consortium.client.repl_interface.autocompletes import Autocomplete
+from consortium.client.interpreters.home_interpreter import HomeInterpreter
+from consortium.client.models.repl_state_model import ReplState
+from tests.client_tests.conftest import connect_session, typed_input
+
+pytestmark = pytest.mark.anyio
+
+# The server, user, user_account and role commands, typed at the home prompt against
+# the in-memory server. Checks are on what the server received, what the user was shown,
+# and which credentials the session logs in with afterwards.
+
+_TIMESTAMP = "2026-11-25T00:00:00+00:00"
+_USER_ID = "11111111-1111-4111-8111-111111111111"
+_OWN_ACCOUNT_ID = "22222222-2222-4222-8222-222222222222"
+_OTHER_ACCOUNT_ID = "33333333-3333-4333-8333-333333333333"
+_ADVERSARIAL = "[/][bold red]pwn[/]"
 
 
-def _role(name: str) -> dict[str, str]:
+def _role(name: str, permissions: list[str] | None = None) -> dict:
     # Stable IDs so a role reference compares equal wherever it is built.
     return {
         "role_id": str(uuid.uuid5(uuid.NAMESPACE_OID, name)),
         "name": name,
-        "description": "",
+        "description": f"{name} role",
+        "permissions": permissions or [],
     }
 
 
-ROLES = [_role(name) for name in ("ADMIN", "OPERATOR", "SPECTATOR")]
-
-pytestmark = pytest.mark.anyio
+_ROLES = [_role(name) for name in ("ADMIN", "OPERATOR", "SPECTATOR")]
 
 
-def _make_context(
-    rest_api: AsyncMock,
-    parsed_args,
-    completion_store=None,
-    username: str = "alice",
-    password: str = "old",
-):
-    rest_api.username = username
-    rest_api.password = SecretStr(password)
-    client_session = SimpleNamespace(
-        rest_api=rest_api,
-        completion_store=completion_store,
-        username=username,
-        password=rest_api.password,
+def _user(username="alice", display_name="Alice", role="ADMIN") -> dict:
+    return {
+        "user_id": _USER_ID,
+        "username": username,
+        "display_name": display_name,
+        "role": _role(role),
+        "user_account": {"user_account_id": _OWN_ACCOUNT_ID, "username": username},
+        "datetime_connected": _TIMESTAMP,
+        "datetime_last_active": _TIMESTAMP,
+    }
+
+
+def _account(account_id=_OWN_ACCOUNT_ID, username="operator", password="secret"):
+    return {
+        "user_account_id": account_id,
+        "username": username,
+        "password": password,
+        "role": _role("OPERATOR"),
+    }
+
+
+@pytest.fixture
+async def session(client_sessions, fake_server):
+    fake_server.respond("GET", "/roles/all", body=_ROLES)
+    return await connect_session(client_sessions)
+
+
+async def _type(session, *lines: str) -> None:
+    interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
+    with typed_input(*lines, "exit"):
+        await asyncio.wait_for(interpreter.run(), 10)
+
+
+def _shown(terminal) -> str:
+    # Rich wraps long lines; join them so messages can be matched as one string.
+    return " ".join(terminal.export_text().split())
+
+
+def _sent(fake_server, method: str, path: str) -> list:
+    return [body.get("json") for body in fake_server.bodies(method, path)]
+
+
+async def _logs_in_with(session, fake_server) -> dict:
+    # Logs the session's REST API in again, as a reconnect would.
+    await session.rest_api.close()
+    await session.rest_api.connect()
+    return fake_server.logins[-1]
+
+
+async def test_sub_commands_complete_and_ids_come_from_the_server(session, fake_server):
+    fake_server.respond("GET", "/users/all", body=[{"user_id": "user-1"}])
+    fake_server.respond(
+        "GET", "/user-accounts/all", body=[{"user_account_id": "account-1"}]
     )
-    client_session.update_credentials = MethodType(
-        ClientSession.update_credentials, client_session
-    )
-    return SimpleNamespace(
-        client_session=client_session,
-        parsed_args=parsed_args,
-    )
+    interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
 
+    async def completions(text):
+        return {
+            completion.text
+            async for completion in interpreter.completer.get_completions_async(
+                Document(text), CompleteEvent()
+            )
+        }
 
-def _capture_console(monkeypatch, module) -> Console:
-    capture_console = Console(record=True, width=160, force_terminal=False)
-    monkeypatch.setattr(module, "console", capture_console)
-    return capture_console
-
-
-def test_operator_and_server_command_parsers_and_autocompletes():
-    server_cmd = ServerCommand()
-    assert server_cmd.name == "server"
-    assert server_cmd.autocompletes == {"config": None, "release": None}
-
-    user_cmd = UserCommand()
-    assert user_cmd.name == "user"
-    assert user_cmd.autocompletes == {
-        "list": None,
-        "info": {Autocomplete.USER_ID: None},
-        "rename": {Autocomplete.USER_ID: None},
-        "logout": {Autocomplete.USER_ID: None},
+    assert await completions("server ") == {"config", "release"}
+    assert await completions("user ") == {"list", "info", "rename", "logout"}
+    assert await completions("user_account ") == {
+        "list",
+        "info",
+        "create",
+        "update",
+        "delete",
+        "logout",
     }
-
-    ua_cmd = UserAccountCommand()
-    assert ua_cmd.name == "user_account"
-    assert ua_cmd.autocompletes == {
-        "list": None,
-        "info": {Autocomplete.USER_ACCOUNT_ID: None},
-        "create": None,
-        "update": {Autocomplete.USER_ACCOUNT_ID: None},
-        "delete": {Autocomplete.USER_ACCOUNT_ID: None},
-        "logout": {Autocomplete.USER_ACCOUNT_ID: None},
-    }
+    assert await completions("user logout ") == {"user-1"}
+    assert await completions("user_account delete ") == {"account-1"}
 
 
-async def test_server_config_and_release_commands(monkeypatch):
-    capture = _capture_console(monkeypatch, server_module)
-    cmd = ServerCommand()
-    rest_api = AsyncMock()
-    rest_api.get_server_config.return_value = {
-        "local_host": "127.0.0.1",
-        "local_port": 1337,
-        "remote_host_whitelist": ["10.0.0.1", "10.0.0.2"],
-        "remote_host_blacklist": [],
-        "server_header": None,
-        "ssl_keyfile": "/tmp/key.pem",
-        "ssl_certfile": None,
-    }
-
-    parsed = cmd.parse_arguments(["config"])
-    signal = await cmd.run(_make_context(rest_api, parsed))
-    assert isinstance(signal, ContinueSignal)
-    rest_api.get_server_config.assert_awaited_once()
-    config_out = capture.export_text()
-    assert "127.0.0.1" in config_out
-    assert "1337" in config_out
-    assert "10.0.0.1" in config_out
-    assert "/tmp/key.pem" in config_out
-
-    rest_api.get_server_release.return_value = {
-        "version": "0.1.0a1",
-        "codename": "Dawn",
-        "datetime_released": None,
-    }
-    parsed = cmd.parse_arguments(["release"])
-    signal = await cmd.run(_make_context(rest_api, parsed))
-    assert isinstance(signal, ContinueSignal)
-    rest_api.get_server_release.assert_awaited_once()
-    release_out = capture.export_text()
-    assert "0.1.0a1" in release_out
-    assert "Dawn" in release_out
-    assert "Unknown" in release_out
-
-    rest_api.get_server_release.return_value = {
-        "version": "1.0.0",
-        "codename": "Apex",
-        "datetime_released": "2026-11-25T00:00:00+00:00",
-    }
-    await cmd.run(_make_context(rest_api, cmd.parse_arguments(["release"])))
-    release_out = capture.export_text()
-    assert "2026-11-25 00:00:00" in release_out
-
-
-async def test_user_commands_execution(monkeypatch, capsys):
-    capture = _capture_console(monkeypatch, user_module)
-    cmd = UserCommand()
-    rest_api = AsyncMock()
-    sample_user = {
-        "user_id": "11111111-1111-4111-8111-111111111111",
-        "username": "alice",
-        "display_name": "Alice",
-        "role": _role("ADMIN"),
-        "user_account": {
-            "user_account_id": "22222222-2222-4222-8222-222222222222",
-            "username": "alice",
+async def test_server_config_and_release_are_shown(session, fake_server, terminal):
+    fake_server.respond(
+        "GET",
+        "/server/config",
+        body={
+            "local_host": "127.0.0.1",
+            "local_port": 1337,
+            "remote_host_whitelist": ["10.0.0.1"],
+            "remote_host_blacklist": [],
+            "server_header": _ADVERSARIAL,
+            "ssl_keyfile": "[/]/key.pem",
+            "ssl_certfile": None,
         },
-        "datetime_connected": "2026-11-25T00:00:00+00:00",
-        "datetime_last_active": "2026-11-25T01:00:00+00:00",
-    }
-
-    # list
-    rest_api.get_all_users_info.return_value = [sample_user]
-    signal = await cmd.run(_make_context(rest_api, cmd.parse_arguments(["list"])))
-    assert isinstance(signal, ContinueSignal)
-    rest_api.get_all_users_info.assert_awaited_once()
-    assert "11111111-1111-4111-8111-111111111111" in capture.export_text()
-
-    # info (own)
-    rest_api.get_own_user_info.return_value = sample_user
-    await cmd.run(_make_context(rest_api, cmd.parse_arguments(["info"])))
-    rest_api.get_own_user_info.assert_awaited_once()
-    assert "22222222-2222-4222-8222-222222222222" in capture.export_text()
-
-    # info (by ID)
-    rest_api.get_user_info_by_user_id.return_value = sample_user
-    await cmd.run(
-        _make_context(
-            rest_api,
-            cmd.parse_arguments(["info", "11111111-1111-4111-8111-111111111111"]),
-        )
     )
-    rest_api.get_user_info_by_user_id.assert_awaited_once_with(
-        user_id="11111111-1111-4111-8111-111111111111"
+    fake_server.respond(
+        "GET",
+        "/server/release",
+        body={"version": "1.0.0", "codename": "[/]", "datetime_released": _TIMESTAMP},
     )
 
-    # rename (own)
-    rest_api.update_own_user_display_name.return_value = {
-        **sample_user,
-        "display_name": "Alice Cooper",
-    }
-    await cmd.run(
-        _make_context(rest_api, cmd.parse_arguments(["rename", "Alice Cooper"]))
-    )
-    rest_api.update_own_user_display_name.assert_awaited_once_with(
-        display_name="Alice Cooper"
-    )
-    assert "Alice Cooper" in capsys.readouterr().out
+    await _type(session, "server config", "server release")
 
-    # rename (by ID)
-    rest_api.update_user_display_name_by_user_id.return_value = {
-        **sample_user,
-        "display_name": "Admin Alias",
-    }
-    await cmd.run(
-        _make_context(
-            rest_api,
-            cmd.parse_arguments(
-                ["rename", "11111111-1111-4111-8111-111111111111", "Admin Alias"]
-            ),
-        )
-    )
-    rest_api.update_user_display_name_by_user_id.assert_awaited_once_with(
-        user_id="11111111-1111-4111-8111-111111111111",
-        display_name="Admin Alias",
-    )
-    assert "Admin Alias" in capsys.readouterr().out
-
-    # logout
-    await cmd.run(
-        _make_context(
-            rest_api,
-            cmd.parse_arguments(["logout", "11111111-1111-4111-8111-111111111111"]),
-        )
-    )
-    rest_api.logout_user_by_user_id.assert_awaited_once_with(
-        user_id="11111111-1111-4111-8111-111111111111"
-    )
-    assert "Logged out user" in capsys.readouterr().out
+    shown = _shown(terminal)
+    for value in ("1337", "10.0.0.1", _ADVERSARIAL, "[/]/key.pem", "1.0.0"):
+        assert value in shown
+    assert "2026-11-25 00:00:00" in shown
 
 
-async def test_user_account_read_and_password_masking(monkeypatch):
-    capture = _capture_console(monkeypatch, user_account_module)
-    cmd = UserAccountCommand()
-    rest_api = AsyncMock()
-    account = {
-        "user_account_id": "22222222-2222-4222-8222-222222222222",
-        "username": "alice",
-        "password": "top-secret-password",
-        "role": _role("OPERATOR"),
-    }
-
-    # list masks password by default
-    rest_api.get_all_user_accounts.return_value = [account]
-    await cmd.run(_make_context(rest_api, cmd.parse_arguments(["list"])))
-    list_out = capture.export_text()
-    assert "alice" in list_out
-    assert "top-secret-password" not in list_out
-
-    # list -p reveals password
-    await cmd.run(_make_context(rest_api, cmd.parse_arguments(["list", "-p"])))
-    assert "top-secret-password" in capture.export_text()
-
-    # info (own) masks password by default
-    capture = _capture_console(monkeypatch, user_account_module)
-    rest_api.get_own_user_account.return_value = account
-    await cmd.run(_make_context(rest_api, cmd.parse_arguments(["info"])))
-    rest_api.get_own_user_account.assert_awaited_once()
-    info_out = capture.export_text()
-    assert "********" in info_out
-    assert "top-secret-password" not in info_out
-
-    # info (by ID) with -p reveals password
-    rest_api.get_user_account_by_user_account_id.return_value = account
-    await cmd.run(
-        _make_context(
-            rest_api,
-            cmd.parse_arguments(["info", "22222222-2222-4222-8222-222222222222", "-p"]),
-        )
-    )
-    rest_api.get_user_account_by_user_account_id.assert_awaited_once_with(
-        user_account_id="22222222-2222-4222-8222-222222222222"
-    )
-    assert "top-secret-password" in capture.export_text()
-
-    # Passwords with emoji shortcodes or trailing backslashes stay literal
-    literal_account = {
-        "user_account_id": "22222222-2222-4222-8222-222222222222",
-        "username": "alice",
-        "password": "secret:smile:value\\",
-        "role": _role("OPERATOR"),
-    }
-    capture = _capture_console(monkeypatch, user_account_module)
-    rest_api.get_all_user_accounts.return_value = [literal_account]
-    rest_api.get_own_user_account.return_value = literal_account
-    await cmd.run(_make_context(rest_api, cmd.parse_arguments(["list", "-p"])))
-    await cmd.run(_make_context(rest_api, cmd.parse_arguments(["info", "-p"])))
-    literal_out = capture.export_text()
-    assert literal_out.count("secret:smile:value\\") == 2
-    assert "😄" not in literal_out
-    assert "secret:smile:value\\\\" not in literal_out
-
-
-async def test_user_account_unknown_role_lists_available_roles(capsys):
-    cmd = UserAccountCommand()
-    rest_api = AsyncMock()
-    rest_api.get_all_roles.return_value = ROLES
-
-    await cmd.run(
-        _make_context(rest_api, cmd.parse_arguments(["create", "bob", "pw", "ROOT"]))
-    )
-    await cmd.run(
-        _make_context(
-            rest_api,
-            cmd.parse_arguments(
-                ["update", "33333333-3333-4333-8333-333333333333", "-r", "ROOT"]
-            ),
-        )
+async def test_user_commands_reach_the_server_and_show_users_literally(
+    session, fake_server, terminal
+):
+    user = _user(username=_ADVERSARIAL, display_name="[/]")
+    fake_server.respond("GET", "/users/all", body=[user])
+    fake_server.respond("GET", "/users/me", body=user)
+    fake_server.respond("GET", f"/users/{_USER_ID}", body=user)
+    fake_server.respond("PATCH", "/users/me", body=_user(display_name="Alice Cooper"))
+    fake_server.respond(
+        "PATCH", f"/users/{_USER_ID}", body=_user(display_name="Admin Alias")
     )
 
-    rest_api.create_user_account.assert_not_awaited()
-    rest_api.update_user_account_by_user_account_id.assert_not_awaited()
-    assert (
-        capsys.readouterr().out.count(
-            "Unknown role 'ROOT'. Available roles: ADMIN, OPERATOR, SPECTATOR."
-        )
-        == 2
+    await _type(
+        session,
+        "user list",
+        "user info",
+        f"user info {_USER_ID}",
+        'user rename "Alice Cooper"',
+        f'user rename {_USER_ID} "Admin Alias"',
+        f"user logout {_USER_ID}",
     )
 
+    shown = _shown(terminal)
+    assert _ADVERSARIAL in shown
+    assert _OWN_ACCOUNT_ID in shown
+    assert "Alice Cooper" in shown and "Admin Alias" in shown
+    assert fake_server.calls("GET", f"/users/{_USER_ID}") == 1
+    assert _sent(fake_server, "PATCH", "/users/me") == [
+        {"display_name": "Alice Cooper"}
+    ]
+    assert _sent(fake_server, "PATCH", f"/users/{_USER_ID}") == [
+        {"display_name": "Admin Alias"}
+    ]
+    assert fake_server.calls("POST", f"/logout/user/{_USER_ID}") == 1
 
-async def test_user_account_create_by_role_id(capsys):
-    cmd = UserAccountCommand()
-    rest_api = AsyncMock()
-    rest_api.get_all_roles.return_value = ROLES
-    role_id = _role("OPERATOR")["role_id"]
-    rest_api.create_user_account.return_value = {
-        "user_account_id": "33333333-3333-4333-8333-333333333333",
-        "username": "bob",
-        "password": "pw",
-        "role": _role("OPERATOR"),
-    }
 
-    await cmd.run(
-        _make_context(rest_api, cmd.parse_arguments(["create", "bob", "pw", role_id]))
+async def test_account_passwords_are_masked_unless_asked_for(
+    session, fake_server, terminal
+):
+    account = _account(username=_ADVERSARIAL, password="secret:smile:value\\")
+    fake_server.respond("GET", "/user-accounts/all", body=[account])
+    fake_server.respond("GET", "/user-accounts/me", body=account)
+    fake_server.respond("GET", f"/user-accounts/{_OWN_ACCOUNT_ID}", body=account)
+
+    await _type(session, "user_account list", "user_account info")
+    masked = _shown(terminal)
+    assert _ADVERSARIAL in masked
+    assert "secret:smile:value" not in masked
+
+    await _type(
+        session, "user_account list -p", f"user_account info {_OWN_ACCOUNT_ID} -p"
     )
+    revealed = terminal.export_text()
+    # Shown literally: no emoji substitution and no doubled trailing backslash.
+    assert revealed.count("secret:smile:value\\") == 2
+    assert "secret:smile:value\\\\" not in revealed
+    assert "\U0001f604" not in revealed
 
-    rest_api.create_user_account.assert_awaited_once_with(
-        username="bob", password=SecretStr("pw"), role_id=role_id
+
+@pytest.mark.parametrize("role_argument", ["SPECTATOR", _role("SPECTATOR")["role_id"]])
+async def test_creating_and_removing_accounts_refreshes_account_completions(
+    session, fake_server, terminal, role_argument
+):
+    fake_server.respond(
+        "POST", "/user-accounts", 201, _account(_OTHER_ACCOUNT_ID, "bob")
     )
-    assert "'OPERATOR'" in capsys.readouterr().out
+    interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
 
+    async def account_completions():
+        return [
+            completion
+            async for completion in interpreter.completer.get_completions_async(
+                Document("user_account delete "), CompleteEvent()
+            )
+        ]
 
-async def test_user_account_create_delete_logout_and_invalidation(capsys):
-    cmd = UserAccountCommand()
-    rest_api = AsyncMock()
-    completion_store = SimpleNamespace(invalidate=Mock())
+    await account_completions()
+    await _type(session, f"user_account create bob pw {role_argument}")
+    await account_completions()
+    await _type(session, f"user_account delete {_OTHER_ACCOUNT_ID}")
+    await account_completions()
+    await _type(session, f"user_account logout {_OTHER_ACCOUNT_ID}")
 
-    # create
-    rest_api.get_all_roles.return_value = ROLES
-    rest_api.create_user_account.return_value = {
-        "user_account_id": "33333333-3333-4333-8333-333333333333",
-        "username": "bob",
-        "password": "pw",
-        "role": _role("SPECTATOR"),
-    }
-    await cmd.run(
-        _make_context(
-            rest_api,
-            cmd.parse_arguments(["create", "bob", "pw", "SPECTATOR"]),
-            completion_store=completion_store,
-        )
-    )
-    rest_api.create_user_account.assert_awaited_once_with(
-        username="bob",
-        password=SecretStr("pw"),
-        role_id=_role("SPECTATOR")["role_id"],
-    )
-    completion_store.invalidate.assert_called_once_with(Autocomplete.USER_ACCOUNT_ID)
-    assert "Created user account 'bob'" in capsys.readouterr().out
-
-    # delete
-    completion_store.invalidate.reset_mock()
-    await cmd.run(
-        _make_context(
-            rest_api,
-            cmd.parse_arguments(["delete", "33333333-3333-4333-8333-333333333333"]),
-            completion_store=completion_store,
-        )
-    )
-    rest_api.delete_user_account_by_user_account_id.assert_awaited_once_with(
-        user_account_id="33333333-3333-4333-8333-333333333333"
-    )
-    completion_store.invalidate.assert_called_once_with(Autocomplete.USER_ACCOUNT_ID)
-    assert "Deleted user account" in capsys.readouterr().out
-
-    # logout
-    await cmd.run(
-        _make_context(
-            rest_api,
-            cmd.parse_arguments(["logout", "33333333-3333-4333-8333-333333333333"]),
-        )
-    )
-    rest_api.logout_user_account_by_user_account_id.assert_awaited_once_with(
-        user_account_id="33333333-3333-4333-8333-333333333333"
-    )
-    assert "Logged out all active sessions" in capsys.readouterr().out
-
-
-async def test_user_account_update_paths_and_validation(capsys):
-    cmd = UserAccountCommand()
-    rest_api = AsyncMock()
-    rest_api.get_all_roles.return_value = ROLES
-    rest_api.update_own_user_account.return_value = {
-        "user_account_id": "22222222-2222-4222-8222-222222222222",
-        "username": "alice2",
-        "password": "new",
-        "role": _role("OPERATOR"),
-    }
-    rest_api.update_user_account_by_user_account_id.return_value = {
-        "user_account_id": "33333333-3333-4333-8333-333333333333",
-        "username": "bob2",
-        "password": "new",
-        "role": _role("ADMIN"),
-    }
-
-    # No fields -> error, no request
-    await cmd.run(_make_context(rest_api, cmd.parse_arguments(["update"])))
-    assert "At least one field to update" in capsys.readouterr().out
-    rest_api.update_own_user_account.assert_not_awaited()
-
-    # Own update with --role -> error
-    await cmd.run(
-        _make_context(rest_api, cmd.parse_arguments(["update", "-r", "ADMIN"]))
-    )
-    assert "Cannot update role" in capsys.readouterr().out
-    rest_api.update_own_user_account.assert_not_awaited()
-
-    # Own update with --password without --old-password -> error
-    await cmd.run(_make_context(rest_api, cmd.parse_arguments(["update", "-p", "new"])))
-    assert "--old-password is required" in capsys.readouterr().out
-    rest_api.update_own_user_account.assert_not_awaited()
-
-    # Own update with --old-password without --password -> error
-    await cmd.run(_make_context(rest_api, cmd.parse_arguments(["update", "-o", "old"])))
-    assert "--password is required" in capsys.readouterr().out
-    rest_api.update_own_user_account.assert_not_awaited()
-
-    # By-ID update with --old-password -> error
-    await cmd.run(
-        _make_context(
-            rest_api,
-            cmd.parse_arguments(
-                ["update", "33333333-3333-4333-8333-333333333333", "-o", "old"]
-            ),
-        )
-    )
-    assert "--old-password is only used" in capsys.readouterr().out
-    rest_api.update_user_account_by_user_account_id.assert_not_awaited()
-
-    # Own update with username + old/new password
-    await cmd.run(
-        _make_context(
-            rest_api,
-            cmd.parse_arguments(["update", "-u", "alice2", "-o", "old", "-p", "new"]),
-        )
-    )
-    rest_api.update_own_user_account.assert_awaited_once_with(
-        username="alice2",
-        old_password=SecretStr("old"),
-        new_password=SecretStr("new"),
-    )
-    assert "Updated user account 'alice2'" in capsys.readouterr().out
-
-    # By-ID update with username, password, role (different account leaves creds alone)
-    rest_api.get_own_user_account.return_value = {
-        "user_account_id": "22222222-2222-4222-8222-222222222222",
-        "username": "alice2",
-        "password": "new",
-        "role": _role("OPERATOR"),
-    }
-    context = _make_context(
-        rest_api,
-        cmd.parse_arguments(
-            [
-                "update",
-                "33333333-3333-4333-8333-333333333333",
-                "-u",
-                "bob2",
-                "-p",
-                "new",
-                "-r",
-                "ADMIN",
-            ]
-        ),
-        username="alice2",
-        password="old",
-    )
-    await cmd.run(context)
-    rest_api.update_user_account_by_user_account_id.assert_awaited_once_with(
-        user_account_id="33333333-3333-4333-8333-333333333333",
-        username="bob2",
-        password=SecretStr("new"),
-        role_id=_role("ADMIN")["role_id"],
-    )
-    assert context.client_session.username == "alice2"
-    assert context.client_session.password == SecretStr("old")
-    assert rest_api.username == "alice2"
-    assert rest_api.password == SecretStr("old")
-    assert "Updated user account 'bob2'" in capsys.readouterr().out
-
-
-async def test_user_account_update_syncs_local_credentials_for_own_account():
-    cmd = UserAccountCommand()
-    rest_api = AsyncMock()
-    rest_api.get_all_roles.return_value = ROLES
-    own_id = "22222222-2222-4222-8222-222222222222"
-
-    # Own update via /me updates both ClientSession and RestAPI credentials.
-    rest_api.update_own_user_account.return_value = {
-        "user_account_id": own_id,
-        "username": "alice_renamed",
-        "password": "new_password",
-        "role": _role("OPERATOR"),
-    }
-    context = _make_context(
-        rest_api,
-        cmd.parse_arguments(
-            [
-                "update",
-                "-u",
-                "alice_renamed",
-                "-o",
-                "old_password",
-                "-p",
-                "new_password",
-            ]
-        ),
-        username="alice",
-        password="old_password",
-    )
-    await cmd.run(context)
-    assert context.client_session.username == "alice_renamed"
-    assert context.client_session.password == SecretStr("new_password")
-    assert rest_api.username == "alice_renamed"
-    assert rest_api.password == SecretStr("new_password")
-
-    # Updating own account by ID also syncs both ClientSession and RestAPI credentials.
-    rest_api.update_user_account_by_user_account_id.return_value = {
-        "user_account_id": own_id,
-        "username": "alice_by_id",
-        "password": "id_password",
-        "role": _role("ADMIN"),
-    }
-    rest_api.get_own_user_account.return_value = {
-        "user_account_id": own_id,
-        "username": "alice_by_id",
-        "password": "id_password",
-        "role": _role("ADMIN"),
-    }
-    context = _make_context(
-        rest_api,
-        cmd.parse_arguments(
-            ["update", own_id, "-u", "alice_by_id", "-p", "id_password"]
-        ),
-        username="alice_renamed",
-        password="new_password",
-    )
-    await cmd.run(context)
-    assert context.client_session.username == "alice_by_id"
-    assert context.client_session.password == SecretStr("id_password")
-    assert rest_api.username == "alice_by_id"
-    assert rest_api.password == SecretStr("id_password")
-
-    # Role-only by-ID update does not query /me or alter credentials.
-    rest_api.get_own_user_account.reset_mock()
-    context = _make_context(
-        rest_api,
-        cmd.parse_arguments(["update", own_id, "-r", "OPERATOR"]),
-        username="alice_by_id",
-        password="id_password",
-    )
-    await cmd.run(context)
-    rest_api.get_own_user_account.assert_not_awaited()
-
-    # Best-effort self-check tolerates REST errors on /me without failing the update.
-    rest_api.get_own_user_account.side_effect = RestAPIOperationError(
-        403, "FORBIDDEN", "Denied", None
-    )
-    context = _make_context(
-        rest_api,
-        cmd.parse_arguments(["update", own_id, "-u", "alice_no_me"]),
-        username="alice_by_id",
-        password="id_password",
-    )
-    await cmd.run(context)
-    assert context.client_session.username == "alice_by_id"
-
-
-async def test_user_account_update_syncs_the_sent_password_not_the_response():
-    cmd = UserAccountCommand()
-    rest_api = AsyncMock()
-    # Once passwords are hashed the response carries no plaintext password.
-    rest_api.update_own_user_account.return_value = {
-        "user_account_id": "22222222-2222-4222-8222-222222222222",
-        "username": "alice",
-        "role": _role("OPERATOR"),
-    }
-
-    context = _make_context(
-        rest_api,
-        cmd.parse_arguments(["update", "-o", "old", "-p", "new_password"]),
-    )
-    await cmd.run(context)
-    assert context.client_session.password == SecretStr("new_password")
-    assert rest_api.password == SecretStr("new_password")
-
-    # A username-only update keeps the stored password.
-    context = _make_context(
-        rest_api,
-        cmd.parse_arguments(["update", "-u", "alice"]),
-        password="kept_password",
-    )
-    await cmd.run(context)
-    assert context.client_session.password == SecretStr("kept_password")
+    # Roles can be named or given by ID; the server always receives the ID.
+    assert _sent(fake_server, "POST", "/user-accounts") == [
+        {"username": "bob", "password": "pw", "role_id": _role("SPECTATOR")["role_id"]}
+    ]
+    assert fake_server.calls("DELETE", f"/user-accounts/{_OTHER_ACCOUNT_ID}") == 1
+    assert fake_server.calls("POST", f"/logout/user-account/{_OTHER_ACCOUNT_ID}") == 1
+    # Each change made the next completion request fetch the accounts again.
+    assert fake_server.calls("GET", "/user-accounts/all") == 3
+    assert "bob" in _shown(terminal)
 
 
 @pytest.mark.parametrize(
-    "arguments, rest_method",
+    "line",
     [
-        (["update", "-o", "old", "-p", "new"], "update_own_user_account"),
+        "user_account create bob pw ROOT",
+        f"user_account update {_OTHER_ACCOUNT_ID} -r ROOT",
+    ],
+)
+async def test_an_unknown_role_lists_the_roles_and_sends_nothing(
+    session, fake_server, terminal, line
+):
+    await _type(session, line)
+
+    shown = _shown(terminal)
+    assert "ROOT" in shown
+    assert all(role["name"] in shown for role in _ROLES)
+    assert fake_server.bodies("POST", "/user-accounts") == []
+    assert fake_server.bodies("PATCH", f"/user-accounts/{_OTHER_ACCOUNT_ID}") == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "user_account update",
+        "user_account update -r ADMIN",
+        "user_account update -p new",
+        "user_account update -o old",
+        f"user_account update {_OTHER_ACCOUNT_ID} -o old",
+    ],
+    ids=[
+        "no-fields",
+        "own-role",
+        "new-password-only",
+        "old-password-only",
+        "old-password-by-id",
+    ],
+)
+async def test_invalid_account_updates_are_refused_before_any_request(
+    session, fake_server, terminal, line
+):
+    await _type(session, line)
+
+    assert "[-]" in _shown(terminal)
+    assert fake_server.bodies("PATCH", "/user-accounts/me") == []
+    assert fake_server.bodies("PATCH", f"/user-accounts/{_OTHER_ACCOUNT_ID}") == []
+
+
+async def test_updating_your_own_account_changes_the_credentials_you_log_in_with(
+    session, fake_server
+):
+    fake_server.respond("PATCH", "/user-accounts/me", body=_account(username="renamed"))
+
+    await _type(session, "user_account update -u renamed -o operator-password -p new")
+
+    assert _sent(fake_server, "PATCH", "/user-accounts/me") == [
+        {
+            "username": "renamed",
+            "password": {"old_password": "operator-password", "new_password": "new"},
+        }
+    ]
+    assert session.username == "renamed"
+    assert await _logs_in_with(session, fake_server) == {
+        "username": "renamed",
+        "password": "new",
+    }
+
+
+async def test_a_username_only_update_keeps_the_password_you_log_in_with(
+    session, fake_server
+):
+    # The response carries no plaintext password; the session keeps what it had.
+    fake_server.respond(
+        "PATCH",
+        "/user-accounts/me",
+        body={"user_account_id": _OWN_ACCOUNT_ID, "username": "renamed"},
+    )
+
+    await _type(session, "user_account update -u renamed")
+
+    assert await _logs_in_with(session, fake_server) == {
+        "username": "renamed",
+        "password": "operator-password",
+    }
+
+
+@pytest.mark.parametrize(
+    ("account_id", "own_account_lookup", "expected_login"),
+    [
+        # Updating your own account by ID also updates your credentials.
+        (_OWN_ACCOUNT_ID, "ok", {"username": "by-id", "password": "id-password"}),
+        # Another account's update leaves your credentials alone.
         (
-            ["update", "33333333-3333-4333-8333-333333333333", "-p", "new"],
-            "update_user_account_by_user_account_id",
+            _OTHER_ACCOUNT_ID,
+            "ok",
+            {"username": "operator", "password": "operator-password"},
+        ),
+        # If your own account cannot be looked up the update still succeeds.
+        (
+            _OWN_ACCOUNT_ID,
+            "forbidden",
+            {"username": "operator", "password": "operator-password"},
         ),
     ],
 )
-async def test_user_account_password_update_warns_when_connection_is_lost(
-    monkeypatch, arguments, rest_method
+async def test_updating_an_account_by_id_syncs_credentials_only_for_your_own(
+    session, fake_server, terminal, account_id, own_account_lookup, expected_login
 ):
-    cmd = UserAccountCommand()
-    rest_api = AsyncMock()
-    getattr(rest_api, rest_method).side_effect = RestAPIConnectionError(
-        method="PATCH", url="http://localhost/user-accounts"
+    fake_server.respond(
+        "PATCH", f"/user-accounts/{account_id}", body=_account(account_id, "by-id")
     )
-    print_warning = Mock()
-    monkeypatch.setattr(user_account_module, "print_warning", print_warning)
+    if own_account_lookup == "ok":
+        fake_server.respond("GET", "/user-accounts/me", body=_account())
+    else:
+        fake_server.fail("GET", "/user-accounts/me", 403, "FORBIDDEN", "Denied")
 
-    context = _make_context(rest_api, cmd.parse_arguments(arguments))
-    with pytest.raises(RestAPIConnectionError):
-        await cmd.run(context)
+    await _type(
+        session, f"user_account update {account_id} -u by-id -p id-password -r ADMIN"
+    )
 
-    print_warning.assert_called_once()
-    assert "may or may not have been applied" in print_warning.call_args.args[0]
-    assert context.client_session.password == SecretStr("old")
+    assert _sent(fake_server, "PATCH", f"/user-accounts/{account_id}") == [
+        {
+            "username": "by-id",
+            "password": "id-password",
+            "role_id": _role("ADMIN")["role_id"],
+        }
+    ]
+    assert await _logs_in_with(session, fake_server) == expected_login
 
 
-async def test_user_account_username_update_does_not_warn_when_connection_is_lost(
-    monkeypatch,
+async def test_a_role_only_update_does_not_look_up_your_account(session, fake_server):
+    fake_server.respond("PATCH", f"/user-accounts/{_OWN_ACCOUNT_ID}", body=_account())
+
+    await _type(session, f"user_account update {_OWN_ACCOUNT_ID} -r OPERATOR")
+
+    assert fake_server.calls("GET", "/user-accounts/me") == 0
+
+
+@pytest.mark.parametrize(
+    ("line", "path", "warns"),
+    [
+        ("user_account update -o operator-password -p new", "/user-accounts/me", True),
+        (
+            f"user_account update {_OTHER_ACCOUNT_ID} -p new",
+            f"/user-accounts/{_OTHER_ACCOUNT_ID}",
+            True,
+        ),
+        ("user_account update -u bob", "/user-accounts/me", False),
+    ],
+)
+async def test_a_password_change_lost_in_transit_warns_and_keeps_old_credentials(
+    session, fake_server, terminal, line, path, warns
 ):
-    cmd = UserAccountCommand()
-    rest_api = AsyncMock()
-    rest_api.update_own_user_account.side_effect = RestAPIConnectionError(
-        method="PATCH", url="http://localhost/user-accounts/me"
-    )
-    print_warning = Mock()
-    monkeypatch.setattr(user_account_module, "print_warning", print_warning)
+    fake_server.refuse("PATCH", path, aiohttp.ClientConnectionError("reset"))
 
-    context = _make_context(rest_api, cmd.parse_arguments(["update", "-u", "bob"]))
-    with pytest.raises(RestAPIConnectionError):
-        await cmd.run(context)
+    await _type(session, line)
 
-    print_warning.assert_not_called()
+    # Only a password change warns that it may or may not have been applied.
+    assert ("[!]" in _shown(terminal)) is warns
+    assert session.password.get_secret_value() == "operator-password"
 
 
-async def test_rich_markup_literals_do_not_crash_user_account_or_server_commands(
-    monkeypatch, capsys
-):
-    user_capture = _capture_console(monkeypatch, user_module)
-    ua_capture = _capture_console(monkeypatch, user_account_module)
-    server_capture = _capture_console(monkeypatch, server_module)
+async def test_roles_are_listed_and_shown_by_name(session, fake_server, terminal):
+    auditor = _role("AUDITOR", ["READ_ALL_AGENTS", "READ_ALL_LISTENERS"])
+    fake_server.respond("GET", "/roles/all", body=[auditor, _role("ADMIN")])
+    fake_server.respond("GET", f"/roles/{auditor['role_id']}", body=auditor)
 
-    rest_api = AsyncMock()
-    adversarial = "[/][bold red]pwn[/]"
+    await _type(session, "role list", "role info AUDITOR", "role info ROOT")
 
-    user_cmd = UserCommand()
-    user_record = {
-        "user_id": "11111111-1111-4111-8111-111111111111",
-        "username": adversarial,
-        "display_name": "[/]",
-        "role": _role("[/]"),
-        "user_account": {
-            "user_account_id": "22222222-2222-4222-8222-222222222222",
-            "username": adversarial,
-        },
-        "datetime_connected": "2026-11-25T00:00:00+00:00",
-        "datetime_last_active": "2026-11-25T01:00:00+00:00",
-    }
-    rest_api.get_all_users_info.return_value = [user_record]
-    rest_api.get_own_user_info.return_value = user_record
-    rest_api.update_own_user_display_name.return_value = user_record
-
-    await user_cmd.run(_make_context(rest_api, user_cmd.parse_arguments(["list"])))
-    await user_cmd.run(_make_context(rest_api, user_cmd.parse_arguments(["info"])))
-    await user_cmd.run(
-        _make_context(rest_api, user_cmd.parse_arguments(["rename", "[/]"]))
-    )
-    user_out = user_capture.export_text()
-    assert "[/]" in user_out
-    assert adversarial in user_out
-    assert "[/]" in capsys.readouterr().out
-
-    ua_cmd = UserAccountCommand()
-    account_record = {
-        "user_account_id": "22222222-2222-4222-8222-222222222222",
-        "username": adversarial,
-        "password": "[/]secret",
-        "role": _role("[/]"),
-    }
-    rest_api.get_all_user_accounts.return_value = [account_record]
-    rest_api.get_own_user_account.return_value = account_record
-    rest_api.create_user_account.return_value = account_record
-
-    await ua_cmd.run(_make_context(rest_api, ua_cmd.parse_arguments(["list", "-p"])))
-    await ua_cmd.run(_make_context(rest_api, ua_cmd.parse_arguments(["info", "-p"])))
-    await ua_cmd.run(
-        _make_context(
-            rest_api,
-            ua_cmd.parse_arguments(["create", adversarial, "[/]secret", "OPERATOR"]),
-        )
-    )
-    ua_out = ua_capture.export_text()
-    assert "[/]secret" in ua_out
-    assert adversarial in ua_out
-    assert adversarial in capsys.readouterr().out
-
-    server_cmd = ServerCommand()
-    rest_api.get_server_config.return_value = {
-        "local_host": "127.0.0.1",
-        "local_port": 1337,
-        "remote_host_whitelist": ["[/]"],
-        "remote_host_blacklist": [],
-        "server_header": adversarial,
-        "ssl_keyfile": "[/]/key.pem",
-        "ssl_certfile": "[/]/cert.pem",
-    }
-    rest_api.get_server_release.return_value = {
-        "version": "0.1.0",
-        "codename": "[/]",
-        "datetime_released": None,
-    }
-    await server_cmd.run(
-        _make_context(rest_api, server_cmd.parse_arguments(["config"]))
-    )
-    await server_cmd.run(
-        _make_context(rest_api, server_cmd.parse_arguments(["release"]))
-    )
-    server_out = server_capture.export_text()
-    assert adversarial in server_out
-    assert "[/]/key.pem" in server_out
+    shown = _shown(terminal)
+    assert auditor["role_id"] in shown
+    assert "AUDITOR role" in shown
+    assert "READ_ALL_AGENTS" in shown and "READ_ALL_LISTENERS" in shown
+    # An unknown role name lists the known ones instead of asking the server.
+    assert "ROOT" in shown
+    assert fake_server.calls("GET", f"/roles/{auditor['role_id']}") == 1
 
 
-def _full_role(name: str, permissions: list[str]) -> dict:
-    return {**_role(name), "description": f"{name} role", "permissions": permissions}
+async def test_role_changes_reach_the_server(session, fake_server, terminal):
+    auditor = _role("AUDITOR", ["READ_ALL_AGENTS"])
+    role_path = f"/roles/{auditor['role_id']}"
+    fake_server.respond("GET", "/roles/all", body=[auditor])
+    fake_server.respond("POST", "/roles", 201, auditor)
+    fake_server.respond("PATCH", role_path, body={**auditor, "name": "AUDIT"})
 
-
-async def test_role_list_and_info(monkeypatch, capsys):
-    capture = _capture_console(monkeypatch, role_module)
-    cmd = RoleCommand()
-    rest_api = AsyncMock()
-    auditor = _full_role("AUDITOR", ["READ_ALL_AGENTS", "READ_ALL_LISTENERS"])
-    rest_api.get_all_roles.return_value = [auditor, _full_role("ADMIN", [])]
-    rest_api.get_role_by_role_id.return_value = auditor
-
-    await cmd.run(_make_context(rest_api, cmd.parse_arguments(["list"])))
-    listed = capture.export_text()
-    assert "AUDITOR" in listed and auditor["role_id"] in listed
-    assert "AUDITOR role" in listed and "2" in listed
-
-    await cmd.run(_make_context(rest_api, cmd.parse_arguments(["info", "AUDITOR"])))
-    rest_api.get_role_by_role_id.assert_awaited_once_with(role_id=auditor["role_id"])
-    info = capture.export_text()
-    assert "READ_ALL_AGENTS" in info and "READ_ALL_LISTENERS" in info
-
-    rest_api.get_role_by_role_id.reset_mock()
-    await cmd.run(_make_context(rest_api, cmd.parse_arguments(["info", "ROOT"])))
-    rest_api.get_role_by_role_id.assert_not_awaited()
-    assert "Unknown role 'ROOT'. Available roles: AUDITOR, ADMIN." in (
-        capsys.readouterr().out
+    await _type(
+        session,
+        'role create AUDITOR -d "Reads agents" -p READ_ALL_AGENTS',
+        "role update AUDITOR",
+        "role update AUDITOR -n AUDIT",
+        "role update AUDITOR --clear-permissions",
+        f"role delete {auditor['role_id']}",
     )
 
-
-async def test_role_create_update_and_delete(capsys):
-    cmd = RoleCommand()
-    rest_api = AsyncMock()
-    auditor = _full_role("AUDITOR", ["READ_ALL_AGENTS"])
-    rest_api.get_all_roles.return_value = [auditor]
-    rest_api.create_role.return_value = auditor
-    rest_api.update_role_by_role_id.return_value = {**auditor, "name": "AUDIT"}
-
-    await cmd.run(
-        _make_context(
-            rest_api,
-            cmd.parse_arguments(
-                ["create", "AUDITOR", "-d", "Reads agents", "-p", "READ_ALL_AGENTS"]
-            ),
-        )
-    )
-    rest_api.create_role.assert_awaited_once_with(
-        name="AUDITOR", description="Reads agents", permissions=["READ_ALL_AGENTS"]
-    )
-    assert "Created role 'AUDITOR'" in capsys.readouterr().out
-
-    # An update with no fields is rejected before any request.
-    await cmd.run(_make_context(rest_api, cmd.parse_arguments(["update", "AUDITOR"])))
-    rest_api.update_role_by_role_id.assert_not_awaited()
-    assert "At least one field to update" in capsys.readouterr().out
-
-    await cmd.run(
-        _make_context(
-            rest_api, cmd.parse_arguments(["update", "AUDITOR", "-n", "AUDIT"])
-        )
-    )
-    rest_api.update_role_by_role_id.assert_awaited_once_with(
-        role_id=auditor["role_id"], name="AUDIT", description=None, permissions=None
-    )
-    assert "Updated role 'AUDIT'" in capsys.readouterr().out
-
-    rest_api.update_role_by_role_id.reset_mock()
-    await cmd.run(
-        _make_context(
-            rest_api, cmd.parse_arguments(["update", "AUDITOR", "--clear-permissions"])
-        )
-    )
-    rest_api.update_role_by_role_id.assert_awaited_once_with(
-        role_id=auditor["role_id"], name=None, description=None, permissions=[]
-    )
-
-    await cmd.run(
-        _make_context(rest_api, cmd.parse_arguments(["delete", auditor["role_id"]]))
-    )
-    rest_api.delete_role_by_role_id.assert_awaited_once_with(role_id=auditor["role_id"])
-    assert "Deleted role" in capsys.readouterr().out
+    assert _sent(fake_server, "POST", "/roles") == [
+        {
+            "name": "AUDITOR",
+            "description": "Reads agents",
+            "permissions": ["READ_ALL_AGENTS"],
+        }
+    ]
+    # The update with no fields was refused locally; the others sent only their field.
+    assert _sent(fake_server, "PATCH", role_path) == [
+        {"name": "AUDIT"},
+        {"permissions": []},
+    ]
+    assert fake_server.calls("DELETE", role_path) == 1
+    assert "[-]" in _shown(terminal)

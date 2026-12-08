@@ -1,39 +1,36 @@
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, create_autospec
+import asyncio
 
 import pytest
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 
-from consortium.client.client_websockets_events_api import WebsocketsEventsAPI
-from consortium.client.commands.interact_agent_interpreter_commands.agent_capability_command import (
-    _generate_abbreviated_flags_from_option_name_list,
-    construct_agent_capability_command,
-)
 from consortium.client.interpreters.interact_agent_interpreter import (
     InteractAgentInterpreter,
 )
-from consortium.client.models.interpreter_signal_models import ContinueSignal
 from consortium.client.models.repl_state_model import ReplState
-from consortium.client.repl_interface.custom_completer import CustomCompleter
 from consortium.client.utils.options_utils import OptionType
+from tests.client_tests.conftest import connect_session, running, typed_input
 
 pytestmark = pytest.mark.anyio
+
+# An agent's capabilities become commands at the agent's prompt. These tests type them
+# against the in-memory server and check the tasks the server received, or what tab
+# completion offers while the interpreter runs.
+
+_TASK_PATH = "/agents/agent-1/tasks"
 
 
 def _option(
     name: str,
-    *,
     option_type: OptionType = OptionType.SINGLE_VALUE_OPTION,
     value_type: str | None = "str",
     required: bool = False,
     default_value=None,
     available_values=None,
-    description: str = "",
 ):
     data = {
         "name": name,
-        "description": description or f"Option {name}",
+        "description": f"Option {name}",
         "option_type": option_type,
         "value_type": value_type,
         "required": required,
@@ -45,118 +42,100 @@ def _option(
 
 
 def _capability(name: str, options: dict[str, dict]):
-    return {
-        "name": name,
-        "description": f"Run {name}",
-        "options": options,
-    }
+    return {"name": name, "description": f"Run {name}", "options": options}
 
 
-def _interpreter(capabilities: dict[str, dict]):
-    task_mock = AsyncMock(return_value={"command": "cap", "task_id": "task-1"})
-    rest_api = SimpleNamespace(task_agent_by_agent_id=task_mock)
-    websockets_api = create_autospec(WebsocketsEventsAPI, instance=True)
-    websockets_api.connected = False
-    session = SimpleNamespace(
-        rest_api=rest_api,
-        websockets_api=websockets_api,
-        completion_store=SimpleNamespace(manages=lambda _sentinel: False),
+_SCAN = _capability(
+    "scan",
+    {
+        "count": _option("count", value_type="int", required=True),
+        "port": _option("port", value_type="int", default_value=443),
+    },
+)
+
+
+@pytest.fixture
+async def session(client_sessions, fake_server):
+    fake_server.respond(
+        "POST", _TASK_PATH, 201, {"command": "cap", "task_id": "task-1"}
     )
-    interpreter = InteractAgentInterpreter(
+    return await connect_session(client_sessions)
+
+
+def _interpreter(session, *capabilities: dict) -> InteractAgentInterpreter:
+    return InteractAgentInterpreter(
         client_session=session,
         repl_state=ReplState(),
         agent={
             "agent_id": "agent-1",
             "name": "Agent",
-            "agent_type": {"agent_capabilities": capabilities},
+            "agent_type": {
+                "name": "TestAgent",
+                "agent_capabilities": {
+                    capability["name"]: capability for capability in capabilities
+                },
+            },
         },
     )
-    return interpreter, task_mock
 
 
-async def _run_input(interpreter: InteractAgentInterpreter, raw_input: str):
-    parsed = interpreter.command_registry.parse_input_string(
-        raw_input, interpreter.repl_state.aliases
-    )
-    return await interpreter.command_registry.dispatch(
-        parsed, interpreter._build_command_context
-    )
+async def _type(session, fake_server, capabilities, *lines: str) -> list[dict]:
+    # Returns the tasks the server received, as {"command", "arguments"} bodies.
+    with typed_input(*lines, "exit"):
+        await asyncio.wait_for(_interpreter(session, *capabilities).run(), 10)
+    return [body["json"] for body in fake_server.bodies("POST", _TASK_PATH)]
 
 
-async def _completions(completer: CustomCompleter, text: str) -> list[str]:
-    return [
+async def _completions(interpreter, text: str) -> set[str]:
+    return {
         completion.text
-        async for completion in completer.get_completions_async(
+        async for completion in interpreter.completer.get_completions_async(
             Document(text), CompleteEvent(completion_requested=True)
         )
-    ]
-
-
-def test_abbreviated_flags_respect_reserved_and_return_none_when_exhausted():
-    flags = _generate_abbreviated_flags_from_option_name_list(
-        ["h", "t", "host", "ho"],
-        reserved_flags={"-h", "-t"},
-    )
-
-    assert flags == {
-        "h": None,
-        "t": None,
-        "host": "-ho",
-        "ho": None,
     }
 
 
-async def test_reserved_flag_and_option_name_collisions_on_entry_and_dispatch(capsys):
-    capability = _capability(
+async def test_options_named_like_reserved_flags_are_renamed_but_sent_as_named(
+    session, fake_server, capsys
+):
+    probe = _capability(
         "probe",
         {
-            "h": _option("h", default_value="h_default"),
-            "t": _option("t", default_value="t_default"),
-            "help": _option("help", default_value="help_default"),
-            "value-type": _option("value-type", default_value="vt_default"),
-            "help-full": _option("help-full", default_value="hf_default"),
-            "host": _option("host", default_value="localhost"),
-            "ho": _option("ho", default_value="short_ho"),
+            name: _option(name, default_value=f"{name}_default")
+            for name in ("h", "t", "help", "value-type", "help-full", "host", "ho")
         },
     )
-    interpreter, task_mock = _interpreter({"probe": capability})
 
-    await interpreter._enter()
-    command = interpreter.commands["probe"]
-    assert command._original_to_normalized_name_map["help"] == "help_1"
-    assert command._original_to_normalized_name_map["value-type"] == "value_type_1"
-    assert command._original_to_normalized_name_map["help-full"] == "help_full_1"
+    tasks = await _type(
+        session,
+        fake_server,
+        [probe],
+        # The reserved flags keep their meaning and send no task.
+        "probe --help",
+        "probe --help-full",
+        "probe --h v1 --t v2 --help_1 v3 --value_type_1 42:int --help_full_1 v5 "
+        "-hos hval -ho ho2",
+    )
 
-    await _run_input(interpreter, "probe --help")
     assert "usage: probe" in capsys.readouterr().out
-    task_mock.assert_not_awaited()
-
-    await _run_input(interpreter, "probe --help-full")
-    assert "Examples:" in capsys.readouterr().out
-    task_mock.assert_not_awaited()
-
-    signal = await _run_input(
-        interpreter,
-        "probe --h v1 --t v2 --help_1 v3 --value_type_1 42:int --help_full_1 v5 -hos hval -ho ho2",
-    )
-    assert isinstance(signal, ContinueSignal)
-    task_mock.assert_awaited_once_with(
-        agent_id="agent-1",
-        command="probe",
-        arguments={
-            "h": "v1",
-            "t": "v2",
-            "help": "v3",
-            "value-type": 42,
-            "help-full": "v5",
-            "host": "hval",
-            "ho": "ho2",
-        },
-    )
+    assert tasks == [
+        {
+            "command": "probe",
+            "arguments": {
+                "h": "v1",
+                "t": "v2",
+                "help": "v3",
+                "value-type": 42,
+                "help-full": "v5",
+                "host": "hval",
+                "ho": "ho2",
+            },
+        }
+    ]
 
 
 @pytest.mark.parametrize(
-    ("raw_input", "expected_count", "expected_port"),
+    ("line", "expected_count", "expected_port"),
     [
         ("scan 5 --port 8080", 5, 8080),
         ("scan 5:str --port 8080:str", "5", "8080"),
@@ -164,131 +143,63 @@ async def test_reserved_flag_and_option_name_collisions_on_entry_and_dispatch(ca
         ("scan true:bool --port false:bool", True, False),
         ("scan 5 --port 8080 -t str", "5", "8080"),
         ("scan 5:int --port 8080:int -t str", 5, 8080),
+        # A default the user did not pass keeps its declared type.
+        ("scan 127 -t str", "127", 443),
+        # So does a flag passed without a value.
+        ("scan 5 --port -t str", "5", 443),
     ],
 )
-async def test_inline_annotations_and_type_flag_override_numeric_options(
-    raw_input, expected_count, expected_port
+async def test_inline_annotations_and_the_type_flag_set_the_sent_types(
+    session, fake_server, line, expected_count, expected_port
 ):
-    capability = _capability(
-        "scan",
-        {
-            "count": _option("count", value_type="int", required=True),
-            "port": _option(
-                "port", value_type="int", required=False, default_value=443
-            ),
-        },
-    )
-    interpreter, task_mock = _interpreter({"scan": capability})
-    await interpreter._enter()
+    (task,) = await _type(session, fake_server, [_SCAN], line)
 
-    signal = await _run_input(interpreter, raw_input)
-
-    assert isinstance(signal, ContinueSignal)
-    task_mock.assert_awaited_once()
-    arguments = task_mock.call_args.kwargs["arguments"]
-    assert arguments["count"] == expected_count
+    arguments = task["arguments"]
+    # JSON keeps the difference between 5, 5.0, "5" and true.
+    assert arguments == {"count": expected_count, "port": expected_port}
     assert type(arguments["count"]) is type(expected_count)
-    assert arguments["port"] == expected_port
     assert type(arguments["port"]) is type(expected_port)
 
 
-async def test_unpassed_numeric_default_preserves_int_when_type_flag_is_passed():
-    capability = _capability(
-        "listen",
+@pytest.mark.parametrize("line", ["scan not_an_int", "scan 1 --port bad"])
+async def test_an_unconvertible_value_sends_no_task(session, fake_server, capsys, line):
+    tasks = await _type(session, fake_server, [_SCAN], line)
+
+    assert tasks == []
+    assert "[-]" in capsys.readouterr().out
+
+
+async def test_each_capability_keeps_its_own_positionals_and_toggles(
+    session, fake_server
+):
+    first = _capability(
+        "first",
         {
-            "host": _option("host", value_type="str", required=True),
-            "port": _option(
-                "port", value_type="int", required=False, default_value=8080
-            ),
+            "pos": _option("pos", required=True),
+            "verbose": _option("verbose", value_type="bool", default_value=False),
         },
     )
-    interpreter, task_mock = _interpreter({"listen": capability})
-    await interpreter._enter()
-
-    signal = await _run_input(interpreter, "listen 127 -t str")
-
-    assert isinstance(signal, ContinueSignal)
-    task_mock.assert_awaited_once()
-    arguments = task_mock.call_args.kwargs["arguments"]
-    assert arguments["host"] == "127"
-    assert type(arguments["host"]) is str
-    assert arguments["port"] == 8080
-    assert type(arguments["port"]) is int
-
-
-async def test_flag_passed_without_value_falls_back_to_typed_default():
-    capability = _capability(
-        "listen",
+    # The same names here: pos is an optional flag and verbose a plain value.
+    second = _capability(
+        "second",
         {
-            "port": _option(
-                "port", value_type="int", required=False, default_value=8080
-            ),
+            "pos": _option("pos", default_value="p2"),
+            "verbose": _option("verbose", default_value="x"),
         },
     )
-    interpreter, task_mock = _interpreter({"listen": capability})
-    await interpreter._enter()
 
-    signal = await _run_input(interpreter, "listen --port -t str")
-
-    assert isinstance(signal, ContinueSignal)
-    arguments = task_mock.call_args.kwargs["arguments"]
-    assert arguments["port"] == 8080
-    assert type(arguments["port"]) is int
-
-
-@pytest.mark.parametrize("raw_input", ["scan not_an_int", "scan 1 --port bad"])
-async def test_invalid_numeric_value_prints_error_and_continues(raw_input, capsys):
-    capability = _capability(
-        "scan",
-        {
-            "count": _option("count", value_type="int", required=True),
-            "port": _option(
-                "port", value_type="int", required=False, default_value=8080
-            ),
-        },
-    )
-    interpreter, task_mock = _interpreter({"scan": capability})
-    await interpreter._enter()
-    capsys.readouterr()
-
-    signal = await _run_input(interpreter, raw_input)
-
-    assert isinstance(signal, ContinueSignal)
-    task_mock.assert_not_awaited()
-    assert "Failed to convert value" in capsys.readouterr().out
-
-
-def test_command_instances_do_not_share_state():
-    first = construct_agent_capability_command(
-        _capability(
-            "first",
-            {
-                "pos": _option("pos", required=True),
-                "verbose": _option(
-                    "verbose", value_type="bool", required=False, default_value=False
-                ),
-            },
-        )
-    )
-    second = construct_agent_capability_command(
-        _capability(
-            "second",
-            {
-                "other": _option("other", required=False, default_value="x"),
-            },
-        )
+    tasks = await _type(
+        session, fake_server, [first, second], "first p1 --verbose", "second"
     )
 
-    assert first._positional_option_names == {"pos"}
-    assert second._positional_option_names == set()
-    assert first._flag_toggle_option_names == {"verbose"}
-    assert second._flag_toggle_option_names == set()
-    assert set(first._original_to_normalized_name_map) == {"pos", "verbose"}
-    assert set(second._original_to_normalized_name_map) == {"other"}
+    assert tasks == [
+        {"command": "first", "arguments": {"pos": "p1", "verbose": True}},
+        {"command": "second", "arguments": {"pos": "p2", "verbose": "x"}},
+    ]
 
 
-async def test_capability_completions_for_flags_value_types_and_choices():
-    capability = _capability(
+async def test_completions_offer_choices_flags_and_value_types(session):
+    deploy = _capability(
         "deploy",
         {
             "env": _option(
@@ -306,67 +217,48 @@ async def test_capability_completions_for_flags_value_types_and_choices():
             "format": _option(
                 "format",
                 option_type=OptionType.CHOICE_VALUE_OPTION,
-                required=False,
                 available_values=["json", "text"],
             ),
-            "h": _option("h", required=False, default_value="1"),
+            "h": _option("h", default_value="1"),
             "tags": _option(
                 "tags",
                 option_type=OptionType.TOGGLEABLE_CHOICES_VALUE_OPTION,
-                required=False,
                 available_values=["fast", "safe"],
             ),
         },
     )
-    interpreter, _ = _interpreter({"deploy": capability})
-    await interpreter._enter()
-    completer = interpreter.completer
+    interpreter = _interpreter(session, deploy)
 
-    assert set(await _completions(completer, "deploy ")) == {"dev", "prod"}
-    assert set(await _completions(completer, "deploy dev ")) == {
-        "auth",
-        r"two\ words",
-    }
-    assert await _completions(completer, 'deploy dev "two ') == ['"two words']
-    assert set(await _completions(completer, "deploy dev auth ")) == {
-        "auth",
-        r"two\ words",
-    }
+    async with running(interpreter):
+        complete = lambda text: _completions(interpreter, text)  # noqa: E731
+        assert await complete("deploy ") == {"dev", "prod"}
+        assert await complete("deploy dev ") == {"auth", r"two\ words"}
+        assert await complete('deploy dev "two ') == {'"two words'}
+        assert await complete("deploy dev auth ") == {"auth", r"two\ words"}
 
-    flag_completions = set(await _completions(completer, "deploy -"))
-    assert flag_completions == {
-        "--format",
-        "-f",
-        "--h",
-        "--tags",
-        "-ta",
-        "--value-type",
-        "-t",
-        "--help-full",
-    }
-    assert "-h" not in flag_completions
-
-    assert set(await _completions(completer, "deploy -t ")) == {
-        "str",
-        "int",
-        "float",
-        "bool",
-    }
-    assert set(await _completions(completer, "deploy --value-type f")) == {"float"}
-    assert set(await _completions(completer, "deploy --format ")) == {"json", "text"}
-    assert set(await _completions(completer, "deploy -f ")) == {"json", "text"}
-    assert set(await _completions(completer, "deploy --tags ")) == {"fast", "safe"}
-    assert set(await _completions(completer, "deploy --tags fast ")) == {
-        "fast",
-        "safe",
-    }
-    assert (
-        set(await _completions(completer, "deploy --tags fast -")) == flag_completions
-    )
+        flags = await complete("deploy -")
+        # -h stays help's, so the option named h gets only its long flag.
+        assert flags == {
+            "--format",
+            "-f",
+            "--h",
+            "--tags",
+            "-ta",
+            "--value-type",
+            "-t",
+            "--help-full",
+        }
+        assert await complete("deploy -t ") == {"str", "int", "float", "bool"}
+        assert await complete("deploy --value-type f") == {"float"}
+        assert await complete("deploy --format ") == {"json", "text"}
+        assert await complete("deploy -f ") == {"json", "text"}
+        assert await complete("deploy --tags ") == {"fast", "safe"}
+        assert await complete("deploy --tags fast ") == {"fast", "safe"}
+        assert await complete("deploy --tags fast -") == flags
 
 
-async def test_capability_completions_offer_flags_after_single_positional_slots():
-    capability = _capability(
+async def test_completions_offer_flags_once_positional_slots_are_filled(session):
+    ping = _capability(
         "ping",
         {
             "mode": _option(
@@ -375,24 +267,19 @@ async def test_capability_completions_offer_flags_after_single_positional_slots(
                 required=True,
                 available_values=["icmp", "tcp"],
             ),
-            "count": _option(
-                "count", value_type="int", required=False, default_value=1
-            ),
+            "count": _option("count", value_type="int", default_value=1),
         },
     )
-    interpreter, _ = _interpreter({"ping": capability})
-    await interpreter._enter()
+    interpreter = _interpreter(session, ping)
 
-    assert set(await _completions(interpreter.completer, "ping ")) == {"icmp", "tcp"}
-    assert set(await _completions(interpreter.completer, "ping --count ")) == set()
-    assert set(await _completions(interpreter.completer, "ping icmp ")) == {
-        "--count",
-        "-c",
-        "--value-type",
-        "-t",
-        "--help-full",
-    }
-    assert set(await _completions(interpreter.completer, "ping -t str ")) == {
-        "icmp",
-        "tcp",
-    }
+    async with running(interpreter):
+        assert await _completions(interpreter, "ping ") == {"icmp", "tcp"}
+        assert await _completions(interpreter, "ping --count ") == set()
+        assert await _completions(interpreter, "ping icmp ") == {
+            "--count",
+            "-c",
+            "--value-type",
+            "-t",
+            "--help-full",
+        }
+        assert await _completions(interpreter, "ping -t str ") == {"icmp", "tcp"}
