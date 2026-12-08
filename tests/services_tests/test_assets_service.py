@@ -20,7 +20,6 @@ from consortium.server.models.user_account_models import UserAccountModel
 from consortium.server.services import repository_service as repository_module
 from consortium.server.services.assets_service import AssetsService
 from consortium.server.services.repository_service import RepositoryService
-from consortium.server.services.user_accounts_service import UserAccountsService
 from tests.services_tests.conftest import (
     RecordingEventsService,
     flush_background_tasks,
@@ -48,7 +47,9 @@ def events_service() -> RecordingEventsService:
 
 @pytest.fixture
 def user_accounts_service() -> MagicMock:
-    service = MagicMock(spec=UserAccountsService)
+    service = MagicMock(
+        spec=["get_user_account_by_user_account_id", "get_user_account_by_username"]
+    )
     service.get_user_account_by_user_account_id = AsyncMock()
     service.get_user_account_by_username = AsyncMock()
     return service

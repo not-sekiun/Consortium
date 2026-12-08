@@ -12,7 +12,6 @@ from consortium.server.exceptions.service_exceptions.repository_service_exceptio
     RepositoryMetadataFileSystemError,
     ResourceNotFoundError,
 )
-from consortium.server.services.agents_service import AgentsService
 from consortium.server.services.artifacts_service import ArtifactsService
 from consortium.server.services.repository_service import RepositoryService
 from tests.services_tests.conftest import (
@@ -42,7 +41,7 @@ def events_service() -> RecordingEventsService:
 
 @pytest.fixture
 def agents_service() -> MagicMock:
-    return MagicMock(spec=AgentsService)
+    return MagicMock(spec=["get_agent_by_agent_id"])
 
 
 @pytest.fixture
