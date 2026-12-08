@@ -136,29 +136,14 @@ async def test_task_agent_with_unknown_capability_returns_422(admin_client, mock
     )
 
 
-async def test_update_agent_name(admin_client, mock_agent):
-    """PATCH /api/agents/{agent_id} with a new name updates the agent."""
+async def test_update_agent_name_and_description(admin_client, mock_agent):
     agent_id = mock_agent["agent_id"]
-    validate_response(
-        test_response=await admin_client.patch(
-            f"/api/agents/{agent_id}",
-            json={"name": "updated-name"},
-        ),
-        expected_model=AgentModel,
-        expected_status_code=200,
-        validator_function=lambda r: r.json()["name"] == "updated-name",
-    )
-
-
-async def test_update_agent_description(admin_client, mock_agent):
-    """PATCH /api/agents/{agent_id} with a new description updates the agent."""
-    agent_id = mock_agent["agent_id"]
-    validate_response(
-        test_response=await admin_client.patch(
-            f"/api/agents/{agent_id}",
-            json={"description": "updated description"},
-        ),
-        expected_model=AgentModel,
-        expected_status_code=200,
-        validator_function=lambda r: r.json()["description"] == "updated description",
-    )
+    for update in ({"name": "updated-name"}, {"description": "updated description"}):
+        validate_response(
+            test_response=await admin_client.patch(
+                f"/api/agents/{agent_id}", json=update
+            ),
+            expected_model=AgentModel,
+            expected_status_code=200,
+            validator_function=lambda r, u=update: r.json().items() >= u.items(),
+        )
