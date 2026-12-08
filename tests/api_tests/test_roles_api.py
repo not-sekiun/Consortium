@@ -3,20 +3,9 @@ import uuid
 import httpx2
 import pytest
 
+from consortium.server.models.role_models import RoleModel
 from consortium.server.objects.role_objects import DEFAULT_ROLES
 from consortium.server.objects.user_account_objects import UserPermissions
-from tests.api_tests.common_json_response_schemas import (
-    FORBIDDEN_ERROR_JSON_SCHEMA,
-    INVALID_UUID_ERROR_JSON_SCHEMA,
-)
-from tests.api_tests.framework_components_json_response_schemas import (
-    ALL_ROLES_JSON_SCHEMA,
-    EMPTY_ROLE_NAME_ERROR_JSON_SCHEMA,
-    ROLE_IN_USE_ERROR_JSON_SCHEMA,
-    ROLE_JSON_SCHEMA,
-    ROLE_NAME_ALREADY_EXISTS_ERROR_JSON_SCHEMA,
-    ROLE_NOT_FOUND_ERROR_JSON_SCHEMA,
-)
 from tests.api_tests.utils import validate_response
 
 pytestmark = pytest.mark.anyio
@@ -58,7 +47,7 @@ async def test_get_all_roles(admin_client, client):
     if client == admin_client:
         validate_response(
             test_response=await client.get("/api/roles/all"),
-            expected_json_schema=ALL_ROLES_JSON_SCHEMA,
+            expected_model=list[RoleModel],
             expected_status_code=200,
             validator_function=lambda r: (
                 {role["name"]: set(role["permissions"]) for role in r.json()}
@@ -71,7 +60,7 @@ async def test_get_all_roles(admin_client, client):
     else:
         validate_response(
             test_response=await client.get("/api/roles/all"),
-            expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+            expected_error_code="FORBIDDEN_ERROR",
             expected_status_code=403,
         )
 
@@ -81,26 +70,26 @@ async def test_get_role_by_role_id(admin_client, client, role_ids):
         for name, role_id in role_ids.items():
             validate_response(
                 test_response=await client.get(f"/api/roles/{role_id}"),
-                expected_json_schema=ROLE_JSON_SCHEMA,
+                expected_model=RoleModel,
                 expected_status_code=200,
                 validator_function=lambda r, n=name: r.json()["name"] == n,
             )
         validate_response(
             test_response=await client.get("/api/roles/not-a-valid-uuid"),
-            expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
+            expected_error_code="INVALID_UUID_ERROR",
             expected_status_code=422,
         )
         validate_response(
             test_response=await client.get(
                 "/api/roles/00000000-0000-4000-8000-000000000071"
             ),
-            expected_json_schema=ROLE_NOT_FOUND_ERROR_JSON_SCHEMA,
+            expected_error_code="ROLE_NOT_FOUND_ERROR",
             expected_status_code=404,
         )
     else:
         validate_response(
             test_response=await client.get(f"/api/roles/{role_ids['ADMIN']}"),
-            expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+            expected_error_code="FORBIDDEN_ERROR",
             expected_status_code=403,
         )
 
@@ -115,7 +104,7 @@ async def test_create_role(admin_client, client):
     if client == admin_client:
         role = validate_response(
             test_response=await client.post("/api/roles", json=body),
-            expected_json_schema=ROLE_JSON_SCHEMA,
+            expected_model=RoleModel,
             expected_status_code=201,
             validator_function=lambda r: (
                 (r.json()["name"], r.json()["description"], r.json()["permissions"])
@@ -124,14 +113,14 @@ async def test_create_role(admin_client, client):
         ).json()
         validate_response(
             test_response=await client.get(f"/api/roles/{role['role_id']}"),
-            expected_json_schema=ROLE_JSON_SCHEMA,
+            expected_model=RoleModel,
             expected_status_code=200,
             validator_function=lambda r: r.json() == role,
         )
     else:
         validate_response(
             test_response=await client.post("/api/roles", json=body),
-            expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+            expected_error_code="FORBIDDEN_ERROR",
             expected_status_code=403,
         )
 
@@ -142,7 +131,7 @@ async def test_create_role_rejects_bad_names_and_permissions(admin_client):
         test_response=await admin_client.post(
             "/api/roles", json={"name": "ADMIN", "permissions": []}
         ),
-        expected_json_schema=ROLE_NAME_ALREADY_EXISTS_ERROR_JSON_SCHEMA,
+        expected_error_code="ROLE_NAME_ALREADY_EXISTS_ERROR",
         expected_status_code=409,
     )
     for blank in ("", "   "):
@@ -150,7 +139,7 @@ async def test_create_role_rejects_bad_names_and_permissions(admin_client):
             test_response=await admin_client.post(
                 "/api/roles", json={"name": blank, "permissions": []}
             ),
-            expected_json_schema=EMPTY_ROLE_NAME_ERROR_JSON_SCHEMA,
+            expected_error_code="EMPTY_ROLE_NAME_ERROR",
             expected_status_code=422,
         )
     response = await admin_client.post(
@@ -175,7 +164,7 @@ async def test_update_role_by_role_id(admin_client, client):
             test_response=await client.patch(
                 f"/api/roles/{role['role_id']}", json={"name": new_name}
             ),
-            expected_json_schema=ROLE_JSON_SCHEMA,
+            expected_model=RoleModel,
             expected_status_code=200,
             validator_function=lambda r: r.json() == {**role, "name": new_name},
         )
@@ -184,7 +173,7 @@ async def test_update_role_by_role_id(admin_client, client):
                 f"/api/roles/{role['role_id']}",
                 json={"permissions": [str(UserPermissions.READ_ALL_LISTENERS)]},
             ),
-            expected_json_schema=ROLE_JSON_SCHEMA,
+            expected_model=RoleModel,
             expected_status_code=200,
             validator_function=lambda r: (
                 r.json()
@@ -200,7 +189,7 @@ async def test_update_role_by_role_id(admin_client, client):
             test_response=await client.patch(
                 f"/api/roles/{role['role_id']}", json={"name": new_name}
             ),
-            expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+            expected_error_code="FORBIDDEN_ERROR",
             expected_status_code=403,
         )
 
@@ -216,7 +205,7 @@ async def test_update_role_rejects_bad_requests(admin_client):
         test_response=await admin_client.patch(
             f"/api/roles/{role['role_id']}", json={"name": "OPERATOR"}
         ),
-        expected_json_schema=ROLE_NAME_ALREADY_EXISTS_ERROR_JSON_SCHEMA,
+        expected_error_code="ROLE_NAME_ALREADY_EXISTS_ERROR",
         expected_status_code=409,
     )
     for blank in ("", "   "):
@@ -224,21 +213,21 @@ async def test_update_role_rejects_bad_requests(admin_client):
             test_response=await admin_client.patch(
                 f"/api/roles/{role['role_id']}", json={"name": blank}
             ),
-            expected_json_schema=EMPTY_ROLE_NAME_ERROR_JSON_SCHEMA,
+            expected_error_code="EMPTY_ROLE_NAME_ERROR",
             expected_status_code=422,
         )
     validate_response(
         test_response=await admin_client.patch(
             "/api/roles/00000000-0000-4000-8000-000000000072", json={"name": "X"}
         ),
-        expected_json_schema=ROLE_NOT_FOUND_ERROR_JSON_SCHEMA,
+        expected_error_code="ROLE_NOT_FOUND_ERROR",
         expected_status_code=404,
     )
     validate_response(
         test_response=await admin_client.patch(
             "/api/roles/not-a-valid-uuid", json={"name": "X"}
         ),
-        expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
+        expected_error_code="INVALID_UUID_ERROR",
         expected_status_code=422,
     )
     assert (await admin_client.get(f"/api/roles/{role['role_id']}")).json() == role
@@ -258,18 +247,18 @@ async def test_delete_role_by_role_id(admin_client, client):
         )
         validate_response(
             test_response=await client.get(f"/api/roles/{role['role_id']}"),
-            expected_json_schema=ROLE_NOT_FOUND_ERROR_JSON_SCHEMA,
+            expected_error_code="ROLE_NOT_FOUND_ERROR",
             expected_status_code=404,
         )
         validate_response(
             test_response=await client.delete(f"/api/roles/{role['role_id']}"),
-            expected_json_schema=ROLE_NOT_FOUND_ERROR_JSON_SCHEMA,
+            expected_error_code="ROLE_NOT_FOUND_ERROR",
             expected_status_code=404,
         )
     else:
         validate_response(
             test_response=await client.delete(f"/api/roles/{role['role_id']}"),
-            expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+            expected_error_code="FORBIDDEN_ERROR",
             expected_status_code=403,
         )
 
@@ -277,7 +266,7 @@ async def test_delete_role_by_role_id(admin_client, client):
 async def test_delete_role_held_by_an_account_is_refused(admin_client, role_ids):
     validate_response(
         test_response=await admin_client.delete(f"/api/roles/{role_ids['OPERATOR']}"),
-        expected_json_schema=ROLE_IN_USE_ERROR_JSON_SCHEMA,
+        expected_error_code="ROLE_IN_USE_ERROR",
         expected_status_code=409,
     )
     assert (await admin_client.get(f"/api/roles/{role_ids['OPERATOR']}")).json()[

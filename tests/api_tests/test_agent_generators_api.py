@@ -2,17 +2,7 @@ import uuid
 
 import pytest
 
-from tests.api_tests.common_json_response_schemas import (
-    FORBIDDEN_ERROR_JSON_SCHEMA,
-)
-from tests.api_tests.framework_components_json_response_schemas import (
-    AGENT_GENERATOR_ALREADY_RUNNING_ERROR_JSON_SCHEMA,
-    AGENT_GENERATOR_JSON_SCHEMA,
-    AGENT_GENERATOR_NOT_RUNNING_ERROR_JSON_SCHEMA,
-    ALL_AGENT_GENERATORS_JSON_SCHEMA,
-    INVALID_AGENT_GENERATOR_PARAMETER_NAME_ERROR_JSON_SCHEMA,
-    INVALID_AGENT_GENERATOR_PARAMETER_VALUE_ERROR_JSON_SCHEMA,
-)
+from consortium.server.models.agent_generator_models import AgentGeneratorModel
 from tests.api_tests.utils import (
     build_create_request_body,
     create_agent_generator_from_template,
@@ -47,7 +37,7 @@ async def test_get_all_agent_generators_empty(client):
     """GET /api/agent-generators/all returns an empty list when none exist."""
     validate_response(
         test_response=await client.get("/api/agent-generators/all"),
-        expected_json_schema=ALL_AGENT_GENERATORS_JSON_SCHEMA,
+        expected_model=list[AgentGeneratorModel],
         expected_status_code=200,
     )
 
@@ -59,7 +49,7 @@ async def test_get_all_agent_generators(admin_client, client, mock_agent_templat
     )
     validate_response(
         test_response=await client.get("/api/agent-generators/all"),
-        expected_json_schema=ALL_AGENT_GENERATORS_JSON_SCHEMA,
+        expected_model=list[AgentGeneratorModel],
         expected_status_code=200,
     )
 
@@ -74,7 +64,7 @@ async def test_get_agent_generator_by_agent_generator_id(
     for ag_id in ag_ids:
         validate_response(
             test_response=await client.get(f"/api/agent-generators/{ag_id}"),
-            expected_json_schema=AGENT_GENERATOR_JSON_SCHEMA,
+            expected_model=AgentGeneratorModel,
             expected_status_code=200,
         )
 
@@ -96,7 +86,7 @@ async def test_start_agent_generator_by_agent_generator_id(
         else:
             validate_response(
                 test_response=await client.post(f"/api/agent-generators/{ag_id}/start"),
-                expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+                expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,
             )
 
@@ -115,7 +105,7 @@ async def test_start_agent_generator_already_running_returns_409(
             test_response=await admin_client.post(
                 f"/api/agent-generators/{ag_id}/start"
             ),
-            expected_json_schema=AGENT_GENERATOR_ALREADY_RUNNING_ERROR_JSON_SCHEMA,
+            expected_error_code="AGENT_GENERATOR_ALREADY_RUNNING_ERROR",
             expected_status_code=409,
         )
         await admin_client.post(f"/api/agent-generators/{ag_id}/stop")
@@ -139,7 +129,7 @@ async def test_stop_agent_generator_by_agent_generator_id(
             await admin_client.post(f"/api/agent-generators/{ag_id}/start")
             validate_response(
                 test_response=await client.post(f"/api/agent-generators/{ag_id}/stop"),
-                expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+                expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,
             )
             await admin_client.post(f"/api/agent-generators/{ag_id}/stop")
@@ -158,7 +148,7 @@ async def test_stop_agent_generator_not_running_returns_409(
             test_response=await admin_client.post(
                 f"/api/agent-generators/{ag_id}/stop"
             ),
-            expected_json_schema=AGENT_GENERATOR_NOT_RUNNING_ERROR_JSON_SCHEMA,
+            expected_error_code="AGENT_GENERATOR_NOT_RUNNING_ERROR",
             expected_status_code=409,
         )
 
@@ -185,7 +175,7 @@ async def test_cancel_agent_generator_by_agent_generator_id(
                 test_response=await client.post(
                     f"/api/agent-generators/{ag_id}/cancel"
                 ),
-                expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+                expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,
             )
             await admin_client.post(f"/api/agent-generators/{ag_id}/cancel")
@@ -207,7 +197,7 @@ async def test_update_agent_generator_by_agent_generator_id(
                     f"/api/agent-generators/{ag_id}",
                     json={"name": new_name, "description": new_description},
                 ),
-                expected_json_schema=AGENT_GENERATOR_JSON_SCHEMA,
+                expected_model=AgentGeneratorModel,
                 expected_status_code=200,
                 validator_function=lambda r, n=new_name, d=new_description: (
                     r.json()["name"] == n and r.json()["description"] == d
@@ -219,7 +209,7 @@ async def test_update_agent_generator_by_agent_generator_id(
                     f"/api/agent-generators/{ag_id}",
                     json={"name": new_name},
                 ),
-                expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+                expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,
             )
 
@@ -405,7 +395,7 @@ async def test_delete_agent_generator_by_agent_generator_id(
         else:
             validate_response(
                 test_response=await client.delete(f"/api/agent-generators/{ag_id}"),
-                expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+                expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,
             )
             await admin_client.delete(f"/api/agent-generators/{ag_id}")
@@ -424,7 +414,7 @@ async def test_cancel_agent_generator_not_running_returns_409(
             test_response=await admin_client.post(
                 f"/api/agent-generators/{ag_id}/cancel"
             ),
-            expected_json_schema=AGENT_GENERATOR_NOT_RUNNING_ERROR_JSON_SCHEMA,
+            expected_error_code="AGENT_GENERATOR_NOT_RUNNING_ERROR",
             expected_status_code=409,
         )
 
@@ -443,7 +433,7 @@ async def test_update_agent_generator_with_invalid_parameter_name_returns_422(
                 f"/api/agent-generators/{ag_id}",
                 json={"parameters": {"nonexistent_parameter": "value"}},
             ),
-            expected_json_schema=INVALID_AGENT_GENERATOR_PARAMETER_NAME_ERROR_JSON_SCHEMA,
+            expected_error_code="INVALID_AGENT_GENERATOR_PARAMETER_NAME_ERROR",
             expected_status_code=422,
         )
 
@@ -463,7 +453,7 @@ async def test_update_agent_generator_with_invalid_parameter_value_returns_422(
                 # retry_count is an int; passing a string triggers the value error
                 json={"parameters": {"retry_count": "not_an_int"}},
             ),
-            expected_json_schema=INVALID_AGENT_GENERATOR_PARAMETER_VALUE_ERROR_JSON_SCHEMA,
+            expected_error_code="INVALID_AGENT_GENERATOR_PARAMETER_VALUE_ERROR",
             expected_status_code=422,
         )
 
@@ -480,7 +470,7 @@ async def test_delete_running_agent_generator_returns_409(
         await admin_client.post(f"/api/agent-generators/{ag_id}/start")
         validate_response(
             test_response=await admin_client.delete(f"/api/agent-generators/{ag_id}"),
-            expected_json_schema=AGENT_GENERATOR_ALREADY_RUNNING_ERROR_JSON_SCHEMA,
+            expected_error_code="AGENT_GENERATOR_ALREADY_RUNNING_ERROR",
             expected_status_code=409,
         )
         await admin_client.post(f"/api/agent-generators/{ag_id}/stop")

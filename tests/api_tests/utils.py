@@ -1,9 +1,19 @@
 import json
 from collections.abc import Callable
+from typing import Any
 
 import httpx2
-import jsonschema
 import pytest
+from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
+
+from consortium.server.models.error_models import ErrorModel
+
+
+class _ErrorResponse(BaseModel):
+    # Every API error is this envelope; endpoints differ only by `error.code`.
+    model_config = ConfigDict(extra="forbid")
+
+    error: ErrorModel
 
 
 def _format_request_info(test_response: httpx2.Response) -> str:
@@ -21,45 +31,84 @@ def _format_response_body(test_response: httpx2.Response) -> str:
         return test_response.text
 
 
+# The paths of every key in `body` that `declared` lacks. `declared` is the body as its
+# model serializes it, so these are fields the response carries but the model does not.
+def _undeclared_fields(body: Any, declared: Any, path: str = "$") -> list[str]:
+    if isinstance(body, dict) and isinstance(declared, dict):
+        return [
+            undeclared
+            for key, value in body.items()
+            for undeclared in (
+                [f"{path}.{key}"]
+                if key not in declared
+                else _undeclared_fields(value, declared[key], f"{path}.{key}")
+            )
+        ]
+    if isinstance(body, list) and isinstance(declared, list):
+        return [
+            undeclared
+            for index, (item, declared_item) in enumerate(
+                zip(body, declared, strict=True)
+            )
+            for undeclared in _undeclared_fields(
+                item, declared_item, f"{path}[{index}]"
+            )
+        ]
+    return []
+
+
+def _validate_body(test_response: httpx2.Response, model: Any, context: str) -> Any:
+    adapter = TypeAdapter(model)
+    try:
+        parsed = adapter.validate_json(test_response.content)
+    except ValidationError as exc:
+        pytest.fail(f"Response body does not match {model}: {exc}\n{context}")
+    undeclared = _undeclared_fields(
+        test_response.json(), adapter.dump_python(parsed, mode="json")
+    )
+    if undeclared:
+        pytest.fail(
+            f"Response fields {undeclared} are not declared by {model}.\n{context}"
+        )
+    return parsed
+
+
+# Checks a response against the API's contract: its status code, its body against the
+# server's own response model (`expected_model`, e.g. `AgentModel` or
+# `list[AgentModel]`) or, for an error, the error envelope and its `code`. A body field
+# the model does not declare fails the check, so nothing leaks unnoticed.
 def validate_response(
     test_response: httpx2.Response,
-    expected_json_schema: dict | None = None,
+    expected_model: Any = None,
     expected_status_code: int | None = None,
     validator_function: Callable | None = None,
+    expected_error_code: str | None = None,
 ) -> httpx2.Response:
     request_info = _format_request_info(test_response)
     formatted_body = _format_response_body(test_response)
+    context = f"Request: {request_info}\nResponse data:\n{formatted_body}"
 
     if expected_status_code is not None:
         if test_response.status_code != expected_status_code:
             raise AssertionError(
                 f"Failed to assert response status code. Expected status code "
                 f"'{expected_status_code}' but got status code {test_response.status_code}.\n"
-                f"Request: {request_info}\n"
-                f"Response data:\n{formatted_body}"
+                f"{context}"
             )
 
-    if expected_json_schema is not None:
-        try:
-            jsonschema.validate(test_response.json(), expected_json_schema)
-        except jsonschema.exceptions.ValidationError as exc:
-            pytest.fail(
-                f"{exc.message}\n"
-                f"Request: {request_info}\n"
-                f"Response data:\n{formatted_body}"
-            )
-        except Exception as exc:
-            pytest.fail(
-                f"Failed to decode response as JSON. Error: {exc}.\n"
-                f"Request: {request_info}\n"
-                f"Response data:\n{formatted_body}"
-            )
+    if expected_model is not None:
+        _validate_body(test_response, expected_model, context)
+
+    if expected_error_code is not None:
+        error = _validate_body(test_response, _ErrorResponse, context).error
+        assert error.code == expected_error_code, (
+            f"Expected error code '{expected_error_code}' but got '{error.code}'.\n"
+            f"{context}"
+        )
 
     if validator_function is not None:
         assert validator_function(test_response), (
-            f"Failed to assert response with custom validator function.\n"
-            f"Request: {request_info}\n"
-            f"Response data:\n{formatted_body}"
+            f"Failed to assert response with custom validator function.\n{context}"
         )
 
     return test_response
