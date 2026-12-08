@@ -2,7 +2,6 @@ import asyncio
 import json
 import pathlib
 import shutil
-import uuid
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -40,8 +39,6 @@ def release_service():
     return ReleaseService(release_json_file=_CONSORTIUM_ROOT / "data" / "release.json")
 
 
-# Plugins are imported by their path below `consortium_root`, so plugins written by a
-# test use the test's temporary directory as the root.
 def _plugins_service(
     release_service,
     plugins_directory: pathlib.Path,
@@ -63,14 +60,9 @@ def plugins_service(release_service):
     return _plugins_service(release_service, _MOCK_PLUGINS)
 
 
-# A plugins directory importable as a top-level package with a name unique to the test,
-# so the modules of plugins written by different tests never collide in `sys.modules`.
 @pytest.fixture
-def plugins_directory(tmp_path, monkeypatch) -> pathlib.Path:
-    monkeypatch.syspath_prepend(str(tmp_path))
-    directory = tmp_path / f"plugins_{uuid.uuid4().hex}"
-    directory.mkdir()
-    return directory
+def plugins_directory(component_directory) -> pathlib.Path:
+    return component_directory
 
 
 @pytest.fixture

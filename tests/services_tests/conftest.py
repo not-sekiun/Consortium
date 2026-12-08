@@ -1,4 +1,6 @@
 import asyncio
+import pathlib
+import uuid
 from dataclasses import dataclass
 from typing import Any
 
@@ -58,3 +60,15 @@ def make_app_service() -> AppService:
             server_config=ServerConfigModel(local_host="127.0.0.1", local_port=0)
         )
     )
+
+
+# A directory for components a test writes, importable as a top-level package with a
+# name unique to the test so that their modules never collide in `sys.modules`. Loaders
+# import components by their path below `consortium_root`, so services under test take
+# its parent as the root.
+@pytest.fixture
+def component_directory(tmp_path, monkeypatch) -> pathlib.Path:
+    monkeypatch.syspath_prepend(str(tmp_path))
+    directory = tmp_path / f"components_{uuid.uuid4().hex}"
+    directory.mkdir()
+    return directory
