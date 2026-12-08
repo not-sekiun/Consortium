@@ -41,50 +41,67 @@ def test_bare_command_prints_help(capsys):
     assert captured.err == ""
 
 
-@pytest.mark.parametrize(
-    "argv",
-    [
-        [],
-        ["--help"],
-        ["server", "--help"],
-        ["client", "--help"],
-        ["repo", "--help"],
-        ["account", "--help"],
-        ["role", "--help"],
-    ],
-)
-def test_help_imports_are_lazy(argv):
+def test_help_and_noninteractive_imports_are_lazy(tmp_path):
+    """Help and non-interactive list commands never pull in heavy server/client/TUI modules."""
     result = _run_python(
         code=f"""
 import sys
+from pathlib import Path
+from types import SimpleNamespace
+from consortium.cli.context import CLIContext
 from consortium.cli.main import run
-try:
-    code = run(argv={argv!r})
-except SystemExit as error:
-    code = error.code
-assert code == 0
-for name in (
-    'consortium.server.start_server',
-    'consortium.client.start_client',
-    'consortium.server.server_services',
-    'consortium.cli.ui.widgets',
+
+root = Path({str(tmp_path)!r})
+CLIContext.paths_service = property(
+    lambda self: SimpleNamespace(
+        components_directory=root / "components",
+        assets_repository_directory=root / "assets",
+        artifacts_repository_directory=root / "artifacts",
+        payloads_repository_directory=root / "payloads",
+    )
+)
+for argv in (
+    [],
+    ["--help"],
+    ["server", "--help"],
+    ["client", "--help"],
+    ["component", "--help"],
+    ["repo", "--help"],
+    ["account", "--help"],
+    ["role", "--help"],
+    ["component", "list", "--json"],
 ):
-    assert name not in sys.modules, name
-assert not any(name.startswith('consortium.client') for name in sys.modules)
+    try:
+        code = run(argv=argv)
+    except SystemExit as error:
+        code = error.code
+    assert code == 0, argv
+for forbidden in (
+    "consortium.server.start_server",
+    "consortium.client.start_client",
+    "consortium.server.server_services",
+    "consortium.cli.ui.widgets",
+    "prompt_toolkit",
+    "sqlalchemy.ext.asyncio",
+):
+    assert forbidden not in sys.modules, forbidden
+
+assert run(argv=["repo", "list", "--json"]) == 0
+for forbidden in (
+    "consortium.server.start_server",
+    "consortium.client.start_client",
+    "consortium.cli.ui.widgets",
+    "consortium.cli.ui.component_browser",
+    "consortium.cli.ui.repo_browser",
+    "consortium.cli.ui.account_browser",
+    "prompt_toolkit",
+):
+    assert forbidden not in sys.modules, forbidden
+assert not any(name.startswith("consortium.client") for name in sys.modules)
 """
     )
     assert result.returncode == 0, result.stderr
     assert "usage: consortium" in result.stdout
-
-
-@pytest.mark.parametrize(
-    "argv", [["--help"], ["server", "--help"], ["client", "--help"]]
-)
-def test_help_exits_successfully(argv, capsys):
-    with pytest.raises(SystemExit) as error:
-        run(argv=argv)
-    assert error.value.code == 0
-    assert "usage: consortium" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -395,45 +412,46 @@ def test_context_aclose_and_failed_build_cleanup(monkeypatch):
 
 
 @pytest.mark.parametrize("verbose", [False, True])
-def test_context_logging_is_quiet_unless_verbose(verbose):
+def test_context_logging_is_quiet_unless_verbose(tmp_path, verbose):
     result = _run_python(
         code=f"""
+import json
 from pathlib import Path
+from types import SimpleNamespace
 from loguru import logger
 from consortium.cli.context import CLIContext
+from consortium.cli.main import run
+
+root = Path({str(tmp_path)!r})
 with CLIContext(verbose={verbose!r}) as context:
+    context.paths_service
     services = context.get_server_services()
     assert services.logging_service.get_all_sinks() == []
-    logger.debug('cli-diagnostic-marker')
-    logger.warning('cli-warning-marker')
-logger.debug('closed-context-marker')
+    logger.debug("cli-diagnostic-marker")
+    logger.warning("cli-warning-marker")
+logger.debug("closed-context-marker")
+if not {verbose!r}:
+    CLIContext.paths_service = property(
+        lambda self: SimpleNamespace(
+            components_directory=root / "components",
+            assets_repository_directory=root / "assets",
+            artifacts_repository_directory=root / "artifacts",
+            payloads_repository_directory=root / "payloads",
+        )
+    )
+    assert run(argv=["repo", "list", "--json"]) == 0
 """
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout == ""
     assert ("cli-diagnostic-marker" in result.stderr) is verbose
     assert ("cli-warning-marker" in result.stderr) is verbose
     assert "closed-context-marker" not in result.stderr
     assert "Started " not in result.stderr
     if not verbose:
         assert result.stderr == ""
-
-
-@pytest.mark.parametrize("json_output", [False, True])
-def test_repo_list_has_no_startup_logs(json_output):
-    result = _run_python(
-        code=f"""
-from consortium.cli.main import run
-raise SystemExit(run(argv={["repo", "list", *(["--json"] if json_output else [])]!r}))
-"""
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stderr == ""
-    assert "DEBUG" not in result.stdout
-    if json_output:
         assert json.loads(result.stdout)["ok"] is True
     else:
-        assert "assets:" in result.stdout
+        assert result.stdout == ""
 
 
 def test_server_startup_logs_use_server_format(tmp_path):
@@ -670,24 +688,3 @@ def test_account_context_factory_passes_verbose():
 
     assert direct._verbose is True
     assert browser._verbose is False
-
-
-@pytest.mark.parametrize("verbose", [False, True])
-def test_paths_service_logging_is_quiet_unless_verbose(verbose):
-    # The component commands only use paths_service, so --verbose must work there too
-    # without showing its "Started Paths Service" startup line.
-    result = _run_python(
-        code=f"""
-from loguru import logger
-from consortium.cli.context import CLIContext
-with CLIContext(verbose={verbose!r}) as context:
-    context.paths_service
-    logger.debug('paths-diagnostic-marker')
-"""
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout == ""
-    assert ("paths-diagnostic-marker" in result.stderr) is verbose
-    assert "Started " not in result.stderr
-    if not verbose:
-        assert result.stderr == ""

@@ -1,8 +1,6 @@
 import json
 import pathlib
 import shutil
-import subprocess
-import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -882,46 +880,3 @@ def test_browser_exit_keys_with_pipe_input(
                 )
                 == expected
             )
-
-
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["component", "--help"],
-        ["repo", "--help"],
-        ["account", "--help"],
-        ["component", "list", "--json"],
-        ["repo", "list", "--json"],
-    ],
-)
-def test_noninteractive_browser_imports_are_lazy(tmp_path, argv):
-    script = """
-import sys
-from pathlib import Path
-from types import SimpleNamespace
-from consortium.cli.context import CLIContext
-from consortium.cli.main import run
-from consortium.cli.commands import repo
-argv = __import__('json').loads(sys.argv[2])
-root = Path(sys.argv[1])
-if argv[0] == 'component':
-    CLIContext.paths_service = property(lambda self: SimpleNamespace(components_directory=root))
-elif argv[0] == 'repo':
-    repo.CLIContext = lambda **kwargs: CLIContext(server_data_directory=root, **kwargs)
-try:
-    code = run(argv=argv)
-except SystemExit as error:
-    code = error.code
-assert code == 0
-for name in ('consortium.cli.ui.widgets', 'consortium.cli.ui.component_browser', 'consortium.cli.ui.repo_browser', 'consortium.cli.ui.account_browser'):
-    assert name not in sys.modules, name
-if '--help' in argv:
-    assert 'consortium.server.server_services' not in sys.modules
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", script, str(tmp_path), json.dumps(argv)],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert result.returncode == 0, result.stderr
