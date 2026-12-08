@@ -23,15 +23,13 @@ from consortium.server.exceptions.service_exceptions.components_service_exceptio
     InvalidComponentPyProjectFileTOMLError,
     ThirdPartyDependencyNotFoundError,
 )
-from consortium.server.models.server_models import ServerConfigModel
-from consortium.server.services.app_service import AppService
 from consortium.server.services.component_loader_services.event_hook_loader_service import (
     EventHookLoaderService,
 )
 from consortium.server.services.component_loader_services.plugin_loader_service import (
     PluginLoaderService,
 )
-from consortium.server.services.server_config_service import ServerConfigService
+from tests.services_tests.conftest import make_app_service
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
 
 _HERE = pathlib.Path(__file__).parent
@@ -50,17 +48,7 @@ def mock_release_service():
 @pytest.fixture(scope="module")
 def plugin_loader(mock_release_service):
     return PluginLoaderService(
-        app_service=AppService(
-            server_config_service=ServerConfigService(
-                server_config=ServerConfigModel(
-                    local_host="127.0.0.1",
-                    local_port=0,
-                    remote_host_whitelist=[],
-                    remote_host_blacklist=[],
-                    server_header=None,
-                )
-            )
-        ),
+        app_service=make_app_service(),
         plugin_store_service=MagicMock(),
         release_service=mock_release_service,
         paths_service=make_mock_paths_service(consortium_root=_CONSORTIUM_ROOT),
@@ -262,17 +250,7 @@ def test_scan_directory_contains_unexpected_error_per_component(
     # An unexpected error from one component is contained to that component instead of
     # aborting the whole batch scan.
     loader = PluginLoaderService(
-        app_service=AppService(
-            server_config_service=ServerConfigService(
-                server_config=ServerConfigModel(
-                    local_host="127.0.0.1",
-                    local_port=0,
-                    remote_host_whitelist=[],
-                    remote_host_blacklist=[],
-                    server_header=None,
-                )
-            )
-        ),
+        app_service=make_app_service(),
         plugin_store_service=MagicMock(),
         release_service=mock_release_service,
         paths_service=make_mock_paths_service(consortium_root=_CONSORTIUM_ROOT),

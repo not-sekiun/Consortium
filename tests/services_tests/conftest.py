@@ -5,6 +5,9 @@ from typing import Any
 import pytest
 
 from consortium.framework.event_hooks import EventType
+from consortium.server.models.server_models import ServerConfigModel
+from consortium.server.services.app_service import AppService
+from consortium.server.services.server_config_service import ServerConfigService
 
 
 @pytest.fixture(scope="session")
@@ -46,3 +49,12 @@ async def flush_background_tasks() -> None:
     """Yield to the event loop so scheduled background event tasks run."""
     await asyncio.sleep(0)
     await asyncio.sleep(0)
+
+
+def make_app_service() -> AppService:
+    """A real, unprepared AppService on a local config, for services that take one."""
+    return AppService(
+        server_config_service=ServerConfigService(
+            server_config=ServerConfigModel(local_host="127.0.0.1", local_port=0)
+        )
+    )
