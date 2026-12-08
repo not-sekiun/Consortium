@@ -1,11 +1,9 @@
 import asyncio
-import json
 from unittest.mock import AsyncMock
 
 import aiohttp
 import pytest
 
-import consortium.client.client_config as client_config_module
 from consortium.client.client import Client
 from consortium.client.commands.core_commands.client_session import (
     ConnectedSessionCommand,
@@ -150,12 +148,8 @@ async def test_exit_command_leaves_the_session_connected(client_sessions, fake_s
 
 
 async def test_client_exit_disconnects_every_session_even_after_a_logout_failure(
-    client_sessions, fake_server, tmp_path, monkeypatch, capsys
+    client_sessions, fake_server, alias_file, capsys
 ):
-    # The Client reads aliases from the user's data directory by default.
-    aliases = tmp_path / "aliases.json"
-    aliases.write_text(json.dumps({"local_aliases": {}, "global_aliases": {}}))
-    monkeypatch.setattr(client_config_module, "ALIASES_JSON_FILE", aliases)
     # A second session opened before the client exits must be disconnected too.
     other = await connect_session(client_sessions, "other")
     _fail_logout_for(fake_server, "failing")

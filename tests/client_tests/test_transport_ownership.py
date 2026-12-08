@@ -328,7 +328,7 @@ async def test_removing_a_session_whose_logout_fails_still_removes_and_closes_it
 
 class _ListeningInterpreter(BaseConnectedInterpreter):
     # Holds its own event subscription, and records or fails its lifecycle hooks.
-    def __init__(self, session, *, enter_error=None, exit_error=None, commands=()):
+    def __init__(self, session, enter_error=None, exit_error=None, commands=()):
         super().__init__(
             prompt="> ",
             commands=[ExitCommand, *commands],

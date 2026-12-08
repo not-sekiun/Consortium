@@ -9,7 +9,6 @@ from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
-import consortium.client.commands.core_commands.alias as alias_module
 import consortium.client.utils.ui_utils as ui_utils
 from consortium.client.client_session import ClientSession
 from consortium.client.commands.agents_interpreter_commands.agent_task import (
@@ -111,14 +110,12 @@ async def test_confirm_yes_no_yields_to_concurrent_asyncio_tasks():
 
 
 @pytest.fixture
-def alias_file(tmp_path, monkeypatch):
-    path = tmp_path / "aliases.json"
-    path.write_text(
+def alias_file(alias_file):
+    alias_file.write_text(
         json.dumps({"local_aliases": {"my_alias": "help"}, "global_aliases": {}}),
         encoding="utf-8",
     )
-    monkeypatch.setattr(alias_module.client_config, "ALIASES_JSON_FILE", path)
-    return path
+    return alias_file
 
 
 async def test_alias_set_declined_keeps_original_alias_and_file(alias_file):
