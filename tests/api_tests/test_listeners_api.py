@@ -2,17 +2,7 @@ import uuid
 
 import pytest
 
-from tests.api_tests.common_json_response_schemas import (
-    FORBIDDEN_ERROR_JSON_SCHEMA,
-)
-from tests.api_tests.framework_components_json_response_schemas import (
-    ALL_LISTENERS_JSON_SCHEMA,
-    INVALID_LISTENER_PARAMETER_NAME_ERROR_JSON_SCHEMA,
-    INVALID_LISTENER_PARAMETER_VALUE_ERROR_JSON_SCHEMA,
-    LISTENER_ALREADY_RUNNING_ERROR_JSON_SCHEMA,
-    LISTENER_JSON_SCHEMA,
-    LISTENER_NOT_RUNNING_ERROR_JSON_SCHEMA,
-)
+from consortium.server.models.listener_models import ListenerModel
 from tests.api_tests.utils import (
     create_listener_from_template,
     get_all_listener_ids,
@@ -27,7 +17,7 @@ pytestmark = pytest.mark.anyio
 async def test_get_all_listeners(client):
     validate_response(
         test_response=await client.get("/api/listeners/all"),
-        expected_json_schema=ALL_LISTENERS_JSON_SCHEMA,
+        expected_model=list[ListenerModel],
         expected_status_code=200,
     )
 
@@ -38,7 +28,7 @@ async def test_get_listener_by_listener_id(admin_client, client):
     for listener_id in await get_all_listener_ids(admin_client):
         validate_response(
             test_response=await client.get(f"/api/listeners/{listener_id}"),
-            expected_json_schema=LISTENER_JSON_SCHEMA,
+            expected_model=ListenerModel,
             expected_status_code=200,
         )
 
@@ -50,14 +40,14 @@ async def test_start_listener_by_listener_id(admin_client, spectator_client, cli
         for listener_id in await get_all_listener_ids(admin_client):
             validate_response(
                 test_response=await client.post(f"/api/listeners/{listener_id}/start"),
-                expected_json_schema=LISTENER_JSON_SCHEMA,
+                expected_model=ListenerModel,
                 expected_status_code=202,
             )
             validate_response(
                 test_response=await admin_client.post(
                     f"/api/listeners/{listener_id}/stop"
                 ),
-                expected_json_schema=LISTENER_JSON_SCHEMA,
+                expected_model=ListenerModel,
                 expected_status_code=202,
             )
     else:
@@ -66,7 +56,7 @@ async def test_start_listener_by_listener_id(admin_client, spectator_client, cli
                 test_response=await spectator_client.post(
                     f"/api/listeners/{listener_id}/start"
                 ),
-                expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+                expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,
             )
 
@@ -81,7 +71,7 @@ async def test_start_listener_already_running_returns_409(admin_client):
             test_response=await admin_client.post(
                 f"/api/listeners/{listener_id}/start"
             ),
-            expected_json_schema=LISTENER_ALREADY_RUNNING_ERROR_JSON_SCHEMA,
+            expected_error_code="LISTENER_ALREADY_RUNNING_ERROR",
             expected_status_code=409,
         )
         await admin_client.post(f"/api/listeners/{listener_id}/stop")
@@ -95,7 +85,7 @@ async def test_stop_listener_by_listener_id(admin_client, spectator_client, clie
             await admin_client.post(f"/api/listeners/{listener_id}/start")
             validate_response(
                 test_response=await client.post(f"/api/listeners/{listener_id}/stop"),
-                expected_json_schema=LISTENER_JSON_SCHEMA,
+                expected_model=ListenerModel,
                 expected_status_code=202,
             )
     else:
@@ -105,7 +95,7 @@ async def test_stop_listener_by_listener_id(admin_client, spectator_client, clie
                 test_response=await spectator_client.post(
                     f"/api/listeners/{listener_id}/stop"
                 ),
-                expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+                expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,
             )
             await admin_client.post(f"/api/listeners/{listener_id}/stop")
@@ -118,7 +108,7 @@ async def test_stop_listener_not_running_returns_409(admin_client):
     for listener_id in await get_all_listener_ids(admin_client):
         validate_response(
             test_response=await admin_client.post(f"/api/listeners/{listener_id}/stop"),
-            expected_json_schema=LISTENER_NOT_RUNNING_ERROR_JSON_SCHEMA,
+            expected_error_code="LISTENER_NOT_RUNNING_ERROR",
             expected_status_code=409,
         )
 
@@ -131,7 +121,7 @@ async def test_cancel_listener_by_listener_id(admin_client, spectator_client, cl
             await admin_client.post(f"/api/listeners/{listener_id}/start")
             validate_response(
                 test_response=await client.post(f"/api/listeners/{listener_id}/cancel"),
-                expected_json_schema=LISTENER_JSON_SCHEMA,
+                expected_model=ListenerModel,
                 expected_status_code=202,
             )
     else:
@@ -141,7 +131,7 @@ async def test_cancel_listener_by_listener_id(admin_client, spectator_client, cl
                 test_response=await spectator_client.post(
                     f"/api/listeners/{listener_id}/cancel"
                 ),
-                expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+                expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,
             )
             await admin_client.post(f"/api/listeners/{listener_id}/cancel")
@@ -161,12 +151,12 @@ async def test_update_listener_by_listener_id(admin_client, spectator_client, cl
                     f"/api/listeners/{listener_id}",
                     json={"name": new_name, "description": new_description},
                 ),
-                expected_json_schema=LISTENER_JSON_SCHEMA,
+                expected_model=ListenerModel,
                 expected_status_code=200,
             )
             validate_response(
                 test_response=await client.get(f"/api/listeners/{listener_id}"),
-                expected_json_schema=LISTENER_JSON_SCHEMA,
+                expected_model=ListenerModel,
                 expected_status_code=200,
                 validator_function=lambda r: (
                     r.json()["name"] == new_name
@@ -180,7 +170,7 @@ async def test_update_listener_by_listener_id(admin_client, spectator_client, cl
                     f"/api/listeners/{listener_id}",
                     json={"name": new_name},
                 ),
-                expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+                expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,
             )
 
@@ -409,7 +399,7 @@ async def test_delete_listener_by_listener_id(admin_client, spectator_client, cl
                 test_response=await spectator_client.delete(
                     f"/api/listeners/{listener_id}"
                 ),
-                expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+                expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,
             )
             await admin_client.delete(f"/api/listeners/{listener_id}")
@@ -424,7 +414,7 @@ async def test_cancel_listener_not_running_returns_409(admin_client):
             test_response=await admin_client.post(
                 f"/api/listeners/{listener_id}/cancel"
             ),
-            expected_json_schema=LISTENER_NOT_RUNNING_ERROR_JSON_SCHEMA,
+            expected_error_code="LISTENER_NOT_RUNNING_ERROR",
             expected_status_code=409,
         )
 
@@ -439,7 +429,7 @@ async def test_update_listener_with_invalid_parameter_name_returns_422(admin_cli
                 f"/api/listeners/{listener_id}",
                 json={"parameters": {"nonexistent_parameter": "value"}},
             ),
-            expected_json_schema=INVALID_LISTENER_PARAMETER_NAME_ERROR_JSON_SCHEMA,
+            expected_error_code="INVALID_LISTENER_PARAMETER_NAME_ERROR",
             expected_status_code=422,
         )
 
@@ -455,7 +445,7 @@ async def test_update_listener_with_invalid_parameter_value_returns_422(admin_cl
                 # timeout is an int; passing a string triggers the value error
                 json={"parameters": {"timeout": "not_an_int"}},
             ),
-            expected_json_schema=INVALID_LISTENER_PARAMETER_VALUE_ERROR_JSON_SCHEMA,
+            expected_error_code="INVALID_LISTENER_PARAMETER_VALUE_ERROR",
             expected_status_code=422,
         )
 
@@ -468,7 +458,7 @@ async def test_delete_running_listener_returns_409(admin_client):
         await admin_client.post(f"/api/listeners/{listener_id}/start")
         validate_response(
             test_response=await admin_client.delete(f"/api/listeners/{listener_id}"),
-            expected_json_schema=LISTENER_ALREADY_RUNNING_ERROR_JSON_SCHEMA,
+            expected_error_code="LISTENER_ALREADY_RUNNING_ERROR",
             expected_status_code=409,
         )
         await admin_client.post(f"/api/listeners/{listener_id}/stop")

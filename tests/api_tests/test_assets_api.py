@@ -3,15 +3,7 @@ import zipfile
 
 import pytest
 
-from tests.api_tests.common_json_response_schemas import (
-    BAD_REQUEST_ERROR_JSON_SCHEMA,
-    FORBIDDEN_ERROR_JSON_SCHEMA,
-)
-from tests.api_tests.framework_components_json_response_schemas import (
-    ASSET_JSON_SCHEMA,
-    DIRECTORY_ARCHIVE_FORMAT_NOT_SPECIFIED_ERROR_JSON_SCHEMA,
-    DIRECTORY_FILE_NOT_ARCHIVE_ERROR_JSON_SCHEMA,
-)
+from consortium.server.models.repository_models import AssetModel
 from tests.api_tests.utils import validate_response
 
 pytestmark = pytest.mark.anyio
@@ -34,7 +26,7 @@ async def test_upload_asset_requires_admin_or_operator(spectator_client):
             "/api/assets/upload",
             files={"file": ("test.txt", io.BytesIO(b"test"), "text/plain")},
         ),
-        expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+        expected_error_code="FORBIDDEN_ERROR",
         expected_status_code=403,
     )
 
@@ -47,7 +39,7 @@ async def test_upload_file_asset_returns_200_and_preserves_filename(admin_client
     )
     validate_response(
         test_response=response,
-        expected_json_schema=ASSET_JSON_SCHEMA,
+        expected_model=AssetModel,
         expected_status_code=200,
     )
     body = response.json()
@@ -111,22 +103,22 @@ async def test_download_file_asset_sanitizes_a_name_carrying_path_separators(
 
 
 @pytest.mark.parametrize(
-    ("filename", "content_type", "expected_schema"),
+    ("filename", "content_type", "expected_error_code"),
     [
         (
             "testfile",
             "application/octet-stream",
-            DIRECTORY_ARCHIVE_FORMAT_NOT_SPECIFIED_ERROR_JSON_SCHEMA,
+            "REPOSITORY_DIRECTORY_ARCHIVE_FILE_FORMAT_NOT_SPECIFIED_ERROR",
         ),
         (
             "testfile.txt",
             "text/plain",
-            DIRECTORY_FILE_NOT_ARCHIVE_ERROR_JSON_SCHEMA,
+            "REPOSITORY_DIRECTORY_FILE_NOT_ARCHIVE_FILE_ERROR",
         ),
     ],
 )
 async def test_upload_directory_asset_rejects_non_archive_filenames_with_415(
-    admin_client, filename, content_type, expected_schema
+    admin_client, filename, content_type, expected_error_code
 ):
     validate_response(
         test_response=await admin_client.post(
@@ -134,7 +126,7 @@ async def test_upload_directory_asset_rejects_non_archive_filenames_with_415(
             data={"is_directory": "true"},
             files={"file": (filename, io.BytesIO(b"archive content"), content_type)},
         ),
-        expected_json_schema=expected_schema,
+        expected_error_code=expected_error_code,
         expected_status_code=415,
     )
 
@@ -151,6 +143,6 @@ async def test_upload_asset_with_malformed_multipart_returns_400_and_is_document
             headers={"Content-Type": "multipart/form-data"},
             content=b"not-a-valid-multipart-body",
         ),
-        expected_json_schema=BAD_REQUEST_ERROR_JSON_SCHEMA,
+        expected_error_code="BAD_REQUEST_ERROR",
         expected_status_code=400,
     )

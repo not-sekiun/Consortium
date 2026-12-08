@@ -1,14 +1,6 @@
 import pytest
 
-from tests.api_tests.common_json_response_schemas import (
-    FORBIDDEN_ERROR_JSON_SCHEMA,
-    INVALID_UUID_ERROR_JSON_SCHEMA,
-)
-from tests.api_tests.framework_components_json_response_schemas import (
-    ALL_USERS_JSON_SCHEMA,
-    USER_JSON_SCHEMA,
-    USER_NOT_FOUND_ERROR_JSON_SCHEMA,
-)
+from consortium.server.models.user_models import UserModel
 from tests.api_tests.utils import validate_response
 
 pytestmark = pytest.mark.anyio
@@ -17,7 +9,7 @@ pytestmark = pytest.mark.anyio
 async def test_get_own_user(client):
     validate_response(
         test_response=await client.get("/api/users/me"),
-        expected_json_schema=USER_JSON_SCHEMA,
+        expected_model=UserModel,
         expected_status_code=200,
     )
 
@@ -26,7 +18,7 @@ async def test_get_all_users(client):
     """All roles can GET /api/users/all."""
     validate_response(
         test_response=await client.get("/api/users/all"),
-        expected_json_schema=ALL_USERS_JSON_SCHEMA,
+        expected_model=list[UserModel],
         expected_status_code=200,
     )
 
@@ -39,13 +31,13 @@ async def test_get_user_by_user_id(admin_client, client):
     for user_id in all_user_ids:
         validate_response(
             test_response=await client.get(f"/api/users/{user_id}"),
-            expected_json_schema=USER_JSON_SCHEMA,
+            expected_model=UserModel,
             expected_status_code=200,
         )
     # Non-UUID4 string: 422 (UUID validation fires before auth)
     validate_response(
         test_response=await client.get("/api/users/invalid-user-id"),
-        expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
+        expected_error_code="INVALID_UUID_ERROR",
         expected_status_code=422,
     )
     # Valid UUID4 that does not exist: 404
@@ -53,7 +45,7 @@ async def test_get_user_by_user_id(admin_client, client):
         test_response=await client.get(
             "/api/users/00000000-0000-4000-8000-000000000050"
         ),
-        expected_json_schema=USER_NOT_FOUND_ERROR_JSON_SCHEMA,
+        expected_error_code="USER_NOT_FOUND_ERROR",
         expected_status_code=404,
     )
 
@@ -67,7 +59,7 @@ async def test_update_own_display_name(client):
             "/api/users/me",
             json={"display_name": "Updated Display Name"},
         ),
-        expected_json_schema=USER_JSON_SCHEMA,
+        expected_model=UserModel,
         expected_status_code=200,
     )
     assert updated.json()["display_name"] == "Updated Display Name"
@@ -77,7 +69,7 @@ async def test_update_own_display_name(client):
             "/api/users/me",
             json={"display_name": original_display_name},
         ),
-        expected_json_schema=USER_JSON_SCHEMA,
+        expected_model=UserModel,
         expected_status_code=200,
     )
 
@@ -97,7 +89,7 @@ async def test_update_user_display_name_by_user_id(
                 f"/api/users/{target_user_id}",
                 json={"display_name": "Admin Updated Name"},
             ),
-            expected_json_schema=USER_JSON_SCHEMA,
+            expected_model=UserModel,
             expected_status_code=200,
         )
         assert updated.json()["display_name"] == "Admin Updated Name"
@@ -107,7 +99,7 @@ async def test_update_user_display_name_by_user_id(
                 f"/api/users/{target_user_id}",
                 json={"display_name": original_display_name},
             ),
-            expected_json_schema=USER_JSON_SCHEMA,
+            expected_model=UserModel,
             expected_status_code=200,
         )
 
@@ -117,7 +109,7 @@ async def test_update_user_display_name_by_user_id(
                 "/api/users/invalid-user-id",
                 json={"display_name": "Should Fail"},
             ),
-            expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
+            expected_error_code="INVALID_UUID_ERROR",
             expected_status_code=422,
         )
         # Valid UUID4 that does not exist: 404
@@ -126,7 +118,7 @@ async def test_update_user_display_name_by_user_id(
                 "/api/users/00000000-0000-4000-8000-000000000051",
                 json={"display_name": "Should Fail"},
             ),
-            expected_json_schema=USER_NOT_FOUND_ERROR_JSON_SCHEMA,
+            expected_error_code="USER_NOT_FOUND_ERROR",
             expected_status_code=404,
         )
     else:
@@ -135,7 +127,7 @@ async def test_update_user_display_name_by_user_id(
                 f"/api/users/{target_user_id}",
                 json={"display_name": "Should Fail"},
             ),
-            expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+            expected_error_code="FORBIDDEN_ERROR",
             expected_status_code=403,
         )
         # Non-UUID4 string: 403 (permission check fires before UUID validation)
@@ -144,7 +136,7 @@ async def test_update_user_display_name_by_user_id(
                 "/api/users/invalid-user-id",
                 json={"display_name": "Should Fail"},
             ),
-            expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+            expected_error_code="FORBIDDEN_ERROR",
             expected_status_code=403,
         )
         # Valid UUID4 that does not exist: 403 for low-privilege users (auth runs first)
@@ -153,6 +145,6 @@ async def test_update_user_display_name_by_user_id(
                 "/api/users/00000000-0000-4000-8000-000000000051",
                 json={"display_name": "Should Fail"},
             ),
-            expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+            expected_error_code="FORBIDDEN_ERROR",
             expected_status_code=403,
         )

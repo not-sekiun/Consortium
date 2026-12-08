@@ -10,20 +10,7 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
 from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
     UserAccountIDNotFoundError,
 )
-from tests.api_tests.common_json_response_schemas import (
-    FORBIDDEN_ERROR_JSON_SCHEMA,
-    INVALID_UUID_ERROR_JSON_SCHEMA,
-)
-from tests.api_tests.framework_components_json_response_schemas import (
-    ALL_USER_ACCOUNTS_JSON_SCHEMA,
-    EMPTY_USER_ACCOUNT_PASSWORD_ERROR_JSON_SCHEMA,
-    EMPTY_USER_ACCOUNT_USERNAME_ERROR_JSON_SCHEMA,
-    INVALID_USER_ACCOUNT_ROLE_ERROR_JSON_SCHEMA,
-    USER_ACCOUNT_AUTHENTICATION_ERROR_JSON_SCHEMA,
-    USER_ACCOUNT_JSON_SCHEMA,
-    USER_ACCOUNT_NOT_FOUND_ERROR_JSON_SCHEMA,
-    USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR_JSON_SCHEMA,
-)
+from consortium.server.models.user_account_models import UserAccountModel
 from tests.api_tests.utils import get_all_user_account_ids, validate_response
 
 pytestmark = pytest.mark.anyio
@@ -48,14 +35,14 @@ async def test_create_user_account(admin_client, role_ids, test_user_account):
                 "role_id": role_ids[test_user_account[2]],
             },
         ),
-        expected_json_schema=USER_ACCOUNT_JSON_SCHEMA,
+        expected_model=UserAccountModel,
         expected_status_code=201,
     ).json()
     validate_response(
         test_response=await admin_client.get(
             f"/api/user-accounts/{user_account['user_account_id']}",
         ),
-        expected_json_schema=USER_ACCOUNT_JSON_SCHEMA,
+        expected_model=UserAccountModel,
         expected_status_code=200,
         validator_function=lambda r, u=test_user_account: (
             r.json()["username"] == u[0]
@@ -78,7 +65,7 @@ async def test_create_user_account_requires_admin(
                     "role_id": role_ids["OPERATOR"],
                 },
             ),
-            expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+            expected_error_code="FORBIDDEN_ERROR",
             expected_status_code=403,
         )
 
@@ -94,7 +81,7 @@ async def test_create_user_account_with_duplicate_username(admin_client, role_id
                 "role_id": role_ids["OPERATOR"],
             },
         ),
-        expected_json_schema=USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR_JSON_SCHEMA,
+        expected_error_code="USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR",
         expected_status_code=409,
     )
 
@@ -102,7 +89,7 @@ async def test_create_user_account_with_duplicate_username(admin_client, role_id
 async def test_get_own_user_account(client):
     validate_response(
         test_response=await client.get("/api/user-accounts/me"),
-        expected_json_schema=USER_ACCOUNT_JSON_SCHEMA,
+        expected_model=UserAccountModel,
         expected_status_code=200,
     )
 
@@ -113,13 +100,13 @@ async def test_get_user_account_by_user_account_id(admin_client, client):
         for ua_id in all_ids:
             validate_response(
                 test_response=await client.get(f"/api/user-accounts/{ua_id}"),
-                expected_json_schema=USER_ACCOUNT_JSON_SCHEMA,
+                expected_model=UserAccountModel,
                 expected_status_code=200,
             )
         # Non-UUID4 string: 422
         validate_response(
             test_response=await client.get("/api/user-accounts/not-a-valid-uuid"),
-            expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
+            expected_error_code="INVALID_UUID_ERROR",
             expected_status_code=422,
         )
         # Valid UUID4 that does not exist: 404
@@ -127,20 +114,20 @@ async def test_get_user_account_by_user_account_id(admin_client, client):
             test_response=await client.get(
                 "/api/user-accounts/00000000-0000-4000-8000-000000000070"
             ),
-            expected_json_schema=USER_ACCOUNT_NOT_FOUND_ERROR_JSON_SCHEMA,
+            expected_error_code="USER_ACCOUNT_NOT_FOUND_ERROR",
             expected_status_code=404,
         )
     else:
         for ua_id in all_ids:
             validate_response(
                 test_response=await client.get(f"/api/user-accounts/{ua_id}"),
-                expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+                expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,
             )
         # Non-UUID4 string: 403 (auth fires before UUID validation)
         validate_response(
             test_response=await client.get("/api/user-accounts/not-a-valid-uuid"),
-            expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+            expected_error_code="FORBIDDEN_ERROR",
             expected_status_code=403,
         )
 
@@ -149,13 +136,13 @@ async def test_get_all_user_accounts(admin_client, client):
     if client == admin_client:
         validate_response(
             test_response=await client.get("/api/user-accounts/all"),
-            expected_json_schema=ALL_USER_ACCOUNTS_JSON_SCHEMA,
+            expected_model=list[UserAccountModel],
             expected_status_code=200,
         )
     else:
         validate_response(
             test_response=await client.get("/api/user-accounts/all"),
-            expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+            expected_error_code="FORBIDDEN_ERROR",
             expected_status_code=403,
         )
 
@@ -172,7 +159,7 @@ async def test_update_user_account_username_by_user_account_id(admin_client, cli
                 f"/api/user-accounts/{user_account_id}",
                 json={"username": new_username},
             ),
-            expected_json_schema=USER_ACCOUNT_JSON_SCHEMA,
+            expected_model=UserAccountModel,
             expected_status_code=200,
             validator_function=lambda r: r.json()["username"] == new_username,
         )
@@ -182,7 +169,7 @@ async def test_update_user_account_username_by_user_account_id(admin_client, cli
                 f"/api/user-accounts/{user_account_id}",
                 json={"username": new_username},
             ),
-            expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+            expected_error_code="FORBIDDEN_ERROR",
             expected_status_code=403,
         )
 
@@ -199,7 +186,7 @@ async def test_update_user_account_password_by_user_account_id(admin_client, cli
                 f"/api/user-accounts/{user_account_id}",
                 json={"password": new_password},
             ),
-            expected_json_schema=USER_ACCOUNT_JSON_SCHEMA,
+            expected_model=UserAccountModel,
             expected_status_code=200,
             validator_function=lambda r: r.json()["password"] == new_password,
         )
@@ -209,7 +196,7 @@ async def test_update_user_account_password_by_user_account_id(admin_client, cli
                 f"/api/user-accounts/{user_account_id}",
                 json={"password": new_password},
             ),
-            expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+            expected_error_code="FORBIDDEN_ERROR",
             expected_status_code=403,
         )
 
@@ -229,7 +216,7 @@ async def test_update_user_account_role_by_user_account_id(
                 f"/api/user-accounts/{user_account_id}",
                 json={"role_id": role_ids[new_role]},
             ),
-            expected_json_schema=USER_ACCOUNT_JSON_SCHEMA,
+            expected_model=UserAccountModel,
             expected_status_code=200,
             validator_function=lambda r: r.json()["role"]["name"] == new_role,
         )
@@ -239,7 +226,7 @@ async def test_update_user_account_role_by_user_account_id(
                 f"/api/user-accounts/{user_account_id}",
                 json={"role_id": role_ids[new_role]},
             ),
-            expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+            expected_error_code="FORBIDDEN_ERROR",
             expected_status_code=403,
         )
 
@@ -264,7 +251,7 @@ async def test_update_user_account_by_user_account_id(admin_client, client, role
                         "role_id": role_ids[new_role],
                     },
                 ),
-                expected_json_schema=USER_ACCOUNT_JSON_SCHEMA,
+                expected_model=UserAccountModel,
                 expected_status_code=200,
                 validator_function=lambda r, u=new_username, p=new_password, ro=new_role: (
                     r.json()["username"] == u
@@ -284,7 +271,7 @@ async def test_update_user_account_by_user_account_id(admin_client, client, role
                         "role_id": role_ids["OPERATOR"],
                     },
                 ),
-                expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+                expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,
             )
 
@@ -309,7 +296,7 @@ async def test_update_own_user_account(admin_client, operator_client, client):
                     },
                 },
             ),
-            expected_json_schema=USER_ACCOUNT_JSON_SCHEMA,
+            expected_model=UserAccountModel,
             expected_status_code=200,
             validator_function=lambda r: r.json()["username"] == new_username,
         )
@@ -320,7 +307,7 @@ async def test_update_own_user_account(admin_client, operator_client, client):
                 "/api/user-accounts/me",
                 json={"username": new_username},
             ),
-            expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+            expected_error_code="FORBIDDEN_ERROR",
             expected_status_code=403,
         )
 
@@ -338,7 +325,7 @@ async def test_update_own_user_account_wrong_old_password(admin_client):
                 }
             },
         ),
-        expected_json_schema=USER_ACCOUNT_AUTHENTICATION_ERROR_JSON_SCHEMA,
+        expected_error_code="USER_ACCOUNT_AUTHENTICATION_ERROR",
         expected_status_code=403,
     )
 
@@ -358,7 +345,7 @@ async def test_delete_user_account_by_user_account_id(admin_client, client):
             )
             validate_response(
                 test_response=await client.get(f"/api/user-accounts/{ua_id}"),
-                expected_json_schema=USER_ACCOUNT_NOT_FOUND_ERROR_JSON_SCHEMA,
+                expected_error_code="USER_ACCOUNT_NOT_FOUND_ERROR",
                 expected_status_code=404,
             )
         # Deleting the caller's own account revokes their session immediately.
@@ -375,7 +362,7 @@ async def test_delete_user_account_by_user_account_id(admin_client, client):
         for ua_id in all_ids:
             validate_response(
                 test_response=await client.delete(f"/api/user-accounts/{ua_id}"),
-                expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+                expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,
             )
 
@@ -391,7 +378,7 @@ async def test_create_user_account_with_empty_username(admin_client, role_ids):
                 "role_id": role_ids["OPERATOR"],
             },
         ),
-        expected_json_schema=EMPTY_USER_ACCOUNT_USERNAME_ERROR_JSON_SCHEMA,
+        expected_error_code="EMPTY_USER_ACCOUNT_USERNAME_ERROR",
         expected_status_code=422,
     )
 
@@ -407,7 +394,7 @@ async def test_create_user_account_with_empty_password(admin_client, role_ids):
                 "role_id": role_ids["OPERATOR"],
             },
         ),
-        expected_json_schema=EMPTY_USER_ACCOUNT_PASSWORD_ERROR_JSON_SCHEMA,
+        expected_error_code="EMPTY_USER_ACCOUNT_PASSWORD_ERROR",
         expected_status_code=422,
     )
 
@@ -420,7 +407,7 @@ async def test_create_user_account_with_unknown_role_id(admin_client):
             "/api/user-accounts",
             json={"username": "newuser", "password": "somepass", "role_id": role_id},
         ),
-        expected_json_schema=INVALID_USER_ACCOUNT_ROLE_ERROR_JSON_SCHEMA,
+        expected_error_code="INVALID_USER_ACCOUNT_ROLE_ERROR",
         expected_status_code=422,
         validator_function=lambda r: (
             r.json()["error"]["detail"] == {"role_id": role_id}
@@ -440,7 +427,7 @@ async def test_update_user_account_with_unknown_role_id(admin_client, operator_c
             f"/api/user-accounts/{operator_account['user_account_id']}",
             json={"username": "renamed", "role_id": str(uuid.uuid4())},
         ),
-        expected_json_schema=INVALID_USER_ACCOUNT_ROLE_ERROR_JSON_SCHEMA,
+        expected_error_code="INVALID_USER_ACCOUNT_ROLE_ERROR",
         expected_status_code=422,
     )
     assert (await operator_client.get("/api/user-accounts/me")).json() == (
@@ -455,7 +442,7 @@ async def test_update_own_user_account_with_empty_username(admin_client):
             "/api/user-accounts/me",
             json={"username": ""},
         ),
-        expected_json_schema=EMPTY_USER_ACCOUNT_USERNAME_ERROR_JSON_SCHEMA,
+        expected_error_code="EMPTY_USER_ACCOUNT_USERNAME_ERROR",
         expected_status_code=422,
     )
 
@@ -467,7 +454,7 @@ async def test_update_own_user_account_with_empty_new_password(admin_client):
             "/api/user-accounts/me",
             json={"password": {"old_password": "admin", "new_password": ""}},
         ),
-        expected_json_schema=EMPTY_USER_ACCOUNT_PASSWORD_ERROR_JSON_SCHEMA,
+        expected_error_code="EMPTY_USER_ACCOUNT_PASSWORD_ERROR",
         expected_status_code=422,
     )
 
@@ -479,7 +466,7 @@ async def test_update_own_user_account_with_duplicate_username(admin_client):
             "/api/user-accounts/me",
             json={"username": "operator"},
         ),
-        expected_json_schema=USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR_JSON_SCHEMA,
+        expected_error_code="USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR",
         expected_status_code=409,
     )
 
@@ -492,7 +479,7 @@ async def test_update_user_account_by_id_with_empty_username(admin_client):
             f"/api/user-accounts/{user_account['user_account_id']}",
             json={"username": ""},
         ),
-        expected_json_schema=EMPTY_USER_ACCOUNT_USERNAME_ERROR_JSON_SCHEMA,
+        expected_error_code="EMPTY_USER_ACCOUNT_USERNAME_ERROR",
         expected_status_code=422,
     )
 
@@ -505,7 +492,7 @@ async def test_update_user_account_by_id_with_empty_password(admin_client):
             f"/api/user-accounts/{user_account['user_account_id']}",
             json={"password": ""},
         ),
-        expected_json_schema=EMPTY_USER_ACCOUNT_PASSWORD_ERROR_JSON_SCHEMA,
+        expected_error_code="EMPTY_USER_ACCOUNT_PASSWORD_ERROR",
         expected_status_code=422,
     )
 
@@ -518,7 +505,7 @@ async def test_update_user_account_by_id_with_duplicate_username(admin_client):
             f"/api/user-accounts/{user_account['user_account_id']}",
             json={"username": "operator"},
         ),
-        expected_json_schema=USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR_JSON_SCHEMA,
+        expected_error_code="USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR",
         expected_status_code=409,
     )
 

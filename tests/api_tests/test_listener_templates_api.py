@@ -1,17 +1,6 @@
 import pytest
 
-from tests.api_tests.common_json_response_schemas import (
-    FORBIDDEN_ERROR_JSON_SCHEMA,
-    INVALID_UUID_ERROR_JSON_SCHEMA,
-)
-from tests.api_tests.framework_components_json_response_schemas import (
-    ALL_LISTENER_TEMPLATES_JSON_SCHEMA,
-    LISTENER_TEMPLATE_JSON_SCHEMA,
-    LISTENER_TEMPLATE_NOT_FOUND_ERROR_JSON_SCHEMA,
-    LISTENER_TEMPLATE_OPTION_NOT_FOUND_ERROR_JSON_SCHEMA,
-    MISSING_REQUIRED_OPTION_ERROR_JSON_SCHEMA,
-    OPTION_VALUE_ERROR_JSON_SCHEMA,
-)
+from consortium.server.models.listener_template_models import ListenerTemplateModel
 from tests.api_tests.utils import (
     build_create_request_body,
     create_listener_from_template,
@@ -25,7 +14,7 @@ pytestmark = pytest.mark.anyio
 async def test_get_all_listener_templates(client):
     validate_response(
         test_response=await client.get("/api/listener-templates/all"),
-        expected_json_schema=ALL_LISTENER_TEMPLATES_JSON_SCHEMA,
+        expected_model=list[ListenerTemplateModel],
         expected_status_code=200,
     )
 
@@ -34,7 +23,7 @@ async def test_get_listener_template_by_listener_template_id(admin_client, clien
     for template_id in await get_all_listener_template_ids(admin_client):
         validate_response(
             test_response=await client.get(f"/api/listener-templates/{template_id}"),
-            expected_json_schema=LISTENER_TEMPLATE_JSON_SCHEMA,
+            expected_model=ListenerTemplateModel,
             expected_status_code=200,
         )
 
@@ -43,7 +32,7 @@ async def test_get_listener_template_by_listener_template_id(admin_client, clien
         test_response=await client.get(
             "/api/listener-templates/invalid-listener-template-id"
         ),
-        expected_json_schema=INVALID_UUID_ERROR_JSON_SCHEMA,
+        expected_error_code="INVALID_UUID_ERROR",
         expected_status_code=422,
     )
     # Valid UUID4 that does not exist: 404
@@ -51,7 +40,7 @@ async def test_get_listener_template_by_listener_template_id(admin_client, clien
         test_response=await client.get(
             "/api/listener-templates/00000000-0000-4000-8000-000000000061"
         ),
-        expected_json_schema=LISTENER_TEMPLATE_NOT_FOUND_ERROR_JSON_SCHEMA,
+        expected_error_code="LISTENER_TEMPLATE_NOT_FOUND_ERROR",
         expected_status_code=404,
     )
 
@@ -60,7 +49,7 @@ async def test_get_listener_template_by_listener_template_id(admin_client, clien
 async def test_create_listener_through_listener_template(
     admin_client, spectator_client, client, mock_listener_template_ids
 ):
-    from tests.api_tests.test_listeners_api import LISTENER_JSON_SCHEMA
+    from tests.api_tests.test_listeners_api import ListenerModel
 
     for template_id in mock_listener_template_ids:
         template = (
@@ -76,7 +65,7 @@ async def test_create_listener_through_listener_template(
                     f"/api/listener-templates/{template_id}",
                     json=build_create_request_body(options=options_payload),
                 ),
-                expected_json_schema=LISTENER_JSON_SCHEMA,
+                expected_model=ListenerModel,
                 expected_status_code=201,
             )
         else:
@@ -85,7 +74,7 @@ async def test_create_listener_through_listener_template(
                     f"/api/listener-templates/{template_id}",
                     json=build_create_request_body(options=options_payload),
                 ),
-                expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+                expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,
             )
 
@@ -111,7 +100,11 @@ async def test_create_listener_with_missing_required_option(
                     f"/api/listener-templates/{template_id}",
                     json=build_create_request_body(options=params),
                 ),
-                expected_json_schema=MISSING_REQUIRED_OPTION_ERROR_JSON_SCHEMA,
+                expected_error_code="MISSING_REQUIRED_LISTENER_TEMPLATE_OPTION_ERROR",
+                validator_function=lambda r: (
+                    r.json()["error"]["detail"].keys()
+                    >= {"listener_template_str", "option_str"}
+                ),
                 expected_status_code=422,
             )
 
@@ -143,7 +136,11 @@ async def test_create_listener_with_invalid_option_value_type(
                         f"/api/listener-templates/{template_id}",
                         json=build_create_request_body(options=invalid_params),
                     ),
-                    expected_json_schema=OPTION_VALUE_ERROR_JSON_SCHEMA,
+                    expected_error_code="LISTENER_TEMPLATE_OPTION_VALUE_VALIDATION_ERROR",
+                    validator_function=lambda r: (
+                        r.json()["error"]["detail"].keys()
+                        >= {"option_str", "option_value", "error_message"}
+                    ),
                     expected_status_code=422,
                 )
                 break
@@ -167,7 +164,7 @@ async def test_create_listener_with_unknown_option_key_returns_422(
                 f"/api/listener-templates/{template_id}",
                 json=build_create_request_body(options=params),
             ),
-            expected_json_schema=LISTENER_TEMPLATE_OPTION_NOT_FOUND_ERROR_JSON_SCHEMA,
+            expected_error_code="LISTENER_TEMPLATE_OPTION_NOT_FOUND_ERROR",
             expected_status_code=422,
         )
 

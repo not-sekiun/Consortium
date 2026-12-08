@@ -7,12 +7,9 @@ import httpx2
 import pytest
 
 from consortium.framework.event_hooks.event_type import EventType
+from consortium.server.models.websocket_ticket_models import WebsocketTicketModel
 from consortium.server.services.websocket_tickets_service import (
     TICKET_TIME_TO_LIVE_SECONDS,
-)
-from tests.api_tests.common_json_response_schemas import FORBIDDEN_ERROR_JSON_SCHEMA
-from tests.api_tests.framework_components_json_response_schemas import (
-    WEBSOCKET_TICKET_JSON_SCHEMA,
 )
 from tests.api_tests.utils import validate_response
 from tests.api_tests.websocket_helpers import (
@@ -240,7 +237,7 @@ async def test_use_events_websocket_permission_enforced_on_ticket_and_handshake(
 ):
     validate_response(
         test_response=await spectator_client.post(_TICKET_PATH),
-        expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+        expected_error_code="FORBIDDEN_ERROR",
         expected_status_code=403,
     )
 
@@ -263,7 +260,7 @@ async def test_issued_ticket_reports_service_ttl_and_openapi_operation_id(
 ):
     response = validate_response(
         test_response=await admin_client.post(_TICKET_PATH),
-        expected_json_schema=WEBSOCKET_TICKET_JSON_SCHEMA,
+        expected_model=WebsocketTicketModel,
         expected_status_code=200,
     )
     assert response.json()["time_to_live_seconds"] == TICKET_TIME_TO_LIVE_SECONDS

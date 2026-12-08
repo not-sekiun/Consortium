@@ -2,24 +2,19 @@ import io
 
 import pytest
 
-from tests.api_tests.common_json_response_schemas import FORBIDDEN_ERROR_JSON_SCHEMA
-from tests.api_tests.framework_components_json_response_schemas import (
-    ALL_ARTIFACTS_JSON_SCHEMA,
-    ALL_ASSETS_JSON_SCHEMA,
-    ALL_PAYLOADS_JSON_SCHEMA,
-    ARTIFACT_JSON_SCHEMA,
-    ASSET_JSON_SCHEMA,
-    PAYLOAD_JSON_SCHEMA,
-    RESOURCE_NOT_FOUND_ERROR_JSON_SCHEMA,
+from consortium.server.models.repository_models import (
+    ArtifactModel,
+    AssetModel,
+    PayloadModel,
 )
 from tests.api_tests.utils import validate_response
 
 pytestmark = pytest.mark.anyio
 
 _RESOURCE_SPECS = [
-    ("assets", ALL_ASSETS_JSON_SCHEMA, ASSET_JSON_SCHEMA),
-    ("artifacts", ALL_ARTIFACTS_JSON_SCHEMA, ARTIFACT_JSON_SCHEMA),
-    ("payloads", ALL_PAYLOADS_JSON_SCHEMA, PAYLOAD_JSON_SCHEMA),
+    ("assets", list[AssetModel], AssetModel),
+    ("artifacts", list[ArtifactModel], ArtifactModel),
+    ("payloads", list[PayloadModel], PayloadModel),
 ]
 _MISSING_UUID = "00000000-0000-4000-8000-000000000020"
 
@@ -64,34 +59,32 @@ async def _seed_resource(
     return body["resource_id"], body["data"]
 
 
-@pytest.mark.parametrize(
-    ("resource_kind", "all_schema", "_item_schema"), _RESOURCE_SPECS
-)
+@pytest.mark.parametrize(("resource_kind", "all_model", "_item_model"), _RESOURCE_SPECS)
 async def test_get_all_repository_resources(
-    client, resource_kind, all_schema, _item_schema
+    client, resource_kind, all_model, _item_model
 ):
     validate_response(
         test_response=await client.get(f"/api/{resource_kind}/all"),
-        expected_json_schema=all_schema,
+        expected_model=all_model,
         expected_status_code=200,
     )
 
 
 @pytest.mark.parametrize(
-    ("resource_kind", "_all_schema", "_item_schema"), _RESOURCE_SPECS
+    ("resource_kind", "_all_model", "_item_model"), _RESOURCE_SPECS
 )
 async def test_get_repository_resource_by_unknown_id_returns_404(
-    client, resource_kind, _all_schema, _item_schema
+    client, resource_kind, _all_model, _item_model
 ):
     validate_response(
         test_response=await client.get(f"/api/{resource_kind}/{_MISSING_UUID}"),
-        expected_json_schema=RESOURCE_NOT_FOUND_ERROR_JSON_SCHEMA,
+        expected_error_code="RESOURCE_NOT_FOUND_ERROR",
         expected_status_code=404,
     )
 
 
 @pytest.mark.parametrize(
-    ("resource_kind", "_all_schema", "_item_schema"), _RESOURCE_SPECS
+    ("resource_kind", "_all_model", "_item_model"), _RESOURCE_SPECS
 )
 @pytest.mark.parametrize(
     ("method", "suffix", "json_body"),
@@ -106,8 +99,8 @@ async def test_repository_resource_mutation_and_download_rbac(
     operator_client,
     client,
     resource_kind,
-    _all_schema,
-    _item_schema,
+    _all_model,
+    _item_model,
     method,
     suffix,
     json_body,
@@ -118,27 +111,25 @@ async def test_repository_resource_mutation_and_download_rbac(
     if client in (admin_client, operator_client):
         validate_response(
             test_response=response,
-            expected_json_schema=RESOURCE_NOT_FOUND_ERROR_JSON_SCHEMA,
+            expected_error_code="RESOURCE_NOT_FOUND_ERROR",
             expected_status_code=404,
         )
     else:
         validate_response(
             test_response=response,
-            expected_json_schema=FORBIDDEN_ERROR_JSON_SCHEMA,
+            expected_error_code="FORBIDDEN_ERROR",
             expected_status_code=403,
         )
 
 
-@pytest.mark.parametrize(
-    ("resource_kind", "_all_schema", "item_schema"), _RESOURCE_SPECS
-)
+@pytest.mark.parametrize(("resource_kind", "_all_model", "item_model"), _RESOURCE_SPECS)
 async def test_update_repository_resource_updates_name_and_description_and_ignores_data(
     admin_client,
     services,
     mock_agent_template_ids,
     resource_kind,
-    _all_schema,
-    item_schema,
+    _all_model,
+    item_model,
 ):
     resource_id, original_data = await _seed_resource(
         resource_kind, admin_client, services, mock_agent_template_ids
@@ -150,7 +141,7 @@ async def test_update_repository_resource_updates_name_and_description_and_ignor
                 f"/api/{resource_kind}/{resource_id}",
                 json={"description": "only description changed"},
             ),
-            expected_json_schema=item_schema,
+            expected_model=item_model,
             expected_status_code=200,
         )
         assert partial_resp.json()["name"] == "original.txt"
@@ -172,7 +163,7 @@ async def test_update_repository_resource_updates_name_and_description_and_ignor
                     "data": forged_data,
                 },
             ),
-            expected_json_schema=item_schema,
+            expected_model=item_model,
             expected_status_code=200,
         )
         body = update_resp.json()
