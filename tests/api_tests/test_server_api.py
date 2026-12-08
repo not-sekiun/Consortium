@@ -1,6 +1,9 @@
+import dataclasses
+
 import pytest
 
 from consortium.server.models.server_models import ReleaseModel, ServerConfigModel
+from consortium.server.services.server_config_service import ServerConfigService
 from tests.api_tests.utils import validate_response
 
 pytestmark = pytest.mark.anyio
@@ -23,46 +26,41 @@ async def test_get_server_config(client):
     )
 
 
-async def test_get_server_config_redacts_database_password(
-    spectator_client, app, monkeypatch
+@pytest.mark.parametrize(
+    ("database", "secret", "shown"),
+    [
+        (
+            "postgresql+asyncpg://consortium:super-secret-db-pass@127.0.0.1:5432/consortium",
+            "super-secret-db-pass",
+            "postgresql+asyncpg://consortium:***@127.0.0.1:5432/consortium",
+        ),
+        ("not-a-valid-url://user:secret-pass@host", "secret-pass", "***"),
+    ],
+)
+async def test_get_server_config_redacts_the_database_password(
+    spectator_client, app, services, database, secret, shown
 ):
-    secret_url = (
-        "postgresql+asyncpg://consortium:super-secret-db-pass@127.0.0.1:5432/consortium"
+    # Requests read the app's services, so a copy with a config service built for this
+    # database stands in for the running server's.
+    config_service = ServerConfigService(
+        server_config=services.server_config_service.server_config.model_copy(
+            update={"database": database}
+        )
     )
-    config_service = app.state.services.server_config_service
-    monkeypatch.setattr(
-        config_service,
-        "_server_config",
-        config_service.server_config.model_copy(update={"database": secret_url}),
+    app.state.services = dataclasses.replace(
+        services, server_config_service=config_service
     )
+    try:
+        response = await spectator_client.get("/api/server/config")
+    finally:
+        app.state.services = services
 
-    response = await spectator_client.get("/api/server/config")
     validate_response(
         test_response=response,
         expected_model=ServerConfigModel,
         expected_status_code=200,
     )
-    assert "super-secret-db-pass" not in response.text
-    assert (
-        response.json()["database"]
-        == "postgresql+asyncpg://consortium:***@127.0.0.1:5432/consortium"
-    )
-    # Must not mutate the live server config object.
-    assert config_service.server_config.database == secret_url
-
-
-async def test_get_server_config_redacts_malformed_database_url(
-    spectator_client, app, monkeypatch
-):
-    malformed = "not-a-valid-url://user:secret-pass@host"
-    config_service = app.state.services.server_config_service
-    monkeypatch.setattr(
-        config_service,
-        "_server_config",
-        config_service.server_config.model_copy(update={"database": malformed}),
-    )
-
-    response = await spectator_client.get("/api/server/config")
-    assert response.status_code == 200
-    assert "secret-pass" not in response.text
-    assert response.json()["database"] == "***"
+    assert secret not in response.text
+    assert response.json()["database"] == shown
+    # Redaction must not change the live config.
+    assert config_service.server_config.database == database
