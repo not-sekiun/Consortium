@@ -178,8 +178,3 @@ async def create_agent_generator_from_template(
             description=description,
         ),
     )
-
-
-async def get_all_user_account_ids(admin_client: httpx2.AsyncClient) -> list[str]:
-    response = await admin_client.get("/api/user-accounts/all")
-    return [ua["user_account_id"] for ua in response.json()]
