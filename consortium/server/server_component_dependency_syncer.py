@@ -558,9 +558,11 @@ async def _sync_component_dependencies() -> _ComponentDependencySyncResult:
 
         # Locking changed something: install the new packages, then report that a
         # restart is needed. The actual restart happens later, back in main(), once
-        # any live display (the pre-flight spinner) has stopped.
+        # any live display (the pre-flight spinner) has stopped. --inexact so this only
+        # adds component dependencies and never uninstalls opt-in dependency groups
+        # (docs, harness, ...) the operator synced themselves.
         returncode, stdout, stderr = await _run_command_async(
-            command=["uv", "sync", "--all-packages"]
+            command=["uv", "sync", "--all-packages", "--inexact"]
         )
         if returncode != 0:
             # The lock already succeeded, so this is environmental (network fetch of

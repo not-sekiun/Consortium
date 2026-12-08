@@ -39,8 +39,7 @@ def load_model(config_path: str | Path) -> BaseChatModel:
     except ImportError as exc:
         raise BackendUnavailableError(
             f"The '{provider}' backend is unavailable. "
-            f"Install its extra with: uv sync --all-packages --extra {provider}. "
-            f"Alternatively, add the LangChain extra with: uv add --package consortium.harness 'langchain[{provider}]'."
+            f"Install it with: uv sync --all-packages --group harness-{provider}"
         ) from exc
     except Exception as exc:
         # SDK and validation errors may embed credentials from the configuration.
