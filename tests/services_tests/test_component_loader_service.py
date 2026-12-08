@@ -94,31 +94,32 @@ def test_disabled_plugin_with_ignore_flag_loads(plugin_loader):
 # --- Manifest errors ---
 
 
+@pytest.mark.parametrize(
+    ("mock_plugin", "error"),
+    [
+        ("mock_plugin_bad_json", InvalidComponentManifestFileJSONError),
+        ("mock_plugin_bad_schema", InvalidComponentManifestFileSchemaError),
+        ("mock_plugin_bad_entry_point", InvalidComponentManifestFileSchemaError),
+        ("mock_plugin_bad_toml", InvalidComponentPyProjectFileTOMLError),
+        ("mock_plugin_missing_dep", ThirdPartyDependencyNotFoundError),
+        ("mock_plugin_incompatible_dep", IncompatibleThirdPartyDependencyVersionError),
+        ("mock_plugin_bad_dep_format", InvalidComponentPyProjectFileDependencyError),
+        ("mock_plugin_no_module", ComponentEntryPointModuleNotFoundError),
+        ("mock_plugin_bad_symbol", ComponentSymbolNotFoundError),
+        ("mock_plugin_bad_interface", ComponentInterfaceError),
+        ("mock_plugin_bad_version", IncompatibleComponentFrameworkVersionError),
+        ("mock_plugin_import_error", InternalComponentError),
+        ("mock_plugin_init_error", InternalComponentError),
+    ],
+)
+def test_a_broken_plugin_is_refused_with_its_error(plugin_loader, mock_plugin, error):
+    with pytest.raises(error):
+        plugin_loader.get_component_from_directory(_MOCK_PLUGINS / mock_plugin)
+
+
 def test_missing_manifest_raises(plugin_loader, tmp_path):
     with pytest.raises(ComponentManifestFileNotFoundError):
         plugin_loader.get_component_from_directory(tmp_path)
-
-
-def test_bad_json_manifest_raises(plugin_loader):
-    with pytest.raises(InvalidComponentManifestFileJSONError):
-        plugin_loader.get_component_from_directory(
-            _MOCK_PLUGINS / "mock_plugin_bad_json"
-        )
-
-
-def test_bad_schema_manifest_raises(plugin_loader):
-    with pytest.raises(InvalidComponentManifestFileSchemaError):
-        plugin_loader.get_component_from_directory(
-            _MOCK_PLUGINS / "mock_plugin_bad_schema"
-        )
-
-
-def test_bad_entry_point_format_raises(plugin_loader):
-    # Entry point without colon triggers schema error from the format check.
-    with pytest.raises(InvalidComponentManifestFileSchemaError):
-        plugin_loader.get_component_from_directory(
-            _MOCK_PLUGINS / "mock_plugin_bad_entry_point"
-        )
 
 
 @pytest.mark.parametrize(
@@ -140,82 +141,6 @@ def test_non_identifier_entry_point_rejected(plugin_loader, tmp_path, entry_poin
     )
     with pytest.raises(InvalidComponentManifestFileSchemaError):
         plugin_loader.get_component_from_directory(directory=tmp_path)
-
-
-# --- pyproject.toml errors ---
-
-
-def test_bad_toml_raises(plugin_loader):
-    with pytest.raises(InvalidComponentPyProjectFileTOMLError):
-        plugin_loader.get_component_from_directory(
-            _MOCK_PLUGINS / "mock_plugin_bad_toml"
-        )
-
-
-def test_missing_dep_raises(plugin_loader):
-    with pytest.raises(ThirdPartyDependencyNotFoundError):
-        plugin_loader.get_component_from_directory(
-            _MOCK_PLUGINS / "mock_plugin_missing_dep"
-        )
-
-
-def test_incompatible_dep_raises(plugin_loader):
-    with pytest.raises(IncompatibleThirdPartyDependencyVersionError):
-        plugin_loader.get_component_from_directory(
-            _MOCK_PLUGINS / "mock_plugin_incompatible_dep"
-        )
-
-
-def test_bad_dep_format_raises(plugin_loader):
-    with pytest.raises(InvalidComponentPyProjectFileDependencyError):
-        plugin_loader.get_component_from_directory(
-            _MOCK_PLUGINS / "mock_plugin_bad_dep_format"
-        )
-
-
-# --- Module / symbol / interface errors ---
-
-
-def test_no_module_raises(plugin_loader):
-    with pytest.raises(ComponentEntryPointModuleNotFoundError):
-        plugin_loader.get_component_from_directory(
-            _MOCK_PLUGINS / "mock_plugin_no_module"
-        )
-
-
-def test_bad_symbol_raises(plugin_loader):
-    with pytest.raises(ComponentSymbolNotFoundError):
-        plugin_loader.get_component_from_directory(
-            _MOCK_PLUGINS / "mock_plugin_bad_symbol"
-        )
-
-
-def test_bad_interface_raises(plugin_loader):
-    with pytest.raises(ComponentInterfaceError):
-        plugin_loader.get_component_from_directory(
-            _MOCK_PLUGINS / "mock_plugin_bad_interface"
-        )
-
-
-def test_bad_framework_version_raises(plugin_loader):
-    with pytest.raises(IncompatibleComponentFrameworkVersionError):
-        plugin_loader.get_component_from_directory(
-            _MOCK_PLUGINS / "mock_plugin_bad_version"
-        )
-
-
-def test_import_error_raises_internal_error(plugin_loader):
-    with pytest.raises(InternalComponentError):
-        plugin_loader.get_component_from_directory(
-            _MOCK_PLUGINS / "mock_plugin_import_error"
-        )
-
-
-def test_init_error_raises_internal_error(plugin_loader):
-    with pytest.raises(InternalComponentError):
-        plugin_loader.get_component_from_directory(
-            _MOCK_PLUGINS / "mock_plugin_init_error"
-        )
 
 
 # --- Directory scanning ---
