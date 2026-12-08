@@ -1,16 +1,22 @@
+import asyncio
+import json
 import pathlib
+import shutil
 import uuid
-from unittest.mock import AsyncMock, MagicMock, call
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from packaging.requirements import Requirement
 
+from consortium.framework._core.components.component_status import State
 from consortium.server.exceptions.service_exceptions.components_service_exceptions import (
     ComponentDependencyNotFoundError,
     IncompatibleComponentDependencyVersionError,
 )
 from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
     DuplicatePluginLabelError,
+    PluginNotFoundError,
+    PluginStopTimeoutError,
 )
 from consortium.server.services.plugins_service import PluginsService
 from consortium.server.services.release_service import ReleaseService
@@ -18,127 +24,181 @@ from tests.services_tests.conftest import make_app_service
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
 from tests.services_tests.mocks.plugins.mock_plugin_valid.plugin import Plugin
 
+pytestmark = pytest.mark.anyio
+
 _HERE = pathlib.Path(__file__).parent
 _MOCK_PLUGINS = _HERE / "mocks" / "plugins"
 _CONSORTIUM_ROOT = _HERE.parent.parent
-_RELEASE_JSON = _CONSORTIUM_ROOT / "data" / "release.json"
+_VALID_LABEL = "consortium.tests.services.mock_plugin_valid"
+
+# Every test runs a real PluginsService over real plugin directories: the mock plugins
+# shipped with the tests, or plugins written into a temporary plugins directory.
 
 
 @pytest.fixture(scope="module")
 def release_service():
-    return ReleaseService(release_json_file=_RELEASE_JSON)
+    return ReleaseService(release_json_file=_CONSORTIUM_ROOT / "data" / "release.json")
 
 
-@pytest.fixture(scope="module")
-def plugins_service(release_service):
+# Plugins are imported by their path below `consortium_root`, so plugins written by a
+# test use the test's temporary directory as the root.
+def _plugins_service(
+    release_service,
+    plugins_directory: pathlib.Path,
+    consortium_root: pathlib.Path = _CONSORTIUM_ROOT,
+):
     return PluginsService(
         app_service=make_app_service(),
         plugin_store_service=MagicMock(),
         release_service=release_service,
         paths_service=make_mock_paths_service(
-            plugins_directory=_MOCK_PLUGINS,
-            consortium_root=_CONSORTIUM_ROOT,
+            plugins_directory=plugins_directory, consortium_root=consortium_root
         ),
         get_component_services=MagicMock(),
     )
 
 
 @pytest.fixture
-def plugins_service_with_mock_registry(release_service):
-    svc = PluginsService(
-        app_service=make_app_service(),
-        plugin_store_service=MagicMock(),
-        release_service=release_service,
-        paths_service=make_mock_paths_service(
-            plugins_directory=_MOCK_PLUGINS,
-            consortium_root=_CONSORTIUM_ROOT,
-        ),
-        get_component_services=MagicMock(),
+def plugins_service(release_service):
+    return _plugins_service(release_service, _MOCK_PLUGINS)
+
+
+# A plugins directory importable as a top-level package with a name unique to the test,
+# so the modules of plugins written by different tests never collide in `sys.modules`.
+@pytest.fixture
+def plugins_directory(tmp_path, monkeypatch) -> pathlib.Path:
+    monkeypatch.syspath_prepend(str(tmp_path))
+    directory = tmp_path / f"plugins_{uuid.uuid4().hex}"
+    directory.mkdir()
+    return directory
+
+
+@pytest.fixture
+def tmp_plugins_service(release_service, plugins_directory):
+    return _plugins_service(
+        release_service, plugins_directory, consortium_root=plugins_directory.parent
     )
-    mock_registry = MagicMock()
-    mock_registry.get_all_components.return_value = []
-    svc._plugin_registry_service = mock_registry
-    return svc, mock_registry
 
 
-# --- get_plugin_from_directory ---
+_RUNS_UNTIL_STOPPED = """
+    async def on_running(self):
+        await asyncio.Event().wait()
+"""
+_NEVER_STOPS = (
+    _RUNS_UNTIL_STOPPED
+    + """
+    async def on_stopped(self):
+        await asyncio.Event().wait()
+"""
+)
+_FAILS_TEARDOWN = """
+    async def on_teardown(self):
+        raise RuntimeError("teardown failed")
+"""
 
 
-def test_get_plugin_from_folder_enabled(plugins_service):
-    plugin = plugins_service.get_plugin_from_directory(
-        directory=_MOCK_PLUGINS / "mock_plugin_valid"
+# Writes a plugin with `label` into `directory`, with `hooks` added to its class body.
+# `package` puts the entry point module in a subpackage below the manifest.
+def _write_plugin(
+    directory: pathlib.Path, label: str, hooks: str = "", package: str = ""
+) -> pathlib.Path:
+    module_directory = directory / package if package else directory
+    module_directory.mkdir(parents=True)
+    if package:
+        (module_directory / "__init__.py").write_text("", encoding="utf-8")
+    source = f'''import asyncio
+
+from consortium.framework.plugins import BasePlugin
+
+
+class Plugin(BasePlugin):
+    label = "{label}"
+    name = "{label}"
+    description = "Plugin written by the plugins service tests."
+    version = "0.1.0"
+    compatible_framework_version = ">=0.1.0a1"
+    authors = {{"test"}}
+    autostart = False
+{hooks}'''
+    (module_directory / "plugin.py").write_text(source, encoding="utf-8")
+    entry_point = f"{package}.plugin:Plugin" if package else "plugin:Plugin"
+    (directory / "manifest.json").write_text(
+        json.dumps({"entry_point": entry_point, "enabled": True}), encoding="utf-8"
     )
-    assert plugin is not None
-    assert plugin.label == "consortium.tests.services.mock_plugin_valid"
+    return directory
 
 
-def test_get_plugin_from_folder_disabled_returns_none(plugins_service):
-    result = plugins_service.get_plugin_from_directory(
-        directory=_MOCK_PLUGINS / "mock_plugin_disabled"
+async def _start(service, plugin) -> None:
+    # `start` returns once the plugin is started; its main loop begins on a task.
+    await service.start_plugin_by_plugin_id(plugin_id=plugin.plugin_id)
+    async with asyncio.timeout(1):
+        while plugin.status.state != State.RUNNING:
+            await asyncio.sleep(0.001)
+
+
+def test_discovery_honours_the_enabled_flag(plugins_service):
+    assert (
+        plugins_service.get_plugin_from_directory(
+            directory=_MOCK_PLUGINS / "mock_plugin_valid"
+        ).label
+        == _VALID_LABEL
     )
-    assert result is None
-
-
-def test_get_plugin_from_folder_disabled_with_flag_loads(plugins_service):
-    result = plugins_service.get_plugin_from_directory(
-        directory=_MOCK_PLUGINS / "mock_plugin_disabled",
-        ignore_enabled_flag=True,
+    disabled = _MOCK_PLUGINS / "mock_plugin_disabled"
+    assert plugins_service.get_plugin_from_directory(directory=disabled) is None
+    assert (
+        plugins_service.get_plugin_from_directory(
+            directory=disabled, ignore_enabled_flag=True
+        )
+        is not None
     )
-    assert result is not None
 
-
-# --- get_all_plugins_from_directory ---
-
-
-def test_get_plugins_from_directories(plugins_service):
-    retrieved, skipped, errored = plugins_service.get_all_plugins_from_directory(
+    retrieved, _, _ = plugins_service.get_all_plugins_from_directory(
         directory=_MOCK_PLUGINS
     )
-    assert isinstance(retrieved, list)
-    assert isinstance(skipped, list)
-    assert isinstance(errored, list)
-    labels = [p.label for p in retrieved]
-    assert "consortium.tests.services.mock_plugin_valid" in labels
+    assert _VALID_LABEL in {plugin.label for plugin in retrieved}
 
 
-# --- register_plugin ---
-
-
-def test_register_plugin_delegates(plugins_service_with_mock_registry):
-    svc, registry = plugins_service_with_mock_registry
-    mock_plugin = MagicMock()
-    svc.register_plugin(plugin=mock_plugin)
-    registry.register_component.assert_called_once_with(component=mock_plugin)
-
-
-# --- register_plugin_from_directory ---
-
-
-def test_register_plugin_from_folder_delegates(plugins_service_with_mock_registry):
-    svc, registry = plugins_service_with_mock_registry
-    folder = pathlib.Path("/tmp/some_plugin")
-    mock_plugin = MagicMock()
-    registry.register_component_from_directory.return_value = mock_plugin
-    result = svc.register_plugin_from_directory(directory=folder)
-    registry.register_component_from_directory.assert_called_once_with(
-        directory=folder,
-        ignore_enabled_component_flag=False,
+async def test_a_loaded_plugin_can_be_found_and_unloaded(plugins_service):
+    plugin = await plugins_service.load_plugin_from_directory(
+        directory=_MOCK_PLUGINS / "mock_plugin_valid"
     )
-    assert result == mock_plugin
+    plugin_id = plugin.plugin_id
+
+    assert plugins_service.get_all_plugins() == [plugin]
+    assert plugins_service.get_plugin_by_plugin_id(plugin_id=plugin_id) is plugin
+    assert plugins_service.get_plugins_by_label(label=_VALID_LABEL) == [plugin]
+
+    await plugins_service.unload_plugin_by_plugin_id(plugin_id=plugin_id)
+
+    assert plugins_service.get_all_plugins() == []
+    with pytest.raises(PluginNotFoundError):
+        plugins_service.get_plugin_by_plugin_id(plugin_id=plugin_id)
 
 
-# --- load_plugin ---
+@pytest.mark.parametrize(
+    ("action", "final_state"),
+    [("stop", State.STOPPED), ("cancel", State.CANCELLED)],
+)
+async def test_a_running_plugin_can_be_stopped_or_cancelled(
+    tmp_plugins_service, plugins_directory, action, final_state
+):
+    service = tmp_plugins_service
+    directory = _write_plugin(
+        plugins_directory / "long_running", "tests.long_running", _RUNS_UNTIL_STOPPED
+    )
+    plugin = await service.load_plugin_from_directory(directory=directory)
+    await _start(service, plugin)
+
+    await getattr(service, f"{action}_plugin_by_plugin_id")(plugin_id=plugin.plugin_id)
+
+    assert plugin.status.state == final_state
+    await service.unload_plugin_by_plugin_id(plugin_id=plugin.plugin_id)
 
 
-@pytest.mark.anyio
 @pytest.mark.parametrize(
     "conflict", ["label", "missing_dependency", "incompatible_dependency"]
 )
-async def test_load_plugin_validates_before_setup(
-    plugins_service, conflict, monkeypatch
-):
-    registry = plugins_service._plugin_registry_service
-    monkeypatch.setattr(registry, "_components", {})
+async def test_load_plugin_validates_before_setup(plugins_service, conflict):
     existing = Plugin()
     plugins_service.register_plugin(plugin=existing)
     plugin = Plugin()
@@ -161,268 +221,81 @@ async def test_load_plugin_validates_before_setup(
     assert plugins_service.get_all_plugins() == [existing]
 
 
-@pytest.mark.anyio
-async def test_load_plugin_delegates(plugins_service_with_mock_registry):
-    svc, registry = plugins_service_with_mock_registry
-    mock_plugin = MagicMock()
-    registry.load_component = AsyncMock(return_value=mock_plugin)
-    result = await svc.load_plugin(plugin=mock_plugin)
-    registry.load_component.assert_called_once_with(
-        component=mock_plugin,
-        context={"timeout": 5},
-    )
-    assert result == mock_plugin
-
-
-# --- load_plugin_from_directory ---
-
-
-@pytest.mark.anyio
-async def test_load_plugin_from_folder_delegates(plugins_service_with_mock_registry):
-    svc, registry = plugins_service_with_mock_registry
-    folder = pathlib.Path("/tmp/some_plugin")
-    mock_plugin = MagicMock()
-    registry.load_component_from_directory = AsyncMock(return_value=mock_plugin)
-    result = await svc.load_plugin_from_directory(directory=folder)
-    registry.load_component_from_directory.assert_called_once_with(
-        directory=folder,
-        ignore_enabled_component_flag=False,
-        context={"timeout": 5},
-    )
-    assert result == mock_plugin
-
-
-# --- unload_plugin_by_plugin_id ---
-
-
-@pytest.mark.anyio
-async def test_unload_plugin_by_id_delegates(plugins_service_with_mock_registry):
-    svc, registry = plugins_service_with_mock_registry
-    plugin_id = uuid.uuid4()
-    registry.unload_component_by_component_id = AsyncMock(return_value=None)
-    await svc.unload_plugin_by_plugin_id(
-        plugin_id=plugin_id, timeout=10, force_unload=True
-    )
-    registry.unload_component_by_component_id.assert_called_once_with(
-        component_id=plugin_id,
-        context={"timeout": 10, "force_unload": True, "logger": svc._logger},
-    )
-
-
-# --- reload_plugin_by_plugin_id ---
-
-
-@pytest.mark.anyio
-async def test_reload_plugin_by_id_delegates(plugins_service_with_mock_registry):
-    svc, registry = plugins_service_with_mock_registry
-    plugin_id = uuid.uuid4()
-    mock_plugin = MagicMock()
-    registry.reload_component_by_component_id = AsyncMock(return_value=mock_plugin)
-    result = await svc.reload_plugin_by_plugin_id(plugin_id=plugin_id)
-    registry.reload_component_by_component_id.assert_called_once()
-    assert result == mock_plugin
-
-
-# --- start_plugin_by_plugin_id ---
-
-
-@pytest.mark.anyio
-async def test_start_plugin_by_id(plugins_service_with_mock_registry):
-    svc, registry = plugins_service_with_mock_registry
-    mock_plugin = MagicMock()
-    mock_plugin.start = AsyncMock()
-    plugin_id = uuid.uuid4()
-    registry.get_component_by_component_id.return_value = mock_plugin
-    await svc.start_plugin_by_plugin_id(plugin_id=plugin_id)
-    mock_plugin.start.assert_called_once()
-
-
-# --- stop_plugin_by_plugin_id ---
-
-
-@pytest.mark.anyio
-async def test_stop_plugin_by_id(plugins_service_with_mock_registry):
-    svc, registry = plugins_service_with_mock_registry
-    mock_plugin = MagicMock()
-    mock_plugin.stop = AsyncMock()
-    plugin_id = uuid.uuid4()
-    registry.get_component_by_component_id.return_value = mock_plugin
-    await svc.stop_plugin_by_plugin_id(plugin_id=plugin_id)
-    mock_plugin.stop.assert_called_once()
-
-
-# --- cancel_plugin_by_plugin_id ---
-
-
-@pytest.mark.anyio
-async def test_cancel_plugin_by_id(plugins_service_with_mock_registry):
-    svc, registry = plugins_service_with_mock_registry
-    mock_plugin = MagicMock()
-    mock_plugin.cancel = AsyncMock()
-    plugin_id = uuid.uuid4()
-    registry.get_component_by_component_id.return_value = mock_plugin
-    await svc.cancel_plugin_by_plugin_id(plugin_id=plugin_id)
-    mock_plugin.cancel.assert_called_once()
-
-
-# --- get_plugin_by_plugin_id ---
-
-
-def test_get_plugin_by_id_delegates(plugins_service_with_mock_registry):
-    svc, registry = plugins_service_with_mock_registry
-    mock_plugin = MagicMock()
-    plugin_id = uuid.uuid4()
-    registry.get_component_by_component_id.return_value = mock_plugin
-    result = svc.get_plugin_by_plugin_id(plugin_id=plugin_id)
-    registry.get_component_by_component_id.assert_called_once_with(
-        component_id=plugin_id
-    )
-    assert result == mock_plugin
-
-
-# --- get_plugins_by_label ---
-
-
-def test_get_plugins_by_label_delegates(plugins_service_with_mock_registry):
-    svc, registry = plugins_service_with_mock_registry
-    mock_plugins = [MagicMock()]
-    registry.get_components_by_label.return_value = mock_plugins
-    result = svc.get_plugins_by_label(label="some.label")
-    registry.get_components_by_label.assert_called_once_with(label="some.label")
-    assert result == mock_plugins
-
-
-# --- get_all_plugins ---
-
-
-def test_get_all_plugins_delegates(plugins_service_with_mock_registry):
-    svc, registry = plugins_service_with_mock_registry
-    mock_plugins = [MagicMock(), MagicMock()]
-    registry.get_all_components.return_value = mock_plugins
-    result = svc.get_all_plugins()
-    assert result == mock_plugins
-
-
-# --- load_framework_plugins ---
-
-
-@pytest.mark.anyio
-async def test_load_framework_plugins_loads_from_directory(
-    plugins_service_with_mock_registry,
+async def test_framework_plugins_load_the_enabled_plugins_in_the_directory(
+    tmp_plugins_service, plugins_directory
 ):
-    svc, registry = plugins_service_with_mock_registry
-    # Provide mock resolved order so registration is attempted.
-    mock_plugin = MagicMock()
-    mock_plugin.autostart = False
-    svc._plugin_loader_service = MagicMock()
-    svc._plugin_loader_service.resolve_component_load_order.return_value = (
-        [mock_plugin],
-        [],
+    shutil.copytree(_MOCK_PLUGINS / "mock_plugin_valid", plugins_directory / "valid")
+    shutil.copytree(
+        _MOCK_PLUGINS / "mock_plugin_disabled", plugins_directory / "disabled"
     )
-    svc.get_all_plugins_from_directory = MagicMock(return_value=([], [], []))
-    svc.get_all_plugins = MagicMock(return_value=[])
-    svc.load_plugin = AsyncMock(return_value=mock_plugin)
-    await svc.load_framework_plugins()
-    svc.load_plugin.assert_awaited_once_with(plugin=mock_plugin)
+    service = tmp_plugins_service
+
+    await service.load_framework_plugins()
+
+    assert [plugin.label for plugin in service.get_all_plugins()] == [_VALID_LABEL]
 
 
-# --- reload_framework_plugins ---
-
-
-@pytest.mark.anyio
-async def test_reload_framework_plugins_unloads_registered_plugins(
-    plugins_service_with_mock_registry,
-    tmp_path,
+async def test_reload_replaces_every_plugin_that_unloads_cleanly(
+    tmp_plugins_service, plugins_directory
 ):
-    svc, registry = plugins_service_with_mock_registry
-    svc._plugins_directory = tmp_path
-    plugins = [MagicMock(), MagicMock()]
-    registry.get_all_components.return_value = plugins
-    svc.unload_plugin_by_plugin_id = AsyncMock()
+    for name in ("first", "second"):
+        _write_plugin(plugins_directory / name, f"tests.{name}")
+    service = tmp_plugins_service
+    await service.load_framework_plugins()
+    before = {plugin.label: plugin.plugin_id for plugin in service.get_all_plugins()}
 
-    await svc.reload_framework_plugins(force_reload=True, timeout=10)
+    await service.reload_framework_plugins(timeout=1)
 
-    svc.unload_plugin_by_plugin_id.assert_has_awaits(
-        [
-            call(
-                plugin_id=plugin.plugin_id,
-                force_unload=True,
-                timeout=10,
-            )
-            for plugin in plugins
-        ],
-        any_order=True,
+    after = {plugin.label: plugin.plugin_id for plugin in service.get_all_plugins()}
+    assert after.keys() == before.keys() == {"tests.first", "tests.second"}
+    assert all(after[label] != before[label] for label in after)
+
+
+@pytest.mark.parametrize("package", ["", "inner"], ids=["flat", "nested"])
+async def test_reload_keeps_a_plugin_that_failed_to_unload_without_loading_it_twice(
+    tmp_plugins_service, plugins_directory, package, monkeypatch
+):
+    # A plugin is recognised as still loaded whether its entry point module is the
+    # manifest's folder or a subpackage below it. A second load would only log a
+    # duplicate label error, so the reload's load attempts are watched directly.
+    directory = _write_plugin(
+        plugins_directory / "stuck", "tests.stuck", _FAILS_TEARDOWN, package=package
+    )
+    service = tmp_plugins_service
+    stuck = await service.load_plugin_from_directory(directory=directory)
+    load = AsyncMock(wraps=service.load_plugin_from_directory)
+    monkeypatch.setattr(service, "load_plugin_from_directory", load)
+
+    await service.reload_framework_plugins()
+
+    load.assert_not_awaited()
+    assert service.get_all_plugins() == [stuck]
+    await service.unload_plugin_by_plugin_id(
+        plugin_id=stuck.plugin_id, force_unload=True
     )
 
 
-@pytest.mark.anyio
-async def test_reload_framework_plugins_skips_a_plugin_that_failed_to_unload(
-    plugins_service_with_mock_registry,
-    tmp_path,
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "PluginRegistryService._component_unload_procedure: _stop_plugin swallows the "
+        "CancelledError asyncio.wait_for uses to time it out, so the timeout never "
+        "raises and the plugin is unloaded without force_unload"
+    ),
+)
+async def test_unloading_a_plugin_that_does_not_stop_in_time_fails_unless_forced(
+    tmp_plugins_service, plugins_directory
 ):
-    # The dedup compares the loaded plugin's root_directory against the manifest's
-    # directory. root_directory is the entry point module's folder, which is the
-    # manifest folder itself in the normal layout, so a still-loaded plugin has to be
-    # recognised and not loaded a second time.
-    svc, registry = plugins_service_with_mock_registry
-    svc._plugins_directory = tmp_path
-    plugin_directory = tmp_path / "stuck_plugin"
-    plugin_directory.mkdir()
-    (plugin_directory / "manifest.json").write_text("{}", encoding="utf-8")
-
-    stuck_plugin = MagicMock()
-    stuck_plugin.root_directory = plugin_directory
-    registry.get_all_components.return_value = [stuck_plugin]
-    svc.unload_plugin_by_plugin_id = AsyncMock()
-    svc.load_plugin_from_directory = AsyncMock()
-
-    await svc.reload_framework_plugins(force_reload=False, timeout=10)
-
-    svc.load_plugin_from_directory.assert_not_awaited()
-
-
-@pytest.mark.anyio
-async def test_reload_framework_plugins_skips_a_plugin_whose_entry_point_is_nested(
-    plugins_service_with_mock_registry,
-    tmp_path,
-):
-    # A plugin whose entry point lives in a subpackage has a root_directory below the
-    # manifest directory; it is still the same plugin and must also be skipped.
-    svc, registry = plugins_service_with_mock_registry
-    svc._plugins_directory = tmp_path
-    plugin_directory = tmp_path / "nested_plugin"
-    (plugin_directory / "inner").mkdir(parents=True)
-    (plugin_directory / "manifest.json").write_text("{}", encoding="utf-8")
-
-    stuck_plugin = MagicMock()
-    stuck_plugin.root_directory = plugin_directory / "inner"
-    registry.get_all_components.return_value = [stuck_plugin]
-    svc.unload_plugin_by_plugin_id = AsyncMock()
-    svc.load_plugin_from_directory = AsyncMock()
-
-    await svc.reload_framework_plugins(force_reload=False, timeout=10)
-
-    svc.load_plugin_from_directory.assert_not_awaited()
-
-
-@pytest.mark.anyio
-async def test_reload_framework_plugins_loads_a_plugin_that_unloaded_cleanly(
-    plugins_service_with_mock_registry,
-    tmp_path,
-):
-    svc, registry = plugins_service_with_mock_registry
-    svc._plugins_directory = tmp_path
-    plugin_directory = tmp_path / "clean_plugin"
-    plugin_directory.mkdir()
-    (plugin_directory / "manifest.json").write_text("{}", encoding="utf-8")
-
-    registry.get_all_components.return_value = []
-    svc.unload_plugin_by_plugin_id = AsyncMock()
-    svc.load_plugin_from_directory = AsyncMock()
-
-    await svc.reload_framework_plugins(force_reload=False, timeout=10)
-
-    svc.load_plugin_from_directory.assert_awaited_once_with(
-        directory=plugin_directory,
-        ignore_enabled_flag=False,
+    service = tmp_plugins_service
+    stuck = await service.load_plugin_from_directory(
+        directory=_write_plugin(
+            plugins_directory / "stuck", "tests.stuck", _NEVER_STOPS
+        )
     )
+    await _start(service, stuck)
+
+    with pytest.raises(PluginStopTimeoutError):
+        await service.unload_plugin_by_plugin_id(
+            plugin_id=stuck.plugin_id, timeout=0.05
+        )
+    assert service.get_all_plugins() == [stuck]
