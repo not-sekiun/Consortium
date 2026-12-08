@@ -1,193 +1,171 @@
 import pathlib
-import uuid
-from unittest.mock import AsyncMock, MagicMock
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
-from consortium.framework.event_hooks.event_type import EventType
+from consortium.framework.event_hooks import BaseEventHook, EventType
+from consortium.framework.signal_exceptions.event_hooks_signal_exceptions import (
+    EventHookSetupError as EventHookSetupSignalError,
+)
 from consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions import (
     EventHookSetupError,
     EventHookTeardownError,
 )
-from consortium.server.services.component_loader_services.component_loader_service import (
-    ComponentLoadingExceptions,
+from consortium.server.services.component_loader_services.event_hook_loader_service import (
+    EventHookLoaderService,
 )
 from consortium.server.services.component_registry_services.event_hook_registry_service import (
     EventHookRegistryService,
 )
+from consortium.server.services.events_service import EventsService
+from consortium.server.services.release_service import ReleaseService
+from tests.services_tests.mocks.paths_service import make_mock_paths_service
+
+pytestmark = pytest.mark.anyio
+
+_CONSORTIUM_ROOT = pathlib.Path(__file__).parents[2]
+
+# A real EventHookRegistryService on a real EventsService, loading event hooks defined
+# here. What a hook is subscribed to is read back from the events service, and checked
+# by triggering events.
 
 
-def _make_mock_loader():
-    loader = MagicMock()
-    loader.validate_component_component_dependencies.return_value = True
-    loader.get_component_from_directory.return_value = None
-    loader.get_all_components_from_directory.return_value = (
-        [],
-        [],
-        [],
-    )
-    loader._component_exceptions = ComponentLoadingExceptions()
-    return loader
+class _Hook(BaseEventHook):
+    label = "tests.registry_hook"
+    name = "Registry Hook"
+    description = "Event hook for the event hook registry tests."
+    version = "0.1.0"
+    authors = {"test"}
+    event_types = {EventType.AGENT_REGISTERED}
+
+    def __init__(self, on_setup=None, on_teardown=None):
+        super().__init__()
+        self.triggered = []
+        self._setup = on_setup
+        self._teardown = on_teardown
+
+    async def on_setup(self):
+        if self._setup:
+            self._setup(self)
+
+    async def on_teardown(self):
+        if self._teardown:
+            self._teardown(self)
+
+    async def on_triggered(self, event):
+        self.triggered.append(event.event_type)
 
 
-def _make_event_hook(
-    setup_raises=False,
-    teardown_raises=False,
-    declared_event_types=frozenset({EventType.AGENT_REGISTERED}),
-):
-    # A dedicated subclass per hook, rather than a bare `MagicMock()`, so that
-    # `type(hook).event_types` (what the registry now registers before `on_setup` runs)
-    # can be set without leaking a class attribute onto every other `MagicMock` in the
-    # suite.
-    hook_cls = type(
-        "MockEventHook", (MagicMock,), {"event_types": declared_event_types}
-    )
-    hook = hook_cls()
-    hook.event_hook_id = uuid.uuid4()
-    hook.root_directory = pathlib.Path("/tmp/mock_event_hook")
-    hook.label = "test.event_hook"
-    hook.component_dependencies = set()
-    hook.__str__ = MagicMock(return_value="MockEventHook")
+def _raise(exception):
+    def _hook(_):
+        raise exception
 
-    if setup_raises:
-        hook.on_setup = AsyncMock(side_effect=RuntimeError("setup failed"))
-    else:
-        hook.on_setup = AsyncMock()
-
-    if teardown_raises:
-        hook.on_teardown = AsyncMock(side_effect=RuntimeError("teardown failed"))
-    else:
-        hook.on_teardown = AsyncMock()
-
-    hook.on_triggered = MagicMock()
-    return hook
-
-
-@pytest.fixture
-def mock_events_service():
-    svc = MagicMock()
-    svc.register_event_handler_to_event_type = MagicMock()
-    svc.deregister_event_handler_from_event_type = MagicMock()
-    # Unloading deregisters what is actually registered rather than what the hook
-    # declares, so this lookup has to return a real iterable.
-    svc.get_event_types_from_registered_event_handler = MagicMock(
-        return_value=[EventType.AGENT_REGISTERED],
-    )
-    return svc
+    return _hook
 
 
 @pytest.fixture
-def registry(mock_events_service):
+def events_service():
+    return EventsService()
+
+
+@pytest.fixture
+def registry(events_service):
     return EventHookRegistryService(
-        component_loader_service=_make_mock_loader(),
-        component_framework_directory=pathlib.Path("/tmp"),
-        events_service=mock_events_service,
+        component_loader_service=EventHookLoaderService(
+            release_service=ReleaseService(
+                release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
+            ),
+            paths_service=make_mock_paths_service(),
+            get_component_services=MagicMock(),
+        ),
+        component_framework_directory=_CONSORTIUM_ROOT,
+        events_service=events_service,
     )
 
 
-# --- Accessors ---
+@pytest.fixture
+def hook_factory(events_service):
+    def _make(**hooks) -> _Hook:
+        hook = _Hook(**hooks)
+        # What the loader binds: hooks subscribe at runtime through the events service.
+        hook._services = SimpleNamespace(events_service=events_service)
+        return hook
+
+    return _make
 
 
-def test_get_component_id(registry):
-    hook = _make_event_hook()
-    assert registry._get_component_id(hook) == hook.event_hook_id
-
-
-# --- _component_load_procedure ---
-
-
-@pytest.mark.anyio
-async def test_load_procedure_calls_setup_and_registers_handlers(
-    registry, mock_events_service
-):
-    hook = _make_event_hook()
-    result = await registry._component_load_procedure(hook, {})
-
-    mock_events_service.register_event_handler_to_event_type.assert_called_once_with(
-        event_type=EventType.AGENT_REGISTERED,
-        event_handler=hook.on_triggered,
-    )
-    hook.on_setup.assert_called_once()
-    assert result is hook
-
-
-@pytest.mark.anyio
-async def test_load_procedure_registers_declared_types_before_running_setup(
-    registry, mock_events_service
-):
-    # Declared types have to already be registered by the time `on_setup` runs, so that
-    # a hook resolving further subscriptions at runtime (a `subscribe_to_event_type` call
-    # made from `on_setup`, simulated here by calling the events service directly the
-    # way that method now does) is applied against a events service that already
-    # reflects the static declaration, rather than racing the registry's own bulk
-    # registration.
-    call_order = []
-    hook = _make_event_hook()
-    mock_events_service.register_event_handler_to_event_type.side_effect = (
-        lambda **kwargs: call_order.append(kwargs["event_type"])
-    )
-
-    async def _on_setup():
-        call_order.append("on_setup")
-        mock_events_service.register_event_handler_to_event_type(
-            event_type=EventType.PAYLOAD_CREATED,
-            event_handler=hook.on_triggered,
+def _subscriptions(events_service, hook) -> set[EventType]:
+    return set(
+        events_service.get_event_types_from_registered_event_handler(
+            event_handler=hook.on_triggered
         )
+    )
 
-    hook.on_setup = _on_setup
-    await registry._component_load_procedure(hook, {})
 
-    assert call_order == [
+async def _trigger_all(events_service, *event_types):
+    for event_type in event_types:
+        await events_service.trigger_event(event_type=event_type, message="", data={})
+
+
+async def test_a_loaded_hook_receives_its_declared_and_runtime_subscriptions(
+    registry, events_service, hook_factory
+):
+    # Declared types are registered before on_setup runs, so subscriptions changed from
+    # on_setup apply on top of them: here it drops its declared type and adds another.
+    def _resubscribe(hook):
+        hook.unsubscribe_from_event_type(EventType.AGENT_REGISTERED)
+        hook.subscribe_to_event_type(EventType.PAYLOAD_CREATED)
+
+    hook = hook_factory(on_setup=_resubscribe)
+
+    await registry.load_component(component=hook)
+    await _trigger_all(
+        events_service,
         EventType.AGENT_REGISTERED,
-        "on_setup",
         EventType.PAYLOAD_CREATED,
-    ]
+        EventType.AGENT_DELETED,
+    )
+
+    assert hook.triggered == [EventType.PAYLOAD_CREATED]
 
 
-@pytest.mark.anyio
-async def test_load_procedure_setup_error_rolls_back_the_registration(
-    registry, mock_events_service
+@pytest.mark.parametrize(
+    "error",
+    [EventHookSetupSignalError(message="bad config"), RuntimeError("setup failed")],
+    ids=["signal", "unhandled"],
+)
+async def test_a_hook_that_fails_setup_is_not_loaded_or_subscribed(
+    registry, events_service, hook_factory, error
 ):
-    # Declared types are registered before `on_setup` runs, so a failed setup has to
-    # roll that registration back rather than leaving it dangling.
-    hook = _make_event_hook(setup_raises=True)
+    hook = hook_factory(on_setup=_raise(error))
+
     with pytest.raises(EventHookSetupError):
-        await registry._component_load_procedure(hook, {})
+        await registry.load_component(component=hook)
 
-    mock_events_service.register_event_handler_to_event_type.assert_called_once_with(
-        event_type=EventType.AGENT_REGISTERED,
-        event_handler=hook.on_triggered,
-    )
-    mock_events_service.deregister_event_handler_from_event_type.assert_called_once_with(
-        event_type=EventType.AGENT_REGISTERED,
-        event_handler=hook.on_triggered,
-    )
+    assert registry.get_all_components() == []
+    assert _subscriptions(events_service, hook) == set()
 
 
-# --- _component_unload_procedure ---
+async def test_an_unloaded_hook_is_unsubscribed(registry, events_service, hook_factory):
+    hook = hook_factory()
+    await registry.load_component(component=hook)
+
+    await registry.unload_component_by_component_id(component_id=hook.event_hook_id)
+    await _trigger_all(events_service, EventType.AGENT_REGISTERED)
+
+    assert registry.get_all_components() == []
+    assert hook.triggered == []
 
 
-@pytest.mark.anyio
-async def test_unload_procedure_calls_teardown_and_deregisters(
-    registry, mock_events_service
+async def test_a_hook_that_fails_teardown_stays_loaded_and_subscribed(
+    registry, events_service, hook_factory
 ):
-    hook = _make_event_hook()
-    result = await registry._component_unload_procedure(hook, {})
+    hook = hook_factory(on_teardown=_raise(RuntimeError("teardown failed")))
+    await registry.load_component(component=hook)
 
-    hook.on_teardown.assert_called_once()
-    mock_events_service.deregister_event_handler_from_event_type.assert_called_once_with(
-        event_type=EventType.AGENT_REGISTERED,
-        event_handler=hook.on_triggered,
-    )
-    assert result is hook
-
-
-@pytest.mark.anyio
-async def test_unload_procedure_teardown_error_raises_event_hook_teardown_error(
-    registry, mock_events_service
-):
-    hook = _make_event_hook(teardown_raises=True)
     with pytest.raises(EventHookTeardownError):
-        await registry._component_unload_procedure(hook, {})
-    # Handlers must NOT be deregistered when teardown fails.
-    mock_events_service.deregister_event_handler_from_event_type.assert_not_called()
+        await registry.unload_component_by_component_id(component_id=hook.event_hook_id)
+
+    assert registry.get_all_components() == [hook]
+    assert _subscriptions(events_service, hook) == {EventType.AGENT_REGISTERED}
