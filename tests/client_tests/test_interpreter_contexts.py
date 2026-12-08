@@ -1,11 +1,12 @@
-from argparse import Namespace
-from collections import deque
-from types import SimpleNamespace
+import asyncio
 
 import pytest
 
-from consortium.client.client_session import ClientSession
+from consortium.client.commands.core_commands.exit import ExitCommand
 from consortium.client.commands.core_commands.rc import RcCommand
+from consortium.client.interpreters.disconnected_interpreter import (
+    DisconnectedInterpreter,
+)
 from consortium.client.interpreters.interact_agent_interpreter import (
     InteractAgentInterpreter,
 )
@@ -17,62 +18,100 @@ from consortium.client.interpreters.use_listener_template_interpreter import (
 )
 from consortium.client.models.alias_models import Alias
 from consortium.client.models.context_models import (
+    AnyContext,
     DisconnectedContext,
     InteractAgentContext,
     UseAgentTemplateContext,
     UseListenerTemplateContext,
 )
 from consortium.client.models.interpreter_signal_models import (
-    SwitchInteractAgentInterpreterSignal,
-    SwitchUseAgentTemplateInterpreterSignal,
-    SwitchUseListenerTemplateInterpreterSignal,
+    ContinueSignal,
+    InterpreterSignal,
 )
 from consortium.client.models.repl_state_model import ReplState
-from consortium.client.repl_interface.parser import ParsedCommand
+from consortium.client.repl_interface.base_command import BaseCommand
+from tests.client_tests.conftest import connect_session, typed_input
+
+pytestmark = pytest.mark.anyio
+
+
+class _RecordContext(BaseCommand[AnyContext]):
+    # Records the context it is dispatched with. The first time, it changes the REPL
+    # state through the context, as alias and rc commands do.
+    name = "record"
+
+    def __init__(self, seen: list) -> None:
+        super().__init__()
+        self._seen = seen
+
+    async def run(self, context: AnyContext) -> InterpreterSignal:
+        self._seen.append(context)
+        if len(self._seen) == 1:
+            context.repl_state.aliases["shortcut"] = Alias(
+                command="help", is_global=False
+            )
+            context.repl_state.resource_commands.append("record")
+        return ContinueSignal()
 
 
 @pytest.mark.parametrize(
-    ("context_type", "details"),
+    ("interpreter_type", "context_type", "field_name", "resource"),
     [
-        (DisconnectedContext, {}),
-        (UseAgentTemplateContext, {"agent_template": {"name": "template"}}),
+        (DisconnectedInterpreter, DisconnectedContext, None, None),
         (
-            UseListenerTemplateContext,
-            {"listener_template": {"name": "template"}},
+            UseAgentTemplateInterpreter,
+            UseAgentTemplateContext,
+            "agent_template",
+            {"name": "original", "agent_template_id": "tpl-1", "options": {}},
         ),
-        (InteractAgentContext, {"agent": {"name": "agent"}}),
+        (
+            UseListenerTemplateInterpreter,
+            UseListenerTemplateContext,
+            "listener_template",
+            {"name": "original", "listener_template_id": "tpl-1", "options": {}},
+        ),
+        (
+            InteractAgentInterpreter,
+            InteractAgentContext,
+            "agent",
+            {
+                "name": "original",
+                "agent_id": "agent-1",
+                "agent_type": {"agent_capabilities": {}},
+            },
+        ),
     ],
 )
-def test_command_context_preserves_repl_state_and_focus_references(
-    context_type, details
+async def test_commands_receive_the_interpreters_state_and_focused_resource(
+    client_sessions, interpreter_type, context_type, field_name, resource
 ):
-    aliases = {}
-    resource_commands = deque()
-    repl_state = ReplState(aliases=aliases, resource_commands=resource_commands)
-    extra = (
-        {"client_session": object.__new__(ClientSession), **details}
-        if context_type is not DisconnectedContext
-        else {}
-    )
-    command_context = context_type(
-        command="alias",
-        arguments=[],
-        parsed_args=Namespace(),
-        raw_input="alias load",
-        repl_state=repl_state,
-        **extra,
-    )
+    repl_state = ReplState()
+    if interpreter_type is DisconnectedInterpreter:
+        interpreter = DisconnectedInterpreter(repl_state=repl_state)
+    else:
+        session = await connect_session(client_sessions)
+        interpreter = interpreter_type(
+            client_session=session, repl_state=repl_state, **{field_name: resource}
+        )
+    seen: list = []
+    interpreter.register_command(_RecordContext(seen))
+    if "exit" not in interpreter.commands:
+        interpreter.register_command(ExitCommand)
 
-    command_context.repl_state.aliases["help"] = Alias(command="help", is_global=False)
-    command_context.repl_state.resource_commands.append("help")
+    with typed_input("record", "exit"):
+        await asyncio.wait_for(interpreter.run(), 5)
 
-    assert command_context.repl_state is repl_state
-    assert repl_state.aliases is aliases
-    assert aliases["help"].command == "help"
-    assert repl_state.resource_commands is resource_commands
-    assert list(resource_commands) == ["help"]
-    for name, value in details.items():
-        assert getattr(command_context, name) is value
+    # The command queued a second `record` on the REPL state; the interpreter ran it,
+    # so the state the command changed is the interpreter's own.
+    assert len(seen) == 2
+    assert repl_state.aliases["shortcut"].command == "help"
+    context = seen[0]
+    assert isinstance(context, context_type)
+    assert context.command == "record"
+    if field_name is not None:
+        assert context.client_session is session
+        # The command sees the interpreter's resource itself, not a copy of it.
+        assert getattr(context, field_name) is resource
 
 
 def test_default_repl_state_is_not_shared():
@@ -89,63 +128,6 @@ def test_default_repl_state_is_not_shared():
     assert second.history.get_strings() == []
 
 
-@pytest.mark.parametrize(
-    ("signal_type", "interpreter_type", "context_type", "field_name", "resource"),
-    [
-        (
-            SwitchUseAgentTemplateInterpreterSignal,
-            UseAgentTemplateInterpreter,
-            UseAgentTemplateContext,
-            "agent_template",
-            {"name": "original", "agent_template_id": "tpl-1", "options": {}},
-        ),
-        (
-            SwitchUseListenerTemplateInterpreterSignal,
-            UseListenerTemplateInterpreter,
-            UseListenerTemplateContext,
-            "listener_template",
-            {"name": "original", "listener_template_id": "tpl-1", "options": {}},
-        ),
-        (
-            SwitchInteractAgentInterpreterSignal,
-            InteractAgentInterpreter,
-            InteractAgentContext,
-            "agent",
-            {
-                "name": "original",
-                "agent_id": "agent-1",
-                "agent_type": {"agent_capabilities": {}},
-            },
-        ),
-    ],
-)
-def test_focused_interpreters_build_typed_contexts_preserving_resource_reference(
-    signal_type, interpreter_type, context_type, field_name, resource
-):
-    signal = signal_type(**{field_name: resource})
-    session = SimpleNamespace()
-    repl_state = ReplState()
-    interpreter = interpreter_type(
-        client_session=session,
-        repl_state=repl_state,
-        **{field_name: getattr(signal, field_name)},
-    )
-    command_context = interpreter._build_command_context(
-        ParsedCommand(command="help", arguments=[], raw_input="help"),
-        Namespace(),
-    )
-
-    resource["name"] = "updated"
-
-    assert isinstance(command_context, context_type)
-    assert command_context.client_session is session
-    assert command_context.repl_state is repl_state
-    assert getattr(signal, field_name) is resource
-    assert getattr(command_context, field_name) is resource
-    assert getattr(command_context, field_name)["name"] == "updated"
-
-
-@pytest.mark.anyio
 async def test_rc_command_queues_commands_onto_shared_repl_state(tmp_path):
     rc_file = tmp_path / "commands.rc"
     rc_file.write_text("# comment\nhelp\n\nagents\n", encoding="utf-8")
