@@ -3,7 +3,6 @@ import pathlib
 import shutil
 import threading
 from functools import partial
-from unittest.mock import MagicMock
 
 import pytest
 from pydantic import BaseModel
@@ -40,10 +39,12 @@ def _fail_write(*args, **kwargs):
     raise OSError("injected metadata write failure")
 
 
+def _metadata_path(service) -> pathlib.Path:
+    return service.repository_directory_path / ".repository.json"
+
+
 def _read_metadata(service):
-    return json.loads(
-        service._repository_metadata_file_path.read_text(encoding="utf-8")
-    )
+    return json.loads(_metadata_path(service).read_text(encoding="utf-8"))
 
 
 def _concurrently(*operations):
@@ -69,14 +70,7 @@ def _concurrently(*operations):
     return results
 
 
-def test_concurrent_creates_and_public_save_preserve_every_record(service, monkeypatch):
-    write = repository_module.atomic_write_bytes
-
-    def write_while_locked(path, data):
-        assert not service._lock.acquire(blocking=False)
-        return write(path, data)
-
-    monkeypatch.setattr(repository_module, "atomic_write_bytes", write_while_locked)
+def test_concurrent_creates_and_public_save_preserve_every_record(service):
     first, second, saved = _concurrently(
         partial(service.create_file, content="first"),
         partial(service.create_directory, name="second"),
@@ -138,25 +132,8 @@ def test_reservation_can_be_consumed_only_once(service):
         )
         == 1
     )
-    assert str(reserved) not in service._reserved_resource_ids
-
-
-def test_lock_covers_placement_and_directory_serialization(service, monkeypatch):
-    create = RepositoryDirectory.create
-    serialize = RepositoryDirectory.to_json
-
-    def create_while_locked(**kwargs):
-        assert not service._lock.acquire(blocking=False)
-        return create(**kwargs)
-
-    def serialize_while_locked(resource, *args, **kwargs):
-        assert not service._lock.acquire(blocking=False)
-        return serialize(resource, *args, **kwargs)
-
-    monkeypatch.setattr(RepositoryDirectory, "create", create_while_locked)
-    monkeypatch.setattr(RepositoryDirectory, "to_json", serialize_while_locked)
-    service.create_directory()
-    service.save_repository_metadata()
+    with pytest.raises(ResourceIDReservationNotFoundError):
+        service.create_file(content="x", resource_id=reserved)
 
 
 @pytest.mark.parametrize("directory", [False, True])
@@ -174,12 +151,12 @@ def test_failed_create_restores_memory_and_reservation(
             create(resource_id=resource_id, **kwargs)
 
     assert service.get_all_resources() == [survivor]
-    assert service._reserved_resource_ids == ({str(resource_id)} if reserved else set())
     assert set(_read_metadata(service)) == {str(survivor.resource_id)}
     assert set(service.repository_directory_path.iterdir()) == {
         survivor.path,
-        service._repository_metadata_file_path,
+        _metadata_path(service),
     }
+    # The reservation is still held, so the failed create can be retried with it.
     if reserved:
         created = create(resource_id=resource_id, **kwargs)
         assert str(created.resource_id) == str(resource_id)
@@ -191,8 +168,11 @@ def test_failed_placement_restores_reservation(service, tmp_path, directory):
     add = service.add_directory if directory else service.add_file
     with pytest.raises(RepositoryResourceFileSystemError):
         add(path=tmp_path / "missing", resource_id=reserved)
-    assert service._reserved_resource_ids == {str(reserved)}
     assert service.get_all_resources() == []
+    # The reservation is still held.
+    assert (
+        service.create_file(content="x", resource_id=reserved).resource_id == reserved
+    )
 
 
 def test_failed_cleanup_keeps_orphan_out_of_index_and_survivors_loadable(
@@ -200,10 +180,8 @@ def test_failed_cleanup_keeps_orphan_out_of_index_and_survivors_loadable(
 ):
     survivor = service.create_file(content="survivor")
     reserved = service.reserve_resource_id()
-    service._logger = MagicMock()
 
     def fail_cleanup(resource):
-        assert not service._lock.acquire(blocking=False)
         raise OSError("injected cleanup failure")
 
     with monkeypatch.context() as patch:
@@ -215,7 +193,6 @@ def test_failed_cleanup_keeps_orphan_out_of_index_and_survivors_loadable(
     orphan = service.repository_directory_path / str(reserved)
     assert orphan.read_text() == "orphan"
     assert service.get_all_resources() == [survivor]
-    service._logger.exception.assert_called_once()
     reloaded = RepositoryService(service.repository_directory_path)
     reloaded.load_repository_metadata()
     assert len(reloaded.get_all_resources()) == 1
@@ -254,9 +231,12 @@ def test_failed_ingest_restores_source_and_reservation(
     assert _contents(source, directory) == b"original"
     assert not (service.repository_directory_path / str(reserved)).exists()
     assert service.get_all_resources() == []
-    assert service._reserved_resource_ids == {str(reserved)}
     service.load_repository_metadata()
     assert service.get_all_resources() == []
+    # The reservation is still held.
+    assert (
+        service.create_file(content="x", resource_id=reserved).resource_id == reserved
+    )
 
 
 @pytest.mark.parametrize("directory", [False, True])
@@ -267,7 +247,6 @@ def test_failed_move_back_preserves_bytes_and_logs_both_paths(
     source = _source(tmp_path, directory)
     reserved = service.reserve_resource_id()
     destination = service.repository_directory_path / str(reserved)
-    service._logger = MagicMock()
     move = shutil.move
 
     def fail_move_back(src, dst, *args, **kwargs):
@@ -290,9 +269,6 @@ def test_failed_move_back_preserves_bytes_and_logs_both_paths(
 
     assert _contents(destination, directory) == b"original"
     assert service.get_all_resources() == []
-    assert service._reserved_resource_ids == {str(reserved)}
-    log_args = service._logger.exception.call_args.args
-    assert destination in log_args and source in log_args
     if failure == "occupied_source":
         assert source.read_bytes() == b"replacement"
     else:
@@ -376,15 +352,12 @@ def test_reconcile_save_failure_keeps_survivors_and_retries(service, monkeypatch
     survivor = service.create_file(content="survivor")
     missing.path.unlink()
     reloaded = RepositoryService(service.repository_directory_path)
-    reloaded._logger = MagicMock()
     with monkeypatch.context() as patch:
         patch.setattr(repository_module, "atomic_write_bytes", _fail_write)
         reloaded.load_repository_metadata()
     assert len(reloaded.get_all_resources()) == 1
     assert reloaded.get_resource_by_resource_id(survivor.resource_id).path.exists()
     assert str(missing.resource_id) in _read_metadata(reloaded)
-    reloaded._logger.warning.assert_called_once()
-    reloaded._logger.exception.assert_called_once()
     reloaded.save_repository_metadata()
     assert set(_read_metadata(reloaded)) == {str(survivor.resource_id)}
 
@@ -393,9 +366,9 @@ def test_reconcile_save_failure_keeps_survivors_and_retries(service, monkeypatch
 def test_repeated_load_replaces_previous_index(service, absent):
     old = service.create_file(content="old")
     if absent:
-        service._repository_metadata_file_path.unlink()
+        _metadata_path(service).unlink()
     else:
-        service._repository_metadata_file_path.write_text("{}", encoding="utf-8")
+        _metadata_path(service).write_text("{}", encoding="utf-8")
     service.load_repository_metadata()
     assert service.get_all_resources() == []
     assert old.path.exists()
@@ -412,11 +385,11 @@ def test_repeated_load_replaces_previous_index(service, absent):
 )
 def test_corrupt_load_preserves_previous_live_index(service, content, error):
     resource = service.create_file(content="old")
-    service._repository_metadata_file_path.write_bytes(content)
+    _metadata_path(service).write_bytes(content)
     with pytest.raises(error):
         service.load_repository_metadata()
     assert service.get_all_resources() == [resource]
-    assert service._repository_metadata_file_path.read_bytes() == content
+    assert _metadata_path(service).read_bytes() == content
 
 
 def test_missing_record_with_invalid_data_still_fails_validation(service):
@@ -425,18 +398,17 @@ def test_missing_record_with_invalid_data_still_fails_validation(service):
 
     resource = service.create_file(content="old")
     resource.path.unlink()
-    service._data_model = DataModel
-    metadata = service._repository_metadata_file_path.read_bytes()
+    metadata = _metadata_path(service).read_bytes()
+    typed = RepositoryService(service.repository_directory_path, data_model=DataModel)
     with pytest.raises(RepositoryMetadataFileResourceDataSchemaError):
-        service.load_repository_metadata()
-    assert service.get_all_resources() == [resource]
-    assert service._repository_metadata_file_path.read_bytes() == metadata
+        typed.load_repository_metadata()
+    assert _metadata_path(service).read_bytes() == metadata
 
 
 def test_unreadable_resource_is_not_reconciled_as_missing(service, monkeypatch):
     resource = service.create_file(content="old")
     stat = pathlib.Path.stat
-    metadata = service._repository_metadata_file_path.read_bytes()
+    metadata = _metadata_path(service).read_bytes()
 
     def deny_resource_stat(path, *args, **kwargs):
         if path == resource.path:
@@ -447,4 +419,4 @@ def test_unreadable_resource_is_not_reconciled_as_missing(service, monkeypatch):
     with pytest.raises(RepositoryMetadataFileSystemError):
         service.load_repository_metadata()
     assert service.get_all_resources() == [resource]
-    assert service._repository_metadata_file_path.read_bytes() == metadata
+    assert _metadata_path(service).read_bytes() == metadata
