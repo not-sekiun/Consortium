@@ -17,12 +17,10 @@ from consortium.server.exceptions.service_exceptions.repository_service_exceptio
 )
 from consortium.server.services import repository_service as repository_module
 from consortium.server.services.agent_templates_service import AgentTemplatesService
-from consortium.server.services.agents_service import AgentsService
 from consortium.server.services.artifacts_service import ArtifactsService
 from consortium.server.services.assets_service import AssetsService
 from consortium.server.services.payloads_service import PayloadsService
 from consortium.server.services.repository_service import RepositoryService
-from consortium.server.services.user_accounts_service import UserAccountsService
 from tests.services_tests.conftest import (
     RecordingEventsService,
     flush_background_tasks,
@@ -56,7 +54,12 @@ def _assets(repo: RepositoryService, events: RecordingEventsService):
         service=AssetsService(
             events_service=events,
             repository_service=repo,
-            user_accounts_service=MagicMock(spec=UserAccountsService),
+            user_accounts_service=MagicMock(
+                spec=[
+                    "get_user_account_by_user_account_id",
+                    "get_user_account_by_username",
+                ]
+            ),
         ),
         events=events,
         prefix="asset",
@@ -70,7 +73,7 @@ def _artifacts(repo: RepositoryService, events: RecordingEventsService):
         service=ArtifactsService(
             events_service=events,
             repository_service=repo,
-            agents_service=MagicMock(spec=AgentsService),
+            agents_service=MagicMock(spec=["get_agent_by_agent_id"]),
         ),
         events=events,
         prefix="artifact",
