@@ -267,14 +267,6 @@ async def test_reload_keeps_a_plugin_that_failed_to_unload_without_loading_it_tw
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "PluginRegistryService._component_unload_procedure: _stop_plugin swallows the "
-        "CancelledError asyncio.wait_for uses to time it out, so the timeout never "
-        "raises and the plugin is unloaded without force_unload"
-    ),
-)
 async def test_unloading_a_plugin_that_does_not_stop_in_time_fails_unless_forced(
     tmp_plugins_service, plugins_directory
 ):
