@@ -20,5 +20,5 @@ class TaskModel(BaseModel):
     status: TaskStatusModel
     event_log: EventLogModel
     datetime_created: datetime
-    datetime_started: datetime | None = None
-    datetime_completed: datetime | None = None
+    datetime_started: datetime | None
+    datetime_completed: datetime | None

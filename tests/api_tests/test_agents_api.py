@@ -1,7 +1,7 @@
 import pytest
 
-from consortium.server.models.agent_models import AgentModel
-from consortium.server.models.task_models import TaskModel
+from consortium.api.models.agent_models import AgentModel
+from consortium.api.models.task_models import TaskModel
 from tests.api_tests.utils import validate_response
 
 pytestmark = pytest.mark.anyio
