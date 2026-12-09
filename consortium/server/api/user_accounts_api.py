@@ -4,6 +4,13 @@ from fastapi import APIRouter, Depends
 from pydantic import UUID4
 
 from consortium.api.models.enums import UserPermissions
+from consortium.api.models.request_body_models import (
+    CreateUserAccountRequestBodyModel,
+)
+from consortium.api.models.request_data_models import (
+    UpdateOwnUserAccountRequestDataModel,
+    UpdateUserAccountByUserAccountIDRequestDataModel,
+)
 from consortium.api.models.user_account_models import UserAccountModel
 from consortium.server.api.mappers import user_account_to_model
 from consortium.server.exceptions.api_exceptions import (
@@ -19,13 +26,6 @@ from consortium.server.exceptions.api_exceptions.pydantic_validation_api_excepti
 )
 from consortium.server.exceptions.service_exceptions import (
     user_accounts_service_exceptions as svc_excs,
-)
-from consortium.server.models.request_body_models import (
-    CreateUserAccountRequestBodyModel,
-)
-from consortium.server.models.request_data_models import (
-    UpdateOwnUserAccountRequestDataModel,
-    UpdateUserAccountByUserAccountIDRequestDataModel,
 )
 from consortium.server.models.union_response_models import (
     OwnUserAccountUpdateValidationErrorResponse,

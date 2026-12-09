@@ -1,13 +1,20 @@
 from typing import Any
 
-from pydantic import BaseModel, JsonValue
+from pydantic import UUID4, BaseModel, Field, JsonValue
 
 from consortium.api.models.enums import UserPermissions
+from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
 
 
 class AgentTaskRequestBodyModel(BaseModel):
     command: str
     arguments: dict[str, Any] | list[Any]
+
+
+class CreateUserAccountRequestBodyModel(BaseModel):
+    username: str
+    password: str = Field(repr=False, max_length=MAX_PASSWORD_LENGTH)
+    role_id: UUID4
 
 
 class CreateRoleRequestBodyModel(BaseModel):
