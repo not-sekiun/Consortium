@@ -108,15 +108,16 @@ class PluginRegistryService(
                 while component.status.state == State.RUNNING:
                     await asyncio.sleep(1)
 
+            # No CancelledError handler here: `asyncio.wait_for` times this out by
+            # cancelling it, and only turns that into TimeoutError if the cancellation
+            # propagates. Swallowing it made a stop that never finished look successful,
+            # so the plugin was unloaded without `force_unload`.
             async def _stop_plugin() -> None:
-                try:
-                    await component.stop()
-                    # Ensure that the stop plugin event has been set before proceeding to
-                    # wait on the timeout.
-                    await component.stop_event.wait()
-                    await _wait_for_plugin_running_state_change()
-                except asyncio.CancelledError:
-                    pass
+                await component.stop()
+                # Ensure that the stop plugin event has been set before proceeding to
+                # wait on the timeout.
+                await component.stop_event.wait()
+                await _wait_for_plugin_running_state_change()
 
             # `force_unload` means the plugin leaves the registry whatever happens, so the
             # forced cancellation must never be able to abort the unload it is meant to
