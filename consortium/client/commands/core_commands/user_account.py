@@ -38,7 +38,7 @@ class UserAccountCommand(BaseConnectedCommand):
         Examples:
           user_account list
           user_account info
-          user_account info 123e4567-e89b-12d3-a456-426614174000 -p
+          user_account info 123e4567-e89b-12d3-a456-426614174000
           user_account create alice secretpass OPERATOR
           user_account update -u new_username
           user_account update -o oldpass -p newpass
@@ -65,7 +65,7 @@ class UserAccountCommand(BaseConnectedCommand):
             help="Available sub-commands", dest="sub_command", required=True
         )
 
-        parser_list = subparsers.add_parser(
+        subparsers.add_parser(
             "list",
             help="List all user accounts along with their essential information.",
             formatter_class=RawDescriptionHelpFormatter,
@@ -73,16 +73,8 @@ class UserAccountCommand(BaseConnectedCommand):
                 """
                 Examples:
                   user_account list
-                  user_account list -p  # Displays passwords
                 """,
             ),
-        )
-        parser_list.add_argument(
-            "-p",
-            "--password",
-            help="Display passwords of the user accounts.",
-            action="store_true",
-            default=False,
         )
 
         parser_info = subparsers.add_parser(
@@ -96,7 +88,6 @@ class UserAccountCommand(BaseConnectedCommand):
                 """
                 Examples:
                   user_account info  # Displays information for the current user's account if the ID is not specified.
-                  user_account info -p  # Displays password
                   user_account info 123e4567-e89b-12d3-a456-426614174000
                 """,
             ),
@@ -109,13 +100,6 @@ class UserAccountCommand(BaseConnectedCommand):
             ),
             nargs="?",
             default=None,
-        )
-        parser_info.add_argument(
-            "-p",
-            "--password",
-            help="Display the password of the user account.",
-            action="store_true",
-            default=False,
         )
 
         parser_create = subparsers.add_parser(
@@ -284,16 +268,12 @@ class UserAccountCommand(BaseConnectedCommand):
         table = Table(title="User Accounts", highlight=True)
         table.add_column("User Account ID")
         table.add_column("Username")
-        if parsed_args.password:
-            table.add_column("Password")
         table.add_column("Role")
         for account in accounts:
             row: list[Any] = [
                 account["user_account_id"],
                 account["username"],
             ]
-            if parsed_args.password:
-                row.append(Text(str(account["password"])))
             row.append(
                 Text.from_markup(
                     format_role_str_with_color(role=str(account["role"]["name"])),
@@ -323,11 +303,6 @@ class UserAccountCommand(BaseConnectedCommand):
         table.add_column("Data")
         add_table_row(table, "User Account ID", account["user_account_id"])
         add_table_row(table, "Username", account["username"])
-        add_table_row(
-            table,
-            "Password",
-            Text(str(account["password"])) if parsed_args.password else "********",
-        )
         add_table_row(
             table,
             "Role",
