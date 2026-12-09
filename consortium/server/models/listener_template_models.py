@@ -1,7 +1,7 @@
 from pydantic import UUID4, BaseModel
 
-from consortium.server.models.c2_type_models import ListenerTypeModel
-from consortium.server.models.option_models import OptionModel
+from consortium.api.models.c2_type_models import ListenerTypeModel
+from consortium.api.models.option_models import OptionModel
 
 
 class ListenerTemplateModel(BaseModel):

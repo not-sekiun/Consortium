@@ -1,7 +1,6 @@
 import json
 import pathlib
-
-from pydantic import BaseModel
+from dataclasses import dataclass
 
 with open(
     pathlib.Path(__file__).parent.parent.parent.parent
@@ -19,13 +18,16 @@ with open(
 # )
 
 
-class MitreAttackTechnique(BaseModel):
+@dataclass(frozen=True, slots=True)
+class MitreAttackTechnique:
+    """A MITRE ATT&CK technique resolved from the bundled technique data."""
+
     mitre_attack_technique_id: str  # MitreAttackTechniqueID
     name: str
     description: str
-    tactics: list[str]
+    tactics: tuple[str, ...]
     url: str
-    platforms: list[str]
+    platforms: tuple[str, ...]
 
 
 def resolve_mitre_attack_technique_id(
@@ -37,7 +39,7 @@ def resolve_mitre_attack_technique_id(
         mitre_attack_technique_id=mitre_attack_technique_id.replace(".", "_"),
         name=data["name"],
         description=data["description"],
-        tactics=data["tactics"],
+        tactics=tuple(data["tactics"]),
         url=data["url"],
-        platforms=data["platforms"],
+        platforms=tuple(data["platforms"]),
     )

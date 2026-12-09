@@ -2,9 +2,6 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from consortium.api.models.enums import State
-from consortium.server.models.error_models import ErrorModel
-
 ComponentType = Literal["plugin", "event-hook", "listener", "agent"]
 
 
@@ -42,8 +39,3 @@ class ComponentManifestModel(BaseModel):
         if value is None:
             raise ValueError("The 'type' field cannot be null")
         return value
-
-
-class StatusModel(BaseModel):
-    state: State
-    error: ErrorModel | None
