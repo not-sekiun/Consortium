@@ -1,5 +1,4 @@
 import asyncio
-import sys
 import uuid
 
 import orjson
@@ -8,9 +7,6 @@ import pytest
 from consortium.framework.agents._task_messages_queue import (
     END_OF_STREAM,
     TaskMessagesQueue,
-    _decode_task_message,
-    _encode_task_message,
-    _task_message_entry_size,
 )
 from consortium.framework.agents.agent_message_models import (
     Payload,
@@ -19,144 +15,16 @@ from consortium.framework.agents.agent_message_models import (
     TaskOutputMessageModel,
 )
 
+pytestmark = pytest.mark.anyio
+
 # The queue holds the wire form of a message, not the model that was put on it, so a
 # message that goes through it comes back as an equal instance rather than the same
 # object. Every assertion here is on equality for that reason: an identity assertion
 # would be asserting the queue does not serialize.
 
 
-def _message() -> TaskInputMessageModel:
+def _input() -> TaskInputMessageModel:
     return TaskInputMessageModel(task_id=uuid.uuid4(), data={"k": "v"})
-
-
-@pytest.mark.anyio
-async def test_get_returns_the_put_message():
-    queue = TaskMessagesQueue()
-    message = _message()
-
-    await queue.put(message)
-
-    assert await queue.get() == message
-
-
-@pytest.mark.anyio
-async def test_get_returns_end_of_stream_after_shutdown_when_empty():
-    queue = TaskMessagesQueue()
-
-    await queue.shutdown()
-
-    assert await queue.get() is END_OF_STREAM
-
-
-@pytest.mark.anyio
-async def test_get_drains_buffered_messages_before_end_of_stream():
-    # A graceful shutdown still serves any buffered messages first; end of stream is only
-    # reported once the backlog has been fully drained.
-    queue = TaskMessagesQueue()
-    first = _message()
-    second = _message()
-    await queue.put(first)
-    await queue.put(second)
-
-    await queue.shutdown()
-
-    assert await queue.get() == first
-    assert await queue.get() == second
-    assert await queue.get() is END_OF_STREAM
-    # Terminal: every subsequent read keeps reporting end of stream.
-    assert await queue.get() is END_OF_STREAM
-
-
-@pytest.mark.anyio
-async def test_immediate_shutdown_drops_buffered_messages():
-    queue = TaskMessagesQueue()
-    await queue.put(_message())
-
-    await queue.shutdown(immediate=True)
-
-    assert await queue.get() is END_OF_STREAM
-
-
-@pytest.mark.anyio
-async def test_get_raises_timeout_error_when_open_and_empty():
-    # An open (not shut down) empty queue is a transient "nothing yet" condition, which
-    # surfaces as TimeoutError, distinct from the END_OF_STREAM terminal signal.
-    queue = TaskMessagesQueue()
-
-    with pytest.raises(TimeoutError):
-        await queue.get(timeout=0)
-
-    with pytest.raises(TimeoutError):
-        await queue.get(timeout=0.01)
-
-
-@pytest.mark.anyio
-async def test_timeout_and_end_of_stream_are_distinct():
-    # The crux of the sentinel design: the same empty queue reports a timeout while open
-    # and END_OF_STREAM once shut down, so the two are never conflated.
-    queue = TaskMessagesQueue()
-
-    with pytest.raises(TimeoutError):
-        await queue.get(timeout=0)
-
-    await queue.shutdown()
-
-    assert await queue.get(timeout=0) is END_OF_STREAM
-
-
-@pytest.mark.anyio
-async def test_is_at_end_of_stream_reflects_shutdown_and_drain_state():
-    queue = TaskMessagesQueue()
-    assert queue.is_at_end_of_stream() is False
-
-    await queue.put(_message())
-    await queue.shutdown()
-    # Shut down but a buffered message remains, so not yet at end of stream.
-    assert queue.is_at_end_of_stream() is False
-
-    await queue.get()
-    # Shut down and fully drained.
-    assert queue.is_at_end_of_stream() is True
-
-
-@pytest.mark.anyio
-async def test_get_blocks_until_a_message_is_put():
-    queue = TaskMessagesQueue()
-    message = _message()
-
-    async def _put_after_delay():
-        await asyncio.sleep(0.01)
-        await queue.put(message)
-
-    getter = asyncio.create_task(queue.get(timeout=None))
-    putter = asyncio.create_task(_put_after_delay())
-
-    result = await asyncio.wait_for(getter, timeout=1)
-    await putter
-
-    assert result == message
-
-
-@pytest.mark.anyio
-async def test_get_returns_end_of_stream_when_shutdown_while_waiting():
-    # A consumer already blocked in get must observe end of stream when the queue is shut
-    # down out from under it, not hang forever.
-    queue = TaskMessagesQueue()
-
-    async def _shutdown_after_delay():
-        await asyncio.sleep(0.01)
-        await queue.shutdown()
-
-    getter = asyncio.create_task(queue.get(timeout=None))
-    shutter = asyncio.create_task(_shutdown_after_delay())
-
-    result = await asyncio.wait_for(getter, timeout=1)
-    await shutter
-
-    assert result is END_OF_STREAM
-
-
-# --- encoding ---
 
 
 def _launch() -> TaskLaunchMessageModel:
@@ -168,15 +36,6 @@ def _launch() -> TaskLaunchMessageModel:
     )
 
 
-async def _spooled_payload(data: bytes) -> Payload:
-    # A payload whose bytes are on disk rather than resident. The zero threshold forces
-    # the spill rather than relying on the size of the test data.
-    async def _chunks():
-        yield data
-
-    return await Payload.from_async_iterable(_chunks(), spool_to_disk_above=1)
-
-
 def _output() -> TaskOutputMessageModel:
     return TaskOutputMessageModel(
         task_id=uuid.uuid4(),
@@ -186,156 +45,168 @@ def _output() -> TaskOutputMessageModel:
     )
 
 
-@pytest.mark.parametrize("message_factory", [_launch, _message, _output])
-def test_encode_decode_round_trip_is_faithful(message_factory):
-    message = message_factory()
-
-    decoded = _decode_task_message(_encode_task_message(message), type(message))
-
-    assert type(decoded) is type(message)
-    assert decoded == message
-    assert decoded.payload is None
+# --- messages ---
 
 
-def test_encoder_falls_back_for_integers_beyond_64_bits():
-    # A 160 bit certificate serial: `data` is a dict[str, JsonValue] so this validates
-    # into the model exactly, and orjson refuses to encode it, which is what the
-    # fallback exists for. The value has to survive the round trip bit for bit: it is an
-    # identifier that gets compared and looked up, so an approximation is the wrong one.
+# A single queue carries more than one message type (an outbox holds launches and inputs),
+# and the types overlap: an output blob validates as an input message, since extra keys
+# are ignored and every field but task_id has a default. The queue has to hand back each
+# message as the type it was given, not guess from the blob. The launch case matters
+# beyond equality: the QUEUED -> RUNNING transition is an isinstance check on it.
+async def test_messages_come_back_equal_in_order_and_as_the_type_they_were_put_as():
+    queue = TaskMessagesQueue()
+    messages = [_launch(), _input(), _output()]
+    for message in messages:
+        await queue.put(message)
+
+    for message in messages:
+        received = await queue.get()
+        assert type(received) is type(message)
+        assert received == message
+
+
+# A 160 bit certificate serial: orjson refuses to encode it, which is what the encoder's
+# fallback exists for, and decoding it through orjson would silently degrade it to a
+# float. It is an identifier that gets compared and looked up, so it has to survive the
+# queue bit for bit.
+async def test_integers_beyond_64_bits_survive_the_queue_exactly():
     serial = 4324402459395946597462245728957861835611784311
     message = TaskOutputMessageModel(
         task_id=uuid.uuid4(), success=True, data={"serial": serial}
     )
-
     with pytest.raises(TypeError):
         orjson.dumps(message.to_json())
-
-    decoded = _decode_task_message(
-        _encode_task_message(message), TaskOutputMessageModel
-    )
-
-    assert decoded.data["serial"] == serial
-
-
-def test_decode_never_uses_orjson_loads(monkeypatch):
-    # Guard against reintroducing orjson on the decode path. It does not raise on
-    # integers beyond 64 bits the way encoding does: it silently degrades them to float,
-    # so the failure would be a corrupted identifier that still looks plausible rather
-    # than an error anybody notices. Decoding is pydantic's job and this fails loudly if
-    # that changes.
-    def _fail(*args, **kwargs):
-        raise AssertionError("orjson.loads must not be used to decode a task message")
-
-    monkeypatch.setattr(orjson, "loads", _fail)
-    message = _output()
-
-    assert (
-        _decode_task_message(_encode_task_message(message), TaskOutputMessageModel)
-        == message
-    )
-
-
-@pytest.mark.anyio
-async def test_get_returns_each_message_as_the_type_it_was_put_as():
-    # A single queue carries more than one message type (an outbox holds launches and
-    # inputs), and the types overlap: an output blob validates as an input message,
-    # since extra keys are ignored and every field but task_id has a default. Deciding
-    # from the blob would be guessing, so the type is recorded per message and this
-    # asserts the queue hands back what it was given. The launch case matters beyond the
-    # type: the QUEUED -> RUNNING transition is an isinstance check on what it returns.
     queue = TaskMessagesQueue()
-    for message in (_launch(), _message(), _output()):
-        await queue.put(message)
-        assert type(await queue.get()) is type(message)
+
+    await queue.put(message)
+    received = await queue.get()
+
+    assert received.data["serial"] == serial
+    assert type(received.data["serial"]) is int
 
 
-@pytest.mark.anyio
-async def test_payloads_are_carried_by_reference_and_never_serialized():
-    # A payload's bytes stay out of the blob and the payload is carried by reference, so
-    # the same object comes back out and is still readable, however it is backed. The
-    # spooled case is the one that matters: its bytes are in a temporary file whose
-    # lifetime is the payload's, so serializing a copy would be both wasteful and wrong.
+# A payload's bytes stay out of the blob and the payload is carried by reference, so the
+# same object comes back out and is still readable, however it is backed. The spooled
+# case is the one that matters: its bytes are in a temporary file whose lifetime is the
+# payload's, so serializing a copy would be both wasteful and wrong.
+async def test_payloads_are_carried_by_reference():
+    async def _chunks():
+        yield b"spilled to disk"
+
     queue = TaskMessagesQueue()
     in_memory = Payload.from_bytes(b"resident")
-    spooled = await _spooled_payload(b"spilled to disk")
-    await queue.put(TaskInputMessageModel(task_id=uuid.uuid4(), payload=in_memory))
-    await queue.put(TaskInputMessageModel(task_id=uuid.uuid4(), payload=spooled))
+    spooled = await Payload.from_async_iterable(_chunks(), spool_to_disk_above=1)
+    for payload in (in_memory, spooled):
+        await queue.put(TaskInputMessageModel(task_id=uuid.uuid4(), payload=payload))
 
-    resident_message = await queue.get()
-    spooled_message = await queue.get()
-
-    assert resident_message.payload is in_memory
-    assert await resident_message.payload.read() == b"resident"
-    assert spooled_message.payload is spooled
-    assert await spooled_message.payload.read() == b"spilled to disk"
+    for payload, data in ((in_memory, b"resident"), (spooled, b"spilled to disk")):
+        received = await queue.get()
+        assert received.payload is payload
+        assert await received.payload.read() == data
 
 
-# --- sizing ---
+# --- end of stream ---
 
 
-@pytest.mark.anyio
-async def test_entry_size_counts_resident_payload_bytes_but_not_spooled_ones():
-    json_blob = _encode_task_message(_message())
-    in_memory = Payload.from_bytes(b"x" * 1000)
-    spooled = await _spooled_payload(b"y" * 1000)
+# An open empty queue is a transient "nothing yet" and times out. Once shut down the same
+# queue reports END_OF_STREAM instead, so the two are never conflated.
+async def test_an_empty_queue_times_out_while_open_and_ends_once_shut_down():
+    queue = TaskMessagesQueue()
 
-    # A payload held in memory is charged in full: those bytes are resident whether the
-    # queue counts them or not.
-    assert (
-        _task_message_entry_size(json_blob, in_memory)
-        == _task_message_entry_size(json_blob, None) + sys.getsizeof(in_memory) + 1000
-    )
-    # One spilled to disk holds nothing in memory, so only the wrapper is charged. This
-    # is what lets the payload cap exceed a queue's memory budget.
-    assert spooled._resident_size == 0
-    assert _task_message_entry_size(json_blob, spooled) == _task_message_entry_size(
-        json_blob, None
-    ) + sys.getsizeof(spooled)
+    for timeout in (0, 0.01):
+        with pytest.raises(TimeoutError):
+            await queue.get(timeout=timeout)
+
+    await queue.shutdown()
+
+    assert await queue.get(timeout=0) is END_OF_STREAM
 
 
-@pytest.mark.anyio
-async def test_memory_accounting_returns_to_zero_when_drained():
-    queue = TaskMessagesQueue(maximum_memory_size=1024 * 1024)
-    await queue.put(_message())
-    await queue.put(_output())
+# A graceful shutdown still serves buffered messages first, and end of stream is only
+# reported once the backlog is drained. From then on it is terminal.
+async def test_a_graceful_shutdown_drains_before_ending():
+    queue = TaskMessagesQueue()
+    first, second = _input(), _input()
+    await queue.put(first)
+    await queue.put(second)
 
-    assert queue._current_memory_size > 0
+    await queue.shutdown()
 
-    await queue.get()
-    await queue.get()
-
-    assert queue._current_memory_size == 0
-
-
-@pytest.mark.anyio
-async def test_put_applies_back_pressure_until_space_is_freed():
-    message = _message()
-    # Sized to hold exactly one message so the second put has to wait for the first to
-    # be taken off.
-    queue = TaskMessagesQueue(
-        maximum_memory_size=_task_message_entry_size(
-            _encode_task_message(message), None
-        )
-    )
-    await queue.put(message)
-
-    assert queue.full() is True
-    with pytest.raises(TimeoutError):
-        await queue.put(_message(), timeout=0)
-
-    assert await queue.get() == message
-    assert queue.full() is False
-    # Space was freed, so the same put now goes through.
-    await queue.put(_message(), timeout=0)
+    assert not queue.is_at_end_of_stream()
+    assert await queue.get() == first
+    assert await queue.get() == second
+    assert queue.is_at_end_of_stream()
+    assert await queue.get() is END_OF_STREAM
+    assert await queue.get() is END_OF_STREAM
 
 
-@pytest.mark.anyio
-async def test_a_message_larger_than_the_queue_is_admitted_when_empty():
-    # The one-time exception: an oversized message cannot fit anywhere, so an empty
-    # queue takes it rather than blocking its producer forever.
+async def test_an_immediate_shutdown_drops_buffered_messages():
+    queue = TaskMessagesQueue()
+    await queue.put(_input())
+
+    await queue.shutdown(immediate=True)
+
+    assert queue.is_at_end_of_stream()
+    assert await queue.get() is END_OF_STREAM
+
+
+# A consumer already blocked in get() is woken by the next put, or by a shutdown out from
+# under it, rather than hanging forever.
+@pytest.mark.parametrize("wake_with", ["put", "shutdown"])
+async def test_a_blocked_get_is_woken(wake_with):
+    queue = TaskMessagesQueue()
+    message = _input()
+    getter = asyncio.create_task(queue.get(timeout=None))
+    await asyncio.sleep(0)
+    assert not getter.done()
+
+    if wake_with == "put":
+        await queue.put(message)
+    else:
+        await queue.shutdown()
+
+    expected = message if wake_with == "put" else END_OF_STREAM
+    assert await asyncio.wait_for(getter, timeout=1) == expected
+
+
+# --- memory budget ---
+
+
+# A put blocks while the queue is over budget and goes through once a get frees space.
+# The one exception: an empty queue admits a message larger than its whole budget, since
+# such a message could never fit anywhere and its producer would otherwise block forever.
+# Repeating the cycle shows the accounting returns to empty when drained.
+async def test_put_applies_back_pressure_and_admits_oversize_only_when_empty():
     queue = TaskMessagesQueue(maximum_memory_size=1)
-    message = _output()
 
-    await queue.put(message, timeout=0)
+    for _ in range(3):
+        message = _output()
+        await queue.put(message, timeout=0)
+        assert queue.full()
+        with pytest.raises(TimeoutError):
+            await queue.put(_input(), timeout=0)
 
-    assert await queue.get() == message
+        assert await queue.get() == message
+        assert not queue.full()
+
+
+# A payload held in memory is charged against the budget in full; one spilled to disk
+# holds nothing in memory, so it costs only its small wrapper. That is what lets the
+# payload cap exceed a queue's memory budget.
+@pytest.mark.parametrize("spooled", [False, True], ids=["resident", "spooled"])
+async def test_only_resident_payload_bytes_count_against_the_budget(spooled):
+    data = b"x" * (64 * 1024)
+
+    async def _chunks():
+        yield data
+
+    payload = (
+        await Payload.from_async_iterable(_chunks(), spool_to_disk_above=1)
+        if spooled
+        else Payload.from_bytes(data)
+    )
+    queue = TaskMessagesQueue(maximum_memory_size=32 * 1024)
+
+    await queue.put(TaskInputMessageModel(task_id=uuid.uuid4(), payload=payload))
+
+    assert queue.full() is not spooled
