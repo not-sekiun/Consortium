@@ -48,11 +48,10 @@ def _user(username="alice", display_name="Alice", role="ADMIN") -> dict:
     }
 
 
-def _account(account_id=_OWN_ACCOUNT_ID, username="operator", password="secret"):
+def _account(account_id=_OWN_ACCOUNT_ID, username="operator"):
     return {
         "user_account_id": account_id,
         "username": username,
-        "password": password,
         "role": _role("OPERATOR"),
     }
 
@@ -178,27 +177,34 @@ async def test_user_commands_reach_the_server_and_show_users_literally(
     assert fake_server.calls("POST", f"/logout/user/{_USER_ID}") == 1
 
 
-async def test_account_passwords_are_masked_unless_asked_for(
+async def test_account_listing_and_info_never_show_passwords(
     session, fake_server, terminal
 ):
-    account = _account(username=_ADVERSARIAL, password="secret:smile:value\\")
+    account = _account(username=_ADVERSARIAL)
     fake_server.respond("GET", "/user-accounts/all", body=[account])
     fake_server.respond("GET", "/user-accounts/me", body=account)
     fake_server.respond("GET", f"/user-accounts/{_OWN_ACCOUNT_ID}", body=account)
 
     await _type(session, "user_account list", "user_account info")
-    masked = _shown(terminal)
-    assert _ADVERSARIAL in masked
-    assert "secret:smile:value" not in masked
+    shown = _shown(terminal)
+    assert _ADVERSARIAL in shown
+    assert "Password" not in shown
+    assert "********" not in shown
 
-    await _type(
-        session, "user_account list -p", f"user_account info {_OWN_ACCOUNT_ID} -p"
-    )
-    revealed = terminal.export_text()
-    # Shown literally: no emoji substitution and no doubled trailing backslash.
-    assert revealed.count("secret:smile:value\\") == 2
-    assert "secret:smile:value\\\\" not in revealed
-    assert "\U0001f604" not in revealed
+
+@pytest.mark.parametrize("sub_command", ["list", "info"])
+async def test_account_listing_and_info_no_longer_accept_a_password_flag(
+    session, fake_server, terminal, sub_command
+):
+    fake_server.respond("GET", "/user-accounts/all", body=[_account()])
+    fake_server.respond("GET", "/user-accounts/me", body=_account())
+
+    await _type(session, f"user_account {sub_command} -p")
+
+    # The parser rejects the removed flag, so nothing is requested or shown.
+    assert "Operator" not in terminal.export_text()
+    assert _sent(fake_server, "GET", "/user-accounts/all") == []
+    assert _sent(fake_server, "GET", "/user-accounts/me") == []
 
 
 @pytest.mark.parametrize("role_argument", ["SPECTATOR", _role("SPECTATOR")["role_id"]])

@@ -1,4 +1,6 @@
+from collections.abc import Sequence
 from http import HTTPStatus
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError as FastAPIRequestValidationError
@@ -31,6 +33,21 @@ from consortium.server.utils import is_user_logged_in
 _rest_api_logger = logger.bind(
     logger_name="REST API", logger_type=LoggerType.REST_API_LOGGER
 )
+
+
+def _redact_secret_inputs(errors: Sequence[Any]) -> list[Any]:
+    # Pydantic validation errors echo the rejected value as `input`. A password that
+    # fails validation (too long, wrong type) must not be sent back in the 422 body,
+    # where clients may print or log it.
+    redacted = []
+    for error in errors:
+        location = error.get("loc", ())
+        if any(
+            isinstance(part, str) and "password" in part.lower() for part in location
+        ):
+            error = {key: value for key, value in error.items() if key != "input"}
+        redacted.append(error)
+    return redacted
 
 
 # There isn't a good way to add exception handlers from a separate file, so this is a
@@ -147,7 +164,7 @@ def register_server_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=422,
             content=UnprocessableEntityError(
-                detail={"validation_errors": exc.errors()}
+                detail={"validation_errors": _redact_secret_inputs(exc.errors())}
             ).to_json(),
         )
 

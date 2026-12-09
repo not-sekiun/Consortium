@@ -119,9 +119,7 @@ async def test_debug_logs_omit_response_bodies_and_credentials(
     }
     await api.issue_websocket_ticket()
 
-    accounts = [
-        {"username": "admin", "password": "admin-secret-password", "role": "ADMIN"}
-    ]
+    accounts = [{"username": "admin", "role": "ADMIN"}]
     response.json.return_value = accounts
     assert await api.get_all_user_accounts() == accounts
 
@@ -138,7 +136,6 @@ async def test_debug_logs_omit_response_bodies_and_credentials(
     assert "super-secret-password" not in combined
     assert "live-jwt-secret" not in combined
     assert "single-use-ticket-secret" not in combined
-    assert "admin-secret-password" not in combined
     assert "arbitrary-response-body" not in combined
 
 

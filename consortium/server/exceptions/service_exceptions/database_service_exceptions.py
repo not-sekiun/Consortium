@@ -5,6 +5,7 @@ Exception hierarchy:
     - [`DatabaseServiceError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.DatabaseServiceError]
         - [`DatabaseNotStartedError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.DatabaseNotStartedError]
         - [`DatabaseOperationError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.DatabaseOperationError]
+        - [`IncompatibleDatabaseSchemaError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.IncompatibleDatabaseSchemaError]
         - [`PersistentDatabaseUnavailableError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.PersistentDatabaseUnavailableError]
         - [`PluginStoreError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.PluginStoreError]
             - [`PluginStoreInvalidIdentifierError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.PluginStoreInvalidIdentifierError]
@@ -45,6 +46,16 @@ class DatabaseOperationError(DatabaseServiceError):
     """
 
     code = "DATABASE_OPERATION_ERROR"
+
+
+class IncompatibleDatabaseSchemaError(DatabaseServiceError):
+    """Raised when an existing database was created by an earlier, unsupported version.
+
+    The server and the CLI never fall back to an in-memory database for this error, so
+    an old database is never silently ignored or used.
+    """
+
+    code = "INCOMPATIBLE_DATABASE_SCHEMA_ERROR"
 
 
 class PersistentDatabaseUnavailableError(DatabaseServiceError):
