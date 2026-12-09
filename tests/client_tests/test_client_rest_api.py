@@ -5,8 +5,7 @@ import aiohttp
 import pytest
 from pydantic import SecretStr
 
-from consortium.client.client_rest_api import RestAPI
-from consortium.client.exceptions.rest_api_exceptions import (
+from consortium.api.exceptions import (
     InvalidRestAPICredentialsError,
     InvalidServerRestAPILoginResponseError,
     RestAPIAuthenticationError,
@@ -15,6 +14,7 @@ from consortium.client.exceptions.rest_api_exceptions import (
     RestAPIOperationError,
     RestAPIProtocolError,
 )
+from consortium.client.client_rest_api import RestAPI
 
 pytestmark = pytest.mark.anyio
 

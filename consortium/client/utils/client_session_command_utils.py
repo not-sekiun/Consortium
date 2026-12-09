@@ -4,15 +4,16 @@ from rich.table import Table
 from rich.text import Text
 
 import consortium.client.client_singletons as client_singletons
+from consortium.api.exceptions import (
+    ConsortiumAPIError,
+    RestAPIError,
+    RestAPIOperationError,
+)
 from consortium.client.exceptions.client_session_exceptions import (
     BaseClientSessionError,
 )
 from consortium.client.exceptions.client_sessions_service_exceptions import (
     ClientSessionNotFoundError,
-)
-from consortium.client.exceptions.rest_api_exceptions import (
-    RestAPIError,
-    RestAPIOperationError,
 )
 from consortium.client.utils.formatter_utils import (
     format_datetime_as_human_readable_str,
@@ -45,7 +46,7 @@ async def disconnect_client_session(client_session_id: str | uuid.UUID) -> None:
         )
     except ClientSessionNotFoundError as exc:
         print_error(str(exc))
-    except (BaseClientSessionError, OSError) as exc:
+    except (BaseClientSessionError, ConsortiumAPIError, OSError) as exc:
         print_error(
             f"Removed local client session '{client_session_id}', but disconnect failed.",
             exc=exc,

@@ -5,11 +5,11 @@ from pydantic import SecretStr
 from rich.table import Table
 from rich.text import Text
 
-from consortium.client.client_rest_api import RestAPI
-from consortium.client.exceptions.rest_api_exceptions import (
+from consortium.api.exceptions import (
     RestAPIConnectionError,
     RestAPIError,
 )
+from consortium.client.client_rest_api import RestAPI
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,

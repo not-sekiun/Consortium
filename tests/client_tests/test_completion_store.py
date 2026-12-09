@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from consortium.client.exceptions.rest_api_exceptions import RestAPIOperationError
+from consortium.api.exceptions import RestAPIOperationError
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.completion_store import CompletionStore
 from tests.client_tests.conftest import make_rest_stub

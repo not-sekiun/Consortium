@@ -389,3 +389,32 @@ def test_api_models_import_isolation():
     assert result.returncode == 0, (
         f"Import isolation check failed:\nstdout: {result.stdout}\nstderr: {result.stderr}"
     )
+
+
+def test_api_transports_import_isolation():
+    """The typed transports stand alone: importing them pulls in no server, client,
+    framework or FastAPI code, so a client such as the harness can depend on
+    consortium.api alone."""
+    script = (
+        "import sys\n"
+        "import consortium.api.events, consortium.api.exceptions, consortium.api.rest\n"
+        "forbidden = ('fastapi', 'starlette', 'consortium.server', 'consortium.client',\n"
+        "             'consortium.framework', 'consortium.harness', 'consortium.cli')\n"
+        "leaked = sorted(\n"
+        "    mod for mod in sys.modules\n"
+        "    if any(mod == prefix or mod.startswith(prefix + '.') for prefix in forbidden)\n"
+        ")\n"
+        "if leaked:\n"
+        "    print('LEAKED:' + ','.join(leaked))\n"
+        "    sys.exit(1)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, (
+        f"Import isolation check failed:\nstdout: {result.stdout}\nstderr: {result.stderr}"
+    )

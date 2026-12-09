@@ -6,20 +6,20 @@ from collections.abc import Iterable
 from prompt_toolkit import HTML
 
 import consortium.client.client_singletons as client_singletons
+from consortium.api._lifecycle import complete_cleanup
+from consortium.api.exceptions import (
+    ConsortiumAPIError,
+    RestAPIConnectionError,
+    RestAPIError,
+    RestAPIOperationError,
+    WebsocketsAPIConnectionError,
+)
 from consortium.client.client_session import ClientSession
 from consortium.client.client_websockets_events_api import EventHandler
 from consortium.client.commands.resource_management_commands import (
     RESOURCE_MANAGEMENT_COMMANDS,
 )
 from consortium.client.exceptions.base_client_exception import BaseClientError
-from consortium.client.exceptions.rest_api_exceptions import (
-    RestAPIConnectionError,
-    RestAPIError,
-    RestAPIOperationError,
-)
-from consortium.client.exceptions.websockets_api_exceptions import (
-    WebsocketsAPIConnectionError,
-)
 from consortium.client.models.context_models import (
     AnyContext,
     ConnectedContext,
@@ -43,7 +43,7 @@ from consortium.client.repl_interface.command_registry import (
 from consortium.client.repl_interface.custom_completer import CustomCompleter
 from consortium.client.repl_interface.parser import ParsedCommand
 from consortium.client.repl_interface.prompt_reader import PromptMessage, PromptReader
-from consortium.client.utils.lifecycle_utils import complete_cleanup, run_cleanup_steps
+from consortium.client.utils.lifecycle_utils import run_cleanup_steps
 from consortium.client.utils.printer_utils import (
     print_error,
     print_error_detail,
@@ -277,7 +277,7 @@ class BaseConnectedInterpreter(_BaseInterpreter):
             await _client_sessions_service.remove_client_session_by_client_session_id(
                 client_session_id=self.client_session.client_session_id
             )
-        except BaseClientError as exc:
+        except (BaseClientError, ConsortiumAPIError) as exc:
             print_error("Failed to log out remote session during cleanup.", exc=exc)
 
     async def _handle_error(

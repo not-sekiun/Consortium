@@ -18,9 +18,9 @@ from prompt_toolkit.output import DummyOutput
 from pydantic import SecretStr
 from rich.console import Console
 
+import consortium.api.events as websocket_module
 import consortium.client.client_config as client_config
 import consortium.client.client_singletons as client_singletons
-import consortium.client.client_websockets_events_api as websocket_module
 import consortium.client.utils.printer_utils as printer_utils
 from consortium.client.client_websockets_events_api import WebsocketsEventsAPI
 from consortium.client.models.context_models import AnyContext
@@ -60,16 +60,18 @@ class FakeControlSocket:
             {"type": "response", "success": True, "message": "OK", "data": data}
         )
 
-    def error_reply(self, code: str = "REJECTED", message: str = "Rejected") -> None:
+    def error_reply(
+        self, code: str = "INVALID_EVENT_TYPE_ERROR", message: str = "Rejected"
+    ) -> None:
         self.incoming.put_nowait(
             {
                 "type": "response",
                 "success": False,
-                "errors": [{"code": code, "message": message}],
+                "errors": [{"code": code, "message": message, "detail": None}],
             }
         )
 
-    def event(self, name: str = "CHANGED", data=None) -> None:
+    def event(self, name: str = "AGENT_UPDATED", data=None) -> None:
         self.incoming.put_nowait(
             {
                 "type": "event",
@@ -228,7 +230,13 @@ class FakeServerSocket:
                 {
                     "type": "response",
                     "success": False,
-                    "errors": [{"code": "REJECTED", "message": "Action rejected"}],
+                    "errors": [
+                        {
+                            "code": "INVALID_EVENT_TYPE_ERROR",
+                            "message": "Action rejected",
+                            "detail": None,
+                        }
+                    ],
                 }
             )
             return
