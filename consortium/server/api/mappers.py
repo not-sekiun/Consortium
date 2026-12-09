@@ -26,9 +26,5 @@ def user_account_to_model(user_account: UserAccount) -> UserAccountModel:
     return UserAccountModel(
         user_account_id=user_account.user_account_id,
         username=user_account.username,
-        # The account endpoints return the password on purpose: admins can read account
-        # passwords. Once passwords are hashed, drop this field; a hash must never be
-        # returned or logged.
-        password=user_account.password,
         role=role_reference_to_model(role=user_account.role),
     )

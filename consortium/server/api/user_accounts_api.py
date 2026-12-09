@@ -334,10 +334,6 @@ async def update_user_account_by_user_account_id(
         request_data.role_id is not None
         and request_data.role_id != existing_user_account.role.role_id
     )
-    password_changed = (
-        request_data.password is not None
-        and request_data.password != existing_user_account.password
-    )
 
     try:
         updated_user_account = (
@@ -370,6 +366,12 @@ async def update_user_account_by_user_account_id(
         raise api_excs.UserAccountNotFoundError(
             user_account_id=str(user_account_id),
         ) from None
+
+    # The service writes a new hash, with a new salt, exactly when the password changed,
+    # so the stored hashes differ exactly then.
+    password_changed = (
+        updated_user_account.password_hash != existing_user_account.password_hash
+    )
 
     if role_changed:
         services.users_service.delete_users_by_user_account_id(

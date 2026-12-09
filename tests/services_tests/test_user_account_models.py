@@ -15,35 +15,26 @@ from consortium.server.objects.user_account_objects import UserAccount
 
 _ROLE = RoleReferenceModel(role_id=uuid.uuid4(), name="ADMIN", description="")
 
-# The password field is marked repr=False so that reprs of an account (and of anything
-# that reprs one, such as a User) never leak the plaintext password into logs.
+# The password hash field is marked repr=False so that reprs of an account (and of
+# anything that reprs one, such as a User) never leak the hash into logs.
 
 
-def test_user_account_model_repr_omits_password():
-    model = UserAccountModel(
-        user_account_id=uuid.uuid4(),
-        username="operator",
-        password="super-secret-password",
-        role=_ROLE,
-    )
-
-    representation = repr(model)
-
-    assert "super-secret-password" not in representation
-    assert "operator" in representation
+def test_user_account_model_has_no_password_field():
+    assert "password" not in UserAccountModel.model_fields
+    assert "password_hash" not in UserAccountModel.model_fields
 
 
-def test_internal_user_account_repr_omits_password():
+def test_internal_user_account_repr_omits_password_hash():
     account = UserAccount(
         user_account_id=uuid.uuid4(),
         username="operator",
-        password="super-secret-password",
+        password_hash="super-secret-hash",
         role=RoleReference(role_id=_ROLE.role_id, name="ADMIN", description=""),
     )
 
     representation = repr(account)
 
-    assert "super-secret-password" not in representation
+    assert "super-secret-hash" not in representation
     assert "operator" in representation
 
 

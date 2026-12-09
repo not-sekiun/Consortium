@@ -4,7 +4,9 @@ from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock
 
 import pytest
+from argon2 import PasswordHasher
 
+from consortium.server import passwords
 from consortium.server.database.database_models import RoleDBModel
 from consortium.server.database.engine import create_session_factory
 from consortium.server.database.user_accounts_database import UserAccountsDatabase
@@ -108,11 +110,11 @@ async def test_an_account_is_created_found_and_deleted(service: UserAccountsServ
 
     created = await _operator(service)
 
-    assert (created.username, created.password, created.role) == (
-        "operator",
-        "password",
-        OPERATOR,
-    )
+    assert (created.username, created.role) == ("operator", OPERATOR)
+    assert created.password_hash.startswith("$argon2id$")
+    assert created.password_hash != "password"
+    assert "password" not in repr(created)
+    assert created.password_hash not in repr(created)
     assert (await service.get_all_user_accounts()) == [created]
     # An ID is accepted as a `uuid.UUID` or its string form.
     for user_account_id in (created.user_account_id, str(created.user_account_id)):
@@ -248,7 +250,13 @@ async def test_an_update_changes_only_the_fields_it_changes(
         updated = await service.update_user_account_by_user_account_id(
             user_account_id=created.user_account_id, **update
         )
-        assert (updated.username, updated.password, updated.role) == expected
+        username, password, role = expected
+        assert (updated.username, updated.role) == (username, role)
+        assert await service.password_matches(updated, password)
+        if "password" not in update or update["password"] == "password":
+            # Resubmitting the current password writes nothing: the salted hash is
+            # unchanged.
+            assert updated.password_hash == created.password_hash
 
 
 # Every field is validated before anything is written, and a field submitted unchanged
@@ -320,7 +328,7 @@ async def test_concurrent_password_changes_with_the_same_current_password(
     persisted = await service.get_user_account_by_user_account_id(
         user_account_id=created.user_account_id,
     )
-    assert persisted.password == successes[0].password
+    assert persisted.password_hash == successes[0].password_hash
 
 
 async def test_password_update_never_logs_passwords_even_with_log_secrets(
@@ -387,7 +395,7 @@ async def test_update_user_account_leaves_sessions_active_and_reflects_live_acco
         assert session.user_account is updated
         assert session.username == "operator-renamed"
         assert session.role == SPECTATOR
-        assert session.user_account.password == "new-password"
+        assert await service.password_matches(session.user_account, "new-password")
         assert session.to_json()["username"] == "operator-renamed"
     assert other_session.user_account is other_account
 
@@ -604,7 +612,14 @@ async def test_concurrent_login_and_account_delete_leaves_no_active_session(
         )
         return users_service.create_user(user_account=authenticated)
 
-    login_task = asyncio.create_task(login_flow())
+    async def login_or_fail():
+        # The delete may win the race, in which case the login is refused.
+        try:
+            return await login_flow()
+        except UserAccountAuthenticationError:
+            return None
+
+    login_task = asyncio.create_task(login_or_fail())
     await login_in_db.wait()
 
     delete_task = asyncio.create_task(
@@ -623,3 +638,131 @@ async def test_concurrent_login_and_account_delete_leaves_no_active_session(
         )
         == []
     )
+
+
+# ---------------------------------------------------------------------------
+# Password hashing
+# ---------------------------------------------------------------------------
+
+
+async def test_login_succeeds_with_the_right_password_and_fails_with_a_wrong_one(
+    service: UserAccountsService,
+):
+    created = await _operator(service)
+
+    authenticated = await service.authenticate_user_account_credentials(
+        username="operator", password="password"
+    )
+    assert authenticated == created
+    with pytest.raises(UserAccountAuthenticationError):
+        await service.authenticate_user_account_credentials(
+            username="operator", password="Password"
+        )
+
+
+async def test_an_unknown_username_still_runs_the_dummy_verify(
+    service: UserAccountsService, monkeypatch
+):
+    calls: list[str] = []
+    real_verify_dummy = passwords.verify_dummy
+
+    async def spy(password: str) -> None:
+        calls.append(password)
+        await real_verify_dummy(password)
+
+    monkeypatch.setattr(
+        "consortium.server.services.user_accounts_service.verify_dummy", spy
+    )
+
+    with pytest.raises(UserAccountAuthenticationError):
+        await service.authenticate_user_account_credentials(
+            username="nobody", password="whatever"
+        )
+
+    assert calls == ["whatever"]
+
+
+async def test_a_password_changed_during_verification_fails_the_login(
+    service: UserAccountsService, monkeypatch
+):
+    created = await _operator(service)
+    real_verify = passwords.verify_password
+
+    async def verify_then_change_password(password_hash: str, password: str) -> bool:
+        matched = await real_verify(password_hash, password)
+        monkeypatch.setattr(
+            "consortium.server.services.user_accounts_service.verify_password",
+            real_verify,
+        )
+        await service.update_user_account_by_user_account_id(
+            user_account_id=created.user_account_id, password="changed"
+        )
+        return matched
+
+    monkeypatch.setattr(
+        "consortium.server.services.user_accounts_service.verify_password",
+        verify_then_change_password,
+    )
+
+    with pytest.raises(UserAccountAuthenticationError):
+        await service.authenticate_user_account_credentials(
+            username="operator", password="password"
+        )
+
+
+async def test_current_password_is_checked_against_the_hash(
+    service: UserAccountsService,
+):
+    created = await _operator(service)
+
+    with pytest.raises(UserAccountAuthenticationError):
+        await service.update_user_account_by_user_account_id(
+            user_account_id=created.user_account_id,
+            password="new",
+            current_password=created.password_hash,
+        )
+    updated = await service.update_user_account_by_user_account_id(
+        user_account_id=created.user_account_id,
+        password="new",
+        current_password="password",
+    )
+    assert updated.password_hash != created.password_hash
+
+
+async def test_resubmitting_the_same_password_does_not_change_the_hash(
+    service: UserAccountsService,
+):
+    created = await _operator(service)
+
+    updated = await service.update_user_account_by_user_account_id(
+        user_account_id=created.user_account_id, password="password"
+    )
+
+    assert updated.password_hash == created.password_hash
+
+
+async def test_login_upgrades_a_hash_made_with_weaker_parameters(
+    service: UserAccountsService, users_service: UsersService, monkeypatch
+):
+    created = await _operator(service)
+    session = users_service.create_user(user_account=created)
+    monkeypatch.setattr(
+        passwords,
+        "_hasher",
+        PasswordHasher(time_cost=2, memory_cost=16, parallelism=1),
+    )
+    assert passwords.needs_rehash(created.password_hash)
+
+    authenticated = await service.authenticate_user_account_credentials(
+        username="operator", password="password"
+    )
+
+    assert authenticated.password_hash != created.password_hash
+    assert not passwords.needs_rehash(authenticated.password_hash)
+    assert await service.password_matches(authenticated, "password")
+    assert (
+        await service.get_user_account_by_user_account_id(
+            user_account_id=created.user_account_id
+        )
+    ) == authenticated
+    assert session.user_account == authenticated
