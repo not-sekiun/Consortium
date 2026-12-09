@@ -17,12 +17,13 @@ from consortium.server.models.user_account_models import (
 # The persisted form of a repository resource, validating the entries of a repository's
 # `.repository.json` metadata file as it is read back off disk. This is deliberately a
 # sibling of the wire `RepositoryResourceModel` (`consortium.api.models`) rather than a
-# subclass: the persisted form differs from the API form in two ways. `md5_checksum` is never stored (computing it is
-# expensive and it is only used client side for download integrity), and `data` holds
-# the persistent shape (e.g. `PersistentArtifactDataModel`) where the API models hold
-# the resolved shape. `data` is left as free-form JSON here because the repository
-# service validates it separately against its own configured data model, which lets a
-# bad `data` field be reported against the specific resource that carries it.
+# subclass: the persisted form differs from the API form in two ways. `md5_checksum` is
+# never stored (computing it is expensive and it is only used client side for download
+# integrity), and `data` holds the persistent shape (e.g. `PersistentArtifactDataModel`)
+# where the API models hold the resolved shape. `data` is left as free-form JSON here
+# because the repository service validates it separately against its own configured data
+# model, which lets a bad `data` field be reported against the specific resource that
+# carries it.
 class PersistentRepositoryResourceModel(BaseModel):
     # Rejects unknown keys, mirroring the metadata file being written solely by
     # `RepositoryFile.to_json`/`RepositoryDirectory.to_json`. A stray key means the file
