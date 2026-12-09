@@ -2,7 +2,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from consortium.server.database.database_models import Base
 from consortium.server.database.engine import _create_in_memory_engine
-from consortium.server.models.user_account_models import UserAccountModel
+from consortium.server.objects.user_account_objects import UserAccount
 from consortium.server.server_services import ServerServices
 
 # A new database has no accounts, so tests that log in create these. Each holds the
@@ -20,7 +20,7 @@ async def create_in_memory_test_engine(create_tables: bool = True) -> AsyncEngin
 
 async def create_test_accounts(
     services: ServerServices, usernames: tuple[str, ...] = TEST_ACCOUNT_USERNAMES
-) -> list[UserAccountModel]:
+) -> list[UserAccount]:
     """Creates the test accounts (password = username) on a started database."""
     roles = {
         role.name: role for role in await services.authorization_service.get_all_roles()

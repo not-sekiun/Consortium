@@ -15,8 +15,8 @@ from consortium.server.exceptions.service_exceptions.repository_service_exceptio
 from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
     UserAccountUsernameNotFoundError,
 )
-from consortium.server.models.role_models import RoleReferenceModel
-from consortium.server.models.user_account_models import UserAccountModel
+from consortium.server.objects.role_objects import RoleReference
+from consortium.server.objects.user_account_objects import UserAccount
 from consortium.server.services import repository_service as repository_module
 from consortium.server.services.assets_service import AssetsService
 from consortium.server.services.repository_service import RepositoryService
@@ -137,7 +137,7 @@ async def test_create_file_records_user_account_attribution(
     user_accounts_service.get_user_account_by_user_account_id.return_value = MagicMock(
         user_account_id=user_account_id,
         username="uploader",
-        role=RoleReferenceModel(role_id=uuid.uuid4(), name="ADMIN", description=""),
+        role=RoleReference(role_id=uuid.uuid4(), name="ADMIN", description=""),
     )
     owned = await service.create_asset_file(
         content="owned",
@@ -156,11 +156,11 @@ async def test_asset_serialization_resolves_live_account_and_omits_password(
     user_accounts_service: MagicMock,
     account_exists: bool,
 ):
-    account = UserAccountModel(
+    account = UserAccount(
         user_account_id=uuid.uuid4(),
         username="uploader",
         password="private-password",
-        role=RoleReferenceModel(role_id=uuid.uuid4(), name="ADMIN", description=""),
+        role=RoleReference(role_id=uuid.uuid4(), name="ADMIN", description=""),
     )
     user_accounts_service.get_user_account_by_user_account_id.return_value = account
     if account_exists:
@@ -181,7 +181,7 @@ async def test_asset_serialization_resolves_live_account_and_omits_password(
         {
             "user_account_id": str(account.user_account_id),
             "username": account.username,
-            "role": account.role.model_dump(mode="json"),
+            "role": account.role.to_json(),
         }
         if account_exists
         else None

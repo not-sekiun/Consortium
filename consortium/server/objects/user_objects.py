@@ -3,8 +3,8 @@ import uuid
 import jwt
 
 from consortium.framework._core.utils import utc_now
-from consortium.server.models.role_models import RoleReferenceModel
-from consortium.server.models.user_account_models import UserAccountModel
+from consortium.server.objects.role_objects import RoleReference
+from consortium.server.objects.user_account_objects import UserAccount
 from consortium.server.server_jwt_config import (
     JSON_WEB_TOKEN_ALGORITHMS,
     JSON_WEB_TOKEN_EXPIRATION_DURATION,
@@ -38,8 +38,8 @@ class User:
     def __init__(
         self,
         username: str | None = None,
-        role: RoleReferenceModel | None = None,
-        user_account: UserAccountModel | None = None,
+        role: RoleReference | None = None,
+        user_account: UserAccount | None = None,
         display_name: str | None = None,
     ) -> None:
         if user_account is not None:
@@ -47,9 +47,9 @@ class User:
                 raise ValueError(
                     "Cannot specify username or role when user_account is provided.",
                 )
-            self.user_account: UserAccountModel | None = user_account
+            self.user_account: UserAccount | None = user_account
             self._username: str | None = None
-            self._role: RoleReferenceModel | None = None
+            self._role: RoleReference | None = None
         else:
             if username is None or role is None:
                 raise ValueError(
@@ -73,7 +73,7 @@ class User:
         return self._username
 
     @property
-    def role(self) -> RoleReferenceModel:
+    def role(self) -> RoleReference:
         if self.user_account is not None:
             return self.user_account.role
         assert self._role is not None
@@ -90,7 +90,7 @@ class User:
             "user_id": str(self.user_id),
             "username": self.username,
             "display_name": self.display_name,
-            "role": self.role.model_dump(mode="json"),
+            "role": self.role.to_json(),
             "user_account": (
                 {
                     "user_account_id": str(self.user_account.user_account_id),

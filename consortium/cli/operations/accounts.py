@@ -19,8 +19,8 @@ from consortium.server.exceptions.service_exceptions.user_accounts_service_excep
     InvalidUserAccountRoleError,
     UserAccountNotFoundError,
 )
-from consortium.server.models.role_models import RoleModel
-from consortium.server.models.user_account_models import UserAccountModel
+from consortium.server.objects.role_objects import Role
+from consortium.server.objects.user_account_objects import UserAccount
 from consortium.server.services.user_accounts_service import UserAccountsService
 
 MINIMUM_PREFIX_LENGTH = 4
@@ -73,7 +73,7 @@ class AccountDeleteResult(BatchResult):
     no_accounts_remain: bool = False
 
 
-def _entry(account: UserAccountModel) -> AccountEntry:
+def _entry(account: UserAccount) -> AccountEntry:
     return AccountEntry(
         user_account_id=str(account.user_account_id),
         username=account.username,
@@ -104,7 +104,7 @@ async def _open_service(context: CLIContext) -> UserAccountsService:
     return services.user_accounts_service
 
 
-async def require_role(context: CLIContext, role: str | None) -> RoleModel:
+async def require_role(context: CLIContext, role: str | None) -> Role:
     """Returns the role named `role` (or with that ID); otherwise fails listing the
     available roles."""
     available = await roles.list_roles(context=context)
@@ -116,17 +116,17 @@ async def require_role(context: CLIContext, role: str | None) -> RoleModel:
     return roles.resolve_role(roles=available, selector=role)
 
 
-async def _all_accounts(service: UserAccountsService) -> list[UserAccountModel]:
+async def _all_accounts(service: UserAccountsService) -> list[UserAccount]:
     with _translate_service_errors():
         accounts = await service.get_all_user_accounts()
     return sorted(accounts, key=lambda account: account.username)
 
 
-def _resolve(accounts: list[UserAccountModel], selector: str) -> UserAccountModel:
+def _resolve(accounts: list[UserAccount], selector: str) -> UserAccount:
     for account in accounts:
         if account.username == selector:
             return account
-    matches: list[UserAccountModel] = []
+    matches: list[UserAccount] = []
     if len(selector) >= MINIMUM_PREFIX_LENGTH and _PREFIX_PATTERN.fullmatch(selector):
         prefix = selector.lower()
         try:
@@ -283,7 +283,7 @@ async def plan_delete_accounts(
     service = await _open_service(context=context)
     accounts = await _all_accounts(service=service)
     plan = AccountDeletePlan()
-    targets: dict[uuid.UUID, UserAccountModel] = {}
+    targets: dict[uuid.UUID, UserAccount] = {}
     for selector in selectors:
         try:
             account = _resolve(accounts=accounts, selector=selector)

@@ -9,8 +9,8 @@ from consortium.server.exceptions.service_exceptions.users_service_exceptions im
     UserIDNotFoundError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.models.role_models import RoleReferenceModel
-from consortium.server.models.user_account_models import UserAccountModel
+from consortium.server.objects.role_objects import RoleReference
+from consortium.server.objects.user_account_objects import UserAccount
 from consortium.server.objects.user_objects import User
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.logging_service import LoggingService
@@ -169,8 +169,8 @@ class UsersService:
     def create_user(
         self,
         username: str | None = None,
-        role: RoleReferenceModel | None = None,
-        user_account: UserAccountModel | None = None,
+        role: RoleReference | None = None,
+        user_account: UserAccount | None = None,
         display_name: str | None = None,
     ) -> User:
         """Creates an active user session and registers it in the active users registry.

@@ -7,8 +7,8 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
 
 from consortium.api.models.enums import UserPermissions
-from consortium.server.models.role_models import RoleModel, RoleReferenceModel
-from consortium.server.models.user_account_models import UserAccountModel
+from consortium.server.objects.role_objects import Role, RoleReference
+from consortium.server.objects.user_account_objects import UserAccount
 
 
 class UTCDateTime(TypeDecorator[datetime]):
@@ -108,16 +108,16 @@ class RoleDBModel(Base):
     # Permission values, as stored by the UserPermissions members that granted them.
     permissions: Mapped[list[str]] = mapped_column(JSON)
 
-    def to_domain_model(self) -> RoleModel:
-        return RoleModel(
+    def to_domain_model(self) -> Role:
+        return Role(
             role_id=self.role_id,
             name=self.name,
             description=self.description,
-            permissions=[UserPermissions(value) for value in self.permissions],
+            permissions=tuple(UserPermissions(value) for value in self.permissions),
         )
 
-    def to_reference_model(self) -> RoleReferenceModel:
-        return RoleReferenceModel(
+    def to_domain_reference(self) -> RoleReference:
+        return RoleReference(
             role_id=self.role_id,
             name=self.name,
             description=self.description,
@@ -139,10 +139,10 @@ class UserAccountDBModel(Base):
     )
     role: Mapped[RoleDBModel] = relationship(lazy="joined")
 
-    def to_domain_model(self) -> UserAccountModel:
-        return UserAccountModel(
+    def to_domain_model(self) -> UserAccount:
+        return UserAccount(
             user_account_id=self.user_account_id,
             username=self.username,
             password=self.password,
-            role=self.role.to_reference_model(),
+            role=self.role.to_domain_reference(),
         )

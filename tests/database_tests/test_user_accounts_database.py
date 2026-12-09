@@ -1,3 +1,4 @@
+import dataclasses
 import uuid
 from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock, Mock
@@ -15,8 +16,8 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
     DatabaseIntegrityError,
     DatabaseReferenceNotFoundError,
 )
-from consortium.server.models.role_models import RoleReferenceModel
-from consortium.server.models.user_account_models import UserAccountModel
+from consortium.server.objects.role_objects import RoleReference
+from consortium.server.objects.user_account_objects import UserAccount
 from tests.database_helpers import create_in_memory_test_engine
 
 
@@ -35,14 +36,14 @@ async def engine() -> AsyncIterator[AsyncEngine]:
 
 
 @pytest.fixture
-async def roles(engine: AsyncEngine) -> dict[str, RoleReferenceModel]:
+async def roles(engine: AsyncEngine) -> dict[str, RoleReference]:
     rows = [
         RoleDBModel(name=name, description=f"{name} role", permissions=[])
         for name in ("ADMIN", "OPERATOR", "SPECTATOR")
     ]
     async with create_session_factory(engine=engine).begin() as session:
         session.add_all(rows)
-    return {row.name: row.to_reference_model() for row in rows}
+    return {row.name: row.to_domain_reference() for row in rows}
 
 
 @pytest.fixture
@@ -52,8 +53,8 @@ def database(engine: AsyncEngine) -> UserAccountsDatabase:
 
 @pytest.fixture
 async def stored_account(
-    database: UserAccountsDatabase, roles: dict[str, RoleReferenceModel]
-) -> UserAccountModel:
+    database: UserAccountsDatabase, roles: dict[str, RoleReference]
+) -> UserAccount:
     return await database.create_user_account(
         username="operator",
         password="private-password",
@@ -65,7 +66,7 @@ async def stored_account(
 @pytest.mark.parametrize("as_string", [False, True])
 async def test_create_user_account_persists_account_with_its_role(
     database: UserAccountsDatabase,
-    roles: dict[str, RoleReferenceModel],
+    roles: dict[str, RoleReference],
     as_string: bool,
 ):
     role_id = roles["OPERATOR"].role_id
@@ -88,8 +89,8 @@ async def test_create_user_account_persists_account_with_its_role(
 @pytest.mark.anyio
 async def test_create_user_account_rejects_duplicate_username(
     database: UserAccountsDatabase,
-    stored_account: UserAccountModel,
-    roles: dict[str, RoleReferenceModel],
+    stored_account: UserAccount,
+    roles: dict[str, RoleReference],
 ):
     with pytest.raises(DatabaseIntegrityError) as error:
         await database.create_user_account(
@@ -112,7 +113,7 @@ async def test_create_user_account_rejects_duplicate_username(
 @pytest.mark.parametrize("role_id", [uuid.uuid4(), "not-a-uuid"])
 async def test_create_user_account_rejects_unknown_role(
     database: UserAccountsDatabase,
-    roles: dict[str, RoleReferenceModel],
+    roles: dict[str, RoleReference],
     role_id: str | uuid.UUID,
 ):
     with pytest.raises(DatabaseReferenceNotFoundError):
@@ -131,8 +132,8 @@ async def test_get_all_user_accounts_returns_empty_list(database: UserAccountsDa
 @pytest.mark.anyio
 async def test_get_all_user_accounts_returns_all_accounts(
     database: UserAccountsDatabase,
-    stored_account: UserAccountModel,
-    roles: dict[str, RoleReferenceModel],
+    stored_account: UserAccount,
+    roles: dict[str, RoleReference],
 ):
     second = await database.create_user_account(
         username="admin", password="admin-secret", role_id=roles["ADMIN"].role_id
@@ -149,7 +150,7 @@ async def test_get_all_user_accounts_returns_all_accounts(
 @pytest.mark.anyio
 @pytest.mark.parametrize("as_string", [False, True])
 async def test_get_user_account_by_id(
-    database: UserAccountsDatabase, stored_account: UserAccountModel, as_string: bool
+    database: UserAccountsDatabase, stored_account: UserAccount, as_string: bool
 ):
     account_id = stored_account.user_account_id
     result = await database.get_user_account_by_user_account_id(
@@ -176,7 +177,7 @@ async def test_get_user_account_by_id_returns_none_when_missing_or_invalid(
 
 @pytest.mark.anyio
 async def test_get_user_account_by_username(
-    database: UserAccountsDatabase, stored_account: UserAccountModel
+    database: UserAccountsDatabase, stored_account: UserAccount
 ):
     assert (
         await database.get_user_account_by_username(username=stored_account.username)
@@ -200,8 +201,8 @@ async def test_get_user_account_by_username(
 )
 async def test_update_user_account_updates_only_provided_fields(
     database: UserAccountsDatabase,
-    stored_account: UserAccountModel,
-    roles: dict[str, RoleReferenceModel],
+    stored_account: UserAccount,
+    roles: dict[str, RoleReference],
     as_string: bool,
     updates: dict[str, str],
 ):
@@ -214,8 +215,10 @@ async def test_update_user_account_updates_only_provided_fields(
         role_id=None if role is None else role.role_id,
     )
 
-    expected = stored_account.model_copy(
-        update={**updates, "role": role or stored_account.role}
+    expected = dataclasses.replace(
+        stored_account,
+        **{key: value for key, value in updates.items() if key != "role"},
+        role=role or stored_account.role,
     )
     assert updated == expected
     assert (
@@ -243,7 +246,7 @@ async def test_update_user_account_returns_none_when_missing_or_invalid(
 @pytest.mark.parametrize("role_id", [uuid.uuid4(), "not-a-uuid"])
 async def test_update_user_account_rejects_unknown_role_and_changes_nothing(
     database: UserAccountsDatabase,
-    stored_account: UserAccountModel,
+    stored_account: UserAccount,
     role_id: str | uuid.UUID,
 ):
     with pytest.raises(DatabaseReferenceNotFoundError):
@@ -259,8 +262,8 @@ async def test_update_user_account_rejects_unknown_role_and_changes_nothing(
 @pytest.mark.anyio
 async def test_update_user_account_duplicate_username_rolls_back_all_changes(
     database: UserAccountsDatabase,
-    stored_account: UserAccountModel,
-    roles: dict[str, RoleReferenceModel],
+    stored_account: UserAccount,
+    roles: dict[str, RoleReference],
 ):
     second = await database.create_user_account(
         username="admin", password="admin-secret", role_id=roles["ADMIN"].role_id
@@ -294,7 +297,7 @@ async def test_update_user_account_duplicate_username_rolls_back_all_changes(
 @pytest.mark.anyio
 @pytest.mark.parametrize("as_string", [False, True])
 async def test_delete_user_account_removes_account(
-    database: UserAccountsDatabase, stored_account: UserAccountModel, as_string: bool
+    database: UserAccountsDatabase, stored_account: UserAccount, as_string: bool
 ):
     account_id = stored_account.user_account_id
 
@@ -387,8 +390,8 @@ async def test_database_operations_wrap_sqlalchemy_errors(method_name: str):
 async def test_write_commit_failure_rolls_back(
     engine: AsyncEngine,
     database: UserAccountsDatabase,
-    stored_account: UserAccountModel,
-    roles: dict[str, RoleReferenceModel],
+    stored_account: UserAccount,
+    roles: dict[str, RoleReference],
     monkeypatch: pytest.MonkeyPatch,
     operation: str,
     failure: SQLAlchemyError,
@@ -431,7 +434,7 @@ async def test_write_commit_failure_rolls_back(
 @pytest.mark.anyio
 async def test_update_returns_none_when_row_deleted_before_flush(
     database: UserAccountsDatabase,
-    stored_account: UserAccountModel,
+    stored_account: UserAccount,
     monkeypatch: pytest.MonkeyPatch,
 ):
     with monkeypatch.context() as patch:

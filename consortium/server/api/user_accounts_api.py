@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends
 from pydantic import UUID4
 
 from consortium.api.models.enums import UserPermissions
+from consortium.server.api.mappers import user_account_to_model
 from consortium.server.exceptions.api_exceptions import (
     user_accounts_api_exceptions as api_excs,
 )
@@ -92,9 +93,13 @@ async def get_all_user_accounts(
     services: Services,
 ) -> list[UserAccountModel]:
     try:
-        return await services.user_accounts_service.get_all_user_accounts()
+        user_accounts = await services.user_accounts_service.get_all_user_accounts()
     except svc_excs.UserAccountsDatabaseError:
         raise InternalServerError() from None
+    return [
+        user_account_to_model(user_account=user_account)
+        for user_account in user_accounts
+    ]
 
 
 @router.get(
@@ -121,8 +126,10 @@ async def get_own_user_account(
         raise api_excs.UserAccountNotFoundError(user_account_id="")
     user_account_id = str(user.user_account_id)
     try:
-        return await services.user_accounts_service.get_user_account_by_user_account_id(
-            user_account_id=user_account_id,
+        user_account = (
+            await services.user_accounts_service.get_user_account_by_user_account_id(
+                user_account_id=user_account_id,
+            )
         )
     except svc_excs.UserAccountsDatabaseError:
         raise InternalServerError() from None
@@ -130,6 +137,7 @@ async def get_own_user_account(
         raise api_excs.UserAccountNotFoundError(
             user_account_id=user_account_id,
         ) from None
+    return user_account_to_model(user_account=user_account)
 
 
 @router.get(
@@ -152,8 +160,10 @@ async def get_user_account_by_user_account_id(
     services: Services,
 ) -> UserAccountModel:
     try:
-        return await services.user_accounts_service.get_user_account_by_user_account_id(
-            user_account_id=str(user_account_id),
+        user_account = (
+            await services.user_accounts_service.get_user_account_by_user_account_id(
+                user_account_id=str(user_account_id),
+            )
         )
     except svc_excs.UserAccountsDatabaseError:
         raise InternalServerError() from None
@@ -161,6 +171,7 @@ async def get_user_account_by_user_account_id(
         raise api_excs.UserAccountNotFoundError(
             user_account_id=str(user_account_id),
         ) from None
+    return user_account_to_model(user_account=user_account)
 
 
 @router.post(
@@ -210,7 +221,7 @@ async def create_user_account(
             consortium_exception=exc,
         ) from None
 
-    return new_user_account
+    return user_account_to_model(user_account=new_user_account)
 
 
 @router.patch(
@@ -284,7 +295,7 @@ async def update_own_user_account(
             excluded_user_id=user.user_id,
         )
 
-    return updated_user_account
+    return user_account_to_model(user_account=updated_user_account)
 
 
 @router.patch(
@@ -371,7 +382,7 @@ async def update_user_account_by_user_account_id(
             excluded_user_id=user.user_id,
         )
 
-    return updated_user_account
+    return user_account_to_model(user_account=updated_user_account)
 
 
 @router.delete(
