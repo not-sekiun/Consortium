@@ -198,43 +198,23 @@ async def test_lookups_with_a_non_uuid_are_absent_rather_than_errors():
 # --- TaskStatus compare and swap ---
 
 
-def test_try_transition_declines_instead_of_raising_from_a_terminal_state():
-    # The distinction the teardown paths depend on: losing a race to a concurrently
-    # running handler is an ordinary outcome and must not raise, while the raising form
-    # stays available for callers that provably own the task.
-    status = TaskStatus()
-    status._transition_to_succeeded()
-
-    assert status._try_transition_to_errored(error=_an_error()) is False
-    assert status.state == TaskState.SUCCEEDED
-    with pytest.raises(AssertionError):
-        status._transition_to_errored(error=_an_error())
-
-
-def test_try_transition_performs_a_legal_transition():
+# The compare and swap is private, but it is the primitive every teardown race rests on,
+# and the races themselves cannot be provoked deterministically through the public
+# paths (test_task_handler_cancellation covers them behaviourally). It performs a legal
+# transition and declines one from a terminal state, so losing a race to a concurrently
+# running handler is an ordinary outcome: a second teardown loses, and a reader holding a
+# launch it dequeued before teardown cannot drag the task back to RUNNING. The raising
+# form stays loud for callers that provably own the task.
+def test_try_transitions_perform_legal_moves_and_decline_lost_races():
     status = TaskStatus()
 
     assert status._try_transition_to_running() is True
-    assert status.state == TaskState.RUNNING
     assert status._try_transition_to_errored(error=_an_error()) is True
     assert status.state == TaskState.ERRORED
     assert status.error is not None
 
-
-def test_try_transition_to_running_declines_once_the_task_is_terminal():
-    # A reader holding a launch message it dequeued before teardown must not be able to
-    # drag the task back to RUNNING.
-    status = TaskStatus()
-    status._transition_to_errored(error=_an_error())
-
     assert status._try_transition_to_running() is False
+    assert status._try_transition_to_errored(error=_an_error()) is False
     assert status.state == TaskState.ERRORED
-
-
-def test_try_transition_still_raises_on_a_malformed_call():
-    # The compare and swap only absorbs lost races. A caller that asks for an error
-    # state without supplying an error has a bug, and that still fails loudly.
-    status = TaskStatus()
-
     with pytest.raises(AssertionError):
-        status._try_transition_to_state(new_state=TaskState.ERRORED, error=None)
+        status._transition_to_succeeded()

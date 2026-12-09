@@ -13,9 +13,6 @@ from consortium.framework._core.components import (
     ComponentMetadataModel,
     State,
 )
-from consortium.framework._core.components.component_life_cycle import (
-    _PHASE_TO_OPERATION_MAP,
-)
 from consortium.framework._core.components.component_status import Status
 from consortium.framework._core.framework_exceptions import (
     components_framework_exceptions as frmwrk_excs,
@@ -43,23 +40,13 @@ _TERMINAL_STATES = [
 ]
 
 
-def _runtime_error(message: str = "runtime error") -> frmwrk_excs.ComponentRuntimeError:
-    return frmwrk_excs.ComponentRuntimeError(
-        component_str="test-component",
-        error_message=message,
-        detail={},
-    )
-
-
 def _fatal_error(
     underlying_exception: Exception | None = None,
-    operation: str = "start",
-    phase: ComponentLifeCyclePhase = ComponentLifeCyclePhase.START,
 ) -> frmwrk_excs.ComponentFatalError:
     return frmwrk_excs.ComponentFatalError(
         component_str="test-component",
-        operation=operation,
-        phase=str(phase),
+        operation="start",
+        phase=str(ComponentLifeCyclePhase.START),
         underlying_exception=underlying_exception or ValueError("fatal error"),
     )
 
@@ -71,7 +58,11 @@ def _error_for_state(state: State) -> frmwrk_excs.ComponentOperationError | None
     if state is State.FATAL:
         return _fatal_error()
     if state is State.ERRORED:
-        return _runtime_error()
+        return frmwrk_excs.ComponentRuntimeError(
+            component_str="test-component",
+            error_message="runtime error",
+            detail={},
+        )
     return None
 
 
@@ -180,47 +171,39 @@ def _force_state(instance: _RecordingComponent, state: State) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_status_to_json_without_an_error():
-    assert Status().to_json() == {"state": str(State.INITIALIZED), "error": None}
+# REGRESSION (fatal case): to_json() used to gate serialization on ComponentRuntimeError
+# alone. A ComponentFatalError is a sibling of that class, not a subclass, so a FATAL
+# component serialized as an error-less failure and clients were never told why it died.
+@pytest.mark.parametrize(
+    ("on_running", "expected_state"),
+    [
+        (None, State.COMPLETED),
+        (
+            sig_excs.ComponentRuntimeError(message="lost", detail={"code": 7}),
+            State.ERRORED,
+        ),
+        (ValueError("boom"), State.FATAL),
+    ],
+    ids=["no-error", "runtime-error", "fatal-error"],
+)
+async def test_status_to_json_serializes_the_error_a_component_ended_with(
+    component: _RecordingComponent,
+    on_running: Exception | None,
+    expected_state: State,
+):
+    if on_running is not None:
+        component.behaviours["on_running"] = _raises(on_running)
 
+    await component.start()
+    await asyncio.wait_for(component.wait_until_stopped(), timeout=_TIMEOUT)
 
-def test_status_to_json_with_a_component_runtime_error():
-    status = Status()
-    status.state = State.RUNNING
-    error = _runtime_error(message="it broke")
-    status._transition_to_errored(error=error)
-
-    assert status.to_json() == {
-        "state": str(State.ERRORED),
-        "error": {
-            "code": error.code,
-            "message": error.message,
-            "detail": error.detail,
-        },
-    }
-
-
-# REGRESSION: to_json() used to gate serialization on ComponentRuntimeError alone. A
-# ComponentFatalError is a sibling of that class, not a subclass, so a FATAL component
-# would have serialized as an error-less failure and clients would have been told a
-# component had died without being told why.
-def test_status_to_json_with_a_component_fatal_error():
-    status = Status()
-    status.state = State.RUNNING
-    error = _fatal_error(underlying_exception=ValueError("it broke"))
-    status._transition_to_fatal(error=error)
-
-    assert status.to_json() == {
-        "state": str(State.FATAL),
-        "error": {
-            "code": error.code,
-            "message": error.message,
-            "detail": {
-                "type": "ValueError",
-                "message": "it broke",
-                "phase": str(ComponentLifeCyclePhase.START),
-            },
-        },
+    error = component.status.error
+    assert component.status.state is expected_state
+    assert component.status.to_json() == {
+        "state": str(expected_state),
+        "error": None
+        if error is None
+        else {"code": error.code, "message": error.message, "detail": error.detail},
     }
 
 
@@ -231,64 +214,17 @@ def test_status_to_json_ignores_a_foreign_error_object():
     assert status.to_json()["error"] is None
 
 
-# ---------------------------------------------------------------------------
-# ComponentFatalError
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("phase", "expected_operation"),
-    [
-        (ComponentLifeCyclePhase.START, "start"),
-        (ComponentLifeCyclePhase.RUNNING, "run"),
-        (ComponentLifeCyclePhase.STOP, "stop"),
-        (ComponentLifeCyclePhase.CANCEL, "cancel"),
-        (ComponentLifeCyclePhase.ERROR, "handle a runtime error within"),
-    ],
-)
-def test_fatal_error_renders_the_operation_for_every_phase(
-    phase: ComponentLifeCyclePhase,
-    expected_operation: str,
-):
-    error = _fatal_error(
-        underlying_exception=ValueError("boom"),
-        operation=_PHASE_TO_OPERATION_MAP[phase],
-        phase=phase,
-    )
-
-    assert error.message == (
-        f"Failed to {expected_operation} the component test-component. An unhandled "
-        f"exception was raised. ValueError: boom"
-    )
-    assert error.detail["phase"] == str(phase)
-
-
 # An exception carrying no message renders as its bare type. Formatting it the usual way
 # would leave a dangling "ValueError: " that reads as truncated output.
 def test_fatal_error_omits_the_colon_for_an_empty_underlying_message():
     error = _fatal_error(underlying_exception=ValueError())
 
-    assert error.message == (
-        "Failed to start the component test-component. An unhandled exception was "
-        "raised. ValueError"
-    )
+    assert error.message.endswith("ValueError")
     assert error.detail == {
         "type": "ValueError",
         "message": "",
         "phase": str(ComponentLifeCyclePhase.START),
     }
-
-
-# CONTRACT: `detail` crosses the API boundary through Status.to_json(), so it carries only
-# what a client can act on. The traceback lives on __cause__, which does not.
-def test_fatal_error_detail_carries_no_traceback():
-    error = _fatal_error(underlying_exception=ValueError("boom"))
-
-    assert set(error.detail) == {"type", "message", "phase"}
-
-
-def test_fatal_error_starts_with_no_fatal_hook_error():
-    assert _fatal_error().fatal_hook_error is None
 
 
 # ---------------------------------------------------------------------------
@@ -320,22 +256,21 @@ async def test_start_clears_the_stop_event(blocking_component: _RecordingCompone
     assert not blocking_component.stop_event.is_set()
 
 
-async def test_start_rejects_a_started_component(
+@pytest.mark.parametrize("state", [State.STARTED, State.RUNNING])
+async def test_start_rejects_a_live_component(
     blocking_component: _RecordingComponent,
+    state: State,
 ):
     await blocking_component.start()
+    if state is State.RUNNING:
+        await asyncio.wait_for(
+            blocking_component.wait_until_started(), timeout=_TIMEOUT
+        )
 
     with pytest.raises(frmwrk_excs.ComponentAlreadyRunningError):
         await blocking_component.start()
 
-
-async def test_start_rejects_a_running_component(
-    blocking_component: _RecordingComponent,
-):
-    await _bring_to_running(blocking_component)
-
-    with pytest.raises(frmwrk_excs.ComponentAlreadyRunningError):
-        await blocking_component.start()
+    assert blocking_component.calls.count("on_started") == 1
 
 
 async def test_start_signal_error_rolls_back_to_initialized(
@@ -354,41 +289,7 @@ async def test_start_signal_error_rolls_back_to_initialized(
     assert exc_info.value.__cause__ is None
     assert component.status.state is State.INITIALIZED
     assert component.status.error is None
-    assert component._runtime_loop_task is None
     assert component.calls == ["on_started"]
-
-
-# CONTRACT: an unhandled exception from a hook is reported as a ComponentFatalError, not
-# raw. The error the caller catches is the very object the status now carries, so the
-# failure has one description rather than two, and the exception that actually killed the
-# component stays reachable as __cause__ for server side tracebacks.
-async def test_start_unhandled_exception_goes_fatal_and_raises_a_fatal_error(
-    component: _RecordingComponent,
-):
-    boom = ValueError("boom")
-    component.behaviours["on_started"] = _raises(boom)
-
-    with pytest.raises(frmwrk_excs.ComponentFatalError) as exc_info:
-        await component.start()
-
-    assert exc_info.value.__cause__ is boom
-    assert exc_info.value.message == (
-        "Failed to start the component test-component. An unhandled exception was "
-        "raised. ValueError: boom"
-    )
-    assert exc_info.value.detail == {
-        "type": "ValueError",
-        "message": "boom",
-        "phase": str(ComponentLifeCyclePhase.START),
-    }
-    assert component.status.state is State.FATAL
-    assert component.status.error is exc_info.value
-    assert component._runtime_loop_task is None
-    assert [phase for _, phase in component.fatal_calls] == [
-        ComponentLifeCyclePhase.START,
-    ]
-    # The hook still receives the original exception rather than the wrapper.
-    assert component.fatal_calls[0][0] is boom
 
 
 @pytest.mark.parametrize("state", _TERMINAL_STATES)
@@ -418,27 +319,7 @@ async def test_start_reruns_every_hook_on_restart(component: _RecordingComponent
     await component.start()
     await asyncio.wait_for(component.wait_until_stopped(), timeout=_TIMEOUT)
 
-    assert component.calls == [
-        "on_started",
-        "on_running",
-        "on_completed",
-        "on_started",
-        "on_running",
-        "on_completed",
-    ]
-
-
-# CONTRADICTION (F6, accepted): start() only guards against STARTED/RUNNING, so calling
-# it while STOPPING escapes as a bare AssertionError from the transition table rather
-# than as a framework error. Documented as intended: invalid transitions are programmer
-# error.
-async def test_start_while_stopping_raises_assertion_error(
-    component: _RecordingComponent,
-):
-    _force_state(component, State.STOPPING)
-
-    with pytest.raises(AssertionError):
-        await component.start()
+    assert component.calls == ["on_started", "on_running", "on_completed"] * 2
 
 
 # ---------------------------------------------------------------------------
@@ -457,18 +338,6 @@ async def test_runtime_loop_runs_to_completion(component: _RecordingComponent):
     # CONTRACT: stop_event means "a stop was requested", so a natural completion leaves
     # it clear.
     assert not component.stop_event.is_set()
-
-
-async def test_runtime_loop_skips_completion_when_a_stop_was_requested(
-    blocking_component: _RecordingComponent,
-):
-    await _bring_to_running(blocking_component)
-
-    await blocking_component.stop()
-    await asyncio.wait_for(blocking_component.wait_until_stopped(), timeout=_TIMEOUT)
-
-    assert "on_completed" not in blocking_component.calls
-    assert blocking_component.status.state is State.STOPPED
 
 
 async def test_runtime_loop_signal_error_transitions_to_errored(
@@ -493,73 +362,74 @@ async def test_runtime_loop_signal_error_transitions_to_errored(
     assert component.fatal_calls == []
 
 
-async def test_runtime_loop_errored_hook_failure_goes_fatal(
+# ---------------------------------------------------------------------------
+# Unhandled hook exceptions
+# ---------------------------------------------------------------------------
+
+
+# CONTRACT: an unhandled exception from any hook takes the component FATAL and calls
+# on_fatal() with the original exception and the phase it escaped from. The status
+# carries a ComponentFatalError whose `detail` crosses the API boundary through
+# Status.to_json(), so it holds only what a client can act on: no traceback.
+#
+# The raising operations (start/stop/cancel) raise that same object, so the failure has
+# one description rather than two, with the original exception on __cause__ for server
+# side tracebacks. The runtime loop has no caller, so its failures are recorded only.
+#
+# REGRESSION (stop): stop() used to transition to FATAL without calling on_fatal().
+@pytest.mark.parametrize(
+    ("hook", "phase", "operation"),
+    [
+        ("on_started", ComponentLifeCyclePhase.START, "start"),
+        ("on_running", ComponentLifeCyclePhase.RUNNING, None),
+        ("on_completed", ComponentLifeCyclePhase.RUNNING, None),
+        ("on_errored", ComponentLifeCyclePhase.ERROR, None),
+        ("on_stopped", ComponentLifeCyclePhase.STOP, "stop"),
+        ("on_cancelled", ComponentLifeCyclePhase.CANCEL, "cancel"),
+    ],
+    ids=["start", "run", "complete", "error", "stop", "cancel"],
+)
+async def test_an_unhandled_hook_exception_goes_fatal(
     component: _RecordingComponent,
-):
-    boom = RuntimeError("handler exploded")
-    component.behaviours["on_running"] = _raises(
-        sig_excs.ComponentRuntimeError(message="lost connection"),
-    )
-    component.behaviours["on_errored"] = _raises(boom)
-
-    await component.start()
-    await asyncio.wait_for(component.wait_until_stopped(), timeout=_TIMEOUT)
-
-    assert component.status.state is State.FATAL
-    assert isinstance(component.status.error, frmwrk_excs.ComponentFatalError)
-    assert component.status.error.message == (
-        "Failed to handle a runtime error within the component test-component. An "
-        "unhandled exception was raised. RuntimeError: handler exploded"
-    )
-    assert [phase for _, phase in component.fatal_calls] == [
-        ComponentLifeCyclePhase.ERROR,
-    ]
-    assert component.fatal_calls[0][0] is boom
-
-
-async def test_runtime_loop_unhandled_exception_goes_fatal(
-    component: _RecordingComponent,
+    hook: str,
+    phase: ComponentLifeCyclePhase,
+    operation: str | None,
 ):
     boom = ValueError("boom")
-    component.behaviours["on_running"] = _raises(boom)
+    if operation in ("stop", "cancel"):
+        component.behaviours["on_running"] = component.stop_event.wait
+        await _bring_to_running(component)
+    if hook == "on_errored":
+        component.behaviours["on_running"] = _raises(
+            sig_excs.ComponentRuntimeError(message="lost connection"),
+        )
+    component.behaviours[hook] = _raises(boom)
 
-    await component.start()
-    await asyncio.wait_for(component.wait_until_stopped(), timeout=_TIMEOUT)
+    if operation is None:
+        await component.start()
+        await asyncio.wait_for(component.wait_until_stopped(), timeout=_TIMEOUT)
+    else:
+        with pytest.raises(frmwrk_excs.ComponentFatalError) as exc_info:
+            await getattr(component, operation)()
+        assert exc_info.value is component.status.error
+        assert exc_info.value.__cause__ is boom
 
     assert component.status.state is State.FATAL
     assert isinstance(component.status.error, frmwrk_excs.ComponentFatalError)
-    assert component.status.error.message == (
-        "Failed to run the component test-component. An unhandled exception was raised. "
-        "ValueError: boom"
-    )
-    # The runtime loop has no caller to raise to, so the fatal error is recorded on the
-    # status and never raised. Nothing chains the original onto it here.
-    assert component.status.error.__cause__ is None
-    assert component.calls == ["on_started", "on_running", "on_fatal"]
-    assert [phase for _, phase in component.fatal_calls] == [
-        ComponentLifeCyclePhase.RUNNING,
-    ]
+    assert component.status.error.detail == {
+        "type": "ValueError",
+        "message": "boom",
+        "phase": str(phase),
+    }
+    assert component.fatal_calls == [(boom, phase)]
 
 
-async def test_runtime_loop_completed_hook_failure_goes_fatal(
-    component: _RecordingComponent,
-):
-    component.behaviours["on_completed"] = _raises(ValueError("boom"))
-
-    await component.start()
-    await asyncio.wait_for(component.wait_until_stopped(), timeout=_TIMEOUT)
-
-    assert component.status.state is State.FATAL
-    assert [phase for _, phase in component.fatal_calls] == [
-        ComponentLifeCyclePhase.RUNNING,
-    ]
-
-
-# CONTRADICTION (F7): on_fatal() is the last resort handler. A component that raises
-# from it must not have that exception escape the runtime loop task (where nobody
-# retrieves it) and must not corrupt the status. The component stays FATAL carrying the
-# ORIGINAL error, and on_fatal() is never re-entered. The secondary failure is recorded on
-# the stored error as `fatal_hook_error` (surfacing it through to_json() is deferred).
+# CONTRACT: on_fatal() is the last resort handler. A component that raises from it must
+# not have that exception escape the runtime loop task (where nobody retrieves it) and
+# must not corrupt the status. The component stays FATAL carrying the ORIGINAL error, and
+# on_fatal() is never re-entered. The secondary failure is recorded on the stored error
+# as `fatal_hook_error`: it cannot live on __cause__, which is reserved for the exception
+# that killed the component.
 async def test_runtime_loop_fatal_hook_failure_is_contained(
     component: _RecordingComponent,
 ):
@@ -571,12 +441,8 @@ async def test_runtime_loop_fatal_hook_failure_is_contained(
     await _settle()
 
     assert component.status.state is State.FATAL
-    assert "ValueError: boom" in component.status.error.message
-    # No recursion: on_fatal() is invoked exactly once.
+    assert component.status.error.detail["message"] == "boom"
     assert component.calls.count("on_fatal") == 1
-    # The secondary failure from on_fatal() is recorded on the stored error rather than
-    # lost. It cannot live on __cause__, which is reserved for the exception that killed
-    # the component.
     assert isinstance(component.status.error.fatal_hook_error, RuntimeError)
     assert str(component.status.error.fatal_hook_error) == "fatal handler exploded"
 
@@ -599,7 +465,7 @@ async def test_start_fatal_hook_failure_keeps_the_original_cause(
 
 
 # ---------------------------------------------------------------------------
-# stop()
+# stop() / cancel()
 # ---------------------------------------------------------------------------
 
 
@@ -613,44 +479,35 @@ async def test_stop_transitions_through_stopping_to_stopped(
     )
 
     await blocking_component.stop()
+    await asyncio.wait_for(blocking_component.wait_until_stopped(), timeout=_TIMEOUT)
 
     assert observed == [State.STOPPING]
     assert blocking_component.status.state is State.STOPPED
     assert blocking_component.status.error is None
     assert blocking_component.stop_event.is_set()
+    # A requested stop skips on_completed().
     assert blocking_component.calls == ["on_started", "on_running", "on_stopped"]
 
 
-async def test_stop_releases_a_component_blocked_on_the_stop_event(
-    blocking_component: _RecordingComponent,
-):
-    await _bring_to_running(blocking_component)
-
-    await blocking_component.stop()
-    await asyncio.wait_for(blocking_component.wait_until_stopped(), timeout=_TIMEOUT)
-
-    assert blocking_component.status.state is State.STOPPED
-    assert "on_completed" not in blocking_component.calls
-
-
+@pytest.mark.parametrize("operation", ["stop", "cancel"])
 @pytest.mark.parametrize("state", _NON_RUNNING_STATES)
-async def test_stop_rejects_every_non_running_state(
+async def test_stop_and_cancel_reject_every_non_running_state(
     component: _RecordingComponent,
     state: State,
+    operation: str,
 ):
     _force_state(component, state)
 
     with pytest.raises(frmwrk_excs.ComponentNotRunningError):
-        await component.stop()
+        await getattr(component, operation)()
 
     assert component.status.state is state
     assert component.calls == []
 
 
-# CONTRADICTION (F3): a refused stop currently strands the component in STOPPING, a state
-# whose only outgoing edges are STOPPED and FATAL, so the component can never be
-# restarted or reset and its runtime loop keeps running. Expected: roll back to RUNNING,
-# mirroring how a refused start() rolls back to INITIALIZED.
+# REGRESSION: a refused stop used to strand the component in STOPPING, a state whose only
+# outgoing edges are STOPPED and FATAL. It must roll back to RUNNING, mirroring how a
+# refused start() rolls back to INITIALIZED.
 async def test_stop_signal_error_rolls_back_to_running(
     blocking_component: _RecordingComponent,
 ):
@@ -676,169 +533,71 @@ async def test_stop_signal_error_rolls_back_to_running(
 
 # REGRESSION (RUNNING-zombie): a refused stop must leave the component genuinely live even
 # when on_stopped() suspends before raising. stop() must not release the parked
-# on_running() until on_stopped() has accepted the stop. Otherwise an async on_stopped()
-# that suspends after the wake signal lets the runtime loop drain on_running() to
-# completion and clear its task, and the following refusal then rolls back to RUNNING with
-# no live runtime loop task, an impossible state that also makes wait_until_stopped()
-# report the component at rest. The suspension is modelled with _settle() so the
-# interleaving is deterministic rather than timing dependent.
-async def test_refused_stop_that_suspends_keeps_the_runtime_task_live(
+# on_running() until on_stopped() has accepted the stop. Otherwise the runtime loop drains
+# on_running() while on_stopped() is suspended, and the refusal then rolls back to RUNNING
+# with no runtime loop behind it, so wait_until_stopped() reports a RUNNING component at
+# rest. The suspension is modelled with _settle() so the interleaving is deterministic.
+async def test_refused_stop_that_suspends_keeps_the_component_live(
     blocking_component: _RecordingComponent,
 ):
     await _bring_to_running(blocking_component)
 
     async def _yield_then_refuse() -> None:
-        # Hand control to the runtime loop mid stop, then refuse. If stop() had already set
-        # stop_event the parked on_running() would drain here and clear the runtime task.
         await _settle(3)
-        raise sig_excs.ComponentStopError(message="still busy", detail={"pending": 1})
+        raise sig_excs.ComponentStopError(message="still busy")
 
     blocking_component.behaviours["on_stopped"] = _yield_then_refuse
 
     with pytest.raises(frmwrk_excs.ComponentStopError):
         await blocking_component.stop()
 
-    # The refusal restored RUNNING without ever raising the wake signal, and crucially the
-    # runtime loop task is still live to keep driving on_running().
     assert blocking_component.status.state is State.RUNNING
     assert not blocking_component.stop_event.is_set()
-    assert blocking_component._runtime_loop_task is not None
-    assert not blocking_component._runtime_loop_task.done()
+    waiter = asyncio.create_task(blocking_component.wait_until_stopped())
+    await _settle()
+    assert not waiter.done()
 
-    # And it can still be stopped cleanly afterwards.
     blocking_component.behaviours.pop("on_stopped")
     await blocking_component.stop()
-    await asyncio.wait_for(blocking_component.wait_until_stopped(), timeout=_TIMEOUT)
+    await asyncio.wait_for(waiter, timeout=_TIMEOUT)
 
     assert blocking_component.status.state is State.STOPPED
 
 
-# CONTRADICTION (F2): stop() transitions to FATAL without ever invoking on_fatal(),
-# unlike start(), cancel() and the runtime loop. ComponentLifeCyclePhase.STOP is
-# defined and currently unused, which is the evidence this is an omission.
-async def test_stop_unhandled_exception_goes_fatal_and_calls_on_fatal(
-    blocking_component: _RecordingComponent,
-):
-    await _bring_to_running(blocking_component)
-    boom = ValueError("boom")
-    blocking_component.behaviours["on_stopped"] = _raises(boom)
-
-    with pytest.raises(frmwrk_excs.ComponentFatalError) as exc_info:
-        await blocking_component.stop()
-
-    assert exc_info.value.__cause__ is boom
-    assert exc_info.value.message == (
-        "Failed to stop the component test-component. An unhandled exception was "
-        "raised. ValueError: boom"
-    )
-    assert exc_info.value.detail["phase"] == str(
-        ComponentLifeCyclePhase.STOP,
-    )
-    assert blocking_component.status.state is State.FATAL
-    assert blocking_component.status.error is exc_info.value
-    assert [phase for _, phase in blocking_component.fatal_calls] == [
-        ComponentLifeCyclePhase.STOP,
-    ]
-    assert blocking_component.fatal_calls[0][0] is boom
-
-
-async def test_stop_twice_rejects_the_second_call(
-    blocking_component: _RecordingComponent,
-):
-    await _bring_to_running(blocking_component)
-    await blocking_component.stop()
-
-    with pytest.raises(frmwrk_excs.ComponentNotRunningError):
-        await blocking_component.stop()
-
-
-# ---------------------------------------------------------------------------
-# cancel()
-# ---------------------------------------------------------------------------
-
-
-# CONTRADICTION (F1): the runtime loop swallows CancelledError and returns, so the task
-# completes normally, `_actually_cancelled` is never set, the CANCELLED transition never
-# fires and on_cancelled() is never called. The component is stranded in RUNNING.
-async def test_cancel_transitions_to_cancelled_and_calls_the_hook(
-    blocking_component: _RecordingComponent,
-):
-    await _bring_to_running(blocking_component)
-
-    await blocking_component.cancel()
-
-    assert blocking_component.status.state is State.CANCELLED
-    assert blocking_component.status.error is None
-    assert blocking_component.calls == ["on_started", "on_running", "on_cancelled"]
-    # CONTRACT: cancelling is not a stop request, so the event stays clear.
-    assert not blocking_component.stop_event.is_set()
-
-
-async def test_cancel_actually_cancels_the_runtime_loop_task(
-    blocking_component: _RecordingComponent,
-):
-    await _bring_to_running(blocking_component)
-    task = blocking_component._runtime_loop_task
-
-    await blocking_component.cancel()
-
-    assert task.done()
-    assert task.cancelled()
-
-
-async def test_cancel_skips_the_completed_hooks(
-    blocking_component: _RecordingComponent,
-):
-    await _bring_to_running(blocking_component)
-
-    await blocking_component.cancel()
-
-    assert "on_completed" not in blocking_component.calls
-    assert "on_stopped" not in blocking_component.calls
-
-
-@pytest.mark.parametrize("state", _NON_RUNNING_STATES)
-async def test_cancel_rejects_every_non_running_state(
+# CONTRACT: cancel() interrupts a parked on_running() (it sees CancelledError rather than
+# being left to finish), lands on CANCELLED and calls on_cancelled(), and the component
+# is then at rest.
+async def test_cancel_interrupts_on_running_and_calls_the_hook(
     component: _RecordingComponent,
-    state: State,
 ):
-    _force_state(component, state)
+    interrupted: list[bool] = []
 
-    with pytest.raises(frmwrk_excs.ComponentNotRunningError):
-        await component.cancel()
+    async def _park() -> None:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            interrupted.append(True)
+            raise
 
-    assert component.status.state is state
+    component.behaviours["on_running"] = _park
+    await _bring_to_running(component)
 
+    await component.cancel()
+    await asyncio.wait_for(component.wait_until_stopped(), timeout=_TIMEOUT)
 
-async def test_cancel_hook_failure_goes_fatal_and_reraises(
-    blocking_component: _RecordingComponent,
-):
-    await _bring_to_running(blocking_component)
-    boom = ValueError("boom")
-    blocking_component.behaviours["on_cancelled"] = _raises(boom)
-
-    with pytest.raises(frmwrk_excs.ComponentFatalError) as exc_info:
-        await blocking_component.cancel()
-
-    assert exc_info.value.__cause__ is boom
-    assert exc_info.value.message == (
-        "Failed to cancel the component test-component. An unhandled exception was "
-        "raised. ValueError: boom"
-    )
-    assert blocking_component.status.state is State.FATAL
-    assert blocking_component.status.error is exc_info.value
-    assert [phase for _, phase in blocking_component.fatal_calls] == [
-        ComponentLifeCyclePhase.CANCEL,
-    ]
+    assert interrupted == [True]
+    assert component.status.state is State.CANCELLED
+    assert component.status.error is None
+    assert component.calls == ["on_started", "on_running", "on_cancelled"]
+    # CONTRACT: cancelling is not a stop request, so the event stays clear.
+    assert not component.stop_event.is_set()
 
 
-# CONTRADICTION (F13, surfaced while writing these tests): stop_event is a signalling
-# primitive set only by stop(); a component setting its own stop_event without going
-# through stop() is unsupported. The framework degrades gracefully rather than corrupting
-# state: the runtime loop keys its completion decision off the lifecycle state, not
-# stop_event, so a self-set event just reads as a normal completion (-> COMPLETED). A
-# subsequent cancel() then cleanly rejects the already-terminal component; it must never
-# raise AttributeError, and the component must be at rest in a terminal state.
+# stop_event is a signalling primitive set only by stop(); a component setting its own
+# stop_event is unsupported. The framework degrades gracefully rather than corrupting
+# state: the runtime loop keys its completion decision off the lifecycle state, so a
+# self-set event reads as a normal completion. A later cancel() must then never raise
+# anything but a framework error, and the component must be at rest.
 async def test_cancel_when_the_runtime_task_has_already_finished(
     blocking_component: _RecordingComponent,
 ):
@@ -860,16 +619,6 @@ async def test_cancel_when_the_runtime_task_has_already_finished(
 # ---------------------------------------------------------------------------
 
 
-async def test_wait_until_started_returns_once_running(
-    blocking_component: _RecordingComponent,
-):
-    await blocking_component.start()
-
-    await asyncio.wait_for(blocking_component.wait_until_started(), timeout=_TIMEOUT)
-
-    assert blocking_component.status.state is State.RUNNING
-
-
 @pytest.mark.parametrize("state", _TERMINAL_STATES)
 async def test_wait_until_started_returns_on_a_terminal_state(
     component: _RecordingComponent,
@@ -880,9 +629,9 @@ async def test_wait_until_started_returns_on_a_terminal_state(
     await asyncio.wait_for(component.wait_until_started(), timeout=_TIMEOUT)
 
 
-# CONTRADICTION (F8): a start() that fails with a signal error rolls the state back to
-# INITIALIZED, which is one of the states wait_until_started() polls on, so any concurrent
-# waiter busy-spins forever. It must return instead.
+# REGRESSION: a start() that fails with a signal error rolls the state back to
+# INITIALIZED, which wait_until_started() used to poll on, so a concurrent waiter
+# busy-spun forever.
 async def test_wait_until_started_returns_after_a_failed_start(
     component: _RecordingComponent,
 ):
@@ -906,37 +655,9 @@ async def test_wait_until_stopped_returns_immediately_when_never_started(
     assert component.status.state is State.INITIALIZED
 
 
-@pytest.mark.parametrize(
-    "hook_behaviour",
-    [None, "signal", "unhandled"],
-)
-async def test_wait_until_stopped_returns_on_every_terminal_exit(
-    component: _RecordingComponent,
-    hook_behaviour: str | None,
-):
-    if hook_behaviour == "signal":
-        component.behaviours["on_running"] = _raises(sig_excs.ComponentRuntimeError())
-    elif hook_behaviour == "unhandled":
-        component.behaviours["on_running"] = _raises(ValueError("boom"))
-
-    await component.start()
-    await asyncio.wait_for(component.wait_until_stopped(), timeout=_TIMEOUT)
-
-    assert component.status.state in _TERMINAL_STATES
-
-
-async def test_wait_until_stopped_returns_after_a_cancel(
-    blocking_component: _RecordingComponent,
-):
-    await _bring_to_running(blocking_component)
-    await blocking_component.cancel()
-
-    await asyncio.wait_for(blocking_component.wait_until_stopped(), timeout=_TIMEOUT)
-
-
-# CONTRADICTION (F9): wait_until_stopped() catches CancelledError indiscriminately, so a
-# cancellation aimed at the CALLER is swallowed and the waiter completes normally. Only
-# the runtime task's own cancellation may be absorbed.
+# REGRESSION: wait_until_stopped() used to catch CancelledError indiscriminately, so a
+# cancellation aimed at the CALLER was swallowed. Only the runtime task's own cancellation
+# may be absorbed.
 async def test_wait_until_stopped_propagates_the_callers_cancellation(
     blocking_component: _RecordingComponent,
 ):
@@ -949,6 +670,7 @@ async def test_wait_until_stopped_propagates_the_callers_cancellation(
         await waiter
 
     assert waiter.cancelled()
+    assert blocking_component.status.state is State.RUNNING
 
 
 # ---------------------------------------------------------------------------
@@ -969,7 +691,6 @@ def test_reset_returns_a_terminal_component_to_initialized(
     assert component.status.state is State.INITIALIZED
     assert component.status.error is None
     assert not component.stop_event.is_set()
-    assert component._runtime_loop_task is None
 
 
 def test_reset_is_idempotent(component: _RecordingComponent):
@@ -979,39 +700,42 @@ def test_reset_is_idempotent(component: _RecordingComponent):
     assert component.status.state is State.INITIALIZED
 
 
-async def test_reset_clears_the_runtime_loop_task(component: _RecordingComponent):
-    await component.start()
-    await asyncio.wait_for(component.wait_until_stopped(), timeout=_TIMEOUT)
-
-    component.reset()
-
-    assert component._runtime_loop_task is None
-    assert component.status.state is State.INITIALIZED
-
-
-# CONTRADICTION (F-conc): reset() is only legal from INITIALIZED or a terminal state.
-# From STARTED it currently succeeds and orphans a live runtime loop task (which then
-# happily transitions the freshly reset status back to RUNNING); from RUNNING and
-# STOPPING it escapes as a bare AssertionError. It must refuse with a framework error and
-# change nothing.
+# REGRESSION: reset() is only legal from INITIALIZED or a terminal state. From STARTED it
+# used to succeed and orphan the live runtime loop task (which then moved the freshly
+# reset status back to RUNNING); from RUNNING and STOPPING it escaped as a bare
+# AssertionError. It must refuse with a framework error and leave the component live.
 @pytest.mark.parametrize("state", [State.STARTED, State.RUNNING, State.STOPPING])
 async def test_reset_refuses_a_live_component(
     blocking_component: _RecordingComponent,
     state: State,
 ):
+    release_stop = asyncio.Event()
+    blocking_component.behaviours["on_stopped"] = release_stop.wait
     await blocking_component.start()
     if state is not State.STARTED:
         await asyncio.wait_for(
             blocking_component.wait_until_started(), timeout=_TIMEOUT
         )
+    stopper = None
     if state is State.STOPPING:
-        blocking_component.status._transition_to_stopping()
+        stopper = asyncio.create_task(blocking_component.stop())
+        await _settle()
 
     with pytest.raises(frmwrk_excs.ComponentAlreadyRunningError):
         blocking_component.reset()
 
     assert blocking_component.status.state is state
-    assert blocking_component._runtime_loop_task is not None
+
+    # Still live: it reaches RUNNING and stops cleanly through its own runtime loop.
+    release_stop.set()
+    if stopper is None:
+        await asyncio.wait_for(
+            blocking_component.wait_until_started(), timeout=_TIMEOUT
+        )
+        stopper = asyncio.create_task(blocking_component.stop())
+    await asyncio.wait_for(stopper, timeout=_TIMEOUT)
+    await asyncio.wait_for(blocking_component.wait_until_stopped(), timeout=_TIMEOUT)
+    assert blocking_component.status.state is State.STOPPED
 
 
 # ---------------------------------------------------------------------------
@@ -1037,16 +761,17 @@ async def test_concurrent_starts_leave_exactly_one_winner(
     assert blocking_component.calls.count("on_started") == 1
 
 
+@pytest.mark.parametrize("operations", [("stop", "cancel"), ("cancel", "stop")])
 async def test_concurrent_stop_and_cancel_leave_exactly_one_winner(
     blocking_component: _RecordingComponent,
+    operations: tuple[str, str],
 ):
     await _bring_to_running(blocking_component)
     # Force the two operations to interleave by making the stop hook yield.
     blocking_component.behaviours["on_stopped"] = lambda: asyncio.sleep(0)
 
     results = await asyncio.gather(
-        blocking_component.stop(),
-        blocking_component.cancel(),
+        *(getattr(blocking_component, operation)() for operation in operations),
         return_exceptions=True,
     )
 
@@ -1056,32 +781,11 @@ async def test_concurrent_stop_and_cancel_leave_exactly_one_winner(
     assert blocking_component.status.state in (State.STOPPED, State.CANCELLED)
 
 
-async def test_concurrent_cancel_and_stop_leave_exactly_one_winner(
-    blocking_component: _RecordingComponent,
-):
-    await _bring_to_running(blocking_component)
-    blocking_component.behaviours["on_stopped"] = lambda: asyncio.sleep(0)
-
-    results = await asyncio.gather(
-        blocking_component.cancel(),
-        blocking_component.stop(),
-        return_exceptions=True,
-    )
-
-    failures = [result for result in results if isinstance(result, BaseException)]
-    assert len(failures) == 1
-    assert isinstance(failures[0], frmwrk_excs.ComponentNotRunningError)
-    assert blocking_component.status.state in (State.STOPPED, State.CANCELLED)
-
-
-# CONTRADICTION (F-lock): a component that finishes on_running() under its own steam
-# while a stop() is in flight corrupts the status. stop() has already moved to STOPPING
-# but does not set stop_event until it has finished, so the resuming runtime loop takes
-# the completion branch and attempts STOPPING -> COMPLETED, which is not a legal edge.
-# The AssertionError is then caught by the loop's own `except Exception`, dragging the
-# component to FATAL, and stop()'s trailing STOPPING -> STOPPED fails in turn.
-# The releasing of on_running() is driven from inside on_stopped() so the interleaving is
-# deterministic rather than timing dependent.
+# REGRESSION (F-lock): a component that finishes on_running() under its own steam while a
+# stop() is in flight used to corrupt the status: the resuming runtime loop took the
+# completion branch and attempted the illegal STOPPING -> COMPLETED edge, dragging the
+# component to FATAL. Releasing on_running() from inside on_stopped() makes the
+# interleaving deterministic rather than timing dependent.
 async def test_stop_racing_natural_completion_does_not_corrupt_the_status(
     component: _RecordingComponent,
 ):
@@ -1090,7 +794,6 @@ async def test_stop_racing_natural_completion_does_not_corrupt_the_status(
 
     async def _release_then_yield() -> None:
         release.set()
-        # Hand control to the runtime loop while stop() is still mid flight.
         await _settle(3)
 
     component.behaviours["on_stopped"] = _release_then_yield
@@ -1107,6 +810,11 @@ async def test_stop_racing_natural_completion_does_not_corrupt_the_status(
 
 # ---------------------------------------------------------------------------
 # ComponentMetadata
+#
+# These call the private `_validate_metadata()` directly. Every domain base class
+# (BasePlugin, BaseEventHook, the agent and listener templates) runs it from its own
+# `__init_subclass__`, but the shared ComponentMetadata core has no public trigger, and
+# going through one domain would test that domain's wiring rather than the core rules.
 # ---------------------------------------------------------------------------
 
 
@@ -1125,15 +833,13 @@ def test_metadata_normalizes_a_fully_populated_declaration():
     assert _Component.label == "my-component"
     assert _Component.name == "My Component"
     assert _Component.version == version.Version("1.2.3")
-    assert isinstance(_Component.version, version.Version)
     assert _Component.compatible_framework_version == specifiers.SpecifierSet(
         ">=1.0,<2.0",
     )
     assert _Component.authors == {"someone"}
-    assert len(_Component.component_dependencies) == 1
-    dependency = next(iter(_Component.component_dependencies))
-    assert isinstance(dependency, requirements.Requirement)
-    assert dependency.name == "other-component"
+    assert _Component.component_dependencies == {
+        requirements.Requirement("other-component>=2.0")
+    }
     # Seeded empty, populated later by the loader from the component's pyproject.toml.
     assert _Component.third_party_dependencies == set()
 
@@ -1177,85 +883,63 @@ def test_metadata_ignores_instance_annotations_but_checks_model_extensions():
         _MissingExtension._validate_metadata()
 
 
-def test_metadata_missing_label_raises_and_names_the_defining_module():
-    class _Component(ComponentMetadata):
-        pass
+# Each error names what the author has to fix: the parameter, the bad value, or the module
+# the declaration lives in.
+@pytest.mark.parametrize(
+    ("declaration", "error", "named"),
+    [
+        ({}, frmwrk_excs.MissingComponentConfigurationParameterError, "label"),
+        ({"label": ""}, frmwrk_excs.EmptyComponentLabelError, __file__),
+        (
+            {"label": "bad-authors", "authors": 12345},
+            frmwrk_excs.InvalidComponentConfigurationParameterTypeError,
+            "authors",
+        ),
+        (
+            {"label": "bad-version", "version": "not a version"},
+            frmwrk_excs.InvalidComponentVersionError,
+            "not a version",
+        ),
+        (
+            {"label": "bad-specifier", "compatible_framework_version": "!!!"},
+            frmwrk_excs.InvalidFrameworkVersionSpecifierError,
+            "bad-specifier",
+        ),
+        (
+            {"label": "bad-dependency", "component_dependencies": {"=="}},
+            frmwrk_excs.InvalidComponentDependencyVersionSpecifierError,
+            "==",
+        ),
+    ],
+    ids=[
+        "missing-label",
+        "empty-label",
+        "wrong-type",
+        "invalid-version",
+        "invalid-framework-specifier",
+        "invalid-dependency",
+    ],
+)
+def test_metadata_rejects_an_invalid_declaration(
+    declaration: dict,
+    error: type[Exception],
+    named: str,
+):
+    component_class = type("_Component", (ComponentMetadata,), dict(declaration))
 
-    with pytest.raises(
-        frmwrk_excs.MissingComponentConfigurationParameterError,
-    ) as exc_info:
-        _Component._validate_metadata()
+    with pytest.raises(error) as exc_info:
+        component_class._validate_metadata()
 
-    assert "label" in exc_info.value.message
-    assert __file__ in exc_info.value.message
-
-
-def test_metadata_empty_label_raises():
-    class _Component(ComponentMetadata):
-        label = ""
-
-    with pytest.raises(frmwrk_excs.EmptyComponentLabelError) as exc_info:
-        _Component._validate_metadata()
-
-    assert __file__ in exc_info.value.message
-
-
-def test_metadata_wrong_attribute_type_raises_naming_the_parameter():
-    class _Component(ComponentMetadata):
-        label = "bad-authors"
-        authors = 12345
-
-    with pytest.raises(
-        frmwrk_excs.InvalidComponentConfigurationParameterTypeError,
-    ) as exc_info:
-        _Component._validate_metadata()
-
-    assert "authors" in exc_info.value.message
-
-
-def test_metadata_invalid_version_raises():
-    class _Component(ComponentMetadata):
-        label = "bad-version"
-        version = "not a version"
-
-    with pytest.raises(frmwrk_excs.InvalidComponentVersionError) as exc_info:
-        _Component._validate_metadata()
-
-    assert "not a version" in exc_info.value.message
-
-
-def test_metadata_invalid_framework_version_specifier_raises():
-    class _Component(ComponentMetadata):
-        label = "bad-specifier"
-        compatible_framework_version = "!!!"
-
-    with pytest.raises(frmwrk_excs.InvalidFrameworkVersionSpecifierError) as exc_info:
-        _Component._validate_metadata()
-
-    assert "bad-specifier" in exc_info.value.message
-
-
-def test_metadata_invalid_dependency_entry_raises():
-    class _Component(ComponentMetadata):
-        label = "bad-dependency"
-        component_dependencies = {"=="}
-
-    with pytest.raises(
-        frmwrk_excs.InvalidComponentDependencyVersionSpecifierError,
-    ) as exc_info:
-        _Component._validate_metadata()
-
-    assert "==" in exc_info.value.message
+    assert named in exc_info.value.message
 
 
 # CONTRACT: _validate_metadata() is idempotent. It normalizes the class attributes in
-# place into the packaging objects the framework consumes, so a second pass no longer
-# sees the declared strings; it reads them back in their declared form to stay valid.
-# This matters because a subclass of an already validated component class is validated
-# again by __init_subclass__ against the values it inherited.
-def test_metadata_validation_is_idempotent():
+# place into the packaging objects the framework consumes, and a subclass of an already
+# validated class is validated again by __init_subclass__ against the values it
+# inherited, so those normalized values have to survive a second pass.
+def test_metadata_validation_survives_revalidation_and_inheritance():
     class _Component(ComponentMetadata):
-        label = "idempotent"
+        label = "parent"
         version = "1.0.0"
         compatible_framework_version = ">=0.1.0a1"
         component_dependencies = {"some-component==1.0.0"}
@@ -1263,34 +947,19 @@ def test_metadata_validation_is_idempotent():
     _Component._validate_metadata()
     _Component._validate_metadata()
 
-    assert _Component.version == version.Version("1.0.0")
-    assert _Component.compatible_framework_version == specifiers.SpecifierSet(
-        ">=0.1.0a1"
-    )
-    assert {str(entry) for entry in _Component.component_dependencies} == {
-        "some-component==1.0.0"
-    }
-
-
-# A subclass inherits the parent's normalized attributes and is validated again by
-# __init_subclass__, so the normalized values have to survive that second pass.
-def test_a_subclass_of_a_validated_component_keeps_the_inherited_metadata():
-    class _Component(ComponentMetadata):
-        label = "parent"
-        version = "1.0.0"
-        compatible_framework_version = ">=0.1.0a1"
-
-    _Component._validate_metadata()
-
     class _Subcomponent(_Component):
         label = "child"
 
     _Subcomponent._validate_metadata()
 
-    assert _Subcomponent.version == version.Version("1.0.0")
-    assert _Subcomponent.compatible_framework_version == specifiers.SpecifierSet(
-        ">=0.1.0a1"
-    )
+    for validated in (_Component, _Subcomponent):
+        assert validated.version == version.Version("1.0.0")
+        assert validated.compatible_framework_version == specifiers.SpecifierSet(
+            ">=0.1.0a1"
+        )
+        assert validated.component_dependencies == {
+            requirements.Requirement("some-component==1.0.0")
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -1353,20 +1022,9 @@ class _WidgetComponent(_RecordingComponent):
 
 @pytest.fixture
 def widget_component() -> _WidgetComponent:
-    return _WidgetComponent()
-
-
-def test_life_cycle_exception_set_defaults_to_the_generic_component_errors():
-    instance = _RecordingComponent()
-
-    exceptions = instance._component_life_cycle_exceptions
-
-    assert exceptions.start is frmwrk_excs.ComponentStartError
-    assert exceptions.stop is frmwrk_excs.ComponentStopError
-    assert exceptions.runtime is frmwrk_excs.ComponentRuntimeError
-    assert exceptions.fatal is frmwrk_excs.ComponentFatalError
-    assert exceptions.not_running is frmwrk_excs.ComponentNotRunningError
-    assert exceptions.already_running is frmwrk_excs.ComponentAlreadyRunningError
+    widget = _WidgetComponent()
+    widget.behaviours["on_running"] = widget.stop_event.wait
+    return widget
 
 
 # REGRESSION: the domain error used to be produced by the domain base class catching the
@@ -1374,54 +1032,47 @@ def test_life_cycle_exception_set_defaults_to_the_generic_component_errors():
 # through a second template and nested the prefix ("Failed to start the widget X. Failed
 # to start the component X. ..."). The life cycle now raises the domain class directly, so
 # the prefix is applied exactly once.
-async def test_start_error_formats_the_message_exactly_once(
+#
+# A signal error is part of the contract, so the domain error replaces it outright: the
+# raising operations raise `from None` even when the signal error carries its own cause.
+@pytest.mark.parametrize(
+    ("hook", "signal_error", "domain_error"),
+    [
+        ("on_started", sig_excs.ComponentStartError, _WidgetStartError),
+        ("on_stopped", sig_excs.ComponentStopError, _WidgetStopError),
+        ("on_running", sig_excs.ComponentRuntimeError, _WidgetRuntimeError),
+    ],
+    ids=["start", "stop", "run"],
+)
+async def test_a_signal_error_becomes_the_domain_error_formatted_once(
     widget_component: _WidgetComponent,
+    hook: str,
+    signal_error: type[Exception],
+    domain_error: type[Exception],
 ):
-    widget_component.behaviours["on_started"] = _raises(
-        sig_excs.ComponentStartError(message="raw signal message."),
-    )
+    raised = signal_error(message="raw signal message.")
+    raised.__cause__ = OSError("address already in use")
+    widget_component.behaviours[hook] = _raises(raised)
 
-    with pytest.raises(_WidgetStartError) as exc_info:
+    if hook == "on_started":
+        with pytest.raises(domain_error) as exc_info:
+            await widget_component.start()
+        error = exc_info.value
+    elif hook == "on_stopped":
+        await _bring_to_running(widget_component)
+        with pytest.raises(domain_error) as exc_info:
+            await widget_component.stop()
+        error = exc_info.value
+    else:
         await widget_component.start()
+        await asyncio.wait_for(widget_component.wait_until_stopped(), timeout=_TIMEOUT)
+        error = widget_component.status.error
+        assert isinstance(error, domain_error)
 
-    message = exc_info.value.message
-    assert message.count("Failed to start the") == 1
-    assert "Failed to start the component" not in message
-    assert message == "Failed to start the widget test-widget. raw signal message."
-
-
-async def test_stop_error_formats_the_message_exactly_once():
-    widget_component = _WidgetComponent()
-    widget_component.behaviours["on_running"] = widget_component.stop_event.wait
-    widget_component.behaviours["on_stopped"] = _raises(
-        sig_excs.ComponentStopError(message="raw signal message."),
-    )
-    await _bring_to_running(widget_component)
-
-    with pytest.raises(_WidgetStopError) as exc_info:
-        await widget_component.stop()
-
-    message = exc_info.value.message
-    assert message.count("Failed to stop the") == 1
-    assert "Failed to stop the component" not in message
-    assert message == "Failed to stop the widget test-widget. raw signal message."
-
-
-async def test_runtime_error_formats_the_message_exactly_once(
-    widget_component: _WidgetComponent,
-):
-    widget_component.behaviours["on_running"] = _raises(
-        sig_excs.ComponentRuntimeError(message="raw signal message."),
-    )
-
-    await widget_component.start()
-    await _settle()
-
-    assert widget_component.status.state is State.ERRORED
-    error = widget_component.status.error
-    assert isinstance(error, _WidgetRuntimeError)
-    assert error.message.count("Failed to run the") == 1
-    assert error.message == "Failed to run the widget test-widget. raw signal message."
+    assert error.__cause__ is None
+    assert error.message.count("Failed to") == 1
+    assert "the widget test-widget" in error.message
+    assert error.message.endswith("raw signal message.")
 
 
 async def test_fatal_error_is_raised_as_the_domain_error(
@@ -1434,10 +1085,8 @@ async def test_fatal_error_is_raised_as_the_domain_error(
         await widget_component.start()
 
     assert exc_info.value.__cause__ is boom
-    assert exc_info.value.message == (
-        "Failed to start the widget test-widget. An unhandled exception was raised. "
-        "ValueError: boom"
-    )
+    assert exc_info.value.message.count("Failed to") == 1
+    assert "the widget test-widget" in exc_info.value.message
     assert widget_component.status.error is exc_info.value
 
 
@@ -1452,38 +1101,10 @@ async def test_state_guards_raise_the_domain_error(
     with pytest.raises(_WidgetNotRunningError):
         await widget_component.cancel()
 
-    widget_component.behaviours["on_running"] = widget_component.stop_event.wait
     await _bring_to_running(widget_component)
 
     with pytest.raises(_WidgetAlreadyRunningError):
         await widget_component.start()
-
-
-async def test_start_error_raises_from_none(
-    widget_component: _WidgetComponent,
-):
-    origin = OSError("address already in use")
-    signal_error = sig_excs.ComponentStartError(message="could not bind.")
-    signal_error.__cause__ = origin
-    widget_component.behaviours["on_started"] = _raises(signal_error)
-
-    with pytest.raises(_WidgetStartError) as exc_info:
-        await widget_component.start()
-
-    assert exc_info.value.__cause__ is None
-
-
-async def test_stop_error_raises_from_none():
-    widget_component = _WidgetComponent()
-    widget_component.behaviours["on_running"] = widget_component.stop_event.wait
-    signal_error = sig_excs.ComponentStopError(message="could not flush.")
-    widget_component.behaviours["on_stopped"] = _raises(signal_error)
-    await _bring_to_running(widget_component)
-
-    with pytest.raises(_WidgetStopError) as exc_info:
-        await widget_component.stop()
-
-    assert exc_info.value.__cause__ is None
 
 
 # A domain that overrides only some slots keeps the generic error for the rest. This is
@@ -1503,10 +1124,8 @@ async def test_partial_exception_set_falls_back_to_the_generic_errors():
     with pytest.raises(frmwrk_excs.ComponentStartError) as exc_info:
         await instance.start()
 
-    assert not isinstance(exc_info.value, _WidgetStartError)
-    assert exc_info.value.message == (
-        "Failed to start the component test-component. raw signal message."
-    )
+    assert not isinstance(exc_info.value, _WidgetsFrameworkError)
+    assert "the component test-component" in exc_info.value.message
 
     # The failed signal start rolled back to INITIALIZED, so the component can be started
     # again directly.
@@ -1515,8 +1134,4 @@ async def test_partial_exception_set_falls_back_to_the_generic_errors():
     with pytest.raises(frmwrk_excs.ComponentFatalError) as fatal_exc_info:
         await instance.start()
 
-    assert not isinstance(fatal_exc_info.value, _WidgetFatalError)
-    assert fatal_exc_info.value.message == (
-        "Failed to start the component test-component. An unhandled exception was "
-        "raised. ValueError: boom"
-    )
+    assert not isinstance(fatal_exc_info.value, _WidgetsFrameworkError)

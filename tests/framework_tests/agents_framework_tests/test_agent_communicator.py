@@ -12,6 +12,9 @@ from consortium.framework.agents.agent_message_models import TaskOutputMessageMo
 
 
 def _make_communicator() -> tuple[_AgentCommunicator, SimpleNamespace, SimpleNamespace]:
+    # The inbox is fed through `_task_messages_inbox` below: in the server it is filled by
+    # Agent.dispatch_task_output_message, which needs a whole agent and task registry
+    # around a capability, and this file tests only the communicator's receive contract.
     # _AgentCommunicator only uses the agent for its outbox activity condition and to
     # describe itself in the end of stream error, and the task for its identity, so a
     # lightweight stand-in for each is enough to exercise the receive path.
@@ -38,22 +41,6 @@ async def test_recv_returns_message_from_inbox():
 
 
 @pytest.mark.anyio
-async def test_recv_raises_on_end_of_stream():
-    # A communicator is coordinated with the remote endpoint, so reaching end of stream is
-    # a genuine error rather than a normal termination signal.
-    communicator, _, task = _make_communicator()
-    await communicator._task_messages_inbox.shutdown()
-
-    with pytest.raises(AgentCommunicationEndOfStreamError) as exc_info:
-        await communicator.recv_from_agent()
-
-    # The error references the task it was waiting on.
-    message = str(exc_info.value)
-    assert task.command in message
-    assert str(task.task_id) in message
-
-
-@pytest.mark.anyio
 async def test_recv_propagates_timeout_error():
     # A timeout is a transient miss and must surface as TimeoutError, never as the end of
     # stream error.
@@ -63,18 +50,22 @@ async def test_recv_propagates_timeout_error():
         await communicator.recv_from_agent(timeout=0)
 
 
+# A communicator is coordinated with the remote endpoint, so reaching end of stream is a
+# genuine error rather than a normal termination signal. Buffered messages are still
+# served first, and the error names the task it was waiting on.
 @pytest.mark.anyio
-async def test_recv_drains_buffered_message_before_raising():
+async def test_recv_drains_buffered_messages_then_raises_on_end_of_stream():
     communicator, _, task = _make_communicator()
     message = _output_message(task.task_id)
     await communicator._task_messages_inbox.put(message)
     await communicator._task_messages_inbox.shutdown()
 
-    # The buffered message is served first.
     assert await communicator.recv_from_agent() == message
-    # Only once drained does end of stream raise.
-    with pytest.raises(AgentCommunicationEndOfStreamError):
+    with pytest.raises(AgentCommunicationEndOfStreamError) as exc_info:
         await communicator.recv_from_agent()
+
+    assert task.command in str(exc_info.value)
+    assert str(task.task_id) in str(exc_info.value)
 
 
 @pytest.mark.anyio

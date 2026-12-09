@@ -12,69 +12,54 @@ from consortium.framework.agents.base_agent_type import BaseAgentType
 from consortium.framework.listeners.base_listener_type import BaseListenerType
 
 
-class _DummyCapabilityA(BaseAgentCapability):
+class _Ping(BaseAgentCapability):
     name = "ping"
 
-    async def run_agent_capability(self, **kwargs):
-        return None
 
-
-class _DummyCapabilityDuplicate(BaseAgentCapability):
+class _AnotherPing(BaseAgentCapability):
     name = "ping"
-
-    async def run_agent_capability(self, **kwargs):
-        return None
 
 
 def test_agent_type_indexes_capabilities_by_name():
     class _ValidAgentType(BaseAgentType):
         name = "Test Base Agent Type"
-        agent_capabilities = {_DummyCapabilityA}
+        agent_capabilities = {_Ping}
 
     agent_type = _ValidAgentType()
+
     assert agent_type.name == "Test Base Agent Type"
-    assert agent_type.agent_capabilities == {"ping": _DummyCapabilityA}
+    assert agent_type.agent_capabilities == {"ping": _Ping}
 
 
-def test_invalid_agent_type_name_type_raises():
-    with pytest.raises(AgentTypeConfigurationParameterTypeError):
-
-        class _InvalidAgentType(BaseAgentType):
-            name = 123
-
-
-def test_empty_agent_type_name_raises():
-    with pytest.raises(EmptyAgentTypeNameError):
-
-        class _EmptyAgentType(BaseAgentType):
-            name = ""
-
-
-def test_invalid_agent_capabilities_type_raises():
-    with pytest.raises(AgentTypeConfigurationParameterTypeError):
-
-        class _InvalidCapabilitiesAgentType(BaseAgentType):
-            name = "Valid Agent Type"
-            agent_capabilities = [1, 2, 3]
-
-
-def test_duplicate_agent_capability_names_raise():
-    with pytest.raises(DuplicateAgentCapabilityNameError):
-
-        class _DuplicateCapabilitiesAgentType(BaseAgentType):
-            name = "Valid Agent Type"
-            agent_capabilities = {_DummyCapabilityA, _DummyCapabilityDuplicate}
-
-
-def test_invalid_listener_type_name_type_raises():
-    with pytest.raises(ListenerTypeConfigurationParameterTypeError):
-
-        class _InvalidListenerType(BaseListenerType):
-            name = 123
-
-
-def test_empty_listener_type_name_raises():
-    with pytest.raises(EmptyListenerTypeNameError):
-
-        class _EmptyListenerType(BaseListenerType):
-            name = ""
+# A C2 type is validated when its class is defined, so a bad declaration fails at import
+# rather than when the server first uses it.
+@pytest.mark.parametrize(
+    ("base", "declaration", "error"),
+    [
+        (BaseAgentType, {"name": 123}, AgentTypeConfigurationParameterTypeError),
+        (BaseAgentType, {"name": ""}, EmptyAgentTypeNameError),
+        (
+            BaseAgentType,
+            {"name": "Valid Agent Type", "agent_capabilities": [1, 2, 3]},
+            AgentTypeConfigurationParameterTypeError,
+        ),
+        (
+            BaseAgentType,
+            {"name": "Valid Agent Type", "agent_capabilities": {_Ping, _AnotherPing}},
+            DuplicateAgentCapabilityNameError,
+        ),
+        (BaseListenerType, {"name": 123}, ListenerTypeConfigurationParameterTypeError),
+        (BaseListenerType, {"name": ""}, EmptyListenerTypeNameError),
+    ],
+    ids=[
+        "agent-type-name-type",
+        "agent-type-empty-name",
+        "agent-capabilities-type",
+        "duplicate-capability-names",
+        "listener-type-name-type",
+        "listener-type-empty-name",
+    ],
+)
+def test_an_invalid_declaration_fails_at_class_definition(base, declaration, error):
+    with pytest.raises(error):
+        type("_InvalidType", (base,), dict(declaration))
