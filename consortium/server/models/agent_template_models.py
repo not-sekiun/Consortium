@@ -1,7 +1,7 @@
 from pydantic import UUID4, BaseModel
 
-from consortium.server.models.c2_type_models import AgentTypeModel
-from consortium.server.models.option_models import OptionModel
+from consortium.api.models.c2_type_models import AgentTypeModel
+from consortium.api.models.option_models import OptionModel
 
 
 class AgentTemplateModel(BaseModel):

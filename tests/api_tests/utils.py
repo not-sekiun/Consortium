@@ -6,7 +6,7 @@ import httpx2
 import pytest
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
-from consortium.server.models.error_models import ErrorModel
+from consortium.api.models.error_models import ErrorModel
 
 
 class _ErrorResponse(BaseModel):

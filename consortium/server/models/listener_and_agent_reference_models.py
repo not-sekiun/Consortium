@@ -1,6 +1,6 @@
 from pydantic import BaseModel
 
-from consortium.server.models.c2_type_models import AgentTypeModel, ListenerTypeModel
+from consortium.api.models.c2_type_models import AgentTypeModel, ListenerTypeModel
 
 
 # Used for read-time references to an agent that is still live in memory (for
