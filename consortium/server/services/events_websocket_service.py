@@ -178,7 +178,7 @@ class _EventsWebsocketHandler:
             event_handler=self._enqueue_event,
         )
 
-    def _get_unsubscribed_events(self) -> list[str]:
+    def _get_unsubscribed_events(self) -> list[EventType]:
         all_events = self._events_service.get_all_event_types()
         subscribed_events = self._get_subscribed_events()
         return list(set(all_events) - set(subscribed_events))
