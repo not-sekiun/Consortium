@@ -3,16 +3,16 @@ from typing import TYPE_CHECKING
 
 from loguru import logger
 
+from consortium.api.models._time import utc_now
+from consortium.api.models.enums import EventType, TaskState
 from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityExecutionError,
 )
-from consortium.framework.event_hooks.event_type import EventType
 from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
     TaskNotDeletableError,
     TaskNotFoundError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.models.task_models import TaskState
 from consortium.server.objects.task_objects import Task
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.task_runtime_service import TaskRuntimeService
@@ -21,7 +21,6 @@ from consortium.server.utils import (
     log_and_propagate_error_on_service_method,
     normalize_uuid,
     run_async_background_task,
-    utc_now,
 )
 
 if TYPE_CHECKING:

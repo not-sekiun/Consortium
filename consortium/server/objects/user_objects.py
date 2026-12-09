@@ -2,6 +2,7 @@ import uuid
 
 import jwt
 
+from consortium.api.models._time import utc_now
 from consortium.server.models.role_models import RoleReferenceModel
 from consortium.server.models.user_account_models import UserAccountModel
 from consortium.server.server_jwt_config import (
@@ -9,7 +10,6 @@ from consortium.server.server_jwt_config import (
     JSON_WEB_TOKEN_EXPIRATION_DURATION,
     JSON_WEB_TOKEN_SECRET_KEY,
 )
-from consortium.server.utils import utc_now
 
 
 class JSONWebToken:

@@ -2,7 +2,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
-from consortium.framework.options.option_types import OptionType
+from consortium.api.models.enums import OptionType
 
 # Type alias for primitive values in options
 type Primitive = str | int | float | bool

@@ -1,7 +1,7 @@
 import pytest
 
+from consortium.api.models.enums import OptionType
 from consortium.client.utils.options_utils import (
-    OptionType,
     convert_option_value_strings_to_option_value,
 )
 

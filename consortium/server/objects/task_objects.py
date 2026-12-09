@@ -3,14 +3,14 @@ from typing import Any
 
 from loguru import logger
 
+from consortium.api.models._time import utc_now
+from consortium.api.models.enums import TaskState
 from consortium.framework._core.event_logging.event_log import EventLog
 from consortium.framework._core.event_logging.event_logger import EventLogger
 from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilitiesFrameworkError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.models.task_models import TaskState
-from consortium.server.utils import utc_now
 
 
 # TODO: Find some way to subsume into Component Status, Component Status should be made

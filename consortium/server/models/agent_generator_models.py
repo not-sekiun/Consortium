@@ -2,8 +2,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from consortium.framework._core.components.component_status import State
-from consortium.framework._core.event_logging.event_log_models import EventLogModel
+from consortium.api.models.enums import State
+from consortium.api.models.event_log_models import EventLogModel
 from consortium.server.models.agent_template_models import (
     LiveAgentTemplateReferenceModel,
 )

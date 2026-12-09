@@ -6,7 +6,7 @@ import uuid
 import httpx2
 import pytest
 
-from consortium.framework.event_hooks.event_type import EventType
+from consortium.api.models.enums import EventType
 from consortium.server.models.websocket_ticket_models import WebsocketTicketModel
 from consortium.server.services.websocket_tickets_service import (
     TICKET_TIME_TO_LIVE_SECONDS,

@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from consortium.framework._core.components.component_status import State
+from consortium.api.models.enums import State
 from consortium.framework.plugins import BasePlugin
 from consortium.framework.signal_exceptions.plugins_signal_exceptions import (
     PluginSetupError as PluginSetupSignalError,

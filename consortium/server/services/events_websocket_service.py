@@ -15,11 +15,10 @@ from pydantic import (
 )
 from pydantic_core import ErrorDetails, PydanticCustomError
 
+from consortium.api.models.enums import EventType, UserPermissions
 from consortium.framework._core.utils import _format_validation_error_location
 from consortium.framework.event_hooks._event import Event
-from consortium.framework.event_hooks.event_type import EventType
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.objects.user_objects import User
 from consortium.server.services.events_service import EventsService
 from consortium.server.utils import log_and_propagate_error_on_service_method

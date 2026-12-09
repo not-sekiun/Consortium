@@ -4,6 +4,8 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
+from consortium.api.models._time import utc_now
+from consortium.api.models.enums import EventType
 from consortium.framework.agents.agent_message_models import (
     Payload,
     RegistrationMessageModel,
@@ -11,7 +13,6 @@ from consortium.framework.agents.agent_message_models import (
     TaskLaunchMessageModel,
     TaskOutputMessageModel,
 )
-from consortium.framework.event_hooks.event_type import EventType
 from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
     AgentNotFoundError,
 )
@@ -28,7 +29,6 @@ from consortium.server.utils import (
     log_and_propagate_error_on_service_method,
     normalize_uuid,
     run_async_background_task,
-    utc_now,
 )
 
 if TYPE_CHECKING:

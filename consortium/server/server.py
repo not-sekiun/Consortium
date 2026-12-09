@@ -3,8 +3,7 @@ from loguru import logger
 from pydantic import SecretStr
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from consortium.framework._core.components.component_status import State
-from consortium.framework.event_hooks.event_type import EventType
+from consortium.api.models.enums import EventType, State
 from consortium.server.api import (
     agent_generators_api,
     agent_templates_api,

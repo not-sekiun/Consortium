@@ -9,7 +9,7 @@ and agent generator state changes, agent activity, user sessions, or resource CR
 operations), the hook's handler is invoked with the event so it can run custom logic.
 """
 
+from consortium.api.models.enums import EventType
 from consortium.framework.event_hooks.base_event_hook import BaseEventHook
-from consortium.framework.event_hooks.event_type import EventType
 
 __all__ = ["BaseEventHook", "EventType"]

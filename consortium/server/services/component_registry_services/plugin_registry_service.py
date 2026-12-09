@@ -4,7 +4,7 @@ import uuid
 
 from loguru import logger as default_logger
 
-from consortium.framework._core.components.component_status import State
+from consortium.api.models.enums import State
 from consortium.framework.plugins.base_plugin import BasePlugin
 from consortium.framework.signal_exceptions import (
     plugins_signal_exceptions as plugins_signal_excs,

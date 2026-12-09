@@ -1,6 +1,6 @@
 from pydantic import UUID4, BaseModel, Field
 
-from consortium.server.objects.user_account_objects import UserPermissions
+from consortium.api.models.enums import UserPermissions
 
 
 class PasswordUpdateRequestDataModel(BaseModel):

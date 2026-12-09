@@ -9,6 +9,7 @@ import pytest
 from rich.console import Console
 
 import consortium.client.commands.base_commands.base_template_commands as base_template_commands_module
+from consortium.api.models.enums import OptionType
 from consortium.client.commands.generators_interpreter_commands.agent_template import (
     AgentTemplateCommand as GeneratorsAgentTemplateCommand,
 )
@@ -74,7 +75,6 @@ from consortium.client.models.interpreter_signal_models import (
     SwitchUseAgentTemplateInterpreterSignal,
     SwitchUseListenerTemplateInterpreterSignal,
 )
-from consortium.client.utils.options_utils import OptionType
 
 pytestmark = pytest.mark.anyio
 

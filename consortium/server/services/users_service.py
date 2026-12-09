@@ -2,7 +2,7 @@ import uuid
 
 from loguru import logger
 
-from consortium.framework.event_hooks.event_type import EventType
+from consortium.api.models.enums import EventType
 from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
     EmptyUserUsernameError,
     UserAccessTokenNotFoundError,

@@ -3,21 +3,20 @@ import uuid
 
 import pytest
 
+from consortium.api.models._time import utc_now
+from consortium.api.models.enums import EventType, TaskState
 from consortium.framework.agents._task_messages_queue import (
     END_OF_STREAM,
     TaskMessagesQueue,
 )
-from consortium.framework.event_hooks.event_type import EventType
 from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
     TaskNotDeletableError,
     TaskNotFoundError,
 )
-from consortium.server.models.task_models import TaskState
 from consortium.server.objects.task_objects import Task
 from consortium.server.objects.task_runtime import TaskRuntime
 from consortium.server.services.task_runtime_service import TaskRuntimeService
 from consortium.server.services.tasks_service import TasksService
-from consortium.server.utils import utc_now
 
 pytestmark = pytest.mark.anyio
 

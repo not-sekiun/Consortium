@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from packaging.requirements import Requirement
 
-from consortium.framework._core.components.component_status import State
+from consortium.api.models.enums import State
 from consortium.server.exceptions.service_exceptions.components_service_exceptions import (
     ComponentDependencyNotFoundError,
     IncompatibleComponentDependencyVersionError,

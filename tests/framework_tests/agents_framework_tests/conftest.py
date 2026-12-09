@@ -4,12 +4,12 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from consortium.api.models.enums import EventType
 from consortium.framework.agents._task_messages_queue import TaskMessagesQueue
 from consortium.framework.agents.agent_message_models import (
     TaskInputMessageModel,
     TaskLaunchMessageModel,
 )
-from consortium.framework.event_hooks.event_type import EventType
 from consortium.server.objects.agent_objects import Agent
 from consortium.server.objects.task_objects import Task, TaskState
 from consortium.server.services.agents_service import AgentsService

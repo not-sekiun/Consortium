@@ -1,12 +1,12 @@
 import uuid
 from typing import Any
 
-from consortium.framework._core.event_logging.event_log import EventLog
-from consortium.framework._core.event_logging.event_log_models import (
+from consortium.api.models.enums import EventLogEntryType
+from consortium.api.models.event_log_models import (
     CurrentProgressModel,
     EventLogEntryModel,
-    EventLogEntryType,
 )
+from consortium.framework._core.event_logging.event_log import EventLog
 
 
 class EventLogger:

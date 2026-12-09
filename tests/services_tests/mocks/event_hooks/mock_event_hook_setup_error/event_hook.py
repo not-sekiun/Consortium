@@ -1,5 +1,5 @@
+from consortium.api.models.enums import EventType
 from consortium.framework.event_hooks import BaseEventHook
-from consortium.framework.event_hooks.event_type import EventType
 
 
 class EventHook(BaseEventHook):
