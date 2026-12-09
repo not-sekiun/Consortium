@@ -1,7 +1,15 @@
 from pydantic import BaseModel
 
-from consortium.server.models.option_models import OptionModel
-from consortium.server.objects.mitre_attack_objects import MitreAttackTechnique
+from consortium.api.models.option_models import OptionModel
+
+
+class MitreAttackTechniqueModel(BaseModel):
+    mitre_attack_technique_id: str
+    name: str
+    description: str
+    tactics: list[str]
+    url: str
+    platforms: list[str]
 
 
 class ListenerTypeModel(BaseModel):
@@ -15,7 +23,7 @@ class AgentCapabilityModel(BaseModel):
     authors: list[str]
     requires_admin: bool
     supported_oses: list[str]
-    mitre_attack_techniques: list[MitreAttackTechnique]
+    mitre_attack_techniques: list[MitreAttackTechniqueModel]
     options: dict[str, OptionModel]
     validating_function: str | None
 

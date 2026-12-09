@@ -3,8 +3,8 @@ from datetime import datetime
 from pydantic import UUID4, BaseModel, JsonValue
 
 from consortium.api.models.enums import TaskState
+from consortium.api.models.error_models import ErrorModel
 from consortium.api.models.event_log_models import EventLogModel
-from consortium.server.models.error_models import ErrorModel
 
 
 class TaskStatusModel(BaseModel):

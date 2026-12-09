@@ -479,7 +479,14 @@ class BaseAgentCapability(ComponentServicesMixin, _AgentCommunicator):
             "requires_admin": cls.requires_admin,
             "supported_oses": [str(os) for os in cls.supported_oses],
             "mitre_attack_techniques": [
-                technique.model_dump(mode="json")
+                {
+                    "mitre_attack_technique_id": technique.mitre_attack_technique_id,
+                    "name": technique.name,
+                    "description": technique.description,
+                    "tactics": list(technique.tactics),
+                    "url": technique.url,
+                    "platforms": list(technique.platforms),
+                }
                 for technique in cls.mitre_attack_techniques
             ],
             "options": {
