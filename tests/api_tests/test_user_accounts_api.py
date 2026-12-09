@@ -490,5 +490,7 @@ async def test_overlong_passwords_are_rejected_and_change_nothing(
     for method, path, body in requests:
         response = await admin_client.request(method, path, json=body)
         assert response.status_code == 422, (method, path, response.text)
+        # The rejected password is never echoed back in the validation errors.
+        assert too_long not in response.text, (method, path)
 
     assert (await admin_client.get("/api/user-accounts/all")).json() == before
