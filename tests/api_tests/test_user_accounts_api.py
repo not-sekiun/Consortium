@@ -9,6 +9,7 @@ from consortium.api.models.user_account_models import UserAccountModel
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
 )
+from tests.api_tests.conftest import login_as
 from tests.api_tests.utils import validate_response
 
 pytestmark = pytest.mark.anyio
@@ -48,7 +49,7 @@ async def _second_session(app, services, username: str):
 
 @pytest.mark.usefixtures("restore_default_user_accounts_after_test")
 @pytest.mark.parametrize("role", ["ADMIN", "OPERATOR", "SPECTATOR"])
-async def test_admin_creates_accounts_with_any_role(admin_client, role_ids, role):
+async def test_admin_creates_accounts_with_any_role(app, admin_client, role_ids, role):
     credentials = {"username": uuid.uuid4().hex, "password": uuid.uuid4().hex}
 
     created = validate_response(
@@ -67,10 +68,13 @@ async def test_admin_creates_accounts_with_any_role(admin_client, role_ids, role
         expected_status_code=200,
         validator_function=lambda r: (
             r.json()["username"] == credentials["username"]
-            and r.json()["password"] == credentials["password"]
+            and "password" not in r.json()
             and r.json()["role"]["name"] == role
         ),
     )
+    # The password was accepted and stored, even though it is never returned.
+    async with login_as(app, credentials["username"], credentials["password"]):
+        pass
 
 
 @pytest.mark.usefixtures("restore_default_user_accounts_after_test")
@@ -132,7 +136,7 @@ async def test_every_role_can_read_its_own_account(client):
 
 
 async def test_admin_updates_username_password_and_role(
-    admin_client, account, role_ids
+    app, admin_client, account, role_ids
 ):
     update = {
         "username": uuid.uuid4().hex,
@@ -152,10 +156,13 @@ async def test_admin_updates_username_password_and_role(
         expected_status_code=200,
         validator_function=lambda r: (
             r.json()["username"] == update["username"]
-            and r.json()["password"] == update["password"]
+            and "password" not in r.json()
             and r.json()["role"]["name"] == "SPECTATOR"
         ),
     )
+    # The new password works; the response never carried it.
+    async with login_as(app, update["username"], update["password"]):
+        pass
 
 
 @pytest.mark.usefixtures("restore_default_user_accounts_after_test")
@@ -170,7 +177,8 @@ async def test_admins_and_operators_update_their_own_account(
         json={
             "username": new_username,
             "password": {
-                "old_password": own["password"],
+                # The test accounts' passwords equal their usernames (see conftest).
+                "old_password": own["username"],
                 "new_password": uuid.uuid4().hex,
             },
         },
@@ -410,3 +418,43 @@ async def test_database_failures_are_hidden_by_api(
     assert "Internal database fault" not in response.text
     if expected_status == 401:
         assert response.content == b""
+
+
+async def test_no_account_endpoint_returns_a_password(admin_client, account, role_ids):
+    account_path = f"/api/user-accounts/{account['user_account_id']}"
+    new_account = {
+        "username": uuid.uuid4().hex,
+        "password": uuid.uuid4().hex,
+        "role_id": role_ids["OPERATOR"],
+    }
+    created = await admin_client.post("/api/user-accounts", json=new_account)
+    assert created.status_code == 201, created.text
+    responses = [
+        await admin_client.get("/api/user-accounts/all"),
+        await admin_client.get(account_path),
+        await admin_client.get("/api/user-accounts/me"),
+        created,
+        await admin_client.patch(account_path, json={"password": uuid.uuid4().hex}),
+    ]
+    await admin_client.delete(f"/api/user-accounts/{created.json()['user_account_id']}")
+
+    for response in responses:
+        assert response.status_code < 300, response.text
+        body = response.json()
+        for entry in body if isinstance(body, list) else [body]:
+            assert "password" not in entry
+            assert "password_hash" not in entry
+        assert new_account["password"] not in response.text
+        assert "$argon2" not in response.text
+
+
+@pytest.mark.usefixtures("restore_default_user_accounts_after_test")
+async def test_update_own_account_never_returns_a_password(admin_client):
+    response = await admin_client.patch(
+        "/api/user-accounts/me",
+        json={"password": {"old_password": "admin", "new_password": "admin"}},
+    )
+
+    assert response.status_code == 200, response.text
+    assert "password" not in response.json()
+    assert "$argon2" not in response.text

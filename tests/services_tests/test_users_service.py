@@ -46,7 +46,7 @@ async def test_create_user_with_account_and_display_name(
     users_service: UsersService,
 ):
     account = UserAccount(
-        user_account_id=uuid.uuid4(), username="alice", password="pw", role=ADMIN
+        user_account_id=uuid.uuid4(), username="alice", password_hash="pw", role=ADMIN
     )
     user = users_service.create_user(
         user_account=account,
@@ -64,7 +64,7 @@ async def test_account_backed_session_exposes_read_only_properties_and_reflects_
     users_service: UsersService,
 ):
     account = UserAccount(
-        user_account_id=uuid.uuid4(), username="alice", password="pw", role=ADMIN
+        user_account_id=uuid.uuid4(), username="alice", password_hash="pw", role=ADMIN
     )
     user = users_service.create_user(user_account=account)
 
@@ -89,7 +89,7 @@ def test_create_user_conflicting_or_missing_arguments_raises(
     users_service: UsersService,
 ):
     account = UserAccount(
-        user_account_id=uuid.uuid4(), username="alice", password="pw", role=ADMIN
+        user_account_id=uuid.uuid4(), username="alice", password_hash="pw", role=ADMIN
     )
     with pytest.raises(ValueError):
         users_service.create_user(
@@ -118,10 +118,10 @@ async def test_accountless_session_with_unknown_role_is_created(
 
 async def test_get_users_by_user_account_id(users_service: UsersService):
     account = UserAccount(
-        user_account_id=uuid.uuid4(), username="alice", password="pw", role=ADMIN
+        user_account_id=uuid.uuid4(), username="alice", password_hash="pw", role=ADMIN
     )
     other_account = UserAccount(
-        user_account_id=uuid.uuid4(), username="bob", password="pw", role=OPERATOR
+        user_account_id=uuid.uuid4(), username="bob", password_hash="pw", role=OPERATOR
     )
     u1 = users_service.create_user(user_account=account)
     u2 = users_service.create_user(user_account=account)
@@ -150,10 +150,10 @@ async def test_delete_user_by_user_id(users_service: UsersService):
 
 async def test_delete_users_by_user_account_id(users_service: UsersService):
     account = UserAccount(
-        user_account_id=uuid.uuid4(), username="alice", password="pw", role=ADMIN
+        user_account_id=uuid.uuid4(), username="alice", password_hash="pw", role=ADMIN
     )
     other_account = UserAccount(
-        user_account_id=uuid.uuid4(), username="bob", password="pw", role=OPERATOR
+        user_account_id=uuid.uuid4(), username="bob", password_hash="pw", role=OPERATOR
     )
     u1 = users_service.create_user(user_account=account)
     u2 = users_service.create_user(user_account=account)
@@ -173,7 +173,7 @@ async def test_delete_users_by_user_account_id(users_service: UsersService):
 
 def test_user_to_json_with_and_without_user_account():
     account = UserAccount(
-        user_account_id=uuid.uuid4(), username="alice", password="pw", role=ADMIN
+        user_account_id=uuid.uuid4(), username="alice", password_hash="pw", role=ADMIN
     )
     user_with_account = User(user_account=account)
     payload_with = user_with_account.to_json()
