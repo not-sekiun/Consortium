@@ -4,6 +4,7 @@ from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 from pydantic import SecretStr
 
 import consortium.client.client_singletons as client_singletons
+from consortium.api.exceptions import ConsortiumAPIError
 from consortium.client.client_config import CLIENT_CONFIG_JSON_FILE, load_client_config
 from consortium.client.client_session import ClientSession
 from consortium.client.exceptions.client_session_exceptions import (
@@ -293,7 +294,7 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
 
         try:
             client_session = await self._connect(**connection_details)
-        except BaseClientSessionError as exc:
+        except (BaseClientSessionError, ConsortiumAPIError) as exc:
             print_error(
                 f"Failed to login to server at "
                 f"{connection_details['remote_host']}:"

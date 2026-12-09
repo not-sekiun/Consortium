@@ -5,11 +5,11 @@ import pytest
 from loguru import logger
 from pydantic import SecretStr
 
+from consortium.api.exceptions import RestAPIOperationError
 from consortium.cli.main import run
 from consortium.client import start_client
 from consortium.client.client_rest_api import RestAPI
 from consortium.client.client_session import ClientSession
-from consortium.client.exceptions.rest_api_exceptions import RestAPIOperationError
 from consortium.client.models.client_models import ClientConfig
 from consortium.client.models.logging_models import LoggingConfigModel
 

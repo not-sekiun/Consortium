@@ -17,19 +17,19 @@ from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidSta
 from websockets.frames import Close
 from websockets.http11 import Response
 
-import consortium.client.client_websockets_events_api as websockets_events_api_module
-from consortium.client.client_websockets_events_api import WebsocketsEventsAPI
-from consortium.client.exceptions.rest_api_exceptions import RestAPIOperationError
-from consortium.client.exceptions.websockets_api_exceptions import (
+import consortium.api.events as websockets_events_api_module
+from consortium.api.exceptions import (
     EventHandlerNotSubscribedError,
     EventTypeNotSubscribedError,
     InvalidServerWebsocketAPIResponseError,
+    RestAPIOperationError,
     ServerWebsocketsAPIErrorResponseError,
     WebsocketsAPIFailedToConnectError,
     WebsocketsAPIFailedToObtainTicketError,
     WebsocketsAPIReceiverError,
     WebsocketsAPITicketRejectedError,
 )
+from consortium.client.client_websockets_events_api import WebsocketsEventsAPI
 
 pytestmark = pytest.mark.anyio
 
@@ -213,7 +213,7 @@ async def test_a_handshake_that_fails_for_any_other_reason_is_not_blamed_on_the_
         await events_api.connect(rest_api=_FakeRestAPI())
 
 
-async def _subscribe(api, socket, handler, event_type="CHANGED"):
+async def _subscribe(api, socket, handler, event_type="AGENT_UPDATED"):
     operation = asyncio.create_task(api.subscribe_to_event(event_type, handler))
     assert await socket.sent.get() == {"action": "subscribe", "events": [event_type]}
     socket.reply()
@@ -405,7 +405,7 @@ async def test_events_before_and_after_acknowledgment_are_delivered(connection):
         if len(calls) == 2:
             received.set()
 
-    operation = asyncio.create_task(api.subscribe_to_event("CHANGED", handler))
+    operation = asyncio.create_task(api.subscribe_to_event("AGENT_UPDATED", handler))
     await socket.sent.get()
     socket.event(data={"id": 1})
     socket.reply()
@@ -430,13 +430,13 @@ async def test_callback_failure_does_not_stop_dispatch_or_control_replies(
         called.set()
 
     await _subscribe(api, socket, broken)
-    await api.subscribe_to_event("CHANGED", healthy)
+    await api.subscribe_to_event("AGENT_UPDATED", healthy)
     socket.event()
     await asyncio.wait_for(called.wait(), 1)
     request = asyncio.create_task(api.get_all_events())
     await socket.sent.get()
-    socket.reply(["CHANGED"])
-    assert await asyncio.wait_for(request, 1) == ["CHANGED"]
+    socket.reply(["AGENT_UPDATED"])
+    assert await asyncio.wait_for(request, 1) == ["AGENT_UPDATED"]
     assert api.callback_error is cause
     assert api.connected and api.running
 
@@ -455,8 +455,8 @@ async def test_blocked_callback_does_not_block_control_replies(connection):
     await asyncio.wait_for(entered.wait(), 1)
     request = asyncio.create_task(api.get_all_events())
     await socket.sent.get()
-    socket.reply(["CHANGED"])
-    assert await asyncio.wait_for(request, 1) == ["CHANGED"]
+    socket.reply(["AGENT_UPDATED"])
+    assert await asyncio.wait_for(request, 1) == ["AGENT_UPDATED"]
     release.set()
 
 
@@ -470,8 +470,8 @@ async def test_callback_can_make_its_own_control_request(connection):
     await _subscribe(api, socket, handler)
     socket.event()
     assert await socket.sent.get() == {"action": "get_all_events"}
-    socket.reply(["CHANGED"])
-    assert await asyncio.wait_for(result, 1) == ["CHANGED"]
+    socket.reply(["AGENT_UPDATED"])
+    assert await asyncio.wait_for(result, 1) == ["AGENT_UPDATED"]
 
 
 @pytest.mark.parametrize(
@@ -508,7 +508,7 @@ async def test_cancelled_exchange_closes_before_any_later_request(connection):
     request.cancel()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(request, 1)
-    socket.reply(["stale"])
+    socket.reply(["ASSET_DELETED"])
     with pytest.raises(WebsocketsAPIReceiverError):
         await api.get_all_events()
     assert socket.closed
@@ -521,11 +521,11 @@ async def test_concurrent_requests_are_serialized_through_their_replies(connecti
     second = asyncio.create_task(api.get_subscribed_events())
     assert await socket.sent.get() == {"action": "get_all_events"}
     assert socket.sent.empty()
-    socket.reply(["FIRST"])
+    socket.reply(["ASSET_CREATED"])
     assert await socket.sent.get() == {"action": "get_subscribed_events"}
-    socket.reply(["SECOND"])
-    assert await first == ["FIRST"]
-    assert await second == ["SECOND"]
+    socket.reply(["ASSET_UPDATED"])
+    assert await first == ["ASSET_CREATED"]
+    assert await second == ["ASSET_UPDATED"]
 
 
 @pytest.mark.parametrize("subscriber_count", [1, 2])
@@ -536,11 +536,11 @@ async def test_unknown_callback_cannot_remove_real_subscribers(
     handler = AsyncMock()
     await _subscribe(api, socket, handler)
     if subscriber_count == 2:
-        await api.subscribe_to_event("CHANGED", AsyncMock())
-    before = list(await api.get_event_handlers_by_event_type("CHANGED"))
+        await api.subscribe_to_event("AGENT_UPDATED", AsyncMock())
+    before = list(await api.get_event_handlers_by_event_type("AGENT_UPDATED"))
     with pytest.raises(EventHandlerNotSubscribedError):
-        await api.unsubscribe_from_event("CHANGED", AsyncMock())
-    assert (await api.get_event_handlers_by_event_type("CHANGED")) == before
+        await api.unsubscribe_from_event("AGENT_UPDATED", AsyncMock())
+    assert (await api.get_event_handlers_by_event_type("AGENT_UPDATED")) == before
     assert socket.sent.empty()
 
 
