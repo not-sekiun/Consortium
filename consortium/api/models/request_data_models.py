@@ -1,7 +1,7 @@
 from pydantic import UUID4, BaseModel, Field
 
 from consortium.api.models.enums import UserPermissions
-from consortium.server.passwords import MAX_PASSWORD_LENGTH
+from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
 
 
 class PasswordUpdateRequestDataModel(BaseModel):

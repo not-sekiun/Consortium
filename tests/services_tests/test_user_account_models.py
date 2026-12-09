@@ -1,15 +1,15 @@
 import uuid
 
-from consortium.api.models.role_models import RoleReferenceModel
-from consortium.api.models.user_account_models import UserAccountModel
-from consortium.server.models.request_body_models import (
+from consortium.api.models.request_body_models import (
     CreateUserAccountRequestBodyModel,
 )
-from consortium.server.models.request_data_models import (
+from consortium.api.models.request_data_models import (
     PasswordUpdateRequestDataModel,
     UpdateOwnUserAccountRequestDataModel,
     UpdateUserAccountByUserAccountIDRequestDataModel,
 )
+from consortium.api.models.role_models import RoleReferenceModel
+from consortium.api.models.user_account_models import UserAccountModel
 from consortium.server.objects.role_objects import RoleReference
 from consortium.server.objects.user_account_objects import UserAccount
 
