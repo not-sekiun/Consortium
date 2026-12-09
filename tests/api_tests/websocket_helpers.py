@@ -10,7 +10,9 @@ import time
 import urllib.parse
 
 import jwt
+from pydantic import TypeAdapter
 
+from consortium.api.models.event_models import ServerMessageModel
 from consortium.server.server_jwt_config import (
     JSON_WEB_TOKEN_ALGORITHMS,
     JSON_WEB_TOKEN_SECRET_KEY,
@@ -25,6 +27,11 @@ UNKNOWN_ACCESS_TOKEN = "00000000-0000-0000-0000-000000000000"
 # The same idea one layer along: a validly shaped user ID matching no live session, for
 # exercising the handshake path, which resolves a redeemed ticket by user ID.
 UNKNOWN_USER_ID = "11111111-1111-1111-1111-111111111111"
+
+# Every frame the server sends must match the published websocket contract.
+_server_message_adapter: TypeAdapter[ServerMessageModel] = TypeAdapter(
+    ServerMessageModel
+)
 
 
 # ---------------------------------------------------------------------------
@@ -137,7 +144,9 @@ class WebSocketSession:
                 f"WebSocket closed unexpectedly (code={msg.get('code', 1000)})"
             )
         text = msg.get("text") or (msg.get("bytes") or b"").decode()
-        return json.loads(text)
+        frame = json.loads(text)
+        _server_message_adapter.validate_python(frame)
+        return frame
 
     def has_pending_messages(self) -> bool:
         return not self._from_app.empty()
