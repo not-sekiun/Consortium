@@ -5,10 +5,10 @@ from unittest.mock import AsyncMock
 import httpx2
 import pytest
 
+from consortium.api.models.user_account_models import UserAccountModel
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
 )
-from consortium.server.models.user_account_models import UserAccountModel
 from tests.api_tests.utils import validate_response
 
 pytestmark = pytest.mark.anyio

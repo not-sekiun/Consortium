@@ -4,7 +4,7 @@ import httpx2
 import pytest
 
 from consortium.api.models.enums import UserPermissions
-from consortium.server.models.role_models import RoleModel
+from consortium.api.models.role_models import RoleModel
 from consortium.server.objects.role_objects import DEFAULT_ROLES
 from tests.api_tests.utils import validate_response
 
