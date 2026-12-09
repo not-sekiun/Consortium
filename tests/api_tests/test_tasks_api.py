@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from consortium.server.models.task_models import TaskModel
+from consortium.api.models.task_models import TaskModel
 from tests.api_tests.utils import validate_response
 
 pytestmark = pytest.mark.anyio
