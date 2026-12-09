@@ -1,17 +1,8 @@
 import uuid
 from datetime import datetime
 
-from pydantic import (
-    UUID4,
-    BaseModel,
-    ConfigDict,
-    JsonValue,
-    RootModel,
-)
+from pydantic import BaseModel, ConfigDict, JsonValue, RootModel
 
-from consortium.api.models.agent_models import AgentModel
-from consortium.api.models.agent_template_models import AgentTemplateModel
-from consortium.api.models.user_account_models import LiveUserAccountReferenceModel
 from consortium.server.models.agent_template_models import (
     PersistentAgentTemplateReferenceModel,
 )
@@ -23,26 +14,10 @@ from consortium.server.models.user_account_models import (
 )
 
 
-class RepositoryResourceModel(BaseModel):
-    resource_id: UUID4
-    name: str
-    description: str
-    size: int | None
-    exists_on_disk: bool
-    datetime_created: datetime
-    # `datetime_modified` is read from the resource's mtime on disk, so it is null for
-    # exactly the same reason `size` is: the resource is tracked by the repository but
-    # its file or directory is not present on disk to stat.
-    datetime_modified: datetime | None
-    md5_checksum: str | None
-    is_directory: bool
-    data: dict[str, JsonValue]
-
-
 # The persisted form of a repository resource, validating the entries of a repository's
 # `.repository.json` metadata file as it is read back off disk. This is deliberately a
-# sibling of `RepositoryResourceModel` rather than a subclass: the persisted form
-# differs from the API form in two ways. `md5_checksum` is never stored (computing it is
+# sibling of the wire `RepositoryResourceModel` (`consortium.api.models`) rather than a
+# subclass: the persisted form differs from the API form in two ways. `md5_checksum` is never stored (computing it is
 # expensive and it is only used client side for download integrity), and `data` holds
 # the persistent shape (e.g. `PersistentArtifactDataModel`) where the API models hold
 # the resolved shape. `data` is left as free-form JSON here because the repository
@@ -86,19 +61,6 @@ class PersistentAssetDataModel(BaseModel):
     user_account: PersistentUserAccountReferenceModel | None = None
 
 
-# This data model is what is resolved at runtime by the asset service
-class ResolvedAssetDataModel(PersistentAssetDataModel):
-    # `resolved_user_account` is the live, read-time resolution of `user_account` added
-    # by the `Asset` wrapper's `to_json`. It is never persisted (the repository stores
-    # only the reference above) and is `None` when the uploading account cannot be
-    # resolved (no attribution, or the account was deleted after upload).
-    resolved_user_account: LiveUserAccountReferenceModel | None = None
-
-
-class AssetModel(RepositoryResourceModel):
-    data: ResolvedAssetDataModel
-
-
 # This data model is what is actually stored on disk in the artifacts services
 # .repository.json
 class PersistentArtifactDataModel(BaseModel):
@@ -110,31 +72,9 @@ class PersistentArtifactDataModel(BaseModel):
     agent: PersistentAgentReferenceModel | None = None
 
 
-# This data model is what is resolved at runtime by the artifact service
-class ResolvedArtifactDataModel(PersistentArtifactDataModel):
-    # `resolved_agent` is the live, read-time resolution of `agent` added by the
-    # `Artifact` wrapper's `to_json`. It is never persisted (the repository stores only
-    # the reference above) and is `None` when the producing agent cannot be resolved (no
-    # attribution, or the agent was deleted after creation).
-    resolved_agent: AgentModel | None = None
-
-
-class ArtifactModel(RepositoryResourceModel):
-    data: ResolvedArtifactDataModel
-
-
 # This data model is what is actually stored on disk in the payloads services
 # .repository.json
 class PersistentPayloadDataModel(BaseModel):
     agent_template: PersistentAgentTemplateReferenceModel
     build_parameters: dict[str, JsonValue]
     payload_data: dict[str, JsonValue]
-
-
-# This data model is what is resolved at runtime by the payloads service
-class ResolvedPayloadDataModel(PersistentPayloadDataModel):
-    resolved_agent_template: AgentTemplateModel | None = None
-
-
-class PayloadModel(RepositoryResourceModel):
-    data: ResolvedPayloadDataModel

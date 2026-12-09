@@ -1,0 +1,44 @@
+"""Maps the server's release and configuration to their wire models."""
+
+from sqlalchemy.engine.url import make_url
+from sqlalchemy.exc import ArgumentError
+
+from consortium.api.models.server_models import ReleaseModel, ServerConfigResponseModel
+from consortium.server.models.server_models import ReleaseFileModel, ServerConfigModel
+
+
+def release_to_model(release: ReleaseFileModel) -> ReleaseModel:
+    return ReleaseModel(
+        version=release.version,
+        codename=release.codename,
+        datetime_released=release.datetime_released,
+    )
+
+
+def _redact_database_url(database: str) -> str:
+    # Never expose database credentials through the API.
+    try:
+        return make_url(database).render_as_string(hide_password=True)
+    except ArgumentError:
+        return "***"
+
+
+def server_config_to_model(
+    server_config: ServerConfigModel,
+) -> ServerConfigResponseModel:
+    return ServerConfigResponseModel(
+        local_host=server_config.local_host,
+        local_port=server_config.local_port,
+        remote_host_whitelist=list(server_config.remote_host_whitelist),
+        remote_host_blacklist=list(server_config.remote_host_blacklist),
+        server_header=server_config.server_header,
+        ssl_keyfile=str(server_config.ssl_keyfile)
+        if server_config.ssl_keyfile is not None
+        else None,
+        ssl_certfile=str(server_config.ssl_certfile)
+        if server_config.ssl_certfile is not None
+        else None,
+        database=_redact_database_url(server_config.database)
+        if server_config.database is not None
+        else None,
+    )

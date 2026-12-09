@@ -4,6 +4,9 @@ from pydantic import UUID4
 from consortium.api.models.agent_generator_models import AgentGeneratorModel
 from consortium.api.models.agent_template_models import AgentTemplateModel
 from consortium.api.models.enums import UserPermissions
+from consortium.api.models.request_body_models import (
+    CreateAgentGeneratorRequestBodyModel,
+)
 from consortium.framework._core.framework_exceptions import (
     agent_templates_framework_exceptions,
 )
@@ -17,9 +20,6 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
 )
 from consortium.server.exceptions.service_exceptions import (
     agent_templates_service_exceptions as svc_excs,
-)
-from consortium.server.models.request_body_models import (
-    CreateAgentGeneratorRequestBodyModel,
 )
 from consortium.server.models.union_response_models import (
     AgentTemplateOptionsValidationErrorResponse,
