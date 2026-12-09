@@ -57,7 +57,7 @@ async def stored_account(
 ) -> UserAccount:
     return await database.create_user_account(
         username="operator",
-        password="private-password",
+        password_hash="private-password",
         role_id=roles["OPERATOR"].role_id,
     )
 
@@ -72,11 +72,11 @@ async def test_create_user_account_persists_account_with_its_role(
     role_id = roles["OPERATOR"].role_id
     created = await database.create_user_account(
         username="operator",
-        password="private-password",
+        password_hash="private-password",
         role_id=str(role_id) if as_string else role_id,
     )
 
-    assert (created.username, created.password) == ("operator", "private-password")
+    assert (created.username, created.password_hash) == ("operator", "private-password")
     assert created.role == roles["OPERATOR"]
     assert (
         await database.get_user_account_by_user_account_id(
@@ -95,7 +95,7 @@ async def test_create_user_account_rejects_duplicate_username(
     with pytest.raises(DatabaseIntegrityError) as error:
         await database.create_user_account(
             username=stored_account.username,
-            password="another-password",
+            password_hash="another-password",
             role_id=roles["SPECTATOR"].role_id,
         )
 
@@ -118,7 +118,7 @@ async def test_create_user_account_rejects_unknown_role(
 ):
     with pytest.raises(DatabaseReferenceNotFoundError):
         await database.create_user_account(
-            username="operator", password="private-password", role_id=role_id
+            username="operator", password_hash="private-password", role_id=role_id
         )
 
     assert await database.get_all_user_accounts() == []
@@ -136,7 +136,7 @@ async def test_get_all_user_accounts_returns_all_accounts(
     roles: dict[str, RoleReference],
 ):
     second = await database.create_user_account(
-        username="admin", password="admin-secret", role_id=roles["ADMIN"].role_id
+        username="admin", password_hash="admin-secret", role_id=roles["ADMIN"].role_id
     )
 
     accounts = await database.get_all_user_accounts()
@@ -192,10 +192,10 @@ async def test_get_user_account_by_username(
     "updates",
     [
         {"username": "renamed"},
-        {"password": "new-password"},
+        {"password_hash": "new-password"},
         {"role": "ADMIN"},
-        {"username": "renamed", "password": "new-password", "role": "SPECTATOR"},
-        {"username": "", "password": ""},
+        {"username": "renamed", "password_hash": "new-password", "role": "SPECTATOR"},
+        {"username": "", "password_hash": ""},
         {},
     ],
 )
@@ -211,7 +211,7 @@ async def test_update_user_account_updates_only_provided_fields(
     updated = await database.update_user_account_by_user_account_id(
         user_account_id=str(account_id) if as_string else account_id,
         username=updates.get("username"),
-        password=updates.get("password"),
+        password_hash=updates.get("password_hash"),
         role_id=None if role is None else role.role_id,
     )
 
@@ -266,14 +266,14 @@ async def test_update_user_account_duplicate_username_rolls_back_all_changes(
     roles: dict[str, RoleReference],
 ):
     second = await database.create_user_account(
-        username="admin", password="admin-secret", role_id=roles["ADMIN"].role_id
+        username="admin", password_hash="admin-secret", role_id=roles["ADMIN"].role_id
     )
 
     with pytest.raises(DatabaseIntegrityError) as error:
         await database.update_user_account_by_user_account_id(
             user_account_id=stored_account.user_account_id,
             username=second.username,
-            password="changed-password",
+            password_hash="changed-password",
             role_id=roles["SPECTATOR"].role_id,
         )
 
@@ -349,7 +349,7 @@ async def test_database_operations_wrap_sqlalchemy_errors(method_name: str):
     arguments = {
         "create_user_account": {
             "username": "operator",
-            "password": "private-password",
+            "password_hash": "private-password",
             "role_id": uuid.uuid4(),
         },
         "get_all_user_accounts": {},
@@ -357,7 +357,7 @@ async def test_database_operations_wrap_sqlalchemy_errors(method_name: str):
         "get_user_account_by_username": {"username": "operator"},
         "update_user_account_by_user_account_id": {
             "user_account_id": user_account_id,
-            "password": "changed-password",
+            "password_hash": "changed-password",
         },
         "delete_user_account_by_user_account_id": {"user_account_id": user_account_id},
     }
@@ -406,13 +406,13 @@ async def test_write_commit_failure_rolls_back(
             if operation == "create":
                 await database.create_user_account(
                     username="new",
-                    password="new-secret",
+                    password_hash="new-secret",
                     role_id=roles["ADMIN"].role_id,
                 )
             elif operation == "update":
                 await database.update_user_account_by_user_account_id(
                     user_account_id=stored_account.user_account_id,
-                    password="new-secret",
+                    password_hash="new-secret",
                 )
             else:
                 await database.delete_user_account_by_user_account_id(

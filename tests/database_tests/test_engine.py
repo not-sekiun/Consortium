@@ -1,5 +1,6 @@
 import asyncio
 import pathlib
+import sqlite3
 import uuid
 
 import pytest
@@ -24,6 +25,7 @@ from consortium.server.database.engine import (
     initialize_database,
 )
 from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
+    IncompatibleDatabaseSchemaError,
     PersistentDatabaseUnavailableError,
 )
 from consortium.server.objects.role_objects import DEFAULT_ROLES
@@ -142,7 +144,7 @@ async def test_sqlite_enforces_role_foreign_keys():
         async with AsyncSession(engine) as session:
             session.add(
                 UserAccountDBModel(
-                    username="alice", password="pw", role_id=role.role_id
+                    username="alice", password_hash="pw", role_id=role.role_id
                 )
             )
             await session.commit()
@@ -158,7 +160,7 @@ async def test_sqlite_enforces_role_foreign_keys():
             async with AsyncSession(engine) as session:
                 session.add(
                     UserAccountDBModel(
-                        username="bob", password="pw", role_id=uuid.uuid4()
+                        username="bob", password_hash="pw", role_id=uuid.uuid4()
                     )
                 )
                 await session.commit()
@@ -391,3 +393,57 @@ async def test_initialize_database_strict_opens_file_backed_sqlite(
         assert await _get_role_names(engine=engine) == DEFAULT_ROLE_NAMES
     finally:
         await engine.dispose()
+
+
+def _create_old_plaintext_database(path: pathlib.Path) -> None:
+    connection = sqlite3.connect(path)
+    try:
+        connection.executescript(
+            """
+            CREATE TABLE roles (
+                role_id CHAR(32) PRIMARY KEY,
+                name VARCHAR NOT NULL UNIQUE,
+                description VARCHAR NOT NULL,
+                permissions JSON NOT NULL
+            );
+            CREATE TABLE user_accounts (
+                user_account_id CHAR(32) PRIMARY KEY,
+                username VARCHAR NOT NULL UNIQUE,
+                password VARCHAR NOT NULL,
+                role_id CHAR(32) NOT NULL
+            );
+            INSERT INTO user_accounts VALUES ('a', 'alice', 'plaintext-pw', 'r');
+            """
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("allow_in_memory_fallback", [True, False])
+async def test_initialize_database_rejects_a_plaintext_password_schema(
+    tmp_path: pathlib.Path, allow_in_memory_fallback: bool
+):
+    db_file = tmp_path / "old.db"
+    _create_old_plaintext_database(path=db_file)
+
+    # Neither mode may fall back to an empty in-memory database.
+    with pytest.raises(IncompatibleDatabaseSchemaError) as error:
+        await initialize_database(
+            connection_string=_sqlite_connection_string(path=db_file),
+            allow_in_memory_fallback=allow_in_memory_fallback,
+        )
+
+    assert "plaintext" in str(error.value)
+    assert "consortium account create" in str(error.value)
+    assert "plaintext-pw" not in str(error.value)
+    # The old file is left exactly as it was.
+    connection = sqlite3.connect(db_file)
+    try:
+        columns = [
+            row[1] for row in connection.execute("PRAGMA table_info(user_accounts)")
+        ]
+    finally:
+        connection.close()
+    assert columns == ["user_account_id", "username", "password", "role_id"]

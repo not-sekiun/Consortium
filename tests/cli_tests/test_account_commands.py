@@ -201,6 +201,12 @@ def test_bare_password_flag_prompts_in_a_terminal(monkeypatch, capsys):
             "SUPERUSER",
         ),
         (["create", "   ", "--role", "OPERATOR", "--password", "x"], EXIT_USAGE, None),
+        (
+            ["create", "dave", "--role", "OPERATOR", "--password", "x" * 1025],
+            EXIT_USAGE,
+            "too long",
+        ),
+        (["update", "admin", "--password", "x" * 1025], EXIT_USAGE, "too long"),
         (["update", "admin"], EXIT_USAGE, None),
         (["update", "admin", "--username", "   "], EXIT_USAGE, None),
         (["update", "admin", "--role", "SUPERUSER"], EXIT_USAGE, "SUPERUSER"),
@@ -246,7 +252,7 @@ def test_uuid_prefixes_must_be_long_enough_and_unambiguous(capsys):
                 UserAccountDBModel(
                     user_account_id=user_account_id,
                     username=f"twin{index}",
-                    password="pw",
+                    password_hash="pw",
                     role_id=role_id,
                 )
                 for index, user_account_id in enumerate(twin_ids)

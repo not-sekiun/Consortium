@@ -22,6 +22,7 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.1.9",
     "aiosqlite>=0.22.1",
     "asyncpg>=0.32.0",
+    "argon2-cffi>=25.1.0",
 ]
 
 [dependency-groups]
