@@ -132,7 +132,7 @@ class UserAccountDBModel(Base):
         default=uuid.uuid4,
     )
     username: Mapped[str] = mapped_column(unique=True)
-    password: Mapped[str]
+    password_hash: Mapped[str]
     # RESTRICT: a role cannot be deleted while any account still holds it.
     role_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey(RoleDBModel.role_id, ondelete="RESTRICT")
@@ -143,6 +143,6 @@ class UserAccountDBModel(Base):
         return UserAccount(
             user_account_id=self.user_account_id,
             username=self.username,
-            password=self.password,
+            password_hash=self.password_hash,
             role=self.role.to_domain_reference(),
         )

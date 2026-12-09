@@ -14,8 +14,13 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import AsyncAdaptedQueuePool
 
-from consortium.server.database.database_models import Base, RoleDBModel
+from consortium.server.database.database_models import (
+    Base,
+    RoleDBModel,
+    UserAccountDBModel,
+)
 from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
+    IncompatibleDatabaseSchemaError,
     PersistentDatabaseUnavailableError,
 )
 from consortium.server.models.logging_models import LoggerType
@@ -113,6 +118,22 @@ async def _populate_database(engine: AsyncEngine) -> None:
         # The roles table marks a database as already initialized, so roles the
         # operators deleted are never recreated.
         is_new_database = RoleDBModel.__tablename__ not in existing_tables
+        if UserAccountDBModel.__tablename__ in existing_tables:
+            account_columns = await conn.run_sync(
+                lambda sync_conn: {
+                    column["name"]
+                    for column in inspect(sync_conn).get_columns(
+                        UserAccountDBModel.__tablename__
+                    )
+                },
+            )
+            if "password" in account_columns and "password_hash" not in account_columns:
+                raise IncompatibleDatabaseSchemaError(
+                    "This database was created by an earlier version that stored "
+                    "plaintext passwords, and it is not supported. Point the server "
+                    "at a new database, or drop the `user_accounts` table and "
+                    "recreate the accounts with `consortium account create`."
+                )
         await conn.run_sync(Base.metadata.create_all)
         if is_new_database:
             await conn.execute(
@@ -172,6 +193,9 @@ async def _initialize_persistent_database(
     try:
         await _populate_database(engine=engine)
         return engine
+    except IncompatibleDatabaseSchemaError:
+        await engine.dispose()
+        raise
     except Exception as exc:
         await engine.dispose()
         raise PersistentDatabaseUnavailableError(
@@ -201,6 +225,9 @@ async def initialize_database(
     Raises:
         PersistentDatabaseUnavailableError: If `allow_in_memory_fallback` is False and
             no persistent database is configured or it cannot be set up.
+        IncompatibleDatabaseSchemaError: If the database has the old plaintext
+            `password` column. This is raised in both modes, never replaced by a
+            fallback.
     """
     if not allow_in_memory_fallback:
         return await _initialize_persistent_database(
@@ -211,6 +238,11 @@ async def initialize_database(
     try:
         await _populate_database(engine=engine)
         return engine
+    except IncompatibleDatabaseSchemaError:
+        # Never fall back to an empty in-memory database: the server would start with no
+        # accounts and leave the unusable file on disk.
+        await engine.dispose()
+        raise
     except Exception as exc:
         await engine.dispose()
         if using_in_memory:

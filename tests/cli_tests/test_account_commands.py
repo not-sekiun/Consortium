@@ -246,7 +246,7 @@ def test_uuid_prefixes_must_be_long_enough_and_unambiguous(capsys):
                 UserAccountDBModel(
                     user_account_id=user_account_id,
                     username=f"twin{index}",
-                    password="pw",
+                    password_hash="pw",
                     role_id=role_id,
                 )
                 for index, user_account_id in enumerate(twin_ids)

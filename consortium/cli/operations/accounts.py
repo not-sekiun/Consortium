@@ -244,9 +244,11 @@ async def update_account(
         changed.append("username")
     if resolved_role is not None and resolved_role.role_id != account.role.role_id:
         changed.append("role")
-    if password is not None and password != account.password:
-        changed.append("password")
     if dry_run:
+        if password is not None and not await service.password_matches(
+            account, password
+        ):
+            changed.append("password")
         projected = AccountEntry(
             user_account_id=str(account.user_account_id),
             username=username if username is not None else account.username,
@@ -272,6 +274,8 @@ async def update_account(
             password=password,
             role_id=None if resolved_role is None else resolved_role.role_id,
         )
+    if updated.password_hash != account.password_hash:
+        changed.append("password")
     return AccountUpdateResult(account=_entry(updated), changed_fields=changed)
 
 
