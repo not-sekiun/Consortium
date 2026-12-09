@@ -2,7 +2,7 @@ import uuid
 
 import jwt
 
-from consortium.api.models._time import utc_now
+from consortium.framework._core.utils import utc_now
 from consortium.server.models.role_models import RoleReferenceModel
 from consortium.server.models.user_account_models import UserAccountModel
 from consortium.server.server_jwt_config import (

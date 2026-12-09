@@ -1,12 +1,10 @@
-import uuid
-
 from pydantic import UUID4, BaseModel, Field
 
 from consortium.server.models.role_models import RoleReferenceModel
 
 
 class UserAccountModel(BaseModel):
-    user_account_id: UUID4 = Field(default_factory=uuid.uuid4)
+    user_account_id: UUID4
     username: str
     # repr=False keeps the plaintext password out of repr(), which neutralises every
     # {!r} log site that dumps an account or a User wrapping one. The account endpoints

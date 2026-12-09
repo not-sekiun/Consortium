@@ -1,6 +1,4 @@
-import uuid
-
-from pydantic import UUID4, BaseModel, Field
+from pydantic import UUID4, BaseModel
 
 from consortium.api.models.enums import UserPermissions
 
@@ -12,7 +10,7 @@ class RoleReferenceModel(BaseModel):
 
 
 class RoleModel(BaseModel):
-    role_id: UUID4 = Field(default_factory=uuid.uuid4)
+    role_id: UUID4
     name: str
     description: str
     permissions: list[UserPermissions]

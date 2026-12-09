@@ -19,6 +19,7 @@ _ROLE = RoleReferenceModel(role_id=uuid.uuid4(), name="ADMIN", description="")
 
 def test_user_account_model_repr_omits_password():
     model = UserAccountModel(
+        user_account_id=uuid.uuid4(),
         username="operator",
         password="super-secret-password",
         role=_ROLE,
