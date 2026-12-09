@@ -1,6 +1,6 @@
 import pytest
 
-from consortium.server.models.user_models import UserModel
+from consortium.api.models.user_models import UserModel
 from tests.api_tests.utils import validate_response
 
 pytestmark = pytest.mark.anyio
