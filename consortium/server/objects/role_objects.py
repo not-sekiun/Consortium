@@ -96,7 +96,7 @@ DEFAULT_ROLES = (
 
 # The server's own records of roles. The database returns these, the services and the
 # CLI work with them, and the API layer maps them to the wire models in
-# consortium.server.models.role_models (see consortium/server/api/mappers.py).
+# consortium.api.models.role_models (see consortium/server/api/mappers.py).
 
 
 @dataclass(frozen=True, slots=True)

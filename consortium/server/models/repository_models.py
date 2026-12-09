@@ -9,6 +9,7 @@ from pydantic import (
     RootModel,
 )
 
+from consortium.api.models.user_account_models import LiveUserAccountReferenceModel
 from consortium.server.models.agent_models import AgentModel
 from consortium.server.models.agent_template_models import (
     AgentTemplateModel,
@@ -18,7 +19,6 @@ from consortium.server.models.listener_and_agent_reference_models import (
     PersistentAgentReferenceModel,
 )
 from consortium.server.models.user_account_models import (
-    LiveUserAccountReferenceModel,
     PersistentUserAccountReferenceModel,
 )
 

@@ -2,6 +2,7 @@ from fastapi import APIRouter
 from pydantic import UUID4
 
 from consortium.api.models.enums import UserPermissions
+from consortium.api.models.role_models import RoleModel
 from consortium.server.api.mappers import role_to_model
 from consortium.server.exceptions.api_exceptions import roles_api_exceptions as api_excs
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
@@ -19,7 +20,6 @@ from consortium.server.models.request_body_models import CreateRoleRequestBodyMo
 from consortium.server.models.request_data_models import (
     UpdateRoleByRoleIDRequestDataModel,
 )
-from consortium.server.models.role_models import RoleModel
 from consortium.server.models.union_response_models import (
     RequestValidationErrorResponse,
     RoleCreationValidationErrorResponse,

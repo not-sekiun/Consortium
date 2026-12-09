@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pydantic import UUID4, BaseModel, Field
 
-from consortium.server.models.role_models import RoleReferenceModel
+from consortium.api.models.role_models import RoleReferenceModel
 
 
 class UserAccountReferenceModel(BaseModel):

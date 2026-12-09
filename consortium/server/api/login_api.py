@@ -5,6 +5,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
+from consortium.api.models.user_models import JSONWebTokenModel
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     BadRequestError,
     InternalServerError,
@@ -13,7 +14,6 @@ from consortium.server.exceptions.service_exceptions.user_accounts_service_excep
     UserAccountAuthenticationError,
     UserAccountsDatabaseError,
 )
-from consortium.server.models.user_models import JSONWebTokenModel
 from consortium.server.server_dependencies import Services
 
 router = APIRouter(
