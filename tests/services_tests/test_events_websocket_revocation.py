@@ -7,12 +7,11 @@ from typing import Any
 import pytest
 from fastapi import WebSocketDisconnect, status
 
-from consortium.framework.event_hooks.event_type import EventType
+from consortium.api.models.enums import EventType, UserPermissions
 from consortium.server.database.database_models import RoleDBModel
 from consortium.server.database.engine import create_session_factory
 from consortium.server.database.roles_database import RolesDatabase
 from consortium.server.database.user_accounts_database import UserAccountsDatabase
-from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.objects.user_objects import User
 from consortium.server.services.authorization_service import AuthorizationService
 from consortium.server.services.events_service import EventsService

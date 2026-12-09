@@ -7,11 +7,11 @@ import httpx2
 import pytest
 from pydantic import SecretStr
 
+from consortium.api.models.enums import UserPermissions
 from consortium.framework.agents.agent_message_models import RegistrationMessageModel
 from consortium.server.api import login_api, websockets_api
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
-from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.server import Server
 from consortium.server.server_services import ServerServices, build_server_services
 from consortium.server.services import websocket_tickets_service as tickets_module

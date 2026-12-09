@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 from pydantic import UUID4
 
+from consortium.api.models.enums import TaskState, UserPermissions
 from consortium.server.exceptions.api_exceptions import (
     tasks_api_exceptions as api_excs,
 )
@@ -12,11 +13,10 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
 from consortium.server.exceptions.service_exceptions import (
     tasks_service_exceptions as svc_excs,
 )
-from consortium.server.models.task_models import TaskModel, TaskState
+from consortium.server.models.task_models import TaskModel
 from consortium.server.models.union_response_models import (
     RequestValidationErrorResponse,
 )
-from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.server_dependencies import (
     EventLogPagination,
     Services,

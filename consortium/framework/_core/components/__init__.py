@@ -1,3 +1,4 @@
+from consortium.api.models.enums import State
 from consortium.framework._core.components.component_life_cycle import (
     ComponentLifeCycle,
     ComponentLifeCycleExceptions,
@@ -11,7 +12,6 @@ from consortium.framework._core.components.component_metadata import (
 from consortium.framework._core.components.component_services_mixin import (
     ComponentServicesMixin,
 )
-from consortium.framework._core.components.component_status import State
 
 __all__ = [
     "ComponentLifeCycle",

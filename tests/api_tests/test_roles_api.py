@@ -3,9 +3,9 @@ import uuid
 import httpx2
 import pytest
 
+from consortium.api.models.enums import UserPermissions
 from consortium.server.models.role_models import RoleModel
 from consortium.server.objects.role_objects import DEFAULT_ROLES
-from consortium.server.objects.user_account_objects import UserPermissions
 from tests.api_tests.utils import validate_response
 
 pytestmark = pytest.mark.anyio

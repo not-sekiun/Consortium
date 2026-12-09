@@ -1,5 +1,4 @@
-import enum
-
+from consortium.api.models.enums import State
 from consortium.framework._core.framework_exceptions.components_framework_exceptions import (
     ComponentFatalError,
     ComponentRuntimeError,
@@ -10,18 +9,6 @@ from consortium.framework._core.framework_exceptions.components_framework_except
 # unhandled exception that escaped a life cycle hook), so the stored error's type
 # identifies which of the two terminal failure states the component is in.
 ComponentStatusError = ComponentRuntimeError | ComponentFatalError
-
-
-class State(enum.StrEnum):
-    INITIALIZED = "INITIALIZED"
-    STARTED = "STARTED"
-    RUNNING = "RUNNING"
-    STOPPING = "STOPPING"
-    COMPLETED = "COMPLETED"
-    STOPPED = "STOPPED"
-    CANCELLED = "CANCELLED"
-    ERRORED = "ERRORED"
-    FATAL = "FATAL"
 
 
 class Status:

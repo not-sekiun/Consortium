@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from rich.table import Table
 from rich.text import Text
 
+from consortium.api.models.enums import OptionType
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
@@ -23,7 +24,6 @@ from consortium.client.utils.formatter_utils import (
     format_value_type_specification_with_examples_epilog,
 )
 from consortium.client.utils.options_utils import (
-    OptionType,
     convert_option_value_strings_to_option_value,
 )
 from consortium.client.utils.printer_utils import (

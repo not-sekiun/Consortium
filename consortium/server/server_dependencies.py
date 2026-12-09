@@ -7,6 +7,7 @@ from fastapi.requests import HTTPConnection
 from fastapi.security import OAuth2PasswordBearer
 from loguru import logger
 
+from consortium.api.models.enums import UserPermissions
 from consortium.server.exceptions.api_exceptions.http_exceptions import ForbiddenError
 from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
     UserIDNotFoundError,
@@ -15,7 +16,6 @@ from consortium.server.exceptions.service_exceptions.websocket_tickets_service_e
     InvalidWebsocketTicketError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.objects.user_objects import User
 from consortium.server.server_jwt_config import (
     JSON_WEB_TOKEN_ALGORITHMS,

@@ -1,7 +1,7 @@
+from consortium.api.models.enums import TaskState
 from consortium.server.exceptions.service_exceptions.base_service_exception import (
     BaseServiceError,
 )
-from consortium.server.models.task_models import TaskState
 
 
 class TasksServiceError(BaseServiceError):

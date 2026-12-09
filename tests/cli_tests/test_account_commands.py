@@ -8,12 +8,12 @@ from unittest.mock import Mock
 import pytest
 from sqlalchemy import select
 
+from consortium.api.models.enums import UserPermissions
 from consortium.cli.context import CLIContext
 from consortium.cli.main import run
 from consortium.cli.output import EXIT_ERROR, EXIT_OK, EXIT_USAGE
 from consortium.cli.ui import widgets
 from consortium.server.database.database_models import RoleDBModel, UserAccountDBModel
-from consortium.server.objects.user_account_objects import UserPermissions
 from tests.cli_tests.conftest import write_server_config
 from tests.database_helpers import create_test_accounts
 

@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from consortium.server.objects.user_account_objects import UserPermissions
+from consortium.api.models.enums import UserPermissions
 
 
 @dataclass(frozen=True)

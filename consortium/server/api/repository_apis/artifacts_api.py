@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 from fastapi.responses import FileResponse
 
+from consortium.api.models.enums import UserPermissions
 from consortium.server.api.repository_apis._repository_api_factory import (
     create_delete_resource_by_resource_id_endpoint,
     create_download_resource_by_resource_id_endpoint,
@@ -24,7 +25,6 @@ from consortium.server.models.union_response_models import (
     RepositoryDownloadServerErrorResponse,
     RequestValidationErrorResponse,
 )
-from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.server_dependencies import requires
 
 router = APIRouter(

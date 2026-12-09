@@ -3,6 +3,7 @@ from typing import get_type_hints
 
 from pydantic import BaseModel, JsonValue, ValidationError
 
+from consortium.api.models.enums import OptionType
 from consortium.framework._core.framework_exceptions.options_framework_exceptions import (
     InvalidOptionConfigurationParameterTypeError,
 )
@@ -28,7 +29,6 @@ from consortium.framework.options._option_value_validators import (
     validate_value_regex_format,
     validate_value_string_length,
 )
-from consortium.framework.options.option_types import OptionType
 
 
 class _ListValueParametersModel(BaseModel):

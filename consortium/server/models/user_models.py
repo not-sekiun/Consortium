@@ -3,8 +3,8 @@ from datetime import datetime
 
 from pydantic import UUID4, BaseModel, Field
 
+from consortium.api.models._time import utc_now
 from consortium.server.models.role_models import RoleReferenceModel
-from consortium.server.utils import utc_now
 
 
 class UserAccountReferenceModel(BaseModel):

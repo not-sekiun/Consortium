@@ -2,7 +2,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from consortium.framework._core.components.component_status import State
+from consortium.api.models.enums import State
 from consortium.server.models.error_models import ErrorModel
 
 ComponentType = Literal["plugin", "event-hook", "listener", "agent"]

@@ -5,10 +5,10 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm.exc import StaleDataError
 
+from consortium.api.models.enums import UserPermissions
 from consortium.server.database.database_models import RoleDBModel
 from consortium.server.database.sessions import read_only_session, transaction_session
 from consortium.server.models.role_models import RoleModel
-from consortium.server.objects.user_account_objects import UserPermissions
 
 
 class RolesDatabase:

@@ -13,7 +13,6 @@ import socket
 import stat
 import uuid
 from collections.abc import Callable, Coroutine
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import jwt
@@ -199,15 +198,6 @@ def canonicalize_uuid(value: str | uuid.UUID) -> str | None:
         return str(uuid.UUID(str(value)))
     except ValueError:
         return None
-
-
-def utc_now() -> datetime:
-    # Timezone-aware UTC timestamp. Use this everywhere a datetime is persisted or
-    # serialized so stored and emitted timestamps carry an explicit UTC offset instead
-    # of an ambiguous naive local time. A naive datetime.now() is only correct when the
-    # producer and consumer share a timezone; utc_now removes that hidden assumption.
-    # Displaying in local time stays the consumer's job (the client already converts).
-    return datetime.now(UTC)
 
 
 def is_domain_error(exc: BaseException) -> bool:

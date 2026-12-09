@@ -1,6 +1,6 @@
 from pydantic import JsonValue
 
-from consortium.framework.event_hooks.event_type import EventType
+from consortium.api.models.enums import EventType
 
 
 class Event:
