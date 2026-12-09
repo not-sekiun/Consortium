@@ -3,8 +3,8 @@ import uuid
 
 import pytest
 
-from consortium.api.models._time import utc_now
 from consortium.api.models.enums import EventType, TaskState
+from consortium.framework._core.utils import utc_now
 from consortium.framework.agents._task_messages_queue import (
     END_OF_STREAM,
     TaskMessagesQueue,

@@ -1,11 +1,12 @@
 import uuid
 
 from pydantic import JsonValue
+from pydantic_core import to_jsonable_python
 
 from consortium.api.models.enums import EventLogEntryType
-from consortium.api.models.event_log_models import (
-    CurrentProgressModel,
-    EventLogEntryModel,
+from consortium.framework._core.event_logging.event_log_records import (
+    CurrentProgress,
+    EventLogEntry,
 )
 
 
@@ -14,9 +15,9 @@ class EventLog:
         # TODO: To be used in the future as a foreign key when transitioning to using a
         #  SQL style database
         self.subject_id = subject_id
-        self.current_progress: CurrentProgressModel | None = None
+        self.current_progress: CurrentProgress | None = None
 
-        self._events = []  # TODO: Move to a SQL style database
+        self._events: list[EventLogEntry] = []  # TODO: Move to a SQL style database
         self._sequence = 0
 
     @property
@@ -25,7 +26,7 @@ class EventLog:
 
     def get_events(
         self, limit: int = 10, offset: int | None = None
-    ) -> list[EventLogEntryModel]:  # TODO: Make it a query to a SQL style database
+    ) -> list[EventLogEntry]:  # TODO: Make it a query to a SQL style database
         total_count = len(self._events)
 
         if total_count == 0:
@@ -76,7 +77,7 @@ class EventLog:
         message: str | None = None,
         data: dict[str, JsonValue] | None = None,
     ) -> None:
-        self.current_progress = CurrentProgressModel(
+        self.current_progress = CurrentProgress(
             percent_complete=percent_complete,
             message=message,
             data=data or {},
@@ -92,7 +93,7 @@ class EventLog:
         data: dict[str, JsonValue] | None = None,
     ) -> None:
         self._events.append(
-            EventLogEntryModel(
+            EventLogEntry(
                 sequence=self._sequence,
                 event_type=event_type,
                 message=message,
@@ -135,15 +136,13 @@ class EventLog:
         self, limit: int = 10, offset: int | None = None, include_entries: bool = True
     ) -> dict[str, JsonValue]:
         return {
-            "current_progress": self.current_progress.model_dump(mode="json")
-            if self.current_progress is not None
-            else None,
+            "current_progress": to_jsonable_python(self.current_progress),
             "total_count": self.total_count,
             # Collection endpoints pass include_entries=False so the potentially large
             # per-resource entry list is dropped; total_count still reports how many
             # entries exist so clients can page them via the detail endpoint.
             "entries": [
-                event.model_dump(mode="json")
+                to_jsonable_python(event)
                 for event in self.get_events(limit=limit, offset=offset)
             ]
             if include_entries

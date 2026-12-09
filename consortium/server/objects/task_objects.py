@@ -3,13 +3,13 @@ from typing import Any
 
 from loguru import logger
 
-from consortium.api.models._time import utc_now
 from consortium.api.models.enums import TaskState
 from consortium.framework._core.event_logging.event_log import EventLog
 from consortium.framework._core.event_logging.event_logger import EventLogger
 from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilitiesFrameworkError,
 )
+from consortium.framework._core.utils import utc_now
 from consortium.server.models.logging_models import LoggerType
 
 

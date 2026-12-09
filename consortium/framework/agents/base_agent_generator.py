@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, Any, final, get_type_hints
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
-from consortium.api.models._time import utc_now
 from consortium.framework._core.components import (
     ComponentLifeCycle,
     ComponentLifeCycleExceptions,
@@ -40,6 +39,7 @@ from consortium.framework._core.framework_exceptions.components_framework_except
 from consortium.framework._core.utils import (
     resolve_component_filepath,
     resolve_validation_error_parameter,
+    utc_now,
 )
 from consortium.framework.signal_exceptions import (
     _component_signal_exceptions as sig_excs,
