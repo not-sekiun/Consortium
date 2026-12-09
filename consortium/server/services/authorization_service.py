@@ -17,7 +17,7 @@ from consortium.server.exceptions.service_exceptions.authorization_service_excep
     RolesDatabaseError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.models.role_models import RoleModel
+from consortium.server.objects.role_objects import Role
 from consortium.server.utils import (
     canonicalize_uuid,
     log_and_propagate_error_on_service_method,
@@ -68,7 +68,7 @@ class AuthorizationService:
         self._logger.debug("Loaded role permissions ({} role(s))", len(roles))
 
     @log_and_propagate_error_on_service_method
-    async def get_all_roles(self) -> list[RoleModel]:
+    async def get_all_roles(self) -> list[Role]:
         """Returns every role, ordered by name.
 
         Raises:
@@ -83,7 +83,7 @@ class AuthorizationService:
             ) from exc
 
     @log_and_propagate_error_on_service_method
-    async def get_role_by_role_id(self, role_id: str | uuid.UUID) -> RoleModel:
+    async def get_role_by_role_id(self, role_id: str | uuid.UUID) -> Role:
         """Returns a role by its ID.
 
         Raises:
@@ -109,7 +109,7 @@ class AuthorizationService:
     @log_and_propagate_error_on_service_method
     async def create_role(
         self, name: str, description: str, permissions: list[UserPermissions]
-    ) -> RoleModel:
+    ) -> Role:
         """Creates a role.
 
         Args:
@@ -148,7 +148,7 @@ class AuthorizationService:
         name: str | None = None,
         description: str | None = None,
         permissions: list[UserPermissions] | None = None,
-    ) -> RoleModel:
+    ) -> Role:
         """Updates a role's name, description and/or permissions.
 
         Only fields that are not `None` are changed. Permission changes apply to every

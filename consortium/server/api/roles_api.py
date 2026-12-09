@@ -2,6 +2,7 @@ from fastapi import APIRouter
 from pydantic import UUID4
 
 from consortium.api.models.enums import UserPermissions
+from consortium.server.api.mappers import role_to_model
 from consortium.server.exceptions.api_exceptions import roles_api_exceptions as api_excs
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     ForbiddenError,
@@ -66,7 +67,7 @@ async def create_role(
     services: Services,
 ) -> RoleModel:
     try:
-        return await services.authorization_service.create_role(
+        role = await services.authorization_service.create_role(
             name=create_role_request_body.name,
             description=create_role_request_body.description,
             permissions=create_role_request_body.permissions,
@@ -81,6 +82,7 @@ async def create_role(
         raise api_excs.RoleNameAlreadyExistsError.from_consortium_exception(
             consortium_exception=exc,
         ) from None
+    return role_to_model(role=role)
 
 
 @router.get(
@@ -92,9 +94,10 @@ async def create_role(
 )
 async def get_all_roles(services: Services) -> list[RoleModel]:
     try:
-        return await services.authorization_service.get_all_roles()
+        roles = await services.authorization_service.get_all_roles()
     except svc_excs.RolesDatabaseError:
         raise InternalServerError() from None
+    return [role_to_model(role=role) for role in roles]
 
 
 @router.get(
@@ -110,11 +113,12 @@ async def get_all_roles(services: Services) -> list[RoleModel]:
 )
 async def get_role_by_role_id(role_id: UUID4, services: Services) -> RoleModel:
     try:
-        return await services.authorization_service.get_role_by_role_id(role_id=role_id)
+        role = await services.authorization_service.get_role_by_role_id(role_id=role_id)
     except svc_excs.RolesDatabaseError:
         raise InternalServerError() from None
     except svc_excs.RoleIDNotFoundError:
         raise api_excs.RoleNotFoundError(role_id=str(role_id)) from None
+    return role_to_model(role=role)
 
 
 @router.patch(
@@ -138,7 +142,7 @@ async def update_role_by_role_id(
     services: Services,
 ) -> RoleModel:
     try:
-        return await services.authorization_service.update_role_by_role_id(
+        role = await services.authorization_service.update_role_by_role_id(
             role_id=role_id,
             name=request_data.name,
             description=request_data.description,
@@ -156,6 +160,7 @@ async def update_role_by_role_id(
         raise api_excs.RoleNameAlreadyExistsError.from_consortium_exception(
             consortium_exception=exc,
         ) from None
+    return role_to_model(role=role)
 
 
 @router.delete(

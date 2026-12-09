@@ -22,7 +22,7 @@ from consortium.server.exceptions.service_exceptions.user_accounts_service_excep
     UserAccountUsernameAlreadyExistsError,
     UserAccountUsernameNotFoundError,
 )
-from consortium.server.models.role_models import RoleReferenceModel
+from consortium.server.objects.role_objects import RoleReference
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.logging_service import LoggingService
 from consortium.server.services.user_accounts_service import UserAccountsService
@@ -31,9 +31,9 @@ from tests.database_helpers import create_in_memory_test_engine
 
 pytestmark = pytest.mark.anyio
 
-ADMIN = RoleReferenceModel(role_id=uuid.uuid4(), name="ADMIN", description="")
-OPERATOR = RoleReferenceModel(role_id=uuid.uuid4(), name="OPERATOR", description="")
-SPECTATOR = RoleReferenceModel(role_id=uuid.uuid4(), name="SPECTATOR", description="")
+ADMIN = RoleReference(role_id=uuid.uuid4(), name="ADMIN", description="")
+OPERATOR = RoleReference(role_id=uuid.uuid4(), name="OPERATOR", description="")
+SPECTATOR = RoleReference(role_id=uuid.uuid4(), name="SPECTATOR", description="")
 
 
 @pytest.fixture

@@ -5,14 +5,11 @@ from pydantic import JsonValue
 from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
     UserAccountUsernameNotFoundError,
 )
-from consortium.server.models.user_account_models import (
-    LiveUserAccountReferenceModel,
-    UserAccountModel,
-)
 from consortium.server.objects.repository_objects import (
     RepositoryDirectory,
     RepositoryFile,
 )
+from consortium.server.objects.user_account_objects import UserAccount
 
 if TYPE_CHECKING:
     from consortium.server.services.user_accounts_service import UserAccountsService
@@ -63,7 +60,7 @@ class Asset:
             f")"
         )
 
-    async def resolve_user_account(self) -> UserAccountModel | None:
+    async def resolve_user_account(self) -> UserAccount | None:
         """The live account that uploaded this asset, or `None` if it cannot be resolved.
 
         Resolves the uploading account reference stored on the asset to its current
@@ -102,11 +99,11 @@ class Asset:
         resolved_user_account = await self.resolve_user_account()
         resource_json["data"] = {
             **resource_json["data"],
-            "resolved_user_account": LiveUserAccountReferenceModel(
-                user_account_id=resolved_user_account.user_account_id,
-                username=resolved_user_account.username,
-                role=resolved_user_account.role,
-            ).model_dump(mode="json")
+            "resolved_user_account": {
+                "user_account_id": str(resolved_user_account.user_account_id),
+                "username": resolved_user_account.username,
+                "role": resolved_user_account.role.to_json(),
+            }
             if resolved_user_account is not None
             else None,
         }

@@ -1,6 +1,6 @@
 from collections.abc import Generator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from consortium.api.models.enums import UserPermissions
 from consortium.cli.context import CLIContext
@@ -12,7 +12,7 @@ from consortium.server.exceptions.service_exceptions.authorization_service_excep
 from consortium.server.exceptions.service_exceptions.base_service_exception import (
     BaseServiceError,
 )
-from consortium.server.models.role_models import RoleModel
+from consortium.server.objects.role_objects import Role
 from consortium.server.server_services import ServerServices
 
 
@@ -30,7 +30,7 @@ class RoleUpdateResult:
     changed_fields: list[str] = field(default_factory=list)
 
 
-def _entry(role: RoleModel) -> RoleEntry:
+def _entry(role: Role) -> RoleEntry:
     return RoleEntry(
         role_id=str(role.role_id),
         name=role.name,
@@ -54,7 +54,7 @@ async def _open_services(context: CLIContext) -> ServerServices:
         return await context.open_database()
 
 
-async def list_roles(context: CLIContext) -> list[RoleModel]:
+async def list_roles(context: CLIContext) -> list[Role]:
     services = await _open_services(context=context)
     with _translate_service_errors():
         return await services.authorization_service.get_all_roles()
@@ -63,11 +63,11 @@ async def list_roles(context: CLIContext) -> list[RoleModel]:
 NO_ROLES_MESSAGE = "No roles exist. Create one with `consortium role create`."
 
 
-def available_roles(roles: list[RoleModel]) -> str:
+def available_roles(roles: list[Role]) -> str:
     return ", ".join(role.name for role in roles) or "none"
 
 
-def resolve_role(roles: list[RoleModel], selector: str) -> RoleModel:
+def resolve_role(roles: list[Role], selector: str) -> Role:
     """Returns the role named `selector` (or with that ID); otherwise fails listing the
     available roles."""
     for role in roles:
@@ -79,7 +79,7 @@ def resolve_role(roles: list[RoleModel], selector: str) -> RoleModel:
 
 
 def _require_name_available(
-    roles: list[RoleModel], name: str, role: RoleModel | None = None
+    roles: list[Role], name: str, role: Role | None = None
 ) -> None:
     # Checked here as well as by the service so that dry runs report the same errors.
     if not name.strip():
@@ -156,15 +156,20 @@ async def update_role(
         "name": None if name == role.name else name,
         "description": None if description == role.description else description,
         "permissions": None
-        if parsed_permissions == role.permissions
+        if parsed_permissions == list(role.permissions)
         else parsed_permissions,
     }
     changed_fields = [
         field_name for field_name, value in changes.items() if value is not None
     ]
     if dry_run or not changed_fields:
-        projected = role.model_copy(
-            update={key: value for key, value in changes.items() if value is not None}
+        projected = replace(
+            role,
+            **{
+                key: tuple(value) if key == "permissions" else value
+                for key, value in changes.items()
+                if value is not None
+            },
         )
         return RoleUpdateResult(
             role=_entry(role=projected), changed_fields=changed_fields
@@ -186,7 +191,7 @@ async def plan_delete_role(context: CLIContext, selector: str) -> RoleEntry:
     return _entry(role=role)
 
 
-async def _deletable_role(context: CLIContext, selector: str) -> RoleModel:
+async def _deletable_role(context: CLIContext, selector: str) -> Role:
     role = resolve_role(roles=await list_roles(context=context), selector=selector)
     services = await _open_services(context=context)
     with _translate_service_errors():

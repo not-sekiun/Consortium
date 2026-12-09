@@ -14,13 +14,3 @@ class RoleModel(BaseModel):
     name: str
     description: str
     permissions: list[UserPermissions]
-
-    def to_reference(self) -> RoleReferenceModel:
-        return RoleReferenceModel(
-            role_id=self.role_id,
-            name=self.name,
-            description=self.description,
-        )
-
-    def __str__(self) -> str:
-        return f"'{self.name}' ({self.role_id})"

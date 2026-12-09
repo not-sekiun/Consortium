@@ -21,7 +21,7 @@ from consortium.server.exceptions.service_exceptions.user_accounts_service_excep
     UserAccountUsernameNotFoundError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.models.user_account_models import UserAccountModel
+from consortium.server.objects.user_account_objects import UserAccount
 from consortium.server.services.logging_service import LoggingService
 from consortium.server.utils import (
     canonicalize_uuid,
@@ -62,7 +62,7 @@ class UserAccountsService:
     async def get_user_account_by_user_account_id(
         self,
         user_account_id: str | uuid.UUID,
-    ) -> UserAccountModel:
+    ) -> UserAccount:
         """Returns a user account by its ID.
 
         Args:
@@ -95,7 +95,7 @@ class UserAccountsService:
         return user_account
 
     @log_and_propagate_error_on_service_method
-    async def get_user_account_by_username(self, username: str) -> UserAccountModel:
+    async def get_user_account_by_username(self, username: str) -> UserAccount:
         """Returns a user account by its username.
 
         Args:
@@ -126,7 +126,7 @@ class UserAccountsService:
         return user_account
 
     @log_and_propagate_error_on_service_method
-    async def get_all_user_accounts(self) -> list[UserAccountModel]:
+    async def get_all_user_accounts(self) -> list[UserAccount]:
         """Returns all registered user accounts.
 
         Returns:
@@ -156,7 +156,7 @@ class UserAccountsService:
         username: str,
         password: str,
         role_id: str | uuid.UUID,
-    ) -> UserAccountModel:
+    ) -> UserAccount:
         """Creates a new user account and persists it in the database.
 
         Args:
@@ -212,7 +212,7 @@ class UserAccountsService:
         password: str | None = None,
         role_id: str | uuid.UUID | None = None,
         current_password: str | None = None,
-    ) -> UserAccountModel:
+    ) -> UserAccount:
         """Updates a user account's username, password, and/or role.
 
         Only fields that are not `None` are updated. A field submitted with the value
@@ -417,7 +417,7 @@ class UserAccountsService:
         self,
         username: str,
         password: str,
-    ) -> UserAccountModel:
+    ) -> UserAccount:
         """Validates a username and password against registered user accounts.
 
         Args:

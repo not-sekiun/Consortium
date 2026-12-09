@@ -1,3 +1,4 @@
+import uuid
 from dataclasses import dataclass
 
 from consortium.api.models.enums import UserPermissions
@@ -91,3 +92,41 @@ DEFAULT_ROLES = (
         permissions=_SPECTATOR_PERMISSIONS,
     ),
 )
+
+
+# The server's own records of roles. The database returns these, the services and the
+# CLI work with them, and the API layer maps them to the wire models in
+# consortium.server.models.role_models (see consortium/server/api/mappers.py).
+
+
+@dataclass(frozen=True, slots=True)
+class RoleReference:
+    role_id: uuid.UUID
+    name: str
+    description: str
+
+    def to_json(self) -> dict[str, str]:
+        return {
+            "role_id": str(self.role_id),
+            "name": self.name,
+            "description": self.description,
+        }
+
+    def __str__(self) -> str:
+        return f"'{self.name}' ({self.role_id})"
+
+
+@dataclass(frozen=True, slots=True)
+class Role:
+    role_id: uuid.UUID
+    name: str
+    description: str
+    permissions: tuple[UserPermissions, ...]
+
+    def to_reference(self) -> RoleReference:
+        return RoleReference(
+            role_id=self.role_id, name=self.name, description=self.description
+        )
+
+    def __str__(self) -> str:
+        return f"'{self.name}' ({self.role_id})"
