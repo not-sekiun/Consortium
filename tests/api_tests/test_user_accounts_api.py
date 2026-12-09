@@ -458,3 +458,37 @@ async def test_update_own_account_never_returns_a_password(admin_client):
     assert response.status_code == 200, response.text
     assert "password" not in response.json()
     assert "$argon2" not in response.text
+
+
+async def test_overlong_passwords_are_rejected_and_change_nothing(
+    admin_client, account, role_ids
+):
+    too_long = "x" * 1025
+    before = (await admin_client.get("/api/user-accounts/all")).json()
+    requests = [
+        (
+            "POST",
+            "/api/user-accounts",
+            {
+                "username": "newuser",
+                "password": too_long,
+                "role_id": role_ids["OPERATOR"],
+            },
+        ),
+        (
+            "PATCH",
+            f"/api/user-accounts/{account['user_account_id']}",
+            {"password": too_long},
+        ),
+        (
+            "PATCH",
+            "/api/user-accounts/me",
+            {"password": {"old_password": "admin", "new_password": too_long}},
+        ),
+    ]
+
+    for method, path, body in requests:
+        response = await admin_client.request(method, path, json=body)
+        assert response.status_code == 422, (method, path, response.text)
+
+    assert (await admin_client.get("/api/user-accounts/all")).json() == before
