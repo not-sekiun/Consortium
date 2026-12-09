@@ -2,7 +2,7 @@ import uuid
 
 import pytest
 
-from consortium.server.models.listener_models import ListenerModel
+from consortium.api.models.listener_models import ListenerModel
 from tests.api_tests.utils import create_listener_from_template, validate_response
 
 pytestmark = pytest.mark.anyio

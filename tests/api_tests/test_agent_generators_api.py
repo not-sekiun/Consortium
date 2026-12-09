@@ -2,7 +2,7 @@ import uuid
 
 import pytest
 
-from consortium.server.models.agent_generator_models import AgentGeneratorModel
+from consortium.api.models.agent_generator_models import AgentGeneratorModel
 from tests.api_tests.utils import (
     create_agent_generator_from_template,
     validate_response,

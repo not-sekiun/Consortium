@@ -2,10 +2,10 @@ from dataclasses import dataclass
 
 import pytest
 
-from consortium.server.models.agent_generator_models import AgentGeneratorModel
-from consortium.server.models.agent_template_models import AgentTemplateModel
-from consortium.server.models.listener_models import ListenerModel
-from consortium.server.models.listener_template_models import ListenerTemplateModel
+from consortium.api.models.agent_generator_models import AgentGeneratorModel
+from consortium.api.models.agent_template_models import AgentTemplateModel
+from consortium.api.models.listener_models import ListenerModel
+from consortium.api.models.listener_template_models import ListenerTemplateModel
 from tests.api_tests.utils import build_create_request_body, validate_response
 
 pytestmark = [

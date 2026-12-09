@@ -2,6 +2,7 @@ from fastapi import APIRouter
 from pydantic import UUID4
 
 from consortium.api.models.enums import UserPermissions
+from consortium.api.models.listener_models import ListenerModel
 from consortium.framework._core.framework_exceptions import (
     listeners_framework_exceptions,
 )
@@ -16,7 +17,6 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
 from consortium.server.exceptions.service_exceptions import (
     listeners_service_exceptions as consortium_exceptions,
 )
-from consortium.server.models.listener_models import ListenerModel
 from consortium.server.models.request_body_models import UpdateListenerRequestBodyModel
 from consortium.server.models.union_response_models import (
     ListenerStartConflictErrorResponse,
