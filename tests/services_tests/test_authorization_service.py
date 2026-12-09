@@ -52,7 +52,7 @@ async def test_create_role_dedupes_permissions_and_grants_them(
 
     assert role.name == "AUDITOR"
     assert role.description == "Reads users."
-    assert role.permissions == sorted({READ_OWN_USER, READ_ALL_USERS})
+    assert role.permissions == tuple(sorted({READ_OWN_USER, READ_ALL_USERS}))
     assert await service.get_role_by_role_id(role_id=role.role_id) == role
     assert await service.get_role_by_role_id(role_id=str(role.role_id)) == role
     assert service.has_permission(role_id=role.role_id, permission=READ_ALL_USERS)
@@ -103,7 +103,7 @@ async def test_update_role_changes_only_given_fields_and_permission_checks(
     updated = await service.update_role_by_role_id(
         role_id=role.role_id, permissions=[READ_OWN_USER]
     )
-    assert updated.permissions == [READ_OWN_USER]
+    assert updated.permissions == (READ_OWN_USER,)
     assert not service.has_permission(role_id=role.role_id, permission=READ_ALL_USERS)
     assert service.has_permission(role_id=role.role_id, permission=READ_OWN_USER)
 

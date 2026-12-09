@@ -10,7 +10,7 @@ from consortium.server.database.sessions import read_only_session, transaction_s
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     DatabaseReferenceNotFoundError,
 )
-from consortium.server.models.user_account_models import UserAccountModel
+from consortium.server.objects.user_account_objects import UserAccount
 
 
 def _parse_uuid(value: str | uuid.UUID) -> uuid.UUID | None:
@@ -60,7 +60,7 @@ class UserAccountsDatabase:
         username: str,
         password: str,
         role_id: str | uuid.UUID,
-    ) -> UserAccountModel:
+    ) -> UserAccount:
         async with self._transaction_session(
             action="create the user account"
         ) as session:
@@ -74,7 +74,7 @@ class UserAccountsDatabase:
             await session.refresh(account, attribute_names=["role"])
             return account.to_domain_model()
 
-    async def get_all_user_accounts(self) -> list[UserAccountModel]:
+    async def get_all_user_accounts(self) -> list[UserAccount]:
         async with self._read_only_session(action="get all user accounts") as session:
             result = await session.scalars(select(UserAccountDBModel))
             return [row.to_domain_model() for row in result.all()]
@@ -82,7 +82,7 @@ class UserAccountsDatabase:
     async def get_user_account_by_user_account_id(
         self,
         user_account_id: str | uuid.UUID,
-    ) -> UserAccountModel | None:
+    ) -> UserAccount | None:
         user_account_id = _parse_uuid(value=user_account_id)
         if user_account_id is None:
             return None
@@ -93,9 +93,7 @@ class UserAccountsDatabase:
             result = await session.get(UserAccountDBModel, user_account_id)
             return result.to_domain_model() if result else None
 
-    async def get_user_account_by_username(
-        self, username: str
-    ) -> UserAccountModel | None:
+    async def get_user_account_by_username(self, username: str) -> UserAccount | None:
         async with self._read_only_session(
             action="get the user account by username"
         ) as session:
@@ -114,7 +112,7 @@ class UserAccountsDatabase:
         username: str | None = None,
         password: str | None = None,
         role_id: str | uuid.UUID | None = None,
-    ) -> UserAccountModel | None:
+    ) -> UserAccount | None:
         user_account_id = _parse_uuid(value=user_account_id)
         if user_account_id is None:
             return None

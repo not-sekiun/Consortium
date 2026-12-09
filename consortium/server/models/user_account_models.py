@@ -6,15 +6,11 @@ from consortium.server.models.role_models import RoleReferenceModel
 class UserAccountModel(BaseModel):
     user_account_id: UUID4
     username: str
-    # repr=False keeps the plaintext password out of repr(), which neutralises every
-    # {!r} log site that dumps an account or a User wrapping one. The account endpoints
-    # return this model, password included, on purpose: admins can read account
-    # passwords. A future password hash must never be returned or logged.
+    # The account endpoints return the password on purpose: admins can read account
+    # passwords. A future password hash must never be returned or logged. repr=False
+    # keeps it out of any log line that reprs this model.
     password: str = Field(repr=False)
     role: RoleReferenceModel
-
-    def __str__(self) -> str:
-        return f"'{self.username}' ({self.user_account_id})"
 
 
 class LiveUserAccountReferenceModel(BaseModel):
