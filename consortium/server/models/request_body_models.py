@@ -4,6 +4,7 @@ from fastapi import UploadFile
 from pydantic import UUID4, BaseModel, Field, JsonValue
 
 from consortium.api.models.enums import UserPermissions
+from consortium.server.passwords import MAX_PASSWORD_LENGTH
 
 
 class AgentTaskRequestBodyModel(BaseModel):
@@ -13,7 +14,7 @@ class AgentTaskRequestBodyModel(BaseModel):
 
 class CreateUserAccountRequestBodyModel(BaseModel):
     username: str
-    password: str = Field(repr=False)
+    password: str = Field(repr=False, max_length=MAX_PASSWORD_LENGTH)
     role_id: UUID4
 
 

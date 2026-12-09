@@ -21,6 +21,7 @@ from consortium.server.exceptions.service_exceptions.user_accounts_service_excep
 )
 from consortium.server.objects.role_objects import Role
 from consortium.server.objects.user_account_objects import UserAccount
+from consortium.server.passwords import MAX_PASSWORD_LENGTH
 from consortium.server.services.user_accounts_service import UserAccountsService
 
 MINIMUM_PREFIX_LENGTH = 4
@@ -71,6 +72,15 @@ class AccountDeletePlan:
 @dataclass
 class AccountDeleteResult(BatchResult):
     no_accounts_remain: bool = False
+
+
+def _check_password_length(password: str | None) -> None:
+    # The message never includes the password itself.
+    if password is not None and len(password) > MAX_PASSWORD_LENGTH:
+        raise CLIUsageError(
+            f"The password is too long (the maximum is {MAX_PASSWORD_LENGTH} "
+            "characters)."
+        )
 
 
 def _entry(account: UserAccount) -> AccountEntry:
@@ -198,6 +208,7 @@ async def create_account(
         raise CLIUsageError("Username cannot be empty.")
     if password == "" or (password is None and not dry_run):
         raise CLIUsageError("Password cannot be empty.")
+    _check_password_length(password=password)
     service = await _open_service(context=context)
     if dry_run:
         accounts = await _all_accounts(service=service)
@@ -233,6 +244,7 @@ async def update_account(
         raise CLIUsageError("Username cannot be empty.")
     if password == "":
         raise CLIUsageError("Password cannot be empty.")
+    _check_password_length(password=password)
     resolved_role = (
         None if role is None else await require_role(context=context, role=role)
     )
