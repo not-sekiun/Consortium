@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from pydantic import ValidationError
 
+from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
 from consortium.cli.context import CLIContext
 from consortium.cli.operations import roles
 from consortium.cli.operations.components import BatchResult, ItemFailure, ItemSuccess
@@ -21,7 +22,6 @@ from consortium.server.exceptions.service_exceptions.user_accounts_service_excep
 )
 from consortium.server.objects.role_objects import Role
 from consortium.server.objects.user_account_objects import UserAccount
-from consortium.server.passwords import MAX_PASSWORD_LENGTH
 from consortium.server.services.user_accounts_service import UserAccountsService
 
 MINIMUM_PREFIX_LENGTH = 4

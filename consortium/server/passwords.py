@@ -16,9 +16,6 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from loguru import logger
 
-# Argon2 pre-hashes long input, so this limit mainly bounds request bodies.
-MAX_PASSWORD_LENGTH = 1024
-
 _hasher = PasswordHasher()
 _dummy_hash: str | None = None
 
