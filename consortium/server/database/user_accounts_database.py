@@ -58,7 +58,7 @@ class UserAccountsDatabase:
     async def create_user_account(
         self,
         username: str,
-        password: str,
+        password_hash: str,
         role_id: str | uuid.UUID,
     ) -> UserAccount:
         async with self._transaction_session(
@@ -66,7 +66,7 @@ class UserAccountsDatabase:
         ) as session:
             account = UserAccountDBModel(
                 username=username,
-                password=password,
+                password_hash=password_hash,
                 role_id=await _require_role(session=session, role_id=role_id),
             )
             session.add(account)
@@ -110,7 +110,7 @@ class UserAccountsDatabase:
         self,
         user_account_id: str | uuid.UUID,
         username: str | None = None,
-        password: str | None = None,
+        password_hash: str | None = None,
         role_id: str | uuid.UUID | None = None,
     ) -> UserAccount | None:
         user_account_id = _parse_uuid(value=user_account_id)
@@ -126,8 +126,8 @@ class UserAccountsDatabase:
                     return None
                 if username is not None:
                     account.username = username
-                if password is not None:
-                    account.password = password
+                if password_hash is not None:
+                    account.password_hash = password_hash
                 if role_id is not None:
                     account.role_id = await _require_role(
                         session=session, role_id=role_id

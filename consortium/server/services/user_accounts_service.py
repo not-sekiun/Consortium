@@ -22,6 +22,12 @@ from consortium.server.exceptions.service_exceptions.user_accounts_service_excep
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.user_account_objects import UserAccount
+from consortium.server.passwords import (
+    hash_password,
+    needs_rehash,
+    verify_dummy,
+    verify_password,
+)
 from consortium.server.services.logging_service import LoggingService
 from consortium.server.utils import (
     canonicalize_uuid,
@@ -162,7 +168,8 @@ class UserAccountsService:
         Args:
             username: The username for the new account. Must be non-empty and
                 unique.
-            password: The password for the new account. Must be non-empty.
+            password: The plaintext password for the new account. Must be non-empty. Only
+                its Argon2id hash is stored.
             role_id: The ID of the role to assign to the new account.
 
         Returns:
@@ -180,11 +187,13 @@ class UserAccountsService:
             raise EmptyUserAccountUsernameError._during_user_account_creation()
         if not password:
             raise EmptyUserAccountPasswordError._during_user_account_creation()
+        # Hashing is slow, so it runs before the account lock is taken.
+        password_hash = await hash_password(password)
         async with self._account_lock:
             try:
                 user_account = await self._user_accounts_database.create_user_account(
                     username=username,
-                    password=password,
+                    password_hash=password_hash,
                     role_id=role_id,
                 )
             except DatabaseReferenceNotFoundError:
@@ -223,6 +232,10 @@ class UserAccountsService:
         The update is atomic: either every supplied field is applied or, when an
         exception is raised, none is.
 
+        Passwords are plaintext inputs; the account stores only an Argon2id hash. A
+        password counts as changed only when it does not verify against the stored hash,
+        so resubmitting the current password is a no op that writes nothing.
+
         When `current_password` is given, it must match the account's password at the
         moment the update is applied, so a concurrent password change cannot be
         overwritten by a request that only knew the earlier password.
@@ -234,7 +247,8 @@ class UserAccountsService:
         Args:
             user_account_id: The ID of the user account to update.
             username: The new username. When `None`, the username is not changed.
-            password: The new password. When `None`, the password is not changed.
+            password: The new plaintext password. When `None`, the password is not
+                changed.
             role_id: The ID of the new role. When `None`, the role is not changed.
             current_password: The password the caller claims the account currently
                 has. When `None`, no password check is made.
@@ -263,9 +277,8 @@ class UserAccountsService:
 
             # Checked under the account lock so it is against the password the write
             # replaces, not one read before a concurrent change.
-            if (
-                current_password is not None
-                and current_password != user_account.password
+            if current_password is not None and not await verify_password(
+                user_account.password_hash, current_password
             ):
                 raise UserAccountAuthenticationError()
 
@@ -304,9 +317,12 @@ class UserAccountsService:
             username_changed = (
                 username is not None and username != user_account.username
             )
-            password_changed = (
-                password is not None and password != user_account.password
-            )
+            new_password_hash: str | None = None
+            if password is not None and not await verify_password(
+                user_account.password_hash, password
+            ):
+                new_password_hash = await hash_password(password)
+            password_changed = new_password_hash is not None
             # The database checks the role exists as it writes, so an unknown ID is
             # reported by the update below.
             role_changed = role_id is not None and canonicalize_uuid(
@@ -318,7 +334,7 @@ class UserAccountsService:
                     updated_user_account = await self._user_accounts_database.update_user_account_by_user_account_id(
                         user_account_id=user_account.user_account_id,
                         username=username if username_changed else None,
-                        password=password if password_changed else None,
+                        password_hash=new_password_hash,
                         role_id=role_id if role_changed else None,
                     )
                 except DatabaseReferenceNotFoundError:
@@ -422,26 +438,75 @@ class UserAccountsService:
 
         Args:
             username: The username to authenticate.
-            password: The password to validate.
+            password: The plaintext password to validate.
 
         Returns:
             The authenticated user account.
 
         Raises:
             UserAccountAuthenticationError: If the username does not exist or the
-                password does not match.
+                password does not match, or the account was changed or deleted while
+                the password was being verified.
             UserAccountsDatabaseError: If retrieving the account from the database fails.
         """
+        # The slow hash verification runs outside the account lock so logins do not
+        # queue behind one another.
+        try:
+            user_account = await self.get_user_account_by_username(username=username)
+        except UserAccountUsernameNotFoundError:
+            # Spend the same time as a real verify so unknown usernames are not
+            # distinguishable by response time.
+            await verify_dummy(password)
+            raise UserAccountAuthenticationError() from None
+        verified_password_hash = user_account.password_hash
+        if not await verify_password(verified_password_hash, password):
+            raise UserAccountAuthenticationError()
+
         async with self._account_lock:
+            # A password change or deletion that ran during the verification wins over
+            # this login.
             try:
-                user_account = await self.get_user_account_by_username(
-                    username=username
+                user_account = await self.get_user_account_by_user_account_id(
+                    user_account_id=user_account.user_account_id,
                 )
-            except UserAccountUsernameNotFoundError:
+            except UserAccountIDNotFoundError:
                 raise UserAccountAuthenticationError() from None
-            if user_account.password != password:
+            if user_account.password_hash != verified_password_hash:
                 raise UserAccountAuthenticationError()
+            if needs_rehash(verified_password_hash):
+                user_account = await self._rehash_password(
+                    user_account=user_account, password=password
+                )
 
         self._logger.debug("Authenticated user account: {!r}", user_account)
 
         return user_account
+
+    async def _rehash_password(
+        self, user_account: UserAccount, password: str
+    ) -> UserAccount:
+        """Upgrades a stored hash made with outdated parameters. Call under the lock."""
+        new_password_hash = await hash_password(password)
+        try:
+            updated_user_account = await self._user_accounts_database.update_user_account_by_user_account_id(
+                user_account_id=user_account.user_account_id,
+                password_hash=new_password_hash,
+            )
+        except BaseDatabaseError as exc:
+            raise UserAccountsDatabaseError(
+                operation="update the user account",
+                underlying_error=exc.message,
+            ) from exc
+        if updated_user_account is None:
+            raise UserAccountAuthenticationError()
+        for active_user in self._users_service.get_users_by_user_account_id(
+            user_account_id=updated_user_account.user_account_id,
+        ):
+            active_user.user_account = updated_user_account
+        # Never log password values or hashes.
+        self._logger.info("Upgraded the password hash for {}", updated_user_account)
+        return updated_user_account
+
+    async def password_matches(self, user_account: UserAccount, password: str) -> bool:
+        """Returns whether a plaintext password matches the account's stored hash."""
+        return await verify_password(user_account.password_hash, password)
