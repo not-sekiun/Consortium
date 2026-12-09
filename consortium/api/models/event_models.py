@@ -1,4 +1,4 @@
-"""Wire models for the events websocket (`/events`).
+"""Wire models for the events websocket (`/api/ws/events`).
 
 Client to server: action messages, discriminated on `action`. Server to client: event
 frames (`type: "event"`) and response frames (`type: "response"`), the latter

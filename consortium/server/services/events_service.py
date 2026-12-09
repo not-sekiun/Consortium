@@ -158,7 +158,7 @@ class EventsService:
         ]
 
     @log_and_propagate_error_on_service_method
-    def get_all_event_types(self) -> list[str]:
+    def get_all_event_types(self) -> list[EventType]:
         """Returns all supported event types.
 
         Returns:
