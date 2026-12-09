@@ -3,11 +3,11 @@ from typing import TYPE_CHECKING
 
 from loguru import logger
 
-from consortium.api.models._time import utc_now
 from consortium.api.models.enums import EventType, TaskState
 from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityExecutionError,
 )
+from consortium.framework._core.utils import utc_now
 from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
     TaskNotDeletableError,
     TaskNotFoundError,

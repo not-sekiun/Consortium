@@ -157,6 +157,7 @@ async def test_asset_serialization_resolves_live_account_and_omits_password(
     account_exists: bool,
 ):
     account = UserAccountModel(
+        user_account_id=uuid.uuid4(),
         username="uploader",
         password="private-password",
         role=RoleReferenceModel(role_id=uuid.uuid4(), name="ADMIN", description=""),

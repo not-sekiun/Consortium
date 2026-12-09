@@ -2,11 +2,11 @@ import uuid
 from typing import Any
 
 from consortium.api.models.enums import EventLogEntryType
-from consortium.api.models.event_log_models import (
-    CurrentProgressModel,
-    EventLogEntryModel,
-)
 from consortium.framework._core.event_logging.event_log import EventLog
+from consortium.framework._core.event_logging.event_log_records import (
+    CurrentProgress,
+    EventLogEntry,
+)
 
 
 class EventLogger:
@@ -248,7 +248,7 @@ class EventLogger:
 
     def get_events(
         self, limit: int = 10, offset: int | None = None
-    ) -> list[EventLogEntryModel]:
+    ) -> list[EventLogEntry]:
         """Retrieve events from the event log.
 
         Args:
@@ -292,7 +292,7 @@ class EventLogger:
         return self._event_log.subject_id
 
     @property
-    def current_progress(self) -> CurrentProgressModel | None:
+    def current_progress(self) -> CurrentProgress | None:
         """The most recently reported progress update, if any.
 
         Returns:

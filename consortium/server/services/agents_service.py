@@ -4,8 +4,8 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
-from consortium.api.models._time import utc_now
 from consortium.api.models.enums import EventType
+from consortium.framework._core.utils import utc_now
 from consortium.framework.agents.agent_message_models import (
     Payload,
     RegistrationMessageModel,

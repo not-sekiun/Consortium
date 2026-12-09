@@ -12,7 +12,7 @@ from typing import BinaryIO, Literal, TextIO
 
 from pydantic import JsonValue
 
-from consortium.api.models._time import utc_now
+from consortium.framework._core.utils import utc_now
 from consortium.server.exceptions.object_exceptions.repository_object_exceptions import (
     InvalidRepositoryDirectoryArchiveFileFormatError,
     RepositoryDirectoryAlreadyExistsError,

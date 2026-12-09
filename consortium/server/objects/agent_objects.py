@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, Any, get_type_hints
 from loguru import logger
 from pydantic import UUID4, BaseModel, JsonValue, ValidationError
 
-from consortium.api.models._time import utc_now
 from consortium.api.models.enums import AgentStatus
 from consortium.framework._core.components import State
 from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (
@@ -18,6 +17,7 @@ from consortium.framework._core.framework_exceptions.agent_capabilities_framewor
 from consortium.framework._core.framework_exceptions.options_framework_exceptions import (
     OptionValueValidationError as OptionValueValidationFrameworkError,
 )
+from consortium.framework._core.utils import utc_now
 from consortium.framework.agents import BaseAgentCapability, TaskInputMessageModel
 from consortium.framework.agents._task_messages_queue import END_OF_STREAM
 from consortium.framework.agents.agent_message_models import (
