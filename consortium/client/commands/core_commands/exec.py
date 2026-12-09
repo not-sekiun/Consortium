@@ -5,6 +5,7 @@ import os
 import shlex
 import subprocess
 
+from consortium.api._lifecycle import complete_cleanup
 from consortium.client.models.context_models import AnyContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
@@ -15,7 +16,6 @@ from consortium.client.repl_interface.base_command import (
 )
 from consortium.client.repl_interface.lexer import scan_tokens
 from consortium.client.utils.formatter_utils import format_argparse_epilog
-from consortium.client.utils.lifecycle_utils import complete_cleanup
 
 
 def _build_shell_command(context: AnyContext) -> str:

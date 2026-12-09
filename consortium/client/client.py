@@ -1,13 +1,15 @@
 import consortium.client.client_config as client_config_module
 import consortium.client.client_singletons as client_singletons
+from consortium.api._lifecycle import complete_cleanup
+from consortium.api.exceptions import (
+    ConsortiumAPIError,
+    RestAPIError,
+)
 from consortium.client.client_session import ClientSession
 from consortium.client.exceptions.client_session_exceptions import (
     BaseClientSessionError,
 )
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
-from consortium.client.exceptions.rest_api_exceptions import (
-    RestAPIError,
-)
 from consortium.client.interpreters import (
     AgentsInterpreter,
     GeneratorsInterpreter,
@@ -39,7 +41,6 @@ from consortium.client.utils.banner_command_utils import display_banner
 from consortium.client.utils.environment_utils import (
     print_containerized_working_directory_notice,
 )
-from consortium.client.utils.lifecycle_utils import complete_cleanup
 from consortium.client.utils.printer_utils import (
     print_error,
     print_info,
@@ -68,7 +69,7 @@ class Client:
                 remote_host=self._client_config.remote_host,
                 remote_port=self._client_config.remote_port,
             )
-        except BaseClientSessionError as exc:
+        except (BaseClientSessionError, ConsortiumAPIError) as exc:
             print_error(
                 f"Failed to login to server at "
                 f"{self._client_config.remote_host}:{self._client_config.remote_port} "

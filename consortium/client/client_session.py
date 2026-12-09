@@ -5,6 +5,7 @@ from datetime import datetime
 from loguru import logger
 from pydantic import SecretStr
 
+from consortium.api.exceptions import RestAPINotLoggedInError
 from consortium.client.client_rest_api import RestAPI
 from consortium.client.client_websockets_events_api import (
     WebsocketsEventsAPI,
@@ -13,7 +14,6 @@ from consortium.client.exceptions.client_session_exceptions import (
     ClientSessionAlreadyConnectedError,
     ClientSessionNotConnectedError,
 )
-from consortium.client.exceptions.rest_api_exceptions import RestAPINotLoggedInError
 from consortium.client.models.logging_models import LoggerType
 from consortium.client.repl_interface.completion_store import CompletionStore
 from consortium.client.utils.printer_utils import print_error

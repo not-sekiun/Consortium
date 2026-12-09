@@ -3,13 +3,14 @@ import asyncio
 import pytest
 from pydantic import SecretStr
 
-from consortium.client.client_rest_api import RestAPI
-from consortium.client.commands.core_commands.exit import ExitCommand
-from consortium.client.exceptions.rest_api_exceptions import (
+from consortium.api._lifecycle import complete_cleanup
+from consortium.api.exceptions import (
     InvalidRestAPICredentialsError,
     InvalidServerRestAPILoginResponseError,
     RestAPIOperationError,
 )
+from consortium.client.client_rest_api import RestAPI
+from consortium.client.commands.core_commands.exit import ExitCommand
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
     ExitClientSessionSignal,
@@ -20,7 +21,6 @@ from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
 from consortium.client.repl_interface.base_interpreter import BaseConnectedInterpreter
-from consortium.client.utils.lifecycle_utils import complete_cleanup
 from consortium.client.utils.repository_resource_command_utils import (
     download_resource_stream_to_file,
 )
@@ -344,7 +344,7 @@ class _ListeningInterpreter(BaseConnectedInterpreter):
         async def on_custom_event(event):
             self.received.append(event)
 
-        return {"CUSTOM_EVENT": on_custom_event}
+        return {"START_SERVER": on_custom_event}
 
     async def on_enter(self) -> None:
         if self.enter_error is not None:
@@ -367,7 +367,7 @@ def _failing_command(error: BaseException):
 
 
 def _custom_subscriptions(fake_server) -> int:
-    return fake_server.sockets_of("operator")[0].subscribed_events()["CUSTOM_EVENT"]
+    return fake_server.sockets_of("operator")[0].subscribed_events()["START_SERVER"]
 
 
 @pytest.mark.parametrize("phase", ["entry", "command", "cancellation"])
@@ -402,7 +402,7 @@ async def test_exit_hook_runs_while_the_interpreter_is_still_subscribed(
 
     class _Recording(_ListeningInterpreter):
         async def on_exit(self) -> None:
-            seen["subscribed"] = socket.subscribed_events()["CUSTOM_EVENT"]
+            seen["subscribed"] = socket.subscribed_events()["START_SERVER"]
 
     async with running(_Recording(session)):
         assert _custom_subscriptions(fake_server) == 1
@@ -428,7 +428,7 @@ async def test_every_cleanup_failure_is_reported_and_handlers_are_still_dropped(
     assert "hook failed" in output
     assert "Action rejected" in output
     # The server kept the subscription, but the client no longer runs the handler.
-    fake_server.sockets_of("operator")[0].push_event("CUSTOM_EVENT")
+    fake_server.sockets_of("operator")[0].push_event("START_SERVER")
     await asyncio.sleep(0.05)
     assert interpreter.received == []
 
