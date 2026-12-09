@@ -2,7 +2,7 @@ import dataclasses
 
 import pytest
 
-from consortium.server.models.server_models import ReleaseModel, ServerConfigModel
+from consortium.api.models.server_models import ReleaseModel, ServerConfigResponseModel
 from consortium.server.services.server_config_service import ServerConfigService
 from tests.api_tests.utils import validate_response
 
@@ -21,7 +21,7 @@ async def test_get_server_config(client):
     """All roles can GET /api/server/config."""
     validate_response(
         test_response=await client.get("/api/server/config"),
-        expected_model=ServerConfigModel,
+        expected_model=ServerConfigResponseModel,
         expected_status_code=200,
     )
 
@@ -57,7 +57,7 @@ async def test_get_server_config_redacts_the_database_password(
 
     validate_response(
         test_response=response,
-        expected_model=ServerConfigModel,
+        expected_model=ServerConfigResponseModel,
         expected_status_code=200,
     )
     assert secret not in response.text

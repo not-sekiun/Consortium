@@ -3,7 +3,7 @@ import zipfile
 
 import pytest
 
-from consortium.server.models.repository_models import AssetModel
+from consortium.api.models.repository_models import AssetModel
 from tests.api_tests.utils import validate_response
 
 pytestmark = pytest.mark.anyio

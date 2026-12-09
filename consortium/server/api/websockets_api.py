@@ -5,6 +5,7 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 
 from consortium.api.models.enums import UserPermissions
+from consortium.api.models.websocket_ticket_models import WebsocketTicketModel
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     ForbiddenError,
     InternalServerError,
@@ -15,7 +16,6 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
 from consortium.server.exceptions.service_exceptions.websocket_tickets_service_exceptions import (
     TooManyOutstandingWebsocketTicketsError,
 )
-from consortium.server.models.websocket_ticket_models import WebsocketTicketModel
 from consortium.server.objects.user_objects import User
 from consortium.server.server_dependencies import (
     Services,

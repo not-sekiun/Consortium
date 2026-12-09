@@ -4,6 +4,9 @@ from fastapi import APIRouter, Depends
 from pydantic import UUID4
 
 from consortium.api.models.enums import UserPermissions
+from consortium.api.models.request_body_models import (
+    UpdateDisplayNameRequestBodyModel,
+)
 from consortium.api.models.user_models import UserModel
 from consortium.server.exceptions.api_exceptions import users_api_exceptions as api_excs
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
@@ -13,9 +16,6 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
 )
 from consortium.server.exceptions.service_exceptions import (
     users_service_exceptions as svc_excs,
-)
-from consortium.server.models.request_body_models import (
-    UpdateDisplayNameRequestBodyModel,
 )
 from consortium.server.models.union_response_models import (
     RequestValidationErrorResponse,
