@@ -24,9 +24,6 @@ from consortium.cli.output import (
 )
 from consortium.cli.ui import account_browser, widgets
 from consortium.server.database.database_models import RoleDBModel, UserAccountDBModel
-from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
-    PersistentDatabaseUnavailableError,
-)
 from consortium.server.objects.user_account_objects import UserPermissions
 from tests.database_helpers import create_test_accounts
 
@@ -100,69 +97,6 @@ def _invoke_json(capsys, argv: list[str], expected: int = EXIT_OK) -> dict:
     captured = capsys.readouterr()
     assert code == expected, f"stderr={captured.err!r}, stdout={captured.out!r}"
     return json.loads(captured.out)
-
-
-# --- Checkpoint 2.1: Strict DB opening & CLIContext ---
-
-
-def test_context_open_database_fails_when_database_null(tmp_path, monkeypatch):
-    monkeypatch.delenv("CONSORTIUM_DATABASE_URL", raising=False)
-    data_dir = tmp_path / "null-db-data"
-    data_dir.mkdir()
-    config_path = data_dir / "server_config.json"
-    config_path.write_text(json.dumps({"database": None}), encoding="utf-8")
-
-    async def exercise():
-        async with CLIContext(
-            server_data_directory=data_dir, server_config_path=config_path
-        ) as ctx:
-            with pytest.raises(PersistentDatabaseUnavailableError):
-                await ctx.open_database()
-            assert not ctx._database_open
-            assert not ctx.get_server_services().database_service.is_started
-
-    asyncio.run(exercise())
-
-
-def test_context_open_database_respects_env_override_and_disposes(
-    tmp_path, monkeypatch
-):
-    data_dir = tmp_path / "env-db-data"
-    data_dir.mkdir()
-    db_file = tmp_path / "env.db"
-    monkeypatch.setenv(
-        "CONSORTIUM_DATABASE_URL", f"sqlite+aiosqlite:///{db_file.as_posix()}"
-    )
-
-    async def exercise():
-        async with CLIContext(server_data_directory=data_dir) as ctx:
-            services = await ctx.open_database()
-            assert services.database_service.is_started
-            assert db_file.exists()
-            roles = await services.authorization_service.get_all_roles()
-            assert {role.name for role in roles} == {"ADMIN", "OPERATOR", "SPECTATOR"}
-            assert await services.user_accounts_service.get_all_user_accounts() == []
-        assert not services.database_service.is_started
-        assert not ctx._database_open
-
-    asyncio.run(exercise())
-
-
-def test_account_cli_fails_loudly_on_null_or_missing_config(
-    account_env, tmp_path, capsys
-):
-    null_cfg = tmp_path / "null_config.json"
-    null_cfg.write_text(json.dumps({"database": None}), encoding="utf-8")
-    payload = _invoke_json(capsys, ["list", "-s", str(null_cfg)], expected=EXIT_ERROR)
-    assert payload["ok"] is False
-    assert "No database is configured" in payload["errors"][0]["message"]
-
-    missing_cfg = tmp_path / "does_not_exist.json"
-    payload = _invoke_json(
-        capsys, ["-s", str(missing_cfg), "list"], expected=EXIT_USAGE
-    )
-    assert payload["ok"] is False
-    assert "does not exist" in payload["errors"][0]["message"]
 
 
 # --- Checkpoint 2.2: Direct CRUD commands ---

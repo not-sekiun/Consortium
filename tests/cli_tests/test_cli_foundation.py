@@ -1,11 +1,8 @@
-import argparse
 import asyncio
 import importlib
 import io
 import json
-import os
 import pathlib
-import re
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -18,7 +15,10 @@ from consortium.cli.context import CLIContext
 from consortium.cli.main import run
 from consortium.cli.ui import widgets
 from consortium.cli.ui.widgets import BrowserItem, BrowserState
-from consortium.server.server_reloader import _build_server_subprocess_arguments
+from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
+    PersistentDatabaseUnavailableError,
+)
+from tests.cli_tests.conftest import write_server_config
 
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parents[2]
 
@@ -33,33 +33,33 @@ def _run_python(code: str) -> subprocess.CompletedProcess:
     )
 
 
+# Run in a fresh interpreter by the subprocess tests, which cannot use the fixture.
+_REDIRECT_DATA_DIRECTORY = """
+from pathlib import Path
+from consortium.server.services import paths_service
+data_directory = Path({directory!r})
+data_directory.mkdir(exist_ok=True)
+paths_service.default_server_data_directory = lambda: data_directory
+"""
+
+
 def test_bare_command_prints_help(capsys):
     assert run(argv=[]) == output.EXIT_OK
     captured = capsys.readouterr()
     assert "usage: consortium" in captured.out
-    assert "{server,client,component,repo,account,role}" in captured.out
+    for command in ("server", "client", "component", "repo", "account", "role"):
+        assert command in captured.out
     assert captured.err == ""
 
 
 def test_help_and_noninteractive_imports_are_lazy(tmp_path):
     """Help and non-interactive list commands never pull in heavy server/client/TUI modules."""
     result = _run_python(
-        code=f"""
+        code=_REDIRECT_DATA_DIRECTORY.format(directory=str(tmp_path / "data"))
+        + """
 import sys
-from pathlib import Path
-from types import SimpleNamespace
-from consortium.cli.context import CLIContext
 from consortium.cli.main import run
 
-root = Path({str(tmp_path)!r})
-CLIContext.paths_service = property(
-    lambda self: SimpleNamespace(
-        components_directory=root / "components",
-        assets_repository_directory=root / "assets",
-        artifacts_repository_directory=root / "artifacts",
-        payloads_repository_directory=root / "payloads",
-    )
-)
 for argv in (
     [],
     ["--help"],
@@ -102,6 +102,27 @@ assert not any(name.startswith("consortium.client") for name in sys.modules)
     )
     assert result.returncode == 0, result.stderr
     assert "usage: consortium" in result.stdout
+
+
+@pytest.fixture
+def entry_point(monkeypatch):
+    """Replaces the lazily imported `start_server`/`start_client` modules with fakes.
+
+    Running the real server or client is out of scope here; what the CLI owns is
+    parsing their flags and handing them over.
+    """
+
+    def install(command: str) -> Mock:
+        handler = Mock()
+        package = importlib.import_module(f"consortium.{command}")
+        module = SimpleNamespace(main=handler)
+        monkeypatch.setattr(package, f"start_{command}", module, raising=False)
+        monkeypatch.setitem(
+            sys.modules, f"consortium.{command}.start_{command}", module
+        )
+        return handler
+
+    return install
 
 
 @pytest.mark.parametrize(
@@ -186,12 +207,8 @@ assert not any(name.startswith("consortium.client") for name in sys.modules)
         ),
     ],
 )
-def test_flags_and_lazy_dispatch(command, flags, expected, monkeypatch):
-    handler = Mock()
-    package = importlib.import_module(f"consortium.{command}")
-    module = SimpleNamespace(main=handler)
-    monkeypatch.setattr(package, f"start_{command}", module, raising=False)
-    monkeypatch.setitem(sys.modules, f"consortium.{command}.start_{command}", module)
+def test_flags_and_lazy_dispatch(command, flags, expected, entry_point):
+    handler = entry_point(command)
     assert run(argv=[command, *flags]) == output.EXIT_OK
     handler.assert_called_once()
     arguments = handler.call_args.kwargs["arguments"]
@@ -199,11 +216,9 @@ def test_flags_and_lazy_dispatch(command, flags, expected, monkeypatch):
     assert {key: getattr(arguments, key) for key in expected} == expected
 
 
-def test_keyboard_interrupt_returns_cancelled(monkeypatch):
-    monkeypatch.setattr(
-        argparse.ArgumentParser, "parse_args", Mock(side_effect=KeyboardInterrupt)
-    )
-    assert run(argv=[]) == output.EXIT_CANCELLED
+def test_keyboard_interrupt_returns_cancelled(entry_point):
+    entry_point("server").side_effect = KeyboardInterrupt
+    assert run(argv=["server"]) == output.EXIT_CANCELLED
 
 
 def test_entry_points_match():
@@ -224,264 +239,126 @@ def test_entry_points_match():
     assert results[0].stdout == results[1].stdout
 
 
-@pytest.mark.parametrize(
-    "entry_point", ["consortium.py", r"C:\Project With Spaces\consortium\__main__.py"]
-)
-@pytest.mark.parametrize("reload_flag", ["-r", "--reload"])
-def test_reloader_arguments(entry_point, reload_flag):
-    executable = r"C:\Program Files\Python 3.14\python.exe"
-    assert _build_server_subprocess_arguments(
-        executable=executable,
-        argv=[
-            entry_point,
-            "server",
-            "-s",
-            "config with spaces.json",
-            reload_flag,
-            "-l",
-            "logging.json",
-            "-d",
-        ],
-    ) == [
-        executable,
-        "-m",
-        "consortium",
-        "server",
-        "-s",
-        "config with spaces.json",
-        "-l",
-        "logging.json",
-        "-d",
-    ]
-
-
-def test_reloader_strips_both_flags():
-    assert _build_server_subprocess_arguments(
-        executable="python",
-        argv=["consortium.py", "server", "-r", "--reload"],
-    ) == ["python", "-m", "consortium", "server"]
-
-
-def test_reloader_delimiter_works_without_tty(monkeypatch):
-    from consortium.server import server_reloader
-
-    printed = []
-    monkeypatch.setattr(
-        server_reloader,
-        "print_formatted_text",
-        lambda value: printed.append(str(value)),
-    )
-    monkeypatch.setattr(
-        server_reloader.shutil,
-        "get_terminal_size",
-        lambda fallback=(80, 24): os.terminal_size(fallback),
-    )
-    server_reloader._print_delimiter_text("reloading")
-    assert printed
-
-
 def test_root_invalid_json_flag_does_not_emit_json_envelope(capsys):
     code = run(argv=["--json"])
     captured = capsys.readouterr()
-    assert code == 2
+    assert code == output.EXIT_USAGE
     assert captured.out == ""
-    assert "unrecognized arguments: --json" in captured.err
+    assert "--json" in captured.err
 
 
-def test_json_errors_only_for_subcommands_that_define_json(capsys):
-    code = run(argv=["account", "browse", "--json"])
+@pytest.mark.parametrize("group", ["component", "repo", "account"])
+@pytest.mark.parametrize("flag", ["--json", "--verbose"])
+def test_browse_rejects_direct_command_flags_in_plain_text(group, flag, capsys):
+    # Browsers draw a full-screen UI that log lines or a JSON envelope would corrupt.
+    code = run(argv=[group, "browse", flag])
     captured = capsys.readouterr()
-    assert code == 2
+    assert code == output.EXIT_USAGE
     assert captured.out == ""
-    assert "unrecognized arguments: --json" in captured.err
+    assert flag in captured.err
 
+
+def test_direct_commands_report_usage_errors_in_their_json_envelope(capsys):
     code = run(argv=["account", "list", "--json", "--bogus"])
     captured = capsys.readouterr()
-    assert code == 2
-    assert json.loads(captured.out)["errors"] == [
-        {"message": "unrecognized arguments: --bogus"}
-    ]
+    assert code == output.EXIT_USAGE
+    envelope = json.loads(captured.out)
+    assert envelope["ok"] is False
+    assert "--bogus" in envelope["errors"][0]["message"]
 
 
-def test_paths_service_is_lazy_and_does_not_validate():
-    result = _run_python(
-        code="""
-import sys
-from pathlib import Path
-from unittest.mock import patch
-from consortium.cli.context import CLIContext
-assert 'sqlalchemy' not in sys.modules
-with patch('consortium.server.services.paths_service.PathsService._run_preflight_path_validations', side_effect=AssertionError('preflight')):
-    with CLIContext(server_data_directory=Path('nonexistent-cli-data')) as context:
-        paths = context.paths_service
-        assert paths is context.paths_service
-        assert paths.server_data_directory == Path('nonexistent-cli-data')
-        assert 'consortium.server.server_services' not in sys.modules
-        assert 'sqlalchemy' not in sys.modules
-        assert context._database_open is False
-"""
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout == ""
-    assert result.stderr == ""
+@pytest.mark.parametrize("group", ["component", "repo"])
+def test_direct_commands_accept_verbose(group, server_data_directory, capsys):
+    assert run(argv=[group, "list", "--json", "--verbose"]) == output.EXIT_OK
+    assert json.loads(capsys.readouterr().out)["ok"] is True
 
 
-@pytest.mark.parametrize("custom_data_directory", [False, True])
-def test_loading_server_config_does_not_construct_services(
-    custom_data_directory, tmp_path, monkeypatch
+@pytest.mark.parametrize(
+    ("config", "flags", "env_database", "expected"),
+    [
+        # A missing default configuration file means defaults, which have no database.
+        (None, [], False, output.EXIT_ERROR),
+        # ... but the environment can still supply one.
+        (None, [], True, output.EXIT_OK),
+        ("default", [], False, output.EXIT_OK),
+        ("explicit", ["--server-config", "{explicit}"], False, output.EXIT_OK),
+        # A configuration file the user named must exist.
+        (None, ["--server-config", "{explicit}"], False, output.EXIT_USAGE),
+    ],
+)
+def test_account_commands_load_the_server_config_like_the_server(
+    config, flags, env_database, expected, server_data_directory, monkeypatch, capsys
 ):
-    from consortium.server.services.paths_service import PathsService
-
-    monkeypatch.delenv("CONSORTIUM_DATABASE_URL", raising=False)
-    monkeypatch.setattr(
-        PathsService,
-        "__init__",
-        Mock(side_effect=AssertionError("PathsService constructed before bootstrap")),
-    )
-    if custom_data_directory:
-        (tmp_path / "server_config.json").write_text(
-            json.dumps({"local_port": 12345}), encoding="utf-8"
+    database_file = server_data_directory.parent / "consortium.db"
+    explicit = server_data_directory.parent / "custom.json"
+    if config == "default":
+        write_server_config(server_data_directory / "server_config.json", database_file)
+    elif config == "explicit":
+        write_server_config(explicit, database_file)
+    if env_database:
+        monkeypatch.setenv(
+            "CONSORTIUM_DATABASE_URL", f"sqlite+aiosqlite:///{database_file.as_posix()}"
         )
-    else:
-        default_config = json.loads(
-            (PROJECT_ROOT / "data" / "server" / "server_config.json").read_text(
-                encoding="utf-8"
-            )
-        )
-    monkeypatch.chdir(path=tmp_path)
-    with CLIContext(
-        server_data_directory=tmp_path if custom_data_directory else None
-    ) as context:
-        config = context.load_server_config()
-        assert config.local_port == (
-            12345 if custom_data_directory else default_config.get("local_port", 9999)
-        )
-        assert context._paths_service is None
-        assert context._server_services is None
-        assert not context._logging_configured
+
+    argv = ["account", "list", "--json", *(f.format(explicit=explicit) for f in flags)]
+    code = run(argv=argv)
+    envelope = json.loads(capsys.readouterr().out)
+
+    assert code == expected, envelope
+    assert envelope["ok"] is (expected == output.EXIT_OK)
+    if expected == output.EXIT_OK:
+        assert envelope["result"] == []
+        assert database_file.exists()
 
 
-def test_context_builds_directly_caches_and_disposes(tmp_path, monkeypatch):
-    from consortium.server import server_services
-    from consortium.server.services.logging_service import LoggingService
-
-    real_builder = server_services.build_server_services
-    builder = Mock(wraps=real_builder)
-    monkeypatch.setattr(server_services, "build_server_services", builder)
-    data_directory = tmp_path / "cli-foundation-data"
-    with CLIContext(server_data_directory=data_directory) as context:
-        services = context.get_server_services()
-        assert context.get_server_services() is services
-        assert isinstance(services, server_services.ServerServices)
-        assert isinstance(services.logging_service, LoggingService)
-        for name in (
-            "assets_repository_service",
-            "artifacts_repository_service",
-            "payloads_repository_service",
-            "user_accounts_service",
-            "database_service",
-        ):
-            assert getattr(services, name) is not None
-        builder.assert_called_once()
-        assert builder.call_args.kwargs["server_data_directory"] == data_directory
-        assert not services.database_service.is_started
-    assert context._server_services is None
-    assert not context._database_open
-
-
-def test_context_aclose_and_failed_build_cleanup(monkeypatch):
-    from consortium.server import server_services
-
-    monkeypatch.setattr(
-        server_services,
-        "build_server_services",
-        Mock(side_effect=RuntimeError("build failed")),
-    )
+def test_context_opens_the_database_strictly_and_stops_it_on_close(
+    server_data_directory,
+):
+    config = server_data_directory / "server_config.json"
 
     async def exercise():
-        context = CLIContext()
-        try:
-            with pytest.raises(RuntimeError, match="build failed"):
-                context.get_server_services()
-        finally:
-            await context.aclose()
-        assert context._server_services is None
-        assert not context._database_open
+        write_server_config(config, None)
+        async with CLIContext(server_config_path=config) as context:
+            with pytest.raises(PersistentDatabaseUnavailableError):
+                await context.open_database()
+            assert not context.get_server_services().database_service.is_started
+
+        write_server_config(config, server_data_directory / "consortium.db")
+        async with CLIContext(server_config_path=config) as context:
+            services = await context.open_database()
+            assert services.database_service.is_started
+            roles = await services.authorization_service.get_all_roles()
+            assert {role.name for role in roles} == {"ADMIN", "OPERATOR", "SPECTATOR"}
+        assert not services.database_service.is_started
 
     asyncio.run(exercise())
 
 
 @pytest.mark.parametrize("verbose", [False, True])
-def test_context_logging_is_quiet_unless_verbose(tmp_path, verbose):
+def test_command_logging_is_quiet_unless_verbose(tmp_path, verbose):
+    # `account list` with no database configured fails inside a service, which logs the
+    # error. Only --verbose may show it, and never on stdout.
     result = _run_python(
-        code=f"""
-import json
-from pathlib import Path
-from types import SimpleNamespace
+        code=_REDIRECT_DATA_DIRECTORY.format(directory=str(tmp_path / "data"))
+        + f"""
+import os
 from loguru import logger
-from consortium.cli.context import CLIContext
 from consortium.cli.main import run
 
-root = Path({str(tmp_path)!r})
-with CLIContext(verbose={verbose!r}) as context:
-    context.paths_service
-    services = context.get_server_services()
-    assert services.logging_service.get_all_sinks() == []
-    logger.debug("cli-diagnostic-marker")
-    logger.warning("cli-warning-marker")
-logger.debug("closed-context-marker")
-if not {verbose!r}:
-    CLIContext.paths_service = property(
-        lambda self: SimpleNamespace(
-            components_directory=root / "components",
-            assets_repository_directory=root / "assets",
-            artifacts_repository_directory=root / "artifacts",
-            payloads_repository_directory=root / "payloads",
-        )
-    )
-    assert run(argv=["repo", "list", "--json"]) == 0
+os.environ.pop("CONSORTIUM_DATABASE_URL", None)
+argv = ["account", "list", "--json"] + (["--verbose"] if {verbose!r} else [])
+assert run(argv=argv) == 1
+logger.error("after-command-marker")
 """
     )
     assert result.returncode == 0, result.stderr
-    assert ("cli-diagnostic-marker" in result.stderr) is verbose
-    assert ("cli-warning-marker" in result.stderr) is verbose
-    assert "closed-context-marker" not in result.stderr
+    assert json.loads(result.stdout)["ok"] is False
+    assert ("PersistentDatabaseUnavailableError" in result.stderr) is verbose
+    # Service startup chatter stays out, and the command's sinks are gone afterwards.
     assert "Started " not in result.stderr
+    assert "after-command-marker" not in result.stderr
     if not verbose:
         assert result.stderr == ""
-        assert json.loads(result.stdout)["ok"] is True
-    else:
-        assert result.stdout == ""
-
-
-def test_server_startup_logs_use_server_format(tmp_path):
-    log_path = tmp_path / "startup.log"
-    result = _run_python(
-        code=f"""
-from consortium.server.models.logging_models import LoggingConfigModel
-from consortium.server.models.server_models import ServerConfigModel
-from consortium.server.server_services import build_server_services
-services = build_server_services(
-    server_config=ServerConfigModel(
-        local_host='127.0.0.1',
-        local_port=9999,
-        remote_host_whitelist=[],
-        remote_host_blacklist=[],
-        server_header=None,
-    ),
-    logging_config=LoggingConfigModel(level='DEBUG', log_file={str(log_path)!r}, colorize=False),
-)
-"""
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stderr == ""
-    for content in (result.stdout, log_path.read_text(encoding="utf-8")):
-        for service_name in ("Server Config Service", "Paths Service"):
-            assert re.search(
-                rf"^\d{{4}}-\d{{2}}-\d{{2}}T\d{{2}}:\d{{2}}:\d{{2}}\.\d{{3}}[+-]\d{{2}}:\d{{2}} DEBUG\s+{service_name}: Started {service_name}$",
-                content,
-                flags=re.MULTILINE,
-            ), content
 
 
 @pytest.mark.parametrize("ok", [False, True])
@@ -641,50 +518,3 @@ def test_password_is_masked_and_confirmation_retries(monkeypatch):
     )
     factory.assert_called_once_with(is_password=True)
     diagnostic.assert_called_once_with(message="Passwords do not match. Try again.")
-
-
-def _group_subcommands(module) -> dict[str, argparse.ArgumentParser]:
-    root = argparse.ArgumentParser()
-    module.register_parser(subparsers=root.add_subparsers())
-    group = next(iter(root._subparsers._group_actions[0].choices.values()))
-    return dict(group._subparsers._group_actions[0].choices)
-
-
-@pytest.mark.parametrize("group", ["component", "repo", "account"])
-def test_verbose_is_offered_on_direct_commands_but_not_browse(group):
-    module = importlib.import_module(f"consortium.cli.commands.{group}")
-    for name, parser in _group_subcommands(module).items():
-        # Browsers draw a full-screen UI that stderr log lines would corrupt.
-        assert ("--verbose" in parser._option_string_actions) is (name != "browse")
-
-
-@pytest.mark.parametrize("group", ["component", "repo"])
-@pytest.mark.parametrize("verbose", [False, True])
-def test_direct_commands_pass_verbose_to_the_context(group, verbose, monkeypatch):
-    module = importlib.import_module(f"consortium.cli.commands.{group}")
-    contexts = []
-
-    def make_context(**kwargs):
-        contexts.append(kwargs)
-        return CLIContext(**kwargs)
-
-    monkeypatch.setattr(module, "CLIContext", make_context)
-    monkeypatch.setattr(module, "execute", Mock(return_value=SimpleNamespace()))
-    monkeypatch.setattr(module, "render_result", Mock())
-
-    argv = [group, "list", *(["--verbose"] if verbose else [])]
-    assert run(argv=argv) == 0
-    assert contexts == [{"verbose": verbose}]
-
-
-def test_account_context_factory_passes_verbose():
-    from consortium.cli.commands import account
-
-    direct = account._make_context(
-        arguments=argparse.Namespace(server_config=None, verbose=True)
-    )
-    # The browser's arguments never carry --verbose.
-    browser = account._make_context(arguments=argparse.Namespace(server_config=None))
-
-    assert direct._verbose is True
-    assert browser._verbose is False

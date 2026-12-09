@@ -1,4 +1,7 @@
 import io
+import pathlib
+import re
+import subprocess
 import sys
 
 import pytest
@@ -254,3 +257,44 @@ def test_configure_default_logging_writes_log_secrets_warning_to_log_file(tmp_pa
     service.remove_all_sinks()
 
     assert "log_secrets is enabled" in log_file.read_text(encoding="utf-8")
+
+
+def test_services_started_before_logging_is_configured_log_in_the_server_format(
+    tmp_path,
+):
+    # `build_server_services` constructs services that log as they start, before and
+    # while it configures logging. None of that may reach loguru's default stderr
+    # handler unformatted: every line must come out of the configured sinks, which
+    # start with the timestamp and level. A fresh interpreter keeps loguru's default
+    # handler in place, as it is when the server starts.
+    log_path = tmp_path / "startup.log"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"""
+from pathlib import Path
+from consortium.server.models.logging_models import LoggingConfigModel
+from consortium.server.models.server_models import ServerConfigModel
+from consortium.server.server_services import build_server_services
+build_server_services(
+    server_config=ServerConfigModel(),
+    logging_config=LoggingConfigModel(
+        level='DEBUG', log_file={str(log_path)!r}, colorize=False
+    ),
+    server_data_directory=Path({str(tmp_path / "data")!r}),
+)
+""",
+        ],
+        cwd=pathlib.Path(__file__).resolve().parents[2],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    for content in (result.stdout, log_path.read_text(encoding="utf-8")):
+        lines = content.splitlines()
+        assert any("Paths Service" in line for line in lines), content
+        for line in lines:
+            assert re.match(r"\d{4}-\d{2}-\d{2}T\S+ [A-Z]+\b", line), line
