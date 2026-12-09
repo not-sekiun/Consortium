@@ -5,7 +5,7 @@ from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from loguru import logger
 
-from consortium.framework._core.components.component_status import State
+from consortium.api.models.enums import State
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     InternalServerError,
     ServiceUnavailableError,

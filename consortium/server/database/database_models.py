@@ -6,9 +6,9 @@ from sqlalchemy import JSON, DateTime, Dialect, ForeignKey, String
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
 
+from consortium.api.models.enums import UserPermissions
 from consortium.server.models.role_models import RoleModel, RoleReferenceModel
 from consortium.server.models.user_account_models import UserAccountModel
-from consortium.server.objects.user_account_objects import UserPermissions
 
 
 class UTCDateTime(TypeDecorator[datetime]):

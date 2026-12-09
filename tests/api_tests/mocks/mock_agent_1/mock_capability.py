@@ -1,10 +1,10 @@
 import asyncio
 from datetime import datetime
 
+from consortium.api.models.enums import TaskState
 from consortium.framework.agents.agent_message_models import TaskLaunchMessageModel
 from consortium.framework.agents.agent_outcomes import Success
 from consortium.framework.agents.base_agent_capability import BaseAgentCapability
-from consortium.server.models.task_models import TaskState
 
 
 class MockCapability(BaseAgentCapability):

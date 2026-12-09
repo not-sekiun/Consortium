@@ -1,18 +1,10 @@
 from datetime import datetime
-from enum import StrEnum
 
 from pydantic import UUID4, BaseModel, JsonValue
 
-from consortium.framework._core.event_logging.event_log_models import EventLogModel
+from consortium.api.models.enums import TaskState
+from consortium.api.models.event_log_models import EventLogModel
 from consortium.server.models.error_models import ErrorModel
-
-
-class TaskState(StrEnum):
-    QUEUED = "QUEUED"
-    RUNNING = "RUNNING"
-    SUCCEEDED = "SUCCEEDED"
-    FAILED = "FAILED"
-    ERRORED = "ERRORED"
 
 
 class TaskStatusModel(BaseModel):

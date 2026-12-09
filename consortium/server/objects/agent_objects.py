@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, Any, get_type_hints
 from loguru import logger
 from pydantic import UUID4, BaseModel, JsonValue, ValidationError
 
+from consortium.api.models._time import utc_now
+from consortium.api.models.enums import AgentStatus
 from consortium.framework._core.components import State
 from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityExecutionError,
@@ -54,7 +56,6 @@ from consortium.server.exceptions.service_exceptions.repository_service_exceptio
 from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
     TaskNotFoundError,
 )
-from consortium.server.models.agent_models import AgentStatus
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.task_objects import Task, TaskState
 from consortium.server.objects.task_runtime import TaskRuntime
@@ -62,7 +63,6 @@ from consortium.server.utils import (
     generate_random_human_readable_name,
     normalize_uuid,
     run_async_background_task,
-    utc_now,
 )
 
 if TYPE_CHECKING:

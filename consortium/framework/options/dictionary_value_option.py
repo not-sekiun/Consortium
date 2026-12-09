@@ -4,6 +4,7 @@ from typing import get_type_hints
 
 from pydantic import BaseModel, JsonValue, ValidationError
 
+from consortium.api.models.enums import OptionType
 from consortium.framework._core.framework_exceptions.options_framework_exceptions import (
     InvalidOptionConfigurationParameterTypeError,
     OptionValueValidationError as OptionValueValidationFrameworkError,
@@ -18,7 +19,6 @@ from consortium.framework.options._option_argument_validators import (
     validate_validating_function_argument,
     validate_validating_regex_argument,
 )
-from consortium.framework.options.option_types import OptionType
 from consortium.framework.signal_exceptions.options_signal_exceptions import (
     OptionValueValidationError,
 )

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, final, get_type_hints
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
+from consortium.api.models._time import utc_now
 from consortium.framework._core.components import (
     ComponentLifeCycle,
     ComponentLifeCycleExceptions,
@@ -44,10 +45,7 @@ from consortium.framework.signal_exceptions import (
     _component_signal_exceptions as sig_excs,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.utils import (
-    generate_random_human_readable_name,
-    utc_now,
-)
+from consortium.server.utils import generate_random_human_readable_name
 
 if TYPE_CHECKING:
     # This is used for type checking BaseAgentGeneratorBuildStep another runtime import

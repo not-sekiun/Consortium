@@ -3,7 +3,7 @@ from typing import Any, Literal
 from fastapi import UploadFile
 from pydantic import UUID4, BaseModel, Field, JsonValue
 
-from consortium.server.objects.user_account_objects import UserPermissions
+from consortium.api.models.enums import UserPermissions
 
 
 class AgentTaskRequestBodyModel(BaseModel):

@@ -3,6 +3,7 @@ import uuid
 
 from loguru import logger
 
+from consortium.api.models.enums import UserPermissions
 from consortium.server.database.roles_database import RolesDatabase
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
@@ -17,7 +18,6 @@ from consortium.server.exceptions.service_exceptions.authorization_service_excep
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.models.role_models import RoleModel
-from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.utils import (
     canonicalize_uuid,
     log_and_propagate_error_on_service_method,

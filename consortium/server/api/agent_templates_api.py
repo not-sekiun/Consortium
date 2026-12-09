@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 from pydantic import UUID4
 
+from consortium.api.models.enums import UserPermissions
 from consortium.framework._core.framework_exceptions import (
     agent_templates_framework_exceptions,
 )
@@ -24,7 +25,6 @@ from consortium.server.models.union_response_models import (
     AgentTemplateOptionsValidationErrorResponse,
     RequestValidationErrorResponse,
 )
-from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.server_dependencies import (
     Services,
     requires,

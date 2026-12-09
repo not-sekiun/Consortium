@@ -4,11 +4,11 @@ import pytest
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 
+from consortium.api.models.enums import OptionType
 from consortium.client.interpreters.interact_agent_interpreter import (
     InteractAgentInterpreter,
 )
 from consortium.client.models.repl_state_model import ReplState
-from consortium.client.utils.options_utils import OptionType
 from tests.client_tests.conftest import connect_session, running, typed_input
 
 pytestmark = pytest.mark.anyio

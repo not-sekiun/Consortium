@@ -29,10 +29,10 @@ Example:
     ```
 """
 
+from consortium.api.models.enums import OptionType
 from consortium.framework.options.choice_value_option import ChoiceValueOption
 from consortium.framework.options.dictionary_value_option import DictionaryValueOption
 from consortium.framework.options.list_value_option import ListValueOption
-from consortium.framework.options.option_types import OptionType
 from consortium.framework.options.single_value_option import SingleValueOption
 from consortium.framework.options.toggleable_choices_value_option import (
     ToggleableChoicesValueOption,

@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import SecretStr, ValidationError
 from starlette.staticfiles import StaticFiles
 
-from consortium.framework._core.components.component_status import State
+from consortium.api.models.enums import State
 from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
     AppConfigurationFrozenError,
     AppInvalidPathError,

@@ -2,13 +2,13 @@ from fastapi import APIRouter
 from sqlalchemy.engine.url import make_url
 from sqlalchemy.exc import ArgumentError
 
+from consortium.api.models.enums import UserPermissions
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     ForbiddenError,
     InternalServerError,
     MethodNotAllowedError,
 )
 from consortium.server.models.server_models import ReleaseModel, ServerConfigModel
-from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.server_dependencies import Services, requires
 
 router = APIRouter(

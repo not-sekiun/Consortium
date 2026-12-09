@@ -1,15 +1,7 @@
-from enum import StrEnum
 from typing import Any
 
+from consortium.api.models.enums import OptionType
 from consortium.client.utils.printer_utils import print_warning
-
-
-class OptionType(StrEnum):
-    SINGLE_VALUE_OPTION = "SINGLE_VALUE_OPTION"
-    LIST_VALUE_OPTION = "LIST_VALUE_OPTION"
-    CHOICE_VALUE_OPTION = "CHOICE_VALUE_OPTION"
-    TOGGLEABLE_CHOICES_VALUE_OPTION = "TOGGLEABLE_CHOICES_VALUE_OPTION"
-    DICTIONARY_VALUE_OPTION = "DICTIONARY_VALUE_OPTION"
 
 
 def _parse_value_string_for_value_type_annotation(

@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from pydantic import UUID4
 
+from consortium.api.models.enums import UserPermissions
 from consortium.server.exceptions.api_exceptions import (
     user_accounts_api_exceptions as api_excs,
 )
@@ -31,7 +32,6 @@ from consortium.server.models.union_response_models import (
     UserAccountUpdateValidationErrorResponse,
 )
 from consortium.server.models.user_account_models import UserAccountModel
-from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.objects.user_objects import User
 from consortium.server.server_dependencies import (
     Services,

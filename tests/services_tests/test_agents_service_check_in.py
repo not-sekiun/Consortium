@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from consortium.framework.event_hooks.event_type import EventType
+from consortium.api.models.enums import EventType
 from consortium.server.services.agents_service import AgentsService
 from tests.services_tests.conftest import RecordingEventsService, flush_background_tasks
 

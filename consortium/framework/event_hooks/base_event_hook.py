@@ -5,6 +5,7 @@ import uuid
 from loguru import logger
 from pydantic import JsonValue
 
+from consortium.api.models.enums import EventType
 from consortium.framework._core.components import (
     ComponentMetadata,
     ComponentMetadataExceptions,
@@ -23,7 +24,6 @@ from consortium.framework._core.framework_exceptions.event_hooks_framework_excep
 )
 from consortium.framework._core.utils import resolve_component_filepath
 from consortium.framework.event_hooks._event import Event
-from consortium.framework.event_hooks.event_type import EventType
 
 
 class _EventHookMetadataModel(ComponentMetadataModel):

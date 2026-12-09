@@ -2,6 +2,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
+from consortium.api.models.enums import UserPermissions
 from consortium.cli.context import CLIContext
 from consortium.cli.output import CLIOperationError, CLIUsageError
 from consortium.server.exceptions.service_exceptions.authorization_service_exceptions import (
@@ -12,7 +13,6 @@ from consortium.server.exceptions.service_exceptions.base_service_exception impo
     BaseServiceError,
 )
 from consortium.server.models.role_models import RoleModel
-from consortium.server.objects.user_account_objects import UserPermissions
 from consortium.server.server_services import ServerServices
 
 

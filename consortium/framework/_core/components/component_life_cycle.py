@@ -3,7 +3,8 @@ import asyncio
 import enum
 from dataclasses import dataclass
 
-from consortium.framework._core.components.component_status import State, Status
+from consortium.api.models.enums import State
+from consortium.framework._core.components.component_status import Status
 from consortium.framework._core.framework_exceptions import (
     components_framework_exceptions as frmwrk_excs,
 )
