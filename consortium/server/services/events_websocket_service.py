@@ -1,21 +1,26 @@
 import asyncio
 import json
-from enum import StrEnum
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 from fastapi import WebSocket, WebSocketDisconnect, status
 from loguru import logger
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    TypeAdapter,
-    ValidationError,
-    field_validator,
-)
-from pydantic_core import ErrorDetails, PydanticCustomError
+from pydantic import JsonValue, TypeAdapter, ValidationError
+from pydantic_core import ErrorDetails
 
 from consortium.api.models.enums import EventType, UserPermissions
+from consortium.api.models.event_models import (
+    ClientActionMessageModel,
+    ErrorResponseMessageModel,
+    EventMessageModel,
+    EventsWebsocketErrorCode,
+    EventsWebsocketErrorModel,
+    GetAllEventsActionMessageModel,
+    GetSubscribedEventsActionMessageModel,
+    GetUnsubscribedEventsActionMessageModel,
+    SubscribeActionMessageModel,
+    SuccessResponseMessageModel,
+    UnsubscribeActionMessageModel,
+)
 from consortium.framework._core.utils import _format_validation_error_location
 from consortium.framework.event_hooks._event import Event
 from consortium.server.models.logging_models import LoggerType
@@ -28,64 +33,13 @@ if TYPE_CHECKING:
     from consortium.server.services.users_service import UsersService
 
 
-# Wire contract for client action messages over the events websocket. Unknown fields are
-# forbidden so actions that take no `events` field reject unexpected payload keys.
-class _BaseClientActionMessage(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
-# Event strings stay unvalidated here so unknown event types return per-event errors.
-class _EventsActionMessage(_BaseClientActionMessage):
-    events: list[str]
-
-    @field_validator("events")
-    @classmethod
-    def validate_unique_events(cls, events: list[str]) -> list[str]:
-        if len(events) != len(set(events)):
-            raise PydanticCustomError(
-                "duplicate_event_types",
-                "Event types must not contain duplicates",
-            )
-        return events
-
-
-class _SubscribeActionMessage(_EventsActionMessage):
-    action: Literal["subscribe"]
-
-
-class _UnsubscribeActionMessage(_EventsActionMessage):
-    action: Literal["unsubscribe"]
-
-
-class _GetSubscribedEventsActionMessage(_BaseClientActionMessage):
-    action: Literal["get_subscribed_events"]
-
-
-class _GetUnsubscribedEventsActionMessage(_BaseClientActionMessage):
-    action: Literal["get_unsubscribed_events"]
-
-
-class _GetAllEventsActionMessage(_BaseClientActionMessage):
-    action: Literal["get_all_events"]
-
-
-_ClientActionMessage = Annotated[
-    _SubscribeActionMessage
-    | _UnsubscribeActionMessage
-    | _GetSubscribedEventsActionMessage
-    | _GetUnsubscribedEventsActionMessage
-    | _GetAllEventsActionMessage,
-    Field(discriminator="action"),
-]
-
-_client_action_message_adapter: TypeAdapter[_ClientActionMessage] = TypeAdapter(
-    _ClientActionMessage,
+_client_action_message_adapter: TypeAdapter[ClientActionMessageModel] = TypeAdapter(
+    ClientActionMessageModel,
 )
 
-
-class _ErrorResponseErrorCodes(StrEnum):
-    INVALID_MESSAGE_FORMAT_ERROR = "INVALID_MESSAGE_FORMAT_ERROR"
-    INVALID_EVENT_TYPE_ERROR = "INVALID_EVENT_TYPE_ERROR"
+type _ServerFrame = (
+    EventMessageModel | SuccessResponseMessageModel | ErrorResponseMessageModel
+)
 
 
 class _ConnectionRevoked(Exception):
@@ -94,36 +48,28 @@ class _ConnectionRevoked(Exception):
 
 def _success_response(
     message: str,
-    data: Any | None = None,
-) -> dict[str, Any]:
-    return {
-        "type": "response",
-        "success": True,
-        "message": message,
-        "data": data,
-    }
+    data: list[EventType] | None = None,
+) -> SuccessResponseMessageModel:
+    return SuccessResponseMessageModel(
+        type="response",
+        success=True,
+        message=message,
+        data=data,
+    )
 
 
 def _error_item(
-    code: _ErrorResponseErrorCodes,
+    code: EventsWebsocketErrorCode,
     message: str,
-    detail: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    return {
-        "code": code,
-        "message": message,
-        "detail": detail,
-    }
+    detail: dict[str, JsonValue] | None = None,
+) -> EventsWebsocketErrorModel:
+    return EventsWebsocketErrorModel(code=code, message=message, detail=detail)
 
 
 def _errors_response(
-    errors: list[dict[str, Any]],
-) -> dict[str, Any]:
-    return {
-        "type": "response",
-        "success": False,
-        "errors": errors,
-    }
+    errors: list[EventsWebsocketErrorModel],
+) -> ErrorResponseMessageModel:
+    return ErrorResponseMessageModel(type="response", success=False, errors=errors)
 
 
 def _format_validation_error_cause(error: ErrorDetails) -> str:
@@ -137,15 +83,17 @@ def _format_validation_error_cause(error: ErrorDetails) -> str:
 
 def _validation_error_response(
     validation_error: ValidationError,
-) -> dict[str, Any]:
+) -> ErrorResponseMessageModel:
     errors = validation_error.errors()
     causes = " ".join(_format_validation_error_cause(error=error) for error in errors)
     return _errors_response(
         errors=[
             _error_item(
-                code=_ErrorResponseErrorCodes.INVALID_MESSAGE_FORMAT_ERROR,
+                code=EventsWebsocketErrorCode.INVALID_MESSAGE_FORMAT_ERROR,
                 message=f"Failed to process the client's action message. {causes}",
-                detail={"validation_errors": errors},
+                # Round-trip through JSON so locations become lists and any non-JSON
+                # context values are stringified, as the frame will carry them.
+                detail={"validation_errors": json.loads(validation_error.json())},
             ),
         ],
     )
@@ -154,7 +102,7 @@ def _validation_error_response(
 _INVALID_JSON_RESPONSE = _errors_response(
     errors=[
         _error_item(
-            code=_ErrorResponseErrorCodes.INVALID_MESSAGE_FORMAT_ERROR,
+            code=EventsWebsocketErrorCode.INVALID_MESSAGE_FORMAT_ERROR,
             message=(
                 "Failed to process the client's action message. The "
                 "message must be a text frame containing valid JSON."
@@ -167,11 +115,11 @@ _INVALID_JSON_RESPONSE = _errors_response(
 def _validate_event_types(
     events: list[str],
     action_verb: str,
-) -> list[dict[str, Any]]:
+) -> list[EventsWebsocketErrorModel]:
     possible_events = set(EventType)
     return [
         _error_item(
-            code=_ErrorResponseErrorCodes.INVALID_EVENT_TYPE_ERROR,
+            code=EventsWebsocketErrorCode.INVALID_EVENT_TYPE_ERROR,
             message=(
                 f"Failed to {action_verb} event. The provided event "
                 f"type '{event}' does not exist."
@@ -204,7 +152,7 @@ class _EventsWebsocketHandler:
         self._logger = service_logger
         # Unbounded by design: a client that stops reading will grow this queue in
         # memory rather than blocking event publishers.
-        self._outbox: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self._outbox: asyncio.Queue[_ServerFrame] = asyncio.Queue()
 
     def _is_authorized(self) -> bool:
         return self._users_service.has_active_session(
@@ -236,14 +184,15 @@ class _EventsWebsocketHandler:
         return list(set(all_events) - set(subscribed_events))
 
     # Registered with EventsService. Runs on the publisher's task, so it only enqueues
-    # and never touches the websocket directly.
+    # and never touches the websocket directly. An event whose data is not JSON fails
+    # validation here, which the events service isolates to this handler.
     def _enqueue_event(self, event: Event) -> None:
-        self._outbox.put_nowait({"type": "event", **event.to_json()})
+        self._outbox.put_nowait(EventMessageModel(type="event", **event.to_json()))
 
     def _handle_subscribe_action(
         self,
-        action_message: _SubscribeActionMessage,
-    ) -> dict[str, Any]:
+        action_message: SubscribeActionMessageModel,
+    ) -> _ServerFrame:
         errors = _validate_event_types(
             events=action_message.events,
             action_verb="subscribe to",
@@ -264,8 +213,8 @@ class _EventsWebsocketHandler:
 
     def _handle_unsubscribe_action(
         self,
-        action_message: _UnsubscribeActionMessage,
-    ) -> dict[str, Any]:
+        action_message: UnsubscribeActionMessageModel,
+    ) -> _ServerFrame:
         errors = _validate_event_types(
             events=action_message.events,
             action_verb="unsubscribe from",
@@ -284,7 +233,7 @@ class _EventsWebsocketHandler:
             message="Successfully unsubscribed from the provided events.",
         )
 
-    def _handle_action(self, raw_action_message: Any) -> dict[str, Any]:
+    def _handle_action(self, raw_action_message: Any) -> _ServerFrame:
         try:
             action_message = _client_action_message_adapter.validate_python(
                 raw_action_message,
@@ -293,24 +242,24 @@ class _EventsWebsocketHandler:
             return _validation_error_response(validation_error=exc)
 
         match action_message:
-            case _GetAllEventsActionMessage():
+            case GetAllEventsActionMessageModel():
                 return _success_response(
                     message="Successfully retrieved all events.",
                     data=self._events_service.get_all_event_types(),
                 )
-            case _GetSubscribedEventsActionMessage():
+            case GetSubscribedEventsActionMessageModel():
                 return _success_response(
                     message="Successfully retrieved subscribed events.",
                     data=self._get_subscribed_events(),
                 )
-            case _GetUnsubscribedEventsActionMessage():
+            case GetUnsubscribedEventsActionMessageModel():
                 return _success_response(
                     message="Successfully retrieved unsubscribed events.",
                     data=self._get_unsubscribed_events(),
                 )
-            case _SubscribeActionMessage():
+            case SubscribeActionMessageModel():
                 return self._handle_subscribe_action(action_message=action_message)
-            case _UnsubscribeActionMessage():
+            case UnsubscribeActionMessageModel():
                 return self._handle_unsubscribe_action(action_message=action_message)
             case _:
                 raise AssertionError(
@@ -330,7 +279,7 @@ class _EventsWebsocketHandler:
             frame = await self._outbox.get()
             if not self._is_authorized():
                 raise _ConnectionRevoked
-            await self._websocket.send_json(frame)
+            await self._websocket.send_json(frame.model_dump(mode="json"))
 
     async def _read_loop(self) -> None:
         while True:

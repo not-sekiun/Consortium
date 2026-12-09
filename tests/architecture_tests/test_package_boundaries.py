@@ -192,9 +192,13 @@ def _is_module_or_submodule(module: str, prefix: str) -> bool:
 
 
 def test_api_models_boundary():
-    """consortium.api.models may only import stdlib, pydantic, and consortium.api.models."""
+    """consortium.api.models may only import stdlib, pydantic, and consortium.api.models.
+
+    pydantic_core counts as pydantic: it is pydantic's own required core, and it is where
+    `PydanticCustomError` (for custom validation error types) lives.
+    """
     models_dir = CONSORTIUM_ROOT / "api" / "models"
-    allowed_top_level = set(sys.stdlib_module_names) | {"pydantic"}
+    allowed_top_level = set(sys.stdlib_module_names) | {"pydantic", "pydantic_core"}
 
     violations: list[str] = []
     for edge in _collect_imports(models_dir):
@@ -216,6 +220,7 @@ def test_api_package_boundary():
     api_dir = CONSORTIUM_ROOT / "api"
     allowed_top_level = set(sys.stdlib_module_names) | {
         "pydantic",
+        "pydantic_core",
         "aiohttp",
         "websockets",
         "loguru",
