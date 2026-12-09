@@ -2,7 +2,7 @@ import io
 
 import pytest
 
-from consortium.server.models.repository_models import (
+from consortium.api.models.repository_models import (
     ArtifactModel,
     AssetModel,
     PayloadModel,

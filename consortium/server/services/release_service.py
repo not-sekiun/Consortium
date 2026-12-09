@@ -10,7 +10,7 @@ from consortium.server.exceptions.service_exceptions.release_service_exceptions 
     ReleaseFileSchemaError,
     ReleaseFileSystemError,
 )
-from consortium.server.models.server_models import ReleaseModel
+from consortium.server.models.server_models import ReleaseFileModel
 from consortium.server.utils import format_validation_error, wrap_filesystem_errors
 
 
@@ -25,7 +25,7 @@ class ReleaseService:
         return "ReleaseService()"
 
     @cached_property
-    def release(self) -> ReleaseModel:
+    def release(self) -> ReleaseFileModel:
         """Loads and returns the release information from the release JSON file.
 
         The result is cached after the first access so the file is only read once.
@@ -44,7 +44,7 @@ class ReleaseService:
             ReleaseFileJSONError: If the release JSON file does not contain valid
                 JSON.
             ReleaseFileSchemaError: If the parsed JSON does not match the
-                `ReleaseModel` schema.
+                `ReleaseFileModel` schema.
         """
         with wrap_filesystem_errors(
             ReleaseFileSystemError,
@@ -69,7 +69,7 @@ class ReleaseService:
             ) from exc
 
         try:
-            return ReleaseModel.model_validate(parsed_json)
+            return ReleaseFileModel.model_validate(parsed_json)
         except ValidationError as exc:
             raise ReleaseFileSchemaError(
                 path=str(self._release_json_file),

@@ -19,6 +19,12 @@ from fastapi.responses import FileResponse
 from pydantic import UUID4
 from starlette.background import BackgroundTask
 
+from consortium.api.models.repository_models import (
+    RepositoryResourceModel,
+)
+from consortium.api.models.request_body_models import (
+    UpdateRepositoryResourceRequestBodyModel,
+)
 from consortium.server.exceptions.api_exceptions import (
     repository_api_exceptions as api_excs,
 )
@@ -28,13 +34,7 @@ from consortium.server.exceptions.object_exceptions import (
 from consortium.server.exceptions.service_exceptions import (
     repository_service_exceptions as svc_excs,
 )
-from consortium.server.models.repository_models import (
-    RepositoryResourceModel,
-)
-from consortium.server.models.request_body_models import (
-    UpdateRepositoryResourceRequestBodyModel,
-    UploadAssetRequestBodyModel,
-)
+from consortium.server.models.request_body_models import UploadAssetRequestBodyModel
 from consortium.server.objects.user_objects import User
 from consortium.server.server_dependencies import (
     Services,

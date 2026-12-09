@@ -2,6 +2,7 @@ from fastapi import APIRouter
 from fastapi.responses import FileResponse
 
 from consortium.api.models.enums import UserPermissions
+from consortium.api.models.repository_models import PayloadModel
 from consortium.server.api.repository_apis._repository_api_factory import (
     create_delete_resource_by_resource_id_endpoint,
     create_download_resource_by_resource_id_endpoint,
@@ -23,7 +24,6 @@ from consortium.server.exceptions.api_exceptions.pydantic_validation_api_excepti
 from consortium.server.exceptions.service_exceptions import (
     repository_service_exceptions as svc_excs,
 )
-from consortium.server.models.repository_models import PayloadModel
 from consortium.server.models.union_response_models import (
     RepositoryDownloadServerErrorResponse,
     RequestValidationErrorResponse,

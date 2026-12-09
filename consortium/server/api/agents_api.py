@@ -5,6 +5,10 @@ from consortium.api.models.agent_models import (
     AgentModel,
 )
 from consortium.api.models.enums import UserPermissions
+from consortium.api.models.request_body_models import (
+    AgentTaskRequestBodyModel,
+    UpdateAgentRequestBodyModel,
+)
 from consortium.api.models.task_models import TaskModel
 from consortium.server.exceptions.api_exceptions import (
     agents_api_exceptions as api_excs,
@@ -19,10 +23,6 @@ from consortium.server.exceptions.object_exceptions import (
 )
 from consortium.server.exceptions.service_exceptions import (
     agents_service_exceptions as svc_excs,
-)
-from consortium.server.models.request_body_models import (
-    AgentTaskRequestBodyModel,
-    UpdateAgentRequestBodyModel,
 )
 from consortium.server.models.union_response_models import (
     AgentTaskingValidationErrorResponse,
