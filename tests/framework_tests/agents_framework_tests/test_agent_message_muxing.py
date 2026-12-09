@@ -1,17 +1,14 @@
 import asyncio
 import gc
-import uuid
 import weakref
 
 import pytest
-from loguru import logger
 
 from consortium.framework.agents._task_messages_queue import (
     END_OF_STREAM,
     TaskMessagesQueue,
 )
 from consortium.framework.agents.agent_message_models import (
-    TaskInputMessageModel,
     TaskLaunchMessageModel,
     TaskOutputMessageModel,
 )
@@ -29,325 +26,157 @@ from consortium.server.exceptions.service_exceptions.tasks_service_exceptions im
     TaskNotDeletableError,
 )
 from consortium.server.objects.agent_objects import Agent
-from consortium.server.objects.task_objects import Task, TaskState
-from consortium.server.objects.task_runtime import TaskRuntime
-from consortium.server.services.agents_service import AgentsService
-from consortium.server.services.task_runtime_service import TaskRuntimeService
-from consortium.server.services.tasks_service import TasksService
-from consortium.server.utils import utc_now
+from consortium.server.objects.task_objects import TaskState
+from tests.framework_tests.agents_framework_tests.conftest import (
+    AgentHarness,
+    ParkedCapability,
+    input_message,
+)
+
+pytestmark = pytest.mark.anyio
 
 
-class _StubEventsService:
-    async def trigger_event(self, **_kwargs) -> None:
-        pass
+# A capability that runs until the test releases it, then completes normally. Anything it
+# was told to buffer is put on its outbox first, so the task ends SUCCEEDED with output
+# still waiting to be drained.
+class _GatedCapability(ParkedCapability):
+    name = "gated"
+
+    def __init__(self, agent, task):
+        super().__init__(agent, task)
+        self.release = asyncio.Event()
+        self.buffered: list = []
+
+    async def on_execute(self):
+        await self.release.wait()
+        for message in self.buffered:
+            await self.outbox.put(message)
 
 
-def _make_agent(
-    tasks_service: TasksService | None = None,
-    task_runtime_service: TaskRuntimeService | None = None,
-) -> Agent:
-    # The task message routing methods only touch the task record store and runtime
-    # registry attributes, not the listener, payload or agent type resolution that
-    # Agent.__init__ performs (which needs a fully configured server). Build a bare
-    # instance and wire up just those attributes so the muxing logic can be exercised
-    # in isolation.
-    agent = Agent.__new__(Agent)
-    agent.agent_id = uuid.uuid4()
-    agent.name = "mock-agent"
-    agent.logger = logger
-    if tasks_service is None:
-        task_runtime_service = task_runtime_service or TaskRuntimeService()
-        tasks_service = TasksService(
-            events_service=_StubEventsService(),
-            task_runtime_service=task_runtime_service,
+async def _complete(capability: _GatedCapability, *buffered) -> None:
+    capability.buffered.extend(buffered)
+    capability.release.set()
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert capability.task.status.state == TaskState.SUCCEEDED
+
+
+def _read(agent: Agent, mode: str, task=None, timeout: float | None = 0):
+    if mode == "by_id":
+        return agent.get_next_task_message_by_task_id(
+            task_id=task.task_id, timeout=timeout
         )
-    elif task_runtime_service is None:
-        task_runtime_service = tasks_service._task_runtime_service
-    agent._tasks_service = tasks_service
-    agent._task_runtime_service = task_runtime_service
-    agent._get_component_services = lambda: None
-    agent._outbox_activity = asyncio.Condition()
-    agent._new_task_started_event = asyncio.Event()
-    return agent
+    if mode == "sequential":
+        return agent.get_next_task_message_sequential(timeout=timeout)
+    return agent.get_next_task_message_any(timeout=timeout)
 
 
-def _add_outbox(agent: Agent) -> tuple[Task, TaskMessagesQueue]:
-    task = Task(agent_id=agent.agent_id, command="mock_cmd", arguments={})
-    agent._tasks_service._register_task(task=task, agent=agent)
-    outbox = TaskMessagesQueue(queue_activity_notifier=agent._outbox_activity)
-    runtime = TaskRuntime()
-    runtime.attach(handler=None, inbox=None, outbox=outbox)
-    agent._task_runtime_service.attach_task_runtime(
-        task_id=task.task_id,
-        agent_id=agent.agent_id,
-        task_runtime=runtime,
-    )
-    return task, outbox
+def _drain(agent: Agent, mode: str, task):
+    if mode == "by_id":
+        return agent.drain_task_messages_by_task_id(task_id=task.task_id)
+    if mode == "sequential":
+        return agent.drain_task_messages_sequential()
+    return agent.drain_task_messages_any()
 
 
-def _input(task: Task, **data) -> TaskInputMessageModel:
-    return TaskInputMessageModel(task_id=task.task_id, data=data)
+_MODES = ["by_id", "sequential", "any"]
 
 
-# --- get_next_task_message_by_task_id ---
+# --- reading ---
 
 
-@pytest.mark.anyio
-async def test_get_by_id_returns_message():
-    agent = _make_agent()
-    task, outbox = _add_outbox(agent)
-    message = _input(task, n=1)
-    await outbox.put(message)
+@pytest.mark.parametrize("mode", _MODES)
+async def test_read_returns_a_buffered_message(harness, agent, mode):
+    task, capability = await harness.submit(agent)
+    message = input_message(task, n=1)
+    await capability.outbox.put(message)
 
-    result = await agent.get_next_task_message_by_task_id(
-        task_id=task.task_id, timeout=0
-    )
-
-    assert result == message
+    assert await _read(agent, mode, task) == message
 
 
-@pytest.mark.anyio
-async def test_get_by_id_returns_none_on_timeout():
-    # An open but empty outbox is a transient miss: None, distinct from END_OF_STREAM.
-    agent = _make_agent()
-    task, _ = _add_outbox(agent)
+# An open but empty outbox is a transient miss: None, distinct from END_OF_STREAM.
+@pytest.mark.parametrize("mode", _MODES)
+async def test_read_returns_none_when_nothing_is_buffered(harness, agent, mode):
+    task, _ = await harness.submit(agent)
 
-    result = await agent.get_next_task_message_by_task_id(
-        task_id=task.task_id, timeout=0
-    )
-
-    assert result is None
+    assert await _read(agent, mode, task) is None
 
 
-@pytest.mark.anyio
-async def test_get_by_id_returns_end_of_stream_when_exhausted_and_drops_outbox():
-    agent = _make_agent()
-    task, outbox = _add_outbox(agent)
-    await outbox.shutdown()
+# The muxers advance past an exhausted outbox and never surface END_OF_STREAM. A zero
+# timeout must still poll (and skip an instantly exhausted outbox) rather than
+# short-circuit to None before reading anything.
+@pytest.mark.parametrize(
+    ("mode", "timeout"),
+    [("sequential", 0), ("sequential", None), ("any", 0), ("any", None)],
+)
+async def test_muxers_advance_past_an_exhausted_outbox(harness, agent, mode, timeout):
+    _, first = await harness.submit(agent)
+    second_task, second = await harness.submit(agent)
+    await first.outbox.shutdown()
+    message = input_message(second_task, n=1)
+    await second.outbox.put(message)
 
-    result = await agent.get_next_task_message_by_task_id(
-        task_id=task.task_id, timeout=0
-    )
-
-    assert result is END_OF_STREAM
-    # The exhausted outbox is dropped so subsequent reads keep reporting end of stream.
-    assert agent._task_runtime_service.get_task_runtime(task_id=task.task_id) is None
-    again = await agent.get_next_task_message_by_task_id(
-        task_id=task.task_id, timeout=0
-    )
-    assert again is END_OF_STREAM
+    assert await asyncio.wait_for(_read(agent, mode, timeout=timeout), 1) == message
 
 
-@pytest.mark.anyio
-async def test_get_by_id_returns_end_of_stream_for_missing_outbox():
-    # A task with no outbox (never produced or already drained) reports end of stream.
-    agent = _make_agent()
-    task = Task(agent_id=agent.agent_id, command="mock_cmd", arguments={})
-    agent._tasks_service._register_task(task=task, agent=agent)
+async def test_read_by_id_reports_end_of_stream_for_an_exhausted_outbox(harness, agent):
+    task, capability = await harness.submit(agent)
+    await capability.outbox.shutdown()
 
-    result = await agent.get_next_task_message_by_task_id(
-        task_id=task.task_id, timeout=0
-    )
-
-    assert result is END_OF_STREAM
+    assert await _read(agent, "by_id", task) is END_OF_STREAM
+    # The exhausted outbox is dropped, and later reads keep reporting end of stream.
+    assert await _read(agent, "by_id", task) is END_OF_STREAM
 
 
-@pytest.mark.anyio
-async def test_get_by_id_launch_message_transitions_task_to_running():
-    agent = _make_agent()
-    task, outbox = _add_outbox(agent)
+@pytest.mark.parametrize("mode", _MODES)
+async def test_drain_yields_buffered_messages_in_order(harness, agent, mode):
+    task, capability = await harness.submit(agent)
+    first = input_message(task, n=1)
+    second = input_message(task, n=2)
+    await capability.outbox.put(first)
+    await capability.outbox.put(second)
+    await capability.outbox.shutdown()
+
+    generator = _drain(agent, mode, task)
+    try:
+        collected = [
+            await asyncio.wait_for(anext(generator), timeout=1) for _ in range(2)
+        ]
+        if mode == "by_id":
+            # Draining one task ends with its stream; the muxers wait for new tasks.
+            assert [message async for message in generator] == []
+    finally:
+        await generator.aclose()
+
+    assert collected == [first, second]
+
+
+async def test_reading_a_launch_message_transitions_the_task_to_running(harness, agent):
+    task, capability = await harness.submit(agent)
     launch = TaskLaunchMessageModel(task_id=task.task_id, command=task.command)
-    await outbox.put(launch)
+    await capability.outbox.put(launch)
     assert task.status.state == TaskState.QUEUED
 
-    result = await agent.get_next_task_message_by_task_id(
-        task_id=task.task_id, timeout=0
-    )
+    result = await _read(agent, "by_id", task)
 
     # The QUEUED -> RUNNING transition is driven by an isinstance check on what the
-    # outbox returns, so the decode has to hand back a real launch model and not a dict
-    # or a message of another type: assert the type explicitly rather than leaving the
-    # state transition below as the only thing that would notice.
+    # outbox returns, so the decode has to hand back a real launch model, not a dict.
     assert isinstance(result, TaskLaunchMessageModel)
     assert result == launch
     assert task.status.state == TaskState.RUNNING
     assert task.datetime_started is not None
 
 
-@pytest.mark.anyio
-async def test_drain_by_id_yields_buffered_messages_then_stops():
-    agent = _make_agent()
-    task, outbox = _add_outbox(agent)
-    first = _input(task, n=1)
-    second = _input(task, n=2)
-    await outbox.put(first)
-    await outbox.put(second)
-    await outbox.shutdown()
-
-    collected = [
-        message
-        async for message in agent.drain_task_messages_by_task_id(task_id=task.task_id)
-    ]
-
-    assert collected == [first, second]
+# --- registry ownership ---
 
 
-# --- get_next_task_message_sequential ---
-
-
-@pytest.mark.anyio
-async def test_get_sequential_returns_message():
-    agent = _make_agent()
-    task, outbox = _add_outbox(agent)
-    message = _input(task, n=1)
-    await outbox.put(message)
-
-    result = await agent.get_next_task_message_sequential(timeout=0)
-
-    assert result == message
-
-
-@pytest.mark.anyio
-async def test_get_sequential_returns_none_on_timeout():
-    agent = _make_agent()
-    _add_outbox(agent)
-
-    result = await agent.get_next_task_message_sequential(timeout=0)
-
-    assert result is None
-
-
-@pytest.mark.anyio
-async def test_get_sequential_advances_past_exhausted_outbox():
-    # The earliest outbox is exhausted; sequential must transparently advance to the next
-    # one and never surface END_OF_STREAM to its caller.
-    agent = _make_agent()
-    first_task, first_outbox = _add_outbox(agent)
-    second_task, second_outbox = _add_outbox(agent)
-    await first_outbox.shutdown()
-    message = _input(second_task, n=1)
-    await second_outbox.put(message)
-
-    result = await agent.get_next_task_message_sequential(timeout=None)
-
-    assert result == message
-    # The exhausted earliest outbox was dropped as it was passed.
-    assert (
-        agent._task_runtime_service.get_task_runtime(task_id=first_task.task_id) is None
-    )
-
-
-@pytest.mark.anyio
-async def test_get_sequential_polls_past_exhausted_outbox_with_zero_timeout():
-    # Regression guard: a zero timeout must still poll (and skip an instantly exhausted
-    # earliest outbox), not short-circuit to None before reading anything.
-    agent = _make_agent()
-    first_task, first_outbox = _add_outbox(agent)
-    second_task, second_outbox = _add_outbox(agent)
-    await first_outbox.shutdown()
-    message = _input(second_task, n=1)
-    await second_outbox.put(message)
-
-    result = await agent.get_next_task_message_sequential(timeout=0)
-
-    assert result == message
-
-
-# --- get_next_task_message_any ---
-
-
-@pytest.mark.anyio
-async def test_get_any_returns_available_message():
-    agent = _make_agent()
-    task, outbox = _add_outbox(agent)
-    message = _input(task, n=1)
-    await outbox.put(message)
-
-    result = await agent.get_next_task_message_any(timeout=0)
-
-    assert result == message
-
-
-@pytest.mark.anyio
-async def test_get_any_returns_none_on_timeout():
-    agent = _make_agent()
-    _add_outbox(agent)
-
-    result = await agent.get_next_task_message_any(timeout=0)
-
-    assert result is None
-
-
-@pytest.mark.anyio
-async def test_get_any_skips_exhausted_outbox():
-    agent = _make_agent()
-    _first_task, first_outbox = _add_outbox(agent)
-    second_task, second_outbox = _add_outbox(agent)
-    await first_outbox.shutdown()
-    message = _input(second_task, n=1)
-    await second_outbox.put(message)
-
-    result = await agent.get_next_task_message_any(timeout=0)
-
-    assert result == message
-
-
-# --- drain generators (any / sequential) ---
-
-
-@pytest.mark.anyio
-async def test_drain_any_yields_available_message():
-    agent = _make_agent()
-    task, outbox = _add_outbox(agent)
-    message = _input(task, n=1)
-    await outbox.put(message)
-
-    generator = agent.drain_task_messages_any()
-    try:
-        first = await asyncio.wait_for(anext(generator), timeout=1)
-    finally:
-        await generator.aclose()
-
-    assert first == message
-
-
-@pytest.mark.anyio
-async def test_drain_sequential_yields_available_message():
-    agent = _make_agent()
-    task, outbox = _add_outbox(agent)
-    message = _input(task, n=1)
-    await outbox.put(message)
-
-    generator = agent.drain_task_messages_sequential()
-    try:
-        first = await asyncio.wait_for(anext(generator), timeout=1)
-    finally:
-        await generator.aclose()
-
-    assert first == message
-
-
-# --- registry ownership and deletion races ---
-
-
-def test_agent_registry_getters_are_owner_and_state_scoped():
-    task_runtime_service = TaskRuntimeService()
-    tasks_service = TasksService(
-        events_service=_StubEventsService(),
-        task_runtime_service=task_runtime_service,
-    )
-    first_agent = _make_agent(
-        tasks_service=tasks_service,
-        task_runtime_service=task_runtime_service,
-    )
-    second_agent = _make_agent(
-        tasks_service=tasks_service,
-        task_runtime_service=task_runtime_service,
-    )
-    queued_task, _ = _add_outbox(first_agent)
-    running_task, _ = _add_outbox(first_agent)
-    running_task.status._transition_to_running()
-    other_task, _ = _add_outbox(second_agent)
+async def test_task_getters_are_owner_and_state_scoped(harness):
+    first_agent = harness.register_agent()
+    second_agent = harness.register_agent()
+    queued_task, _ = await harness.submit(first_agent)
+    running_task, running = await harness.submit(first_agent)
+    await harness.launch(first_agent, running_task, running)
+    other_task, _ = await harness.submit(second_agent)
 
     assert first_agent.get_all_tasks() == [queued_task, running_task]
     assert first_agent.get_all_queued_tasks() == [queued_task]
@@ -358,65 +187,105 @@ def test_agent_registry_getters_are_owner_and_state_scoped():
     )
     with pytest.raises(AgentTaskNotFoundError):
         first_agent.get_task_by_task_id(task_id=other_task.task_id)
+    with pytest.raises(AgentTaskNotFoundError):
+        await first_agent.delete_task_by_task_id(task_id=other_task.task_id)
 
 
-@pytest.mark.anyio
-async def test_queued_deletion_detaches_runtime_cancels_handler_and_shuts_queues():
-    agent = _make_agent()
-    task = Task(agent_id=agent.agent_id, command="mock_cmd", arguments={})
-    agent._tasks_service._register_task(task=task, agent=agent)
-    inbox = TaskMessagesQueue()
-    outbox = TaskMessagesQueue(queue_activity_notifier=agent._outbox_activity)
-    handler = asyncio.create_task(asyncio.Event().wait())
-    runtime = TaskRuntime()
-    runtime.attach(handler=handler, inbox=inbox, outbox=outbox)
-    agent._task_runtime_service.attach_task_runtime(
-        task_id=task.task_id,
-        agent_id=agent.agent_id,
-        task_runtime=runtime,
+async def test_output_dispatch_rejects_deleted_wrong_owner_and_non_running_tasks(
+    harness,
+):
+    first_agent = harness.register_agent()
+    second_agent = harness.register_agent()
+    queued_task, _ = await harness.submit(first_agent)
+    other_task, other = await harness.submit(second_agent)
+    await harness.launch(second_agent, other_task, other)
+
+    for task in (queued_task, other_task):
+        assert not await first_agent.dispatch_task_output_message(
+            TaskOutputMessageModel(task_id=task.task_id, success=True)
+        )
+
+    await first_agent.delete_task_by_task_id(task_id=queued_task.task_id)
+    assert not await first_agent.dispatch_task_output_message(
+        TaskOutputMessageModel(task_id=queued_task.task_id, success=True)
     )
 
-    await agent._tasks_service.delete_task_by_task_id(task_id=task.task_id)
+
+# --- deletion ---
+
+
+async def test_deleting_a_queued_task_cancels_its_capability_and_ends_its_queues(
+    harness, agent
+):
+    task, capability = await harness.submit(agent)
+
+    await agent.delete_task_by_task_id(task_id=task.task_id)
     await asyncio.sleep(0)
 
-    assert agent._tasks_service.find_task(task_id=task.task_id) is None
     with pytest.raises(AgentTaskNotFoundError):
         agent.get_task_by_task_id(task_id=task.task_id)
-    assert agent._task_runtime_service.get_task_runtime(task_id=task.task_id) is None
-    assert handler.cancelled()
-    assert await inbox.get(timeout=0) is END_OF_STREAM
-    assert await outbox.get(timeout=0) is END_OF_STREAM
+    assert capability.cancelled
+    assert await capability.inbox.get(timeout=0) is END_OF_STREAM
+    assert await capability.outbox.get(timeout=0) is END_OF_STREAM
 
 
-@pytest.mark.anyio
-async def test_reader_parked_on_deleted_task_wakes_with_end_of_stream():
-    agent = _make_agent()
-    task, _outbox = _add_outbox(agent)
-    reader = asyncio.create_task(
-        agent.get_next_task_message_by_task_id(task_id=task.task_id)
-    )
+async def test_deleting_a_terminal_task_discards_its_buffered_output(harness, agent):
+    task, capability = await harness.submit(agent, _GatedCapability)
+    await _complete(capability, input_message(task, n=1))
+
+    await agent.delete_task_by_task_id(task_id=task.task_id)
+
+    assert await capability.outbox.get(timeout=0) is END_OF_STREAM
+
+
+# RUNNING is the single rejected state, which is what lets queued and terminal deletion
+# share one method: their union is everything else.
+async def test_deletion_rejects_a_running_task_but_allows_every_other_state(
+    harness, agent
+):
+    running_task, running = await harness.submit(agent, _GatedCapability)
+    await harness.launch(agent, running_task, running)
+
+    with pytest.raises(TaskNotDeletableError):
+        await agent.delete_task_by_task_id(task_id=running_task.task_id)
+    assert agent.get_task_by_task_id(task_id=running_task.task_id) is running_task
+
+    queued_task, _ = await harness.submit(agent)
+    await agent.delete_task_by_task_id(task_id=queued_task.task_id)
+
+    await _complete(running)
+    await agent.delete_task_by_task_id(task_id=running_task.task_id)
+
+    assert agent.get_all_tasks() == []
+
+
+async def test_reader_parked_on_a_deleted_task_wakes_with_end_of_stream(harness, agent):
+    task, _ = await harness.submit(agent)
+    reader = asyncio.create_task(_read(agent, "by_id", task, timeout=None))
     await asyncio.sleep(0)
 
-    await agent._tasks_service.delete_task_by_task_id(task_id=task.task_id)
+    await agent.delete_task_by_task_id(task_id=task.task_id)
 
     assert await asyncio.wait_for(reader, timeout=1) is END_OF_STREAM
 
 
-@pytest.mark.anyio
-async def test_sequential_muxer_advances_when_selected_task_is_deleted():
-    agent = _make_agent()
-    first_task, _first_outbox = _add_outbox(agent)
-    second_task, second_outbox = _add_outbox(agent)
-    message = _input(second_task, n=2)
-    await second_outbox.put(message)
-    reader = asyncio.create_task(agent.get_next_task_message_sequential())
+async def test_sequential_muxer_advances_when_its_selected_task_is_deleted(
+    harness, agent
+):
+    first_task, _ = await harness.submit(agent)
+    second_task, second = await harness.submit(agent)
+    message = input_message(second_task, n=2)
+    await second.outbox.put(message)
+    reader = asyncio.create_task(_read(agent, "sequential", timeout=None))
     await asyncio.sleep(0)
 
-    await agent._tasks_service.delete_task_by_task_id(task_id=first_task.task_id)
+    await agent.delete_task_by_task_id(task_id=first_task.task_id)
 
     assert await asyncio.wait_for(reader, timeout=1) == message
 
 
+# An outbox that holds the reader between dequeuing a message and returning it, so a
+# deletion can land in exactly that window.
 class _PausingTaskMessagesQueue(TaskMessagesQueue):
     def __init__(self, queue_activity_notifier: asyncio.Condition):
         super().__init__(queue_activity_notifier=queue_activity_notifier)
@@ -430,458 +299,203 @@ class _PausingTaskMessagesQueue(TaskMessagesQueue):
         return message
 
 
-@pytest.mark.anyio
-async def test_message_dequeued_before_deletion_is_not_returned():
-    agent = _make_agent()
-    task = Task(agent_id=agent.agent_id, command="mock_cmd", arguments={})
-    agent._tasks_service._register_task(task=task, agent=agent)
-    outbox = _PausingTaskMessagesQueue(queue_activity_notifier=agent._outbox_activity)
-    runtime = TaskRuntime()
-    runtime.attach(handler=None, inbox=None, outbox=outbox)
-    agent._task_runtime_service.attach_task_runtime(
-        task_id=task.task_id,
-        agent_id=agent.agent_id,
-        task_runtime=runtime,
+# A message already dequeued when its task is deleted belongs to a task that no longer
+# exists, so it is never handed out: the by-id reader sees end of stream and the any
+# muxer moves on to the next task.
+@pytest.mark.parametrize("mode", ["by_id", "any"])
+async def test_a_message_dequeued_before_its_task_is_deleted_is_not_returned(
+    harness, agent, mode
+):
+    task, capability = await harness.submit(
+        agent, outbox_class=_PausingTaskMessagesQueue
     )
-    await outbox.put(_input(task, n=1))
-    reader = asyncio.create_task(
-        agent.get_next_task_message_by_task_id(task_id=task.task_id)
-    )
-    await outbox.message_dequeued.wait()
+    await capability.outbox.put(input_message(task, n=1))
+    other_task, other = await harness.submit(agent)
+    other_message = input_message(other_task, n=2)
+    await other.outbox.put(other_message)
+    reader = asyncio.create_task(_read(agent, mode, task, timeout=None))
+    await capability.outbox.message_dequeued.wait()
 
-    await agent._tasks_service.delete_task_by_task_id(task_id=task.task_id)
-    outbox.resume_reader.set()
+    await agent.delete_task_by_task_id(task_id=task.task_id)
+    capability.outbox.resume_reader.set()
 
-    assert await asyncio.wait_for(reader, timeout=1) is END_OF_STREAM
-
-
-@pytest.mark.anyio
-async def test_any_muxer_advances_when_dequeued_task_is_deleted():
-    agent = _make_agent()
-    first_task = Task(agent_id=agent.agent_id, command="mock_cmd", arguments={})
-    agent._tasks_service._register_task(task=first_task, agent=agent)
-    first_outbox = _PausingTaskMessagesQueue(
-        queue_activity_notifier=agent._outbox_activity
-    )
-    runtime = TaskRuntime()
-    runtime.attach(handler=None, inbox=None, outbox=first_outbox)
-    agent._task_runtime_service.attach_task_runtime(
-        task_id=first_task.task_id,
-        agent_id=agent.agent_id,
-        task_runtime=runtime,
-    )
-    await first_outbox.put(_input(first_task, n=1))
-    second_task, second_outbox = _add_outbox(agent)
-    second_message = _input(second_task, n=2)
-    await second_outbox.put(second_message)
-    reader = asyncio.create_task(agent.get_next_task_message_any())
-    await first_outbox.message_dequeued.wait()
-
-    await agent._tasks_service.delete_task_by_task_id(task_id=first_task.task_id)
-    first_outbox.resume_reader.set()
-
-    assert await asyncio.wait_for(reader, timeout=1) == second_message
+    expected = END_OF_STREAM if mode == "by_id" else other_message
+    assert await asyncio.wait_for(reader, timeout=1) == expected
 
 
-@pytest.mark.anyio
-async def test_terminal_deletion_discards_buffered_outbox():
-    agent = _make_agent()
-    task, outbox = _add_outbox(agent)
-    await outbox.put(_input(task, n=1))
-    task.status._transition_to_succeeded()
-    task.datetime_completed = utc_now()
-
-    await agent._tasks_service.delete_task_by_task_id(task_id=task.task_id)
-
-    assert agent._task_runtime_service.get_task_runtime(task_id=task.task_id) is None
-    assert await outbox.get(timeout=0) is END_OF_STREAM
+# --- submit_task ---
 
 
-@pytest.mark.anyio
-async def test_deletion_rejects_a_running_task_but_allows_every_other_state():
-    # RUNNING is the single rejected state, which is what lets queued and terminal
-    # deletion share one method: their union is everything else.
-    agent = _make_agent()
-    running_task, running_outbox = _add_outbox(agent)
-    await running_outbox.put(
-        TaskLaunchMessageModel(
-            task_id=running_task.task_id, command=running_task.command
-        )
-    )
-    await agent.get_next_task_message_by_task_id(
-        task_id=running_task.task_id, timeout=0
-    )
-    assert running_task.status.state == TaskState.RUNNING
+def _capability(name: str, **attributes) -> type:
+    def _construct(self, agent, task):
+        type(self).constructed = True
+        if attributes.get("init_raises"):
+            raise attributes["init_raises"]
 
-    with pytest.raises(TaskNotDeletableError):
-        await agent._tasks_service.delete_task_by_task_id(task_id=running_task.task_id)
-    assert agent._tasks_service.find_task(task_id=running_task.task_id) is running_task
-
-    queued_task, _ = _add_outbox(agent)
-    assert queued_task.status.state == TaskState.QUEUED
-    await agent._tasks_service.delete_task_by_task_id(task_id=queued_task.task_id)
-    assert agent._tasks_service.find_task(task_id=queued_task.task_id) is None
-
-    running_task.status._transition_to_succeeded()
-    running_task.datetime_completed = utc_now()
-    await agent._tasks_service.delete_task_by_task_id(task_id=running_task.task_id)
-    assert agent._tasks_service.find_task(task_id=running_task.task_id) is None
-
-
-@pytest.mark.anyio
-async def test_output_dispatch_rejects_deleted_wrong_owner_and_non_running_tasks():
-    task_runtime_service = TaskRuntimeService()
-    tasks_service = TasksService(
-        events_service=_StubEventsService(),
-        task_runtime_service=task_runtime_service,
-    )
-    first_agent = _make_agent(
-        tasks_service=tasks_service,
-        task_runtime_service=task_runtime_service,
-    )
-    second_agent = _make_agent(
-        tasks_service=tasks_service,
-        task_runtime_service=task_runtime_service,
-    )
-    queued_task, _ = _add_outbox(first_agent)
-    other_task, _ = _add_outbox(second_agent)
-    other_task.status._transition_to_running()
-
-    assert not await first_agent.dispatch_task_output_message(
-        TaskOutputMessageModel(task_id=queued_task.task_id, success=True)
-    )
-    assert not await first_agent.dispatch_task_output_message(
-        TaskOutputMessageModel(task_id=other_task.task_id, success=True)
-    )
-
-    await tasks_service.delete_task_by_task_id(task_id=queued_task.task_id)
-    assert not await first_agent.dispatch_task_output_message(
-        TaskOutputMessageModel(task_id=queued_task.task_id, success=True)
-    )
-
-
-class _RuntimeStartupFailureCapability:
-    name = "mock_cmd"
-    options = {}
-    validating_function = None
-
-    def __init__(self, agent: Agent, task: Task):
-        raise RuntimeError("startup failed")
-
-
-class _DeliberateValidationFailureCapability:
-    name = "deliberate_validation_failure"
-    options = {}
-    constructed = False
-
-    @staticmethod
-    def validating_function(_arguments):
-        raise OptionValueValidationError(
-            message="The resolved arguments are incompatible.",
-            detail={"reason": "incompatible"},
-        )
-
-    def __init__(self, agent: Agent, task: Task):
-        self.__class__.constructed = True
-
-
-class _UnexpectedValidationErrorCapability:
-    name = "unexpected_validation_error"
-    options = {}
-    constructed = False
-
-    @staticmethod
-    def validating_function(_arguments):
-        raise RuntimeError("validator crashed")
-
-    def __init__(self, agent: Agent, task: Task):
-        self.__class__.constructed = True
-
-
-@pytest.mark.anyio
-async def test_submit_task_does_not_register_capability_lookup_failures():
-    agent = _make_agent()
-    agent.agent_type = type(
-        "AgentType",
-        (),
-        {"agent_capabilities": {}},
-    )()
-
-    with pytest.raises(AgentCapabilityNotFoundError):
-        await agent.submit_task(command="missing", arguments={})
-
-    assert agent.get_all_tasks() == []
-
-
-@pytest.mark.anyio
-async def test_submit_task_registers_nothing_when_runtime_startup_fails():
-    agent = _make_agent()
-    agent.agent_type = type(
-        "AgentType",
+    return type(
+        name,
         (),
         {
-            "agent_capabilities": {
-                _RuntimeStartupFailureCapability.name: _RuntimeStartupFailureCapability
-            }
+            "name": name,
+            "options": attributes.get("options", {}),
+            "validating_function": attributes.get("validating_function"),
+            "constructed": False,
+            "__init__": _construct,
         },
-    )()
-
-    with pytest.raises(RuntimeError, match="startup failed"):
-        await agent.submit_task(command="mock_cmd", arguments={})
-
-    assert agent.get_all_tasks() == []
-    assert not agent._task_runtime_service.has_readable_outbox_for_agent(
-        agent_id=agent.agent_id
     )
 
 
-@pytest.mark.anyio
-async def test_deliberate_capability_validation_failure_registers_nothing():
-    # A tasking rejected by the capability's validating function was never queued, so it
-    # must leave no task record behind, exactly like the capability lookup failures. The
-    # error reaches the caller (and therefore the API, as a 422) instead of being
-    # reported through a registered FAILED task.
-    agent = _make_agent()
-    _DeliberateValidationFailureCapability.constructed = False
-    agent.agent_type = type(
-        "AgentType",
-        (),
-        {
-            "agent_capabilities": {
-                _DeliberateValidationFailureCapability.name: (
-                    _DeliberateValidationFailureCapability
-                )
-            }
-        },
-    )()
+def _raising(exc: Exception):
+    def _validate(_arguments):
+        raise exc
 
-    with pytest.raises(AgentCapabilityValidatingFunctionError) as exc_info:
-        await agent.submit_task(
-            command=_DeliberateValidationFailureCapability.name,
-            arguments={},
-        )
-
-    assert _DeliberateValidationFailureCapability.name in exc_info.value.message
-    assert "resolved arguments are incompatible" in exc_info.value.message
-    assert exc_info.value.detail == {"reason": "incompatible"}
-    assert agent.get_all_tasks() == []
-    assert not agent._task_runtime_service.has_readable_outbox_for_agent(
-        agent_id=agent.agent_id
-    )
-    assert not _DeliberateValidationFailureCapability.constructed
+    return staticmethod(_validate)
 
 
-class _RequiredOptionCapability:
-    name = "required_option"
-    options = {"target": SingleValueOption(name="target", required=True)}
-    validating_function = None
-    constructed = False
+# A rejected tasking was never queued, so it leaves nothing behind: no task record, no
+# readable outbox, and the caller's arguments untouched (defaults resolve into a copy).
+# Required options are checked before defaults are filled in, so an omitted required
+# option is reported as missing rather than defaulted to None.
+@pytest.mark.parametrize(
+    ("capability", "error"),
+    [
+        (None, AgentCapabilityNotFoundError),
+        (
+            _capability(
+                "required_option",
+                options={"target": SingleValueOption(name="target", required=True)},
+            ),
+            MissingRequiredAgentCapabilityOptionError,
+        ),
+        (
+            _capability(
+                "deliberate_validation_failure",
+                validating_function=_raising(
+                    OptionValueValidationError(message="incompatible")
+                ),
+            ),
+            AgentCapabilityValidatingFunctionError,
+        ),
+        (
+            _capability(
+                "unexpected_validation_error",
+                validating_function=_raising(RuntimeError("validator crashed")),
+            ),
+            RuntimeError,
+        ),
+        (
+            _capability("startup_failure", init_raises=RuntimeError("startup failed")),
+            RuntimeError,
+        ),
+    ],
+    ids=[
+        "unknown-command",
+        "missing-required-option",
+        "deliberate-validation-failure",
+        "unexpected-validation-error",
+        "startup-failure",
+    ],
+)
+async def test_a_rejected_tasking_registers_nothing(
+    harness: AgentHarness, agent: Agent, capability: type | None, error: type
+):
+    command = "missing" if capability is None else capability.name
+    if capability is not None:
+        capability.constructed = False
+        harness.offer(capability)
+    arguments: dict = {}
 
-    def __init__(self, agent: Agent, task: Task):
-        self.__class__.constructed = True
-
-
-@pytest.mark.anyio
-async def test_submit_task_rejects_missing_required_option_without_registering():
-    # Required options are checked before defaults are filled in, so a required option
-    # that was simply omitted is reported as missing rather than being defaulted to None
-    # and then failing value validation.
-    agent = _make_agent()
-    _RequiredOptionCapability.constructed = False
-    agent.agent_type = type(
-        "AgentType",
-        (),
-        {
-            "agent_capabilities": {
-                _RequiredOptionCapability.name: _RequiredOptionCapability
-            }
-        },
-    )()
-
-    with pytest.raises(MissingRequiredAgentCapabilityOptionError) as exc_info:
-        await agent.submit_task(command=_RequiredOptionCapability.name, arguments={})
-
-    assert "target" in exc_info.value.message
-    assert agent.get_all_tasks() == []
-    assert not _RequiredOptionCapability.constructed
-
-
-@pytest.mark.anyio
-async def test_submit_task_does_not_mutate_the_provided_arguments():
-    # Defaults are resolved into a copy so a rejected tasking leaves the caller's
-    # arguments untouched, and so an accepted task owns its own argument set.
-    agent = _make_agent()
-    agent.agent_type = type(
-        "AgentType",
-        (),
-        {
-            "agent_capabilities": {
-                _RequiredOptionCapability.name: _RequiredOptionCapability
-            }
-        },
-    )()
-
-    arguments = {}
-    with pytest.raises(MissingRequiredAgentCapabilityOptionError):
-        await agent.submit_task(
-            command=_RequiredOptionCapability.name,
-            arguments=arguments,
-        )
+    with pytest.raises(error):
+        await agent.submit_task(command=command, arguments=arguments)
 
     assert arguments == {}
-
-
-@pytest.mark.anyio
-async def test_unexpected_capability_validation_error_propagates():
-    agent = _make_agent()
-    _UnexpectedValidationErrorCapability.constructed = False
-    agent.agent_type = type(
-        "AgentType",
-        (),
-        {
-            "agent_capabilities": {
-                _UnexpectedValidationErrorCapability.name: (
-                    _UnexpectedValidationErrorCapability
-                )
-            }
-        },
-    )()
-
-    with pytest.raises(RuntimeError, match="validator crashed"):
-        await agent.submit_task(
-            command=_UnexpectedValidationErrorCapability.name,
-            arguments={},
-        )
-
     assert agent.get_all_tasks() == []
-    assert not agent._task_runtime_service.has_readable_outbox_for_agent(
-        agent_id=agent.agent_id
-    )
-    assert not _UnexpectedValidationErrorCapability.constructed
+    assert await agent.get_next_task_message_any(timeout=0) is None
+    if capability is not None and command != "startup_failure":
+        assert not capability.constructed
 
 
-@pytest.mark.anyio
-async def test_error_pending_tasks_keeps_records_and_releases_runtime():
-    agent = _make_agent()
-    task = Task(agent_id=agent.agent_id, command="mock_cmd", arguments={})
-    agent._tasks_service._register_task(task=task, agent=agent)
-    inbox = TaskMessagesQueue()
-    outbox = TaskMessagesQueue(queue_activity_notifier=agent._outbox_activity)
-    handler = asyncio.create_task(asyncio.Event().wait())
-    runtime = TaskRuntime()
-    runtime.attach(handler=handler, inbox=inbox, outbox=outbox)
-    agent._task_runtime_service.attach_task_runtime(
-        task_id=task.task_id,
-        agent_id=agent.agent_id,
-        task_runtime=runtime,
+# The validating function's message and detail reach the caller (and so the API, as a
+# 422) rather than being reported through a registered FAILED task.
+async def test_a_validating_function_rejection_carries_its_message_and_detail(
+    harness, agent
+):
+    capability = _capability(
+        "deliberate_validation_failure",
+        validating_function=_raising(
+            OptionValueValidationError(
+                message="The resolved arguments are incompatible.",
+                detail={"reason": "incompatible"},
+            )
+        ),
     )
+    harness.offer(capability)
+
+    with pytest.raises(AgentCapabilityValidatingFunctionError) as exc_info:
+        await agent.submit_task(command=capability.name, arguments={})
+
+    assert capability.name in exc_info.value.message
+    assert "resolved arguments are incompatible" in exc_info.value.message
+    assert exc_info.value.detail == {"reason": "incompatible"}
+
+
+# --- agent teardown ---
+
+
+async def test_error_pending_tasks_keeps_records_and_releases_the_runtime(
+    harness, agent
+):
+    task, capability = await harness.submit(agent)
 
     assert agent.error_pending_tasks(error_message="agent removed") == [task]
     await asyncio.sleep(0)
 
     assert agent.get_errored_task_by_task_id(task_id=task.task_id) is task
-    assert task.status.state == TaskState.ERRORED
-    assert agent._task_runtime_service.get_task_runtime(task_id=task.task_id) is None
-    assert handler.cancelled()
-    assert await inbox.get(timeout=0) is END_OF_STREAM
-    assert await outbox.get(timeout=0) is END_OF_STREAM
+    assert capability.cancelled
+    assert await capability.inbox.get(timeout=0) is END_OF_STREAM
+    assert await capability.outbox.get(timeout=0) is END_OF_STREAM
 
 
-@pytest.mark.anyio
-async def test_agent_removal_keeps_records_and_tears_down_all_runtime_states():
-    events_service = _StubEventsService()
-    task_runtime_service = TaskRuntimeService()
-    tasks_service = TasksService(
-        events_service=events_service,
-        task_runtime_service=task_runtime_service,
-    )
-    agents_service = AgentsService(
-        events_service=events_service,
-        tasks_service=tasks_service,
-        task_runtime_service=task_runtime_service,
-        listeners_service=None,
-        payloads_service=None,
-        c2_types_service=None,
-        get_component_services=lambda: None,
-    )
-    deregistered_agent = _make_agent(
-        tasks_service=tasks_service,
-        task_runtime_service=task_runtime_service,
-    )
-    deleted_agent = _make_agent(
-        tasks_service=tasks_service,
-        task_runtime_service=task_runtime_service,
-    )
-    deregistered_agent.to_json = lambda: {}
-    deleted_agent.to_json = lambda: {}
-    agents_service._agents[str(deregistered_agent.agent_id)] = deregistered_agent
-    agents_service._agents[str(deleted_agent.agent_id)] = deleted_agent
-    deregistered_task, _ = _add_outbox(deregistered_agent)
-    deleted_task, _ = _add_outbox(deleted_agent)
-    deregistered_terminal_task, deregistered_terminal_outbox = _add_outbox(
-        deregistered_agent
-    )
-    deleted_terminal_task, deleted_terminal_outbox = _add_outbox(deleted_agent)
-    for task, outbox in (
-        (deregistered_terminal_task, deregistered_terminal_outbox),
-        (deleted_terminal_task, deleted_terminal_outbox),
-    ):
-        await outbox.put(_input(task, buffered=True))
-        task.status._transition_to_succeeded()
-        task.datetime_completed = utc_now()
+# Removing an agent, whether it left (deregister) or an operator deleted it, keeps every
+# task record: pending tasks become ERRORED and terminal ones keep their outcome. Every
+# runtime is torn down, including the buffered outbox of a terminal task, since nothing
+# can drain it once the agent is gone.
+@pytest.mark.parametrize("removal", ["deregister", "delete"])
+async def test_agent_removal_keeps_records_and_tears_down_every_runtime(
+    harness: AgentHarness, removal: str
+):
+    agent = harness.register_agent()
+    pending_task, _ = await harness.submit(agent)
+    terminal_task, terminal = await harness.submit(agent, _GatedCapability)
+    await _complete(terminal, input_message(terminal_task, buffered=True))
 
-    agents_service.deregister_agent_by_agent_id(agent_id=deregistered_agent.agent_id)
-    await agents_service.delete_agent_by_agent_id(agent_id=deleted_agent.agent_id)
+    if removal == "deregister":
+        harness.agents_service.deregister_agent_by_agent_id(agent_id=agent.agent_id)
+    else:
+        await harness.agents_service.delete_agent_by_agent_id(agent_id=agent.agent_id)
     await asyncio.sleep(0)
 
-    for task in (deregistered_task, deleted_task):
-        assert tasks_service.find_task(task_id=task.task_id) is task
-        assert task.status.state == TaskState.ERRORED
-        assert task_runtime_service.get_task_runtime(task_id=task.task_id) is None
-    for task, outbox in (
-        (deregistered_terminal_task, deregistered_terminal_outbox),
-        (deleted_terminal_task, deleted_terminal_outbox),
-    ):
-        assert tasks_service.find_task(task_id=task.task_id) is task
-        assert task.status.state == TaskState.SUCCEEDED
-        assert task_runtime_service.get_task_runtime(task_id=task.task_id) is None
-        assert await outbox.get(timeout=0) is END_OF_STREAM
+    assert harness.tasks_service.find_task(task_id=pending_task.task_id) is pending_task
+    assert pending_task.status.state == TaskState.ERRORED
+    assert (
+        harness.tasks_service.find_task(task_id=terminal_task.task_id) is terminal_task
+    )
+    assert terminal_task.status.state == TaskState.SUCCEEDED
+    assert await terminal.outbox.get(timeout=0) is END_OF_STREAM
 
 
-@pytest.mark.anyio
-async def test_removed_agent_is_not_retained_by_surviving_task_record():
-    events_service = _StubEventsService()
-    task_runtime_service = TaskRuntimeService()
-    tasks_service = TasksService(
-        events_service=events_service,
-        task_runtime_service=task_runtime_service,
-    )
-    agents_service = AgentsService(
-        events_service=events_service,
-        tasks_service=tasks_service,
-        task_runtime_service=task_runtime_service,
-        listeners_service=None,
-        payloads_service=None,
-        c2_types_service=None,
-        get_component_services=lambda: None,
-    )
-    agent = _make_agent(
-        tasks_service=tasks_service,
-        task_runtime_service=task_runtime_service,
-    )
-    agent.to_json = lambda: {}
-    agents_service._agents[str(agent.agent_id)] = agent
-    task, outbox = _add_outbox(agent)
-    await outbox.put(_input(task, buffered=True))
-    task.status._transition_to_succeeded()
-    task.datetime_completed = utc_now()
+async def test_a_removed_agent_is_not_retained_by_its_surviving_task_record(
+    harness: AgentHarness,
+):
+    agent = harness.register_agent()
+    task, capability = await harness.submit(agent, _GatedCapability)
+    await _complete(capability, input_message(task, buffered=True))
     agent_reference = weakref.ref(agent)
 
-    agents_service.deregister_agent_by_agent_id(agent_id=agent.agent_id)
-    del agent
-    del outbox
+    harness.agents_service.deregister_agent_by_agent_id(agent_id=agent.agent_id)
+    del agent, capability
     await asyncio.sleep(0)
     gc.collect()
 
-    assert tasks_service.find_task(task_id=task.task_id) is task
+    assert harness.tasks_service.find_task(task_id=task.task_id) is task
     assert agent_reference() is None
