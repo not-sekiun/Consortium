@@ -5,6 +5,7 @@ from unittest.mock import Mock
 import pytest
 
 from consortium.api.exceptions import RestAPIOperationError
+from consortium.api.models.event_models import EventMessageModel
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.completion_store import CompletionStore
 from tests.client_tests.conftest import make_rest_stub
@@ -13,6 +14,13 @@ from tests.client_tests.conftest import make_rest_stub
 _row = SimpleNamespace
 
 pytestmark = pytest.mark.anyio
+
+
+# An event frame as the events API hands it to a handler.
+def _event(event_type: str, data: dict | None = None) -> EventMessageModel:
+    return EventMessageModel(
+        type="event", event_type=event_type, message="", data=data or {}
+    )
 
 
 class _Events:
@@ -35,7 +43,7 @@ class _Events:
 
     async def emit(self, event_type, data=None):
         if event_type in self.handlers:
-            await self.handlers[event_type]({"type": event_type, "data": data})
+            await self.handlers[event_type](_event(event_type, data))
 
 
 @pytest.fixture
@@ -341,7 +349,7 @@ async def test_stop_cancels_all_in_flight_fetches_and_ignores_stale_handlers(
     assert cancelled == {"agents", "assets"}
     await asyncio.gather(agents_get, assets_get, return_exceptions=True)
 
-    await stale_handler({"type": "AGENT_REGISTERED"})
+    await stale_handler(_event("AGENT_REGISTERED"))
     assert await store.get(Autocomplete.AGENT_ID) == []
     rest.get_all_agents.assert_awaited_once()
     errors.assert_not_called()
