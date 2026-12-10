@@ -5,7 +5,9 @@ import pytest
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 
+from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.agent_template_models import AgentTemplateModel
+from consortium.api.models.c2_type_models import AgentCapabilityModel
 from consortium.api.models.listener_template_models import ListenerTemplateModel
 from consortium.client.commands.agents_interpreter_commands import (
     AGENTS_INTERPRETER_COMMANDS,
@@ -64,7 +66,7 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseDisconnectedInterpreter,
 )
 from tests.client_tests.conftest import connect_session, typed_input
-from tests.client_tests.wire_payloads import wire_payload
+from tests.client_tests.wire_payloads import wire_model, wire_payload
 
 pytestmark = pytest.mark.anyio
 
@@ -94,15 +96,16 @@ def _interaction(session, capability_names):
     return InteractAgentInterpreter(
         client_session=session,
         repl_state=ReplState(),
-        agent={
-            "agent_id": "agent",
-            "name": "Agent",
-            "agent_type": {
+        agent=wire_model(
+            AgentModel,
+            agent_id="agent",
+            name="Agent",
+            agent_type={
                 "agent_capabilities": {
                     name: _capability(name) for name in capability_names
                 }
             },
-        },
+        ),
     )
 
 
@@ -262,11 +265,12 @@ def _build_interpreter(interpreter_type, session, repl_state=None):
         return DisconnectedInterpreter(repl_state=repl_state)
     extra = {}
     if interpreter_type is InteractAgentInterpreter:
-        extra["agent"] = {
-            "agent_id": "agent",
-            "name": "Agent",
-            "agent_type": {"agent_capabilities": {}},
-        }
+        extra["agent"] = wire_model(
+            AgentModel,
+            agent_id="agent",
+            name="Agent",
+            agent_type={"agent_capabilities": {}},
+        )
     elif interpreter_type is UseAgentTemplateInterpreter:
         extra["agent_template"] = AgentTemplateModel.model_validate(
             wire_payload(AgentTemplateModel, name="template")
@@ -375,8 +379,8 @@ async def test_reentering_reuses_names_and_drops_capabilities_the_agent_lost(ses
         await _type(keyboard, interpreter)
         assert set(interpreter.commands) == names
 
-        interpreter.agent["agent_type"]["agent_capabilities"] = {
-            "other": _capability("other")
+        interpreter.agent.agent_type.agent_capabilities = {
+            "other": wire_model(AgentCapabilityModel, **_capability("other"))
         }
         await _type(keyboard, interpreter)
 

@@ -15,14 +15,17 @@ import consortium.client.utils.formatter_utils as formatter_utils
 import consortium.client.utils.listener_command_utils as listener_command_utils
 import consortium.client.utils.printer_utils as printer_utils
 from consortium.api.models.agent_generator_models import AgentGeneratorModel
+from consortium.api.models.agent_models import AgentModel
+from consortium.api.models.c2_type_models import MitreAttackTechniqueModel
 from consortium.api.models.listener_models import ListenerModel
+from consortium.api.models.task_models import TaskModel
 from consortium.client.interpreters.interact_agent_interpreter import (
     InteractAgentInterpreter,
 )
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.utils.ui_utils import add_table_row, with_spinner
 from tests.client_tests.conftest import connect_session, eventually, is_styled, running
-from tests.client_tests.wire_payloads import wire_payload
+from tests.client_tests.wire_payloads import wire_model, wire_payload
 
 pytestmark = pytest.mark.anyio
 
@@ -189,11 +192,12 @@ def test_color_formatters_escape_unknown_and_mitre_values():
 
     mitre_rendered = Text.from_markup(
         formatter_utils.format_mitre_attack_technique(
-            {
-                "tactics": ["execution", adversarial],
-                "mitre_attack_technique_id": f"T1059 {adversarial}",
-                "name": f"Shell {adversarial}",
-            }
+            _model(
+                MitreAttackTechniqueModel,
+                tactics=["execution", adversarial],
+                mitre_attack_technique_id=f"T1059 {adversarial}",
+                name=f"Shell {adversarial}",
+            )
         )
     )
     assert adversarial in mitre_rendered.plain
@@ -208,50 +212,53 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
     adversarial = "[/][bold red]pwn[/]"
     timestamp = "2026-11-25T00:00:00+00:00"
 
-    agent = {
-        "agent_id": "11111111-1111-4111-8111-111111111111",
-        "name": f"agent {adversarial}",
-        "description": adversarial,
-        "endpoint": f"http://example.com/{adversarial}",
-        "agent_type": {
-            "name": "TestAgent",
-            "agent_capabilities": {
-                "exec": {
-                    "description": f"Run {adversarial}",
-                    "requires_admin": False,
-                    "supported_oses": ["linux"],
-                    "mitre_attack_techniques": [
-                        {
-                            "tactics": ["execution"],
-                            "mitre_attack_technique_id": "T1059",
-                            "name": f"Cmd :smile: {adversarial}",
-                        }
-                    ],
-                },
-                "noop": {
-                    "description": "No techniques",
-                    "requires_admin": False,
-                    "supported_oses": ["linux"],
-                    "mitre_attack_techniques": [],
+    agent = _model(
+        AgentModel,
+        **{
+            "agent_id": "11111111-1111-4111-8111-111111111111",
+            "name": f"agent {adversarial}",
+            "description": adversarial,
+            "endpoint": f"http://example.com/{adversarial}",
+            "agent_type": {
+                "name": "TestAgent",
+                "agent_capabilities": {
+                    "exec": {
+                        "description": f"Run {adversarial}",
+                        "requires_admin": False,
+                        "supported_oses": ["linux"],
+                        "mitre_attack_techniques": [
+                            {
+                                "tactics": ["execution"],
+                                "mitre_attack_technique_id": "T1059",
+                                "name": f"Cmd :smile: {adversarial}",
+                            }
+                        ],
+                    },
+                    "noop": {
+                        "description": "No techniques",
+                        "requires_admin": False,
+                        "supported_oses": ["linux"],
+                        "mitre_attack_techniques": [],
+                    },
                 },
             },
+            "user": "root",
+            "is_admin": True,
+            "os": "linux",
+            "version": "1",
+            "arch": "x64",
+            "pid": 123,
+            "locale": "en_US",
+            "remote_ip": "127.0.0.1",
+            "local_ip": "127.0.0.1",
+            "hostname": adversarial,
+            "datetime_first_checked_in": timestamp,
+            "datetime_last_checked_in": timestamp,
+            "status": "ORPHANED",
+            "connected_listener": None,
+            "agent_data": {"note": adversarial},
         },
-        "user": "root",
-        "is_admin": True,
-        "os": "linux",
-        "version": "1",
-        "arch": "x64",
-        "pid": 123,
-        "locale": "en_US",
-        "remote_ip": "127.0.0.1",
-        "local_ip": "127.0.0.1",
-        "hostname": adversarial,
-        "datetime_first_checked_in": timestamp,
-        "datetime_last_checked_in": timestamp,
-        "status": "ORPHANED",
-        "connected_listener": None,
-        "agent_data": {"note": adversarial},
-    }
+    )
     agent_command_utils.display_all_agents([agent])
     agent_command_utils.display_agent_info(agent, verbose=True)
 
@@ -288,31 +295,34 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
 
     task_info_table, task_events_table = (
         agent_task_command_utils.create_task_info_and_task_events_tables(
-            {
-                "task_id": "44444444-4444-4444-8444-444444444444",
-                "command": adversarial,
-                "arguments": {"arg": adversarial},
-                "status": {
-                    "state": "ERRORED",
-                    "error": {"message": f"boom {adversarial}"},
+            _model(
+                TaskModel,
+                **{
+                    "task_id": "44444444-4444-4444-8444-444444444444",
+                    "command": adversarial,
+                    "arguments": {"arg": adversarial},
+                    "status": {
+                        "state": "ERRORED",
+                        "error": {"message": f"boom {adversarial}"},
+                    },
+                    "event_log": {
+                        "current_progress": None,
+                        "total_count": 1,
+                        "entries": [
+                            {
+                                "sequence": 1,
+                                "event_type": "ERROR",
+                                "message": f"log {adversarial}",
+                                "data": {},
+                                "datetime_reported": timestamp,
+                            }
+                        ],
+                    },
+                    "datetime_created": timestamp,
+                    "datetime_started": timestamp,
+                    "datetime_completed": None,
                 },
-                "event_log": {
-                    "current_progress": None,
-                    "total_count": 1,
-                    "entries": [
-                        {
-                            "sequence": 1,
-                            "event_type": "ERROR",
-                            "message": f"log {adversarial}",
-                            "data": {},
-                            "datetime_reported": timestamp,
-                        }
-                    ],
-                },
-                "datetime_created": timestamp,
-                "datetime_started": timestamp,
-                "datetime_completed": None,
-            }
+            )
         )
     )
     terminal.print(task_info_table, task_events_table)
@@ -369,11 +379,12 @@ async def test_task_completed_events_render_task_output_literally(
     interpreter = InteractAgentInterpreter(
         client_session=session,
         repl_state=ReplState(),
-        agent={
-            "name": "agent",
-            "agent_id": "agent-1",
-            "agent_type": {"agent_capabilities": {}},
-        },
+        agent=wire_model(
+            AgentModel,
+            name="agent",
+            agent_id="agent-1",
+            agent_type={"agent_capabilities": {}},
+        ),
     )
 
     async with running(interpreter):

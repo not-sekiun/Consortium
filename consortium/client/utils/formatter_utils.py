@@ -7,6 +7,8 @@ from pydantic import ValidationError
 from rich.console import Console
 from rich.markup import escape
 
+from consortium.api.models.c2_type_models import MitreAttackTechniqueModel
+
 
 def _format_validation_error_location(location: Sequence[str | int]) -> str:
     formatted_location = ""
@@ -180,14 +182,16 @@ def format_list_as_single_line_comma_separated_string(input_list: list) -> str:
     return ", ".join(str(item) for item in input_list)
 
 
-def format_mitre_attack_technique(mitre_attack_technique: dict[str, Any]) -> str:
+def format_mitre_attack_technique(
+    mitre_attack_technique: MitreAttackTechniqueModel,
+) -> str:
     tactics = escape(
         format_list_as_single_line_comma_separated_string(
-            [tactic.upper() for tactic in mitre_attack_technique["tactics"]]
+            [tactic.upper() for tactic in mitre_attack_technique.tactics]
         )
     )
-    technique_id = escape(str(mitre_attack_technique["mitre_attack_technique_id"]))
-    name = escape(str(mitre_attack_technique["name"]))
+    technique_id = escape(mitre_attack_technique.mitre_attack_technique_id)
+    name = escape(mitre_attack_technique.name)
     return (
         f"[bold blue]({tactics})[/] "
         f"[bold yellow]{technique_id}:[/] "

@@ -194,14 +194,19 @@ async def test_shared_history_persists_across_prompt_readers():
         assert history.get_strings() == ["agents"]
 
 
-def _template(model_name: str, **fields):
-    from consortium.api.models import agent_template_models, listener_template_models
-    from tests.client_tests.wire_payloads import wire_payload
-
-    model = getattr(agent_template_models, model_name, None) or getattr(
-        listener_template_models, model_name
+# The resource an interpreter focuses on, as the model named `model_name`.
+def _focused(model_name: str, **fields):
+    from consortium.api.models import (
+        agent_models,
+        agent_template_models,
+        listener_template_models,
     )
-    return model.model_validate(wire_payload(model, **fields))
+    from tests.client_tests.wire_payloads import wire_model
+
+    for module in (agent_models, agent_template_models, listener_template_models):
+        if hasattr(module, model_name):
+            return wire_model(getattr(module, model_name), **fields)
+    raise AssertionError(model_name)
 
 
 @pytest.mark.parametrize(
@@ -210,17 +215,18 @@ def _template(model_name: str, **fields):
         (
             "InteractAgentInterpreter",
             lambda name, identifier: {
-                "agent": {
-                    "name": name,
-                    "agent_id": identifier,
-                    "agent_type": {"agent_capabilities": {}},
-                }
+                "agent": _focused(
+                    "AgentModel",
+                    name=name,
+                    agent_id=identifier,
+                    agent_type={"agent_capabilities": {}},
+                )
             },
         ),
         (
             "UseAgentTemplateInterpreter",
             lambda name, identifier: {
-                "agent_template": _template(
+                "agent_template": _focused(
                     "AgentTemplateModel", name=name, agent_template_id=identifier
                 )
             },
@@ -228,7 +234,7 @@ def _template(model_name: str, **fields):
         (
             "UseListenerTemplateInterpreter",
             lambda name, identifier: {
-                "listener_template": _template(
+                "listener_template": _focused(
                     "ListenerTemplateModel", name=name, listener_template_id=identifier
                 )
             },

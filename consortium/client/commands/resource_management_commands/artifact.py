@@ -94,11 +94,7 @@ class ArtifactCommand(BaseRepositoryResourceCommand[ArtifactModel]):
         if parsed_args.verbose:
             resolved_agent = resource.data.resolved_agent
             if resolved_agent is not None:
-                # The agent display still takes the agent's JSON until the agent
-                # commands move to the typed models.
-                display_agent_info(
-                    agent=resolved_agent.model_dump(mode="json"), verbose=False
-                )
+                display_agent_info(agent=resolved_agent, verbose=False)
             else:
                 print_warning(
                     "The agent that produced this artifact no longer exists; "

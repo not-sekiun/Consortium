@@ -2,14 +2,16 @@ import asyncio
 import textwrap
 from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 from collections import defaultdict
-from typing import Any
+from uuid import UUID
 
 from rich.console import Group
 from rich.live import Live
 from rich.table import Table
 from rich.text import Text
 
-from consortium.client.client_rest_api import RestAPI
+from consortium.api.models.agent_models import AgentModel
+from consortium.api.models.task_models import TaskModel
+from consortium.api.rest import RestAPI
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
@@ -248,15 +250,15 @@ class TaskCommand(BaseConnectedCommand):
 
     @staticmethod
     async def _compute_agent_commands_to_required_arguments_map(
-        agent: dict[str, Any],
+        agent: AgentModel,
     ) -> dict[str, list[str]]:
         return {
-            agent_capability["name"]: [
+            agent_capability.name: [
                 option_name
-                for option_name, option in agent_capability["options"].items()
-                if option.get("required", False)
+                for option_name, option in agent_capability.options.items()
+                if option.required
             ]
-            for agent_capability in agent["agent_type"]["agent_capabilities"].values()
+            for agent_capability in agent.agent_type.agent_capabilities.values()
         }
 
     _COMPLETED_TASK_STATES = frozenset({"SUCCEEDED", "FAILED", "ERRORED"})
@@ -269,24 +271,24 @@ class TaskCommand(BaseConnectedCommand):
         display_queued: bool,
         display_running: bool,
         display_completed: bool,
-    ) -> list[dict[str, Any]]:
+    ) -> list[TaskModel]:
         if not display_queued and not display_running and not display_completed:
             return await rest_api.get_all_agent_tasks(agent_id=agent_id)
 
         if not display_completed:
-            tasks_by_id: dict[str, dict[str, Any]] = {}
+            tasks_by_id: dict[UUID, TaskModel] = {}
             if display_queued:
                 for task in await rest_api.get_all_agent_tasks(
                     agent_id=agent_id,
                     status="QUEUED",
                 ):
-                    tasks_by_id[task["task_id"]] = task
+                    tasks_by_id[task.task_id] = task
             if display_running:
                 for task in await rest_api.get_all_agent_tasks(
                     agent_id=agent_id,
                     status="RUNNING",
                 ):
-                    tasks_by_id[task["task_id"]] = task
+                    tasks_by_id[task.task_id] = task
             return list(tasks_by_id.values())
 
         allowed_states: set[str] = set(cls._COMPLETED_TASK_STATES)
@@ -297,13 +299,13 @@ class TaskCommand(BaseConnectedCommand):
 
         # Completed covers three terminal states, so fetch once and filter locally.
         tasks = await rest_api.get_all_agent_tasks(agent_id=agent_id)
-        return [task for task in tasks if task["status"]["state"] in allowed_states]
+        return [task for task in tasks if task.status.state in allowed_states]
 
     @staticmethod
     def _list_tasks(
         agent_id: str,
         agent_name: str,
-        agent_tasks: list[dict[str, Any]],
+        agent_tasks: list[TaskModel],
         commands_to_required_arguments_map: dict[str, list[str]],
     ) -> None:
         table = Table(
@@ -318,27 +320,29 @@ class TaskCommand(BaseConnectedCommand):
         for agent_task in agent_tasks:
             add_table_row(
                 table,
-                agent_task["task_id"],
-                str(agent_task["command"]),
+                agent_task.task_id,
+                str(agent_task.command),
                 format_dict_as_single_line_key_value_string(
                     input_dict={
                         name: value
-                        for name, value in agent_task["arguments"].items()
+                        for name, value in agent_task.arguments.items()
                         if name
                         in commands_to_required_arguments_map.get(
-                            agent_task["command"], []
+                            agent_task.command, []
                         )
                     }
                 ),
                 Text.from_markup(
                     format_agent_task_status_string_with_color(
-                        status_str=agent_task["status"]["state"],
+                        status_str=agent_task.status.state,
                     ),
                     emoji=False,
                 ),
                 format_datetime_as_human_readable_str(
-                    datetime_str=agent_task["datetime_started"]
-                ),
+                    datetime_str=agent_task.datetime_started
+                )
+                if agent_task.datetime_started is not None
+                else "N/A",
             )
         console.print(table, "")
 
@@ -363,12 +367,12 @@ class TaskCommand(BaseConnectedCommand):
         console.print(task_info_table, "")
 
         if raw:
-            event_log = task["event_log"]
-            entries = event_log["entries"]
-            total_count = event_log["total_count"]
+            event_log = task.event_log
+            entries = event_log.entries
+            total_count = event_log.total_count
             print(f"Task Events (showing {len(entries)} of {total_count} entries)\n")
             for entry in entries:
-                print(entry["message"])
+                print(entry.message)
             print()
         else:
             console.print(task_events_table, "")
@@ -391,14 +395,14 @@ class TaskCommand(BaseConnectedCommand):
         )
         display = Group(task_info_table, "", task_events_table, "")
 
-        return display, task["status"]["state"]
+        return display, task.status.state
 
     async def _handle_list_sub_command(
         self,
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
 
         if parsed_args.agent_id is None:
             all_agents = await rest_api.get_all_agents()
@@ -413,17 +417,16 @@ class TaskCommand(BaseConnectedCommand):
                 display_running=parsed_args.running,
                 display_completed=parsed_args.completed,
             )
-            tasks_by_agent_id: dict[str, list[dict[str, Any]]] = defaultdict(list)
+            tasks_by_agent_id: dict[str, list[TaskModel]] = defaultdict(list)
             for task in all_tasks:
-                tasks_by_agent_id[task["agent_id"]].append(task)
+                # Task agent IDs are UUIDs; agent IDs are strings.
+                tasks_by_agent_id[str(task.agent_id)].append(task)
 
             agents_with_no_tasks = []
             for agent in all_agents:
-                agent_tasks = tasks_by_agent_id.get(agent["agent_id"], [])
+                agent_tasks = tasks_by_agent_id.get(agent.agent_id, [])
                 if not agent_tasks:
-                    agents_with_no_tasks.append(
-                        f"'{agent['name']}' ({agent['agent_id']})"
-                    )
+                    agents_with_no_tasks.append(f"'{agent.name}' ({agent.agent_id})")
                 else:
                     commands_to_required_arguments_map = (
                         await self._compute_agent_commands_to_required_arguments_map(
@@ -431,8 +434,8 @@ class TaskCommand(BaseConnectedCommand):
                         )
                     )
                     self._list_tasks(
-                        agent_id=agent["agent_id"],
-                        agent_name=agent["name"],
+                        agent_id=agent.agent_id,
+                        agent_name=agent.name,
                         agent_tasks=agent_tasks,
                         commands_to_required_arguments_map=commands_to_required_arguments_map,
                     )
@@ -456,14 +459,14 @@ class TaskCommand(BaseConnectedCommand):
             )
             agent_tasks = await self._get_tasks_to_list(
                 rest_api=rest_api,
-                agent_id=agent["agent_id"],
+                agent_id=agent.agent_id,
                 display_queued=parsed_args.queued,
                 display_running=parsed_args.running,
                 display_completed=parsed_args.completed,
             )
             self._list_tasks(
-                agent_id=agent["agent_id"],
-                agent_name=agent["name"],
+                agent_id=agent.agent_id,
+                agent_name=agent.name,
                 agent_tasks=agent_tasks,
                 commands_to_required_arguments_map=commands_to_required_arguments_map,
             )
@@ -476,7 +479,7 @@ class TaskCommand(BaseConnectedCommand):
         context: ConnectedContext,
     ) -> InterpreterSignal:
         await self._display_task_info(
-            rest_api=context.client_session.rest_api,
+            rest_api=context.client_session.rest_api.typed,
             task_id=parsed_args.task_id,
             limit=parsed_args.limit,
             offset=parsed_args.offset,
@@ -490,7 +493,7 @@ class TaskCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
         task_id = parsed_args.task_id
         interval = parsed_args.interval
         limit = parsed_args.limit
@@ -562,7 +565,7 @@ class TaskCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
         task_id = parsed_args.task_id
 
         await rest_api.delete_task_by_task_id(task_id=task_id)

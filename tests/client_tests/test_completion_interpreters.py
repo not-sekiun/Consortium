@@ -34,7 +34,7 @@ from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
 from tests.client_tests.conftest import connect_session, eventually, running
-from tests.client_tests.wire_payloads import wire_payload
+from tests.client_tests.wire_payloads import wire_model, wire_payload
 
 pytestmark = pytest.mark.anyio
 
@@ -90,7 +90,7 @@ async def session(client_sessions):
 def _build_interpreter(interpreter_type, session, agent=_AGENT):
     extra = {}
     if interpreter_type is InteractAgentInterpreter:
-        extra["agent"] = agent
+        extra["agent"] = wire_model(AgentModel, **agent)
     elif interpreter_type is UseAgentTemplateInterpreter:
         extra["agent_template"] = AgentTemplateModel.model_validate(
             _AGENT_TEMPLATE_PAYLOAD

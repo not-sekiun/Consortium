@@ -4,6 +4,7 @@ import pytest
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 
+from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.enums import OptionType
 from consortium.api.models.option_models import (
     ChoiceValueOptionModel,
@@ -17,7 +18,7 @@ from consortium.client.interpreters.interact_agent_interpreter import (
 )
 from consortium.client.models.repl_state_model import ReplState
 from tests.client_tests.conftest import connect_session, running, typed_input
-from tests.client_tests.wire_payloads import wire_payload
+from tests.client_tests.wire_payloads import wire_model, wire_payload
 
 pytestmark = pytest.mark.anyio
 
@@ -86,16 +87,17 @@ def _interpreter(session, *capabilities: dict) -> InteractAgentInterpreter:
     return InteractAgentInterpreter(
         client_session=session,
         repl_state=ReplState(),
-        agent={
-            "agent_id": "agent-1",
-            "name": "Agent",
-            "agent_type": {
+        agent=wire_model(
+            AgentModel,
+            agent_id="agent-1",
+            name="Agent",
+            agent_type={
                 "name": "TestAgent",
                 "agent_capabilities": {
                     capability["name"]: capability for capability in capabilities
                 },
             },
-        },
+        ),
     )
 
 

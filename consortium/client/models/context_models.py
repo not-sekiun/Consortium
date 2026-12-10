@@ -1,8 +1,7 @@
 from argparse import Namespace
 from dataclasses import dataclass
 
-from pydantic import JsonValue
-
+from consortium.api.models.agent_models import AgentModel
 from consortium.client.client_session import ClientSession
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.models.template_models import TemplateInUse
@@ -24,7 +23,7 @@ class ConnectedContext(_Context):
 
 @dataclass(kw_only=True)
 class InteractAgentContext(ConnectedContext):
-    agent: dict[str, JsonValue]
+    agent: AgentModel
 
 
 @dataclass(kw_only=True)

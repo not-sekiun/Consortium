@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from consortium.api.models.c2_type_models import AgentCapabilityModel
 from consortium.client.commands.core_commands.client_session import (
     ConnectedSessionCommand,
     DisconnectedSessionCommand,
@@ -45,6 +46,7 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseDisconnectedInterpreter,
 )
 from tests.client_tests.conftest import connect_session, typed_input
+from tests.client_tests.wire_payloads import wire_model
 
 pytestmark = pytest.mark.anyio
 
@@ -231,7 +233,12 @@ async def test_dispatch_runs_custom_argument_validation(
         AgentTemplateSetOptionCommand,
         ListenerTemplateSetOptionCommand,
         lambda: construct_agent_capability_command(
-            {"name": "inspect", "description": "Inspect an agent", "options": {}},
+            wire_model(
+                AgentCapabilityModel,
+                name="inspect",
+                description="Inspect an agent",
+                options={},
+            ),
         ),
     ],
 )
