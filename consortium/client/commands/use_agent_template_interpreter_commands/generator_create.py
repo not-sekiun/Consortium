@@ -4,10 +4,12 @@ from typing import TYPE_CHECKING, Any
 
 from consortium.client.commands.base_commands import BaseTemplateCreateCommand
 from consortium.client.models.context_models import UseAgentTemplateContext
+from consortium.client.models.template_models import TemplateInUse
 from consortium.client.utils.formatter_utils import format_argparse_epilog
 
 if TYPE_CHECKING:
-    from consortium.client.client_rest_api import RestAPI
+    from consortium.api.models.agent_generator_models import AgentGeneratorModel
+    from consortium.api.rest import RestAPI
 
 
 class GeneratorCreateCommand(BaseTemplateCreateCommand[UseAgentTemplateContext]):
@@ -29,7 +31,7 @@ class GeneratorCreateCommand(BaseTemplateCreateCommand[UseAgentTemplateContext])
     resource_kind = "agent generator"
     resource_id_key = "agent_generator_id"
 
-    def _get_template(self, context: UseAgentTemplateContext) -> dict[str, Any]:
+    def _get_template(self, context: UseAgentTemplateContext) -> TemplateInUse:
         return context.agent_template
 
     async def _create_resource(
@@ -39,7 +41,7 @@ class GeneratorCreateCommand(BaseTemplateCreateCommand[UseAgentTemplateContext])
         option_values: dict[str, Any],
         name: str | None,
         description: str,
-    ) -> dict[str, Any]:
+    ) -> AgentGeneratorModel:
         return await rest_api.create_agent_generator_through_agent_template_by_agent_template_id(
             agent_template_id=template_id,
             agent_template_option_values=option_values,

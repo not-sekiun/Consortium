@@ -1,8 +1,7 @@
-from typing import Any
-
 from rich.table import Table
 
-from consortium.client.client_rest_api import RestAPI
+from consortium.api.models.listener_template_models import ListenerTemplateModel
+from consortium.api.rest import RestAPI
 from consortium.client.utils.formatter_utils import (
     format_list_as_multi_line_bulleted_string,
 )
@@ -11,7 +10,7 @@ from consortium.client.utils.ui_utils import add_table_row
 
 
 def display_all_listener_templates(
-    all_listener_templates: list[dict[str, Any]],
+    all_listener_templates: list[ListenerTemplateModel],
 ) -> None:
     table = Table(title="Listener Templates", highlight=True)
     table.add_column("Listener Template ID")
@@ -20,9 +19,9 @@ def display_all_listener_templates(
     for listener_template in all_listener_templates:
         add_table_row(
             table,
-            listener_template["listener_template_id"],
-            listener_template["listener_type"]["name"],
-            listener_template["name"],
+            listener_template.listener_template_id,
+            listener_template.listener_type.name,
+            listener_template.name,
         )
     console.print(table, "")
 
@@ -40,40 +39,36 @@ async def display_listener_template_info(
     add_table_row(
         table,
         "Listener Template ID",
-        listener_template["listener_template_id"],
+        listener_template.listener_template_id,
     )
     add_table_row(
         table,
         "Label",
-        listener_template["label"],
+        listener_template.label,
     )
-    add_table_row(table, "Name", listener_template["name"])
-    add_table_row(table, "Description", listener_template["description"])
-    add_table_row(table, "Version", listener_template["version"])
+    add_table_row(table, "Name", listener_template.name)
+    add_table_row(table, "Description", listener_template.description)
+    add_table_row(table, "Version", listener_template.version)
     add_table_row(
         table,
         "Compatible Framework Version",
-        listener_template["compatible_framework_version"],
+        listener_template.compatible_framework_version,
     )
     add_table_row(
         table,
         "Authors",
-        format_list_as_multi_line_bulleted_string(
-            input_list=listener_template["authors"]
-        ),
+        format_list_as_multi_line_bulleted_string(input_list=listener_template.authors),
     )
     add_table_row(
         table,
         "Listener Type",
-        listener_template["listener_type"]["name"],
+        listener_template.listener_type.name,
     )
     add_table_row(
         table,
         "Compatible Agent Types",
         format_list_as_multi_line_bulleted_string(
-            input_list=listener_template["listener_type"][
-                "registered_compatible_agent_types"
-            ]
+            input_list=listener_template.listener_type.registered_compatible_agent_types
         ),
     )
     console.print(table, "")

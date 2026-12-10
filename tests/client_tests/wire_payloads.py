@@ -58,14 +58,26 @@ def _complete_value(annotation: Any, value: Any) -> Any:
     return value
 
 
-# The first member that can hold `value`: for a dict, a model having all of its keys.
+# The first member that can hold `value`: for a dict, a model having all of its keys
+# whose literal fields (a discriminator such as `option_type`) match the dict.
 def _union_member(members: list[Any], value: Any) -> Any:
     if isinstance(value, dict):
         for member in members:
             model = _model(member)
-            if model is not None and value.keys() <= model.model_fields.keys():
+            if model is not None and _can_hold(model, value):
                 return member
     return members[0]
+
+
+def _can_hold(model: type[BaseModel], value: dict[str, Any]) -> bool:
+    if not value.keys() <= model.model_fields.keys():
+        return False
+    for name, item in value.items():
+        annotation = model.model_fields[name].annotation
+        if typing.get_origin(annotation) is typing.Literal:
+            if item not in typing.get_args(annotation):
+                return False
+    return True
 
 
 def _model(annotation: Any) -> type[BaseModel] | None:

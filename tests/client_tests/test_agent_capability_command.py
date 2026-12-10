@@ -5,11 +5,19 @@ from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 
 from consortium.api.models.enums import OptionType
+from consortium.api.models.option_models import (
+    ChoiceValueOptionModel,
+    DictionaryValueOptionModel,
+    ListValueOptionModel,
+    SingleValueOptionModel,
+    ToggleableChoicesValueOptionModel,
+)
 from consortium.client.interpreters.interact_agent_interpreter import (
     InteractAgentInterpreter,
 )
 from consortium.client.models.repl_state_model import ReplState
 from tests.client_tests.conftest import connect_session, running, typed_input
+from tests.client_tests.wire_payloads import wire_payload
 
 pytestmark = pytest.mark.anyio
 
@@ -20,6 +28,15 @@ pytestmark = pytest.mark.anyio
 _TASK_PATH = "/agents/agent-1/tasks"
 
 
+_OPTION_MODELS = {
+    OptionType.SINGLE_VALUE_OPTION: SingleValueOptionModel,
+    OptionType.LIST_VALUE_OPTION: ListValueOptionModel,
+    OptionType.CHOICE_VALUE_OPTION: ChoiceValueOptionModel,
+    OptionType.TOGGLEABLE_CHOICES_VALUE_OPTION: ToggleableChoicesValueOptionModel,
+    OptionType.DICTIONARY_VALUE_OPTION: DictionaryValueOptionModel,
+}
+
+
 def _option(
     name: str,
     option_type: OptionType = OptionType.SINGLE_VALUE_OPTION,
@@ -28,17 +45,20 @@ def _option(
     default_value=None,
     available_values=None,
 ):
+    model = _OPTION_MODELS[option_type]
     data = {
         "name": name,
         "description": f"Option {name}",
         "option_type": option_type,
-        "value_type": value_type,
         "required": required,
         "default_value": default_value,
     }
+    # Choice and toggleable choices options have no value type.
+    if "value_type" in model.model_fields:
+        data["value_type"] = value_type
     if available_values is not None:
         data["available_values"] = available_values
-    return data
+    return wire_payload(model, **data)
 
 
 def _capability(name: str, options: dict[str, dict]):

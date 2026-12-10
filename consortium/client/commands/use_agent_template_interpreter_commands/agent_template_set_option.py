@@ -1,7 +1,6 @@
-from typing import Any
-
 from consortium.client.commands.base_commands import BaseTemplateSetOptionCommand
 from consortium.client.models.context_models import UseAgentTemplateContext
+from consortium.client.models.template_models import TemplateInUse
 
 
 class AgentTemplateSetOptionCommand(
@@ -12,5 +11,5 @@ class AgentTemplateSetOptionCommand(
     template_kind = "agent template"
     template_article = "an"
 
-    def _get_template(self, context: UseAgentTemplateContext) -> dict[str, Any]:
+    def _get_template(self, context: UseAgentTemplateContext) -> TemplateInUse:
         return context.agent_template

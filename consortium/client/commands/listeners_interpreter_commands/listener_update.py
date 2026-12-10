@@ -6,7 +6,8 @@ from consortium.client.commands.base_commands import BaseParameterUpdateCommand
 from consortium.client.repl_interface.autocompletes import Autocomplete
 
 if TYPE_CHECKING:
-    from consortium.client.client_rest_api import RestAPI
+    from consortium.api.models.option_models import OptionModel
+    from consortium.api.rest import RestAPI
 
 
 class ListenerUpdateCommand(BaseParameterUpdateCommand):
@@ -23,18 +24,18 @@ class ListenerUpdateCommand(BaseParameterUpdateCommand):
         self,
         rest_api: RestAPI,
         resource_id: str,
-    ) -> dict[str, Any]:
+    ) -> dict[str, OptionModel]:
         listener = await rest_api.get_listener_by_listener_id(
             listener_id=resource_id,
         )
         listener_template = (
             await rest_api.get_listener_template_by_listener_template_id(
-                listener_template_id=listener["creating_listener_template"][
-                    "listener_template_id"
-                ],
+                listener_template_id=str(
+                    listener.creating_listener_template.listener_template_id
+                ),
             )
         )
-        return listener_template["options"]
+        return listener_template.options
 
     async def _update_resource_parameter(
         self,

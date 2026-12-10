@@ -1,10 +1,9 @@
 from argparse import Namespace
-from copy import deepcopy
 from typing import TYPE_CHECKING
 
 from prompt_toolkit import HTML
-from pydantic import JsonValue
 
+from consortium.api.models.listener_template_models import ListenerTemplateModel
 from consortium.client.commands.core_commands import ListenersCommand
 from consortium.client.commands.use_listener_template_interpreter_commands import (
     USE_LISTENER_TEMPLATE_INTERPRETER_COMMANDS,
@@ -14,6 +13,7 @@ from consortium.client.interpreters.listeners_interpreter import (
 )
 from consortium.client.models.context_models import UseListenerTemplateContext
 from consortium.client.models.repl_state_model import ReplState
+from consortium.client.models.template_models import TemplateInUse
 from consortium.client.repl_interface.autocompletes import (
     Autocomplete,
     AutocompleteResolutionValue,
@@ -32,23 +32,16 @@ class UseListenerTemplateInterpreter(BaseConnectedInterpreter):
         self,
         client_session: ClientSession,
         repl_state: ReplState,
-        listener_template: dict[str, JsonValue],
+        listener_template: ListenerTemplateModel,
     ):
-        self.listener_template = listener_template
-        # Add a "value" key to the options to store the current value of the
-        # option.
-        for option in listener_template["options"].values():
-            # While technically not necessary since setting current_value overwrites the
-            # value in that key, it's good practice to make a deep copy of the
-            # default_value key.
-            option["value"] = deepcopy(option["default_value"])
+        self.listener_template = TemplateInUse.from_listener_template(listener_template)
         super().__init__(
             prompt=HTML(
                 "<b>Consortium (<ansiblue>Listeners</ansiblue>: "
                 "<ansiblue>{name} ({listener_template_id})</ansiblue>)\n> </b>",
             ).format(
-                name=listener_template["name"],
-                listener_template_id=listener_template["listener_template_id"],
+                name=listener_template.name,
+                listener_template_id=listener_template.listener_template_id,
             ),
             commands=(
                 *(
@@ -83,5 +76,5 @@ class UseListenerTemplateInterpreter(BaseConnectedInterpreter):
         self, sentinel: Autocomplete
     ) -> AutocompleteResolutionValue:
         if sentinel is Autocomplete.TEMPLATE_OPTION:
-            return tuple(self.listener_template["options"])
+            return tuple(self.listener_template.options)
         return await super().resolve_autocomplete(sentinel)

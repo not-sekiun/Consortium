@@ -5,6 +5,7 @@ from pydantic import JsonValue
 
 from consortium.client.client_session import ClientSession
 from consortium.client.models.repl_state_model import ReplState
+from consortium.client.models.template_models import TemplateInUse
 
 
 @dataclass(kw_only=True)
@@ -28,12 +29,12 @@ class InteractAgentContext(ConnectedContext):
 
 @dataclass(kw_only=True)
 class UseAgentTemplateContext(ConnectedContext):
-    agent_template: dict[str, JsonValue]
+    agent_template: TemplateInUse
 
 
 @dataclass(kw_only=True)
 class UseListenerTemplateContext(ConnectedContext):
-    listener_template: dict[str, JsonValue]
+    listener_template: TemplateInUse
 
 
 @dataclass(kw_only=True)

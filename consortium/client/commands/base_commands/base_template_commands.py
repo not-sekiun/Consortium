@@ -5,15 +5,23 @@ from abc import ABC, abstractmethod
 from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 from typing import TYPE_CHECKING, Any
 
+from pydantic import BaseModel
 from rich.table import Table
 from rich.text import Text
 
-from consortium.api.models.enums import OptionType
+from consortium.api.models.option_models import (
+    ChoiceValueOptionModel,
+    DictionaryValueOptionModel,
+    ListValueOptionModel,
+    SingleValueOptionModel,
+    ToggleableChoicesValueOptionModel,
+)
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     InterpreterSignal,
 )
+from consortium.client.models.template_models import TemplateInUse
 from consortium.client.repl_interface.argparse_actions import ExtendedHelpAction
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
@@ -35,7 +43,7 @@ from consortium.client.utils.printer_utils import (
 from consortium.client.utils.ui_utils import add_table_row
 
 if TYPE_CHECKING:
-    from consortium.client.client_rest_api import RestAPI
+    from consortium.api.rest import RestAPI
 
 
 class BaseTemplateCommand[TContext: ConnectedContext = ConnectedContext](
@@ -155,7 +163,7 @@ class BaseTemplateCommand[TContext: ConnectedContext = ConnectedContext](
         self,
         context: TContext,
     ) -> InterpreterSignal:
-        await self._display_all_templates(context.client_session.rest_api)
+        await self._display_all_templates(context.client_session.rest_api.typed)
         return ContinueSignal()
 
     async def _handle_info_sub_command(
@@ -164,7 +172,7 @@ class BaseTemplateCommand[TContext: ConnectedContext = ConnectedContext](
         context: TContext,
     ) -> InterpreterSignal:
         await self._display_template_info(
-            rest_api=context.client_session.rest_api,
+            rest_api=context.client_session.rest_api.typed,
             template_id=self._resolve_template_id(
                 parsed_args=parsed_args,
                 context=context,
@@ -209,7 +217,7 @@ class BaseTemplateUseCommand[TContext: ConnectedContext = ConnectedContext](
             nargs=1,
         )
 
-    def _get_current_template(self, context: TContext) -> dict[str, Any] | None:
+    def _get_current_template(self, context: TContext) -> TemplateInUse | None:
         return None
 
     @abstractmethod
@@ -217,32 +225,31 @@ class BaseTemplateUseCommand[TContext: ConnectedContext = ConnectedContext](
         self,
         rest_api: RestAPI,
         template_id: str,
-    ) -> dict[str, Any]: ...
+    ) -> BaseModel: ...
 
     @abstractmethod
-    def _build_switch_signal(self, template: dict[str, Any]) -> InterpreterSignal: ...
+    def _build_switch_signal(self, template: Any) -> InterpreterSignal: ...
 
     async def run(self, context: TContext) -> InterpreterSignal:
         template_id = getattr(context.parsed_args, self.template_id_arg)[0]
         current_template = self._get_current_template(context)
 
-        if (
-            current_template is not None
-            and template_id == current_template[self.template_id_arg]
+        if current_template is not None and template_id == str(
+            current_template.template_id
         ):
             print_error(
-                f"Already using {self.template_kind}: '{current_template['name']}' "
-                f"({current_template[self.template_id_arg]})",
+                f"Already using {self.template_kind}: '{current_template.name}' "
+                f"({current_template.template_id})",
             )
             return ContinueSignal()
 
         template = await self._get_template_by_id(
-            rest_api=context.client_session.rest_api,
+            rest_api=context.client_session.rest_api.typed,
             template_id=template_id,
         )
         print_info(
-            f"Using {self.template_kind}: '{template['name']}' "
-            f"({template[self.template_id_arg]})",
+            f"Using {self.template_kind}: '{template.name}' "
+            f"({getattr(template, self.template_id_arg)})",
         )
         return self._build_switch_signal(template=template)
 
@@ -302,10 +309,10 @@ class BaseTemplateOptionCommand[TContext: ConnectedContext = ConnectedContext](
         )
 
     @abstractmethod
-    def _get_template(self, context: TContext) -> dict[str, Any]: ...
+    def _get_template(self, context: TContext) -> TemplateInUse: ...
 
     def _handle_list_sub_command(self, context: TContext) -> InterpreterSignal:
-        template_options = self._get_template(context)["options"]
+        template = self._get_template(context)
 
         table = Table(title=f"{self.template_title} Options", highlight=True)
         table.add_column("Name")
@@ -313,14 +320,15 @@ class BaseTemplateOptionCommand[TContext: ConnectedContext = ConnectedContext](
         table.add_column("Description")
         table.add_column("Required")
         table.add_column("Current Value")
-        for option_name, option in sorted(template_options.items()):
+        for option_name, option in sorted(template.options.items()):
+            value = template.option_values[option_name]
             add_table_row(
                 table,
                 option_name,
-                option["option_type"],
-                option["description"],
-                str(option["required"]),
-                str(option["value"]) if option["value"] is not None else "",
+                option.option_type,
+                option.description,
+                str(option.required),
+                str(value) if value is not None else "",
             )
         console.print(table, "")
 
@@ -335,7 +343,7 @@ class BaseTemplateOptionCommand[TContext: ConnectedContext = ConnectedContext](
         option_name = parsed_args.option_name[0]
 
         try:
-            option = template["options"][option_name]
+            option = template.options[option_name]
         except KeyError:
             print_error(
                 f"{self.template_kind.capitalize()} option not found: '{option_name}'",
@@ -348,13 +356,13 @@ class BaseTemplateOptionCommand[TContext: ConnectedContext = ConnectedContext](
             show_footer=True,
         )
         table.add_column("Information", footer="[bold yellow]Current Value[/]")
+        value = template.option_values[option_name]
         table.add_column(
             "Data",
-            footer=Text(str(option["value"])) if option["value"] is not None else "",
+            footer=Text(str(value)) if value is not None else "",
         )
-        for key, value in option.items():
-            if key != "value":
-                add_table_row(table, format_snake_case_to_title(key), str(value))
+        for key, field_value in option.model_dump(mode="json").items():
+            add_table_row(table, format_snake_case_to_title(key), str(field_value))
         console.print(table, "")
 
         return ContinueSignal()
@@ -418,18 +426,18 @@ class BaseTemplateSetOptionCommand[TContext: ConnectedContext = ConnectedContext
         )
 
     @abstractmethod
-    def _get_template(self, context: TContext) -> dict[str, Any]: ...
+    def _get_template(self, context: TContext) -> TemplateInUse: ...
 
     async def run(self, context: TContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        template_options = self._get_template(context)["options"]
+        template = self._get_template(context)
 
         option_name = parsed_args.option_name[0]
         option_values = parsed_args.option_values
         value_type = parsed_args.value_type
 
         try:
-            option = template_options[option_name]
+            option = template.options[option_name]
         except KeyError:
             print_error(
                 f"{self.template_kind.capitalize()} option not found: '{option_name}'",
@@ -438,11 +446,11 @@ class BaseTemplateSetOptionCommand[TContext: ConnectedContext = ConnectedContext
 
         try:
             option_name, option_value = convert_option_value_strings_to_option_value(
-                option_json_data=option,
+                option=option,
                 value_strings=option_values,
                 value_type_flag=value_type,
             )
-            option["value"] = option_value
+            template.option_values[option_name] = option_value
             print_success(
                 f"Set {self.template_kind} option '{option_name}' to '{option_value}'",
             )
@@ -474,46 +482,43 @@ class BaseTemplateUnsetOptionCommand[TContext: ConnectedContext = ConnectedConte
         )
 
     @abstractmethod
-    def _get_template(self, context: TContext) -> dict[str, Any]: ...
+    def _get_template(self, context: TContext) -> TemplateInUse: ...
 
     async def run(self, context: TContext) -> InterpreterSignal:
-        template_options = self._get_template(context)["options"]
+        template = self._get_template(context)
         option_name = context.parsed_args.option_name[0]
 
         try:
-            option = template_options[option_name]
+            option = template.options[option_name]
         except KeyError:
             print_error(
                 f"{self.template_kind.capitalize()} option not found: '{option_name}'",
             )
             return ContinueSignal()
 
-        if option["option_type"] == OptionType.LIST_VALUE_OPTION:
-            option["value"] = []
+        if isinstance(option, ListValueOptionModel):
+            template.option_values[option_name] = []
             print_success(
                 f"Unset {self.template_kind} option: '{option_name}'",
             )
-        elif option["option_type"] == OptionType.DICTIONARY_VALUE_OPTION:
-            option["value"] = {}
+        elif isinstance(option, DictionaryValueOptionModel):
+            template.option_values[option_name] = {}
             print_success(
                 f"Unset {self.template_kind} option: '{option_name}'",
             )
-        elif option["option_type"] == OptionType.TOGGLEABLE_CHOICES_VALUE_OPTION:
+        elif isinstance(option, ToggleableChoicesValueOptionModel):
             print_error(
                 f"{self.template_kind.capitalize()} option '{option_name}' is of "
-                f"option type '{option['option_type']}' which cannot be unset",
+                f"option type '{option.option_type}' which cannot be unset",
             )
-        elif option["option_type"] in (
-            OptionType.SINGLE_VALUE_OPTION,
-            OptionType.CHOICE_VALUE_OPTION,
-        ):
-            option["value"] = None
+        elif isinstance(option, SingleValueOptionModel | ChoiceValueOptionModel):
+            template.option_values[option_name] = None
             print_success(
                 f"Unset {self.template_kind} option: '{option_name}'",
             )
         else:
             raise AssertionError(
-                f"Unhandled option type '{option['option_type']}' "
+                f"Unhandled option type '{option.option_type}' "
                 f"for {self.template_kind} option unset",
             )
 
@@ -541,24 +546,25 @@ class BaseTemplateResetOptionCommand[TContext: ConnectedContext = ConnectedConte
         )
 
     @abstractmethod
-    def _get_template(self, context: TContext) -> dict[str, Any]: ...
+    def _get_template(self, context: TContext) -> TemplateInUse: ...
 
     async def run(self, context: TContext) -> InterpreterSignal:
-        template_options = self._get_template(context)["options"]
+        template = self._get_template(context)
         option_name = context.parsed_args.option_name[0]
 
         try:
-            option = template_options[option_name]
+            option = template.options[option_name]
         except KeyError:
             print_error(
                 f"{self.template_kind.capitalize()} option not found: '{option_name}'",
             )
             return ContinueSignal()
 
-        option["value"] = copy.deepcopy(option["default_value"])
+        value = copy.deepcopy(option.default_value)
+        template.option_values[option_name] = value
         print_success(
             f"Reset {self.template_kind} option '{option_name}' to its default "
-            f"value '{option['value']}'",
+            f"value '{value}'",
         )
 
         return ContinueSignal()
@@ -597,7 +603,7 @@ class BaseTemplateCreateCommand[TContext: ConnectedContext = ConnectedContext](
         )
 
     @abstractmethod
-    def _get_template(self, context: TContext) -> dict[str, Any]: ...
+    def _get_template(self, context: TContext) -> TemplateInUse: ...
 
     @abstractmethod
     async def _create_resource(
@@ -607,7 +613,7 @@ class BaseTemplateCreateCommand[TContext: ConnectedContext = ConnectedContext](
         option_values: dict[str, Any],
         name: str | None,
         description: str,
-    ) -> dict[str, Any]: ...
+    ) -> BaseModel: ...
 
     @abstractmethod
     async def _start_resource(
@@ -618,13 +624,10 @@ class BaseTemplateCreateCommand[TContext: ConnectedContext = ConnectedContext](
 
     async def run(self, context: TContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
         template = self._get_template(context)
-        template_id = template[self.template_id_key]
-        option_values = {
-            option_name: option["value"]
-            for option_name, option in template["options"].items()
-        }
+        template_id = str(template.template_id)
+        option_values = dict(template.option_values)
 
         # Display metadata is sent outside `options` so templates declaring their own
         # `name` or `description` option keep setting them via `set`.
@@ -635,10 +638,11 @@ class BaseTemplateCreateCommand[TContext: ConnectedContext = ConnectedContext](
             name=parsed_args.name,
             description=parsed_args.description,
         )
-        resource_id = resource[self.resource_id_key]
+        resource_id = getattr(resource, self.resource_id_key)
+        resource_name = resource.name
         if parsed_args.no_start:
             print_success(
-                f"Created {self.resource_kind}: '{resource['name']}' ({resource_id})",
+                f"Created {self.resource_kind}: '{resource_name}' ({resource_id})",
             )
         else:
             await self._start_resource(
@@ -647,7 +651,7 @@ class BaseTemplateCreateCommand[TContext: ConnectedContext = ConnectedContext](
             )
             print_success(
                 f"Created and started {self.resource_kind}: "
-                f"'{resource['name']}' ({resource_id})",
+                f"'{resource_name}' ({resource_id})",
             )
 
         return ContinueSignal()
