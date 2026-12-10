@@ -239,9 +239,10 @@ async def test_list_info_and_edits_reach_the_server(
     resource = _resource(name=f"my-{kind}", data=_DATA[kind][0 if owner_present else 1])
     served = wire_payload(_MODELS[kind], **resource)
     fake_server.respond("GET", f"{route}/all", body=[served])
-    fake_server.respond(
-        "GET", f"{route}/4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10", body=served
-    )
+    for method in ("GET", "PATCH"):
+        fake_server.respond(
+            method, f"{route}/4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10", body=served
+        )
     info_lines = [f"{kind} info 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10"]
     if kind != "asset":
         info_lines.append(f"{kind} info 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10 -v")
@@ -257,7 +258,11 @@ async def test_list_info_and_edits_reach_the_server(
 
     output = _output(capsys)
     assert f"my-{kind}" in output
+    # Nothing failed: no error line, and every edit reported its success.
     assert "Error" not in output
+    assert "[-]" not in output
+    for confirmation in ("Renamed", "Updated description", "Deleted"):
+        assert confirmation in output
     assert [
         body["json"]
         for body in fake_server.bodies(
