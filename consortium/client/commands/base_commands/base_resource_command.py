@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import JsonValue
 from rich.table import Table
 
+from consortium.api.models.repository_models import RepositoryResourceModel
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
@@ -41,10 +42,12 @@ from consortium.client.utils.repository_resource_command_utils import (
 from consortium.client.utils.ui_utils import add_table_row
 
 if TYPE_CHECKING:
-    from consortium.client.client_rest_api import RestAPI
+    from consortium.api.rest import RestAPI
 
 
-class BaseRepositoryResourceCommand(BaseConnectedCommand, ABC):
+class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
+    BaseConnectedCommand, ABC
+):
     group = "Resource Management Commands"
     resource_plural: str
     resource_article: str
@@ -220,19 +223,17 @@ class BaseRepositoryResourceCommand(BaseConnectedCommand, ABC):
         )
 
     @abstractmethod
-    async def _get_all_resources(
-        self, rest_api: RestAPI
-    ) -> list[dict[str, JsonValue]]: ...
+    async def _get_all_resources(self, rest_api: RestAPI) -> list[ResourceT]: ...
 
     @abstractmethod
     async def _get_resource_by_id(
         self, rest_api: RestAPI, resource_id: str
-    ) -> dict[str, JsonValue]: ...
+    ) -> ResourceT: ...
 
     @abstractmethod
     async def _update_resource_by_id(
         self, rest_api: RestAPI, resource_id: str, attributes: dict[str, JsonValue]
-    ) -> dict[str, JsonValue]: ...
+    ) -> ResourceT: ...
 
     @abstractmethod
     async def _delete_resource_by_id(
@@ -245,15 +246,13 @@ class BaseRepositoryResourceCommand(BaseConnectedCommand, ABC):
     ) -> AsyncGenerator[bytes]: ...
 
     @abstractmethod
-    def _format_list_extra_column(self, resource: dict[str, JsonValue]) -> str: ...
+    def _format_list_extra_column(self, resource: ResourceT) -> str: ...
 
-    def _add_extra_info_rows(
-        self, table: Table, resource: dict[str, JsonValue]
-    ) -> None:
+    def _add_extra_info_rows(self, table: Table, resource: ResourceT) -> None:
         return None
 
     def _render_extra_info_tables(
-        self, resource: dict[str, JsonValue], parsed_args: Namespace
+        self, resource: ResourceT, parsed_args: Namespace
     ) -> None:
         return None
 
@@ -268,7 +267,7 @@ class BaseRepositoryResourceCommand(BaseConnectedCommand, ABC):
     async def _handle_list_sub_command(
         self, context: ConnectedContext
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
         resources = await self._get_all_resources(rest_api)
 
         table = Table(title=self.resource_plural.capitalize(), highlight=True)
@@ -279,18 +278,18 @@ class BaseRepositoryResourceCommand(BaseConnectedCommand, ABC):
         table.add_column("Size")
         table.add_column("Datetime Created")
         for resource in resources:
-            size = resource["size"]
+            size = resource.size
             add_table_row(
                 table,
-                str(resource["resource_id"]),
-                str(resource["name"]),
+                str(resource.resource_id),
+                str(resource.name),
                 self._format_list_extra_column(resource),
-                "DIRECTORY" if resource["is_directory"] else "FILE",
+                "DIRECTORY" if resource.is_directory else "FILE",
                 format_size_bytes_as_human_readable_str(size_bytes=size)
                 if size is not None
                 else "N/A",
                 format_datetime_as_human_readable_str(
-                    datetime_str=str(resource["datetime_created"]),
+                    datetime_str=resource.datetime_created,
                     include_elapsed_time=True,
                 ),
             )
@@ -300,17 +299,17 @@ class BaseRepositoryResourceCommand(BaseConnectedCommand, ABC):
     async def _handle_info_sub_command(
         self, parsed_args: Namespace, context: ConnectedContext
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
         resource_id = parsed_args.resource_id[0]
         resource = await self._get_resource_by_id(rest_api, resource_id)
 
-        size = resource["size"]
+        size = resource.size
         table = Table(title=f"{self.name.capitalize()} Information", highlight=True)
         table.add_column("Information")
         table.add_column("Data")
-        add_table_row(table, "Resource ID", str(resource["resource_id"]))
-        add_table_row(table, "Name", str(resource["name"]))
-        add_table_row(table, "Description", str(resource["description"]))
+        add_table_row(table, "Resource ID", str(resource.resource_id))
+        add_table_row(table, "Name", str(resource.name))
+        add_table_row(table, "Description", str(resource.description))
         add_table_row(
             table,
             "Size",
@@ -318,13 +317,13 @@ class BaseRepositoryResourceCommand(BaseConnectedCommand, ABC):
             if size is not None
             else "N/A",
         )
-        add_table_row(table, "Exists on Disk", str(resource["exists_on_disk"]))
-        add_table_row(table, "MD5 Checksum", str(resource["md5_checksum"]))
+        add_table_row(table, "Exists on Disk", str(resource.exists_on_disk))
+        add_table_row(table, "MD5 Checksum", str(resource.md5_checksum))
         add_table_row(
             table,
             "Datetime Created",
             format_datetime_as_human_readable_str(
-                datetime_str=str(resource["datetime_created"]),
+                datetime_str=resource.datetime_created,
                 include_elapsed_time=True,
             ),
         )
@@ -332,13 +331,13 @@ class BaseRepositoryResourceCommand(BaseConnectedCommand, ABC):
             table,
             "Datetime Modified",
             format_datetime_as_human_readable_str(
-                datetime_str=str(resource["datetime_modified"]),
+                datetime_str=resource.datetime_modified,
                 include_elapsed_time=True,
-            ),
+            )
+            if resource.datetime_modified is not None
+            else "N/A",
         )
-        add_table_row(
-            table, "Type", "DIRECTORY" if resource["is_directory"] else "FILE"
-        )
+        add_table_row(table, "Type", "DIRECTORY" if resource.is_directory else "FILE")
         self._add_extra_info_rows(table, resource)
         console.print(table, "")
 
@@ -348,15 +347,15 @@ class BaseRepositoryResourceCommand(BaseConnectedCommand, ABC):
     async def _handle_download_sub_command(
         self, parsed_args: Namespace, context: ConnectedContext
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
         resource_id = parsed_args.resource_id[0]
         resource = await self._get_resource_by_id(rest_api, resource_id)
 
-        should_decompress = bool(resource["is_directory"] and parsed_args.decompress)
+        should_decompress = resource.is_directory and bool(parsed_args.decompress)
         output_path = resolve_download_output_path(
-            resource_name=str(resource["name"]),
-            resource_id=str(resource["resource_id"]),
-            is_directory=bool(resource["is_directory"]),
+            resource_name=resource.name,
+            resource_id=str(resource.resource_id),
+            is_directory=resource.is_directory,
             output_arg=parsed_args.output,
             decompress=should_decompress,
         )
@@ -384,57 +383,57 @@ class BaseRepositoryResourceCommand(BaseConnectedCommand, ABC):
 
         try:
             print_info(
-                f"Downloading {self.name} {'directory' if resource['is_directory'] else 'file'} "
-                f"'{resource['name']}' ({resource['resource_id']}) to '{output_path}'..."
+                f"Downloading {self.name} {'directory' if resource.is_directory else 'file'} "
+                f"'{resource.name}' ({resource.resource_id}) to '{output_path}'..."
             )
             downloaded_md5 = await download_resource_stream_to_file(
                 resource_stream=self._download_resource_by_id(rest_api, resource_id),
                 output_file_path=download_file_path,
-                total_size_bytes=resource["size"],
+                total_size_bytes=resource.size,
             )
             print_success(f"Finished downloading {self.name}")
 
             if not parsed_args.skip_checksum:
                 result = await verify_downloaded_resource_checksum(
                     output_file_path=download_file_path,
-                    expected_md5=resource.get("md5_checksum"),
-                    is_directory=bool(resource["is_directory"]),
+                    expected_md5=resource.md5_checksum,
+                    is_directory=resource.is_directory,
                     downloaded_file_md5=downloaded_md5
-                    if not resource["is_directory"]
+                    if not resource.is_directory
                     else None,
                 )
                 if result.skipped_reason is not None:
                     print_warning(
                         f"Skipping MD5 checksum verification for {self.name} "
-                        f"'{resource['name']}' ({resource['resource_id']}): "
+                        f"'{resource.name}' ({resource.resource_id}): "
                         f"{result.skipped_reason}."
                     )
                 elif result.error is not None:
                     if should_decompress:
                         print_warning(
                             f"Could not verify MD5 checksum for {self.name} "
-                            f"'{resource['name']}' ({resource['resource_id']}): "
+                            f"'{resource.name}' ({resource.resource_id}): "
                             f"{result.error}."
                         )
                     else:
                         print_warning(
                             f"Could not verify MD5 checksum for {self.name} "
-                            f"'{resource['name']}' ({resource['resource_id']}): "
+                            f"'{resource.name}' ({resource.resource_id}): "
                             f"{result.error}. Keeping downloaded {self.name} at "
                             f"'{output_path}'."
                         )
                 elif not result.matched:
                     if should_decompress:
                         print_warning(
-                            f"MD5 checksum mismatch for {self.name} '{resource['name']}' "
-                            f"({resource['resource_id']}): expected {result.expected}, "
+                            f"MD5 checksum mismatch for {self.name} '{resource.name}' "
+                            f"({resource.resource_id}): expected {result.expected}, "
                             f"got {result.actual}. Proceeding to decompress to "
                             f"'{output_path}'."
                         )
                     else:
                         print_warning(
-                            f"MD5 checksum mismatch for {self.name} '{resource['name']}' "
-                            f"({resource['resource_id']}): expected {result.expected}, "
+                            f"MD5 checksum mismatch for {self.name} '{resource.name}' "
+                            f"({resource.resource_id}): expected {result.expected}, "
                             f"got {result.actual}. Keeping downloaded {self.name} at "
                             f"'{output_path}'."
                         )
@@ -458,8 +457,8 @@ class BaseRepositoryResourceCommand(BaseConnectedCommand, ABC):
                     OSError,
                 ) as exc:
                     print_error(
-                        f"Failed to decompress {self.name} '{resource['name']}' "
-                        f"({resource['resource_id']}): {exc}"
+                        f"Failed to decompress {self.name} '{resource.name}' "
+                        f"({resource.resource_id}): {exc}"
                     )
                     return ContinueSignal()
                 print_success(f"Finished decompressing {self.name} to '{output_path}'")
@@ -472,13 +471,13 @@ class BaseRepositoryResourceCommand(BaseConnectedCommand, ABC):
     async def _handle_rename_sub_command(
         self, parsed_args: Namespace, context: ConnectedContext
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
         resource_id = parsed_args.resource_id[0]
         resource = await self._get_resource_by_id(rest_api, resource_id)
         new_name = parsed_args.name[0]
         await self._update_resource_by_id(rest_api, resource_id, {"name": new_name})
         print_success(
-            f"Renamed {self.name} '{resource['name']}' ({resource['resource_id']}) to "
+            f"Renamed {self.name} '{resource.name}' ({resource.resource_id}) to "
             f"'{new_name}'",
         )
         return ContinueSignal()
@@ -486,7 +485,7 @@ class BaseRepositoryResourceCommand(BaseConnectedCommand, ABC):
     async def _handle_describe_sub_command(
         self, parsed_args: Namespace, context: ConnectedContext
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
         resource_id = parsed_args.resource_id[0]
         resource = await self._get_resource_by_id(rest_api, resource_id)
         new_desc = parsed_args.description[0]
@@ -494,15 +493,15 @@ class BaseRepositoryResourceCommand(BaseConnectedCommand, ABC):
             rest_api, resource_id, {"description": new_desc}
         )
         print_success(
-            f"Updated description of {self.name} '{resource['name']}' "
-            f"({resource['resource_id']}) to '{new_desc}'",
+            f"Updated description of {self.name} '{resource.name}' "
+            f"({resource.resource_id}) to '{new_desc}'",
         )
         return ContinueSignal()
 
     async def _handle_remove_sub_command(
         self, parsed_args: Namespace, context: ConnectedContext
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
         resource_id = parsed_args.resource_id[0]
         await self._delete_resource_by_id(rest_api, resource_id)
         print_success(f"Deleted {self.name} '{resource_id}'")

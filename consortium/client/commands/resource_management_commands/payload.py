@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from pydantic import JsonValue
 from rich.table import Table
 
+from consortium.api.models.repository_models import PayloadModel
 from consortium.client.commands.base_commands import BaseRepositoryResourceCommand
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.utils.agent_template_command_utils import (
@@ -19,10 +20,10 @@ from consortium.client.utils.printer_utils import console
 from consortium.client.utils.ui_utils import add_table_row
 
 if TYPE_CHECKING:
-    from consortium.client.client_rest_api import RestAPI
+    from consortium.api.rest import RestAPI
 
 
-class PayloadCommand(BaseRepositoryResourceCommand):
+class PayloadCommand(BaseRepositoryResourceCommand[PayloadModel]):
     name = "payload"
     description = "Manage payloads through its sub-commands"
     epilog = format_argparse_epilog(
@@ -55,17 +56,17 @@ class PayloadCommand(BaseRepositoryResourceCommand):
         "remove": Autocomplete.PAYLOAD_ID,
     }
 
-    async def _get_all_resources(self, rest_api: RestAPI) -> list[dict[str, JsonValue]]:
+    async def _get_all_resources(self, rest_api: RestAPI) -> list[PayloadModel]:
         return await rest_api.get_all_payloads()
 
     async def _get_resource_by_id(
         self, rest_api: RestAPI, resource_id: str
-    ) -> dict[str, JsonValue]:
+    ) -> PayloadModel:
         return await rest_api.get_payload_by_resource_id(resource_id=resource_id)
 
     async def _update_resource_by_id(
         self, rest_api: RestAPI, resource_id: str, attributes: dict[str, JsonValue]
-    ) -> dict[str, JsonValue]:
+    ) -> PayloadModel:
         return await rest_api.update_payload_by_resource_id(
             resource_id=resource_id, new_payload_attributes=attributes
         )
@@ -76,32 +77,26 @@ class PayloadCommand(BaseRepositoryResourceCommand):
     def _download_resource_by_id(self, rest_api: RestAPI, resource_id: str):
         return rest_api.download_payload_by_resource_id(resource_id=resource_id)
 
-    def _format_list_extra_column(self, resource: dict[str, JsonValue]) -> str:
-        resolved_agent_template = (resource["data"] or {}).get(
-            "resolved_agent_template"
-        )
+    def _format_list_extra_column(self, resource: PayloadModel) -> str:
+        resolved_agent_template = resource.data.resolved_agent_template
         if resolved_agent_template is not None:
-            return str(resolved_agent_template["agent_type"]["name"])
+            return resolved_agent_template.agent_type.name
         return "N/A"
 
-    def _add_extra_info_rows(
-        self, table: Table, resource: dict[str, JsonValue]
-    ) -> None:
-        data = resource["data"]
+    def _add_extra_info_rows(self, table: Table, resource: PayloadModel) -> None:
         add_table_row(
             table,
             "Build Parameters",
             format_dict_as_multi_line_bulleted_key_value_string(
-                input_dict=data["build_parameters"]
+                input_dict=resource.data.build_parameters
             ),
         )
 
     def _render_extra_info_tables(
-        self, resource: dict[str, JsonValue], parsed_args: Namespace
+        self, resource: PayloadModel, parsed_args: Namespace
     ) -> None:
-        data = resource["data"]
-        agent_template_reference = data["agent_template"]
-        resolved_agent_template = data["resolved_agent_template"]
+        agent_template_reference = resource.data.agent_template
+        resolved_agent_template = resource.data.resolved_agent_template
 
         if resolved_agent_template is None:
             unresolved_table = Table(title="Agent Template (Summary)", highlight=True)
@@ -110,12 +105,12 @@ class PayloadCommand(BaseRepositoryResourceCommand):
             add_table_row(
                 unresolved_table,
                 "Template Label",
-                str(agent_template_reference["label"]),
+                agent_template_reference.label,
             )
             add_table_row(
                 unresolved_table,
                 "Template Name",
-                str(agent_template_reference["name"]),
+                agent_template_reference.name,
             )
             add_table_row(unresolved_table, "Status", "Agent template no longer exists")
             console.print(unresolved_table, "")
@@ -126,25 +121,27 @@ class PayloadCommand(BaseRepositoryResourceCommand):
             add_table_row(
                 summary_table,
                 "Agent Type",
-                str(resolved_agent_template["agent_type"]["name"]),
+                resolved_agent_template.agent_type.name,
             )
             add_table_row(
                 summary_table,
                 "Template ID",
-                str(resolved_agent_template["agent_template_id"]),
+                str(resolved_agent_template.agent_template_id),
             )
             add_table_row(
                 summary_table,
                 "Template Label",
-                str(resolved_agent_template["label"]),
+                resolved_agent_template.label,
             )
-            add_table_row(
-                summary_table, "Template Name", str(resolved_agent_template["name"])
-            )
+            add_table_row(summary_table, "Template Name", resolved_agent_template.name)
             console.print(summary_table, "")
         else:
-            display_agent_template_info(agent_template=resolved_agent_template)
-            options = resolved_agent_template.get("options")
+            # The agent template display still takes the template's JSON until the
+            # generator commands move to the typed models.
+            display_agent_template_info(
+                agent_template=resolved_agent_template.model_dump(mode="json")
+            )
+            options = resolved_agent_template.options
             if options:
                 options_table = Table(title="Agent Template Options", highlight=True)
                 options_table.add_column("Option")
@@ -153,8 +150,8 @@ class PayloadCommand(BaseRepositoryResourceCommand):
                 for option_name, option in options.items():
                     add_table_row(
                         options_table,
-                        str(option_name),
-                        str(option.get("option_type", "")),
-                        str(option.get("description", "")),
+                        option_name,
+                        option.option_type,
+                        option.description,
                     )
                 console.print(options_table, "")

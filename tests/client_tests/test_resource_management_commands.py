@@ -51,12 +51,12 @@ _RESOLVED_AGENT = {
     "local_ip": "127.0.0.1",
     "datetime_first_checked_in": _DATETIME,
     "datetime_last_checked_in": _DATETIME,
-    "status": "ONLINE",
+    "status": "ACTIVE",
     "connected_listener": None,
     "agent_data": {},
 }
 _RESOLVED_TEMPLATE = {
-    "agent_template_id": "template-1",
+    "agent_template_id": "6b5a4938-2716-4504-93f2-e1d0c9b8a7f6",
     "agent_type": {"name": "TestAgent"},
     "label": "lbl",
     "name": "nam",
@@ -72,7 +72,9 @@ _DATA = {
     "asset": [
         {
             "user_account": {"username": "admin", "role": "admin"},
-            "resolved_user_account": {"user_account_id": "999"},
+            "resolved_user_account": {
+                "user_account_id": "0e9d8c7b-6a59-4483-b726-15f4e3d2c1b0"
+            },
         },
         {
             "user_account": {"username": "gone", "role": "operator"},
@@ -107,7 +109,7 @@ _DATA = {
 
 def _resource(name="sample.bin", data=None, md5=None, is_directory=False, size=13):
     return {
-        "resource_id": "r1",
+        "resource_id": "4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10",
         "name": name,
         "description": "desc",
         "size": size,
@@ -152,12 +154,23 @@ def _serve_download(fake_server, kind: str, resource: dict, content: bytes) -> N
     async def chunks():
         yield content
 
-    fake_server.respond("GET", f"{_KINDS[kind]}/r1", body=resource)
-    fake_server.respond("GET", f"{_KINDS[kind]}/download/r1", 200, chunks)
+    fake_server.respond(
+        "GET",
+        f"{_KINDS[kind]}/4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10",
+        body=wire_payload(_MODELS[kind], **resource),
+    )
+    fake_server.respond(
+        "GET",
+        f"{_KINDS[kind]}/download/4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10",
+        200,
+        chunks,
+    )
 
 
 def _downloads(fake_server, kind: str) -> int:
-    return fake_server.calls("GET", f"{_KINDS[kind]}/download/r1")
+    return fake_server.calls(
+        "GET", f"{_KINDS[kind]}/download/4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10"
+    )
 
 
 def _zip(files: dict[str, bytes]) -> bytes:
@@ -203,12 +216,18 @@ async def test_sub_commands_complete_and_info_ids_come_from_the_server(
         *extra_sub_commands,
     }
     assert await _completions(interpreter, f"{kind} info ") == {resource_id}
-    assert command.parse_arguments(["download", "r1", "--skip-checksum"]).skip_checksum
+    assert command.parse_arguments(
+        ["download", "4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10", "--skip-checksum"]
+    ).skip_checksum
     if info_takes_verbose:
-        assert command.parse_arguments(["info", "r1", "--verbose"]).verbose
+        assert command.parse_arguments(
+            ["info", "4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10", "--verbose"]
+        ).verbose
     else:
         with pytest.raises(SystemExit):
-            command.parse_arguments(["info", "r1", "--verbose"])
+            command.parse_arguments(
+                ["info", "4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10", "--verbose"]
+            )
 
 
 @pytest.mark.parametrize("kind", list(_KINDS))
@@ -218,29 +237,40 @@ async def test_list_info_and_edits_reach_the_server(
 ):
     route = _KINDS[kind]
     resource = _resource(name=f"my-{kind}", data=_DATA[kind][0 if owner_present else 1])
-    fake_server.respond("GET", f"{route}/all", body=[resource])
-    fake_server.respond("GET", f"{route}/r1", body=resource)
-    info_lines = [f"{kind} info r1"]
+    served = wire_payload(_MODELS[kind], **resource)
+    fake_server.respond("GET", f"{route}/all", body=[served])
+    fake_server.respond(
+        "GET", f"{route}/4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10", body=served
+    )
+    info_lines = [f"{kind} info 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10"]
     if kind != "asset":
-        info_lines.append(f"{kind} info r1 -v")
+        info_lines.append(f"{kind} info 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10 -v")
 
     await _type(
         session,
         f"{kind} list",
         *info_lines,
-        f"{kind} rename r1 renamed",
-        f"{kind} describe r1 described",
-        f"{kind} remove r1",
+        f"{kind} rename 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10 renamed",
+        f"{kind} describe 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10 described",
+        f"{kind} remove 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10",
     )
 
     output = _output(capsys)
     assert f"my-{kind}" in output
     assert "Error" not in output
-    assert [body["json"] for body in fake_server.bodies("PATCH", f"{route}/r1")] == [
+    assert [
+        body["json"]
+        for body in fake_server.bodies(
+            "PATCH", f"{route}/4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10"
+        )
+    ] == [
         {"name": "renamed"},
         {"description": "described"},
     ]
-    assert fake_server.calls("DELETE", f"{route}/r1") == 1
+    assert (
+        fake_server.calls("DELETE", f"{route}/4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10")
+        == 1
+    )
 
 
 async def test_a_file_download_respects_existing_paths_and_overwrite(
@@ -249,28 +279,41 @@ async def test_a_file_download_respects_existing_paths_and_overwrite(
     _serve_download(fake_server, "asset", _resource(), b"payload-bytes")
     target = tmp_path / "sample.bin"
 
-    await _type(session, "asset download r1 --skip-checksum")
+    await _type(
+        session, "asset download 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10 --skip-checksum"
+    )
     assert target.read_bytes() == b"payload-bytes"
 
     # An existing file is kept unless --overwrite is given.
     target.write_bytes(b"existing")
-    await _type(session, "asset download r1 --skip-checksum")
+    await _type(
+        session, "asset download 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10 --skip-checksum"
+    )
     assert target.read_bytes() == b"existing"
     assert _downloads(fake_server, "asset") == 1
 
-    await _type(session, "asset download r1 --skip-checksum -w")
+    await _type(
+        session,
+        "asset download 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10 --skip-checksum -w",
+    )
     assert target.read_bytes() == b"payload-bytes"
 
     # A directory in the way is never replaced, even with --overwrite.
     (tmp_path / "in_the_way").mkdir()
-    await _type(session, "asset download r1 --skip-checksum -w -o in_the_way")
+    await _type(
+        session,
+        "asset download 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10 --skip-checksum -w -o in_the_way",
+    )
     assert _downloads(fake_server, "asset") == 2
     assert (tmp_path / "in_the_way").is_dir()
 
 
 async def test_asset_upload_sends_files_and_directories(session, fake_server, tmp_path):
     fake_server.respond(
-        "POST", "/assets/upload", 201, {"name": "uploaded", "resource_id": "u1"}
+        "POST",
+        "/assets/upload",
+        201,
+        wire_payload(AssetModel, name="uploaded"),
     )
     (tmp_path / "upload.txt").write_bytes(b"abc")
     (tmp_path / "upload_dir").mkdir()
@@ -305,7 +348,11 @@ async def test_file_downloads_report_their_checksum_and_keep_the_file(
     _serve_download(fake_server, "asset", _resource(name="file.txt", md5=md5), b"hello")
     capsys.readouterr()
 
-    await _type(session, "asset download r1" + (" --skip-checksum" if skip else ""))
+    await _type(
+        session,
+        "asset download 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10"
+        + (" --skip-checksum" if skip else ""),
+    )
 
     output = _output(capsys)
     # A mismatch or a missing checksum warns, but the download is always kept.
@@ -332,19 +379,19 @@ async def test_directory_downloads_verify_and_optionally_decompress(
         _zip({"nested.txt": b"ok"}),
     )
 
-    await _type(session, f"{kind} download r1")
+    await _type(session, f"{kind} download 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10")
     assert zipfile.is_zipfile(tmp_path / "bundle.zip")
     assert directory_md5 in _output(capsys)
     (tmp_path / "bundle.zip").unlink()
 
-    await _type(session, f"{kind} download r1 -d")
+    await _type(session, f"{kind} download 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10 -d")
     assert (tmp_path / "bundle" / "nested.txt").read_bytes() == b"ok"
     assert directory_md5 in _output(capsys)
     # Neither the archive nor a temporary download is left beside the directory.
     assert sorted(path.name for path in tmp_path.iterdir()) == ["bundle", "source"]
 
     # An extracted directory already there is not replaced, even with --overwrite.
-    await _type(session, f"{kind} download r1 -d -w")
+    await _type(session, f"{kind} download 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10 -d -w")
     assert _downloads(fake_server, kind) == 2
 
 
@@ -358,7 +405,7 @@ async def test_a_checksum_mismatch_still_decompresses_with_a_warning(
         _zip({"hello.txt": b"world"}),
     )
 
-    await _type(session, "asset download r1 -d")
+    await _type(session, "asset download 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10 -d")
 
     assert "[!]" in _output(capsys)
     assert (tmp_path / "mismatch_dir" / "hello.txt").read_bytes() == b"world"
@@ -379,7 +426,7 @@ async def test_an_archive_that_cannot_be_extracted_leaves_nothing_behind(
         archive,
     )
 
-    await _type(session, "asset download r1 -d")
+    await _type(session, "asset download 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10 -d")
 
     assert "[-]" in _output(capsys)
     assert list(tmp_path.iterdir()) == []
