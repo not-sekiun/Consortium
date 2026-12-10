@@ -9,6 +9,7 @@ from consortium.api.exceptions import (
     InvalidServerRestAPILoginResponseError,
     RestAPIOperationError,
 )
+from consortium.api.models.repository_models import AssetModel
 from consortium.client.client_rest_api import RestAPI
 from consortium.client.commands.core_commands.exit import ExitCommand
 from consortium.client.models.context_models import ConnectedContext
@@ -25,6 +26,7 @@ from consortium.client.utils.repository_resource_command_utils import (
     download_resource_stream_to_file,
 )
 from tests.client_tests.conftest import connect_session, running, typed_input
+from tests.client_tests.wire_payloads import wire_payload
 
 pytestmark = pytest.mark.anyio
 
@@ -284,10 +286,13 @@ async def test_a_partially_connected_session_releases_both_transports(
 async def test_completions_are_served_while_connected_and_stop_on_disconnect(
     client_sessions, fake_server
 ):
-    fake_server.respond("GET", "/assets/all", body=[{"resource_id": "asset-1"}])
+    asset_id = "6f1e2d3c-4b5a-4968-8776-5a4b3c2d1e01"
+    fake_server.respond(
+        "GET", "/assets/all", body=[wire_payload(AssetModel, resource_id=asset_id)]
+    )
     session = await connect_session(client_sessions)
 
-    assert await session.completion_store.get(Autocomplete.ASSET_ID) == ["asset-1"]
+    assert await session.completion_store.get(Autocomplete.ASSET_ID) == [asset_id]
     assert fake_server.calls("GET", "/assets/all") == 1
 
     await client_sessions.remove_client_session_by_client_session_id(

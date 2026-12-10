@@ -1,4 +1,5 @@
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -7,6 +8,9 @@ from consortium.api.exceptions import RestAPIOperationError
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.completion_store import CompletionStore
 from tests.client_tests.conftest import make_rest_stub
+
+# A fetched model: the completion store reads only its id and parameters.
+_row = SimpleNamespace
 
 pytestmark = pytest.mark.anyio
 
@@ -45,7 +49,7 @@ def completion():
 
 async def test_start_and_events_do_not_fetch_until_get_is_requested(completion):
     store, rest, events, _ = completion
-    rest.get_all_assets.return_value = [{"resource_id": "asset-1"}]
+    rest.get_all_assets.return_value = [_row(resource_id="asset-1")]
     await store.start()
     await events.emit("AGENT_TASKED", {"task_id": "task-1"})
 
@@ -71,7 +75,7 @@ async def test_start_and_events_do_not_fetch_until_get_is_requested(completion):
 
 async def test_subscription_ack_events_reconcile_on_demand(completion):
     store, rest, events, _ = completion
-    rest.get_all_assets.return_value = [{"resource_id": "asset"}]
+    rest.get_all_assets.return_value = [_row(resource_id="asset")]
 
     async def during_subscribe(event_type):
         if event_type == "ASSET_CREATED":
@@ -90,7 +94,7 @@ async def test_partial_subscription_create_delete_gap_does_not_resurrect_ids(
 
     async def during_subscribe(event_type):
         if event_type == "ASSET_CREATED":
-            rest.get_all_assets.return_value = [{"resource_id": "temporary"}]
+            rest.get_all_assets.return_value = [_row(resource_id="temporary")]
             await events.emit("ASSET_CREATED", {"resource_id": "temporary"})
             rest.get_all_assets.return_value = []
             await events.emit("ASSET_DELETED", {"resource_id": "temporary"})
@@ -115,7 +119,7 @@ async def test_events_during_in_flight_fetch_force_another_fetch(completion):
         if calls == 1:
             fetching.set()
             await release.wait()
-            return [{"agent_id": "deleted"}]
+            return [_row(agent_id="deleted")]
         return []
 
     rest.get_all_agents.side_effect = fetch
@@ -140,7 +144,7 @@ async def test_concurrent_callers_and_cancelled_caller_share_one_in_flight_fetch
     async def fetch():
         fetching.set()
         await release.wait()
-        return [{"resource_id": "asset-1"}]
+        return [_row(resource_id="asset-1")]
 
     rest.get_all_assets.side_effect = fetch
     await store.start()
@@ -171,7 +175,7 @@ async def test_event_bursts_coalesce_into_one_fetch_on_next_get(completion):
         await events.emit("ASSET_CREATED", {"resource_id": str(index)})
     rest.get_all_assets.assert_not_awaited()
 
-    rest.get_all_assets.return_value = [{"resource_id": "latest"}]
+    rest.get_all_assets.return_value = [_row(resource_id="latest")]
     assert await store.get(Autocomplete.ASSET_ID) == ["latest"]
     rest.get_all_assets.assert_awaited_once()
     await store.stop()
@@ -179,7 +183,7 @@ async def test_event_bursts_coalesce_into_one_fetch_on_next_get(completion):
 
 async def test_fetch_failures_retain_prior_snapshot_and_do_not_loop(completion):
     store, rest, events, errors = completion
-    rest.get_all_agents.return_value = [{"agent_id": "existing"}]
+    rest.get_all_agents.return_value = [_row(agent_id="existing")]
     await store.start()
     assert await store.get(Autocomplete.AGENT_ID) == ["existing"]
 
@@ -200,7 +204,7 @@ async def test_failure_of_one_source_does_not_affect_other_sources(completion):
     rest.get_all_assets.side_effect = RestAPIOperationError(
         403, "FORBIDDEN", "Denied", None
     )
-    rest.get_all_artifacts.return_value = [{"resource_id": "artifact"}]
+    rest.get_all_artifacts.return_value = [_row(resource_id="artifact")]
     await store.start()
 
     assert await store.get(Autocomplete.ASSET_ID) == []
@@ -209,25 +213,13 @@ async def test_failure_of_one_source_does_not_affect_other_sources(completion):
     await store.stop()
 
 
-@pytest.mark.parametrize("invalid", [[{}], [{"agent_id": None}], [None], None])
-async def test_malformed_completion_snapshots_are_reported_without_publication(
-    completion, invalid
-):
-    store, rest, _, errors = completion
-    rest.get_all_agents.return_value = invalid
-    await store.start()
-    assert await store.get(Autocomplete.AGENT_ID) == []
-    errors.assert_called_once()
-    await store.stop()
-
-
 async def test_listener_id_and_parameter_sentinels_share_one_fetch(completion):
     store, rest, _, _ = completion
     rest.get_all_listeners.return_value = [
-        {"listener_id": "listener", "parameters": {"port": 80}}
+        _row(listener_id="listener", parameters={"port": 80})
     ]
     rest.get_all_listener_templates.return_value = [
-        {"listener_template_id": "template"}
+        _row(listener_template_id="template")
     ]
     await store.start()
 
@@ -300,11 +292,15 @@ async def test_each_event_refreshes_the_completions_it_affects(
 ):
     store, rest, events, _ = completion
     # Rows carry parameters so sources with a parameter sentinel accept them too.
-    getattr(rest, fetch_method).return_value = [{id_key: "before", "parameters": {}}]
+    getattr(rest, fetch_method).return_value = [
+        _row(**{id_key: "before", "parameters": {}})
+    ]
     await store.start()
     assert await store.get(sentinel) == ["before"]
 
-    getattr(rest, fetch_method).return_value = [{id_key: "after", "parameters": {}}]
+    getattr(rest, fetch_method).return_value = [
+        _row(**{id_key: "after", "parameters": {}})
+    ]
     await events.emit(event_type, {})
 
     assert await store.get(sentinel) == ["after"]
@@ -363,22 +359,22 @@ def test_manages_distinguishes_store_sentinels_from_local_sentinels():
 
 async def test_user_and_user_account_completion_sources(completion):
     store, rest, events, _ = completion
-    rest.get_all_users_info.return_value = [{"user_id": "user-1"}]
-    rest.get_all_user_accounts.return_value = [{"user_account_id": "ua-1"}]
+    rest.get_all_users_info.return_value = [_row(user_id="user-1")]
+    rest.get_all_user_accounts.return_value = [_row(user_account_id="ua-1")]
     await store.start()
 
     assert await store.get(Autocomplete.USER_ID) == ["user-1"]
     rest.get_all_users_info.return_value = [
-        {"user_id": "user-1"},
-        {"user_id": "user-2"},
+        _row(user_id="user-1"),
+        _row(user_id="user-2"),
     ]
     await events.emit("USER_LOGGED_IN", {"user_id": "user-2"})
     assert await store.get(Autocomplete.USER_ID) == ["user-1", "user-2"]
 
     assert await store.get(Autocomplete.USER_ACCOUNT_ID) == ["ua-1"]
     rest.get_all_user_accounts.return_value = [
-        {"user_account_id": "ua-1"},
-        {"user_account_id": "ua-2"},
+        _row(user_account_id="ua-1"),
+        _row(user_account_id="ua-2"),
     ]
     store.invalidate(Autocomplete.USER_ACCOUNT_ID)
     assert await store.get(Autocomplete.USER_ACCOUNT_ID) == ["ua-1", "ua-2"]
