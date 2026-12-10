@@ -1,5 +1,4 @@
 from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
-from typing import Any
 
 from pydantic import SecretStr
 from rich.table import Table
@@ -9,7 +8,8 @@ from consortium.api.exceptions import (
     RestAPIConnectionError,
     RestAPIError,
 )
-from consortium.client.client_rest_api import RestAPI
+from consortium.api.models.user_account_models import UserAccountModel
+from consortium.api.rest import RestAPI
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
@@ -236,7 +236,7 @@ class UserAccountCommand(BaseConnectedCommand):
     @staticmethod
     def _sync_session_credentials(
         context: ConnectedContext,
-        updated_account: dict[str, Any],
+        updated_account: UserAccountModel,
         password: SecretStr | None,
     ) -> None:
         # A successful update is atomic on the server, so the password this client sent
@@ -244,7 +244,7 @@ class UserAccountCommand(BaseConnectedCommand):
         # stops carrying one once passwords are hashed.
         client_session = context.client_session
         client_session.update_credentials(
-            username=str(updated_account["username"]),
+            username=updated_account.username,
             password=password if password is not None else client_session.password,
         )
 
@@ -263,24 +263,22 @@ class UserAccountCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        accounts = await context.client_session.rest_api.get_all_user_accounts()
+        accounts = await context.client_session.rest_api.typed.get_all_user_accounts()
 
         table = Table(title="User Accounts", highlight=True)
         table.add_column("User Account ID")
         table.add_column("Username")
         table.add_column("Role")
         for account in accounts:
-            row: list[Any] = [
-                account["user_account_id"],
-                account["username"],
-            ]
-            row.append(
+            add_table_row(
+                table,
+                account.user_account_id,
+                account.username,
                 Text.from_markup(
-                    format_role_str_with_color(role=str(account["role"]["name"])),
+                    format_role_str_with_color(role=account.role.name),
                     emoji=False,
-                )
+                ),
             )
-            add_table_row(table, *row)
         console.print(table, "")
 
         return ContinueSignal()
@@ -290,7 +288,7 @@ class UserAccountCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
         if parsed_args.user_account_id is None:
             account = await rest_api.get_own_user_account()
         else:
@@ -301,13 +299,13 @@ class UserAccountCommand(BaseConnectedCommand):
         table = Table(title="User Account Information", highlight=True)
         table.add_column("Information")
         table.add_column("Data")
-        add_table_row(table, "User Account ID", account["user_account_id"])
-        add_table_row(table, "Username", account["username"])
+        add_table_row(table, "User Account ID", account.user_account_id)
+        add_table_row(table, "Username", account.username)
         add_table_row(
             table,
             "Role",
             Text.from_markup(
-                format_role_str_with_color(role=str(account["role"]["name"])),
+                format_role_str_with_color(role=account.role.name),
                 emoji=False,
             ),
         )
@@ -320,9 +318,9 @@ class UserAccountCommand(BaseConnectedCommand):
         # Accepts a role name or ID; prints the available roles when neither matches.
         roles = await rest_api.get_all_roles()
         for candidate in roles:
-            if role in (candidate["name"], candidate["role_id"]):
-                return str(candidate["role_id"])
-        available = ", ".join(str(candidate["name"]) for candidate in roles) or "none"
+            if role in (candidate.name, str(candidate.role_id)):
+                return str(candidate.role_id)
+        available = ", ".join(candidate.name for candidate in roles) or "none"
         print_error(f"Unknown role '{role}'. Available roles: {available}.")
         return None
 
@@ -332,7 +330,7 @@ class UserAccountCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
         role_id = await cls._resolve_role_id(rest_api=rest_api, role=parsed_args.role)
         if role_id is None:
             return ContinueSignal()
@@ -343,8 +341,8 @@ class UserAccountCommand(BaseConnectedCommand):
         )
         cls._invalidate_user_accounts_completion(context)
         print_success(
-            f"Created user account '{account['username']}' "
-            f"({account['user_account_id']}) with role '{account['role']['name']}'"
+            f"Created user account '{account.username}' "
+            f"({account.user_account_id}) with role '{account.role.name}'"
         )
 
         return ContinueSignal()
@@ -355,7 +353,7 @@ class UserAccountCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
         if (
             parsed_args.user_account_id is not None
             and parsed_args.old_password is not None
@@ -435,16 +433,17 @@ class UserAccountCommand(BaseConnectedCommand):
                     own_account = await rest_api.get_own_user_account()
                 except RestAPIError:
                     own_account = None
-                if isinstance(own_account, dict) and str(
-                    own_account.get("user_account_id")
-                ) == str(updated_account["user_account_id"]):
+                if (
+                    own_account is not None
+                    and own_account.user_account_id == updated_account.user_account_id
+                ):
                     cls._sync_session_credentials(
                         context, updated_account, password=parsed_args.password
                     )
 
         print_success(
-            f"Updated user account '{updated_account['username']}' "
-            f"({updated_account['user_account_id']})"
+            f"Updated user account '{updated_account.username}' "
+            f"({updated_account.user_account_id})"
         )
 
         return ContinueSignal()

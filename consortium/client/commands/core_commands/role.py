@@ -3,7 +3,7 @@ from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 from rich.table import Table
 from rich.text import Text
 
-from consortium.client.client_rest_api import RestAPI
+from consortium.api.rest import RestAPI
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
@@ -154,9 +154,9 @@ class RoleCommand(BaseConnectedCommand):
         # Accepts a role name or ID; prints the available roles when neither matches.
         roles = await rest_api.get_all_roles()
         for candidate in roles:
-            if role in (candidate["name"], candidate["role_id"]):
-                return str(candidate["role_id"])
-        available = ", ".join(str(candidate["name"]) for candidate in roles) or "none"
+            if role in (candidate.name, str(candidate.role_id)):
+                return str(candidate.role_id)
+        available = ", ".join(candidate.name for candidate in roles) or "none"
         print_error(f"Unknown role '{role}'. Available roles: {available}.")
         return None
 
@@ -170,7 +170,7 @@ class RoleCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        roles = await context.client_session.rest_api.get_all_roles()
+        roles = await context.client_session.rest_api.typed.get_all_roles()
 
         table = Table(title="Roles", highlight=True)
         table.add_column("Role ID")
@@ -180,10 +180,10 @@ class RoleCommand(BaseConnectedCommand):
         for role in roles:
             add_table_row(
                 table,
-                role["role_id"],
-                cls._colored_role_name(name=str(role["name"])),
-                str(len(role["permissions"])),
-                role["description"],
+                role.role_id,
+                cls._colored_role_name(name=role.name),
+                str(len(role.permissions)),
+                role.description,
             )
         console.print(table, "")
 
@@ -195,7 +195,7 @@ class RoleCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
         role_id = await cls._resolve_role_id(rest_api=rest_api, role=parsed_args.role)
         if role_id is None:
             return ContinueSignal()
@@ -204,13 +204,13 @@ class RoleCommand(BaseConnectedCommand):
         table = Table(title="Role Information", highlight=True)
         table.add_column("Information")
         table.add_column("Data")
-        add_table_row(table, "Role ID", role["role_id"])
-        add_table_row(table, "Name", cls._colored_role_name(name=str(role["name"])))
-        add_table_row(table, "Description", role["description"] or "-")
+        add_table_row(table, "Role ID", role.role_id)
+        add_table_row(table, "Name", cls._colored_role_name(name=role.name))
+        add_table_row(table, "Description", role.description or "-")
         add_table_row(
             table,
             "Permissions",
-            "\n".join(str(permission) for permission in role["permissions"]) or "none",
+            "\n".join(str(permission) for permission in role.permissions) or "none",
         )
         console.print(table, "")
 
@@ -221,14 +221,14 @@ class RoleCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        role = await context.client_session.rest_api.create_role(
+        role = await context.client_session.rest_api.typed.create_role(
             name=parsed_args.name,
             description=parsed_args.description,
             permissions=parsed_args.permissions,
         )
         print_success(
-            f"Created role '{role['name']}' ({role['role_id']}) with "
-            f"{len(role['permissions'])} permission(s)"
+            f"Created role '{role.name}' ({role.role_id}) with "
+            f"{len(role.permissions)} permission(s)"
         )
 
         return ContinueSignal()
@@ -250,7 +250,7 @@ class RoleCommand(BaseConnectedCommand):
                 "(--name, --description, --permission, or --clear-permissions)."
             )
             return ContinueSignal()
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
         role_id = await cls._resolve_role_id(rest_api=rest_api, role=parsed_args.role)
         if role_id is None:
             return ContinueSignal()
@@ -260,7 +260,7 @@ class RoleCommand(BaseConnectedCommand):
             description=parsed_args.description,
             permissions=permissions,
         )
-        print_success(f"Updated role '{role['name']}' ({role['role_id']})")
+        print_success(f"Updated role '{role.name}' ({role.role_id})")
 
         return ContinueSignal()
 
@@ -270,7 +270,7 @@ class RoleCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
         role_id = await cls._resolve_role_id(rest_api=rest_api, role=parsed_args.role)
         if role_id is None:
             return ContinueSignal()
