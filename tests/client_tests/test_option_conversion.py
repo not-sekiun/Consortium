@@ -1,19 +1,36 @@
 import pytest
 
 from consortium.api.models.enums import OptionType
+from consortium.api.models.option_models import (
+    ChoiceValueOptionModel,
+    DictionaryValueOptionModel,
+    ListValueOptionModel,
+    SingleValueOptionModel,
+    ToggleableChoicesValueOptionModel,
+)
 from consortium.client.utils.options_utils import (
     convert_option_value_strings_to_option_value,
 )
+from tests.client_tests.wire_payloads import wire_payload
+
+_OPTION_MODELS = {
+    OptionType.SINGLE_VALUE_OPTION: SingleValueOptionModel,
+    OptionType.LIST_VALUE_OPTION: ListValueOptionModel,
+    OptionType.CHOICE_VALUE_OPTION: ChoiceValueOptionModel,
+    OptionType.TOGGLEABLE_CHOICES_VALUE_OPTION: ToggleableChoicesValueOptionModel,
+    OptionType.DICTIONARY_VALUE_OPTION: DictionaryValueOptionModel,
+}
 
 
 def _convert(option_type, values, value_type=None, flag=None, choices=None):
-    option = {
-        "name": "setting",
-        "option_type": option_type,
-        "value_type": value_type,
-    }
+    model = _OPTION_MODELS[option_type]
+    fields = {"name": "setting", "option_type": option_type}
+    # Choice and toggleable choices options have no value type.
+    if "value_type" in model.model_fields:
+        fields["value_type"] = value_type
     if choices is not None:
-        option["available_values"] = choices
+        fields["available_values"] = choices
+    option = model.model_validate(wire_payload(model, **fields))
     return convert_option_value_strings_to_option_value(option, values, flag)
 
 

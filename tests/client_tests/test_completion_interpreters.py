@@ -8,6 +8,7 @@ from prompt_toolkit.document import Document
 from consortium.api.models.agent_generator_models import AgentGeneratorModel
 from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.agent_template_models import AgentTemplateModel
+from consortium.api.models.listener_template_models import ListenerTemplateModel
 from consortium.api.models.repository_models import AssetModel
 from consortium.api.models.user_account_models import UserAccountModel
 from consortium.api.models.user_models import UserModel
@@ -70,14 +71,15 @@ _AGENT_TEMPLATE = {
     "agent_type": {"name": "TypeOne"},
     "options": {"sleep": {"default_value": 5}},
 }
-# Served by the fake server. Built here because interpreter commands such as `set`
-# write into `_AGENT_TEMPLATE`.
 _AGENT_TEMPLATE_PAYLOAD = wire_payload(AgentTemplateModel, **_AGENT_TEMPLATE)
-_LISTENER_TEMPLATE = {
-    "name": "template",
-    "listener_template_id": "template",
-    "options": {"port": {"default_value": 8080}},
-}
+_LISTENER_TEMPLATE = ListenerTemplateModel.model_validate(
+    wire_payload(
+        ListenerTemplateModel,
+        name="template",
+        listener_template_id="e5f6a7b8-c9d0-4e1f-8a2b-3c4d5e6f7a81",
+        options={"port": {"default_value": 8080}},
+    )
+)
 
 
 @pytest.fixture
@@ -90,7 +92,9 @@ def _build_interpreter(interpreter_type, session, agent=_AGENT):
     if interpreter_type is InteractAgentInterpreter:
         extra["agent"] = agent
     elif interpreter_type is UseAgentTemplateInterpreter:
-        extra["agent_template"] = _AGENT_TEMPLATE
+        extra["agent_template"] = AgentTemplateModel.model_validate(
+            _AGENT_TEMPLATE_PAYLOAD
+        )
     elif interpreter_type is UseListenerTemplateInterpreter:
         extra["listener_template"] = _LISTENER_TEMPLATE
     return interpreter_type(client_session=session, repl_state=ReplState(), **extra)

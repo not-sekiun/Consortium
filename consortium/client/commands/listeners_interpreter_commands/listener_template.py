@@ -11,7 +11,7 @@ from consortium.client.utils.listener_template_command_utils import (
 )
 
 if TYPE_CHECKING:
-    from consortium.client.client_rest_api import RestAPI
+    from consortium.api.rest import RestAPI
 
 
 class ListenerTemplateCommand[TContext: ConnectedContext = ConnectedContext](

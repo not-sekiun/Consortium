@@ -194,6 +194,16 @@ async def test_shared_history_persists_across_prompt_readers():
         assert history.get_strings() == ["agents"]
 
 
+def _template(model_name: str, **fields):
+    from consortium.api.models import agent_template_models, listener_template_models
+    from tests.client_tests.wire_payloads import wire_payload
+
+    model = getattr(agent_template_models, model_name, None) or getattr(
+        listener_template_models, model_name
+    )
+    return model.model_validate(wire_payload(model, **fields))
+
+
 @pytest.mark.parametrize(
     ("interpreter_type", "focus_kwargs_factory"),
     [
@@ -210,21 +220,17 @@ async def test_shared_history_persists_across_prompt_readers():
         (
             "UseAgentTemplateInterpreter",
             lambda name, identifier: {
-                "agent_template": {
-                    "name": name,
-                    "agent_template_id": identifier,
-                    "options": {},
-                }
+                "agent_template": _template(
+                    "AgentTemplateModel", name=name, agent_template_id=identifier
+                )
             },
         ),
         (
             "UseListenerTemplateInterpreter",
             lambda name, identifier: {
-                "listener_template": {
-                    "name": name,
-                    "listener_template_id": identifier,
-                    "options": {},
-                }
+                "listener_template": _template(
+                    "ListenerTemplateModel", name=name, listener_template_id=identifier
+                )
             },
         ),
     ],
@@ -268,7 +274,12 @@ async def test_dynamic_prompts_escape_xml_special_characters(
     )
 
     name = "R&D <box> {1}"
-    identifier = "id&<1>"
+    # Template ids are UUIDs, so only an agent's id can carry XML special characters.
+    identifier = (
+        "id&<1>"
+        if interpreter_type == "InteractAgentInterpreter"
+        else "f6a7b8c9-d0e1-4f2a-9b3c-4d5e6f7a8b92"
+    )
     interpreter = classes[interpreter_type](
         client_session=session,
         repl_state=ReplState(),

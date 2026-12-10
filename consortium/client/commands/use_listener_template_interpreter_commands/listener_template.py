@@ -22,4 +22,4 @@ class ListenerTemplateCommand(
     ) -> str:
         if parsed_args.listener_template_id is not None:
             return parsed_args.listener_template_id
-        return context.listener_template["listener_template_id"]
+        return str(context.listener_template.template_id)

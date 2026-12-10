@@ -1,10 +1,9 @@
 from argparse import Namespace
-from copy import deepcopy
 from typing import TYPE_CHECKING
 
 from prompt_toolkit import HTML
-from pydantic import JsonValue
 
+from consortium.api.models.agent_template_models import AgentTemplateModel
 from consortium.client.commands.core_commands import GeneratorsCommand
 from consortium.client.commands.use_agent_template_interpreter_commands import (
     USE_AGENT_TEMPLATE_INTERPRETER_COMMANDS,
@@ -14,6 +13,7 @@ from consortium.client.interpreters.generators_interpreter import (
 )
 from consortium.client.models.context_models import UseAgentTemplateContext
 from consortium.client.models.repl_state_model import ReplState
+from consortium.client.models.template_models import TemplateInUse
 from consortium.client.repl_interface.autocompletes import (
     Autocomplete,
     AutocompleteResolutionValue,
@@ -32,23 +32,16 @@ class UseAgentTemplateInterpreter(BaseConnectedInterpreter):
         self,
         client_session: ClientSession,
         repl_state: ReplState,
-        agent_template: dict[str, JsonValue],
+        agent_template: AgentTemplateModel,
     ):
-        self.agent_template = agent_template
-        # Add a "value" key to the options to store the current value of the
-        # option.
-        for option in agent_template["options"].values():
-            # While technically not necessary since setting current_value overwrites the
-            # value in that key, it's good practice to make a deep copy of the
-            # default_value key.
-            option["value"] = deepcopy(option["default_value"])
+        self.agent_template = TemplateInUse.from_agent_template(agent_template)
         super().__init__(
             prompt=HTML(
                 "<b>Consortium (<ansigreen>Generators</ansigreen>: "
                 "<ansigreen>'{name}' ({agent_template_id})</ansigreen>)\n> </b>",
             ).format(
-                name=agent_template["name"],
-                agent_template_id=agent_template["agent_template_id"],
+                name=agent_template.name,
+                agent_template_id=agent_template.agent_template_id,
             ),
             commands=(
                 *(
@@ -83,5 +76,5 @@ class UseAgentTemplateInterpreter(BaseConnectedInterpreter):
         self, sentinel: Autocomplete
     ) -> AutocompleteResolutionValue:
         if sentinel is Autocomplete.TEMPLATE_OPTION:
-            return tuple(self.agent_template["options"])
+            return tuple(self.agent_template.options)
         return await super().resolve_autocomplete(sentinel)

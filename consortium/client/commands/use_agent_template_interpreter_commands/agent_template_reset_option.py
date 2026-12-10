@@ -1,7 +1,6 @@
-from typing import Any
-
 from consortium.client.commands.base_commands import BaseTemplateResetOptionCommand
 from consortium.client.models.context_models import UseAgentTemplateContext
+from consortium.client.models.template_models import TemplateInUse
 
 
 class AgentTemplateResetOptionCommand(
@@ -11,5 +10,5 @@ class AgentTemplateResetOptionCommand(
     group = "Agent Template Management Commands"
     template_kind = "agent template"
 
-    def _get_template(self, context: UseAgentTemplateContext) -> dict[str, Any]:
+    def _get_template(self, context: UseAgentTemplateContext) -> TemplateInUse:
         return context.agent_template

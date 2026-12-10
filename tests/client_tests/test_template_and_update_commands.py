@@ -9,7 +9,11 @@ import pytest
 from rich.console import Console
 
 import consortium.client.commands.base_commands.base_template_commands as base_template_commands_module
+from consortium.api.models.agent_generator_models import AgentGeneratorModel
+from consortium.api.models.agent_template_models import AgentTemplateModel
 from consortium.api.models.enums import OptionType
+from consortium.api.models.listener_models import ListenerModel
+from consortium.api.models.listener_template_models import ListenerTemplateModel
 from consortium.client.commands.generators_interpreter_commands.agent_template import (
     AgentTemplateCommand as GeneratorsAgentTemplateCommand,
 )
@@ -75,6 +79,8 @@ from consortium.client.models.interpreter_signal_models import (
     SwitchUseAgentTemplateInterpreterSignal,
     SwitchUseListenerTemplateInterpreterSignal,
 )
+from consortium.client.models.template_models import TemplateInUse
+from tests.client_tests.wire_payloads import wire_payload
 
 pytestmark = pytest.mark.anyio
 
@@ -88,7 +94,6 @@ def _sample_options():
             "description": "Target host",
             "required": True,
             "default_value": "127.0.0.1",
-            "value": "127.0.0.1",
         },
         "port": {
             "name": "port",
@@ -97,7 +102,6 @@ def _sample_options():
             "description": "Port number",
             "required": True,
             "default_value": 8080,
-            "value": 8080,
         },
         "tags": {
             "name": "tags",
@@ -106,7 +110,6 @@ def _sample_options():
             "description": "Tags list",
             "required": False,
             "default_value": ["default"],
-            "value": ["a", "b"],
         },
         "headers": {
             "name": "headers",
@@ -115,64 +118,84 @@ def _sample_options():
             "description": "HTTP headers",
             "required": False,
             "default_value": {"X-Init": "1"},
-            "value": {"X-Test": "2"},
         },
         "mode": {
             "name": "mode",
             "option_type": OptionType.CHOICE_VALUE_OPTION,
-            "value_type": "str",
             "description": "Mode choice",
             "required": True,
             "available_values": ["fast", "slow"],
             "default_value": "fast",
-            "value": "fast",
         },
         "features": {
             "name": "features",
             "option_type": OptionType.TOGGLEABLE_CHOICES_VALUE_OPTION,
-            "value_type": None,
             "description": "Toggleable features",
             "required": False,
             "available_values": ["a", "b"],
             "default_value": {"a": True, "b": False},
-            "value": {"a": True, "b": False},
         },
     }
 
 
-def _agent_template(template_id="at-1", name="AgentTpl"):
-    return {
-        "agent_template_id": template_id,
-        "label": "agent_tpl",
-        "name": name,
-        "description": "Agent template description",
-        "version": "1.0.0",
-        "compatible_framework_version": "0.1.0",
-        "authors": ["author1"],
-        "agent_type": {"name": "type_a"},
-        "compatible_listener_types": ["http"],
-        "options": _sample_options(),
-    }
+_AGENT_TEMPLATE_ID = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+_LISTENER_TEMPLATE_ID = "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e"
+_CURRENT_TEMPLATE_ID = "c3d4e5f6-a7b8-4c9d-8e1f-2a3b4c5d6e7f"
+_TARGET_TEMPLATE_ID = "d4e5f6a7-b8c9-4d0e-9f2a-3b4c5d6e7f80"
 
 
-def _listener_template(template_id="lt-1", name="ListenerTpl"):
-    return {
-        "listener_template_id": template_id,
-        "label": "listener_tpl",
-        "name": name,
-        "description": "Listener template description",
-        "version": "1.0.0",
-        "compatible_framework_version": "0.1.0",
-        "authors": ["author1"],
-        "listener_type": {
-            "name": "http",
-            "registered_compatible_agent_types": ["type_a"],
+def _agent_template(template_id=_AGENT_TEMPLATE_ID, name="AgentTpl"):
+    return _model(
+        AgentTemplateModel,
+        {
+            "agent_template_id": template_id,
+            "label": "agent_tpl",
+            "name": name,
+            "description": "Agent template description",
+            "version": "1.0.0",
+            "compatible_framework_version": "0.1.0",
+            "authors": ["author1"],
+            "agent_type": {"name": "type_a"},
+            "compatible_listener_types": ["http"],
+            "options": _sample_options(),
         },
-        "options": _sample_options(),
-    }
+    )
+
+
+def _listener_template(template_id=_LISTENER_TEMPLATE_ID, name="ListenerTpl"):
+    return _model(
+        ListenerTemplateModel,
+        {
+            "listener_template_id": template_id,
+            "label": "listener_tpl",
+            "name": name,
+            "description": "Listener template description",
+            "version": "1.0.0",
+            "compatible_framework_version": "0.1.0",
+            "authors": ["author1"],
+            "listener_type": {
+                "name": "http",
+                "registered_compatible_agent_types": ["type_a"],
+            },
+            "options": _sample_options(),
+        },
+    )
+
+
+def _model(model, fields):
+    return model.model_validate(wire_payload(model, **fields))
+
+
+# The template an interpreter is using, as its commands' context carries it.
+def _in_use(template) -> TemplateInUse:
+    if isinstance(template, AgentTemplateModel):
+        return TemplateInUse.from_agent_template(template)
+    return TemplateInUse.from_listener_template(template)
 
 
 def _context(rest_api, parsed_args: Namespace, **extra):
+    # The REPL adapter's typed view is the same stub.
+    rest_api.typed = rest_api
     return SimpleNamespace(
         client_session=SimpleNamespace(rest_api=rest_api),
         parsed_args=parsed_args,
@@ -193,14 +216,14 @@ def _context(rest_api, parsed_args: Namespace, **extra):
             UseAgentTemplateCommand,
             _agent_template,
             "agent_template",
-            "at-1",
+            _AGENT_TEMPLATE_ID,
             "get_agent_template_by_agent_template_id",
         ),
         (
             UseListenerTemplateCommand,
             _listener_template,
             "listener_template",
-            "lt-1",
+            _LISTENER_TEMPLATE_ID,
             "get_listener_template_by_listener_template_id",
         ),
     ],
@@ -213,13 +236,15 @@ async def test_use_template_command_info_defaults_to_current_template(
     rest_api = SimpleNamespace(**{rest_method: AsyncMock(return_value=template)})
 
     parsed = cmd.parse_arguments(["info"])
-    signal = await cmd.run(_context(rest_api, parsed, **{context_attr: template}))
+    signal = await cmd.run(
+        _context(rest_api, parsed, **{context_attr: _in_use(template)})
+    )
 
     assert isinstance(signal, ContinueSignal)
     getattr(rest_api, rest_method).assert_awaited_once_with(
         **{f"{context_attr}_id": template_id}
     )
-    assert template["name"] in capsys.readouterr().out
+    assert template.name in capsys.readouterr().out
 
 
 async def test_template_list_subcommand_calls_rest_api(capsys):
@@ -280,13 +305,15 @@ async def test_template_use_switches_and_guards_current_template(
     signal_cls,
     capsys,
 ):
-    current = template_factory(template_id="tpl-1", name="Current")
-    target = template_factory(template_id="tpl-2", name="Target")
+    current = _in_use(
+        template_factory(template_id=_CURRENT_TEMPLATE_ID, name="Current")
+    )
+    target = template_factory(template_id=_TARGET_TEMPLATE_ID, name="Target")
     rest_api = SimpleNamespace(**{rest_method: AsyncMock(return_value=target)})
 
     standalone = standalone_cls()
     sig1 = await standalone.run(
-        _context(rest_api, standalone.parse_arguments(["tpl-2"]))
+        _context(rest_api, standalone.parse_arguments([_TARGET_TEMPLATE_ID]))
     )
     assert isinstance(sig1, signal_cls)
     assert getattr(sig1, context_attr) is target
@@ -295,7 +322,7 @@ async def test_template_use_switches_and_guards_current_template(
     sig_same = await use_cmd.run(
         _context(
             rest_api,
-            use_cmd.parse_arguments(["tpl-1"]),
+            use_cmd.parse_arguments([_CURRENT_TEMPLATE_ID]),
             **{context_attr: current},
         )
     )
@@ -306,7 +333,7 @@ async def test_template_use_switches_and_guards_current_template(
     sig_other = await use_cmd.run(
         _context(
             rest_api,
-            use_cmd.parse_arguments(["tpl-2"]),
+            use_cmd.parse_arguments([_TARGET_TEMPLATE_ID]),
             **{context_attr: current},
         )
     )
@@ -335,7 +362,7 @@ async def test_template_option_list_info_and_missing(
     option_cls, template_factory, context_attr, expected_title, capsys
 ):
     cmd = option_cls()
-    template = template_factory()
+    template = _in_use(template_factory())
     rest_api = SimpleNamespace()
 
     await cmd.run(
@@ -374,7 +401,7 @@ async def test_template_set_option_updates_value_and_handles_errors(
     set_cls, template_factory, context_attr, capsys
 ):
     cmd = set_cls()
-    template = template_factory()
+    template = _in_use(template_factory())
     rest_api = SimpleNamespace()
 
     await cmd.run(
@@ -384,7 +411,7 @@ async def test_template_set_option_updates_value_and_handles_errors(
             **{context_attr: template},
         )
     )
-    assert template["options"]["port"]["value"] == 9090
+    assert template.option_values["port"] == 9090
     assert "9090" in capsys.readouterr().out
 
     await cmd.run(
@@ -394,7 +421,7 @@ async def test_template_set_option_updates_value_and_handles_errors(
             **{context_attr: template},
         )
     )
-    assert template["options"]["host"]["value"] == 123
+    assert template.option_values["host"] == 123
 
     await cmd.run(
         _context(
@@ -412,7 +439,7 @@ async def test_template_set_option_updates_value_and_handles_errors(
             **{context_attr: template},
         )
     )
-    assert template["options"]["port"]["value"] == 9090
+    assert template.option_values["port"] == 9090
     assert capsys.readouterr().out
 
 
@@ -438,28 +465,28 @@ async def test_template_unset_option_handles_all_option_types(
 ):
     cmd = unset_cls()
     assert f"Name of the {expected_kind} option" in cmd.parser.format_help()
-    template = template_factory()
+    template = _in_use(template_factory())
     rest_api = SimpleNamespace()
 
     await cmd.run(
         _context(rest_api, cmd.parse_arguments(["host"]), **{context_attr: template})
     )
-    assert template["options"]["host"]["value"] is None
+    assert template.option_values["host"] is None
 
     await cmd.run(
         _context(rest_api, cmd.parse_arguments(["mode"]), **{context_attr: template})
     )
-    assert template["options"]["mode"]["value"] is None
+    assert template.option_values["mode"] is None
 
     await cmd.run(
         _context(rest_api, cmd.parse_arguments(["tags"]), **{context_attr: template})
     )
-    assert template["options"]["tags"]["value"] == []
+    assert template.option_values["tags"] == []
 
     await cmd.run(
         _context(rest_api, cmd.parse_arguments(["headers"]), **{context_attr: template})
     )
-    assert template["options"]["headers"]["value"] == {}
+    assert template.option_values["headers"] == {}
 
     capsys.readouterr()
     await cmd.run(
@@ -486,18 +513,15 @@ async def test_template_reset_option_deep_copies_default(
     reset_cls, template_factory, context_attr, capsys
 ):
     cmd = reset_cls()
-    template = template_factory()
+    template = _in_use(template_factory())
     rest_api = SimpleNamespace()
-    template["options"]["tags"]["value"] = ["mutated"]
+    template.option_values["tags"] = ["mutated"]
 
     await cmd.run(
         _context(rest_api, cmd.parse_arguments(["tags"]), **{context_attr: template})
     )
-    assert template["options"]["tags"]["value"] == ["default"]
-    assert (
-        template["options"]["tags"]["value"]
-        is not template["options"]["tags"]["default_value"]
-    )
+    assert template.option_values["tags"] == ["default"]
+    assert template.option_values["tags"] is not template.options["tags"].default_value
     assert "Reset" in capsys.readouterr().out
 
     await cmd.run(
@@ -523,7 +547,9 @@ async def test_template_reset_option_deep_copies_default(
             "agent_template",
             "create_agent_generator_through_agent_template_by_agent_template_id",
             "start_agent_generator_by_agent_generator_id",
-            {"agent_generator_id": "gen-1", "name": "GenOne"},
+            _model(
+                AgentGeneratorModel, {"agent_generator_id": "gen-1", "name": "GenOne"}
+            ),
             "agent_generator_id",
         ),
         (
@@ -532,7 +558,7 @@ async def test_template_reset_option_deep_copies_default(
             "listener_template",
             "create_listener_through_listener_template_by_listener_template_id",
             "start_listener_by_listener_id",
-            {"listener_id": "lis-1", "name": "LisOne"},
+            _model(ListenerModel, {"listener_id": "lis-1", "name": "LisOne"}),
             "listener_id",
         ),
     ],
@@ -548,7 +574,7 @@ async def test_template_create_command_starts_unless_no_start(
     capsys,
 ):
     cmd = create_cls()
-    template = template_factory()
+    template = _in_use(template_factory())
     rest_api = SimpleNamespace(
         **{
             create_method: AsyncMock(return_value=created_payload),
@@ -568,7 +594,7 @@ async def test_template_create_command_starts_unless_no_start(
     assert create_kwargs["name"] == "Custom"
     assert create_kwargs["description"] == "Desc"
     getattr(rest_api, start_method).assert_awaited_once_with(
-        **{id_key: created_payload[id_key]}
+        **{id_key: getattr(created_payload, id_key)}
     )
     assert "Created and started" in capsys.readouterr().out
 
@@ -594,6 +620,8 @@ async def test_template_create_command_starts_unless_no_start(
         "template_key",
         "template_id_key",
         "update_attrs_key",
+        "resource_model",
+        "template_factory",
     ),
     [
         (
@@ -605,6 +633,8 @@ async def test_template_create_command_starts_unless_no_start(
             "creating_agent_template",
             "agent_template_id",
             "new_agent_generator_attributes",
+            AgentGeneratorModel,
+            _agent_template,
         ),
         (
             ListenerUpdateCommand,
@@ -615,6 +645,8 @@ async def test_template_create_command_starts_unless_no_start(
             "creating_listener_template",
             "listener_template_id",
             "new_listener_attributes",
+            ListenerModel,
+            _listener_template,
         ),
     ],
 )
@@ -627,16 +659,25 @@ async def test_parameter_update_commands_update_and_validate(
     template_key,
     template_id_key,
     update_attrs_key,
+    resource_model,
+    template_factory,
     capsys,
 ):
     cmd = update_cls()
     rest_api = SimpleNamespace(
         **{
             get_resource_method: AsyncMock(
-                return_value={template_key: {template_id_key: "tpl-1"}}
+                return_value=_model(
+                    resource_model,
+                    {template_key: {template_id_key: _CURRENT_TEMPLATE_ID}},
+                )
             ),
-            get_template_method: AsyncMock(return_value={"options": _sample_options()}),
-            update_method: AsyncMock(return_value={}),
+            get_template_method: AsyncMock(
+                return_value=template_factory(template_id=_CURRENT_TEMPLATE_ID)
+            ),
+            update_method: AsyncMock(
+                return_value=_model(resource_model, {resource_id_key: "res-1"})
+            ),
         }
     )
 
@@ -702,16 +743,21 @@ async def test_option_list_and_info_render_backslashes_and_emoji_shortcodes_lite
     )
     monkeypatch.setattr(base_template_commands_module, "console", capture)
 
-    template = _agent_template()
-    template["options"]["output_dir"] = {
+    options = _sample_options()
+    options["output_dir"] = {
         "name": "output_dir",
         "option_type": OptionType.SINGLE_VALUE_OPTION,
         "value_type": "str",
         "description": "Path with :smile: and [/][bold red]tag[/]",
         "required": True,
         "default_value": "C:\\Temp\\",
-        "value": "C:\\Temp\\",
     }
+    template = _agent_template()
+    template = _in_use(
+        template.model_copy(
+            update={"options": _model(AgentTemplateModel, {"options": options}).options}
+        )
+    )
     cmd = AgentTemplateOptionCommand()
     rest_api = AsyncMock()
 

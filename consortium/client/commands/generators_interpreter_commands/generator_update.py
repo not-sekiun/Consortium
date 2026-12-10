@@ -6,7 +6,8 @@ from consortium.client.commands.base_commands import BaseParameterUpdateCommand
 from consortium.client.repl_interface.autocompletes import Autocomplete
 
 if TYPE_CHECKING:
-    from consortium.client.client_rest_api import RestAPI
+    from consortium.api.models.option_models import OptionModel
+    from consortium.api.rest import RestAPI
 
 
 class GeneratorUpdateCommand(BaseParameterUpdateCommand):
@@ -23,16 +24,16 @@ class GeneratorUpdateCommand(BaseParameterUpdateCommand):
         self,
         rest_api: RestAPI,
         resource_id: str,
-    ) -> dict[str, Any]:
+    ) -> dict[str, OptionModel]:
         agent_generator = await rest_api.get_agent_generator_by_agent_generator_id(
             agent_generator_id=resource_id,
         )
         agent_template = await rest_api.get_agent_template_by_agent_template_id(
-            agent_template_id=agent_generator["creating_agent_template"][
-                "agent_template_id"
-            ],
+            agent_template_id=str(
+                agent_generator.creating_agent_template.agent_template_id
+            ),
         )
-        return agent_template["options"]
+        return agent_template.options
 
     async def _update_resource_parameter(
         self,
