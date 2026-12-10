@@ -18,18 +18,20 @@ from websockets.frames import Close
 from websockets.http11 import Response
 
 import consortium.api.events as websockets_events_api_module
+from consortium.api.events import WebsocketsEventsAPI
 from consortium.api.exceptions import (
     EventHandlerNotSubscribedError,
     EventTypeNotSubscribedError,
     InvalidServerWebsocketAPIResponseError,
     RestAPIOperationError,
+    RestAPIProtocolError,
     ServerWebsocketsAPIErrorResponseError,
     WebsocketsAPIFailedToConnectError,
     WebsocketsAPIFailedToObtainTicketError,
     WebsocketsAPIReceiverError,
     WebsocketsAPITicketRejectedError,
 )
-from consortium.client.client_websockets_events_api import WebsocketsEventsAPI
+from consortium.api.models.websocket_ticket_models import WebsocketTicketModel
 
 pytestmark = pytest.mark.anyio
 
@@ -38,20 +40,17 @@ class _FakeRestAPI:
     # Stands in for the client's REST API. Every call hands back a ticket that has never
     # been handed out before, so a reused one is trivially visible in what the handshake
     # was driven with.
-    def __init__(self, error_to_raise: Exception | None = None, response=None):
+    def __init__(self, error_to_raise: Exception | None = None):
         self.issued_tickets: list[str] = []
         self._error_to_raise = error_to_raise
-        self._response = response
 
     async def issue_websocket_ticket(self):
         if self._error_to_raise is not None:
             raise self._error_to_raise
-        if self._response is not None:
-            return self._response
 
         ticket = f"ticket-{len(self.issued_tickets) + 1}"
         self.issued_tickets.append(ticket)
-        return {"ticket": ticket, "time_to_live_seconds": 30}
+        return WebsocketTicketModel(ticket=ticket, time_to_live_seconds=30)
 
 
 class _FakeWebsocket:
@@ -164,10 +163,18 @@ async def test_an_unreachable_server_while_obtaining_a_ticket_is_typed(fake_conn
     assert not events_api.connected
 
 
-async def test_a_response_carrying_no_ticket_is_typed(fake_connect):
+async def test_a_ticket_response_not_matching_the_schema_is_typed(fake_connect):
     fake_connect()
     events_api = WebsocketsEventsAPI(remote_host="127.0.0.1", remote_port=9999)
-    rest_api = _FakeRestAPI(response={"not_a_ticket": "surprise"})
+    # The REST API rejects a ticket response that is not a ticket.
+    rest_api = _FakeRestAPI(
+        error_to_raise=RestAPIProtocolError(
+            method="POST",
+            url="http://127.0.0.1:9999/api/ws/ticket",
+            status_code=200,
+            message="The response did not match the expected schema",
+        )
+    )
 
     with pytest.raises(WebsocketsAPIFailedToObtainTicketError):
         await events_api.connect(rest_api=rest_api)
@@ -401,7 +408,7 @@ async def test_events_before_and_after_acknowledgment_are_delivered(connection):
     received = asyncio.Event()
 
     async def handler(message):
-        calls.append(message["data"]["id"])
+        calls.append(message.data["id"])
         if len(calls) == 2:
             received.set()
 

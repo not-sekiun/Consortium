@@ -1,8 +1,10 @@
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from prompt_toolkit import HTML
 
-from consortium.client.client_websockets_events_api import EventHandler
+from consortium.api.events import EventHandler
+from consortium.api.models.agent_models import AgentModel
+from consortium.api.models.event_models import EventMessageModel
 from consortium.client.commands.agents_interpreter_commands import (
     AGENTS_INTERPRETER_COMMANDS,
 )
@@ -41,9 +43,10 @@ class AgentsInterpreter(BaseConnectedInterpreter):
             repl_state=repl_state,
         )
 
-    async def _agent_registered_event_handler(self, event: dict[str, Any]) -> None:
-        agent = event["data"]
-        print_success(f"New agent '{agent['name']}' ({agent['agent_id']}) checked in")
+    async def _agent_registered_event_handler(self, event: EventMessageModel) -> None:
+        # The event's data is the registered agent.
+        agent = AgentModel.model_validate(event.data)
+        print_success(f"New agent '{agent.name}' ({agent.agent_id}) checked in")
 
     def get_event_handlers(self) -> dict[str, EventHandler]:
         return {"AGENT_REGISTERED": self._agent_registered_event_handler}

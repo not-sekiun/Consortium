@@ -392,8 +392,9 @@ async def test_task_completed_events_render_task_output_literally(
             "AGENT_TASK_COMPLETED",
             {
                 "agent_id": "agent-1",
-                "task": {
-                    "event_log": {
+                "task": wire_payload(
+                    TaskModel,
+                    event_log={
                         "total_count": 1,
                         "entries": [
                             {
@@ -402,8 +403,8 @@ async def test_task_completed_events_render_task_output_literally(
                                 "message": f"Output {_ADVERSARIAL}",
                             }
                         ],
-                    }
-                },
+                    },
+                ),
             },
         )
 

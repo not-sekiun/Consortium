@@ -3,12 +3,10 @@ from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from consortium.api.events import EventHandler, WebsocketsEventsAPI
+from consortium.api.models.event_models import EventMessageModel
 from consortium.api.rest import RestAPI as TypedRestAPI
 from consortium.client.client_rest_api import RestAPI
-from consortium.client.client_websockets_events_api import (
-    EventHandler,
-    WebsocketsEventsAPI,
-)
 from consortium.client.repl_interface.autocompletes import Autocomplete
 
 # Fetches a source's completion identifiers, each with its parameter names (empty for
@@ -222,7 +220,7 @@ class CompletionStore:
             self._in_flight.pop(source, None)
 
     def _make_event_handler(self, event_type: str, source: _Source) -> EventHandler:
-        async def handle_event(_event: dict[str, Any]) -> None:
+        async def handle_event(_event: EventMessageModel) -> None:
             if self._active and self._handlers.get(event_type) is handle_event:
                 self._dirty.add(source)
 
