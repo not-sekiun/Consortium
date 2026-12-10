@@ -5,6 +5,8 @@ import pytest
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 
+from consortium.api.models.agent_template_models import AgentTemplateModel
+from consortium.api.models.listener_template_models import ListenerTemplateModel
 from consortium.client.commands.agents_interpreter_commands import (
     AGENTS_INTERPRETER_COMMANDS,
 )
@@ -62,6 +64,7 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseDisconnectedInterpreter,
 )
 from tests.client_tests.conftest import connect_session, typed_input
+from tests.client_tests.wire_payloads import wire_payload
 
 pytestmark = pytest.mark.anyio
 
@@ -265,17 +268,13 @@ def _build_interpreter(interpreter_type, session, repl_state=None):
             "agent_type": {"agent_capabilities": {}},
         }
     elif interpreter_type is UseAgentTemplateInterpreter:
-        extra["agent_template"] = {
-            "name": "template",
-            "agent_template_id": "template",
-            "options": {},
-        }
+        extra["agent_template"] = AgentTemplateModel.model_validate(
+            wire_payload(AgentTemplateModel, name="template")
+        )
     elif interpreter_type is UseListenerTemplateInterpreter:
-        extra["listener_template"] = {
-            "name": "template",
-            "listener_template_id": "template",
-            "options": {},
-        }
+        extra["listener_template"] = ListenerTemplateModel.model_validate(
+            wire_payload(ListenerTemplateModel, name="template")
+        )
     return interpreter_type(client_session=session, repl_state=repl_state, **extra)
 
 

@@ -11,8 +11,10 @@ from prompt_toolkit.completion import (
     WordCompleter,
 )
 from prompt_toolkit.document import Document
+from pydantic import TypeAdapter
 
 from consortium.api.models.enums import OptionType
+from consortium.api.models.option_models import OptionModel
 from consortium.client.models.context_models import InteractAgentContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
@@ -177,6 +179,9 @@ def _determine_positional_options(
     positional_options.extend(required_multi_value_options)
 
     return positional_options
+
+
+_OPTION_MODEL: TypeAdapter[OptionModel] = TypeAdapter(OptionModel)
 
 
 class _AgentCapabilityCompleter(Completer):
@@ -558,7 +563,9 @@ def construct_agent_capability_command(
                 try:
                     _parameter_name, parameter_value = (
                         convert_option_value_strings_to_option_value(
-                            option_json_data=option,
+                            # The capability's options are still JSON here until the
+                            # agent commands move to the typed models.
+                            option=_OPTION_MODEL.validate_python(option),
                             value_strings=value_strings,
                             value_type_flag=value_type_flag,
                         )

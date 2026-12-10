@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
+from consortium.api.models.listener_template_models import ListenerTemplateModel
 from consortium.client.commands.base_commands import BaseTemplateUseCommand
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
@@ -11,7 +12,7 @@ from consortium.client.models.interpreter_signal_models import (
 from consortium.client.repl_interface.autocompletes import Autocomplete
 
 if TYPE_CHECKING:
-    from consortium.client.client_rest_api import RestAPI
+    from consortium.api.rest import RestAPI
 
 
 class ListenerTemplateUseCommand[TContext: ConnectedContext = ConnectedContext](
@@ -29,10 +30,12 @@ class ListenerTemplateUseCommand[TContext: ConnectedContext = ConnectedContext](
         self,
         rest_api: RestAPI,
         template_id: str,
-    ) -> dict[str, Any]:
+    ) -> ListenerTemplateModel:
         return await rest_api.get_listener_template_by_listener_template_id(
             listener_template_id=template_id,
         )
 
-    def _build_switch_signal(self, template: dict[str, Any]) -> InterpreterSignal:
+    def _build_switch_signal(
+        self, template: ListenerTemplateModel
+    ) -> InterpreterSignal:
         return SwitchUseListenerTemplateInterpreterSignal(listener_template=template)

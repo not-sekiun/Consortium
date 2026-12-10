@@ -1,7 +1,6 @@
-from typing import Any
-
 from consortium.client.commands.base_commands import BaseTemplateOptionCommand
 from consortium.client.models.context_models import UseAgentTemplateContext
+from consortium.client.models.template_models import TemplateInUse
 from consortium.client.utils.formatter_utils import format_argparse_epilog
 
 
@@ -23,5 +22,5 @@ class AgentTemplateOptionCommand(BaseTemplateOptionCommand[UseAgentTemplateConte
     template_title = "Agent Template"
     example_option_name = "remote_host"
 
-    def _get_template(self, context: UseAgentTemplateContext) -> dict[str, Any]:
+    def _get_template(self, context: UseAgentTemplateContext) -> TemplateInUse:
         return context.agent_template

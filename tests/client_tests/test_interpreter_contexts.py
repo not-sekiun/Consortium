@@ -2,6 +2,8 @@ import asyncio
 
 import pytest
 
+from consortium.api.models.agent_template_models import AgentTemplateModel
+from consortium.api.models.listener_template_models import ListenerTemplateModel
 from consortium.client.commands.core_commands.exit import ExitCommand
 from consortium.client.commands.core_commands.rc import RcCommand
 from consortium.client.interpreters.disconnected_interpreter import (
@@ -31,6 +33,7 @@ from consortium.client.models.interpreter_signal_models import (
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_command import BaseCommand
 from tests.client_tests.conftest import connect_session, typed_input
+from tests.client_tests.wire_payloads import wire_payload
 
 pytestmark = pytest.mark.anyio
 
@@ -62,13 +65,17 @@ class _RecordContext(BaseCommand[AnyContext]):
             UseAgentTemplateInterpreter,
             UseAgentTemplateContext,
             "agent_template",
-            {"name": "original", "agent_template_id": "tpl-1", "options": {}},
+            AgentTemplateModel.model_validate(
+                wire_payload(AgentTemplateModel, name="original")
+            ),
         ),
         (
             UseListenerTemplateInterpreter,
             UseListenerTemplateContext,
             "listener_template",
-            {"name": "original", "listener_template_id": "tpl-1", "options": {}},
+            ListenerTemplateModel.model_validate(
+                wire_payload(ListenerTemplateModel, name="original")
+            ),
         ),
         (
             InteractAgentInterpreter,
@@ -110,8 +117,8 @@ async def test_commands_receive_the_interpreters_state_and_focused_resource(
     assert context.command == "record"
     if field_name is not None:
         assert context.client_session is session
-        # The command sees the interpreter's resource itself, not a copy of it.
-        assert getattr(context, field_name) is resource
+        # The command sees the interpreter's own state for its resource, not a copy.
+        assert getattr(context, field_name) is getattr(interpreter, field_name)
 
 
 def test_default_repl_state_is_not_shared():

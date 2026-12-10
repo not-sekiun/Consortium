@@ -1,6 +1,13 @@
 from typing import Any
 
-from consortium.api.models.enums import OptionType
+from consortium.api.models.option_models import (
+    ChoiceValueOptionModel,
+    DictionaryValueOptionModel,
+    ListValueOptionModel,
+    OptionModel,
+    SingleValueOptionModel,
+    ToggleableChoicesValueOptionModel,
+)
 from consortium.client.utils.printer_utils import print_warning
 
 
@@ -84,7 +91,7 @@ def _resolve_value_type_from_overriding_factors(
 def _handle_single_value_option_parameter(
     value_string: str,
     value_type_flag: str | None,
-    option_json_data: dict[str, Any],
+    option: SingleValueOptionModel,
 ) -> tuple[str, str | int | float | bool]:
     raw_string, value_type_annotation = _parse_value_string_for_value_type_annotation(
         value_string=value_string,
@@ -92,7 +99,7 @@ def _handle_single_value_option_parameter(
     value_type = _resolve_value_type_from_overriding_factors(
         value_type_flag=value_type_flag,
         value_type_annotation=value_type_annotation,
-        option_specified_value_type=option_json_data["value_type"],
+        option_specified_value_type=option.value_type,
     )
     converted_value = (
         _convert_value_string_from_string_representation_based_on_value_type(
@@ -101,24 +108,21 @@ def _handle_single_value_option_parameter(
         )
     )
 
-    if (
-        option_json_data["value_type"] is not None
-        and value_type != option_json_data["value_type"]
-    ):
+    if option.value_type is not None and value_type != option.value_type:
         print_warning(
             f'Value "{converted_value}" of type "{value_type}" is not of the '
-            f'expected type "{option_json_data["value_type"]}" for option '
-            f'"{option_json_data["name"]}". However, the value was still set as the '
+            f'expected type "{option.value_type}" for option '
+            f'"{option.name}". However, the value was still set as the '
             f'user supplied type "{value_type}".',
         )
 
-    return option_json_data["name"], converted_value
+    return option.name, converted_value
 
 
 def _handle_list_value_option_parameter(
     value_strings: list[str],
     value_type_flag: str | None,
-    option_json_data: dict[str, Any],
+    option: ListValueOptionModel,
 ) -> tuple[str, list[str | int | float | bool]]:
     new_values = []
     for element in value_strings:
@@ -130,43 +134,41 @@ def _handle_list_value_option_parameter(
         element_type = _resolve_value_type_from_overriding_factors(
             value_type_flag=value_type_flag,
             value_type_annotation=element_type_annotation,
-            option_specified_value_type=option_json_data["value_type"],
+            option_specified_value_type=option.value_type,
         )
         element = _convert_value_string_from_string_representation_based_on_value_type(
             value_string=element,
             value_type=element_type,
         )
 
-        if (
-            option_json_data["value_type"] is not None
-            and element_type != option_json_data["value_type"]
-        ):
+        if option.value_type is not None and element_type != option.value_type:
             print_warning(
                 f'Value "{element}" of type "{element_type}" is not of the '
-                f'expected type "{option_json_data["value_type"]}" for '
-                f'option "{option_json_data["name"]}". However, the value was still '
+                f'expected type "{option.value_type}" for '
+                f'option "{option.name}". However, the value was still '
                 f'set as the user supplied type "{element_type}"',
             )
 
         new_values.append(element)
 
-    return option_json_data["name"], new_values
+    return option.name, new_values
 
 
 # Renders an option's choices as a quoted, comma separated list for error messages.
 # Joining the list's own representation instead would iterate over that representation
 # character by character, rendering "'[', ''', 'e', 'x', ..." instead of the choices.
-def _format_available_values(option_json_data: dict) -> str:
+def _format_available_values(
+    option: ChoiceValueOptionModel | ToggleableChoicesValueOptionModel,
+) -> str:
     return ", ".join(
-        f"'{available_value}'"
-        for available_value in option_json_data["available_values"]
+        f"'{available_value}'" for available_value in option.available_values
     )
 
 
 def _handle_choice_value_option_parameter(
     value_string: str,
     value_type_flag: str | None,
-    option_json_data: dict,
+    option: ChoiceValueOptionModel,
 ) -> tuple[str, str | int | float | bool]:
     value_string, value_type_annotation = _parse_value_string_for_value_type_annotation(
         value_string=value_string,
@@ -174,7 +176,7 @@ def _handle_choice_value_option_parameter(
     value_type = _resolve_value_type_from_overriding_factors(
         value_type_flag=value_type_flag,
         value_type_annotation=value_type_annotation,
-        option_specified_value_type=option_json_data.get("value_type"),
+        option_specified_value_type=None,
     )
     value = _convert_value_string_from_string_representation_based_on_value_type(
         value_string=value_string,
@@ -188,32 +190,32 @@ def _handle_choice_value_option_parameter(
         and value_type_flag is None
         and value_type_annotation is None
     ):
-        for choice in option_json_data["available_values"]:
+        for choice in option.available_values:
             if value == str(choice):
-                return option_json_data["name"], choice
+                return option.name, choice
         raise ValueError(
-            f"Failed to set option '{option_json_data['name']}' to value '{value}'. "
+            f"Failed to set option '{option.name}' to value '{value}'. "
             f"The provided value is not a valid choice. Valid choices are: "
-            f"{_format_available_values(option_json_data=option_json_data)}",
+            f"{_format_available_values(option=option)}",
         )
 
     # In every other case when a value type is explicitly specified (even if that
     # value type is a string) we do the comparison without any implicit type
     # conversions.
-    if value not in option_json_data["available_values"]:
+    if value not in option.available_values:
         raise ValueError(
-            f"Failed to set option '{option_json_data['name']}' to value '{value}'. "
+            f"Failed to set option '{option.name}' to value '{value}'. "
             f"The provided value is not a valid choice. Valid choices are: "
-            f"{_format_available_values(option_json_data=option_json_data)}",
+            f"{_format_available_values(option=option)}",
         )
 
-    return option_json_data["name"], value
+    return option.name, value
 
 
 def _handle_dictionary_value_option_parameter(
     value_strings: list[str],
     value_type_flag: str | None,
-    option_json_data: dict,
+    option: DictionaryValueOptionModel,
 ) -> tuple[str, dict[str, str | int | float | bool]]:
     new_agent_generator_parameter = {}
     for index in range(0, len(value_strings), 2):
@@ -232,7 +234,7 @@ def _handle_dictionary_value_option_parameter(
 
         if key_value_type != "str":
             raise ValueError(
-                f"Failed to set option '{option_json_data['name']}' to value "
+                f"Failed to set option '{option.name}' to value "
                 f"'{value_strings}'. Key '{key_string}' of type '{key_value_type}' is "
                 f"not of the expected type 'str'. All keys for dictionary options must "
                 f"be of type 'str'.",
@@ -246,7 +248,7 @@ def _handle_dictionary_value_option_parameter(
         dict_value_type = _resolve_value_type_from_overriding_factors(
             value_type_flag=value_type_flag,
             value_type_annotation=dict_value_type_annotation,
-            option_specified_value_type=option_json_data["value_type"],
+            option_specified_value_type=option.value_type,
         )
         dict_value = (
             _convert_value_string_from_string_representation_based_on_value_type(
@@ -255,27 +257,24 @@ def _handle_dictionary_value_option_parameter(
             )
         )
 
-        if (
-            option_json_data["value_type"] is not None
-            and dict_value_type != option_json_data["value_type"]
-        ):
+        if option.value_type is not None and dict_value_type != option.value_type:
             print_warning(
                 f"Value '{dict_value}' of type '{dict_value_type}' for key "
                 f"'{key_string}' is not of the expected type "
-                f"'{option_json_data['value_type']}' for option "
-                f"'{option_json_data['name']}'. However, the value was still set as "
+                f"'{option.value_type}' for option "
+                f"'{option.name}'. However, the value was still set as "
                 f"the user supplied type '{dict_value_type}'.",
             )
 
         new_agent_generator_parameter[key_string] = dict_value
 
-    return option_json_data["name"], new_agent_generator_parameter
+    return option.name, new_agent_generator_parameter
 
 
 def _handle_toggleable_choice_value_option_parameter(
     value_strings: list[str],
     value_type_flag: str | None,
-    option_json_data: dict[str, Any],
+    option: ToggleableChoicesValueOptionModel,
 ) -> tuple[str, dict[str, bool]]:
     new_agent_generator_parameter = {}
     toggled_on_values = []
@@ -296,7 +295,7 @@ def _handle_toggleable_choice_value_option_parameter(
         # Toggleable choices options do not serialize a value type: every choice is a
         # string by definition. Read it defensively so a payload without the key
         # resolves to the default rather than raising.
-        option_specified_value_type=option_json_data.get("value_type"),
+        option_specified_value_type=None,
     )
     if value_type == "bool":
         toggle_value = (
@@ -306,9 +305,7 @@ def _handle_toggleable_choice_value_option_parameter(
             )
         )
         if len(value_strings) == 1:
-            return option_json_data["name"], dict.fromkeys(
-                option_json_data["available_values"], toggle_value
-            )
+            return option.name, dict.fromkeys(option.available_values, toggle_value)
         else:
             # The leading boolean states what the named choices are toggled to, it is
             # not a choice itself. Drop it so the loop below only sees choice names,
@@ -327,92 +324,92 @@ def _handle_toggleable_choice_value_option_parameter(
         # specific boolean value.
         if value_type != "str":
             raise ValueError(
-                f"Failed to set option '{option_json_data['name']}'. Value "
+                f"Failed to set option '{option.name}'. Value "
                 f"'{parameter_value_string}' of type '{value_type}' is not of the "
                 f"expected type 'str'. All choices for toggleable options must be of "
                 f"type 'str'.",
             )
-        if parameter_value_string not in option_json_data["available_values"]:
+        if parameter_value_string not in option.available_values:
             raise ValueError(
-                f"Failed to set option '{option_json_data['name']}' to value "
+                f"Failed to set option '{option.name}' to value "
                 f"'{parameter_value_string}'. The provided value is not a valid "
                 f"choice. Valid choices are: "
-                f"{_format_available_values(option_json_data=option_json_data)}.",
+                f"{_format_available_values(option=option)}.",
             )
 
         toggled_on_values.append(parameter_value_string)
         new_agent_generator_parameter[parameter_value_string] = toggle_value
 
-    for choice in option_json_data["available_values"]:
+    for choice in option.available_values:
         if choice not in toggled_on_values:
             new_agent_generator_parameter[choice] = not toggle_value
 
-    return option_json_data["name"], new_agent_generator_parameter
+    return option.name, new_agent_generator_parameter
 
 
 def convert_option_value_strings_to_option_value(
-    option_json_data: dict[str, Any],
+    option: OptionModel,
     value_strings: list[str],
     value_type_flag: str | None,
 ) -> tuple[str, Any]:
-    if option_json_data["option_type"] == OptionType.SINGLE_VALUE_OPTION:
+    if isinstance(option, SingleValueOptionModel):
         if len(value_strings) != 1:
             raise ValueError(
-                f"Expected 1 value for option '{option_json_data['name']}' of option "
-                f"type '{option_json_data['option_type']}' but got "
+                f"Expected 1 value for option '{option.name}' of option "
+                f"type '{option.option_type}' but got "
                 f"{len(value_strings)} values instead.",
             )
         return _handle_single_value_option_parameter(
             value_string=value_strings[0],
             value_type_flag=value_type_flag,
-            option_json_data=option_json_data,
+            option=option,
         )
-    elif option_json_data["option_type"] == OptionType.LIST_VALUE_OPTION:
+    elif isinstance(option, ListValueOptionModel):
         return _handle_list_value_option_parameter(
             value_strings=value_strings,
             value_type_flag=value_type_flag,
-            option_json_data=option_json_data,
+            option=option,
         )
-    elif option_json_data["option_type"] == OptionType.CHOICE_VALUE_OPTION:
+    elif isinstance(option, ChoiceValueOptionModel):
         if len(value_strings) != 1:
             raise ValueError(
-                f"Expected 1 value for option '{option_json_data['name']}' of option "
-                f"type '{option_json_data['option_type']}' but got "
+                f"Expected 1 value for option '{option.name}' of option "
+                f"type '{option.option_type}' but got "
                 f"{len(value_strings)} values instead.",
             )
         return _handle_choice_value_option_parameter(
             value_string=value_strings[0],
             value_type_flag=value_type_flag,
-            option_json_data=option_json_data,
+            option=option,
         )
-    elif option_json_data["option_type"] == OptionType.DICTIONARY_VALUE_OPTION:
+    elif isinstance(option, DictionaryValueOptionModel):
         if len(value_strings) % 2 != 0:
             raise ValueError(
                 f"Expected an even number of values for "
-                f"option '{option_json_data['name']}' of option type "
-                f"'{option_json_data['option_type']}' but got "
+                f"option '{option.name}' of option type "
+                f"'{option.option_type}' but got "
                 f"{len(value_strings)} values instead.",
             )
         return _handle_dictionary_value_option_parameter(
             value_strings=value_strings,
             value_type_flag=value_type_flag,
-            option_json_data=option_json_data,
+            option=option,
         )
-    elif option_json_data["option_type"] == OptionType.TOGGLEABLE_CHOICES_VALUE_OPTION:
+    elif isinstance(option, ToggleableChoicesValueOptionModel):
         if len(value_strings) < 1:
             raise ValueError(
                 f"Expected at least 1 value for option "
-                f"'{option_json_data['name']}' of option type "
-                f"'{option_json_data['option_type']}' but got {len(value_strings)} "
+                f"'{option.name}' of option type "
+                f"'{option.option_type}' but got {len(value_strings)} "
                 f"values instead.",
             )
         return _handle_toggleable_choice_value_option_parameter(
             value_strings=value_strings,
             value_type_flag=value_type_flag,
-            option_json_data=option_json_data,
+            option=option,
         )
     else:
         raise AssertionError(
-            f"Failed to set option '{option_json_data['name']}'. The option type "
-            f"'{option_json_data['option_type']}' is not valid."
+            f"Failed to set option '{option.name}'. The option type "
+            f"'{option.option_type}' is not valid."
         )

@@ -136,11 +136,7 @@ class PayloadCommand(BaseRepositoryResourceCommand[PayloadModel]):
             add_table_row(summary_table, "Template Name", resolved_agent_template.name)
             console.print(summary_table, "")
         else:
-            # The agent template display still takes the template's JSON until the
-            # generator commands move to the typed models.
-            display_agent_template_info(
-                agent_template=resolved_agent_template.model_dump(mode="json")
-            )
+            display_agent_template_info(agent_template=resolved_agent_template)
             options = resolved_agent_template.options
             if options:
                 options_table = Table(title="Agent Template Options", highlight=True)

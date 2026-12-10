@@ -22,4 +22,4 @@ class AgentTemplateCommand(
     ) -> str:
         if parsed_args.agent_template_id is not None:
             return parsed_args.agent_template_id
-        return context.agent_template["agent_template_id"]
+        return str(context.agent_template.template_id)

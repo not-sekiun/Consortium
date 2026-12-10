@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 from argparse import ArgumentParser
 from typing import TYPE_CHECKING, Any
 
+from consortium.api.models.option_models import OptionModel
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
@@ -21,7 +22,7 @@ from consortium.client.utils.options_utils import (
 from consortium.client.utils.printer_utils import print_error, print_success
 
 if TYPE_CHECKING:
-    from consortium.client.client_rest_api import RestAPI
+    from consortium.api.rest import RestAPI
 
 
 class BaseParameterUpdateCommand(BaseConnectedCommand, ABC):
@@ -76,7 +77,7 @@ class BaseParameterUpdateCommand(BaseConnectedCommand, ABC):
         self,
         rest_api: RestAPI,
         resource_id: str,
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, OptionModel]: ...
 
     @abstractmethod
     async def _update_resource_parameter(
@@ -89,7 +90,7 @@ class BaseParameterUpdateCommand(BaseConnectedCommand, ABC):
 
     async def run(self, context: ConnectedContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
         resource_id = getattr(parsed_args, self.resource_id_arg)[0]
 
         template_options = await self._get_template_options(
@@ -110,7 +111,7 @@ class BaseParameterUpdateCommand(BaseConnectedCommand, ABC):
         try:
             parameter_name, parameter_value = (
                 convert_option_value_strings_to_option_value(
-                    option_json_data=option,
+                    option=option,
                     value_strings=parsed_args.parameter_values,
                     value_type_flag=parsed_args.value_type,
                 )
