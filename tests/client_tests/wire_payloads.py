@@ -125,3 +125,8 @@ def _placeholder(annotation: Any) -> Any:
     if annotation is Any:
         return None
     raise TypeError(f"No placeholder for {annotation!r}")
+
+
+# The model a server response validates into, for code that takes the typed models.
+def wire_model[ModelT: BaseModel](model: type[ModelT], **fields: Any) -> ModelT:
+    return model.model_validate(wire_payload(model, **fields))

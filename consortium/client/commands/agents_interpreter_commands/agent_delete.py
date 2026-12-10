@@ -37,7 +37,7 @@ class AgentDeleteCommand(BaseConnectedCommand):
         context: ConnectedContext,
     ) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
 
         # If the agent does not exist, a RestAPIError is raised and caught by the
         # outer try-except block.
@@ -45,9 +45,9 @@ class AgentDeleteCommand(BaseConnectedCommand):
 
         # Deleting an active agent removes an agent that is still checking in, so
         # warn the operator and require an explicit confirmation before proceeding.
-        if agent["status"] == "ACTIVE":
+        if agent.status == "ACTIVE":
             print_warning(
-                f"Agent '{agent['name']}' ({agent['agent_id']}) is currently ACTIVE.",
+                f"Agent '{agent.name}' ({agent.agent_id}) is currently ACTIVE.",
             )
             confirmation = await PromptSession().prompt_async(
                 HTML(
@@ -64,7 +64,7 @@ class AgentDeleteCommand(BaseConnectedCommand):
             agent_id=parsed_args.agent_id[0],
         )
         print_success(
-            f"Deleted agent: '{agent['name']}' ({agent['agent_id']})",
+            f"Deleted agent: '{agent.name}' ({agent.agent_id})",
         )
 
         return ContinueSignal()

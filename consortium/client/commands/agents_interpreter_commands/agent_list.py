@@ -23,7 +23,7 @@ class AgentListCommand(BaseConnectedCommand):
         self,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
 
         display_all_agents(all_agents=await rest_api.get_all_agents())
 

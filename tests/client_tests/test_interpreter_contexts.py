@@ -2,6 +2,7 @@ import asyncio
 
 import pytest
 
+from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.agent_template_models import AgentTemplateModel
 from consortium.api.models.listener_template_models import ListenerTemplateModel
 from consortium.client.commands.core_commands.exit import ExitCommand
@@ -33,7 +34,7 @@ from consortium.client.models.interpreter_signal_models import (
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_command import BaseCommand
 from tests.client_tests.conftest import connect_session, typed_input
-from tests.client_tests.wire_payloads import wire_payload
+from tests.client_tests.wire_payloads import wire_model, wire_payload
 
 pytestmark = pytest.mark.anyio
 
@@ -81,11 +82,12 @@ class _RecordContext(BaseCommand[AnyContext]):
             InteractAgentInterpreter,
             InteractAgentContext,
             "agent",
-            {
-                "name": "original",
-                "agent_id": "agent-1",
-                "agent_type": {"agent_capabilities": {}},
-            },
+            wire_model(
+                AgentModel,
+                name="original",
+                agent_id="agent-1",
+                agent_type={"agent_capabilities": {}},
+            ),
         ),
     ],
 )
