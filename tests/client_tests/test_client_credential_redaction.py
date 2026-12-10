@@ -6,12 +6,15 @@ from loguru import logger
 from pydantic import SecretStr
 
 from consortium.api.exceptions import RestAPIOperationError
+from consortium.api.models.repository_models import AssetModel
+from consortium.api.models.user_account_models import UserAccountModel
+from consortium.api.rest import RestAPI
 from consortium.cli.main import run
 from consortium.client import start_client
-from consortium.client.client_rest_api import RestAPI
 from consortium.client.client_session import ClientSession
 from consortium.client.models.client_models import ClientConfig
 from consortium.client.models.logging_models import LoggingConfigModel
+from tests.client_tests.wire_payloads import wire_payload
 
 pytestmark = pytest.mark.anyio
 
@@ -119,12 +122,15 @@ async def test_debug_logs_omit_response_bodies_and_credentials(
     }
     await api.issue_websocket_ticket()
 
-    accounts = [{"username": "admin", "role": "ADMIN"}]
+    accounts = [wire_payload(UserAccountModel, username="admin")]
     response.json.return_value = accounts
-    assert await api.get_all_user_accounts() == accounts
+    assert await api.get_all_user_accounts() == [
+        UserAccountModel.model_validate(account) for account in accounts
+    ]
 
-    response.json.return_value = {"asset_name": "arbitrary-response-body"}
-    assert await api.get_all_assets() == {"asset_name": "arbitrary-response-body"}
+    assets = [wire_payload(AssetModel, name="arbitrary-response-body")]
+    response.json.return_value = assets
+    assert await api.get_all_assets() == [AssetModel.model_validate(assets[0])]
 
     combined = "\n".join(captured_debug_logs)
     assert "POST" in combined

@@ -23,6 +23,7 @@ import consortium.client.client_config as client_config
 import consortium.client.client_singletons as client_singletons
 import consortium.client.utils.printer_utils as printer_utils
 from consortium.api.events import WebsocketsEventsAPI
+from consortium.api.exceptions import RestAPIProtocolError
 from consortium.api.models.user_models import UserModel
 from consortium.api.models.websocket_ticket_models import WebsocketTicketModel
 from consortium.client.models.context_models import AnyContext
@@ -32,6 +33,33 @@ from consortium.client.models.interpreter_signal_models import (
 )
 from consortium.client.repl_interface.base_command import BaseCommand
 from tests.client_tests.wire_payloads import wire_payload
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers",
+        "schema_mismatch: the test expects a server response that does not match its "
+        "model",
+    )
+
+
+# A response that does not match its model fails the test, unless it is marked
+# `schema_mismatch`. Without this an interpreter reports the error and carries on, and a
+# test that only looks at what was sent passes with a fixture the client cannot read.
+@pytest.fixture(autouse=True)
+def responses_match_their_models(request, monkeypatch):
+    mismatches: list[str] = []
+    construct = RestAPIProtocolError.__init__
+
+    def recording_init(self, method: str, url: str, status_code: int, message: str):
+        construct(self, method, url, status_code, message)
+        if "did not match the expected schema" in message:
+            mismatches.append(str(self))
+
+    monkeypatch.setattr(RestAPIProtocolError, "__init__", recording_init)
+    yield
+    if request.node.get_closest_marker("schema_mismatch") is None:
+        assert not mismatches, mismatches
 
 
 @pytest.fixture(scope="session")
@@ -545,6 +573,4 @@ def make_rest_stub(**overrides) -> SimpleNamespace:
     }
     methods.update(overrides)
     stub = SimpleNamespace(**methods)
-    # The REPL adapter's typed view (`RestAPI.typed`): the same stubbed methods.
-    stub.typed = stub
     return stub

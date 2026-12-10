@@ -495,7 +495,7 @@ def construct_agent_capability_command(
             context: InteractAgentContext,
         ) -> InterpreterSignal:
             parsed_args = context.parsed_args
-            client_rest_api_connection = context.client_session.rest_api.typed
+            client_rest_api_connection = context.client_session.rest_api
 
             options = agent_capability.options
             arguments = {}

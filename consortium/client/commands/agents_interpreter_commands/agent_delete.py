@@ -37,7 +37,7 @@ class AgentDeleteCommand(BaseConnectedCommand):
         context: ConnectedContext,
     ) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
 
         # If the agent does not exist, a RestAPIError is raised and caught by the
         # outer try-except block.

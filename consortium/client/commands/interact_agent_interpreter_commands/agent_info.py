@@ -50,7 +50,7 @@ class AgentInfoCommand(BaseConnectedCommand[InteractAgentContext]):
         context: InteractAgentContext,
     ) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
 
         agent = await rest_api.get_agent_by_agent_id(
             agent_id=parsed_args.agent_id

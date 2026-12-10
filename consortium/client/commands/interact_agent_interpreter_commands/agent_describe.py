@@ -44,7 +44,7 @@ class AgentDescribeCommand(BaseConnectedCommand[InteractAgentContext]):
 
     async def run(self, context: InteractAgentContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
 
         await describe_agent(
             rest_api=rest_api,

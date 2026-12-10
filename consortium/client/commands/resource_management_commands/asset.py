@@ -157,7 +157,7 @@ class AssetCommand(BaseRepositoryResourceCommand[AssetModel]):
         self, sub_command: str, parsed_args: Namespace, context: ConnectedContext
     ) -> InterpreterSignal:
         if sub_command == "upload":
-            rest_api = context.client_session.rest_api.typed
+            rest_api = context.client_session.rest_api
             asset_path = pathlib.Path(parsed_args.asset_path[0])
 
             if not asset_path.exists():

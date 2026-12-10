@@ -34,7 +34,7 @@ class GeneratorDeleteCommand(BaseConnectedCommand):
 
     async def run(self, context: ConnectedContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
 
         # If agent generator does not exist, a RESTAPIError is raised and caught by
         # the outer try-except block

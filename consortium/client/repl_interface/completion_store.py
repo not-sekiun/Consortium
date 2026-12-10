@@ -5,21 +5,20 @@ from typing import Any
 
 from consortium.api.events import EventHandler, WebsocketsEventsAPI
 from consortium.api.models.event_models import EventMessageModel
-from consortium.api.rest import RestAPI as TypedRestAPI
-from consortium.client.client_rest_api import RestAPI
+from consortium.api.rest import RestAPI
 from consortium.client.repl_interface.autocompletes import Autocomplete
 
 # Fetches a source's completion identifiers, each with its parameter names (empty for
 # sources without a parameter sentinel), in server order.
-type _SourceFetcher = Callable[[TypedRestAPI], Awaitable[dict[str, Iterable[str]]]]
+type _SourceFetcher = Callable[[RestAPI], Awaitable[dict[str, Iterable[str]]]]
 
 
 def _fetch_rows[M](
-    fetch_all: Callable[[TypedRestAPI], Awaitable[list[M]]],
+    fetch_all: Callable[[RestAPI], Awaitable[list[M]]],
     identify: Callable[[M], object],
     parameters: Callable[[M], Iterable[str]] = lambda _model: (),
 ) -> _SourceFetcher:
-    async def fetch(rest_api: TypedRestAPI) -> dict[str, Iterable[str]]:
+    async def fetch(rest_api: RestAPI) -> dict[str, Iterable[str]]:
         rows: dict[str, Iterable[str]] = {}
         for model in await fetch_all(rest_api):
             rows.setdefault(str(identify(model)), parameters(model))
@@ -208,7 +207,7 @@ class CompletionStore:
 
     async def _fetch(self, source: _Source) -> bool:
         try:
-            rows = await source.fetch(self._rest_api.typed)
+            rows = await source.fetch(self._rest_api)
             if self._active:
                 self._resolutions.update(_resolutions(source, rows))
             return True
