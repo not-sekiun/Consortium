@@ -542,6 +542,7 @@ dev = [
     { name = "anyio" },
     { name = "httpx2" },
     { name = "langchain" },
+    { name = "langgraph" },
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "pytest-cov" },
@@ -555,21 +556,25 @@ docs = [
 ]
 harness = [
     { name = "langchain" },
+    { name = "langgraph" },
     { name = "pyyaml" },
 ]
 harness-anthropic = [
     { name = "langchain" },
     { name = "langchain-anthropic" },
+    { name = "langgraph" },
     { name = "pyyaml" },
 ]
 harness-ollama = [
     { name = "langchain" },
     { name = "langchain-ollama" },
+    { name = "langgraph" },
     { name = "pyyaml" },
 ]
 harness-openai = [
     { name = "langchain" },
     { name = "langchain-openai" },
+    { name = "langgraph" },
     { name = "pyyaml" },
 ]
 
@@ -600,6 +605,7 @@ dev = [
     { name = "anyio", specifier = ">=4.16.0" },
     { name = "httpx2", specifier = ">=2.16.2" },
     { name = "langchain", specifier = ">=1.5.2" },
+    { name = "langgraph", specifier = ">=1.2.25" },
     { name = "pre-commit", specifier = ">=4.7.0" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-cov", specifier = ">=7.1.0" },
@@ -613,21 +619,25 @@ docs = [
 ]
 harness = [
     { name = "langchain", specifier = ">=1.5.2" },
+    { name = "langgraph", specifier = ">=1.2.25" },
     { name = "pyyaml", specifier = ">=6.0.4" },
 ]
 harness-anthropic = [
     { name = "langchain", specifier = ">=1.5.2" },
     { name = "langchain-anthropic", specifier = ">=1.7.12" },
+    { name = "langgraph", specifier = ">=1.2.25" },
     { name = "pyyaml", specifier = ">=6.0.4" },
 ]
 harness-ollama = [
     { name = "langchain", specifier = ">=1.5.2" },
     { name = "langchain-ollama", specifier = ">=1.2.0" },
+    { name = "langgraph", specifier = ">=1.2.25" },
     { name = "pyyaml", specifier = ">=6.0.4" },
 ]
 harness-openai = [
     { name = "langchain", specifier = ">=1.5.2" },
     { name = "langchain-openai", specifier = ">=1.8.5" },
+    { name = "langgraph", specifier = ">=1.2.25" },
     { name = "pyyaml", specifier = ">=6.0.4" },
 ]
 

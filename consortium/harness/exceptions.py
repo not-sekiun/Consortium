@@ -12,3 +12,7 @@ class BackendUnavailableError(HarnessError, ImportError):
 
 class AgentRunError(HarnessError):
     """The agent could not complete a model request."""
+
+
+class ServerRequestError(HarnessError):
+    """A request to the Consortium server failed."""

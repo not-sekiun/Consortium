@@ -1,11 +1,11 @@
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
 from consortium.cli.main import run
-from consortium.cli.output import EXIT_OK, EXIT_USAGE
+from consortium.cli.output import EXIT_CANCELLED, EXIT_OK, EXIT_USAGE
 from consortium.harness.engine import Engine
 from consortium.harness.exceptions import (
     AgentRunError,
@@ -47,10 +47,30 @@ def test_provider_failure_is_reported_without_exposing_credentials() -> None:
     assert "secret-api-key" not in str(raised.value)
 
 
-def test_cli_harness_runs_with_default_config_and_prompt(capsys) -> None:
+def test_cli_harness_without_a_prompt_opens_the_ui_with_the_default_config() -> None:
+    with (
+        patch("consortium.harness.ui.HarnessUI") as ui_cls,
+        patch("consortium.harness.start_harness.Engine") as engine_cls,
+    ):
+        ui_cls.return_value.run = AsyncMock()
+        exit_code = run(argv=["harness"])
+    assert exit_code == EXIT_OK
+    ui_cls.assert_called_once_with(config_path=HARNESS_CONFIG_YAML_FILE)
+    ui_cls.return_value.run.assert_awaited_once_with()
+    engine_cls.assert_not_called()
+
+
+def test_cli_harness_ui_interrupted_exits_cancelled() -> None:
+    with patch("consortium.harness.ui.HarnessUI") as ui_cls:
+        ui_cls.return_value.run = AsyncMock(side_effect=KeyboardInterrupt)
+        exit_code = run(argv=["harness"])
+    assert exit_code == EXIT_CANCELLED
+
+
+def test_cli_harness_prompt_runs_once_with_the_default_config(capsys) -> None:
     with patch("consortium.harness.start_harness.Engine") as engine_cls:
         engine_cls.return_value.run.return_value = "Hello, world!"
-        exit_code = run(argv=["harness"])
+        exit_code = run(argv=["harness", "-p", "Say hello world."])
     assert exit_code == EXIT_OK
     engine_cls.assert_called_once_with(config_path=HARNESS_CONFIG_YAML_FILE)
     engine_cls.return_value.run.assert_called_once_with(prompt="Say hello world.")
@@ -89,7 +109,7 @@ def test_cli_harness_reports_errors_without_traceback(
             engine_cls.return_value.run.side_effect = error
         else:
             engine_cls.side_effect = error
-        exit_code = run(argv=["harness", "-c", "config.yaml"])
+        exit_code = run(argv=["harness", "-c", "config.yaml", "-p", "Hi"])
     assert exit_code == EXIT_USAGE
     stderr = capsys.readouterr().err
     assert str(error) in stderr
