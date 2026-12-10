@@ -42,6 +42,7 @@ docs = [
 ]
 harness = [
     "langchain>=1.5.2",
+    "langgraph>=1.2.25",
     "pyyaml>=6.0.4",
 ]
 harness-openai = [

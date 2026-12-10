@@ -1,8 +1,9 @@
-# Install the selected backend, then run the hello-world harness agent:
-#   uv sync --all-packages --extra ollama
+# Install the selected backend, then open the harness UI:
+#   uv sync --all-packages --group harness-ollama
 #   uv run python consortium.py harness
 # Ollama must be running with the selected model installed before inference.
-# By default the command sends "Say hello world." and prints the model's response.
+# To send one prompt and print the reply instead:
+#   uv run python consortium.py harness -p "Say hello world."
 llm:
   provider: ollama
   model: llama3.2
@@ -10,15 +11,23 @@ llm:
     base_url: http://localhost:11434
     temperature: 0.7
 
+# The Consortium server the harness logs in to (the /version command uses it). These
+# match the REPL client's defaults in data/client/client_config.json.
+server:
+  remote_host: 127.0.0.1
+  remote_port: 9999
+  username: admin
+  password: admin
+
 # OpenAI alternative (set OPENAI_API_KEY in your environment):
-#   uv sync --all-packages --extra openai
+#   uv sync --all-packages --group harness-openai
 # llm:
 #   provider: openai
 #   model: gpt-4o-mini
 #   options: {}
 
 # Anthropic alternative (set ANTHROPIC_API_KEY in your environment):
-#   uv sync --all-packages --extra anthropic
+#   uv sync --all-packages --group harness-anthropic
 # llm:
 #   provider: anthropic
 #   model: claude-sonnet-4-5

@@ -1,0 +1,443 @@
+"""The harness's interactive terminal UI.
+
+Output scrolls in the terminal as usual. The prompt sits at the bottom, below a rule,
+with a status bar under it that shows the model loading, the loaded model, or why no
+model is loaded. Lines starting with ``/`` are commands, completed as they are typed;
+anything else goes to the model. Until the first line is entered, the Consortium
+banner sits above the prompt over its twinkling starfield, and fills in the server
+details as they load; it then stays in the scrollback as last drawn.
+"""
+
+import asyncio
+import random
+import time
+from collections.abc import Awaitable, Callable, Iterable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+from loguru import logger
+from prompt_toolkit import PromptSession, print_formatted_text
+from prompt_toolkit.application import get_app_or_none, run_in_terminal
+from prompt_toolkit.completion import CompleteEvent, Completer, Completion
+from prompt_toolkit.document import Document
+from prompt_toolkit.filters import Condition
+from prompt_toolkit.formatted_text import FormattedText, StyleAndTextTuples
+from prompt_toolkit.layout import (
+    ConditionalContainer,
+    FormattedTextControl,
+    HSplit,
+    Layout,
+    Window,
+)
+from prompt_toolkit.patch_stdout import patch_stdout
+from prompt_toolkit.styles import Style, merge_styles
+
+from consortium.harness import banner
+from consortium.harness.banner import ServerDetails, fetch_server_details
+from consortium.harness.config import ServerConfig, load_config
+from consortium.harness.engine import Engine
+from consortium.harness.exceptions import HarnessError
+from consortium.harness.server_version import fetch_server_version
+from consortium.harness.terminal import TerminalSupport, detect_terminal
+
+_SPINNER_FRAMES_PER_SECOND = 10
+
+# How often the prompt redraws on its own: often enough for the banner's stars to
+# twinkle smoothly while it shows, then only as often as the status bar needs.
+_BANNER_REFRESH_SECONDS = 1 / banner.FRAMES_PER_SECOND
+_REFRESH_SECONDS = 0.1
+
+_STYLE = Style.from_dict(
+    {
+        "rule": "#555555",
+        "prompt": "bold",
+        "bottom-toolbar": "noreverse bg:default",
+        "status.loading": "#d7af00",
+        "status.ready": "#5faf5f",
+        "status.error": "#ff5f5f",
+        "status.hint": "#808080",
+        "hint": "#808080",
+        "marker": "#5faf5f",
+        "error": "#ff5f5f",
+        "command": "bold",
+    }
+)
+
+
+class Model(Protocol):
+    """What the UI needs from a loaded model: `Engine` provides it."""
+
+    def run(self, prompt: str) -> str: ...
+
+
+@dataclass(frozen=True)
+class SlashCommand:
+    name: str
+    description: str
+    # Runs with the text after the name; returns False when the harness should quit.
+    handler: Callable[[str], Awaitable[bool]]
+
+
+class SlashCommandCompleter(Completer):
+    """Completes a slash command's name, with its description beside each choice."""
+
+    def __init__(self, commands: Callable[[], Iterable[SlashCommand]]) -> None:
+        self._commands = commands
+
+    def get_completions(
+        self, document: Document, complete_event: CompleteEvent
+    ) -> Iterator[Completion]:
+        text = document.text_before_cursor
+        if not text.startswith("/") or any(c.isspace() for c in text):
+            return
+        for command in self._commands():
+            if command.name.startswith(text):
+                yield Completion(
+                    command.name,
+                    start_position=-len(text),
+                    display_meta=command.description,
+                )
+
+
+class HarnessUI:
+    def __init__(
+        self,
+        config_path: str | Path,
+        *,
+        engine_factory: Callable[[Path], Model] = Engine,
+        version_fetcher: Callable[[ServerConfig], Awaitable[str]] = (
+            fetch_server_version
+        ),
+        details_fetcher: Callable[
+            [ServerConfig | None], Awaitable[ServerDetails | None]
+        ] = fetch_server_details,
+        terminal: TerminalSupport | None = None,
+    ) -> None:
+        self._config_path = Path(config_path)
+        self._engine_factory = engine_factory
+        self._version_fetcher = version_fetcher
+        self._details_fetcher = details_fetcher
+
+        # Detected now, before the UI takes over stdout.
+        self._terminal = detect_terminal() if terminal is None else terminal
+        self._symbols = self._terminal.symbols
+        # The banner is shown above the first prompt only.
+        self._banner_live = True
+        self._sky = banner.Sky(random.Random(), self._terminal)
+        self._sky_started = time.monotonic()
+        self._details: asyncio.Future[ServerDetails | None] | None = None
+        self._harness_release = banner.load_release()
+
+        self._config_loaded = False
+        self._loading: asyncio.Task[None] | None = None
+        self._server: ServerConfig | None = None
+        self._model_label = "model"
+        self._engine: Model | None = None
+        self._model_error: str | None = None
+        # The full error is printed once; later reports give its first line.
+        self._model_error_printed = False
+        # Set while a prompt waits for the model to load; it reports a failure itself.
+        self._prompt_waiting_for_model = False
+
+        self._commands: dict[str, SlashCommand] = {}
+        self.completer = SlashCommandCompleter(lambda: self._commands.values())
+        self.register_command("/help", "Show the commands.", self._help_command)
+        self.register_command(
+            "/version",
+            "Print the Consortium server's version (through LangGraph).",
+            self._version_command,
+        )
+        self.register_command(
+            "/exit", "Quit the harness. Ctrl-D also quits.", self._exit_command
+        )
+
+    def register_command(
+        self, name: str, description: str, handler: Callable[[str], Awaitable[bool]]
+    ) -> None:
+        """Add a slash command: it is dispatched, completed and listed in /help."""
+        if not name.startswith("/") or any(c.isspace() for c in name):
+            raise ValueError(f"A command name is one word starting with '/': {name!r}")
+        self._commands[name] = SlashCommand(name, description, handler)
+
+    async def run(self) -> None:
+        # The REST transport logs every request; that would write over the UI.
+        logger.disable("consortium.api")
+        try:
+            self._load_config()
+            if self._config_loaded:
+                self._loading = asyncio.create_task(self._load_model())
+            self._details = asyncio.ensure_future(self._details_fetcher(self._server))
+            await self._read_lines()
+        finally:
+            for task in (self._loading, self._details):
+                if task is not None:
+                    task.cancel()
+            logger.enable("consortium.api")
+
+    async def _read_lines(self) -> None:
+        session: PromptSession[str] = PromptSession(
+            message=self._prompt_message,
+            bottom_toolbar=self._status_bar,
+            completer=self.completer,
+            complete_while_typing=True,
+            style=merge_styles([banner.STYLE, _STYLE]),
+            color_depth=self._terminal.colour_depth(),
+        )
+        # prompt_toolkit postpones each redraw by up to 10 ms while other callbacks are
+        # ready, re-queuing it through the loop's thread-safe wakeup. On Windows that
+        # wakeup is itself a ready callback, so every redraw spun the CPU for the whole
+        # 10 ms. Nothing here competes with redraws for the loop, so draw at once.
+        session.app.max_render_postpone_time = None
+        # The banner gets a window of its own above the prompt. As part of a multi-line
+        # prompt message, prompt_toolkit would split it into one fragment per character
+        # several times a redraw, which cost more than drawing the stars. The final
+        # render as the first line is accepted stays in the scrollback, banner and all.
+        banner_window = ConditionalContainer(
+            Window(
+                FormattedTextControl(self._banner_text),
+                dont_extend_height=True,
+                wrap_lines=True,
+            ),
+            filter=Condition(lambda: self._banner_live),
+        )
+        session.layout = Layout(
+            HSplit([banner_window, session.layout.container]),
+            focused_element=session.layout.current_window,
+        )
+        session.app.layout = session.layout
+        with patch_stdout(raw=True):
+            while True:
+                line: str | None = None
+                try:
+                    line = await session.prompt_async(
+                        refresh_interval=(
+                            _BANNER_REFRESH_SECONDS
+                            if self._banner_live
+                            else _REFRESH_SECONDS
+                        )
+                    )
+                except KeyboardInterrupt:
+                    continue
+                except EOFError:
+                    return
+                finally:
+                    self._end_banner(line)
+                if not await self._handle_line(line.strip()):
+                    return
+
+    # The first prompt has been answered (with `line`, or None when it was abandoned):
+    # the banner stays in the scrollback as drawn.
+    def _end_banner(self, line: str | None) -> None:
+        if not self._banner_live:
+            return
+        self._banner_live = False
+        # While the banner was showing, a model failure was only in the status bar. A
+        # line for the model reports it as its answer, so it is not printed twice.
+        going_to_model = bool(
+            line and line.strip() and not line.strip().startswith("/")
+        )
+        if self._model_error is not None and not going_to_model:
+            self._report_model_error()
+
+    # Says why no model is loaded: in full the first time, then by its first line.
+    def _report_model_error(self) -> None:
+        message = self._model_error or ""
+        if self._model_error_printed:
+            message = _first_line(message)
+        self._model_error_printed = True
+        self._error(f"No model loaded: {message}")
+
+    def _server_details(self) -> ServerDetails | None:
+        if self._details is None or not self._details.done():
+            return None
+        if self._details.cancelled() or self._details.exception() is not None:
+            return None
+        return self._details.result()
+
+    def _banner_text(self) -> StyleAndTextTuples:
+        app = get_app_or_none()
+        width = app.output.get_size().columns if app is not None else 80
+        fragments: StyleAndTextTuples = []
+        if width > banner.ART_WIDTH:
+            fragments += self._sky.art_frame(time.monotonic() - self._sky_started)
+            fragments.append(("", "\n"))
+        fragments += banner.details_lines(
+            self._server_details(),
+            self._harness_release,
+            loading=self._details is not None and not self._details.done(),
+            symbols=self._symbols,
+        )
+        fragments += [
+            ("", "\n"),
+            # The prompt's own window starts on the next line.
+            ("class:hint", "Type /help for commands."),
+        ]
+        return fragments
+
+    # Returns False when the harness should quit.
+    async def _handle_line(self, line: str) -> bool:
+        try:
+            if not line:
+                return True
+            if not line.startswith("/"):
+                await self._ask_model(prompt=line)
+                return True
+            name, _, arguments = line.partition(" ")
+            command = self._commands.get(name)
+            if command is None:
+                self._error(f"Unknown command {name}. Type /help for commands.")
+                return True
+            return await command.handler(arguments.strip())
+        except HarnessError as exc:
+            self._error(str(exc))
+        except Exception as exc:  # noqa: BLE001 - keep the UI alive; messages may hold secrets
+            self._error(f"Unexpected {type(exc).__name__}.")
+        return True
+
+    # Reading the file is quick, so the status bar names the model from the start.
+    def _load_config(self) -> None:
+        try:
+            config = load_config(self._config_path)
+        except HarnessError as exc:
+            self._model_error = str(exc)
+            return
+        self._config_loaded = True
+        self._server = config.server
+        self._model_label = f"{config.llm.provider}:{config.llm.model}"
+
+    async def _load_model(self) -> None:
+        try:
+            self._engine = await asyncio.to_thread(
+                self._engine_factory, self._config_path
+            )
+        except HarnessError as exc:
+            self._model_error = str(exc)
+        except Exception as exc:  # noqa: BLE001 - provider errors may hold credentials
+            self._model_error = f"Unexpected {type(exc).__name__} while loading."
+        # While the banner shows, the status bar has it and it is reported once the
+        # banner ends; a prompt waiting for the model reports it as its answer.
+        if (
+            self._model_error is not None
+            and not self._banner_live
+            and not self._prompt_waiting_for_model
+        ):
+            self._report_model_error()
+        app = get_app_or_none()
+        if app is not None:
+            app.invalidate()
+
+    async def _ask_model(self, prompt: str) -> None:
+        if self._loading is not None and not self._loading.done():
+            self._print(
+                [
+                    (
+                        "class:hint",
+                        f"Waiting for the model to load{self._symbols.ellipsis}",
+                    )
+                ]
+            )
+            self._prompt_waiting_for_model = True
+            try:
+                await asyncio.shield(self._loading)
+            finally:
+                self._prompt_waiting_for_model = False
+        if self._engine is None:
+            self._report_model_error()
+            return
+        reply = await asyncio.to_thread(self._engine.run, prompt)
+        self._print([("class:marker", f"{self._symbols.bullet} "), ("", reply)])
+
+    async def _exit_command(self, arguments: str) -> bool:
+        return False
+
+    async def _version_command(self, arguments: str) -> bool:
+        if self._server is None:
+            if not self._config_loaded:
+                self._error("No server configured: the harness config is not loaded.")
+            else:
+                self._error(
+                    "No server configured. Add a 'server' section to the harness "
+                    "config."
+                )
+            return True
+        version = await self._version_fetcher(self._server)
+        self._print(
+            [
+                ("class:marker", f"{self._symbols.bullet} "),
+                ("", f"Server version {version}"),
+            ]
+        )
+        return True
+
+    async def _help_command(self, arguments: str) -> bool:
+        width = max(len(name) for name in self._commands)
+        for command in self._commands.values():
+            self._print(
+                [
+                    ("class:command", command.name.ljust(width + 2)),
+                    ("", command.description),
+                ]
+            )
+        self._print([("class:hint", "Anything else is sent to the model.")])
+        return True
+
+    def _prompt_message(self) -> StyleAndTextTuples:
+        app = get_app_or_none()
+        width = app.output.get_size().columns if app is not None else 80
+        # One column short: a full-width line wraps in some terminals.
+        return [
+            ("class:rule", self._symbols.rule * (width - 1) + "\n"),
+            ("class:prompt", f"{self._symbols.prompt} "),
+        ]
+
+    def _status_bar(self) -> StyleAndTextTuples:
+        if self._engine is not None:
+            status = [
+                ("class:status.ready", f"{self._symbols.bullet} {self._model_label}")
+            ]
+        elif self._model_error is not None:
+            status = [
+                (
+                    "class:status.error",
+                    f"{self._symbols.cross} No model loaded: "
+                    f"{_first_line(self._model_error)}",
+                )
+            ]
+        else:
+            status = [
+                (
+                    "class:status.loading",
+                    f"{self._spinner_frame()} Loading "
+                    f"{self._model_label}{self._symbols.ellipsis}",
+                )
+            ]
+        separator = f"  {self._symbols.separator}  "
+        return [
+            *status,
+            ("class:status.hint", f"{separator}/help{separator}Ctrl-D to quit"),
+        ]
+
+    # The spinner follows the clock, so it turns at one speed however often the UI
+    # redraws.
+    def _spinner_frame(self) -> str:
+        frames = self._symbols.spinner
+        return frames[int(time.monotonic() * _SPINNER_FRAMES_PER_SECOND) % len(frames)]
+
+    def _error(self, message: str) -> None:
+        self._print([("class:error", message)])
+
+    # Prints above the prompt when it is showing, and plainly otherwise.
+    def _print(self, fragments: StyleAndTextTuples) -> None:
+        def write() -> None:
+            print_formatted_text(FormattedText(fragments), style=_STYLE)
+
+        app = get_app_or_none()
+        if app is not None and app.is_running:
+            run_in_terminal(write, in_executor=False)
+        else:
+            write()
+
+
+def _first_line(text: str) -> str:
+    return text.splitlines()[0] if text else text
