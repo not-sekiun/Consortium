@@ -1,7 +1,6 @@
 from dataclasses import dataclass
 
-from pydantic import JsonValue
-
+from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.agent_template_models import AgentTemplateModel
 from consortium.api.models.listener_template_models import (
     ListenerTemplateModel,
@@ -61,7 +60,7 @@ class SwitchUseAgentTemplateInterpreterSignal(InterpreterSignal):
 
 @dataclass
 class SwitchInteractAgentInterpreterSignal(InterpreterSignal):
-    agent: dict[str, JsonValue]
+    agent: AgentModel
 
 
 @dataclass

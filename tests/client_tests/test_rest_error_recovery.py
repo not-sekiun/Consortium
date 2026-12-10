@@ -3,6 +3,7 @@ import asyncio
 import aiohttp
 import pytest
 
+import consortium.client.interpreters.agents_interpreter as agents_interpreter
 from consortium.client.client import Client
 from consortium.client.commands.core_commands.exit import ExitCommand
 from consortium.client.interpreters.agents_interpreter import AgentsInterpreter
@@ -179,14 +180,18 @@ async def test_a_startup_banner_failure_does_not_abort_the_client(
 
 
 async def test_an_unexpected_error_still_disconnects_every_session(
-    client_sessions, fake_server, client
+    client_sessions, fake_server, client, monkeypatch
 ):
     other = await connect_session(client_sessions, "other")
     fake_server.fail(
         "POST", "/logout", 503, "UNAVAILABLE", "Logout failed", user="other"
     )
-    # A listing the client cannot display is a bug, not a REST error: it propagates.
-    fake_server.respond("GET", "/agents/all", 200, [{"unexpected": "shape"}])
+
+    # A listing the client fails to display is a bug, not a REST error: it propagates.
+    def broken_display(all_agents):
+        raise KeyError("bug")
+
+    monkeypatch.setattr(agents_interpreter, "display_all_agents", broken_display)
 
     with typed_input("agents"), pytest.raises(KeyError):
         await asyncio.wait_for(client.run(), 10)

@@ -1,13 +1,17 @@
 import asyncio
+import uuid
 
 import pytest
 
+from consortium.api.models.agent_models import AgentModel
+from consortium.api.models.task_models import TaskModel
 from consortium.client.interpreters.agents_interpreter import AgentsInterpreter
 from consortium.client.interpreters.interact_agent_interpreter import (
     InteractAgentInterpreter,
 )
 from consortium.client.models.repl_state_model import ReplState
 from tests.client_tests.conftest import connect_session, typed_input
+from tests.client_tests.wire_payloads import wire_payload
 
 pytestmark = pytest.mark.anyio
 
@@ -18,26 +22,33 @@ pytestmark = pytest.mark.anyio
 _DATETIME = "2026-01-01T00:00:00+00:00"
 
 
-def _agent(agent_id: str, name: str) -> dict:
-    return {
-        "agent_id": agent_id,
-        "name": name,
-        "agent_type": {"name": "TestAgent", "agent_capabilities": {}},
-        "endpoint": "10.0.0.1",
-        "datetime_last_checked_in": _DATETIME,
-        "status": "ONLINE",
-    }
+# Agents and tasks are named by short labels; their IDs are UUIDs derived from them.
+def _id(label: str) -> str:
+    return str(uuid.UUID(bytes=uuid.uuid5(uuid.NAMESPACE_OID, label).bytes, version=4))
 
 
-def _task(task_id: str, agent_id: str, state: str) -> dict:
-    return {
-        "task_id": task_id,
-        "agent_id": agent_id,
-        "command": "shell",
-        "arguments": {"command": "whoami", "timeout": 10},
-        "status": {"state": state, "error": None},
-        "datetime_started": _DATETIME,
-    }
+def _agent(label: str, name: str) -> dict:
+    return wire_payload(
+        AgentModel,
+        agent_id=_id(label),
+        name=name,
+        agent_type={"name": "TestAgent", "agent_capabilities": {}},
+        endpoint="10.0.0.1",
+        datetime_last_checked_in=_DATETIME,
+        status="ACTIVE",
+    )
+
+
+def _task(label: str, agent_label: str, state: str) -> dict:
+    return wire_payload(
+        TaskModel,
+        task_id=_id(label),
+        agent_id=_id(agent_label),
+        command="shell",
+        arguments={"command": "whoami", "timeout": 10},
+        status={"state": state, "error": None},
+        datetime_started=_DATETIME,
+    )
 
 
 def _serve(fake_server, agents: list[dict], tasks: list[dict]) -> None:
@@ -66,15 +77,15 @@ async def _type(interpreter, *lines: str) -> None:
         await asyncio.wait_for(interpreter.run(), 10)
 
 
-async def _list_tasks(session, capsys, *arguments: str) -> str:
-    capsys.readouterr()
+async def _list_tasks(session, terminal, *arguments: str) -> str:
+    terminal.export_text()
     interpreter = AgentsInterpreter(client_session=session, repl_state=ReplState())
     await _type(interpreter, " ".join(("task list", *arguments)))
-    return capsys.readouterr().out
+    return terminal.export_text()
 
 
 async def test_listing_all_agents_groups_tasks_and_names_agents_without_any(
-    session, fake_server, capsys
+    session, fake_server, terminal
 ):
     _serve(
         fake_server,
@@ -86,18 +97,18 @@ async def test_listing_all_agents_groups_tasks_and_names_agents_without_any(
         ],
     )
 
-    shown = await _list_tasks(session, capsys)
+    shown = await _list_tasks(session, terminal)
 
-    for text in ("Alpha", "Gamma", "t-1", "t-2", "t-3", "Beta"):
+    for text in ("Alpha", "Gamma", "Beta", *map(_id, ("t-1", "t-2", "t-3"))):
         assert text in shown
     # One listing for every agent, not one per agent.
     assert fake_server.calls("GET", "/tasks/all") == 1
 
 
-async def test_no_agents_means_no_task_fetch(session, fake_server, capsys):
+async def test_no_agents_means_no_task_fetch(session, fake_server, terminal):
     _serve(fake_server, [], [])
 
-    await _list_tasks(session, capsys)
+    await _list_tasks(session, terminal)
 
     assert fake_server.calls("GET", "/tasks/all") == 0
 
@@ -123,7 +134,7 @@ _STATES = {
     ],
 )
 async def test_status_flags_show_only_matching_tasks(
-    session, fake_server, capsys, flags, shown_ids, fetches
+    session, fake_server, terminal, flags, shown_ids, fetches
 ):
     _serve(
         fake_server,
@@ -131,14 +142,14 @@ async def test_status_flags_show_only_matching_tasks(
         [_task(task_id, "a-1", state) for task_id, state in _STATES.items()],
     )
 
-    shown = await _list_tasks(session, capsys, *flags)
+    shown = await _list_tasks(session, terminal, *flags)
 
-    assert {task_id for task_id in _STATES if task_id in shown} == shown_ids
+    assert {label for label in _STATES if _id(label) in shown} == shown_ids
     assert fake_server.calls("GET", "/tasks/all") == fetches
 
 
 async def test_a_task_that_moves_between_fetches_is_shown_once(
-    session, fake_server, capsys
+    session, fake_server, terminal
 ):
     # Queued when the queued tasks are fetched, running by the time running ones are.
     moving = _task("t-moving", "a-1", "QUEUED")
@@ -152,14 +163,14 @@ async def test_a_task_that_moves_between_fetches_is_shown_once(
     fake_server.respond("GET", "/agents/all", body=[_agent("a-1", "Alpha")])
     fake_server.respond("GET", "/tasks/all", body=task_listing)
 
-    shown = await _list_tasks(session, capsys, "--queued", "--running")
+    shown = await _list_tasks(session, terminal, "--queued", "--running")
 
-    assert "t-q" in shown
-    assert shown.count("t-moving") == 1
+    assert _id("t-q") in shown
+    assert shown.count(_id("t-moving")) == 1
 
 
 async def test_one_agents_tasks_from_the_agents_prompt_and_its_own(
-    session, fake_server, capsys
+    session, fake_server, terminal
 ):
     agent = _agent("a-1", "Alpha")
     _serve(
@@ -173,14 +184,16 @@ async def test_one_agents_tasks_from_the_agents_prompt_and_its_own(
         ],
     )
 
-    shown = await _list_tasks(session, capsys, "a-1", "--queued", "--completed")
-    assert "t-q" in shown and "t-ok" in shown
-    assert "t-r" not in shown and "t-other" not in shown
+    shown = await _list_tasks(session, terminal, _id("a-1"), "--queued", "--completed")
+    assert _id("t-q") in shown and _id("t-ok") in shown
+    assert _id("t-r") not in shown and _id("t-other") not in shown
 
     interact = InteractAgentInterpreter(
-        client_session=session, repl_state=ReplState(), agent=agent
+        client_session=session,
+        repl_state=ReplState(),
+        agent=AgentModel.model_validate(agent),
     )
     await _type(interact, "task list --running")
-    shown = capsys.readouterr().out
-    assert "t-r" in shown
-    assert "t-q" not in shown and "t-other" not in shown
+    shown = terminal.export_text()
+    assert _id("t-r") in shown
+    assert _id("t-q") not in shown and _id("t-other") not in shown

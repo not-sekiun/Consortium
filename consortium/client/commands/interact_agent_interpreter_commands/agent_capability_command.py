@@ -11,8 +11,8 @@ from prompt_toolkit.completion import (
     WordCompleter,
 )
 from prompt_toolkit.document import Document
-from pydantic import TypeAdapter
 
+from consortium.api.models.c2_type_models import AgentCapabilityModel
 from consortium.api.models.enums import OptionType
 from consortium.api.models.option_models import OptionModel
 from consortium.client.models.context_models import InteractAgentContext
@@ -124,17 +124,17 @@ def _generate_abbreviated_flags_from_option_name_list(
     return flags
 
 
-def _is_single_value_option(option: dict[str, Any]) -> bool:
+def _is_single_value_option(option: OptionModel) -> bool:
     # Check if an option accepts a single value
-    return option["option_type"] in (
+    return option.option_type in (
         OptionType.SINGLE_VALUE_OPTION,
         OptionType.CHOICE_VALUE_OPTION,
     )
 
 
-def _is_multi_value_option(option: dict[str, Any]) -> bool:
+def _is_multi_value_option(option: OptionModel) -> bool:
     # Check if an option accepts multiple values
-    return option["option_type"] in (
+    return option.option_type in (
         OptionType.LIST_VALUE_OPTION,
         OptionType.TOGGLEABLE_CHOICES_VALUE_OPTION,
         OptionType.DICTIONARY_VALUE_OPTION,
@@ -142,7 +142,7 @@ def _is_multi_value_option(option: dict[str, Any]) -> bool:
 
 
 def _determine_positional_options(
-    options: dict[str, dict[str, Any]],
+    options: dict[str, OptionModel],
 ) -> list[str]:
     # Returns a list of original option names that should be positional, in order by
     # determining if they accept single or multiple values and if they are required
@@ -160,7 +160,7 @@ def _determine_positional_options(
     required_multi_value_options: list[str] = []
 
     for original_name, option in options.items():
-        if not option["required"] or option["default_value"] is not None:
+        if not option.required or option.default_value is not None:
             continue
         if _is_single_value_option(option):
             required_single_value_options.append(original_name)
@@ -179,9 +179,6 @@ def _determine_positional_options(
     positional_options.extend(required_multi_value_options)
 
     return positional_options
-
-
-_OPTION_MODEL: TypeAdapter[OptionModel] = TypeAdapter(OptionModel)
 
 
 class _AgentCapabilityCompleter(Completer):
@@ -286,14 +283,14 @@ class _AgentCapabilityCompleter(Completer):
 # Command objects need to be constructed dynamically based on the agent capabilities
 # that are present.
 def construct_agent_capability_command(
-    agent_capability: dict[str, Any],
+    agent_capability: AgentCapabilityModel,
     invocation_name: str | None = None,
 ) -> BaseConnectedCommand[InteractAgentContext]:
-    capability_name = agent_capability["name"]
+    capability_name = agent_capability.name
 
     class AgentCapabilityCommand(BaseConnectedCommand[InteractAgentContext]):
         name = invocation_name if invocation_name is not None else capability_name
-        description = agent_capability["description"]
+        description = agent_capability.description
         epilog = format_value_type_specification_epilog()
         group = "Agent Capability Commands"
 
@@ -303,7 +300,7 @@ def construct_agent_capability_command(
             self._positional_option_names: set[str] = set()
             self._flag_toggle_option_names: set[str] = set()
 
-            options = dict(sorted(agent_capability["options"].items()))
+            options = dict(sorted(agent_capability.options.items()))
 
             # Build the normalized name mapping and handle potential collisions
             normalized_names: dict[str, str] = {}  # normalized -> original
@@ -371,18 +368,18 @@ def construct_agent_capability_command(
                 # Always parse as str so inline :type and -t reach options_utils.
                 parser.add_argument(
                     normalized_name,
-                    help=_escape_percent_signs(text=option["description"]),
+                    help=_escape_percent_signs(text=option.description),
                     nargs=nargs,
                     type=str,
                     metavar=original_name.upper(),
                 )
 
-                if option["option_type"] in (
+                if option.option_type in (
                     OptionType.CHOICE_VALUE_OPTION,
                     OptionType.TOGGLEABLE_CHOICES_VALUE_OPTION,
                 ):
                     positional_choices.append(
-                        tuple(str(v) for v in option["available_values"])
+                        tuple(str(v) for v in option.available_values)
                     )
                 else:
                     positional_choices.append(())
@@ -408,15 +405,15 @@ def construct_agent_capability_command(
                 # in True or False values
                 if (
                     _is_single_value_option(option)
-                    and option.get("value_type") == "bool"
-                    and not option["required"]
+                    and getattr(option, "value_type", None) == "bool"
+                    and not option.required
                 ):
-                    default = bool(option["default_value"])
+                    default = bool(option.default_value)
                     store_action = "store_false" if default else "store_true"
 
                     parser.add_argument(
                         *option_flags,
-                        help=_escape_percent_signs(text=option["description"])
+                        help=_escape_percent_signs(text=option.description)
                         + _construct_help_default_str(value=default),
                         action=store_action,
                         default=default,
@@ -427,37 +424,33 @@ def construct_agent_capability_command(
                 # Configure nargs based on option type
                 if _is_single_value_option(option):
                     nargs = "?"
-                    default = option["default_value"]
+                    default = option.default_value
                     help_default = (
                         ""
-                        if default is None and option["required"]
+                        if default is None and option.required
                         else _construct_help_default_str(value=default)
                     )
                     single_value_flags.update(option_flags)
-                    if option["option_type"] == OptionType.CHOICE_VALUE_OPTION:
-                        choices = tuple(str(v) for v in option["available_values"])
+                    if option.option_type == OptionType.CHOICE_VALUE_OPTION:
+                        choices = tuple(str(v) for v in option.available_values)
                         for flag in option_flags:
                             flag_choices[flag] = choices
                 else:
                     nargs = "*"
                     help_default = ""
                     multi_value_flags.update(option_flags)
-                    if (
-                        option["option_type"]
-                        == OptionType.TOGGLEABLE_CHOICES_VALUE_OPTION
-                    ):
-                        choices = tuple(str(v) for v in option["available_values"])
+                    if option.option_type == OptionType.TOGGLEABLE_CHOICES_VALUE_OPTION:
+                        choices = tuple(str(v) for v in option.available_values)
                         for flag in option_flags:
                             flag_choices[flag] = choices
 
                 # Always parse as str and use _UNSET so unpassed defaults bypass -t.
                 parser.add_argument(
                     *option_flags,
-                    help=_escape_percent_signs(text=option["description"])
-                    + help_default,
+                    help=_escape_percent_signs(text=option.description) + help_default,
                     nargs=nargs,
                     type=str,
-                    required=option["required"],
+                    required=option.required,
                     default=_UNSET,
                     metavar=original_name.upper(),
                 )
@@ -502,9 +495,9 @@ def construct_agent_capability_command(
             context: InteractAgentContext,
         ) -> InterpreterSignal:
             parsed_args = context.parsed_args
-            client_rest_api_connection = context.client_session.rest_api
+            client_rest_api_connection = context.client_session.rest_api.typed
 
-            options = agent_capability["options"]
+            options = agent_capability.options
             arguments = {}
             value_type_flag = getattr(parsed_args, "value_type", None)
 
@@ -529,15 +522,15 @@ def construct_agent_capability_command(
                 if option_value is _UNSET:
                     if (
                         _is_single_value_option(option)
-                        and option.get("default_value") is not None
+                        and option.default_value is not None
                     ):
-                        arguments[original_name] = deepcopy(option["default_value"])
+                        arguments[original_name] = deepcopy(option.default_value)
                     continue
 
                 # Flag passed with no value (nargs="?"); fall back to default if any.
                 if option_value is None:
-                    if option.get("default_value") is not None:
-                        arguments[original_name] = deepcopy(option["default_value"])
+                    if option.default_value is not None:
+                        arguments[original_name] = deepcopy(option.default_value)
                     continue
 
                 # Handle empty list case
@@ -550,8 +543,8 @@ def construct_agent_capability_command(
                         continue
                     else:
                         # For flagged arguments with empty list, use default if available
-                        if option.get("default_value") is not None:
-                            arguments[original_name] = deepcopy(option["default_value"])
+                        if option.default_value is not None:
+                            arguments[original_name] = deepcopy(option.default_value)
                         continue
 
                 # Convert to list of strings for options_utils processing
@@ -563,9 +556,7 @@ def construct_agent_capability_command(
                 try:
                     _parameter_name, parameter_value = (
                         convert_option_value_strings_to_option_value(
-                            # The capability's options are still JSON here until the
-                            # agent commands move to the typed models.
-                            option=_OPTION_MODEL.validate_python(option),
+                            option=option,
                             value_strings=value_strings,
                             value_type_flag=value_type_flag,
                         )
@@ -577,14 +568,14 @@ def construct_agent_capability_command(
                     return ContinueSignal()
 
             task = await client_rest_api_connection.task_agent_by_agent_id(
-                agent_id=context.agent["agent_id"],
+                agent_id=context.agent.agent_id,
                 command=capability_name,
                 arguments=arguments,
             )
             print_info(
-                f"Tasked agent '{context.agent['name']}' "
-                f"({context.agent['agent_id']}) with task "
-                f"'{task['command']}' ({task['task_id']}).",
+                f"Tasked agent '{context.agent.name}' "
+                f"({context.agent.agent_id}) with task "
+                f"'{task.command}' ({task.task_id}).",
             )
 
             return ContinueSignal()

@@ -2,10 +2,10 @@ from argparse import Namespace
 from typing import TYPE_CHECKING, Any
 
 from prompt_toolkit import HTML
-from pydantic import JsonValue
 from rich.panel import Panel
 from rich.text import Text
 
+from consortium.api.models.agent_models import AgentModel
 from consortium.client.client_websockets_events_api import EventHandler
 from consortium.client.commands.core_commands.agents import AgentsCommand
 from consortium.client.commands.interact_agent_interpreter_commands import (
@@ -45,7 +45,7 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
         self,
         client_session: ClientSession,
         repl_state: ReplState,
-        agent: dict[str, JsonValue],
+        agent: AgentModel,
     ):
         self.agent = agent
 
@@ -59,7 +59,7 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
             prompt=HTML(
                 "<b>Consortium (<ansired>Agents</ansired>: "
                 "<ansired>'{name}' ({agent_id})</ansired>)\n> </b>",
-            ).format(name=agent["name"], agent_id=agent["agent_id"]),
+            ).format(name=agent.name, agent_id=agent.agent_id),
             commands=(
                 *(
                     command
@@ -90,16 +90,16 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
         )
 
     async def _register_agent_capability_commands(self) -> None:
-        agent_capabilities = self.agent["agent_type"]["agent_capabilities"]
+        agent_capabilities = self.agent.agent_type.agent_capabilities
 
         for name in self._capability_command_names:
             self.unregister_command(name)
         self._capability_command_names.clear()
         capability_names = {
-            capability["name"] for capability in agent_capabilities.values()
+            capability.name for capability in agent_capabilities.values()
         }
         for agent_capability in agent_capabilities.values():
-            name = agent_capability["name"]
+            name = agent_capability.name
             invocation_name = name
             if name in self.commands:
                 suffix = 1
@@ -128,7 +128,7 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
         agent_id = event["data"]["agent_id"]
         task = event["data"]["task"]
 
-        if agent_id == self.agent["agent_id"] and task["event_log"]["entries"]:
+        if agent_id == self.agent.agent_id and task["event_log"]["entries"]:
             print_info(f"{message}")
 
             events_summary_text = Text()

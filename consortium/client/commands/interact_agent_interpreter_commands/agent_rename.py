@@ -41,13 +41,13 @@ class AgentRenameCommand(BaseConnectedCommand[InteractAgentContext]):
 
     async def run(self, context: InteractAgentContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
 
         await rename_agent(
             rest_api=rest_api,
             agent_id=parsed_args.agent_id
             if parsed_args.agent_id
-            else context.agent["agent_id"],
+            else context.agent.agent_id,
             name=parsed_args.name[0],
         )
 

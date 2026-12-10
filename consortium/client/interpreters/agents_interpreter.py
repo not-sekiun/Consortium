@@ -49,5 +49,5 @@ class AgentsInterpreter(BaseConnectedInterpreter):
         return {"AGENT_REGISTERED": self._agent_registered_event_handler}
 
     async def on_enter(self) -> None:
-        all_agents = await self.client_session.rest_api.get_all_agents()
+        all_agents = await self.client_session.rest_api.typed.get_all_agents()
         display_all_agents(all_agents=all_agents)
