@@ -22,8 +22,9 @@ import consortium.api.events as websocket_module
 import consortium.client.client_config as client_config
 import consortium.client.client_singletons as client_singletons
 import consortium.client.utils.printer_utils as printer_utils
+from consortium.api.events import WebsocketsEventsAPI
 from consortium.api.models.user_models import UserModel
-from consortium.client.client_websockets_events_api import WebsocketsEventsAPI
+from consortium.api.models.websocket_ticket_models import WebsocketTicketModel
 from consortium.client.models.context_models import AnyContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
@@ -93,7 +94,11 @@ async def connection(monkeypatch):
     api = WebsocketsEventsAPI("localhost", 9999)
     await api.connect(
         SimpleNamespace(
-            issue_websocket_ticket=AsyncMock(return_value={"ticket": "ticket"})
+            issue_websocket_ticket=AsyncMock(
+                return_value=WebsocketTicketModel(
+                    ticket="ticket", time_to_live_seconds=30
+                )
+            )
         )
     )
     try:
@@ -378,7 +383,7 @@ class FakeServer:
         if path == "/ws/ticket":
             ticket = f"ticket-{len(self._tickets)}"
             self._tickets[ticket] = user
-            return 200, {"ticket": ticket}
+            return 200, {"ticket": ticket, "time_to_live_seconds": 30}
         if path == "/server/release":
             return 200, {
                 "version": "0.1.0",

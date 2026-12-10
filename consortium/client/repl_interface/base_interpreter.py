@@ -7,6 +7,7 @@ from prompt_toolkit import HTML
 
 import consortium.client.client_singletons as client_singletons
 from consortium.api._lifecycle import complete_cleanup
+from consortium.api.events import EventHandler
 from consortium.api.exceptions import (
     ConsortiumAPIError,
     RestAPIConnectionError,
@@ -15,7 +16,6 @@ from consortium.api.exceptions import (
     WebsocketsAPIConnectionError,
 )
 from consortium.client.client_session import ClientSession
-from consortium.client.client_websockets_events_api import EventHandler
 from consortium.client.commands.resource_management_commands import (
     RESOURCE_MANAGEMENT_COMMANDS,
 )
