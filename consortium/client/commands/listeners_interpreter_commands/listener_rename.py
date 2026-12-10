@@ -39,7 +39,7 @@ class ListenerRenameCommand(BaseConnectedCommand):
 
     async def run(self, context: ConnectedContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
 
         listener = await rest_api.get_listener_by_listener_id(
             listener_id=parsed_args.listener_id[0],
@@ -49,7 +49,7 @@ class ListenerRenameCommand(BaseConnectedCommand):
             new_listener_attributes={"name": parsed_args.name[0]},
         )
         print_success(
-            f"Renamed listener '{listener['name']}' ({listener['listener_id']}) "
+            f"Renamed listener '{listener.name}' ({listener.listener_id}) "
             f"to '{parsed_args.name[0]}'",
         )
 

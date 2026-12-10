@@ -14,12 +14,15 @@ import consortium.client.utils.banner_command_utils as banner_command_utils
 import consortium.client.utils.formatter_utils as formatter_utils
 import consortium.client.utils.listener_command_utils as listener_command_utils
 import consortium.client.utils.printer_utils as printer_utils
+from consortium.api.models.agent_generator_models import AgentGeneratorModel
+from consortium.api.models.listener_models import ListenerModel
 from consortium.client.interpreters.interact_agent_interpreter import (
     InteractAgentInterpreter,
 )
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.utils.ui_utils import add_table_row, with_spinner
 from tests.client_tests.conftest import connect_session, eventually, is_styled, running
+from tests.client_tests.wire_payloads import wire_payload
 
 pytestmark = pytest.mark.anyio
 
@@ -197,6 +200,10 @@ def test_color_formatters_escape_unknown_and_mitre_values():
     assert "T1059" in mitre_rendered.plain
 
 
+def _model(model, **fields):
+    return model.model_validate(wire_payload(model, **fields))
+
+
 def test_command_table_utils_preserve_renderables_and_escape_plain_cells(terminal):
     adversarial = "[/][bold red]pwn[/]"
     timestamp = "2026-11-25T00:00:00+00:00"
@@ -250,30 +257,32 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
 
     agent_generator_command_utils.display_all_agent_generators(
         [
-            {
-                "agent_generator_id": "22222222-2222-4222-8222-222222222222",
-                "agent_type": {"name": "TestAgent"},
-                "name": adversarial,
-                "status": {"state": "RUNNING", "error": None},
-                "agent_generator_build_steps": [
+            _model(
+                AgentGeneratorModel,
+                agent_generator_id="22222222-2222-4222-8222-222222222222",
+                agent_type={"name": "TestAgent"},
+                name=adversarial,
+                status={"state": "RUNNING", "error": None},
+                agent_generator_build_steps=[
                     {
                         "name": f"step {adversarial}",
                         "status": {"state": "COMPLETED", "error": None},
                     }
                 ],
-            }
+            )
         ]
     )
 
     listener_command_utils.display_all_listeners(
         [
-            {
-                "listener_id": "33333333-3333-4333-8333-333333333333",
-                "listener_type": {"name": "HTTP"},
-                "name": adversarial,
-                "endpoint": "http://127.0.0.1:8080",
-                "status": {"state": "RUNNING", "error": None},
-            }
+            _model(
+                ListenerModel,
+                listener_id="33333333-3333-4333-8333-333333333333",
+                listener_type={"name": "HTTP"},
+                name=adversarial,
+                endpoint="http://127.0.0.1:8080",
+                status={"state": "RUNNING", "error": None},
+            )
         ]
     )
 
@@ -295,6 +304,7 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
                             "sequence": 1,
                             "event_type": "ERROR",
                             "message": f"log {adversarial}",
+                            "data": {},
                             "datetime_reported": timestamp,
                         }
                     ],

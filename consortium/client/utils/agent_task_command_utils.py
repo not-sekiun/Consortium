@@ -1,6 +1,7 @@
 from rich.table import Table
 from rich.text import Text
 
+from consortium.api.models.event_log_models import EventLogModel
 from consortium.client.utils.event_log_command_utils import create_event_log_table
 from consortium.client.utils.formatter_utils import (
     format_agent_task_status_string_with_color,
@@ -63,7 +64,8 @@ def create_task_info_and_task_events_tables(task: dict) -> tuple[Table, Table]:
     )
 
     task_events_table = create_event_log_table(
-        event_log=task["event_log"],
+        # Tasks are still JSON here until the task commands move to the models.
+        event_log=EventLogModel.model_validate(task["event_log"]),
         title="Task Events Information",
     )
 

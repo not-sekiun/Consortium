@@ -40,7 +40,7 @@ class ListenerDeleteCommand(BaseConnectedCommand):
 
     async def run(self, context: ConnectedContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
 
         # If listener does not exist, a RESTAPIError is raised and caught by the
         # outer try-except block
@@ -49,17 +49,17 @@ class ListenerDeleteCommand(BaseConnectedCommand):
         )
 
         if (
-            listener["connected_agents"] and listener["status"]["state"] != "RUNNING"
+            listener.connected_agents and listener.status.state != "RUNNING"
         ):  # You can't delete a running listener
             print_warning(
-                f"Listener '{listener['name']}' ({listener['listener_id']}) has the following connected agents:",
+                f"Listener '{listener.name}' ({listener.listener_id}) has the following connected agents:",
             )
             print(
                 textwrap.indent(
                     format_list_as_multi_line_bulleted_string(
                         [
-                            f"'{agent['name']}' ({agent['agent_id']})"
-                            for agent in listener["connected_agents"]
+                            f"'{agent.name}' ({agent.agent_id})"
+                            for agent in listener.connected_agents
                         ],
                     ),
                     "    ",
@@ -80,7 +80,7 @@ class ListenerDeleteCommand(BaseConnectedCommand):
             listener_id=parsed_args.listener_id[0],
         )
         print_success(
-            f"Deleted listener: '{listener['name']}' ({listener['listener_id']})",
+            f"Deleted listener: '{listener.name}' ({listener.listener_id})",
         )
 
         return ContinueSignal()

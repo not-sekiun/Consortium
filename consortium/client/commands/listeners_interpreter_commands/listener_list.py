@@ -25,7 +25,7 @@ class ListenerListCommand(BaseConnectedCommand):
         self,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
 
         display_all_listeners(all_listeners=await rest_api.get_all_listeners())
 

@@ -49,7 +49,7 @@ class ListenersInterpreter(BaseConnectedInterpreter):
         )
 
     async def on_enter(self) -> None:
-        all_listeners = await self.client_session.rest_api.get_all_listeners()
+        all_listeners = await self.client_session.rest_api.typed.get_all_listeners()
         all_listener_templates = (
             await self.client_session.rest_api.typed.get_all_listener_templates()
         )

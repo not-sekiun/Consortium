@@ -34,7 +34,7 @@ class ListenerCancelCommand(BaseConnectedCommand):
 
     async def run(self, context: ConnectedContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
 
         # If listener does not exist, a RESTAPIError is raised and caught by the
         # outer try-except block
@@ -45,7 +45,7 @@ class ListenerCancelCommand(BaseConnectedCommand):
             listener_id=parsed_args.listener_id[0],
         )
         print_success(
-            f"Cancelled listener: '{listener['name']}' ({listener['listener_id']})",
+            f"Cancelled listener: '{listener.name}' ({listener.listener_id})",
         )
 
         return ContinueSignal()
