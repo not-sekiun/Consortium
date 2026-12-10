@@ -6,12 +6,16 @@ import pytest
 from consortium.framework._core.components import State
 from consortium.framework._core.framework_exceptions.agent_generators_framework_exceptions import (
     AgentGeneratorFatalError,
+    AgentGeneratorStopError,
 )
 from consortium.framework.agents import (
     BaseAgentGenerator,
     BaseAgentGeneratorBuildStep,
     BaseAgentTemplate,
     BaseAgentType,
+)
+from consortium.framework.signal_exceptions import (
+    AgentGeneratorStopError as RefuseStop,
 )
 
 pytestmark = pytest.mark.anyio
@@ -64,6 +68,15 @@ class _SlowFatalGenerator(BaseAgentGenerator):
     agent_generator_build_steps = [_SlowFatalBuildStep]
 
 
+class _StopHookGenerator(BaseAgentGenerator):
+    """Its on_stopped() fails or refuses, as the test sets on its environment."""
+
+    agent_generator_build_steps = [_ParkedBuildStep]
+
+    async def on_stopped(self) -> None:
+        raise self.environment.on_stopped_raises
+
+
 class _AgentTemplate(BaseAgentTemplate):
     label = "consortium.agents.lifecycle"
     name = "Lifecycle Agent"
@@ -85,6 +98,11 @@ class _FailingCleanupAgentTemplate(_AgentTemplate):
 class _SlowFatalAgentTemplate(_AgentTemplate):
     label = "consortium.agents.lifecycle_slow_fatal"
     agent_generator = _SlowFatalGenerator
+
+
+class _StopHookAgentTemplate(_AgentTemplate):
+    label = "consortium.agents.lifecycle_stop_hook"
+    agent_generator = _StopHookGenerator
 
 
 def _create_generator(template_class: type[BaseAgentTemplate]) -> BaseAgentGenerator:
@@ -165,3 +183,63 @@ async def test_cancel_waits_for_a_build_step_that_is_still_unwinding():
 
     assert generator.status.state is State.CANCELLED
     assert build_step._runtime_loop_task is None
+
+
+# CONTRACT: a stop whose on_stopped() fails still stops the build step. The generator
+# goes FATAL and no longer accepts stop() or cancel(), so nothing else could stop it.
+async def test_a_failing_on_stopped_still_stops_the_build_step():
+    generator, build_step = await _generator_parked_in_its_build_step(
+        _StopHookAgentTemplate
+    )
+    generator.environment.on_stopped_raises = RuntimeError("cleanup failed")
+
+    with pytest.raises(AgentGeneratorFatalError):
+        await generator.stop()
+    await asyncio.wait_for(build_step.wait_until_stopped(), timeout=5)
+
+    assert generator.status.state is State.FATAL
+    assert build_step.status.state is State.STOPPED
+    assert build_step._runtime_loop_task is None
+
+
+# CONTRACT: a stop refused by on_stopped() leaves the pipeline exactly as it was: the
+# generator stays RUNNING and its build step keeps building.
+async def test_a_refused_stop_leaves_the_build_step_running():
+    generator, build_step = await _generator_parked_in_its_build_step(
+        _StopHookAgentTemplate
+    )
+    generator.environment.on_stopped_raises = RefuseStop("not now")
+
+    try:
+        with pytest.raises(AgentGeneratorStopError):
+            await generator.stop()
+
+        assert generator.status.state is State.RUNNING
+        assert build_step.status.state is State.RUNNING
+    finally:
+        await generator.cancel()
+
+
+# CONTRACT: a generator stopped or cancelled straight after it starts, while its build
+# step has been started but has not reached RUNNING, still ends that step. The step's own
+# stop() and cancel() refuse a step that is not yet RUNNING.
+@pytest.mark.parametrize(
+    ("action", "expected_state"),
+    [("stop", State.STOPPED), ("cancel", State.CANCELLED)],
+)
+async def test_ending_a_generator_just_started_ends_its_build_step(
+    action, expected_state
+):
+    generator = _create_generator(_AgentTemplate)
+    generator.environment.building = asyncio.Event()
+    (build_step,) = generator.agent_generator_build_steps
+    await generator.start()
+    await generator.wait_until_started()
+    assert build_step.status.state is State.STARTED
+
+    await asyncio.wait_for(getattr(generator, action)(), timeout=5)
+    await asyncio.wait_for(generator.wait_until_stopped(), timeout=5)
+    await asyncio.wait_for(build_step.wait_until_stopped(), timeout=5)
+
+    assert generator.status.state is expected_state
+    assert build_step.status.state is expected_state
