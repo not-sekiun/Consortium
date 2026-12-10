@@ -71,15 +71,15 @@ class ServerCommand(BaseConnectedCommand):
     async def _handle_config_sub_command(
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        config = await context.client_session.rest_api.get_server_config()
+        config = await context.client_session.rest_api.typed.get_server_config()
 
-        whitelist = config["remote_host_whitelist"]
-        blacklist = config["remote_host_blacklist"]
+        whitelist = config.remote_host_whitelist
+        blacklist = config.remote_host_blacklist
         table = Table(title="Server Configuration", highlight=True)
         table.add_column("Information")
         table.add_column("Data")
-        add_table_row(table, "Local Host", config["local_host"])
-        add_table_row(table, "Local Port", config["local_port"])
+        add_table_row(table, "Local Host", config.local_host)
+        add_table_row(table, "Local Port", config.local_port)
         add_table_row(
             table,
             "Remote Host Whitelist",
@@ -97,17 +97,17 @@ class ServerCommand(BaseConnectedCommand):
         add_table_row(
             table,
             "Server Header",
-            config["server_header"] if config["server_header"] is not None else "None",
+            config.server_header if config.server_header is not None else "None",
         )
         add_table_row(
             table,
             "SSL Keyfile",
-            config["ssl_keyfile"] if config["ssl_keyfile"] is not None else "None",
+            config.ssl_keyfile if config.ssl_keyfile is not None else "None",
         )
         add_table_row(
             table,
             "SSL Certfile",
-            config["ssl_certfile"] if config["ssl_certfile"] is not None else "None",
+            config.ssl_certfile if config.ssl_certfile is not None else "None",
         )
         console.print(table, "")
 
@@ -117,21 +117,21 @@ class ServerCommand(BaseConnectedCommand):
     async def _handle_release_sub_command(
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        release = await context.client_session.rest_api.get_server_release()
+        release = await context.client_session.rest_api.typed.get_server_release()
 
         table = Table(title="Server Release Information", highlight=True)
         table.add_column("Information")
         table.add_column("Data")
-        add_table_row(table, "Version", release["version"])
-        add_table_row(table, "Codename", release["codename"])
+        add_table_row(table, "Version", release.version)
+        add_table_row(table, "Codename", release.codename)
         add_table_row(
             table,
             "Datetime Released",
             format_datetime_as_human_readable_str(
-                datetime_str=str(release["datetime_released"]),
+                datetime_str=release.datetime_released,
                 include_elapsed_time=True,
             )
-            if release["datetime_released"] is not None
+            if release.datetime_released is not None
             else "Unknown",
         )
         console.print(table, "")
