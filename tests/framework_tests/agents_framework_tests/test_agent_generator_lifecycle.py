@@ -1,0 +1,167 @@
+import asyncio
+from unittest.mock import MagicMock
+
+import pytest
+
+from consortium.framework._core.components import State
+from consortium.framework._core.framework_exceptions.agent_generators_framework_exceptions import (
+    AgentGeneratorFatalError,
+)
+from consortium.framework.agents import (
+    BaseAgentGenerator,
+    BaseAgentGeneratorBuildStep,
+    BaseAgentTemplate,
+    BaseAgentType,
+)
+
+pytestmark = pytest.mark.anyio
+
+
+class _ParkedBuildStep(BaseAgentGeneratorBuildStep):
+    name = "Parked"
+    description = "Signals that it is building, then parks until it is stopped."
+
+    async def build(self, parameters: dict) -> None:
+        self.environment.building.set()
+        await self.stop_event.wait()
+
+
+class _SlowFatalBuildStep(BaseAgentGeneratorBuildStep):
+    """Crashes, then parks in on_fatal() until the test releases it."""
+
+    name = "Slow fatal"
+    description = "Raises from build(), then holds its runtime task in on_fatal()."
+
+    async def build(self, parameters: dict) -> None:
+        raise ValueError("build crashed")
+
+    async def on_fatal(self, exc, phase) -> None:
+        self.environment.in_on_fatal.set()
+        await self.environment.release_on_fatal.wait()
+
+
+class _AgentType(BaseAgentType):
+    name = "lifecycle_agent_type"
+    agent_capabilities = set()
+
+
+class _Generator(BaseAgentGenerator):
+    agent_generator_build_steps = [_ParkedBuildStep]
+
+
+class _FailingCleanupGenerator(BaseAgentGenerator):
+    """Records its build step's state when on_cancelled() runs, then fails the hook."""
+
+    agent_generator_build_steps = [_ParkedBuildStep]
+
+    async def on_cancelled(self) -> None:
+        (build_step,) = self.agent_generator_build_steps
+        self.environment.step_state_seen_by_on_cancelled = build_step.status.state
+        raise RuntimeError("cleanup failed")
+
+
+class _SlowFatalGenerator(BaseAgentGenerator):
+    agent_generator_build_steps = [_SlowFatalBuildStep]
+
+
+class _AgentTemplate(BaseAgentTemplate):
+    label = "consortium.agents.lifecycle"
+    name = "Lifecycle Agent"
+    description = "Template whose generator parks in its only build step."
+    version = "0.1.0"
+    compatible_framework_version = ">=0.1.0a1"
+    authors = {"test"}
+    agent_generator = _Generator
+    agent_type = _AgentType
+    compatible_listener_types = set()
+    options = set()
+
+
+class _FailingCleanupAgentTemplate(_AgentTemplate):
+    label = "consortium.agents.lifecycle_failing_cleanup"
+    agent_generator = _FailingCleanupGenerator
+
+
+class _SlowFatalAgentTemplate(_AgentTemplate):
+    label = "consortium.agents.lifecycle_slow_fatal"
+    agent_generator = _SlowFatalGenerator
+
+
+def _create_generator(template_class: type[BaseAgentTemplate]) -> BaseAgentGenerator:
+    template = template_class()
+    # The server binds its services onto a template when it loads it; the generator and
+    # its build steps only need them to construct their payload service.
+    template._services = MagicMock()
+    return template.create_agent_generator(parameters={})
+
+
+async def _generator_parked_in_its_build_step(
+    template_class: type[BaseAgentTemplate],
+) -> tuple[BaseAgentGenerator, BaseAgentGeneratorBuildStep]:
+    generator = _create_generator(template_class)
+    generator.environment.building = asyncio.Event()
+    await generator.start()
+    await asyncio.wait_for(generator.environment.building.wait(), timeout=5)
+    (build_step,) = generator.agent_generator_build_steps
+    assert build_step.status.state is State.RUNNING
+    return generator, build_step
+
+
+# CONTRACT: stopping or cancelling a generator also ends the build step it is running.
+# The generator joins its build step through a shielded wait, so cancelling the generator
+# alone leaves the step running in the background with a live runtime task.
+@pytest.mark.parametrize(
+    ("action", "expected_state"),
+    [("stop", State.STOPPED), ("cancel", State.CANCELLED)],
+)
+async def test_ending_a_generator_ends_its_running_build_step(action, expected_state):
+    generator, build_step = await _generator_parked_in_its_build_step(_AgentTemplate)
+
+    await getattr(generator, action)()
+    await asyncio.wait_for(generator.wait_until_stopped(), timeout=5)
+    await asyncio.wait_for(build_step.wait_until_stopped(), timeout=5)
+
+    assert generator.status.state is expected_state
+    assert build_step.status.state is expected_state
+    assert build_step._runtime_loop_task is None
+
+
+# CONTRACT: the build step is cancelled before on_cancelled() runs, so the hook never
+# cleans up under a step that is still building, and a failing hook cannot leave the step
+# running behind a FATAL generator that no longer accepts stop() or cancel().
+async def test_cancel_ends_the_build_step_before_on_cancelled_runs():
+    generator, build_step = await _generator_parked_in_its_build_step(
+        _FailingCleanupAgentTemplate
+    )
+
+    with pytest.raises(AgentGeneratorFatalError):
+        await generator.cancel()
+
+    assert generator.environment.step_state_seen_by_on_cancelled is State.CANCELLED
+    assert generator.status.state is State.FATAL
+    assert build_step.status.state is State.CANCELLED
+    assert build_step._runtime_loop_task is None
+
+
+# CONTRACT: a build step that has already left RUNNING but is still unwinding (here in an
+# async on_fatal()) cannot be cancelled, and cancel() waits for it to finish rather than
+# returning with the step's runtime task still live.
+async def test_cancel_waits_for_a_build_step_that_is_still_unwinding():
+    generator = _create_generator(_SlowFatalAgentTemplate)
+    generator.environment.in_on_fatal = asyncio.Event()
+    generator.environment.release_on_fatal = asyncio.Event()
+    (build_step,) = generator.agent_generator_build_steps
+    await generator.start()
+    await asyncio.wait_for(generator.environment.in_on_fatal.wait(), timeout=5)
+    assert build_step.status.state is State.FATAL
+    assert generator.status.state is State.RUNNING
+
+    cancelling = asyncio.create_task(generator.cancel())
+    await asyncio.sleep(0.05)
+    assert not cancelling.done()
+
+    generator.environment.release_on_fatal.set()
+    await asyncio.wait_for(cancelling, timeout=5)
+
+    assert generator.status.state is State.CANCELLED
+    assert build_step._runtime_loop_task is None

@@ -1,3 +1,4 @@
+import asyncio
 import pathlib
 import types
 import uuid
@@ -617,13 +618,27 @@ class BaseAgentGenerator(ComponentServicesMixin, ComponentLifeCycle):
                 f"Running build step '{agent_generator_build_step.name}' "
                 f"({build_step_number}/{total_build_steps})"
             )
-            await agent_generator_build_step.run(
-                parameters=self.parameters,
-                environment=self.environment,
-                event_logger=self.event_logger.create_child_logger(
-                    system_logger=agent_generator_build_step.logger,
-                ),
-            )
+            try:
+                await agent_generator_build_step.run(
+                    parameters=self.parameters,
+                    environment=self.environment,
+                    event_logger=self.event_logger.create_child_logger(
+                        system_logger=agent_generator_build_step.logger,
+                    ),
+                )
+            except asyncio.CancelledError:
+                # cancel() has cancelled this runtime task. run() joins the build step
+                # through a shielded wait, so the cancellation does not reach the step:
+                # cancel it here, before the generator settles on CANCELLED and runs
+                # on_cancelled(), so the step never outlives the generator's run.
+                try:
+                    await agent_generator_build_step.cancel()
+                except ComponentNotRunningError:
+                    # The step left RUNNING on its own and may still be unwinding (an
+                    # async on_fatal(), say); the join below waits for it.
+                    pass
+                await agent_generator_build_step.wait_until_stopped()
+                raise
 
             # Since we are in the agent generator's on_running() method to communicate
             # upwards that the agent generator failed we must throw a
@@ -710,7 +725,8 @@ class BaseAgentGenerator(ComponentServicesMixin, ComponentLifeCycle):
     # documentation. The documentation generator infers docstrings statically and does not
     # follow the MRO, so the agent generator specific `Raises:` entries have to be
     # physically present on this class to be published. stop() does carry behaviour, in
-    # the build step teardown below.
+    # the build step teardown below. cancel() needs none: on_running() cancels the
+    # running build step as the cancellation unwinds it.
     #
     # Do NOT reintroduce a try/except in any of them to convert component errors into
     # agent generator errors. The lifecycle already raises the agent generator errors
@@ -730,7 +746,7 @@ class BaseAgentGenerator(ComponentServicesMixin, ComponentLifeCycle):
         await super().start()
 
     async def cancel(self) -> None:
-        """Cancel the agent generator run.
+        """Cancel the agent generator run and its currently executing build step.
 
         Raises:
             AgentGeneratorNotRunningError: If the generator is not currently running.
