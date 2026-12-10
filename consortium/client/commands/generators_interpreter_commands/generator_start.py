@@ -34,7 +34,7 @@ class GeneratorStartCommand(BaseConnectedCommand):
 
     async def run(self, context: ConnectedContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
 
         # If agent generator does not exist, a RESTAPIError is raised and caught by
         # the outer try-except block
@@ -45,8 +45,8 @@ class GeneratorStartCommand(BaseConnectedCommand):
             agent_generator_id=parsed_args.agent_generator_id[0],
         )
         print_success(
-            f"Started agent generator: '{agent_generator['name']}' "
-            f"({agent_generator['agent_generator_id']})",
+            f"Started agent generator: '{agent_generator.name}' "
+            f"({agent_generator.agent_generator_id})",
         )
 
         return ContinueSignal()

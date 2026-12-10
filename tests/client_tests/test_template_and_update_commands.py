@@ -783,23 +783,26 @@ def _make_agent_generator(
     *,
     build_steps: list[dict],
     status: dict | None = None,
-) -> dict:
-    return {
-        "agent_generator_id": "gen-1",
-        "name": "TestGenerator",
-        "description": "Builds test agents",
-        "agent_type": {"name": "TestAgent"},
-        "compatible_listener_types": ["HTTP"],
-        "status": status or {"state": "INITIALIZED", "error": None},
-        "datetime_created": "2026-11-25T00:00:00+00:00",
-        "agent_generator_build_steps": build_steps,
-        "parameters": {"host": "127.0.0.1"},
-        "creating_agent_template": {
-            "name": "TestTemplate",
-            "agent_template_id": "tpl-1",
+) -> AgentGeneratorModel:
+    return _model(
+        AgentGeneratorModel,
+        {
+            "agent_generator_id": "gen-1",
+            "name": "TestGenerator",
+            "description": "Builds test agents",
+            "agent_type": {"name": "TestAgent"},
+            "compatible_listener_types": ["HTTP"],
+            "status": status or {"state": "INITIALIZED", "error": None},
+            "datetime_created": "2026-11-25T00:00:00+00:00",
+            "agent_generator_build_steps": build_steps,
+            "parameters": {"host": "127.0.0.1"},
+            "creating_agent_template": {
+                "name": "TestTemplate",
+                "agent_template_id": _CURRENT_TEMPLATE_ID,
+            },
+            "event_log": {"total_count": 0, "entries": []},
         },
-        "event_log": {"total_count": 0, "entries": []},
-    }
+    )
 
 
 def _generator_info_context(
@@ -815,7 +818,8 @@ def _generator_info_context(
             limit=limit,
             offset=offset,
         ),
-        client_session=SimpleNamespace(rest_api=rest_api),
+        # The REPL adapter's typed view is the same stub.
+        client_session=SimpleNamespace(rest_api=SimpleNamespace(typed=rest_api)),
     )
 
 
