@@ -27,7 +27,7 @@ class GeneratorListCommand(BaseConnectedCommand):
         self,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
 
         display_all_agent_generators(
             all_agent_generators=await rest_api.get_all_agent_generators()

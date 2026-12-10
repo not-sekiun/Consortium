@@ -51,7 +51,7 @@ class GeneratorsInterpreter(BaseConnectedInterpreter):
 
     async def on_enter(self) -> None:
         all_agent_generators = (
-            await self.client_session.rest_api.get_all_agent_generators()
+            await self.client_session.rest_api.typed.get_all_agent_generators()
         )
         all_agent_templates = (
             await self.client_session.rest_api.typed.get_all_agent_templates()

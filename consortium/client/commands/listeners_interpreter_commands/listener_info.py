@@ -74,7 +74,7 @@ class ListenerInfoCommand(BaseConnectedCommand):
         context: ConnectedContext,
     ) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
 
         listener = await rest_api.get_listener_by_listener_id(
             parsed_args.listener_id[0],
@@ -87,15 +87,15 @@ class ListenerInfoCommand(BaseConnectedCommand):
         add_table_row(
             table,
             "Listener ID",
-            listener["listener_id"],
+            listener.listener_id,
         )
-        add_table_row(table, "Name", listener["name"])
-        add_table_row(table, "Description", listener["description"])
-        add_table_row(table, "Endpoint", listener["endpoint"])
+        add_table_row(table, "Name", listener.name)
+        add_table_row(table, "Description", listener.description)
+        add_table_row(table, "Endpoint", listener.endpoint)
         add_table_row(
             table,
             "Listener Type",
-            listener["listener_type"]["name"],
+            listener.listener_type.name,
         )
         # Imprecise wording for this row but improves UX by hiding technical
         # implementation details
@@ -103,30 +103,26 @@ class ListenerInfoCommand(BaseConnectedCommand):
             table,
             "Compatible Agent Types",
             format_list_as_multi_line_bulleted_string(
-                input_list=listener["listener_type"][
-                    "registered_compatible_agent_types"
-                ]
+                input_list=listener.listener_type.registered_compatible_agent_types
             ),
         )
         status_text = Text.from_markup(
-            format_listener_state_string_with_color(listener["status"]["state"]),
+            format_listener_state_string_with_color(listener.status.state),
             emoji=False,
         )
-        if listener["status"]["error"]:
-            status_text.append(f"({listener['status']['error']['message']})")
+        if listener.status.error:
+            status_text.append(f"({listener.status.error.message})")
         add_table_row(table, "Status", status_text)
         add_table_row(
             table,
             "Parameters",
-            format_dict_as_multi_line_key_value_string(
-                input_dict=listener["parameters"]
-            ),
+            format_dict_as_multi_line_key_value_string(input_dict=listener.parameters),
         )
         add_table_row(
             table,
             "Datetime Created",
             format_datetime_as_human_readable_str(
-                datetime_str=listener["datetime_created"], include_elapsed_time=True
+                datetime_str=listener.datetime_created, include_elapsed_time=True
             ),
         )
         add_table_row(
@@ -134,20 +130,20 @@ class ListenerInfoCommand(BaseConnectedCommand):
             "Connected Agents",
             format_list_as_multi_line_bulleted_string(
                 input_list=[
-                    f"'{agent['name']}' ({agent['agent_id']})"
-                    for agent in listener["connected_agents"]
+                    f"'{agent.name}' ({agent.agent_id})"
+                    for agent in listener.connected_agents
                 ],
             ),
         )
         add_table_row(
             table,
             "Creating Listener Template",
-            f"'{listener['creating_listener_template']['name']}' "
-            f"({listener['creating_listener_template']['listener_template_id']})",
+            f"'{listener.creating_listener_template.name}' "
+            f"({listener.creating_listener_template.listener_template_id})",
         )
 
         event_log_table = create_event_log_table(
-            event_log=listener["event_log"],
+            event_log=listener.event_log,
             title="Listener Event Log",
         )
 
