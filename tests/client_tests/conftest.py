@@ -22,6 +22,7 @@ import consortium.api.events as websocket_module
 import consortium.client.client_config as client_config
 import consortium.client.client_singletons as client_singletons
 import consortium.client.utils.printer_utils as printer_utils
+from consortium.api.models.user_models import UserModel
 from consortium.client.client_websockets_events_api import WebsocketsEventsAPI
 from consortium.client.models.context_models import AnyContext
 from consortium.client.models.interpreter_signal_models import (
@@ -29,6 +30,7 @@ from consortium.client.models.interpreter_signal_models import (
     InterpreterSignal,
 )
 from consortium.client.repl_interface.base_command import BaseCommand
+from tests.client_tests.wire_payloads import wire_payload
 
 
 @pytest.fixture(scope="session")
@@ -384,7 +386,9 @@ class FakeServer:
                 "datetime_released": None,
             }
         if path == "/users/me":
-            return 200, {"username": user, "role": {"name": "ADMIN"}}
+            return 200, wire_payload(
+                UserModel, username=user or "", role={"name": "ADMIN"}
+            )
         if path.endswith("/all"):
             return 200, []
         return 204, None

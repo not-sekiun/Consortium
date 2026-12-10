@@ -110,8 +110,8 @@ async def display_client_session_info(
         return
 
     try:
-        own_user_info = await client_session.rest_api.get_own_user_info()
-        server_release = await client_session.rest_api.get_server_release()
+        own_user_info = await client_session.rest_api.typed.get_own_user_info()
+        server_release = await client_session.rest_api.typed.get_server_release()
     except RestAPIError as exc:
         print_error(
             f"Failed to retrieve information for client session '{client_session_id}'.",
@@ -120,13 +120,13 @@ async def display_client_session_info(
         if isinstance(exc, RestAPIOperationError) and exc.detail:
             print_error_detail(exc.detail)
         return
-    release_description = f"v{server_release['version']} ({server_release['codename']})"
-    if server_release["datetime_released"] is None:
+    release_description = f"v{server_release.version} ({server_release.codename})"
+    if server_release.datetime_released is None:
         release_description += " (release date unknown)"
     else:
         release_description += (
             " released "
-            f"{format_datetime_as_human_readable_str(datetime_str=server_release['datetime_released'])}"
+            f"{format_datetime_as_human_readable_str(datetime_str=server_release.datetime_released)}"
         )
 
     table = Table(title="Client Session Information", highlight=True)
@@ -153,7 +153,7 @@ async def display_client_session_info(
         table,
         "Role",
         Text.from_markup(
-            format_role_str_with_color(role=str(own_user_info["role"]["name"])),
+            format_role_str_with_color(role=own_user_info.role.name),
             emoji=False,
         ),
     )
