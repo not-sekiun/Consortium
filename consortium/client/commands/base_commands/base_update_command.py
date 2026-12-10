@@ -90,7 +90,7 @@ class BaseParameterUpdateCommand(BaseConnectedCommand, ABC):
 
     async def run(self, context: ConnectedContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
         resource_id = getattr(parsed_args, self.resource_id_arg)[0]
 
         template_options = await self._get_template_options(

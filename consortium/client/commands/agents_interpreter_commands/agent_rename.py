@@ -40,7 +40,7 @@ class AgentRenameCommand(BaseConnectedCommand):
         context: ConnectedContext,
     ) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
 
         await rename_agent(
             rest_api=rest_api,

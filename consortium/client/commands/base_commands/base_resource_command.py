@@ -267,7 +267,7 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
     async def _handle_list_sub_command(
         self, context: ConnectedContext
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
         resources = await self._get_all_resources(rest_api)
 
         table = Table(title=self.resource_plural.capitalize(), highlight=True)
@@ -299,7 +299,7 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
     async def _handle_info_sub_command(
         self, parsed_args: Namespace, context: ConnectedContext
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
         resource_id = parsed_args.resource_id[0]
         resource = await self._get_resource_by_id(rest_api, resource_id)
 
@@ -347,7 +347,7 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
     async def _handle_download_sub_command(
         self, parsed_args: Namespace, context: ConnectedContext
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
         resource_id = parsed_args.resource_id[0]
         resource = await self._get_resource_by_id(rest_api, resource_id)
 
@@ -471,7 +471,7 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
     async def _handle_rename_sub_command(
         self, parsed_args: Namespace, context: ConnectedContext
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
         resource_id = parsed_args.resource_id[0]
         resource = await self._get_resource_by_id(rest_api, resource_id)
         new_name = parsed_args.name[0]
@@ -485,7 +485,7 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
     async def _handle_describe_sub_command(
         self, parsed_args: Namespace, context: ConnectedContext
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
         resource_id = parsed_args.resource_id[0]
         resource = await self._get_resource_by_id(rest_api, resource_id)
         new_desc = parsed_args.description[0]
@@ -501,7 +501,7 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
     async def _handle_remove_sub_command(
         self, parsed_args: Namespace, context: ConnectedContext
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
         resource_id = parsed_args.resource_id[0]
         await self._delete_resource_by_id(rest_api, resource_id)
         print_success(f"Deleted {self.name} '{resource_id}'")

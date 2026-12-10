@@ -10,7 +10,7 @@ from consortium.api.exceptions import (
     RestAPIOperationError,
 )
 from consortium.api.models.repository_models import AssetModel
-from consortium.client.client_rest_api import RestAPI
+from consortium.api.rest import RestAPI
 from consortium.client.commands.core_commands.exit import ExitCommand
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (

@@ -76,7 +76,7 @@ class GeneratorInfoCommand(BaseConnectedCommand):
         context: ConnectedContext,
     ) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
 
         agent_generator = await rest_api.get_agent_generator_by_agent_generator_id(
             agent_generator_id=parsed_args.agent_generator_id[0],

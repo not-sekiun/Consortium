@@ -8,6 +8,7 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
 import consortium.client.utils.ui_utils as ui_utils
+from consortium.api.models.task_models import TaskModel
 from consortium.client.commands.core_commands.alias import AliasCommand
 from consortium.client.interpreters.agents_interpreter import AgentsInterpreter
 from consortium.client.models.alias_models import Alias
@@ -18,6 +19,7 @@ from consortium.client.models.interpreter_signal_models import ContinueSignal
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.utils.ui_utils import confirm_yes_no
 from tests.client_tests.conftest import connect_session, typed_input
+from tests.client_tests.wire_payloads import wire_payload
 
 pytestmark = pytest.mark.anyio
 
@@ -165,10 +167,13 @@ async def test_alias_set_confirmed_overwrites_existing_alias(alias_file):
 
 # A watch past the limit asks first. It runs at the agents prompt on a session against
 # the in-memory server, the answer typed as the next line.
+_TASK_ID = "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e"
+
+
 async def _watch_task(client_sessions, answer: str) -> None:
     session = await connect_session(client_sessions)
     interpreter = AgentsInterpreter(client_session=session, repl_state=ReplState())
-    with typed_input("task watch task-123 --limit 150", answer, "exit"):
+    with typed_input(f"task watch {_TASK_ID} --limit 150", answer, "exit"):
         await asyncio.wait_for(interpreter.run(), 5)
 
 
@@ -177,7 +182,7 @@ async def test_task_watch_high_limit_declined_cancels_without_rest_call(
 ):
     await _watch_task(client_sessions, "n")
 
-    assert fake_server.calls("GET", "/tasks/task-123") == 0
+    assert fake_server.calls("GET", f"/tasks/{_TASK_ID}") == 0
 
 
 async def test_task_watch_high_limit_confirmed_fetches_task(
@@ -185,20 +190,23 @@ async def test_task_watch_high_limit_confirmed_fetches_task(
 ):
     fake_server.respond(
         "GET",
-        "/tasks/task-123",
-        body={
-            "task_id": "task-123",
-            "command": "pwd",
-            "arguments": {},
-            "status": {"state": "SUCCEEDED", "error": None},
-            "datetime_created": "2026-01-01T00:00:00+00:00",
-            "datetime_started": "2026-01-01T00:00:00+00:00",
-            "datetime_completed": "2026-01-01T00:00:01+00:00",
-            "event_log": {"current_progress": None, "total_count": 0, "entries": []},
-        },
+        f"/tasks/{_TASK_ID}",
+        body=wire_payload(
+            TaskModel,
+            task_id=_TASK_ID,
+            command="pwd",
+            arguments={},
+            status={"state": "SUCCEEDED", "error": None},
+            datetime_created="2026-01-01T00:00:00+00:00",
+            datetime_started="2026-01-01T00:00:00+00:00",
+            datetime_completed="2026-01-01T00:00:01+00:00",
+            event_log={"current_progress": None, "total_count": 0, "entries": []},
+        ),
     )
 
     await _watch_task(client_sessions, "y")
 
-    assert fake_server.calls("GET", "/tasks/task-123") == 1
-    assert fake_server.bodies("GET", "/tasks/task-123")[0]["params"] == {"limit": 150}
+    assert fake_server.calls("GET", f"/tasks/{_TASK_ID}") == 1
+    assert fake_server.bodies("GET", f"/tasks/{_TASK_ID}")[0]["params"] == {
+        "limit": 150
+    }

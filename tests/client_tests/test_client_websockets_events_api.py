@@ -163,6 +163,7 @@ async def test_an_unreachable_server_while_obtaining_a_ticket_is_typed(fake_conn
     assert not events_api.connected
 
 
+@pytest.mark.schema_mismatch
 async def test_a_ticket_response_not_matching_the_schema_is_typed(fake_connect):
     fake_connect()
     events_api = WebsocketsEventsAPI(remote_host="127.0.0.1", remote_port=9999)

@@ -51,7 +51,7 @@ class TaskCommand(TaskAgentsInterpreterCommand):
         parsed_args: Namespace,
         context: InteractAgentContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
 
         if parsed_args.agent_id:
             agent = await rest_api.get_agent_by_agent_id(

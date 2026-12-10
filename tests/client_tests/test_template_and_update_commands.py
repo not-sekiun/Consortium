@@ -194,8 +194,6 @@ def _in_use(template) -> TemplateInUse:
 
 
 def _context(rest_api, parsed_args: Namespace, **extra):
-    # The REPL adapter's typed view is the same stub.
-    rest_api.typed = rest_api
     return SimpleNamespace(
         client_session=SimpleNamespace(rest_api=rest_api),
         parsed_args=parsed_args,
@@ -818,8 +816,7 @@ def _generator_info_context(
             limit=limit,
             offset=offset,
         ),
-        # The REPL adapter's typed view is the same stub.
-        client_session=SimpleNamespace(rest_api=SimpleNamespace(typed=rest_api)),
+        client_session=SimpleNamespace(rest_api=rest_api),
     )
 
 

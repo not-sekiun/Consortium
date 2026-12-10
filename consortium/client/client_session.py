@@ -7,7 +7,7 @@ from pydantic import SecretStr
 
 from consortium.api.events import WebsocketsEventsAPI
 from consortium.api.exceptions import RestAPINotLoggedInError
-from consortium.client.client_rest_api import RestAPI
+from consortium.api.rest import RestAPI
 from consortium.client.exceptions.client_session_exceptions import (
     ClientSessionAlreadyConnectedError,
     ClientSessionNotConnectedError,
@@ -128,7 +128,7 @@ class ClientSession:
                     remote_host=self.remote_host,
                     remote_port=self.remote_port,
                 )
-            await self.websockets_api.connect(rest_api=self.rest_api.typed)
+            await self.websockets_api.connect(rest_api=self.rest_api)
             await self.completion_store.start()
         except BaseException as exc:
             try:

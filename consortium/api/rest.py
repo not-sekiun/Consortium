@@ -884,7 +884,7 @@ class RestAPI:
         async with self._request(method=method, path=path, **kwargs) as http_response:
             payload = await self._read_json_body(http_response, method=method, url=url)
             try:
-                return self._decode_response(adapter, payload)
+                return adapter.validate_python(payload)
             except ValidationError as exc:
                 raise RestAPIProtocolError(
                     method=method,
@@ -895,12 +895,6 @@ class RestAPI:
                         f"({exc.error_count()} validation errors)."
                     ),
                 ) from exc
-
-    # The single point where a response body becomes a model. The REPL's temporary
-    # adapter (`consortium.client.client_rest_api`) overrides it to hand back the raw
-    # JSON until the REPL is migrated to the models.
-    def _decode_response[T](self, adapter: TypeAdapter[T], payload: Any) -> T:
-        return adapter.validate_python(payload)
 
     async def _get(self, path: str, **kwargs: Any) -> Any:
         return await self._make_api_request("GET", path, **kwargs)
