@@ -6,6 +6,7 @@ import pytest
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 
+from consortium.api.models.server_models import ServerConfigResponseModel
 from consortium.api.models.user_account_models import UserAccountModel
 from consortium.api.models.user_models import UserModel
 from consortium.client.interpreters.home_interpreter import HomeInterpreter
@@ -128,15 +129,16 @@ async def test_server_config_and_release_are_shown(session, fake_server, termina
     fake_server.respond(
         "GET",
         "/server/config",
-        body={
-            "local_host": "127.0.0.1",
-            "local_port": 1337,
-            "remote_host_whitelist": ["10.0.0.1"],
-            "remote_host_blacklist": [],
-            "server_header": _ADVERSARIAL,
-            "ssl_keyfile": "[/]/key.pem",
-            "ssl_certfile": None,
-        },
+        body=wire_payload(
+            ServerConfigResponseModel,
+            local_host="127.0.0.1",
+            local_port=1337,
+            remote_host_whitelist=["10.0.0.1"],
+            remote_host_blacklist=[],
+            server_header=_ADVERSARIAL,
+            ssl_keyfile="[/]/key.pem",
+            ssl_certfile=None,
+        ),
     )
     fake_server.respond(
         "GET",

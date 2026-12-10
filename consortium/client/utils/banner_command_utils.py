@@ -2,6 +2,7 @@ import random
 
 from rich.text import Text
 
+from consortium.api.models.enums import State
 from consortium.client.client_config import get_client_release
 from consortium.client.client_rest_api import RestAPI
 from consortium.client.utils.formatter_utils import format_role_str_with_color
@@ -79,24 +80,21 @@ async def display_banner(
         connection_status_banner = Text("    Connection Status  : ", style="bold white")
         connection_status_banner.append("Disconnected", style="bold red")
     else:
-        server_release = await rest_api.get_server_release()
+        typed_rest_api = rest_api.typed
+        server_release = await typed_rest_api.get_server_release()
         listeners = [
             listener
-            for listener in await rest_api.get_all_listeners()
-            if listener["status"]["state"] == "RUNNING"
+            for listener in await typed_rest_api.get_all_listeners()
+            if listener.status.state == State.RUNNING
         ]
-        own_user = await rest_api.get_own_user_info()
-        agents = await rest_api.get_all_agents()
+        own_user = await typed_rest_api.get_own_user_info()
+        agents = await typed_rest_api.get_all_agents()
 
         number_of_active_listeners = str(len(listeners))
         number_of_online_agents = str(len(agents))
         server_version_banner = Text("    Server Release     : ", style="bold white")
-        server_version_banner.append(
-            f"v{server_release['version']} ", style="bold cyan"
-        )
-        server_version_banner.append(
-            f"({server_release['codename']})", style="bold white"
-        )
+        server_version_banner.append(f"v{server_release.version} ", style="bold cyan")
+        server_version_banner.append(f"({server_release.codename})", style="bold white")
 
         connection_status_banner = Text("    Connection Status  : ")
         connection_status_banner.append("Connected", style="bold green")
@@ -105,7 +103,7 @@ async def display_banner(
         )
         connection_status_banner.append_text(
             Text.from_markup(
-                format_role_str_with_color(role=str(own_user["role"]["name"])),
+                format_role_str_with_color(role=own_user.role.name),
                 emoji=False,
             )
         )
