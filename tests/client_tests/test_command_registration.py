@@ -9,6 +9,7 @@ from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.agent_template_models import AgentTemplateModel
 from consortium.api.models.c2_type_models import AgentCapabilityModel
 from consortium.api.models.listener_template_models import ListenerTemplateModel
+from consortium.api.models.task_models import TaskModel
 from consortium.client.commands.agents_interpreter_commands import (
     AGENTS_INTERPRETER_COMMANDS,
 )
@@ -126,7 +127,7 @@ async def _type(keyboard, interpreter, *lines):
 
 def _accept_tasks(fake_server) -> None:
     fake_server.respond(
-        "POST", "/agents/agent/tasks", body={"command": "help", "task_id": "task"}
+        "POST", "/agents/agent/tasks", body=wire_payload(TaskModel, command="help")
     )
 
 
@@ -239,6 +240,7 @@ async def test_capability_collisions_leave_builtin_commands_isolated(
         )
 
         output = capsys.readouterr().out
+        assert "Tasked agent 'Agent'" in output
         assert "usage: help_2" in output
         assert "help_2 --<option>" in output
         assert interpreter.commands["help"] is original_help
@@ -390,7 +392,7 @@ async def test_reentering_reuses_names_and_drops_capabilities_the_agent_lost(ses
 
 
 async def test_a_renamed_capability_is_dispatched_under_its_invocation_name(
-    session, fake_server
+    session, fake_server, capsys
 ):
     _accept_tasks(fake_server)
     with typed_input() as keyboard:
@@ -399,6 +401,7 @@ async def test_a_renamed_capability_is_dispatched_under_its_invocation_name(
         await _type(keyboard, interpreter, "help_1")
 
         assert _tasked_commands(fake_server) == ["help"]
+        assert "Tasked agent 'Agent'" in capsys.readouterr().out
 
 
 async def _completion_names(interpreter):

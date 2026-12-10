@@ -1,9 +1,11 @@
 import asyncio
+from unittest.mock import Mock, patch
 
 import pytest
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 
+import consortium.client.commands.interact_agent_interpreter_commands.agent_capability_command as capability_module
 from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.enums import OptionType
 from consortium.api.models.option_models import (
@@ -13,6 +15,7 @@ from consortium.api.models.option_models import (
     SingleValueOptionModel,
     ToggleableChoicesValueOptionModel,
 )
+from consortium.api.models.task_models import TaskModel
 from consortium.client.interpreters.interact_agent_interpreter import (
     InteractAgentInterpreter,
 )
@@ -77,9 +80,7 @@ _SCAN = _capability(
 
 @pytest.fixture
 async def session(client_sessions, fake_server):
-    fake_server.respond(
-        "POST", _TASK_PATH, 201, {"command": "cap", "task_id": "task-1"}
-    )
+    fake_server.respond("POST", _TASK_PATH, 201, wire_payload(TaskModel, command="cap"))
     return await connect_session(client_sessions)
 
 
@@ -102,10 +103,17 @@ def _interpreter(session, *capabilities: dict) -> InteractAgentInterpreter:
 
 
 async def _type(session, fake_server, capabilities, *lines: str) -> list[dict]:
-    # Returns the tasks the server received, as {"command", "arguments"} bodies.
-    with typed_input(*lines, "exit"):
+    # Returns the tasks the server received, as {"command", "arguments"} bodies, once
+    # the command has confirmed each of them to the user.
+    confirm = Mock(wraps=capability_module.print_info)
+    with (
+        typed_input(*lines, "exit"),
+        patch.object(capability_module, "print_info", confirm),
+    ):
         await asyncio.wait_for(_interpreter(session, *capabilities).run(), 10)
-    return [body["json"] for body in fake_server.bodies("POST", _TASK_PATH)]
+    tasks = [body["json"] for body in fake_server.bodies("POST", _TASK_PATH)]
+    assert confirm.call_count == len(tasks)
+    return tasks
 
 
 async def _completions(interpreter, text: str) -> set[str]:
