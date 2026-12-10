@@ -28,6 +28,8 @@ def _convert(option_type, values, value_type=None, flag=None, choices=None):
     # Choice and toggleable choices options have no value type.
     if "value_type" in model.model_fields:
         fields["value_type"] = value_type
+    else:
+        assert value_type is None, f"{option_type} options have no value type"
     if choices is not None:
         fields["available_values"] = choices
     option = model.model_validate(wire_payload(model, **fields))
@@ -101,15 +103,6 @@ def test_toggle_flags_apply_to_the_boolean_without_typing_choice_names(
     assert name == "setting"
     assert result == expected
     assert all(type(value) is bool for value in result.values())
-
-
-def test_toggle_choice_identifiers_ignore_schema_value_types():
-    assert _convert(
-        OptionType.TOGGLEABLE_CHOICES_VALUE_OPTION,
-        ["alpha"],
-        value_type="int",
-        choices=["alpha", "beta"],
-    ) == ("setting", {"alpha": True, "beta": False})
 
 
 def test_toggle_all_preserves_declared_choice_names_with_annotation_suffixes():
