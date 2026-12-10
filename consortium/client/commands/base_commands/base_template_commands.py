@@ -163,7 +163,7 @@ class BaseTemplateCommand[TContext: ConnectedContext = ConnectedContext](
         self,
         context: TContext,
     ) -> InterpreterSignal:
-        await self._display_all_templates(context.client_session.rest_api.typed)
+        await self._display_all_templates(context.client_session.rest_api)
         return ContinueSignal()
 
     async def _handle_info_sub_command(
@@ -172,7 +172,7 @@ class BaseTemplateCommand[TContext: ConnectedContext = ConnectedContext](
         context: TContext,
     ) -> InterpreterSignal:
         await self._display_template_info(
-            rest_api=context.client_session.rest_api.typed,
+            rest_api=context.client_session.rest_api,
             template_id=self._resolve_template_id(
                 parsed_args=parsed_args,
                 context=context,
@@ -244,7 +244,7 @@ class BaseTemplateUseCommand[TContext: ConnectedContext = ConnectedContext](
             return ContinueSignal()
 
         template = await self._get_template_by_id(
-            rest_api=context.client_session.rest_api.typed,
+            rest_api=context.client_session.rest_api,
             template_id=template_id,
         )
         print_info(
@@ -624,7 +624,7 @@ class BaseTemplateCreateCommand[TContext: ConnectedContext = ConnectedContext](
 
     async def run(self, context: TContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
         template = self._get_template(context)
         template_id = str(template.template_id)
         option_values = dict(template.option_values)

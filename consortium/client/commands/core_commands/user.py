@@ -135,7 +135,7 @@ class UserCommand(BaseConnectedCommand):
     async def _handle_list_sub_command(
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        users = await context.client_session.rest_api.typed.get_all_users_info()
+        users = await context.client_session.rest_api.get_all_users_info()
 
         table = Table(title="Users", highlight=True)
         table.add_column("User ID")
@@ -172,7 +172,7 @@ class UserCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
         if parsed_args.user_id is None:
             user = await rest_api.get_own_user_info()
         else:
@@ -225,7 +225,7 @@ class UserCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
         if parsed_args.user_id is None:
             updated_user = await rest_api.update_own_user_display_name(
                 display_name=parsed_args.display_name,

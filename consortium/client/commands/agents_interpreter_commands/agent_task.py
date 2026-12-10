@@ -402,7 +402,7 @@ class TaskCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
 
         if parsed_args.agent_id is None:
             all_agents = await rest_api.get_all_agents()
@@ -479,7 +479,7 @@ class TaskCommand(BaseConnectedCommand):
         context: ConnectedContext,
     ) -> InterpreterSignal:
         await self._display_task_info(
-            rest_api=context.client_session.rest_api.typed,
+            rest_api=context.client_session.rest_api,
             task_id=parsed_args.task_id,
             limit=parsed_args.limit,
             offset=parsed_args.offset,
@@ -493,7 +493,7 @@ class TaskCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
         task_id = parsed_args.task_id
         interval = parsed_args.interval
         limit = parsed_args.limit
@@ -565,7 +565,7 @@ class TaskCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
         task_id = parsed_args.task_id
 
         await rest_api.delete_task_by_task_id(task_id=task_id)

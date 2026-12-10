@@ -71,7 +71,7 @@ class ServerCommand(BaseConnectedCommand):
     async def _handle_config_sub_command(
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        config = await context.client_session.rest_api.typed.get_server_config()
+        config = await context.client_session.rest_api.get_server_config()
 
         whitelist = config.remote_host_whitelist
         blacklist = config.remote_host_blacklist
@@ -117,7 +117,7 @@ class ServerCommand(BaseConnectedCommand):
     async def _handle_release_sub_command(
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        release = await context.client_session.rest_api.typed.get_server_release()
+        release = await context.client_session.rest_api.get_server_release()
 
         table = Table(title="Server Release Information", highlight=True)
         table.add_column("Information")

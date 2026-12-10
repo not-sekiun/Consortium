@@ -3,8 +3,8 @@ import random
 from rich.text import Text
 
 from consortium.api.models.enums import State
+from consortium.api.rest import RestAPI
 from consortium.client.client_config import get_client_release
-from consortium.client.client_rest_api import RestAPI
 from consortium.client.utils.formatter_utils import format_role_str_with_color
 from consortium.client.utils.printer_utils import console
 
@@ -80,7 +80,7 @@ async def display_banner(
         connection_status_banner = Text("    Connection Status  : ", style="bold white")
         connection_status_banner.append("Disconnected", style="bold red")
     else:
-        typed_rest_api = rest_api.typed
+        typed_rest_api = rest_api
         server_release = await typed_rest_api.get_server_release()
         listeners = [
             listener

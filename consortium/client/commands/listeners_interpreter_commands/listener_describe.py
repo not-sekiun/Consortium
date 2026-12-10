@@ -42,7 +42,7 @@ class ListenerDescribeCommand(BaseConnectedCommand):
 
     async def run(self, context: ConnectedContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
 
         listener = await rest_api.get_listener_by_listener_id(
             listener_id=parsed_args.listener_id[0],

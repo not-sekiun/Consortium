@@ -170,7 +170,7 @@ class RoleCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        roles = await context.client_session.rest_api.typed.get_all_roles()
+        roles = await context.client_session.rest_api.get_all_roles()
 
         table = Table(title="Roles", highlight=True)
         table.add_column("Role ID")
@@ -195,7 +195,7 @@ class RoleCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
         role_id = await cls._resolve_role_id(rest_api=rest_api, role=parsed_args.role)
         if role_id is None:
             return ContinueSignal()
@@ -221,7 +221,7 @@ class RoleCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        role = await context.client_session.rest_api.typed.create_role(
+        role = await context.client_session.rest_api.create_role(
             name=parsed_args.name,
             description=parsed_args.description,
             permissions=parsed_args.permissions,
@@ -250,7 +250,7 @@ class RoleCommand(BaseConnectedCommand):
                 "(--name, --description, --permission, or --clear-permissions)."
             )
             return ContinueSignal()
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
         role_id = await cls._resolve_role_id(rest_api=rest_api, role=parsed_args.role)
         if role_id is None:
             return ContinueSignal()
@@ -270,7 +270,7 @@ class RoleCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
         role_id = await cls._resolve_role_id(rest_api=rest_api, role=parsed_args.role)
         if role_id is None:
             return ContinueSignal()

@@ -263,7 +263,7 @@ class UserAccountCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        accounts = await context.client_session.rest_api.typed.get_all_user_accounts()
+        accounts = await context.client_session.rest_api.get_all_user_accounts()
 
         table = Table(title="User Accounts", highlight=True)
         table.add_column("User Account ID")
@@ -288,7 +288,7 @@ class UserAccountCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
         if parsed_args.user_account_id is None:
             account = await rest_api.get_own_user_account()
         else:
@@ -330,7 +330,7 @@ class UserAccountCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
         role_id = await cls._resolve_role_id(rest_api=rest_api, role=parsed_args.role)
         if role_id is None:
             return ContinueSignal()
@@ -353,7 +353,7 @@ class UserAccountCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api.typed
+        rest_api = context.client_session.rest_api
         if (
             parsed_args.user_account_id is not None
             and parsed_args.old_password is not None

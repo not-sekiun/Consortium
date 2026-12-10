@@ -15,7 +15,10 @@ from consortium.api.exceptions import (
     RestAPIProtocolError,
 )
 from consortium.api.models.repository_models import AssetModel
-from consortium.client.client_rest_api import RestAPI
+from consortium.api.models.role_models import RoleModel
+from consortium.api.models.user_account_models import UserAccountModel
+from consortium.api.models.user_models import UserModel
+from consortium.api.rest import RestAPI
 from tests.client_tests.wire_payloads import wire_payload
 
 pytestmark = pytest.mark.anyio
@@ -340,6 +343,21 @@ async def test_cancellation_is_not_wrapped(api, fake_server, operation, phase):
 
 
 # What the client sends for user, account and role management.
+# The model each account and role route answers with, for routes the fake server does not
+# already answer with one.
+_RESPONSE_MODELS = {
+    ("PATCH", "/users/u1"): UserModel,
+    ("GET", "/user-accounts/me"): UserAccountModel,
+    ("GET", "/user-accounts/ua1"): UserAccountModel,
+    ("POST", "/user-accounts"): UserAccountModel,
+    ("PATCH", "/user-accounts/me"): UserAccountModel,
+    ("PATCH", "/user-accounts/ua1"): UserAccountModel,
+    ("GET", "/roles/admin-role-id"): RoleModel,
+    ("POST", "/roles"): RoleModel,
+    ("PATCH", "/roles/role1"): RoleModel,
+}
+
+
 @pytest.mark.parametrize(
     ("call", "method", "path", "body"),
     [
@@ -432,6 +450,9 @@ async def test_cancellation_is_not_wrapped(api, fake_server, operation, phase):
 async def test_account_and_role_requests_reach_the_server_as_sent(
     api, fake_server, call, method, path, body
 ):
+    response_model = _RESPONSE_MODELS.get((method, path))
+    if response_model is not None:
+        fake_server.respond(method, path, body=wire_payload(response_model))
     await api.connect()
 
     await call(api)
@@ -472,28 +493,20 @@ async def test_changing_a_password_needs_both_old_and_new(api, fake_server):
     assert fake_server.calls("PATCH", "/user-accounts/me") == 0
 
 
-async def test_typed_view_returns_models_on_the_same_session_and_raw_calls_stay_raw(
-    api, fake_server
-):
+async def test_responses_are_returned_as_their_models(api, fake_server):
     asset = wire_payload(AssetModel, name="asset")
     fake_server.respond("GET", "/assets/all", body=[asset])
     await api.connect()
 
-    # Typed and raw calls running at once: the typed view changes only its own calls.
-    typed, raw = await asyncio.gather(api.typed.get_all_assets(), api.get_all_assets())
-
-    assert typed == [AssetModel.model_validate(asset)]
-    assert raw == [asset]
-    assert await api.get_all_assets() == [asset]
-    assert len(fake_server.logins) == 1
+    assert await api.get_all_assets() == [AssetModel.model_validate(asset)]
 
 
-async def test_typed_view_reports_a_response_that_does_not_match_its_model(
+@pytest.mark.schema_mismatch
+async def test_a_response_that_does_not_match_its_model_is_a_protocol_error(
     api, fake_server
 ):
     fake_server.respond("GET", "/assets/all", body=[{"resource_id": "not-a-uuid"}])
     await api.connect()
 
     with pytest.raises(RestAPIProtocolError):
-        await api.typed.get_all_assets()
-    assert await api.get_all_assets() == [{"resource_id": "not-a-uuid"}]
+        await api.get_all_assets()
