@@ -135,7 +135,7 @@ class UserCommand(BaseConnectedCommand):
     async def _handle_list_sub_command(
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        users = await context.client_session.rest_api.get_all_users_info()
+        users = await context.client_session.rest_api.typed.get_all_users_info()
 
         table = Table(title="Users", highlight=True)
         table.add_column("User ID")
@@ -147,19 +147,19 @@ class UserCommand(BaseConnectedCommand):
         for user in users:
             add_table_row(
                 table,
-                user["user_id"],
-                user["username"],
-                user["display_name"],
+                user.user_id,
+                user.username,
+                user.display_name,
                 Text.from_markup(
-                    format_role_str_with_color(role=str(user["role"]["name"])),
+                    format_role_str_with_color(role=user.role.name),
                     emoji=False,
                 ),
                 format_datetime_as_human_readable_str(
-                    datetime_str=str(user["datetime_connected"]),
+                    datetime_str=user.datetime_connected,
                     include_elapsed_time=True,
                 ),
                 format_datetime_as_human_readable_str(
-                    datetime_str=str(user["datetime_last_active"]),
+                    datetime_str=user.datetime_last_active,
                     include_elapsed_time=True,
                 ),
             )
@@ -172,37 +172,39 @@ class UserCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
         if parsed_args.user_id is None:
             user = await rest_api.get_own_user_info()
         else:
             user = await rest_api.get_user_info_by_user_id(user_id=parsed_args.user_id)
 
-        user_account = user["user_account"]
+        user_account = user.user_account
         table = Table(title="User Information", highlight=True)
         table.add_column("Information")
         table.add_column("Data")
-        add_table_row(table, "User ID", user["user_id"])
-        add_table_row(table, "Username", user["username"])
-        add_table_row(table, "Display Name", user["display_name"])
+        add_table_row(table, "User ID", user.user_id)
+        add_table_row(table, "Username", user.username)
+        add_table_row(table, "Display Name", user.display_name)
         add_table_row(
             table,
             "Role",
             Text.from_markup(
-                format_role_str_with_color(role=str(user["role"]["name"])),
+                format_role_str_with_color(role=user.role.name),
                 emoji=False,
             ),
         )
         add_table_row(
             table,
             "User Account",
-            f"{user_account['username']} ({user_account['user_account_id']})",
+            f"{user_account.username} ({user_account.user_account_id})"
+            if user_account is not None
+            else "None",
         )
         add_table_row(
             table,
             "Datetime Connected",
             format_datetime_as_human_readable_str(
-                datetime_str=str(user["datetime_connected"]),
+                datetime_str=user.datetime_connected,
                 include_elapsed_time=True,
             ),
         )
@@ -210,7 +212,7 @@ class UserCommand(BaseConnectedCommand):
             table,
             "Datetime Last Active",
             format_datetime_as_human_readable_str(
-                datetime_str=str(user["datetime_last_active"]),
+                datetime_str=user.datetime_last_active,
                 include_elapsed_time=True,
             ),
         )
@@ -223,14 +225,14 @@ class UserCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api
+        rest_api = context.client_session.rest_api.typed
         if parsed_args.user_id is None:
             updated_user = await rest_api.update_own_user_display_name(
                 display_name=parsed_args.display_name,
             )
             print_success(
-                f"Updated display name of current user '{updated_user['username']}' "
-                f"({updated_user['user_id']}) to '{updated_user['display_name']}'"
+                f"Updated display name of current user '{updated_user.username}' "
+                f"({updated_user.user_id}) to '{updated_user.display_name}'"
             )
         else:
             updated_user = await rest_api.update_user_display_name_by_user_id(
@@ -238,8 +240,8 @@ class UserCommand(BaseConnectedCommand):
                 display_name=parsed_args.display_name,
             )
             print_success(
-                f"Updated display name of user '{updated_user['username']}' "
-                f"({updated_user['user_id']}) to '{updated_user['display_name']}'"
+                f"Updated display name of user '{updated_user.username}' "
+                f"({updated_user.user_id}) to '{updated_user.display_name}'"
             )
 
         return ContinueSignal()
