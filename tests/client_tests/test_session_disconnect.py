@@ -1,5 +1,5 @@
 import asyncio
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import aiohttp
 import pytest
@@ -180,44 +180,63 @@ async def test_teardown_runs_every_step_and_keeps_earlier_failures_as_notes(
     stop_error = RuntimeError("stop failed")
     ws_error = OSError("socket close failed")
     rest_error = RuntimeError("rest failed")
-    # Stub the session's collaborators' public teardown methods: there is no
-    # server-side way to make the completion store's stop fail.
-    session.completion_store.stop = AsyncMock(side_effect=stop_error)
-    session.websockets_api.close = AsyncMock(side_effect=ws_error)
-    rest_cleanup = AsyncMock(side_effect=rest_error)
-    setattr(session.rest_api, method_name, rest_cleanup)
+    try:
+        # Stub the session's collaborators' public teardown methods: there is no
+        # server-side way to make the completion store's stop fail.
+        with (
+            patch.object(
+                session.completion_store, "stop", AsyncMock(side_effect=stop_error)
+            ),
+            patch.object(
+                session.websockets_api, "close", AsyncMock(side_effect=ws_error)
+            ),
+            patch.object(
+                session.rest_api, method_name, AsyncMock(side_effect=rest_error)
+            ) as rest_cleanup,
+        ):
+            with pytest.raises(RuntimeError) as raised:
+                await getattr(session, method_name)()
 
-    with pytest.raises(RuntimeError) as raised:
-        await getattr(session, method_name)()
-
-    # The last failure surfaces; the earlier ones stay visible on it.
-    assert raised.value is rest_error
-    assert not session.connected
-    session.completion_store.stop.assert_awaited_once_with()
-    session.websockets_api.close.assert_awaited_once()
-    rest_cleanup.assert_awaited_once()
-    notes = raised.value.__notes__
-    assert len(notes) == 2
-    assert str(stop_error) in notes[0]
-    assert str(ws_error) in notes[1]
+            # The last failure surfaces; the earlier ones stay visible on it.
+            assert raised.value is rest_error
+            assert not session.connected
+            session.completion_store.stop.assert_awaited_once_with()
+            session.websockets_api.close.assert_awaited_once()
+            rest_cleanup.assert_awaited_once()
+            notes = raised.value.__notes__
+            assert len(notes) == 2
+            assert str(stop_error) in notes[0]
+            assert str(ws_error) in notes[1]
+    finally:
+        # The stubs above bypassed real teardown; close the real session so its
+        # websocket tasks do not outlive the test on a shared event loop.
+        await session.close()
 
 
 async def test_teardown_finishes_every_step_when_cancelled(client_sessions):
     session = await connect_session(client_sessions, "operator")
     stop_error = RuntimeError("stop failed")
     cancelled = asyncio.CancelledError("cancelled")
-    session.completion_store.stop = AsyncMock(side_effect=stop_error)
-    session.websockets_api.close = AsyncMock(side_effect=cancelled)
-    session.rest_api.close = AsyncMock()
+    try:
+        with (
+            patch.object(
+                session.completion_store, "stop", AsyncMock(side_effect=stop_error)
+            ),
+            patch.object(
+                session.websockets_api, "close", AsyncMock(side_effect=cancelled)
+            ),
+            patch.object(session.rest_api, "close", AsyncMock()),
+        ):
+            with pytest.raises(asyncio.CancelledError) as raised:
+                await session.close()
 
-    with pytest.raises(asyncio.CancelledError) as raised:
+            assert raised.value is cancelled
+            assert not session.connected
+            session.rest_api.close.assert_awaited_once()
+            assert len(raised.value.__notes__) == 1
+            assert str(stop_error) in raised.value.__notes__[0]
+    finally:
         await session.close()
-
-    assert raised.value is cancelled
-    assert not session.connected
-    session.rest_api.close.assert_awaited_once()
-    assert len(raised.value.__notes__) == 1
-    assert str(stop_error) in raised.value.__notes__[0]
 
 
 async def test_failed_completion_refresh_is_reported_without_breaking_the_session(
