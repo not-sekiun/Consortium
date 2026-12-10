@@ -9,6 +9,7 @@ from prompt_toolkit.completion import PathCompleter
 from pydantic import JsonValue
 from rich.table import Table
 
+from consortium.api.models.repository_models import AssetModel
 from consortium.client.commands.base_commands import BaseRepositoryResourceCommand
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
@@ -32,10 +33,10 @@ from consortium.client.utils.repository_resource_command_utils import (
 from consortium.client.utils.ui_utils import add_table_row
 
 if TYPE_CHECKING:
-    from consortium.client.client_rest_api import RestAPI
+    from consortium.api.rest import RestAPI
 
 
-class AssetCommand(BaseRepositoryResourceCommand):
+class AssetCommand(BaseRepositoryResourceCommand[AssetModel]):
     name = "asset"
     description = "Manage assets through its sub-commands"
     epilog = format_argparse_epilog(
@@ -103,17 +104,17 @@ class AssetCommand(BaseRepositoryResourceCommand):
             default="",
         )
 
-    async def _get_all_resources(self, rest_api: RestAPI) -> list[dict[str, JsonValue]]:
+    async def _get_all_resources(self, rest_api: RestAPI) -> list[AssetModel]:
         return await rest_api.get_all_assets()
 
     async def _get_resource_by_id(
         self, rest_api: RestAPI, resource_id: str
-    ) -> dict[str, JsonValue]:
+    ) -> AssetModel:
         return await rest_api.get_asset_by_resource_id(resource_id=resource_id)
 
     async def _update_resource_by_id(
         self, rest_api: RestAPI, resource_id: str, attributes: dict[str, JsonValue]
-    ) -> dict[str, JsonValue]:
+    ) -> AssetModel:
         return await rest_api.update_asset_by_resource_id(
             resource_id=resource_id, new_asset_attributes=attributes
         )
@@ -124,33 +125,30 @@ class AssetCommand(BaseRepositoryResourceCommand):
     def _download_resource_by_id(self, rest_api: RestAPI, resource_id: str):
         return rest_api.download_asset_by_resource_id(resource_id=resource_id)
 
-    def _format_list_extra_column(self, resource: dict[str, JsonValue]) -> str:
-        user_account = (resource["data"] or {}).get("user_account")
-        resolved_user_account = (resource["data"] or {}).get("resolved_user_account")
+    def _format_list_extra_column(self, resource: AssetModel) -> str:
+        user_account = resource.data.user_account
+        resolved_user_account = resource.data.resolved_user_account
         if user_account is None:
             return "N/A"
         elif resolved_user_account is not None:
-            return f"{user_account['username']} ({resolved_user_account['user_account_id']})"
+            return f"{user_account.username} ({resolved_user_account.user_account_id})"
         else:
-            return f"{user_account['username']} [account no longer exists]"
+            return f"{user_account.username} [account no longer exists]"
 
-    def _add_extra_info_rows(
-        self, table: Table, resource: dict[str, JsonValue]
-    ) -> None:
-        data = resource["data"] or {}
-        user_account = data.get("user_account")
-        resolved_user_account = data.get("resolved_user_account")
+    def _add_extra_info_rows(self, table: Table, resource: AssetModel) -> None:
+        user_account = resource.data.user_account
+        resolved_user_account = resource.data.resolved_user_account
         if user_account is None:
             uploaded_by = "N/A"
         elif resolved_user_account is not None:
             uploaded_by = (
-                f"{user_account['username']} "
-                f"({resolved_user_account['user_account_id']}) "
-                f"with role '{user_account['role']}'"
+                f"{user_account.username} "
+                f"({resolved_user_account.user_account_id}) "
+                f"with role '{user_account.role}'"
             )
         else:
             uploaded_by = (
-                f"{user_account['username']} with role '{user_account['role']}' "
+                f"{user_account.username} with role '{user_account.role}' "
                 f"[account no longer exists]"
             )
         add_table_row(table, "Uploaded By", uploaded_by)
@@ -159,7 +157,7 @@ class AssetCommand(BaseRepositoryResourceCommand):
         self, sub_command: str, parsed_args: Namespace, context: ConnectedContext
     ) -> InterpreterSignal:
         if sub_command == "upload":
-            rest_api = context.client_session.rest_api
+            rest_api = context.client_session.rest_api.typed
             asset_path = pathlib.Path(parsed_args.asset_path[0])
 
             if not asset_path.exists():
@@ -193,7 +191,7 @@ class AssetCommand(BaseRepositoryResourceCommand):
                             )
                 print_success(
                     f"Uploaded asset directory '{asset_path}' as: "
-                    f"'{asset['name']}' ({asset['resource_id']})"
+                    f"'{asset.name}' ({asset.resource_id})"
                 )
             else:
                 print_info(f"Uploading asset file: '{asset_path}'")
@@ -212,7 +210,7 @@ class AssetCommand(BaseRepositoryResourceCommand):
                         )
                 print_success(
                     f"Uploaded asset file '{asset_path}' as: "
-                    f"'{asset['name']}' ({asset['resource_id']})"
+                    f"'{asset.name}' ({asset.resource_id})"
                 )
 
             return ContinueSignal()
