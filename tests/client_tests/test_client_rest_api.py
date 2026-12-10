@@ -14,7 +14,9 @@ from consortium.api.exceptions import (
     RestAPIOperationError,
     RestAPIProtocolError,
 )
+from consortium.api.models.repository_models import AssetModel
 from consortium.client.client_rest_api import RestAPI
+from tests.client_tests.wire_payloads import wire_payload
 
 pytestmark = pytest.mark.anyio
 
@@ -468,3 +470,30 @@ async def test_changing_a_password_needs_both_old_and_new(api, fake_server):
         await api.update_own_user_account(old_password=SecretStr("old"))
 
     assert fake_server.calls("PATCH", "/user-accounts/me") == 0
+
+
+async def test_typed_view_returns_models_on_the_same_session_and_raw_calls_stay_raw(
+    api, fake_server
+):
+    asset = wire_payload(AssetModel, name="asset")
+    fake_server.respond("GET", "/assets/all", body=[asset])
+    await api.connect()
+
+    # Typed and raw calls running at once: the typed view changes only its own calls.
+    typed, raw = await asyncio.gather(api.typed.get_all_assets(), api.get_all_assets())
+
+    assert typed == [AssetModel.model_validate(asset)]
+    assert raw == [asset]
+    assert await api.get_all_assets() == [asset]
+    assert len(fake_server.logins) == 1
+
+
+async def test_typed_view_reports_a_response_that_does_not_match_its_model(
+    api, fake_server
+):
+    fake_server.respond("GET", "/assets/all", body=[{"resource_id": "not-a-uuid"}])
+    await api.connect()
+
+    with pytest.raises(RestAPIProtocolError):
+        await api.typed.get_all_assets()
+    assert await api.get_all_assets() == [{"resource_id": "not-a-uuid"}]

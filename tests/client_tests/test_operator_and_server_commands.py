@@ -6,9 +6,12 @@ import pytest
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 
+from consortium.api.models.user_account_models import UserAccountModel
+from consortium.api.models.user_models import UserModel
 from consortium.client.interpreters.home_interpreter import HomeInterpreter
 from consortium.client.models.repl_state_model import ReplState
 from tests.client_tests.conftest import connect_session, typed_input
+from tests.client_tests.wire_payloads import wire_payload
 
 pytestmark = pytest.mark.anyio
 
@@ -85,9 +88,17 @@ async def _logs_in_with(session, fake_server) -> dict:
 
 
 async def test_sub_commands_complete_and_ids_come_from_the_server(session, fake_server):
-    fake_server.respond("GET", "/users/all", body=[{"user_id": "user-1"}])
+    user_id, user_account_id = (
+        "6f1e2d3c-4b5a-4968-8776-5a4b3c2d1e01",
+        "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c02",
+    )
     fake_server.respond(
-        "GET", "/user-accounts/all", body=[{"user_account_id": "account-1"}]
+        "GET", "/users/all", body=[wire_payload(UserModel, user_id=user_id)]
+    )
+    fake_server.respond(
+        "GET",
+        "/user-accounts/all",
+        body=[wire_payload(UserAccountModel, user_account_id=user_account_id)],
     )
     interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
 
@@ -109,8 +120,8 @@ async def test_sub_commands_complete_and_ids_come_from_the_server(session, fake_
         "delete",
         "logout",
     }
-    assert await completions("user logout ") == {"user-1"}
-    assert await completions("user_account delete ") == {"account-1"}
+    assert await completions("user logout ") == {user_id}
+    assert await completions("user_account delete ") == {user_account_id}
 
 
 async def test_server_config_and_release_are_shown(session, fake_server, terminal):

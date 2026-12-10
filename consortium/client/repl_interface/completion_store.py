@@ -1,8 +1,9 @@
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from consortium.api.rest import RestAPI as TypedRestAPI
 from consortium.client.client_rest_api import RestAPI
 from consortium.client.client_websockets_events_api import (
     EventHandler,
@@ -10,14 +11,29 @@ from consortium.client.client_websockets_events_api import (
 )
 from consortium.client.repl_interface.autocompletes import Autocomplete
 
-type _SourceFetcher = Callable[[RestAPI], Awaitable[list[dict[str, Any]]]]
+# Fetches a source's completion identifiers, each with its parameter names (empty for
+# sources without a parameter sentinel), in server order.
+type _SourceFetcher = Callable[[TypedRestAPI], Awaitable[dict[str, Iterable[str]]]]
+
+
+def _fetch_rows[M](
+    fetch_all: Callable[[TypedRestAPI], Awaitable[list[M]]],
+    identify: Callable[[M], object],
+    parameters: Callable[[M], Iterable[str]] = lambda _model: (),
+) -> _SourceFetcher:
+    async def fetch(rest_api: TypedRestAPI) -> dict[str, Iterable[str]]:
+        rows: dict[str, Iterable[str]] = {}
+        for model in await fetch_all(rest_api):
+            rows.setdefault(str(identify(model)), parameters(model))
+        return rows
+
+    return fetch
 
 
 @dataclass(frozen=True)
 class _Source:
     label: str
     fetch: _SourceFetcher
-    id_key: str
     sentinel: Autocomplete
     events: tuple[str, ...] = ()
     parameter_sentinel: Autocomplete | None = None
@@ -32,57 +48,72 @@ class _Source:
 _SOURCES: tuple[_Source, ...] = (
     _Source(
         "assets",
-        lambda rest_api: rest_api.get_all_assets(),
-        "resource_id",
+        _fetch_rows(
+            lambda rest_api: rest_api.get_all_assets(), lambda asset: asset.resource_id
+        ),
         Autocomplete.ASSET_ID,
         ("ASSET_CREATED", "ASSET_DELETED"),
     ),
     _Source(
         "artifacts",
-        lambda rest_api: rest_api.get_all_artifacts(),
-        "resource_id",
+        _fetch_rows(
+            lambda rest_api: rest_api.get_all_artifacts(),
+            lambda artifact: artifact.resource_id,
+        ),
         Autocomplete.ARTIFACT_ID,
         ("ARTIFACT_CREATED", "ARTIFACT_DELETED"),
     ),
     _Source(
         "payloads",
-        lambda rest_api: rest_api.get_all_payloads(),
-        "resource_id",
+        _fetch_rows(
+            lambda rest_api: rest_api.get_all_payloads(),
+            lambda payload: payload.resource_id,
+        ),
         Autocomplete.PAYLOAD_ID,
         ("PAYLOAD_CREATED", "PAYLOAD_DELETED"),
     ),
     _Source(
         "agents",
-        lambda rest_api: rest_api.get_all_agents(),
-        "agent_id",
+        _fetch_rows(
+            lambda rest_api: rest_api.get_all_agents(), lambda agent: agent.agent_id
+        ),
         Autocomplete.AGENT_ID,
         ("AGENT_REGISTERED", "AGENT_DEREGISTERED", "AGENT_DELETED"),
     ),
     _Source(
         "tasks",
-        lambda rest_api: rest_api.get_all_agent_tasks(),
-        "task_id",
+        _fetch_rows(
+            lambda rest_api: rest_api.get_all_agent_tasks(), lambda task: task.task_id
+        ),
         Autocomplete.AGENT_TASK_ID,
         ("AGENT_TASKED", "TASK_DELETED"),
     ),
     _Source(
         "listeners",
-        lambda rest_api: rest_api.get_all_listeners(),
-        "listener_id",
+        _fetch_rows(
+            lambda rest_api: rest_api.get_all_listeners(),
+            lambda listener: listener.listener_id,
+            lambda listener: listener.parameters,
+        ),
         Autocomplete.LISTENER_ID,
         ("LISTENER_CREATED", "LISTENER_ADDED", "LISTENER_UPDATED", "LISTENER_REMOVED"),
         Autocomplete.LISTENER_ID_WITH_PARAMETERS,
     ),
     _Source(
         "listener templates",
-        lambda rest_api: rest_api.get_all_listener_templates(),
-        "listener_template_id",
+        _fetch_rows(
+            lambda rest_api: rest_api.get_all_listener_templates(),
+            lambda template: template.listener_template_id,
+        ),
         Autocomplete.LISTENER_TEMPLATE_ID,
     ),
     _Source(
         "agent generators",
-        lambda rest_api: rest_api.get_all_agent_generators(),
-        "agent_generator_id",
+        _fetch_rows(
+            lambda rest_api: rest_api.get_all_agent_generators(),
+            lambda generator: generator.agent_generator_id,
+            lambda generator: generator.parameters,
+        ),
         Autocomplete.AGENT_GENERATOR_ID,
         (
             "AGENT_GENERATOR_CREATED",
@@ -94,21 +125,26 @@ _SOURCES: tuple[_Source, ...] = (
     ),
     _Source(
         "agent templates",
-        lambda rest_api: rest_api.get_all_agent_templates(),
-        "agent_template_id",
+        _fetch_rows(
+            lambda rest_api: rest_api.get_all_agent_templates(),
+            lambda template: template.agent_template_id,
+        ),
         Autocomplete.AGENT_TEMPLATE_ID,
     ),
     _Source(
         "users",
-        lambda rest_api: rest_api.get_all_users_info(),
-        "user_id",
+        _fetch_rows(
+            lambda rest_api: rest_api.get_all_users_info(), lambda user: user.user_id
+        ),
         Autocomplete.USER_ID,
         ("USER_LOGGED_IN", "USER_LOGGED_OUT"),
     ),
     _Source(
         "user accounts",
-        lambda rest_api: rest_api.get_all_user_accounts(),
-        "user_account_id",
+        _fetch_rows(
+            lambda rest_api: rest_api.get_all_user_accounts(),
+            lambda user_account: user_account.user_account_id,
+        ),
         Autocomplete.USER_ACCOUNT_ID,
     ),
 )
@@ -118,23 +154,15 @@ _SENTINEL_TO_SOURCE: dict[Autocomplete, _Source] = {
 }
 
 
-def _extract_resolutions(source: _Source, rows: Any) -> dict[Autocomplete, Any]:
-    identifiers: dict[str, None] = {}
-    parameters: dict[str, dict[str, None]] = {}
-    for row in rows:
-        identifier = row[source.id_key]
-        if not isinstance(identifier, str):
-            raise ValueError("Completion identifiers must be strings.")
-        identifiers[identifier] = None
-        if source.parameter_sentinel is not None:
-            row_parameters = row["parameters"]
-            if not isinstance(row_parameters, dict):
-                raise ValueError("Completion parameters must be an object.")
-            parameters[identifier] = dict.fromkeys(row_parameters)
-
-    resolutions: dict[Autocomplete, Any] = {source.sentinel: list(identifiers)}
+def _resolutions(
+    source: _Source, rows: dict[str, Iterable[str]]
+) -> dict[Autocomplete, Any]:
+    resolutions: dict[Autocomplete, Any] = {source.sentinel: list(rows)}
     if source.parameter_sentinel is not None:
-        resolutions[source.parameter_sentinel] = parameters
+        resolutions[source.parameter_sentinel] = {
+            identifier: dict.fromkeys(parameters)
+            for identifier, parameters in rows.items()
+        }
     return resolutions
 
 
@@ -182,10 +210,9 @@ class CompletionStore:
 
     async def _fetch(self, source: _Source) -> bool:
         try:
-            rows = await source.fetch(self._rest_api)
-            extracted = _extract_resolutions(source, rows)
+            rows = await source.fetch(self._rest_api.typed)
             if self._active:
-                self._resolutions.update(extracted)
+                self._resolutions.update(_resolutions(source, rows))
             return True
         except Exception as exc:
             if self._active and self._on_error is not None:
