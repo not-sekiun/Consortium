@@ -28,9 +28,11 @@ _ADVERSARIAL = "[/][bold red]pwn[/]"
 
 
 def _role(name: str, permissions: list[str] | None = None) -> dict:
-    # Stable IDs so a role reference compares equal wherever it is built.
+    # Stable IDs so a role reference compares equal wherever it is built. Version 4,
+    # because the wire models require it.
+    role_id = uuid.UUID(bytes=uuid.uuid5(uuid.NAMESPACE_OID, name).bytes, version=4)
     return {
-        "role_id": str(uuid.uuid5(uuid.NAMESPACE_OID, name)),
+        "role_id": str(role_id),
         "name": name,
         "description": f"{name} role",
         "permissions": permissions or [],
@@ -328,7 +330,7 @@ async def test_a_username_only_update_keeps_the_password_you_log_in_with(
     fake_server.respond(
         "PATCH",
         "/user-accounts/me",
-        body={"user_account_id": _OWN_ACCOUNT_ID, "username": "renamed"},
+        body=_account(username="renamed"),
     )
 
     await _type(session, "user_account update -u renamed")
