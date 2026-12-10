@@ -1,6 +1,17 @@
+from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+import yaml
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    ValidationError,
+    field_validator,
+)
+
+from consortium.harness.exceptions import ModelConfigError
 
 
 class LLMConfig(BaseModel):
@@ -32,7 +43,40 @@ class LLMConfig(BaseModel):
         return value
 
 
+class ServerConfig(BaseModel):
+    """The Consortium server the harness logs in to, as the REPL client does."""
+
+    model_config = ConfigDict(
+        strict=True,
+        extra="forbid",
+        str_strip_whitespace=True,
+        hide_input_in_errors=True,
+    )
+
+    remote_host: str = Field(min_length=1)
+    remote_port: int = Field(ge=1, le=65535)
+    username: str = Field(min_length=1)
+    password: SecretStr
+
+
 class HarnessConfig(BaseModel):
     model_config = ConfigDict(strict=True, hide_input_in_errors=True)
 
     llm: LLMConfig
+    server: ServerConfig | None = None
+
+
+def load_config(config_path: str | Path) -> HarnessConfig:
+    """Read and validate the harness YAML configuration file."""
+    path = Path(config_path)
+    try:
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError) as exc:
+        raise ModelConfigError(f"Cannot read config file '{path}': {exc}") from exc
+    except yaml.YAMLError as exc:
+        raise ModelConfigError(f"Invalid YAML in config file '{path}'.") from exc
+
+    try:
+        return HarnessConfig.model_validate(config)
+    except ValidationError as exc:
+        raise ModelConfigError(f"Invalid model config '{path}': {exc}") from exc
