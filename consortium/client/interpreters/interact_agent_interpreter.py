@@ -1,12 +1,14 @@
 from argparse import Namespace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from prompt_toolkit import HTML
 from rich.panel import Panel
 from rich.text import Text
 
+from consortium.api.events import EventHandler
 from consortium.api.models.agent_models import AgentModel
-from consortium.client.client_websockets_events_api import EventHandler
+from consortium.api.models.event_models import EventMessageModel
+from consortium.api.models.task_models import TaskModel
 from consortium.client.commands.core_commands.agents import AgentsCommand
 from consortium.client.commands.interact_agent_interpreter_commands import (
     INTERACT_AGENT_INTERPRETER_COMMANDS,
@@ -122,35 +124,38 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
 
     async def _agent_task_completed_event_handler(
         self,
-        event: dict[str, Any],
+        event: EventMessageModel,
     ) -> None:
-        message = event["message"]
-        agent_id = event["data"]["agent_id"]
-        task = event["data"]["task"]
+        message = event.message
+        # The event's data names the agent and carries the completed task.
+        agent_id = event.data["agent_id"]
+        if agent_id != self.agent.agent_id:
+            return
+        task = TaskModel.model_validate(event.data["task"])
 
-        if agent_id == self.agent.agent_id and task["event_log"]["entries"]:
+        if task.event_log.entries:
             print_info(f"{message}")
 
             events_summary_text = Text()
-            for idx, entry in enumerate(task["event_log"]["entries"]):
+            for idx, entry in enumerate(task.event_log.entries):
                 if idx > 0:
                     events_summary_text.append("\n")
-                events_summary_text.append(f"[{entry['sequence']}]", style="dim white")
+                events_summary_text.append(f"[{entry.sequence}]", style="dim white")
                 events_summary_text.append(" ")
                 events_summary_text.append_text(
                     Text.from_markup(
                         format_agent_task_event_type_string_with_color(
-                            event_type_str=entry["event_type"]
+                            event_type_str=entry.event_type
                         ),
                         emoji=False,
                     )
                 )
-                events_summary_text.append(f": {entry['message']}")
+                events_summary_text.append(f": {entry.message}")
 
             console.print(
                 Panel(
                     events_summary_text,
-                    title=f"Events summary ({len(task['event_log']['entries'])}/{task['event_log']['total_count']} entries displayed)",
+                    title=f"Events summary ({len(task.event_log.entries)}/{task.event_log.total_count} entries displayed)",
                     title_align="left",
                     expand=False,
                 )

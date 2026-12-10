@@ -9,7 +9,6 @@ import asyncio
 import json
 import urllib.parse
 from collections.abc import Awaitable, Callable
-from typing import Any
 
 import websockets
 from aiohttp import ClientError
@@ -407,12 +406,6 @@ class WebsocketsEventsAPI:
         except ValidationError as exc:
             raise InvalidServerWebsocketAPIResponseError from exc
 
-    # The single point where an event frame becomes a handler's argument. The REPL's
-    # temporary adapter (`consortium.client.client_websockets_events_api`) overrides it
-    # to pass the frame as JSON until the REPL is migrated to the models.
-    def _handler_argument(self, message: EventMessageModel) -> Any:
-        return message
-
     async def _websocket_message_handler_loop(self) -> None:
         try:
             while True:
@@ -447,7 +440,7 @@ class WebsocketsEventsAPI:
                     if handler not in self._event_handlers.get(message.event_type, ()):
                         continue
                     try:
-                        await handler(self._handler_argument(message))
+                        await handler(message)
                     except asyncio.CancelledError as exc:
                         if asyncio.current_task().cancelling():
                             raise
