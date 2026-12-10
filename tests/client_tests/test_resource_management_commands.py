@@ -7,11 +7,19 @@ import pytest
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 
+from consortium.api.models.repository_models import (
+    ArtifactModel,
+    AssetModel,
+    PayloadModel,
+)
 from consortium.client.commands.core_commands.exit import ExitCommand
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_interpreter import BaseConnectedInterpreter
 from consortium.server.objects.repository_objects import RepositoryDirectory
 from tests.client_tests.conftest import connect_session, typed_input
+from tests.client_tests.wire_payloads import wire_payload
+
+_MODELS = {"asset": AssetModel, "artifact": ArtifactModel, "payload": PayloadModel}
 
 pytestmark = pytest.mark.anyio
 
@@ -176,7 +184,12 @@ async def _completions(interpreter, text: str) -> set[str]:
 async def test_sub_commands_complete_and_info_ids_come_from_the_server(
     session, fake_server, kind, extra_sub_commands, info_takes_verbose
 ):
-    fake_server.respond("GET", f"{_KINDS[kind]}/all", body=[{"resource_id": "r1"}])
+    resource_id = "8e7d6c5b-4a39-4281-9706-f5e4d3c2b103"
+    fake_server.respond(
+        "GET",
+        f"{_KINDS[kind]}/all",
+        body=[wire_payload(_MODELS[kind], resource_id=resource_id)],
+    )
     interpreter = _interpreter(session)
     command = interpreter.commands[kind]
 
@@ -189,7 +202,7 @@ async def test_sub_commands_complete_and_info_ids_come_from_the_server(
         "remove",
         *extra_sub_commands,
     }
-    assert await _completions(interpreter, f"{kind} info ") == {"r1"}
+    assert await _completions(interpreter, f"{kind} info ") == {resource_id}
     assert command.parse_arguments(["download", "r1", "--skip-checksum"]).skip_checksum
     if info_takes_verbose:
         assert command.parse_arguments(["info", "r1", "--verbose"]).verbose

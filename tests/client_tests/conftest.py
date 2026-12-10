@@ -535,4 +535,7 @@ def make_rest_stub(**overrides) -> SimpleNamespace:
         )
     }
     methods.update(overrides)
-    return SimpleNamespace(**methods)
+    stub = SimpleNamespace(**methods)
+    # The REPL adapter's typed view (`RestAPI.typed`): the same stubbed methods.
+    stub.typed = stub
+    return stub
