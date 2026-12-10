@@ -145,7 +145,10 @@ async def test_status_flags_show_only_matching_tasks(
     shown = await _list_tasks(session, terminal, *flags)
 
     assert {label for label in _STATES if _id(label) in shown} == shown_ids
-    assert fake_server.calls("GET", "/tasks/all") == fetches
+    # The request list says which listing was extra or missing if this ever fails.
+    assert fake_server.calls("GET", "/tasks/all") == fetches, fake_server.bodies(
+        "GET", "/tasks/all"
+    )
 
 
 async def test_a_task_that_moves_between_fetches_is_shown_once(
