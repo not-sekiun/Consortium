@@ -20,11 +20,6 @@ class ServerConfigModel(BaseModel):
     # SQLAlchemy async connection string. When None (or when setup fails), falls back
     # to an in-memory aiosqlite database.
     database: str | None = None
-    # TODO: Implement in server and add as an option to config file
-    # load_framework_plugins: bool = True
-    # load_framework_listener_profiles: bool = True
-    # load_framework_agent_profiles: bool = True
-    # load_framework_event_hooks: bool = True
 
     @field_validator("remote_host_whitelist", "remote_host_blacklist", mode="after")
     @classmethod

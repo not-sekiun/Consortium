@@ -28,7 +28,6 @@ Exception hierarchy:
             - [`ExtensionDependsOnInvalidExtensionDependencyError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionDependsOnInvalidExtensionDependencyError]
             - [`ExtensionDependencyCycleError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionDependencyCycleError]
             - [`ConflictingExtensionLabelError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ConflictingExtensionLabelError]
-            - [`ExtensionDependencyNotRunningError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionDependencyNotRunningError]
         - [`ExtensionNotFoundError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionNotFoundError]
         - [`ExtensionDiscoveryFileSystemError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionDiscoveryFileSystemError]
 """
@@ -559,30 +558,6 @@ class ConflictingExtensionLabelError(ExtensionDependencyError):
             extension_str=extension_str,
             label=label,
             conflicting_extension_str=conflicting_extension_str,
-        )
-
-
-class ExtensionDependencyNotRunningError(ExtensionDependencyError):
-    """Raised when an extension dependency required by the extension is present but not currently
-    running during extension dependency resolution.
-    """
-
-    code = "EXTENSION_DEPENDENCY_NOT_RUNNING_ERROR"
-
-    _MESSAGE_TEMPLATE = (
-        "Failed to load the $EXTENSION_TYPE$ '{extension_str}' due to a dependency error. The "
-        "extension dependency '{not_running_dependency}' that the $EXTENSION_TYPE$ depends on "
-        "is installed but not currently running."
-    )
-
-    def __init__(
-        self,
-        extension_str: str,
-        not_running_dependency: str,
-    ):
-        super().__init__(
-            extension_str=extension_str,
-            not_running_dependency=not_running_dependency,
         )
 
 

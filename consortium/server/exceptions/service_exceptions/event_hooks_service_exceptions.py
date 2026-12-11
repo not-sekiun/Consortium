@@ -29,7 +29,6 @@ Exception hierarchy:
             - [`EventHookDependsOnInvalidExtensionDependencyError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.EventHookDependsOnInvalidExtensionDependencyError]
             - [`EventHookDependencyCycleError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.EventHookDependencyCycleError]
             - [`ConflictingEventHookLabelError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.ConflictingEventHookLabelError]
-            - [`ExtensionDependencyNotRunningError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.ExtensionDependencyNotRunningError]
         - [`EventHookOperationError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.EventHookOperationError]
             - [`EventHookSetupError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.EventHookSetupError]
             - [`EventHookTriggerError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.EventHookTriggerError]
@@ -353,17 +352,6 @@ class ConflictingEventHookLabelError(
     """
 
     code = "CONFLICTING_EVENT_HOOK_LABEL_ERROR"
-
-
-class ExtensionDependencyNotRunningError(
-    EventHookDependencyError,
-    ext_excs.ExtensionDependencyNotRunningError,
-):
-    """Raised when an event hook dependency required by the event hook is present but not currently
-    running during event hook dependency resolution.
-    """
-
-    code = "EXTENSION_DEPENDENCY_NOT_RUNNING_ERROR"
 
 
 class EventHookOperationError(EventHooksServiceError):
