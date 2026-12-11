@@ -383,7 +383,7 @@ def _starting_extension(name, steps):
 
 
 @pytest.mark.anyio
-async def test_shutdown_waits_for_every_starting_component_then_stops_it(
+async def test_shutdown_waits_for_every_starting_runnable_then_stops_it(
     server, monkeypatch
 ):
     server, services = server

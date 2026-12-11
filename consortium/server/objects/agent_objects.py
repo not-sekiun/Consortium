@@ -7,9 +7,6 @@ from loguru import logger
 from pydantic import UUID4, BaseModel, JsonValue, ValidationError
 
 from consortium.api.models.enums import AgentStatus
-from consortium.framework._core.components import (
-    State,
-)
 from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityExecutionError,
     AgentCapabilityFatalError,
@@ -18,6 +15,9 @@ from consortium.framework._core.framework_exceptions.agent_capabilities_framewor
 )
 from consortium.framework._core.framework_exceptions.options_framework_exceptions import (
     OptionValueValidationError as OptionValueValidationFrameworkError,
+)
+from consortium.framework._core.runnables import (
+    State,
 )
 from consortium.framework._core.utils import utc_now
 from consortium.framework.agents import BaseAgentCapability, TaskInputMessageModel

@@ -1,19 +1,19 @@
 from consortium.api.models.enums import State
 from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
-    ComponentFatalError,
-    ComponentRuntimeError,
+    RunnableFatalError,
+    RunnableRuntimeError,
 )
 
-# The error types a status can carry. ERRORED carries a ComponentRuntimeError (a failure
-# the component signalled deliberately) and FATAL carries a ComponentFatalError (an
+# The error types a status can carry. ERRORED carries a RunnableRuntimeError (a failure
+# the runnable signalled deliberately) and FATAL carries a RunnableFatalError (an
 # unhandled exception that escaped a life cycle hook), so the stored error's type
-# identifies which of the two terminal failure states the component is in.
-ComponentStatusError = ComponentRuntimeError | ComponentFatalError
+# identifies which of the two terminal failure states the runnable is in.
+RunnableStatusError = RunnableRuntimeError | RunnableFatalError
 
 
 class Status:
     _valid_state_transitions = {
-        # `reset()` can be called on an INITIALIZED component to re-initialize it.
+        # `reset()` can be called on an INITIALIZED runnable to re-initialize it.
         # `reset()` should be idempotent so we allow transitioning from INITIALIZED to
         # INITIALIZED.
         State.INITIALIZED: {State.INITIALIZED, State.STARTED},
@@ -82,14 +82,14 @@ class Status:
                 "message": self.error.message,
                 "detail": self.error.detail,
             }
-            if isinstance(self.error, (ComponentRuntimeError, ComponentFatalError))
+            if isinstance(self.error, (RunnableRuntimeError, RunnableFatalError))
             else None,
         }
 
     def _transition_to_state(
         self,
         new_state: State,
-        error: ComponentStatusError | None = None,
+        error: RunnableStatusError | None = None,
     ):
         if new_state not in self._valid_state_transitions[self.state]:
             raise AssertionError(
@@ -130,8 +130,8 @@ class Status:
     def _transition_to_cancelled(self) -> None:
         self._transition_to_state(new_state=State.CANCELLED)
 
-    def _transition_to_errored(self, error: ComponentRuntimeError) -> None:
+    def _transition_to_errored(self, error: RunnableRuntimeError) -> None:
         self._transition_to_state(new_state=State.ERRORED, error=error)
 
-    def _transition_to_fatal(self, error: ComponentFatalError) -> None:
+    def _transition_to_fatal(self, error: RunnableFatalError) -> None:
         self._transition_to_state(new_state=State.FATAL, error=error)

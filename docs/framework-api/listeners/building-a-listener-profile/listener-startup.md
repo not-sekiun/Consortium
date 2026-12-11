@@ -1,6 +1,6 @@
 # Listener Startup
 
-`BaseListener` is where the network server lives. It inherits from `ComponentLifeCycle`
+`BaseListener` is where the network server lives. It inherits from `RunnableLifeCycle`
 and runs through the same lifecycle hooks as a plugin. The first of those is
 `on_started()`.
 

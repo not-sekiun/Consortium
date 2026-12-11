@@ -203,109 +203,109 @@ class InvalidExtensionDependencyVersionSpecifierError(ExtensionConfigurationErro
         )
 
 
-class ComponentOperationError(ExtensionsFrameworkError):
+class RunnableOperationError(ExtensionsFrameworkError):
     """Base exception for all errors that occur during the operation of a particular
-    component.
+    runnable.
     """
 
-    code = "COMPONENT_OPERATION_ERROR"
+    code = "RUNNABLE_OPERATION_ERROR"
 
     # The lifecycle also runs things that are not extensions (a listener, an agent
-    # generator), so its generic errors keep the word "component".
-    _GENERIC_TYPE = "component"
+    # generator), so its generic errors keep the word "runnable".
+    _GENERIC_TYPE = "runnable"
 
 
-class ComponentStartError(ComponentOperationError):
-    """Raised when a component fails to start during component operation."""
+class RunnableStartError(RunnableOperationError):
+    """Raised when a runnable fails to start during runnable operation."""
 
-    code = "COMPONENT_START_ERROR"
+    code = "RUNNABLE_START_ERROR"
 
-    _MESSAGE_TEMPLATE = "Failed to start the $C_LOWER$ {component_str}. {error_message}"
+    _MESSAGE_TEMPLATE = "Failed to start the $C_LOWER$ {runnable_str}. {error_message}"
 
     def __init__(
         self,
-        component_str: str,
+        runnable_str: str,
         error_message: str,
         detail: dict[str, JsonValue],
     ):
         super().__init__(
-            component_str=component_str,
+            runnable_str=runnable_str,
             error_message=error_message,
             detail=detail,
         )
 
 
-class ComponentRuntimeError(ComponentOperationError):
-    """Raised when a component encounters an unhandled error at runtime during component
+class RunnableRuntimeError(RunnableOperationError):
+    """Raised when a runnable encounters an unhandled error at runtime during runnable
     operation.
     """
 
-    code = "COMPONENT_RUNTIME_ERROR"
+    code = "RUNNABLE_RUNTIME_ERROR"
 
-    _MESSAGE_TEMPLATE = "Failed to run the $C_LOWER$ {component_str}. {error_message}"
+    _MESSAGE_TEMPLATE = "Failed to run the $C_LOWER$ {runnable_str}. {error_message}"
 
     def __init__(
         self,
-        component_str: str,
+        runnable_str: str,
         error_message: str,
         detail: dict[str, JsonValue],
     ):
         super().__init__(
             detail=detail,
-            component_str=component_str,
+            runnable_str=runnable_str,
             error_message=error_message,
         )
 
 
-class ComponentStopError(ComponentOperationError):
-    """Raised when a component fails to stop during component operation."""
+class RunnableStopError(RunnableOperationError):
+    """Raised when a runnable fails to stop during runnable operation."""
 
-    code = "COMPONENT_STOP_ERROR"
+    code = "RUNNABLE_STOP_ERROR"
 
-    _MESSAGE_TEMPLATE = "Failed to stop the $C_LOWER$ {component_str}. {error_message}"
+    _MESSAGE_TEMPLATE = "Failed to stop the $C_LOWER$ {runnable_str}. {error_message}"
 
     def __init__(
         self,
-        component_str: str,
+        runnable_str: str,
         error_message: str,
         detail: dict[str, JsonValue],
     ):
         super().__init__(
             detail=detail,
-            component_str=component_str,
+            runnable_str=runnable_str,
             error_message=error_message,
         )
 
 
-class ComponentFatalError(ComponentOperationError):
-    """Raised when an unhandled exception escapes one of a component's life cycle hooks,
-    terminating the component fatally during component operation.
+class RunnableFatalError(RunnableOperationError):
+    """Raised when an unhandled exception escapes one of a runnable's life cycle hooks,
+    terminating the runnable fatally during runnable operation.
     """
 
-    code = "COMPONENT_FATAL_ERROR"
+    code = "RUNNABLE_FATAL_ERROR"
 
     _MESSAGE_TEMPLATE = (
-        "Failed to {operation} the $C_LOWER$ {component_str}. An unhandled exception "
+        "Failed to {operation} the $C_LOWER$ {runnable_str}. An unhandled exception "
         "was raised. {elaboration}"
     )
 
     def __init__(
         self,
-        component_str: str,
+        runnable_str: str,
         operation: str,
         phase: str,
         underlying_exception: Exception,
     ):
-        # The secondary failure raised by the component's own `on_fatal` handler, when it
+        # The secondary failure raised by the runnable's own `on_fatal` handler, when it
         # has one. It cannot be chained onto `__cause__`: the life cycle raises this error
         # `from` the underlying exception so the traceback that actually killed the
-        # component survives server side, which would overwrite anything chained there.
+        # runnable survives server side, which would overwrite anything chained there.
         self.fatal_hook_error: Exception | None = None
 
         error_type = type(underlying_exception).__name__
         error_message = str(underlying_exception)
         super().__init__(
-            component_str=component_str,
+            runnable_str=runnable_str,
             operation=operation,
             # Rendered the way Python renders an exception on the final line of a
             # traceback. An exception carrying no message renders as its type alone,
@@ -324,51 +324,51 @@ class ComponentFatalError(ComponentOperationError):
         )
 
 
-class ComponentStateError(ExtensionsFrameworkError):
-    """Base exception for all errors that occur due to invalid component status during
-    component operation.
+class RunnableStateError(ExtensionsFrameworkError):
+    """Base exception for all errors that occur due to invalid runnable status during
+    runnable operation.
     """
 
-    code = "COMPONENT_STATE_ERROR"
+    code = "RUNNABLE_STATE_ERROR"
 
-    _GENERIC_TYPE = "component"
+    _GENERIC_TYPE = "runnable"
 
 
-class ComponentNotRunningError(ComponentStateError):
-    """Raised when an operation is attempted on a component that requires the component to
-    already be running but the component is not running.
+class RunnableNotRunningError(RunnableStateError):
+    """Raised when an operation is attempted on a runnable that requires the runnable to
+    already be running but the runnable is not running.
     """
 
-    code = "COMPONENT_NOT_RUNNING_ERROR"
+    code = "RUNNABLE_NOT_RUNNING_ERROR"
 
     _MESSAGE_TEMPLATE = (
-        "Failed to perform the requested operation on the $C_LOWER$ {component_str}. "
+        "Failed to perform the requested operation on the $C_LOWER$ {runnable_str}. "
         "The $C_LOWER$ is not running which conflicts with the operation that was "
         "requested."
     )
 
     def __init__(
         self,
-        component_str: str,
+        runnable_str: str,
     ):
-        super().__init__(component_str=component_str)
+        super().__init__(runnable_str=runnable_str)
 
 
-class ComponentAlreadyRunningError(ComponentStateError):
-    """Raised when an operation is attempted on a component that requires the component to not
-    already be started or running but the component is already started or running.
+class RunnableAlreadyRunningError(RunnableStateError):
+    """Raised when an operation is attempted on a runnable that requires the runnable to not
+    already be started or running but the runnable is already started or running.
     """
 
-    code = "COMPONENT_ALREADY_RUNNING_ERROR"
+    code = "RUNNABLE_ALREADY_RUNNING_ERROR"
 
     _MESSAGE_TEMPLATE = (
-        "Failed to perform the requested operation on the $C_LOWER$ {component_str}. "
+        "Failed to perform the requested operation on the $C_LOWER$ {runnable_str}. "
         "The $C_LOWER$ is already running which conflicts with the operation that was "
         "requested."
     )
 
     def __init__(
         self,
-        component_str: str,
+        runnable_str: str,
     ):
-        super().__init__(component_str=component_str)
+        super().__init__(runnable_str=runnable_str)

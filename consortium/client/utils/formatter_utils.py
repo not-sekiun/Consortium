@@ -86,7 +86,7 @@ def format_listener_state_string_with_color(
     return state_string_to_colored_state_string_map.get(state_str, escape(state_str))
 
 
-# Format the color of agent generator component status strings to be rendered by rich's
+# Format the color of agent generator runnable status strings to be rendered by rich's
 # console. This includes agent generators, and agent generator build steps.
 def format_agent_generator_state_string_with_color(
     state_str: str,

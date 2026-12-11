@@ -3,12 +3,12 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from consortium.framework._core.components import (
-    State,
-)
 from consortium.framework._core.framework_exceptions.agent_generators_framework_exceptions import (
     AgentGeneratorFatalError,
     AgentGeneratorStopError,
+)
+from consortium.framework._core.runnables import (
+    State,
 )
 from consortium.framework.agents import (
     BaseAgentGenerator,

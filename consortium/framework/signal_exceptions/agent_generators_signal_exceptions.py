@@ -1,17 +1,17 @@
-from consortium.framework.signal_exceptions._component_signal_exceptions import (
-    ComponentRuntimeError,
-    ComponentStartError,
-    ComponentStopError,
+from consortium.framework.signal_exceptions._runnable_signal_exceptions import (
+    RunnableRuntimeError,
+    RunnableStartError,
+    RunnableStopError,
 )
 
 
-class AgentGeneratorStartError(ComponentStartError):
+class AgentGeneratorStartError(RunnableStartError):
     """Raise from a start hook to abort starting the agent generator with an error."""
 
 
-class AgentGeneratorBuildStepRuntimeError(ComponentRuntimeError):
+class AgentGeneratorBuildStepRuntimeError(RunnableRuntimeError):
     """Raise from a build step to signal that an error occurred while building the agent."""
 
 
-class AgentGeneratorStopError(ComponentStopError):
+class AgentGeneratorStopError(RunnableStopError):
     """Raise from a stop hook to abort stopping the agent generator with an error."""

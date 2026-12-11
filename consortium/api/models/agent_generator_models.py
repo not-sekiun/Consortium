@@ -6,10 +6,10 @@ from consortium.api.models.agent_template_models import (
     LiveAgentTemplateReferenceModel,
 )
 from consortium.api.models.c2_type_models import AgentTypeModel
-from consortium.api.models.component_models import StatusModel
 from consortium.api.models.enums import State
 from consortium.api.models.error_models import ErrorModel
 from consortium.api.models.event_log_models import EventLogModel
+from consortium.api.models.runnable_models import StatusModel
 
 
 class AgentGeneratorBuildStepStatusModel(BaseModel):

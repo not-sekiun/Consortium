@@ -1,12 +1,4 @@
 from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
-    ComponentAlreadyRunningError,
-    ComponentFatalError,
-    ComponentNotRunningError,
-    ComponentOperationError,
-    ComponentRuntimeError,
-    ComponentStartError,
-    ComponentStateError,
-    ComponentStopError,
     EmptyExtensionLabelError,
     ExtensionConfigurationError,
     ExtensionsFrameworkError,
@@ -16,6 +8,14 @@ from consortium.framework._core.framework_exceptions.extensions_framework_except
     InvalidExtensionVersionError,
     InvalidFrameworkVersionSpecifierError as InvalidExtensionFrameworkVersionSpecifierError,
     MissingExtensionConfigurationParameterError,
+    RunnableAlreadyRunningError,
+    RunnableFatalError,
+    RunnableNotRunningError,
+    RunnableOperationError,
+    RunnableRuntimeError,
+    RunnableStartError,
+    RunnableStateError,
+    RunnableStopError,
 )
 
 
@@ -120,7 +120,7 @@ class InvalidPluginDependencyVersionSpecifierError(
 
 
 class PluginOperationError(
-    ComponentOperationError,
+    RunnableOperationError,
     PluginsFrameworkError,
 ):
     """Base exception for all errors that occur during the operation of a particular
@@ -130,14 +130,14 @@ class PluginOperationError(
     code = "PLUGIN_OPERATION_ERROR"
 
 
-class PluginStartError(ComponentStartError, PluginOperationError):
+class PluginStartError(RunnableStartError, PluginOperationError):
     """Raised when a plugin fails to start during plugin operation."""
 
     code = "PLUGIN_START_ERROR"
 
 
 class PluginRuntimeError(
-    ComponentRuntimeError,
+    RunnableRuntimeError,
     PluginOperationError,
 ):
     """Raised when a plugin encounters an unhandled error at runtime during plugin
@@ -147,13 +147,13 @@ class PluginRuntimeError(
     code = "PLUGIN_RUNTIME_ERROR"
 
 
-class PluginStopError(ComponentStopError, PluginOperationError):
+class PluginStopError(RunnableStopError, PluginOperationError):
     """Raised when a plugin fails to stop during plugin operation."""
 
     code = "PLUGIN_STOP_ERROR"
 
 
-class PluginFatalError(ComponentFatalError, PluginOperationError):
+class PluginFatalError(RunnableFatalError, PluginOperationError):
     """Raised when an unhandled exception escapes one of a plugin's life cycle hooks,
     terminating the plugin fatally during plugin operation.
     """
@@ -162,7 +162,7 @@ class PluginFatalError(ComponentFatalError, PluginOperationError):
 
 
 class PluginStateError(
-    ComponentStateError,
+    RunnableStateError,
     PluginsFrameworkError,
 ):
     """Base exception for all errors that occur due to invalid plugin status during
@@ -173,7 +173,7 @@ class PluginStateError(
 
 
 class PluginNotRunningError(
-    ComponentNotRunningError,
+    RunnableNotRunningError,
     PluginStateError,
 ):
     """Raised when an operation is attempted on a plugin that requires the plugin to
@@ -184,7 +184,7 @@ class PluginNotRunningError(
 
 
 class PluginAlreadyRunningError(
-    ComponentAlreadyRunningError,
+    RunnableAlreadyRunningError,
     PluginStateError,
 ):
     """Raised when an operation is attempted on a plugin that requires the plugin to not

@@ -102,14 +102,14 @@ _agent_capability_validating_function_error = agents_api_exceptions.AgentCapabil
 _listener_already_running_error = (
     listeners_api_exceptions.ListenerAlreadyRunningError.from_consortium_exception(
         consortium_exception=listeners_framework_exceptions.ListenerAlreadyRunningError(
-            component_str="<listener_string>",
+            runnable_str="<listener_string>",
         ),
     )
 )
 _listener_start_error = (
     listeners_api_exceptions.ListenerStartError.from_consortium_exception(
         consortium_exception=listeners_framework_exceptions.ListenerStartError(
-            component_str="<listener_string>",
+            runnable_str="<listener_string>",
             error_message="<error_message>",
             detail={"<key>": "<value>"},
         ),
@@ -118,14 +118,14 @@ _listener_start_error = (
 _listener_not_running_error = (
     listeners_api_exceptions.ListenerNotRunningError.from_consortium_exception(
         consortium_exception=listeners_framework_exceptions.ListenerNotRunningError(
-            component_str="<listener_string>",
+            runnable_str="<listener_string>",
         ),
     )
 )
 _listener_stop_error = (
     listeners_api_exceptions.ListenerStopError.from_consortium_exception(
         consortium_exception=listeners_framework_exceptions.ListenerStopError(
-            component_str="<listener_string>",
+            runnable_str="<listener_string>",
             error_message="<error_message>",
             detail={"<key>": "<value>"},
         ),
@@ -149,24 +149,24 @@ _invalid_listener_parameter_value_error = listeners_api_exceptions.InvalidListen
 # Agent generators.
 _agent_generator_already_running_error = agent_generators_api_exceptions.AgentGeneratorAlreadyRunningError.from_consortium_exception(
     consortium_exception=agent_generators_framework_exceptions.AgentGeneratorAlreadyRunningError(
-        component_str="<agent_generator_str>",
+        runnable_str="<agent_generator_str>",
     ),
 )
 _agent_generator_start_error = agent_generators_api_exceptions.AgentGeneratorStartError.from_consortium_exception(
     consortium_exception=agent_generators_framework_exceptions.AgentGeneratorStartError(
-        component_str="<agent_generator_str>",
+        runnable_str="<agent_generator_str>",
         error_message="<error_message>",
         detail={"<key>": "<value>"},
     ),
 )
 _agent_generator_not_running_error = agent_generators_api_exceptions.AgentGeneratorNotRunningError.from_consortium_exception(
     consortium_exception=agent_generators_framework_exceptions.AgentGeneratorNotRunningError(
-        component_str="<agent_generator_str>",
+        runnable_str="<agent_generator_str>",
     ),
 )
 _agent_generator_stop_error = agent_generators_api_exceptions.AgentGeneratorStopError.from_consortium_exception(
     consortium_exception=agent_generators_framework_exceptions.AgentGeneratorStopError(
-        component_str="<agent_generator_str>",
+        runnable_str="<agent_generator_str>",
         error_message="<error_message>",
         detail={"<key>": "<value>"},
     ),

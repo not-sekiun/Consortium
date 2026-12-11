@@ -6,11 +6,6 @@ from typing import TYPE_CHECKING
 import loguru
 from pydantic import JsonValue
 
-from consortium.framework._core.components import (
-    ComponentLifeCycle,
-    ComponentLifeCycleExceptions,
-    ComponentLifeCyclePhase,
-)
 from consortium.framework._core.event_logging.event_log import EventLog
 from consortium.framework._core.event_logging.event_logger import EventLogger
 from consortium.framework._core.extensions import (
@@ -34,6 +29,11 @@ from consortium.framework._core.framework_exceptions.plugins_framework_exception
     PluginStartError,
     PluginStopError,
 )
+from consortium.framework._core.runnables import (
+    RunnableLifeCycle,
+    RunnableLifeCycleExceptions,
+    RunnableLifeCyclePhase,
+)
 from consortium.framework._core.utils import resolve_extension_filepath
 from consortium.server.models.logging_models import LoggerType
 
@@ -48,7 +48,7 @@ class _PluginMetadataModel(ExtensionMetadataModel):
     autostart: bool = True
 
 
-class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, ComponentLifeCycle):
+class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, RunnableLifeCycle):
     """Base class for implementing custom server plugins in the Consortium framework.
 
     Plugins run as long-lived background extensions alongside the server, performing
@@ -97,8 +97,8 @@ class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, ComponentLifeCycle):
         invalid_dependency_version_specifier=InvalidPluginDependencyVersionSpecifierError,
     )
     # Raise plugin errors directly from the shared lifecycle instead of raising generic
-    # component errors and remapping them here, which would format the message twice.
-    _component_life_cycle_exceptions = ComponentLifeCycleExceptions(
+    # runnable errors and remapping them here, which would format the message twice.
+    _runnable_life_cycle_exceptions = RunnableLifeCycleExceptions(
         start=PluginStartError,
         stop=PluginStopError,
         runtime=PluginRuntimeError,
@@ -228,7 +228,7 @@ class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, ComponentLifeCycle):
     async def on_fatal(
         self,
         exc: Exception,
-        phase: ComponentLifeCyclePhase,
+        phase: RunnableLifeCyclePhase,
     ) -> None:
         """Called when an unhandled exception causes the plugin to terminate fatally.
 
@@ -241,11 +241,11 @@ class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, ComponentLifeCycle):
                 occurred (starting, running, stopping, cancelling, or error handling).
         """
         phase_to_str_map = {
-            ComponentLifeCyclePhase.START: "starting",
-            ComponentLifeCyclePhase.RUNNING: "running",
-            ComponentLifeCyclePhase.STOP: "stopping",
-            ComponentLifeCyclePhase.CANCEL: "being cancelled",
-            ComponentLifeCyclePhase.ERROR: "handling a runtime error",
+            RunnableLifeCyclePhase.START: "starting",
+            RunnableLifeCyclePhase.RUNNING: "running",
+            RunnableLifeCyclePhase.STOP: "stopping",
+            RunnableLifeCyclePhase.CANCEL: "being cancelled",
+            RunnableLifeCyclePhase.ERROR: "handling a runtime error",
         }
         # Pass the exception object rather than a pre-rendered traceback string: it
         # reaches sinks as `record["exception"]`, so a registered sink can walk the
@@ -261,9 +261,9 @@ class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, ComponentLifeCycle):
     # follow the MRO, so the plugin specific `Raises:` entries have to be physically
     # present on this class to be published.
     #
-    # Do NOT reintroduce a try/except here to convert component errors into plugin errors.
+    # Do NOT reintroduce a try/except here to convert runnable errors into plugin errors.
     # The lifecycle already raises the plugin errors directly via
-    # `_component_life_cycle_exceptions`; catching and re-raising would pass an already
+    # `_runnable_life_cycle_exceptions`; catching and re-raising would pass an already
     # formatted message back through a second template and nest the prefix.
 
     async def start(self) -> None:
