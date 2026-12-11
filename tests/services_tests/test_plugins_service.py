@@ -5,6 +5,7 @@ import shutil
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from loguru import logger
 from packaging.requirements import Requirement
 
 from consortium.api.models.enums import State
@@ -148,6 +149,35 @@ def test_discovery_honours_the_enabled_flag(plugins_service):
         directory=_MOCK_PLUGINS
     )
     assert _VALID_LABEL in {plugin.label for plugin in retrieved}
+
+
+@pytest.mark.parametrize("path", ["load", "reload"])
+async def test_a_plugin_inside_another_plugin_is_not_loaded_and_is_warned_about(
+    tmp_plugins_service, plugins_directory, path
+):
+    outer = _write_plugin(plugins_directory / "outer", label="test.outer")
+    inner = _write_plugin(outer / "bundled" / "inner", label="test.inner")
+    # An unrelated file that only shares the manifest's name is not warned about.
+    (outer / "payload").mkdir()
+    (outer / "payload" / "manifest.json").write_text('{"manifest_version": 3}')
+    warnings: list[str] = []
+    sink_id = logger.add(lambda message: warnings.append(str(message)), level="WARNING")
+    try:
+        if path == "load":
+            await tmp_plugins_service.load_framework_plugins()
+        else:
+            await tmp_plugins_service.reload_framework_plugins(timeout=1)
+    finally:
+        logger.remove(sink_id)
+
+    assert [plugin.label for plugin in tmp_plugins_service.get_all_plugins()] == [
+        "test.outer"
+    ]
+    hidden = [warning for warning in warnings if "inside the component" in warning]
+    assert len(hidden) == 1
+    # Quoted, so the outer path is not matched as a prefix of the inner one.
+    assert f"'{inner}'" in hidden[0]
+    assert f"'{outer}'" in hidden[0]
 
 
 async def test_a_loaded_plugin_can_be_found_and_unloaded(plugins_service):

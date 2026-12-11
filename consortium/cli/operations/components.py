@@ -1,6 +1,5 @@
 import importlib
 import json
-import os
 import pathlib
 import sys
 import tomllib
@@ -9,15 +8,12 @@ from typing import Any, Literal
 
 from consortium.cli.operations import manifests
 from consortium.cli.output import CLIOperationError, CLIUsageError
+from consortium.server.component_discovery import (
+    COMPONENT_DIRECTORIES,
+    find_component_manifests,
+)
 from consortium.server.models.component_models import ComponentType
 from consortium.server.utils import rmtree_clearing_readonly
-
-COMPONENT_DIRECTORIES: dict[ComponentType, str] = {
-    "plugin": "plugins",
-    "event-hook": "event_hooks",
-    "listener": "listeners",
-    "agent": "agents",
-}
 
 
 @dataclass
@@ -59,30 +55,10 @@ class ComponentDetails:
 
 
 def find_manifests(directory: pathlib.Path) -> list[pathlib.Path]:
-    if not directory.exists():
-        return []
-    found = []
-
-    def on_error(error: OSError) -> None:
+    try:
+        return find_component_manifests(directory=directory)
+    except OSError as error:
         raise CLIOperationError(str(error)) from error
-
-    for root, directories, files in os.walk(
-        directory, onerror=on_error, followlinks=False
-    ):
-        directories[:] = sorted(
-            name
-            for name in directories
-            if not name.startswith(".")
-            and name != "__pycache__"
-            and not (pathlib.Path(root) / name).is_symlink()
-            and not (pathlib.Path(root) / name).is_junction()
-        )
-        if "manifest.json" in files:
-            found.append(pathlib.Path(root) / "manifest.json")
-            # A component root cannot contain nested components; skip subdirs such as
-            # test fixtures so they are neither discovered nor treated as multi-projects.
-            directories.clear()
-    return sorted(found)
 
 
 def discover_components(

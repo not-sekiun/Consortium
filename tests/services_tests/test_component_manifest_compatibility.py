@@ -1,3 +1,5 @@
+import asyncio
+import io
 import json
 import pathlib
 import shutil
@@ -5,6 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from pydantic import ValidationError
+from rich.console import Console
 
 from consortium.server import server_component_dependency_syncer as syncer
 from consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions import (
@@ -264,3 +267,26 @@ def test_syncer_handles_unknown_category_valid_and_invalid_manifests(tmp_path):
     )
     assert members == {}
     assert len(failures) == 1
+
+
+def test_syncer_aborts_instead_of_syncing_when_components_cannot_be_scanned(
+    monkeypatch,
+):
+
+    output = io.StringIO()
+    monkeypatch.setattr(syncer, "_console", Console(file=output, width=200))
+    monkeypatch.setattr(
+        syncer,
+        "_discover_components",
+        MagicMock(side_effect=PermissionError("Access is denied")),
+    )
+    lock = MagicMock(side_effect=AssertionError("must not sync a partial scan"))
+    monkeypatch.setattr(syncer, "_lock_with_degradation", lock)
+
+    result = asyncio.run(syncer._sync_component_dependencies())
+
+    assert result is syncer._ComponentDependencySyncResult.FAILURE
+    assert "startup aborted" in output.getvalue()
+    assert "Access is denied" in output.getvalue()
+    assert "will start without" not in output.getvalue()
+    lock.assert_not_called()
