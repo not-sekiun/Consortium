@@ -130,7 +130,10 @@ async def test_unload_and_reload(registry, loader):
         _DIRECTORY
     )
 
-    await registry.unload_component_by_component_id(component_id=new.component_id)
+    unloaded = await registry.unload_component_by_component_id(
+        component_id=new.component_id
+    )
+    assert unloaded is new
     assert registry.get_all_components() == []
     with pytest.raises(ComponentNotFoundError):
         await registry.unload_component_by_component_id(component_id=new.component_id)

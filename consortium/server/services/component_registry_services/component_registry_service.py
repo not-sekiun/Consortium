@@ -155,12 +155,13 @@ class ComponentRegistryService[
         self,
         component_id: str | uuid.UUID,
         context: dict | None = None,
-    ) -> None:
+    ) -> Component:
         if context is None:
             context = {}
         component = self.get_component_by_component_id(component_id=component_id)
         await self._component_unload_procedure(component=component, context=context)
         del self._components[str(self._get_component_id(component=component))]
+        return component
 
     async def reload_component_by_component_id(
         self,
