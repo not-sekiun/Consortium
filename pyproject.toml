@@ -69,6 +69,11 @@ members = [
 ]
 
 
+[tool.ruff]
+# Intentionally invalid pyproject.toml used as a test fixture; ruff would
+# otherwise try to parse it as a nested config and abort.
+extend-exclude = ["tests/services_tests/mocks/plugins/mock_plugin_bad_toml"]
+
 [tool.ruff.lint]
 select = [
     "E", # pycodestyle errors
