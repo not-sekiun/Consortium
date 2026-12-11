@@ -19,10 +19,11 @@ from consortium.harness.permissions.tagging import risk
 _READ_ONLY_COMMANDS = frozenset(
     {"ls", "pwd", "whoami", "hostname", "date", "echo", "uname", "id"}
 )
-_SHELL_OPERATORS = re.compile(r"[;&|<>`]|\$\(")
+# A newline separates commands as `;` does.
+_SHELL_OPERATORS = re.compile(r"[;&|<>`\r\n]|\$\(")
 # `rm` aimed at the root or the home directory, or a disk being overwritten.
 _DESTRUCTIVE_COMMANDS = (
-    re.compile(r"\brm\s+(?:-\S+\s+)*(?:/\*?|~/?|\$HOME/?)(?:\s|$)"),
+    re.compile(r"\brm\s+(?:-\S+\s+)*(?:/\*?|~(?:/\*?)?|\$HOME(?:/\*?)?)(?:\s|$)"),
     re.compile(r"\bmkfs(?:\.\w+)?\b"),
     re.compile(r"\bdd\b.*\bof=/dev/"),
     re.compile(r":\(\)\s*\{"),

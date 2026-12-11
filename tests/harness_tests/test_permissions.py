@@ -4,7 +4,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from langchain.messages import ToolMessage
+from langchain.messages import AIMessage, ToolMessage
 from langchain.tools import tool
 
 from consortium.harness.engine import Engine
@@ -118,8 +118,21 @@ def test_tools_tag_their_own_risk():
     assert policy.classify("poke", {"flag": True}).risk is Risk.RISKY
     assert policy.classify("poke", {"flag": False}).risk is Risk.SAFE
     assert policy.classify("untagged", {}).risk is Risk.RISKY
-    # The tag keeps the tool's own metadata.
+    # The tagged tool still works as before.
     assert look.invoke({"target": "x"}) == "x"
+
+
+def test_a_tag_keeps_the_tools_own_metadata():
+    @tool
+    def look(target: str) -> str:
+        """Look."""
+        return target
+
+    look.metadata = {"owner": "tests"}
+    tagged = risk(Risk.SAFE)(look)
+
+    assert tagged.metadata["owner"] == "tests"
+    assert tool_policy([tagged]).classify("look", {}).risk is Risk.SAFE
 
 
 def test_every_simulated_tool_is_tagged():
@@ -136,6 +149,8 @@ def test_every_simulated_tool_is_tagged():
         ("whoami", Risk.SAFE),
         ("ls -la", Risk.SAFE),
         ("ls; rm notes.txt", Risk.RISKY),
+        ("ls\nrm notes.txt", Risk.RISKY),
+        ("echo ok\r\nrm -rf build", Risk.RISKY),
         ("echo hi > notes.txt", Risk.RISKY),
         ("echo $(cat .env)", Risk.RISKY),
         ("rm notes.txt", Risk.RISKY),
@@ -144,6 +159,9 @@ def test_every_simulated_tool_is_tagged():
         ("sudo rm -rf --no-preserve-root /", Risk.FORBIDDEN),
         ("rm -rf ~", Risk.FORBIDDEN),
         ("rm -rf /*", Risk.FORBIDDEN),
+        ("rm -rf ~/*", Risk.FORBIDDEN),
+        ("rm -rf $HOME", Risk.FORBIDDEN),
+        ("rm -rf $HOME/*", Risk.FORBIDDEN),
         ("mkfs.ext4 /dev/sda1", Risk.FORBIDDEN),
         ("dd if=/dev/zero of=/dev/sda", Risk.FORBIDDEN),
     ],
@@ -411,6 +429,86 @@ def test_approving_one_of_two_same_calls_for_the_session_still_asks_about_the_ot
         "error",
         "success",
     ]
+
+
+def test_a_review_cancelled_partway_leaves_no_approval_for_the_session():
+    first = ("run_shell", {"command": "rm a"})
+    engine = _engine(
+        ScriptedModel.replying(
+            tool_calls(first, ("run_shell", {"command": "rm b"})),
+            tool_calls(first),
+            "Done.",
+        )
+    )
+
+    class _ApproveThenCancel(_Reviewer):
+        async def __call__(self, item: ReviewItem) -> ReviewDecision:
+            if self.items:
+                self.items.append(item)
+                raise asyncio.CancelledError
+            return await super().__call__(item)
+
+    with pytest.raises(asyncio.CancelledError):
+        _ask(engine, _ApproveThenCancel(Approve(for_session=True)))
+
+    reviewer = _Reviewer(Reject("No."))
+    _ask(engine, reviewer)
+    assert [dict(item.args) for item in reviewer.items] == [{"command": "rm a"}]
+
+
+def _call(name: str, args: dict[str, Any], call_id: str | None) -> dict[str, Any]:
+    return {"name": name, "args": args, "id": call_id}
+
+
+@pytest.mark.parametrize("call_id", ["", None])
+def test_an_edit_applies_to_a_call_without_an_id(call_id):
+    engine = _engine(
+        ScriptedModel.replying(
+            AIMessage(
+                content="",
+                tool_calls=[_call("run_shell", {"command": "rm -r build"}, call_id)],
+            ),
+            "Cleaned.",
+        )
+    )
+
+    _ask(engine, _Reviewer(Edit({"command": "rm -r build/tmp"})))
+
+    ((status, text),) = _tool_results(engine)
+    assert status == "success"
+    assert text.endswith("(simulated) Ran: rm -r build/tmp")
+
+
+def test_calls_that_share_an_id_are_each_reviewed_and_answered():
+    engine = _engine(
+        ScriptedModel.replying(
+            AIMessage(
+                content="",
+                tool_calls=[
+                    _call("list_files", {"directory": "."}, "dup"),
+                    _call("run_shell", {"command": "rm a"}, "dup"),
+                    _call("run_shell", {"command": "rm b"}, "dup"),
+                ],
+            ),
+            "Done.",
+        )
+    )
+    reviewer = _Reviewer(Edit({"command": "rm a.tmp"}), Reject("Not b."))
+
+    _ask(engine, reviewer)
+
+    results = sorted(_tool_results(engine))
+    assert len(results) == 3
+    assert [status for status, _ in results] == ["error", "success", "success"]
+    texts = [text for _, text in results]
+    # The edit ran once, and only in place of the call it was made for.
+    assert sum(text.endswith("(simulated) Ran: rm a.tmp") for text in texts) == 1
+    assert any(text.startswith("(simulated) .:") for text in texts)
+    assert any("Not b." in text for text in texts)
+    # Every call the model made has its own result in the history.
+    (ai,) = [m for m in engine.history if isinstance(m, AIMessage) and m.tool_calls]
+    answered = {m.tool_call_id for m in engine.history if isinstance(m, ToolMessage)}
+    assert answered == {call["id"] for call in ai.tool_calls}
 
 
 def test_only_the_calls_that_need_approval_are_reviewed():
