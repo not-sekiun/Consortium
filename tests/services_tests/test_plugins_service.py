@@ -1,7 +1,10 @@
 import asyncio
 import json
+import os
 import pathlib
 import shutil
+import sys
+import uuid
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -288,6 +291,106 @@ async def test_framework_plugins_skip_cycles_and_repeated_labels_and_load_the_re
     assert any("'tests.a -> tests.b -> tests.a'" in error for error in errors)
     assert any("'tests.b -> tests.a -> tests.b'" in error for error in errors)
     assert sum("label 'tests.twin'" in error for error in errors) == 2
+
+
+# The plugin reads a value from a helper module next to it, and the helper (a different
+# length each time, so a cached bytecode file is never reused) changes between loads.
+_READS_HELPER = "    from .helper import VALUE as helper_value\n"
+
+
+def _plugin_modules(directory: pathlib.Path) -> set[str]:
+    package = ".".join(directory.relative_to(directory.parents[1]).parts)
+    return {
+        name
+        for name in sys.modules
+        if name == package or name.startswith(package + ".")
+    }
+
+
+@pytest.mark.parametrize("path", ["unload and load", "reload"])
+async def test_loading_a_plugin_again_imports_all_of_its_modules_again(
+    tmp_plugins_service, plugins_directory, path
+):
+    directory = plugins_directory / "with_helper"
+    _write_plugin(directory, "tests.with_helper", _READS_HELPER)
+    (directory / "helper.py").write_text('VALUE = "first"\n', encoding="utf-8")
+    service = tmp_plugins_service
+    if path == "reload":
+        await service.load_framework_plugins()
+        (first,) = service.get_all_plugins()
+    else:
+        first = await service.load_plugin_from_directory(directory=directory)
+    assert first.helper_value == "first"
+
+    (directory / "helper.py").write_text(
+        'VALUE = "the second version"\n', encoding="utf-8"
+    )
+    if path == "reload":
+        await service.reload_framework_plugins(timeout=1)
+        (second,) = service.get_all_plugins()
+    else:
+        await service.unload_plugin_by_plugin_id(plugin_id=first.plugin_id)
+        second = await service.load_plugin_from_directory(directory=directory)
+
+    assert second.helper_value == "the second version"
+    assert first.helper_value == "first"
+
+
+async def test_a_module_imported_from_the_plugin_directory_under_another_name_is_reloaded(
+    tmp_plugins_service, plugins_directory
+):
+    # The plugin puts its own directory on `sys.path` and imports a helper from it as a
+    # top-level module, so the helper's name is not below the plugin's package.
+    helper = f"loose_helper_{uuid.uuid4().hex}"
+    directory = plugins_directory / "loose_helper"
+    _write_plugin(
+        directory,
+        "tests.loose_helper",
+        "    import os as _os\n"
+        "    import sys as _sys\n"
+        "    _sys.path.insert(0, _os.path.dirname(__file__))\n"
+        f"    from {helper} import VALUE as helper_value\n",
+    )
+    helper_file = directory / f"{helper}.py"
+    helper_file.write_text('VALUE = "first"\n', encoding="utf-8")
+    service = tmp_plugins_service
+    try:
+        first = await service.load_plugin_from_directory(directory=directory)
+        await service.unload_plugin_by_plugin_id(plugin_id=first.plugin_id)
+        helper_file.write_text('VALUE = "the second version"\n', encoding="utf-8")
+        second = await service.load_plugin_from_directory(directory=directory)
+
+        assert first.helper_value == "first"
+        assert second.helper_value == "the second version"
+    finally:
+        sys.modules.pop(helper, None)
+        sys.path[:] = [
+            entry
+            for entry in sys.path
+            if os.path.normcase(os.path.abspath(entry))
+            != os.path.normcase(os.path.abspath(directory))
+        ]
+
+
+async def test_a_module_the_plugin_no_longer_imports_is_not_left_loaded(
+    tmp_plugins_service, plugins_directory
+):
+    directory = plugins_directory / "with_helper"
+    _write_plugin(directory, "tests.with_helper", _READS_HELPER)
+    (directory / "helper.py").write_text('VALUE = "first"\n', encoding="utf-8")
+    service = tmp_plugins_service
+    plugin = await service.load_plugin_from_directory(directory=directory)
+    helper = f"{plugins_directory.name}.with_helper.helper"
+    assert _plugin_modules(directory) >= {helper}
+
+    await service.unload_plugin_by_plugin_id(plugin_id=plugin.plugin_id)
+    (directory / "helper.py").unlink()
+    (directory / "plugin.py").unlink()
+    _write_plugin(plugins_directory / "rewritten", "tests.with_helper")
+    shutil.copy(plugins_directory / "rewritten" / "plugin.py", directory / "plugin.py")
+    await service.load_plugin_from_directory(directory=directory)
+
+    assert helper not in _plugin_modules(directory)
 
 
 async def test_reload_replaces_every_plugin_that_unloads_cleanly(

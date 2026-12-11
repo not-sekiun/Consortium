@@ -3,6 +3,7 @@ import contextlib
 import graphlib
 import importlib.metadata
 import json
+import os
 import pathlib
 import sys
 import tomllib
@@ -316,22 +317,27 @@ class ExtensionLoaderService[Extension: ExtensionMetadata]:
             extension_module_path = ".".join(
                 extension_file.relative_to(self._consortium_root).parts
             )[: -len(".py")]
+            extension_package_path = ".".join(
+                extension_directory.relative_to(self._consortium_root).parts
+            )
         except ValueError:
             raise self._extension_exceptions.entry_point_module_not_found(
                 entry_point_module=str(extension_file),
                 extension_directory=str(extension_directory),
             ) from None
 
+        # Import every module of the extension afresh, so that a reload picks up
+        # changes to all of its files, not only to the entry point module.
+        self._evict_extension_modules(
+            extension_directory=extension_directory,
+            extension_package_path=extension_package_path,
+            extension_module_path=extension_module_path,
+        )
+        importlib.invalidate_caches()
+
         # Check for exceptions that occur during import
         try:
-            # Check to see if the module was already imported, if so reload it to get
-            # latest changes.
-            if extension_module_path in sys.modules:
-                extension_module = importlib.reload(
-                    sys.modules[extension_module_path],
-                )
-            else:
-                extension_module = importlib.import_module(extension_module_path)
+            extension_module = importlib.import_module(extension_module_path)
         # Domain framework errors (e.g. a build step overriding a final method) are
         # raised via __init_subclass__ at class definition time, which fires during
         # import. Re-raise them directly so callers receive the precise domain error.
@@ -357,6 +363,50 @@ class ExtensionLoaderService[Extension: ExtensionMetadata]:
                 extension_directory=str(extension_directory),
                 entry_point_module=str(extension_file),
             ) from None
+
+    @staticmethod
+    def _evict_extension_modules(
+        extension_directory: pathlib.Path,
+        extension_package_path: str,
+        extension_module_path: str,
+    ) -> None:
+        # Removes every module imported from the extension's directory from
+        # `sys.modules`: the extension's package and everything below it, and any
+        # module whose file is in the directory but was imported under another name
+        # (for example after the extension put its directory on `sys.path`). Objects
+        # that already hold the old modules keep them. Only the entry point module is
+        # removed when the extension directory is `consortium_root` itself, which has
+        # no package of its own and holds every other module.
+        if not extension_package_path:
+            sys.modules.pop(extension_module_path, None)
+            return
+        directory = os.path.normcase(os.path.abspath(extension_directory))
+
+        def is_in_directory(module: object) -> bool:
+            try:
+                # A namespace package has no file, only its search path.
+                module_paths = [getattr(module, "__file__", None)]
+                module_paths.extend(getattr(module, "__path__", None) or ())
+            except Exception:
+                # An unusual module object, such as a lazy module or one with a
+                # `__getattr__`, is left alone if its paths cannot be read.
+                return False
+            for path in module_paths:
+                if not isinstance(path, str):
+                    continue
+                path = os.path.normcase(os.path.abspath(path))
+                if path == directory or path.startswith(directory + os.sep):
+                    return True
+            return False
+
+        prefix = extension_package_path + "."
+        for module_name, module in list(sys.modules.items()):
+            if (
+                module_name == extension_package_path
+                or module_name.startswith(prefix)
+                or is_in_directory(module)
+            ):
+                del sys.modules[module_name]
 
     @staticmethod
     def _get_extension_framework_version_compatibility(
