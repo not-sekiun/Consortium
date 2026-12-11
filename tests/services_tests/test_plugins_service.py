@@ -21,9 +21,8 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
     PluginNotFoundError,
     PluginStopTimeoutError,
 )
-from consortium.server.services.plugins_service import PluginsService
 from consortium.server.services.release_service import ReleaseService
-from tests.services_tests.conftest import make_app_service
+from tests.services_tests.conftest import build_plugins_service, make_app_service
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
 from tests.services_tests.mocks.plugins.mock_plugin_valid.plugin import Plugin
 
@@ -48,14 +47,14 @@ def _plugins_service(
     plugins_directory: pathlib.Path,
     consortium_root: pathlib.Path = _CONSORTIUM_ROOT,
 ):
-    return PluginsService(
+    return build_plugins_service(
         app_service=make_app_service(),
         plugin_store_service=MagicMock(),
         release_service=release_service,
         paths_service=make_mock_paths_service(
             plugins_directory=plugins_directory, consortium_root=consortium_root
         ),
-        get_extension_services=MagicMock(),
+        extension_services=MagicMock(),
     )
 
 

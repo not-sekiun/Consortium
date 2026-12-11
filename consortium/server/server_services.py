@@ -26,14 +26,26 @@ from consortium.server.services.events_websocket_service import EventsWebsocketS
 from consortium.server.services.extension_loader_services.agent_profile_loader_service import (
     AgentProfileLoaderService,
 )
+from consortium.server.services.extension_loader_services.event_hook_loader_service import (
+    EventHookLoaderService,
+)
 from consortium.server.services.extension_loader_services.listener_profile_loader_service import (
     ListenerProfileLoaderService,
+)
+from consortium.server.services.extension_loader_services.plugin_loader_service import (
+    PluginLoaderService,
 )
 from consortium.server.services.extension_registry_services.agent_profile_registry_service import (
     AgentProfileRegistryService,
 )
+from consortium.server.services.extension_registry_services.event_hook_registry_service import (
+    EventHookRegistryService,
+)
 from consortium.server.services.extension_registry_services.listener_profile_registry_service import (
     ListenerProfileRegistryService,
+)
+from consortium.server.services.extension_registry_services.plugin_registry_service import (
+    PluginRegistryService,
 )
 from consortium.server.services.listener_profiles_service import ListenerProfilesService
 from consortium.server.services.listener_templates_service import (
@@ -213,11 +225,20 @@ def build_server_services(
         authorization_service=authorization_service,
     )
     websocket_tickets_service = WebsocketTicketsService()
-    event_hooks_service = EventHooksService(
-        events_service=events_service,
+    event_hook_loader_service = EventHookLoaderService(
         release_service=release_service,
         paths_service=paths_service,
         get_extension_services=get_extension_services,
+    )
+    event_hook_registry_service = EventHookRegistryService(
+        extension_loader_service=event_hook_loader_service,
+        extension_framework_directory=paths_service.event_hooks_directory,
+        events_service=events_service,
+    )
+    event_hooks_service = EventHooksService(
+        events_service=events_service,
+        paths_service=paths_service,
+        event_hook_registry_service=event_hook_registry_service,
     )
 
     agent_profile_loader_service = AgentProfileLoaderService(
@@ -308,12 +329,24 @@ def build_server_services(
         agents_service=agents_service,
     )
     app_service = AppService(server_config_service=server_config_service)
-    plugins_service = PluginsService(
+    plugin_loader_service = PluginLoaderService(
         app_service=app_service,
         plugin_store_service=plugin_store_service,
         release_service=release_service,
         paths_service=paths_service,
         get_extension_services=get_extension_services,
+    )
+    plugin_registry_service = PluginRegistryService(
+        app_service=app_service,
+        plugin_store_service=plugin_store_service,
+        extension_loader_service=plugin_loader_service,
+        extension_framework_directory=paths_service.plugins_directory,
+    )
+    plugins_service = PluginsService(
+        app_service=app_service,
+        plugin_store_service=plugin_store_service,
+        paths_service=paths_service,
+        plugin_registry_service=plugin_registry_service,
     )
 
     server_services = ServerServices(

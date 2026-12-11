@@ -30,12 +30,12 @@ from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
 from consortium.server.services.app_service import AppService
 from consortium.server.services.plugin_app_service import PluginAppService
-from consortium.server.services.plugins_service import PluginsService
 from consortium.server.services.server_config_service import ServerConfigService
 from consortium.server.utils import (
     JSON_WEB_TOKEN_ALGORITHMS,
     JSON_WEB_TOKEN_SECRET_KEY,
 )
+from tests.services_tests.conftest import build_plugins_service
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
 from tests.services_tests.mocks.plugins.mock_plugin_valid.plugin import Plugin
 
@@ -761,12 +761,12 @@ async def test_prepare_app_resets_all_run_state(app_service, owner):
 
 
 def make_plugins_service(app_service, tmp_path):
-    service = PluginsService(
+    service = build_plugins_service(
         app_service=app_service,
         plugin_store_service=MagicMock(),
         release_service=MagicMock(),
         paths_service=make_mock_paths_service(plugins_directory=tmp_path),
-        get_extension_services=MagicMock(),
+        extension_services=MagicMock(),
     )
     return service
 
@@ -932,7 +932,7 @@ async def test_framework_startup_only_propagates_http_failures(
     owner.on_setup = on_setup
     owner.start = start
     service.get_all_plugins_from_directory = MagicMock(return_value=([owner], [], []))
-    service._plugin_loader_service.resolve_extension_load_order = MagicMock(
+    service._plugin_registry_service.resolve_extension_load_order = MagicMock(
         return_value=([owner], [])
     )
     if failure == "background":
