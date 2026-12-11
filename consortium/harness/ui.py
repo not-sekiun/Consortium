@@ -93,6 +93,9 @@ _STYLE = Style.from_dict(
 class Model(Protocol):
     """What the UI needs from a loaded model: `Engine` provides it."""
 
+    # Whether the last answer's turn replaced older messages with a summary.
+    summarized: bool
+
     async def arun(self, prompt: str, reviewer: Reviewer) -> str: ...
 
     def reset(self) -> None: ...
@@ -425,6 +428,16 @@ class HarnessUI:
             self._report_model_error()
             return
         reply = await self._engine.arun(prompt, self._review)
+        if self._engine.summarized:
+            self._print(
+                [
+                    (
+                        "class:hint",
+                        "The conversation grew long, so its older part was replaced "
+                        "with a summary.",
+                    )
+                ]
+            )
         self._print([("class:marker", f"{self._symbols.bullet} "), ("", reply)])
 
     async def _exit_command(self, arguments: str) -> bool:

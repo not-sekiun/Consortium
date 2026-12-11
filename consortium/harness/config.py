@@ -132,6 +132,27 @@ class PermissionsConfig(BaseModel):
     audit_log: str | None = Field(default="logs", min_length=1)
 
 
+class HistoryConfig(BaseModel):
+    """How long the conversation can grow before its older part is summarized."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+
+    # Once the conversation reaches about this many tokens, the model summarizes its
+    # older part and the summary replaces it. `null` keeps every message.
+    summarize_at_tokens: int | None = Field(default=24_000, ge=1_000)
+    # How much of the most recent conversation is kept word for word, in tokens.
+    keep_tokens: int = Field(default=6_000, ge=1)
+
+    @model_validator(mode="after")
+    def keep_less_than_the_limit(self) -> Self:
+        if (
+            self.summarize_at_tokens is not None
+            and self.keep_tokens >= self.summarize_at_tokens
+        ):
+            raise ValueError("'keep_tokens' must be less than 'summarize_at_tokens'.")
+        return self
+
+
 class HarnessConfig(BaseModel):
     # Unknown keys are refused, so a misspelt `permissions:` is not silently dropped.
     model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
@@ -139,6 +160,7 @@ class HarnessConfig(BaseModel):
     llm: LLMConfig
     server: ServerConfig | None = None
     permissions: PermissionsConfig = Field(default_factory=PermissionsConfig)
+    history: HistoryConfig = Field(default_factory=HistoryConfig)
 
 
 def load_config(config_path: str | Path) -> HarnessConfig:

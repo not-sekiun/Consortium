@@ -158,3 +158,38 @@ def test_eq_may_match_null(tmp_path):
         )
     )
     assert config.permissions.rules[0].when["path"].eq is None
+
+
+def test_the_history_block_is_optional(tmp_path):
+    history = load_config(_write(tmp_path, _LLM)).history
+    assert (history.summarize_at_tokens, history.keep_tokens) == (24_000, 6_000)
+
+
+def test_the_history_limit_can_be_set_or_turned_off(tmp_path):
+    history = load_config(
+        _write(
+            tmp_path,
+            _LLM + "history:\n  summarize_at_tokens: 8000\n  keep_tokens: 2000\n",
+        )
+    ).history
+    assert (history.summarize_at_tokens, history.keep_tokens) == (8_000, 2_000)
+    off = load_config(
+        _write(tmp_path, _LLM + "history:\n  summarize_at_tokens: null\n")
+    )
+    assert off.history.summarize_at_tokens is None
+
+
+@pytest.mark.parametrize(
+    "history",
+    [
+        "  summarize_at_tokens: 500\n",
+        "  summarize_at_tokens: 8000\n  keep_tokens: 8000\n",
+        "  keep_tokens: 0\n",
+        "  summarize_at_tokens: '8000'\n",
+        "  max_tokens: 8000\n",
+    ],
+)
+def test_invalid_history_blocks_are_rejected(tmp_path, history):
+    with pytest.raises(ModelConfigError) as raised:
+        load_config(_write(tmp_path, _LLM + "history:\n" + history))
+    assert "history" in str(raised.value)
