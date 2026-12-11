@@ -9,9 +9,9 @@ from consortium.framework.event_hooks._event import Event
 from consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions import (
     EventHookNotFoundError,
 )
-from consortium.server.services.event_hooks_service import EventHooksService
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.release_service import ReleaseService
+from tests.services_tests.conftest import build_event_hooks_service
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
 
 pytestmark = pytest.mark.anyio
@@ -35,14 +35,14 @@ def _event_hooks_service(
     event_hooks_directory: pathlib.Path,
     consortium_root: pathlib.Path = _CONSORTIUM_ROOT,
 ):
-    return EventHooksService(
+    return build_event_hooks_service(
         events_service=EventsService(),
         release_service=release_service,
         paths_service=make_mock_paths_service(
             event_hooks_directory=event_hooks_directory,
             consortium_root=consortium_root,
         ),
-        get_extension_services=MagicMock(),
+        extension_services=MagicMock(),
     )
 
 

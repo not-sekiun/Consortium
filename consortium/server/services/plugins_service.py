@@ -1,8 +1,6 @@
 import asyncio
 import pathlib
 import uuid
-from collections.abc import Callable
-from typing import TYPE_CHECKING
 
 from loguru import logger
 
@@ -22,23 +20,16 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.services.app_service import AppService
-from consortium.server.services.extension_loader_services.plugin_loader_service import (
-    PluginLoaderService,
-)
 from consortium.server.services.extension_registry_services.plugin_registry_service import (
     PluginRegistryService,
 )
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.plugin_service_binding import bind_plugin_services
 from consortium.server.services.plugin_store_service import PluginStoreService
-from consortium.server.services.release_service import ReleaseService
 from consortium.server.utils import (
     log_and_propagate_error_on_service_method,
     wrap_filesystem_errors,
 )
-
-if TYPE_CHECKING:
-    from consortium.server.server_services import ExtensionServices
 
 
 class PluginsService:
@@ -46,26 +37,13 @@ class PluginsService:
         self,
         app_service: AppService,
         plugin_store_service: PluginStoreService,
-        release_service: ReleaseService,
         paths_service: PathsService,
-        get_extension_services: Callable[[], ExtensionServices],
+        plugin_registry_service: PluginRegistryService,
     ) -> None:
         self._app_service = app_service
         self._plugin_store_service = plugin_store_service
         self._plugins_directory = paths_service.plugins_directory
-        self._plugin_loader_service = PluginLoaderService(
-            app_service=app_service,
-            plugin_store_service=plugin_store_service,
-            release_service=release_service,
-            paths_service=paths_service,
-            get_extension_services=get_extension_services,
-        )
-        self._plugin_registry_service = PluginRegistryService(
-            app_service=app_service,
-            plugin_store_service=plugin_store_service,
-            extension_loader_service=self._plugin_loader_service,
-            extension_framework_directory=self._plugins_directory,
-        )
+        self._plugin_registry_service = plugin_registry_service
         self._restart_plugin_tasks = set()
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
@@ -594,9 +572,8 @@ class PluginsService:
                 )
 
         resolved_ordered_plugins, unresolved_plugins = (
-            self._plugin_loader_service.resolve_extension_load_order(
+            self._plugin_registry_service.resolve_extension_load_order(
                 extensions=retrieved,
-                already_loaded_extensions=self.get_all_plugins(),
             )
         )
         for plugin in unresolved_plugins:
@@ -753,8 +730,10 @@ class PluginsService:
             operation="recursively scan for plugin manifest files",
             path=self._plugins_directory,
         ):
-            plugin_directories = self._plugin_loader_service.find_extension_directories(
-                directory=self._plugins_directory
+            plugin_directories = (
+                self._plugin_registry_service.find_extension_directories(
+                    directory=self._plugins_directory
+                )
             )
         for plugin_directory in plugin_directories:
             plugin_loaded = False

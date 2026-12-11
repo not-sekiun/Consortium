@@ -1,7 +1,5 @@
 import pathlib
 import uuid
-from collections.abc import Callable
-from typing import TYPE_CHECKING
 
 from loguru import logger
 
@@ -18,43 +16,26 @@ from consortium.server.exceptions.service_exceptions.event_hooks_service_excepti
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.services.events_service import EventsService
-from consortium.server.services.extension_loader_services.event_hook_loader_service import (
-    EventHookLoaderService,
-)
 from consortium.server.services.extension_registry_services.event_hook_registry_service import (
     EventHookRegistryService,
 )
 from consortium.server.services.paths_service import PathsService
-from consortium.server.services.release_service import ReleaseService
 from consortium.server.utils import (
     log_and_propagate_error_on_service_method,
     wrap_filesystem_errors,
 )
-
-if TYPE_CHECKING:
-    from consortium.server.server_services import ExtensionServices
 
 
 class EventHooksService:
     def __init__(
         self,
         events_service: EventsService,
-        release_service: ReleaseService,
         paths_service: PathsService,
-        get_extension_services: Callable[[], ExtensionServices],
+        event_hook_registry_service: EventHookRegistryService,
     ) -> None:
         self._event_hooks_directory = paths_service.event_hooks_directory
         self._events_service = events_service
-        self._event_hook_loader_service = EventHookLoaderService(
-            release_service=release_service,
-            paths_service=paths_service,
-            get_extension_services=get_extension_services,
-        )
-        self._event_hook_registry_service = EventHookRegistryService(
-            extension_loader_service=self._event_hook_loader_service,
-            extension_framework_directory=self._event_hooks_directory,
-            events_service=events_service,
-        )
+        self._event_hook_registry_service = event_hook_registry_service
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )

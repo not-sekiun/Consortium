@@ -9,6 +9,20 @@ import pytest
 from consortium.framework.event_hooks import EventType
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.services.app_service import AppService
+from consortium.server.services.event_hooks_service import EventHooksService
+from consortium.server.services.extension_loader_services.event_hook_loader_service import (
+    EventHookLoaderService,
+)
+from consortium.server.services.extension_loader_services.plugin_loader_service import (
+    PluginLoaderService,
+)
+from consortium.server.services.extension_registry_services.event_hook_registry_service import (
+    EventHookRegistryService,
+)
+from consortium.server.services.extension_registry_services.plugin_registry_service import (
+    PluginRegistryService,
+)
+from consortium.server.services.plugins_service import PluginsService
 from consortium.server.services.server_config_service import ServerConfigService
 
 
@@ -59,6 +73,54 @@ def make_app_service() -> AppService:
         server_config_service=ServerConfigService(
             server_config=ServerConfigModel(local_host="127.0.0.1", local_port=0)
         )
+    )
+
+
+# The plugins and event hooks services wired the way `build_server_services` wires them:
+# a loader, a registry over it, and the service over the registry.
+def build_plugins_service(
+    app_service,
+    plugin_store_service,
+    release_service,
+    paths_service,
+    extension_services,
+) -> PluginsService:
+    loader = PluginLoaderService(
+        app_service=app_service,
+        plugin_store_service=plugin_store_service,
+        release_service=release_service,
+        paths_service=paths_service,
+        get_extension_services=extension_services,
+    )
+    return PluginsService(
+        app_service=app_service,
+        plugin_store_service=plugin_store_service,
+        paths_service=paths_service,
+        plugin_registry_service=PluginRegistryService(
+            app_service=app_service,
+            plugin_store_service=plugin_store_service,
+            extension_loader_service=loader,
+            extension_framework_directory=paths_service.plugins_directory,
+        ),
+    )
+
+
+def build_event_hooks_service(
+    events_service, release_service, paths_service, extension_services
+) -> EventHooksService:
+    loader = EventHookLoaderService(
+        release_service=release_service,
+        paths_service=paths_service,
+        get_extension_services=extension_services,
+    )
+    return EventHooksService(
+        events_service=events_service,
+        paths_service=paths_service,
+        event_hook_registry_service=EventHookRegistryService(
+            extension_loader_service=loader,
+            extension_framework_directory=paths_service.event_hooks_directory,
+            events_service=events_service,
+        ),
     )
 
 

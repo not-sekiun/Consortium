@@ -68,6 +68,14 @@ class ExtensionRegistryService[
             ignore_enabled_extension_flag=ignore_enabled_extension_flag,
         )
 
+    def find_extension_directories(
+        self,
+        directory: pathlib.Path,
+    ) -> list[pathlib.Path]:
+        return self._extension_loader_service.find_extension_directories(
+            directory=directory,
+        )
+
     def get_all_extensions_from_directory(
         self,
         directory: pathlib.Path,
