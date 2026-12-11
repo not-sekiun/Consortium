@@ -104,9 +104,10 @@ Companion `config.json`:
 The built-in plugins in `consortium/extensions/plugins/` cover the full range of plugin
 patterns:
 
-- `persistent_listeners/plugin.py` - loads JSON state in `on_started`, blocks on
-  `stop_event` in `on_running`, and serialises live state in `on_stopped`. The canonical
-  example of a plugin that bridges server restarts.
+- `persistent_listeners/plugin.py` - subscribes to `START_SERVER` and `STOP_SERVER` in
+  `on_setup` to restore listeners from a JSON file and save them back, and never runs
+  (`autostart = False`). The canonical example of a plugin that reacts to server events
+  instead of running a loop, and that bridges server restarts.
 
 - `persistent_agent_generators/plugin.py` - the same pattern applied to agent
   generators.

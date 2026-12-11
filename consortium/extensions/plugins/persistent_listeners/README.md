@@ -4,15 +4,18 @@ Saves the listeners that exist when the server shuts down and recreates them on 
 next startup.
 
 - Label: `consortium.plugins.persistent_listeners_plugin`
-- Autostart: yes
+- Autostart: no (it has nothing to run, see below)
 - Enabled by default: yes
 
 ## What it does
 
-On shutdown (`on_stopped`) the plugin walks
-`services.listeners_service.get_all_listeners()` and writes each listener to
-`persistent_listeners.json` in the plugin's root directory, grouped by the label of the
-listener template that created it:
+The plugin subscribes to the server's `STOP_SERVER` and `START_SERVER` events in
+`on_setup()` and unsubscribes in `on_teardown()`.
+
+On `STOP_SERVER`, which the server emits before it stops any listener, the plugin walks
+`services.listeners_service.get_all_listeners()` and writes each listener, and whether it
+is running, to `persistent_listeners.json` in the plugin's root directory, grouped by the
+label of the listener template that created it:
 
 ```json
 {
@@ -27,17 +30,30 @@ listener template that created it:
 }
 ```
 
-On startup (`on_started`) it reads that file back and, for each entry, recreates the
-listener from the matching listener template with the saved name, description and
-parameters. Entries with `"previously_running": true` are also started; the rest are
-only created.
+On `START_SERVER` it reads that file back and, for each entry, recreates the listener
+from the matching listener template with the saved name, description and parameters.
+Entries with `"previously_running": true` are also started; the rest are only created.
 
-A missing file is created as `{}`, and an empty file is treated as no persisted
-listeners. If a listener template with the recorded label no longer exists (renamed or
-removed profile), the entry is skipped with a warning rather than failing startup.
+A missing or empty file means no listeners to restore. Nothing the plugin does on
+`START_SERVER` can stop the server from starting. Each of these is logged and skipped:
 
-`on_running` simply awaits `self.stop_event`. The plugin has to stay in the running
-state for the framework to call `on_stopped`, which is where the file is written.
+- a listener template that no longer exists (renamed or removed profile)
+- an entry that is not an object with all four fields above, `previously_running`
+  being `true` or `false`
+- a listener that fails to be created
+
+A listener that is created but fails to start stays created, so you can start it by hand.
+
+The file is only ever replaced after a restore has finished at this server start. If
+the file cannot be read (invalid JSON, for example), nothing is restored and the file is
+left alone, so you can fix it. The same goes for a startup that fails before
+`START_SERVER` or is cut short during the restore. A failed save is logged and leaves
+the previous file in place. The file is replaced in one step, so a
+crash mid-write never leaves it half-written.
+
+Since everything happens in those event handlers, the plugin does not autostart and
+never runs: it stays `INITIALIZED`. There is no reason to start it, and doing so only
+completes it at once. To turn persistence off, disable the plugin in `manifest.json`.
 
 ## Usage
 
@@ -51,6 +67,10 @@ write `{}` into it.
 
 - The snapshot is taken only during a clean shutdown. If the process is killed, the
   file keeps whatever was written at the previous clean shutdown.
+- Listeners are restored only when the server starts. If the plugin is loaded or
+  reloaded while the server runs, it neither restores nor saves until the next restart.
+  If it is unloaded, the next shutdown saves nothing. Either way the file keeps what was
+  saved before.
 - Listeners are matched by template label, so relabelling a listener template orphans
   its saved entries.
 - Listener parameters are stored verbatim in plaintext JSON. Anything sensitive passed

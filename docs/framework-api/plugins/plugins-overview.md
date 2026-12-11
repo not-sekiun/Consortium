@@ -43,7 +43,9 @@ concurrently with all other server activity. It must not block the event loop.
 
 `autostart = True` (the default) causes the framework to start the plugin automatically
 when the server starts. `autostart = False` leaves the plugin registered but idle; it
-must be started manually through the REST API.
+must be started manually through the REST API. A plugin that only reacts to events it
+subscribes to in `on_setup()` has nothing to run, and uses `autostart = False` so it is
+never started at all.
 
 ```python
 class Plugin(BasePlugin):
@@ -112,8 +114,9 @@ loop; a couple of transitions are omitted from the diagram for clarity:
 ## Real-world examples
 
 - `consortium/extensions/plugins/persistent_listeners/` restores previously running
-  listeners on server restart by reading a JSON file in `on_started`, waiting on
-  `stop_event` in `on_running`, and writing current listener state in `on_stopped`.
+  listeners on server restart. It subscribes to `START_SERVER` (read a JSON file and
+  recreate the listeners) and `STOP_SERVER` (write the current listeners, before the
+  server stops them) in `on_setup`, so it has nothing to run and never starts.
 
 - `consortium/extensions/plugins/debug_console/` launches an interactive REPL in
   `on_started` and runs its prompt loop inside `on_running`, giving operators direct
