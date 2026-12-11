@@ -4,15 +4,18 @@ Saves the agent generators that exist when the server shuts down and recreates t
 the next startup.
 
 - Label: `consortium.plugins.persistent_agent_generators_plugin`
-- Autostart: yes
+- Autostart: no (it has nothing to run, see below)
 - Enabled by default: yes
 
 ## What it does
 
-On shutdown (`on_stopped`) the plugin walks
-`services.agent_generators_service.get_all_agent_generators()` and writes each generator
-to `persistent_agent_generators.json` in the plugin's root directory, grouped by the
-label of the agent template that created it:
+The plugin subscribes to the server's `STOP_SERVER` and `START_SERVER` events in
+`on_setup()` and unsubscribes in `on_teardown()`.
+
+On `STOP_SERVER`, which the server emits before it stops any agent generator, the plugin
+walks `services.agent_generators_service.get_all_agent_generators()` and writes each
+generator to `persistent_agent_generators.json` in the plugin's root directory, grouped
+by the label of the agent template that created it:
 
 ```json
 {
@@ -26,15 +29,26 @@ label of the agent template that created it:
 }
 ```
 
-On startup (`on_started`) it reads that file back and recreates each generator from the
-matching agent template with the saved name, description and parameters.
+On `START_SERVER` it reads that file back and recreates each generator from the matching
+agent template with the saved name, description and parameters.
 
-A missing file is created as `{}`, and an empty file is treated as no persisted
-generators. If an agent template with the recorded label no longer exists (renamed or
-removed profile), the entry is skipped with a warning rather than failing startup.
+A missing or empty file means no generators to restore. Nothing the plugin does on
+`START_SERVER` can stop the server from starting. Each of these is logged and skipped:
 
-`on_running` simply awaits `self.stop_event`. The plugin has to stay in the running
-state for the framework to call `on_stopped`, which is where the file is written.
+- an agent template that no longer exists (renamed or removed profile)
+- an entry that is not an object with all three fields above
+- a generator that fails to be created
+
+The file is only ever replaced after a restore has finished at this server start. If
+the file cannot be read (invalid JSON, for example), nothing is restored and the file is
+left alone, so you can fix it. The same goes for a startup that fails before
+`START_SERVER` or is cut short during the restore. A failed save is logged and leaves
+the previous file in place. The file is replaced in one step, so a
+crash mid-write never leaves it half-written.
+
+Since everything happens in those event handlers, the plugin does not autostart and
+never runs: it stays `INITIALIZED`. There is no reason to start it, and doing so only
+completes it at once. To turn persistence off, disable the plugin in `manifest.json`.
 
 ## Usage
 
@@ -50,6 +64,10 @@ To reset persistence, stop the server and either delete
   tracked. Generators are only recreated, never started.
 - The snapshot is taken only during a clean shutdown. If the process is killed, the
   file keeps whatever was written at the previous clean shutdown.
+- Generators are restored only when the server starts. If the plugin is loaded or
+  reloaded while the server runs, it neither restores nor saves until the next restart.
+  If it is unloaded, the next shutdown saves nothing. Either way the file keeps what was
+  saved before.
 - Generators are matched by template label, so relabelling an agent template orphans its
   saved entries.
 - Generator parameters are stored verbatim in plaintext JSON. Anything sensitive passed

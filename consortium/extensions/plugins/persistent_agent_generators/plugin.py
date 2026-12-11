@@ -1,6 +1,12 @@
 import json
+import pathlib
 
+from consortium.api.models.enums import EventType
 from consortium.framework.plugins import BasePlugin
+from consortium.server.utils import atomic_write_bytes
+
+PERSISTENT_AGENT_GENERATORS_FILE_NAME = "persistent_agent_generators.json"
+_AGENT_GENERATOR_ENTRY_KEYS = frozenset({"name", "description", "parameters"})
 
 
 class Plugin(BasePlugin):
@@ -14,112 +20,171 @@ class Plugin(BasePlugin):
     version = "0.1.0"
     compatible_framework_version = ">=0.1.0a1"
     authors = {"Sekiun (github.com/not-sekiun)"}
-    autostart = True
+    # The agent generators are restored when the server starts and saved when it
+    # begins to stop, through the server's events, so there is nothing to run.
+    autostart = False
 
-    async def on_started(self) -> None:
-        persistent_agent_generators_json_file = (
-            self.root_directory / "persistent_agent_generators.json"
+    @property
+    def persistent_agent_generators_file(self) -> pathlib.Path:
+        return self.root_directory / PERSISTENT_AGENT_GENERATORS_FILE_NAME
+
+    async def on_setup(self) -> None:
+        # Saving replaces the file, so it is done only once a restore has finished at
+        # this server start. Otherwise a startup that fails or is cancelled before or
+        # during the restore, or a file that could not be read, would be overwritten
+        # with no, or only some, generators.
+        self._restore_finished = False
+        events_service = self.services.events_service
+        events_service.register_event_handler_to_event_type(
+            event_type=EventType.START_SERVER,
+            event_handler=self.restore_agent_generators,
         )
-        # Save a reference so the `on_stopped` method can access it
-        self.environment.persistent_agent_generators_json_file = (
-            persistent_agent_generators_json_file
+        # The server emits this before it stops any agent generator.
+        events_service.register_event_handler_to_event_type(
+            event_type=EventType.STOP_SERVER, event_handler=self.save_agent_generators
         )
 
-        if not persistent_agent_generators_json_file.exists():
-            self.event_logger.info(
-                "No persistent agent generators file found. Creating new persistent "
-                f"agent generators file at: {persistent_agent_generators_json_file}",
+    async def on_teardown(self) -> None:
+        events_service = self.services.events_service
+        events_service.deregister_event_handler_from_event_type(
+            event_type=EventType.START_SERVER,
+            event_handler=self.restore_agent_generators,
+        )
+        events_service.deregister_event_handler_from_event_type(
+            event_type=EventType.STOP_SERVER, event_handler=self.save_agent_generators
+        )
+
+    async def restore_agent_generators(self, event: object = None) -> None:
+        """Creates the saved agent generators again.
+
+        Every failure is logged rather than raised, so the server always starts.
+        """
+        try:
+            saved_agent_generators = self._read_saved_agent_generators()
+        except Exception as exc:
+            self.event_logger.error(
+                f"Failed to read the persistent agent generators file "
+                f"{self.persistent_agent_generators_file}, so no agent generator was "
+                f"restored and the file is left as it is for you to fix. "
+                f"{type(exc).__name__}: {exc}"
             )
-            with persistent_agent_generators_json_file.open("w") as file:
-                file.write("{}")
             return
 
-        self.event_logger.info(
-            "Loading persistent agent generators from: "
-            f"{persistent_agent_generators_json_file}",
-        )
-        with persistent_agent_generators_json_file.open("r") as file:
-            content = file.read().strip()
-            # Handle empty file
-            if not content:
+        try:
+            agent_templates = {
+                agent_template.label: agent_template
+                for agent_template in (
+                    self.services.agent_templates_service.get_all_agent_templates()
+                )
+            }
+        except Exception as exc:
+            self.event_logger.error(
+                f"Failed to get the agent templates, so no agent generator was "
+                f"restored. {type(exc).__name__}: {exc}"
+            )
+            return
+        for agent_template_label, agent_generators in saved_agent_generators.items():
+            agent_template = agent_templates.get(agent_template_label)
+            if agent_template is None:
                 self.event_logger.warning(
-                    "Persistent agent generators JSON file is empty. "
-                    "Treating as no persistent generators."
+                    f"No agent template has the label '{agent_template_label}', so "
+                    f"its {len(agent_generators)} saved agent generator(s) were "
+                    "skipped. The agent profile may have been relabelled or removed."
                 )
-                json_data = {}
-            else:
-                json_data = json.loads(content)
-
-        # We refer to each agent template by its label
-        agent_templates = (
-            self.services.agent_templates_service.get_all_agent_templates()
-        )
-        label_to_agent_template_map = {
-            agent_template.label: agent_template for agent_template in agent_templates
-        }
-        for agent_template_label, agent_generators in json_data.items():
+                continue
             for agent_generator_data in agent_generators:
-                if agent_template_label not in label_to_agent_template_map:
-                    self.event_logger.warning(
-                        "No agent template was found with the label "
-                        f"'{agent_template_label}' from the persistent agent generators "
-                        "file. The corresponding agent profile may have been relabelled "
-                        "or removed. Skipping...",
+                try:
+                    self._restore_agent_generator(agent_template, agent_generator_data)
+                except Exception as exc:
+                    self.event_logger.error(
+                        f"Failed to restore an agent generator from agent template "
+                        f"'{agent_template_label}'. {type(exc).__name__}: {exc}"
                     )
-                    continue
-                agent_template = label_to_agent_template_map[agent_template_label]
-                agent_generator_name = agent_generator_data["name"]
-                self.event_logger.success(
-                    f"Creating agent generator '{agent_generator_name}'..."
-                )
-                self.services.agent_generators_service.create_agent_generator_from_agent_template_by_agent_template_id(
-                    agent_template_id=str(agent_template.agent_template_id),
-                    parameters=agent_generator_data["parameters"],
-                    name=agent_generator_data["name"],
-                    description=agent_generator_data["description"],
-                )
+        self._restore_finished = True
 
-    async def on_running(self) -> None:
-        # TODO: If a plugin does not define a asynchronously blocking
-        #  `on_running` function it is not counted as running because it
-        #  immediately exits. Therefore the `on_stopped` method won't be called.
-        #  Hence, we need to asynchronously block in this method for the plugin to be
-        #  considered as "running". Maybe fix this behaviour?
-        await self.stop_event.wait()
+    async def save_agent_generators(self, event: object = None) -> None:
+        """Writes every agent generator to the persistent file.
 
-    async def on_stopped(self) -> None:
-        persistent_agent_generators_json_file = (
-            self.environment.persistent_agent_generators_json_file
-        )
-        persistent_agent_generators_json_data = {}
-        for (
-            agent_generator
-        ) in self.services.agent_generators_service.get_all_agent_generators():
-            if (
-                str(agent_generator.creating_agent_template.label)
-                not in persistent_agent_generators_json_data
-            ):
-                persistent_agent_generators_json_data[
-                    str(agent_generator.creating_agent_template.label)
-                ] = []
-            persistent_agent_generators_json_data[
-                str(agent_generator.creating_agent_template.label)
-            ].append(
-                {
-                    "name": agent_generator.name,
-                    "description": agent_generator.description,
-                    "parameters": agent_generator.parameters,
-                },
-            )
-
-        if not persistent_agent_generators_json_file.exists():
+        A failure is logged rather than raised, and leaves the file as it was.
+        """
+        if not self._restore_finished:
             self.event_logger.warning(
-                "No persistent agent generators file found even after plugin was "
-                "started. Creating new persistent agent generators file at: "
-                f"{persistent_agent_generators_json_file}",
+                f"The agent generators were not restored from "
+                f"{self.persistent_agent_generators_file} at this server start, so "
+                "they are not saved over it."
             )
-            with persistent_agent_generators_json_file.open("w") as file:
-                file.write("{}")
+            return
+        saved_agent_generators: dict[str, list[dict]] = {}
+        try:
+            for (
+                agent_generator
+            ) in self.services.agent_generators_service.get_all_agent_generators():
+                saved_agent_generators.setdefault(
+                    str(agent_generator.creating_agent_template.label), []
+                ).append(
+                    {
+                        "name": agent_generator.name,
+                        "description": agent_generator.description,
+                        "parameters": agent_generator.parameters,
+                    }
+                )
+            atomic_write_bytes(
+                self.persistent_agent_generators_file,
+                json.dumps(saved_agent_generators, indent=4).encode(),
+            )
+        except Exception as exc:
+            self.event_logger.error(
+                f"Failed to save the agent generators to "
+                f"{self.persistent_agent_generators_file}. "
+                f"{type(exc).__name__}: {exc}"
+            )
+            return
+        self.event_logger.success(
+            f"Saved {sum(map(len, saved_agent_generators.values()))} agent "
+            f"generator(s) to {self.persistent_agent_generators_file}"
+        )
 
-        with persistent_agent_generators_json_file.open("w") as file:
-            file.write(json.dumps(persistent_agent_generators_json_data))
+    def _read_saved_agent_generators(self) -> dict[str, list[dict]]:
+        if not self.persistent_agent_generators_file.exists():
+            self.event_logger.info(
+                f"No persistent agent generators file at "
+                f"{self.persistent_agent_generators_file}, so there are no agent "
+                "generators to restore."
+            )
+            return {}
+        content = self.persistent_agent_generators_file.read_text(
+            encoding="utf-8"
+        ).strip()
+        if not content:
+            self.event_logger.warning(
+                "The persistent agent generators file is empty. Treating it as no "
+                "agent generators."
+            )
+            return {}
+        saved_agent_generators = json.loads(content)
+        if not isinstance(saved_agent_generators, dict) or not all(
+            isinstance(agent_generators, list)
+            for agent_generators in saved_agent_generators.values()
+        ):
+            raise ValueError(
+                "expected an object mapping agent template labels to lists"
+            )
+        return saved_agent_generators
+
+    def _restore_agent_generator(
+        self, agent_template, agent_generator_data: object
+    ) -> None:
+        # Checked before anything is created, so a bad entry leaves nothing behind.
+        if not isinstance(agent_generator_data, dict):
+            raise ValueError("expected an object for each saved agent generator")
+        if missing_keys := _AGENT_GENERATOR_ENTRY_KEYS - agent_generator_data.keys():
+            raise ValueError(
+                f"the saved agent generator has no {', '.join(sorted(missing_keys))}"
+            )
+        agent_generator = self.services.agent_generators_service.create_agent_generator_from_agent_template_by_agent_template_id(
+            agent_template_id=str(agent_template.agent_template_id),
+            parameters=agent_generator_data["parameters"],
+            name=agent_generator_data["name"],
+            description=agent_generator_data["description"],
+        )
+        self.event_logger.success(f"Created agent generator '{agent_generator.name}'.")

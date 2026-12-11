@@ -63,8 +63,8 @@ async def on_fatal(self, exc: Exception, phase: ComponentLifeCyclePhase) -> None
 ```
 
 The values of `ComponentLifeCyclePhase` are `START`, `RUNNING`, `STOP`,
-`CANCEL`, and `ERROR` (fatal during `on_errored`). The `persistent_listeners` plugin
-delegates entirely to the default `on_fatal` implementation from `BasePlugin`, which
+`CANCEL`, and `ERROR` (fatal during `on_errored`). None of the built-in plugins
+override it: they rely on the default `on_fatal` implementation from `BasePlugin`, which
 logs the full traceback. Override it only when you need behaviour beyond logging.
 
 Continue to [Plugin Conventions](plugin-conventions.md) for guidance on structuring
