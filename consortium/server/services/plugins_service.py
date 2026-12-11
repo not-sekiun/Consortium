@@ -763,25 +763,26 @@ class PluginsService:
             operation="recursively scan for plugin manifest files",
             path=self._plugins_directory,
         ):
-            for path in self._plugins_directory.rglob("*"):
-                if path.name != "manifest.json":
-                    continue
-                plugin_loaded = False
-                for plugin in self.get_all_plugins():
-                    # root_directory is the entry point module's folder, which is the
-                    # manifest folder or a subpackage below it.
-                    if plugin.root_directory.is_relative_to(path.parent):
-                        plugin_loaded = True
-                        break
-                if not plugin_loaded:
-                    load_plugin_tasks.append(
-                        asyncio.create_task(
-                            self.load_plugin_from_directory(
-                                directory=path.parent,
-                                ignore_enabled_flag=ignore_enabled_flag,
-                            ),
+            plugin_directories = self._plugin_loader_service.find_component_directories(
+                directory=self._plugins_directory
+            )
+        for plugin_directory in plugin_directories:
+            plugin_loaded = False
+            for plugin in self.get_all_plugins():
+                # root_directory is the entry point module's folder, which is the
+                # manifest folder or a subpackage below it.
+                if plugin.root_directory.is_relative_to(plugin_directory):
+                    plugin_loaded = True
+                    break
+            if not plugin_loaded:
+                load_plugin_tasks.append(
+                    asyncio.create_task(
+                        self.load_plugin_from_directory(
+                            directory=plugin_directory,
+                            ignore_enabled_flag=ignore_enabled_flag,
                         ),
-                    )
+                    ),
+                )
         load_plugin_tasks_results = await asyncio.gather(
             *load_plugin_tasks,
             return_exceptions=True,

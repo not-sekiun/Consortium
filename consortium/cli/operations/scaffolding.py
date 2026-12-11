@@ -4,13 +4,13 @@ import re
 import subprocess
 from dataclasses import dataclass
 
-from consortium.cli.operations.components import COMPONENT_DIRECTORIES
 from consortium.cli.operations.installation import (
     stage_and_place_directory,
     validate_destination_name,
 )
 from consortium.cli.operations.manifests import write_manifest
 from consortium.cli.output import CLIOperationError, CLIUsageError
+from consortium.server.component_discovery import COMPONENT_DIRECTORIES
 from consortium.server.exceptions.service_exceptions.release_service_exceptions import (
     ReleaseServiceError,
 )

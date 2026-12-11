@@ -10,11 +10,17 @@ from typing import TYPE_CHECKING, Any
 
 import packaging.requirements as requirements
 import packaging.version as version
+from loguru import logger
 from pydantic import ValidationError
 
 from consortium.framework._core.components import ComponentMetadata
 from consortium.framework._core.framework_exceptions.components_framework_exceptions import (
     ComponentConfigurationError,
+)
+from consortium.server.component_discovery import (
+    MANIFEST_FILE_NAME,
+    find_component_manifests,
+    find_hidden_component_manifests,
 )
 from consortium.server.exceptions.service_exceptions.components_service_exceptions import (
     ComponentAlreadyRegisteredError,
@@ -42,6 +48,7 @@ from consortium.server.models.component_models import (
     ComponentManifestModel,
     ComponentType,
 )
+from consortium.server.models.logging_models import LoggerType
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.release_service import ReleaseService
 from consortium.server.utils import format_validation_error
@@ -134,12 +141,16 @@ class ComponentLoaderService[Component: ComponentMetadata]:
         self._consortium_root = paths_service.consortium_root
         self._release = release_service.release
         self._get_component_services = get_component_services
+        self._logger = logger.bind(
+            logger_name=type(self).__name__,
+            logger_type=LoggerType.SERVICE_LOGGER,
+        )
 
     @staticmethod
     def _get_manifest_json_file_path(
         component_directory: pathlib.Path,
     ) -> pathlib.Path:
-        return component_directory / "manifest.json"
+        return component_directory / MANIFEST_FILE_NAME
 
     def _validate_manifest_json_file(
         self,
@@ -448,6 +459,35 @@ class ComponentLoaderService[Component: ComponentMetadata]:
             component_object=component_object,
         )
 
+    def find_component_directories(
+        self,
+        directory: pathlib.Path,
+    ) -> list[pathlib.Path]:
+        """Finds the root directory of every component under a directory.
+
+        Warns about each component hidden inside another component's directory, which
+        discovery never loads.
+
+        Raises:
+            OSError: If `directory`, or a directory under it, cannot be read.
+        """
+        component_directories = [
+            manifest_path.parent
+            for manifest_path in find_component_manifests(directory=directory)
+        ]
+        for component_directory in component_directories:
+            for hidden_manifest_path in find_hidden_component_manifests(
+                component_directory=component_directory
+            ):
+                self._logger.warning(
+                    "Did not load the component at '{}' because it is inside the "
+                    "component at '{}', and nothing inside a component is loaded as a "
+                    "component of its own. Move it out of that directory to load it.",
+                    str(hidden_manifest_path.parent),
+                    str(component_directory),
+                )
+        return component_directories
+
     def get_all_components_from_directory(
         self,
         directory: pathlib.Path,
@@ -457,13 +497,7 @@ class ComponentLoaderService[Component: ComponentMetadata]:
         list[pathlib.Path],
         list[tuple[pathlib.Path, ComponentLoadingError]],
     ]:
-        # Recursively search through the directory to find all component project
-        # folders and returns them.
-        component_directory_paths = []
-        for path in directory.rglob("*"):
-            if path.name != "manifest.json":
-                continue
-            component_directory_paths.append(path.parent)
+        component_directory_paths = self.find_component_directories(directory=directory)
         retrieved_components = []
         skipped_components = []
         errored_components = []

@@ -19,6 +19,10 @@ from rich.panel import Panel
 from rich.text import Text
 from tomlkit.exceptions import ParseError
 
+from consortium.server.component_discovery import (
+    COMPONENT_DIRECTORIES,
+    find_component_manifests,
+)
 from consortium.server.models.component_models import (
     ComponentManifestModel,
     ComponentType,
@@ -41,10 +45,8 @@ _ATTRIBUTABLE_UV_ERROR_MARKERS = (
 )
 
 _COMPONENT_TYPES_BY_DIRECTORY: dict[str, ComponentType] = {
-    "plugins": "plugin",
-    "event_hooks": "event-hook",
-    "listeners": "listener",
-    "agents": "agent",
+    directory: component_type
+    for component_type, directory in COMPONENT_DIRECTORIES.items()
 }
 
 _MAX_FAILURE_DETAIL_CHARS = 1200
@@ -242,7 +244,7 @@ def _discover_components(
     name_to_member_map: dict[str, str] = {}
     failures: list[_ComponentSyncFailure] = []
 
-    for manifest_path in sorted(components_path.glob("**/manifest.json")):
+    for manifest_path in find_component_manifests(directory=components_path):
         component_dir = manifest_path.parent
         member = component_dir.relative_to(consortium_root_path).as_posix()
 
@@ -530,10 +532,16 @@ async def _sync_component_dependencies() -> _ComponentDependencySyncResult:
     if pyproject_toml_data is None:
         return _ComponentDependencySyncResult.FAILURE
 
-    name_to_member_map, failures = _discover_components(
-        components_path=components_path,
-        consortium_root_path=consortium_root_path,
-    )
+    try:
+        name_to_member_map, failures = _discover_components(
+            components_path=components_path,
+            consortium_root_path=consortium_root_path,
+        )
+    except OSError as exc:
+        # Syncing on a partial scan would drop the unreadable components from the
+        # workspace, so stop instead.
+        _fatal(message="Cannot scan the components directory", uv_output=str(exc))
+        return _ComponentDependencySyncResult.FAILURE
 
     # chdir to repository root to run uv commands against it, in case the server was
     # started from a different directory

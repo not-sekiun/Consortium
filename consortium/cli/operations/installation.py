@@ -15,7 +15,6 @@ from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 
 from consortium.cli.operations.components import (
-    COMPONENT_DIRECTORIES,
     BatchResult,
     ItemFailure,
     ItemSuccess,
@@ -23,6 +22,7 @@ from consortium.cli.operations.components import (
 )
 from consortium.cli.operations.manifests import read_manifest
 from consortium.cli.output import CLIOperationError, CLIUsageError
+from consortium.server.component_discovery import COMPONENT_DIRECTORIES
 from consortium.server.models.component_models import ComponentType
 
 INSTALL_IGNORE = (
