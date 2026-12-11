@@ -20,7 +20,7 @@ Update the framework automatically? [y/N]:
 
 Answering yes runs three blocking steps, in order:
 
-1. `chdir` to `services.consortium_paths_service.consortium_root`
+1. `chdir` to `services.paths_service.consortium_root`
 2. `git pull`
 3. `uv sync`
 
