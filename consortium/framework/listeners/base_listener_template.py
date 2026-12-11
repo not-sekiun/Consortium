@@ -115,7 +115,6 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
         cls.root_directory = pathlib.Path(
             resolve_extension_filepath(cls),
         ).parents[0]
-        cls.registered_compatible_agent_types = set()
 
         cls._validate_metadata()
 
@@ -165,7 +164,6 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
             f"extension_dependencies={self.extension_dependencies!r}, "
             f"listener={self.listener!r}, "
             f"listener_type={self.listener_type!r}, "
-            f"registered_compatible_agent_types={self.registered_compatible_agent_types!r}, "
             f"options={options_string}, "
             f"validating_function={self.validating_function!r}"
             f")"
@@ -310,6 +308,26 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
         listener._services = self._services
         return listener
 
+    def listener_type_to_json(self) -> dict[str, JsonValue]:
+        """Serialize this template's listener type with the agent types compatible with it.
+
+        The compatible agent types are worked out from the agent profiles loaded at the
+        time of the call, so they follow agent profiles as they are loaded and unloaded.
+        Listeners serialize their listener type through their creating template.
+
+        Returns:
+            A dictionary containing the listener type name and the names of the loaded
+            agent types compatible with it.
+        """
+        return {
+            **self.listener_type.to_json(),
+            "registered_compatible_agent_types": (
+                self.services.c2_types_service.get_compatible_agent_type_names(
+                    listener_type_name=self.listener_type.name,
+                )
+            ),
+        }
+
     def to_json(self) -> dict[str, JsonValue]:
         """Serialize the listener template's full metadata to a JSON-compatible dictionary.
 
@@ -328,7 +346,7 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
             "authors": list(self.authors),
             "extension_dependencies": list(map(str, self.extension_dependencies)),
             "third_party_dependencies": list(map(str, self.third_party_dependencies)),
-            "listener_type": self.listener_type.to_json(),
+            "listener_type": self.listener_type_to_json(),
             "options": {
                 name: option.to_json() for name, option in self.options.items()
             },

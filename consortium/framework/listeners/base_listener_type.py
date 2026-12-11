@@ -25,16 +25,11 @@ class BaseListenerType:
 
     Attributes:
         name: Unique identifier for this listener type. Required and must be non-empty.
-        registered_compatible_agent_types: Agent type names that have been registered
-            as compatible with this listener type at runtime.
     """
 
     name: str
-    registered_compatible_agent_types: set[str]
 
     def __init_subclass__(cls, **kwargs):
-        cls.registered_compatible_agent_types = set()
-
         try:
             _BaseListenerTypeModel(
                 name=cls.name,
@@ -65,23 +60,16 @@ class BaseListenerType:
         return f"'{self.name}'"
 
     def __repr__(self) -> str:
-        return (
-            f"ListenerType("
-            f"name={self.name!r}, "
-            f"registered_compatible_agent_types={self.registered_compatible_agent_types!r}"
-            f")"
-        )
+        return f"ListenerType(name={self.name!r})"
 
     def to_json(self) -> dict[str, JsonValue]:
         """Serialize the listener type to a JSON-compatible dictionary.
 
+        The compatible agent types depend on which agent profiles are loaded, so they
+        are not part of the listener type; `BaseListenerTemplate.listener_type_to_json`
+        adds them.
+
         Returns:
-            A dictionary containing the listener type name and the set of agent type
-            names that are registered as compatible with this listener type.
+            A dictionary containing the listener type name.
         """
-        return {
-            "name": self.name,
-            "registered_compatible_agent_types": list(
-                self.registered_compatible_agent_types
-            ),
-        }
+        return {"name": self.name}

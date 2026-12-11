@@ -7,7 +7,6 @@ from consortium.server.exceptions.service_exceptions.c2_types_service_exceptions
     ListenerTypeNotFoundError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.objects.c2_profile_objects import ListenerProfile
 from consortium.server.services.extension_registry_services.agent_profile_registry_service import (
     AgentProfileRegistryService,
 )
@@ -163,42 +162,39 @@ class C2TypesService:
         return compatible_listener_types
 
     @log_and_propagate_error_on_service_method
-    def get_registered_compatible_agent_types_from_listener_type_name(
-        self, listener_type_name: str
-    ) -> list[str]:
-        """Returns the names of all registered agent types compatible with the
-        specified listener type.
+    def get_compatible_agent_type_names(self, listener_type_name: str) -> list[str]:
+        """Returns the names of the loaded agent types compatible with the specified
+        listener type.
 
-        This is the reverse index of
-        `get_compatible_listener_types_from_agent_type_name` and reflects which
-        agent types have declared compatibility with the given listener type and
-        are currently registered.
+        This is the reverse of `get_compatible_listener_types_from_agent_type_name`. It
+        is worked out from the agent profiles loaded at the time of the call: an agent
+        type is compatible when the template of a loaded agent profile with that agent
+        type declares the listener type in its `compatible_listener_types`.
 
         Args:
             listener_type_name: The name of the listener type to look up.
 
         Returns:
-            A deduplicated list of compatible registered agent type names. Empty if
-            the listener type is not registered or has no compatible agent types
-            registered.
+            A deduplicated list of compatible agent type names, in agent profile load
+            order. Empty if no loaded agent profile declares the listener type
+            compatible.
         """
-        compatible_agent_types = []
-        for (
-            listener_profile
-        ) in self._listener_profile_registry_service.get_all_extensions():
-            if str(listener_profile.listener_type.name) == listener_type_name:
-                for (
-                    agent_type
-                ) in listener_profile.listener_type.registered_compatible_agent_types:
-                    if agent_type not in compatible_agent_types:
-                        compatible_agent_types.append(agent_type)
+        compatible_agent_type_names = []
+        for agent_profile in self._agent_profile_registry_service.get_all_extensions():
+            agent_type_name = agent_profile.agent_type.name
+            if (
+                listener_type_name
+                in agent_profile.agent_template.compatible_listener_types
+                and agent_type_name not in compatible_agent_type_names
+            ):
+                compatible_agent_type_names.append(agent_type_name)
         self._logger.debug(
-            "Retrieved registered compatible agent types from listener type '{}'"
+            "Retrieved compatible agent types of listener type '{}'"
             " ({} compatible agent type(s) retrieved)",
             listener_type_name,
-            len(compatible_agent_types),
+            len(compatible_agent_type_names),
         )
-        return compatible_agent_types
+        return compatible_agent_type_names
 
     @log_and_propagate_error_on_service_method
     def is_agent_type_registered(self, agent_type_name: str) -> bool:
@@ -298,23 +294,3 @@ class C2TypesService:
                 listener_type_name,
             )
             return False
-
-    def _resolve_registered_compatible_agent_types_for_listener_profiles(
-        self, *listener_profiles: ListenerProfile
-    ) -> None:
-        if not listener_profiles:
-            listener_profiles = (
-                self._listener_profile_registry_service.get_all_extensions()
-            )
-
-        # `registered_compatible_agent_types` for each listener type is a reverse index
-        # of the `compatible_listener_types` for each agent type.
-        for agent_profile in self._agent_profile_registry_service.get_all_extensions():
-            for listener_profile in listener_profiles:
-                if (
-                    listener_profile.listener_type.name
-                    in agent_profile.agent_template.compatible_listener_types
-                ):
-                    listener_profile.listener_type.registered_compatible_agent_types.add(
-                        agent_profile.agent_type.name
-                    )

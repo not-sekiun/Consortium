@@ -31,8 +31,10 @@ class AgentTemplate(BaseAgentTemplate):
     compatible_listener_types = {"tcp_json"}
 ```
 
-At load time the framework populates `ListenerType.registered_compatible_agent_types`
-with every agent type that named this listener as compatible. This set is managed
-entirely by the framework; do not write to it manually.
+Each listener and listener template the server sends to clients lists, under
+`listener_type.registered_compatible_agent_types`, the loaded agent types whose templates
+name this listener type as compatible. The server works this list out from the agent
+profiles loaded each time it sends one, so it follows agent profiles as they are loaded
+and unloaded.
 
 Continue to [ListenerTemplate](listener-template.md) to declare the configuration schema.

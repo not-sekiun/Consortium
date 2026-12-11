@@ -1,7 +1,6 @@
 import pathlib
 import shutil
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -48,10 +47,10 @@ _SECOND_AGENT_LABEL = "consortium.agents.mock_2"
 _LISTENER_TYPE = "mock_consortium_1"
 
 # The agent and listener profile services wired as the server wires them: real loaders
-# and registries sharing one C2TypesService. The profiles are copies of the API suite's
-# mocks written into a temporary root, so each test imports fresh classes (a listener
-# type's registered compatible agent types live on its class), and the agent's template
-# is edited to declare the listener's type compatible.
+# and registries sharing one C2TypesService, which is also what loaded templates reach
+# through `services`. The profiles are copies of the API suite's mocks written into a
+# temporary root, so each test imports fresh classes, and the agent's template is edited
+# to declare the listener's type compatible.
 
 
 @pytest.fixture
@@ -76,12 +75,13 @@ def c2(extension_directory):
         agents_directory=extension_directory,
         listeners_directory=extension_directory,
     )
+    extension_services = SimpleNamespace()
     loader_arguments = {
         "release_service": ReleaseService(
             release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
         ),
         "paths_service": paths_service,
-        "get_extension_services": MagicMock(),
+        "get_extension_services": lambda: extension_services,
     }
     agent_registry = AgentProfileRegistryService(
         extension_loader_service=AgentProfileLoaderService(**loader_arguments),
@@ -95,17 +95,18 @@ def c2(extension_directory):
         listener_profile_registry_service=listener_registry,
         agent_profile_registry_service=agent_registry,
     )
+    extension_services.c2_types_service = c2_types
+    # A listener lists its connected agents when serialized; there are none here.
+    extension_services.agents_service = SimpleNamespace(get_all_agents=lambda: [])
     return SimpleNamespace(
         types=c2_types,
         agents=AgentProfilesService(
             paths_service=paths_service,
             agent_profile_registry_service=agent_registry,
-            c2_types_service=c2_types,
         ),
         listeners=ListenerProfilesService(
             paths_service=paths_service,
             listener_profile_registry_service=listener_registry,
-            c2_types_service=c2_types,
         ),
         root=extension_directory,
         agent_directory=agent_directory,
@@ -126,15 +127,11 @@ async def _load_listener(c2):
 
 
 def _compatible_agent_types(c2) -> list[str]:
-    return c2.types.get_registered_compatible_agent_types_from_listener_type_name(
-        listener_type_name=_LISTENER_TYPE
-    )
+    return c2.types.get_compatible_agent_type_names(listener_type_name=_LISTENER_TYPE)
 
 
 @pytest.mark.parametrize("listener_first", [True, False], ids=["listener", "agent"])
-async def test_compatibility_is_indexed_whichever_profile_loads_first(
-    c2, listener_first
-):
+async def test_compatibility_holds_whichever_profile_loads_first(c2, listener_first):
     loads = [_load_listener, _load_agent]
     for load in loads if listener_first else reversed(loads):
         await load(c2)
@@ -149,7 +146,7 @@ async def test_compatibility_is_indexed_whichever_profile_loads_first(
 
 
 @pytest.mark.parametrize("kind", ["agent", "listener"])
-async def test_a_reloaded_profile_is_reindexed(c2, kind):
+async def test_a_reloaded_profile_keeps_its_compatibility(c2, kind):
     agent = await _load_agent(c2)
     listener = await _load_listener(c2)
 
@@ -165,6 +162,43 @@ async def test_a_reloaded_profile_is_reindexed(c2, kind):
         assert c2.listeners.get_all_listener_profiles() == [reloaded]
 
     assert _compatible_agent_types(c2) == [_AGENT_TYPE]
+    (listener_profile,) = c2.listeners.get_all_listener_profiles()
+    assert listener_profile.listener_template.to_json()["listener_type"] == {
+        "name": _LISTENER_TYPE,
+        "registered_compatible_agent_types": [_AGENT_TYPE],
+    }
+
+
+async def test_compatible_agent_types_on_the_wire_follow_agent_profile_loads(c2):
+    listener_profile = await _load_listener(c2)
+    template = listener_profile.listener_template
+    listener = template.create_listener(
+        parameters={
+            name: option.default_value for name, option in template.options.items()
+        }
+    )
+
+    def wire_listener_types() -> list:
+        return [
+            template.to_json()["listener_type"],
+            listener.to_json()["listener_type"],
+            listener.to_json_reference()["listener_type"],
+        ]
+
+    def expected(compatible: list[str]) -> list:
+        return 3 * [
+            {"name": _LISTENER_TYPE, "registered_compatible_agent_types": compatible}
+        ]
+
+    assert wire_listener_types() == expected([])
+
+    agent = await _load_agent(c2)
+    assert wire_listener_types() == expected([_AGENT_TYPE])
+
+    await c2.agents.unload_agent_profile_by_agent_profile_id(
+        agent_profile_id=agent.agent_profile_id
+    )
+    assert wire_listener_types() == expected([])
 
 
 async def test_unloaded_profiles_and_their_types_are_gone(c2):

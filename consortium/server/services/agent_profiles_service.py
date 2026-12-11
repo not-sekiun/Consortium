@@ -17,7 +17,6 @@ from consortium.server.exceptions.service_exceptions.c2_types_service_exceptions
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.c2_profile_objects import AgentProfile
-from consortium.server.services.c2_types_service import C2TypesService
 from consortium.server.services.extension_registry_services.agent_profile_registry_service import (
     AgentProfileRegistryService,
 )
@@ -37,11 +36,9 @@ class AgentProfilesService:
         self,
         paths_service: PathsService,
         agent_profile_registry_service: AgentProfileRegistryService,
-        c2_types_service: C2TypesService,
     ) -> None:
         self._agents_directory = paths_service.agents_directory
         self._agent_profile_registry_service = agent_profile_registry_service
-        self._c2_types_service = c2_types_service
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
@@ -178,8 +175,7 @@ class AgentProfilesService:
         Before the profile is registered, its agent type is checked: a string
         `agent_type` is resolved to the agent type of the profile it names, which must be
         one of its `extension_dependencies`, and an agent type class is checked for a
-        name clash. A profile that fails either check is not registered. After loading,
-        the compatible agent type index for listener profiles is updated.
+        name clash. A profile that fails either check is not registered.
 
         Args:
             agent_profile: The agent profile instance to load.
@@ -197,7 +193,6 @@ class AgentProfilesService:
         agent_profile = await self._agent_profile_registry_service.load_extension(
             extension=agent_profile,
         )
-        self._c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles()
         self._logger.debug("Loaded agent profile: {}", agent_profile)
 
     @log_and_propagate_error_on_service_method
@@ -210,8 +205,7 @@ class AgentProfilesService:
 
         Disabled profiles are skipped unless `ignore_enabled_flag` is
         `True`. The profile's agent type is checked before it is registered, as in
-        `load_agent_profile`. After a successful load, the compatible agent type index
-        for listener profiles is updated.
+        `load_agent_profile`.
 
         Args:
             directory: Path to the directory
@@ -262,8 +256,6 @@ class AgentProfilesService:
                 "`True`.",
                 str(directory),
             )
-        else:
-            self._c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles()
         self._logger.debug("Loaded agent profile: {}", agent_profile)
         return agent_profile
 
@@ -273,9 +265,6 @@ class AgentProfilesService:
         agent_profile_id: str | uuid.UUID,
     ) -> None:
         """Deactivates and deregisters a loaded agent profile by its ID.
-
-        After unloading, the compatible agent type index for listener profiles is
-        updated to reflect the removal.
 
         Args:
             agent_profile_id: The ID of the agent profile to unload.
@@ -289,7 +278,6 @@ class AgentProfilesService:
                 extension_id=agent_profile_id,
             )
         )
-        self._c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles()
         self._logger.info("Unloaded agent profile: {}", agent_profile)
         self._logger.debug("Unloaded agent profile: {!r}", agent_profile)
 
@@ -302,10 +290,9 @@ class AgentProfilesService:
         """Unloads and reloads an agent profile from its original directory.
 
         The reloaded profile's agent type is checked before it is registered, as in
-        `load_agent_profile`. After a successful reload, the compatible agent type index
-        for listener profiles is updated. If the profile is disabled after reload
-        and `ignore_enabled_flag` is `False`, the profile will only be
-        unloaded, not reloaded.
+        `load_agent_profile`. If the profile is disabled after reload and
+        `ignore_enabled_flag` is `False`, the profile will only be unloaded, not
+        reloaded.
 
         Args:
             agent_profile_id: The ID of the agent profile to reload.
@@ -359,8 +346,6 @@ class AgentProfilesService:
                 "`True`.",
                 agent_profile_id,
             )
-        else:
-            self._c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles()
         self._logger.info("Reloaded agent profile: {}", agent_profile)
         self._logger.debug("Reloaded agent profile: {!r}", agent_profile)
         return agent_profile
