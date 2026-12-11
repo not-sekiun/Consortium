@@ -246,7 +246,6 @@ def build_server_services(
     agent_profiles_service = AgentProfilesService(
         paths_service=paths_service,
         agent_profile_registry_service=agent_profile_registry_service,
-        c2_types_service=c2_types_service,
     )
     agent_templates_service = AgentTemplatesService(
         agent_profiles_service=agent_profiles_service,
@@ -258,7 +257,6 @@ def build_server_services(
     listener_profiles_service = ListenerProfilesService(
         paths_service=paths_service,
         listener_profile_registry_service=listener_profile_registry_service,
-        c2_types_service=c2_types_service,
     )
     listener_templates_service = ListenerTemplatesService(
         listener_profiles_service=listener_profiles_service,

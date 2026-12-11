@@ -344,13 +344,11 @@ class Server:
         self._status = ServerStatus.RUNNING
 
         # Setup all services and emit startup event.
-        # Load listener and agent profiles before running the C2 type resolution so
-        # that any profiles that register custom listener/agent types are accounted for.
+        # Load listener and agent profiles.
         await (
             self._services.listener_profiles_service.load_framework_listener_profiles()
         )
         await self._services.agent_profiles_service.load_framework_agent_profiles()
-        self._services.c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles()
         # Payloads, assets and artifacts repository services can load repository metadata
         # in any order as they do not depend on any other service. Payloads are
         # reconstructed lazily from their repository resources (each resource's `data`

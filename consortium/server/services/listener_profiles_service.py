@@ -13,7 +13,6 @@ from consortium.server.exceptions.service_exceptions.listener_profiles_service_e
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.c2_profile_objects import ListenerProfile
-from consortium.server.services.c2_types_service import C2TypesService
 from consortium.server.services.extension_registry_services.listener_profile_registry_service import (
     ListenerProfileRegistryService,
 )
@@ -32,11 +31,9 @@ class ListenerProfilesService:
         self,
         paths_service: PathsService,
         listener_profile_registry_service: ListenerProfileRegistryService,
-        c2_types_service: C2TypesService,
     ) -> None:
         self._listeners_directory = paths_service.listeners_directory
         self._listener_profile_registry_service = listener_profile_registry_service
-        self._c2_types_service = c2_types_service
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
@@ -172,9 +169,6 @@ class ListenerProfilesService:
     async def load_listener_profile(self, listener_profile: ListenerProfile) -> None:
         """Registers and activates an already-instantiated listener profile.
 
-        After loading, the compatible agent type index for this listener profile is
-        updated.
-
         Args:
             listener_profile: The listener profile instance to load.
 
@@ -184,9 +178,6 @@ class ListenerProfilesService:
         """
         listener_profile = await self._listener_profile_registry_service.load_extension(
             extension=listener_profile,
-        )
-        self._c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles(
-            listener_profile
         )
         self._logger.debug("Loaded listener profile: {}", listener_profile)
 
@@ -199,8 +190,7 @@ class ListenerProfilesService:
         """Loads a listener profile from a directory, registering and activating it.
 
         Disabled profiles are skipped unless `ignore_enabled_flag` is
-        `True`. After a successful load, the compatible agent type index for this
-        listener profile is updated.
+        `True`.
 
         Args:
             directory: Path to the directory
@@ -248,10 +238,6 @@ class ListenerProfilesService:
                 "load it by setting the `ignore_enabled_flag` to "
                 "`True`.",
                 str(directory),
-            )
-        else:
-            self._c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles(
-                listener_profile
             )
         self._logger.debug("Loaded listener profile: {}", listener_profile)
         return listener_profile
@@ -336,10 +322,6 @@ class ListenerProfilesService:
                 "reload it by setting the `ignore_enabled_flag` to "
                 "`True`.",
                 listener_profile_id,
-            )
-        else:
-            self._c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles(
-                listener_profile
             )
         self._logger.info("Reloaded listener profile: {}", listener_profile)
         self._logger.debug("Reloaded listener profile: {!r}", listener_profile)

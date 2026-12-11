@@ -12,8 +12,8 @@ from consortium.server.exceptions.service_exceptions.c2_types_service_exceptions
 from consortium.server.services.c2_types_service import C2TypesService
 
 # The C2 type queries over a fixed set of registered profiles. How profiles get there,
-# and how loading resolves agent type references and the compatible agent type index,
-# is covered on real profiles in test_c2_profiles_services.py.
+# how loading resolves agent type references, and how compatible agent types follow
+# loads and unloads, is covered on real profiles in test_c2_profiles_services.py.
 
 
 class _ListenerTypeA(BaseListenerType):
@@ -39,7 +39,6 @@ class _AgentTypeY(BaseAgentType):
 @pytest.fixture
 def types():
     listener_a, listener_b = _ListenerTypeA(), _ListenerTypeB()
-    listener_a.registered_compatible_agent_types = {"agent_x"}
     agent_x, agent_y = _AgentTypeX(), _AgentTypeY()
 
     def _agent(agent_type, compatible):
@@ -57,10 +56,11 @@ def types():
     ]
     agent_registry = MagicMock(spec=["get_all_extensions"])
     # agent_x is declared by two templates with overlapping compatible listener types.
+    # agent_y also declares a listener type no loaded listener profile has.
     agent_registry.get_all_extensions.return_value = [
         _agent(agent_x, {"type_a", "type_b"}),
         _agent(agent_x, {"type_a"}),
-        _agent(agent_y, set()),
+        _agent(agent_y, {"type_b", "type_unloaded"}),
     ]
     return SimpleNamespace(
         service=C2TypesService(
@@ -93,7 +93,11 @@ def test_each_registered_type_is_listed_once_and_found_by_name(types):
 
 @pytest.mark.parametrize(
     ("agent_type", "compatible"),
-    [("agent_x", ["type_a", "type_b"]), ("agent_y", []), ("missing", [])],
+    [
+        ("agent_x", ["type_a", "type_b"]),
+        ("agent_y", ["type_b", "type_unloaded"]),
+        ("missing", []),
+    ],
 )
 def test_compatible_listener_types_join_every_template_declaring_the_agent_type(
     types, agent_type, compatible
@@ -106,18 +110,21 @@ def test_compatible_listener_types_join_every_template_declaring_the_agent_type(
 
 
 @pytest.mark.parametrize(
-    ("listener_type", "registered"),
-    [("type_a", ["agent_x"]), ("type_b", []), ("missing", [])],
+    ("listener_type", "compatible"),
+    [
+        ("type_a", ["agent_x"]),
+        ("type_b", ["agent_x", "agent_y"]),
+        ("type_unloaded", ["agent_y"]),
+        ("missing", []),
+    ],
 )
-def test_registered_compatible_agent_types_of_a_listener_type(
-    types, listener_type, registered
+def test_compatible_agent_types_of_a_listener_type_are_named_once_in_load_order(
+    types, listener_type, compatible
 ):
-    assert (
-        types.service.get_registered_compatible_agent_types_from_listener_type_name(
-            listener_type
-        )
-        == registered
-    )
+    # agent_x declares type_a through both of its templates. The answer comes from the
+    # loaded agent profiles alone, so a listener type with no loaded listener profile
+    # still gets the agent types that declare it, as its live listeners need.
+    assert types.service.get_compatible_agent_type_names(listener_type) == compatible
 
 
 @pytest.mark.parametrize(
