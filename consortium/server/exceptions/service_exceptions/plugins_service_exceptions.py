@@ -28,6 +28,8 @@ Exception hierarchy:
             - [`ExtensionDependencyNotFoundError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.ExtensionDependencyNotFoundError]
             - [`IncompatibleExtensionDependencyVersionError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.IncompatibleExtensionDependencyVersionError]
             - [`PluginDependsOnInvalidExtensionDependencyError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginDependsOnInvalidExtensionDependencyError]
+            - [`PluginDependencyCycleError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginDependencyCycleError]
+            - [`ConflictingPluginLabelError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.ConflictingPluginLabelError]
             - [`ExtensionDependencyNotRunningError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.ExtensionDependencyNotRunningError]
         - [`PluginUnloadingError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginUnloadingError]
             - [`PluginStopTimeoutError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginStopTimeoutError]
@@ -330,6 +332,28 @@ class PluginDependsOnInvalidExtensionDependencyError(
     """
 
     code = "PLUGIN_DEPENDS_ON_INVALID_EXTENSION_DEPENDENCY_ERROR"
+
+
+class PluginDependencyCycleError(
+    PluginDependencyError,
+    ext_excs.ExtensionDependencyCycleError,
+):
+    """Raised when a plugin is part of a dependency cycle during plugin
+    dependency resolution.
+    """
+
+    code = "PLUGIN_DEPENDENCY_CYCLE_ERROR"
+
+
+class ConflictingPluginLabelError(
+    PluginDependencyError,
+    ext_excs.ConflictingExtensionLabelError,
+):
+    """Raised during plugin dependency resolution when a plugin's label is also
+    used by another plugin in the same load or by one that is already loaded.
+    """
+
+    code = "CONFLICTING_PLUGIN_LABEL_ERROR"
 
 
 class ExtensionDependencyNotRunningError(

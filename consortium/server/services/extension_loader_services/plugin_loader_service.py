@@ -6,6 +6,7 @@ from consortium.framework._core.framework_exceptions.plugins_framework_exception
 )
 from consortium.framework.plugins.base_plugin import BasePlugin
 from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
+    ConflictingPluginLabelError,
     DuplicatePluginLabelError,
     ExtensionDependencyNotFoundError,
     IncompatibleExtensionDependencyVersionError,
@@ -17,6 +18,7 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
     InvalidPluginPyProjectFileDependencyError,
     InvalidPluginPyProjectFileTOMLError,
     PluginAlreadyRegisteredError,
+    PluginDependencyCycleError,
     PluginDependsOnInvalidExtensionDependencyError,
     PluginEntryPointModuleNotFoundError,
     PluginInterfaceError,
@@ -61,6 +63,8 @@ class PluginLoaderService(ExtensionLoaderService[BasePlugin]):
         extension_dependency_not_found=ExtensionDependencyNotFoundError,
         incompatible_extension_dependency_version=IncompatibleExtensionDependencyVersionError,
         depends_on_invalid_extension_dependency=PluginDependsOnInvalidExtensionDependencyError,
+        dependency_cycle=PluginDependencyCycleError,
+        conflicting_label=ConflictingPluginLabelError,
         not_found=PluginNotFoundError,
         already_registered=PluginAlreadyRegisteredError,
         duplicate_label=DuplicatePluginLabelError,

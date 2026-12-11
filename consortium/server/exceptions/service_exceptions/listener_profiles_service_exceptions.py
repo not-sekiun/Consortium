@@ -27,6 +27,8 @@ Exception hierarchy:
             - [`ExtensionDependencyNotFoundError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.ExtensionDependencyNotFoundError]
             - [`IncompatibleExtensionDependencyVersionError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.IncompatibleExtensionDependencyVersionError]
             - [`ListenerProfileDependsOnInvalidExtensionDependencyError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.ListenerProfileDependsOnInvalidExtensionDependencyError]
+            - [`ListenerProfileDependencyCycleError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.ListenerProfileDependencyCycleError]
+            - [`ConflictingListenerProfileLabelError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.ConflictingListenerProfileLabelError]
             - [`ExtensionDependencyNotRunningError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.ExtensionDependencyNotRunningError]
         - [`ListenerProfileDiscoveryFileSystemError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.ListenerProfileDiscoveryFileSystemError]
 
@@ -327,6 +329,28 @@ class ListenerProfileDependsOnInvalidExtensionDependencyError(
     """
 
     code = "LISTENER_PROFILE_DEPENDS_ON_INVALID_EXTENSION_DEPENDENCY_ERROR"
+
+
+class ListenerProfileDependencyCycleError(
+    ListenerProfileDependencyError,
+    ext_excs.ExtensionDependencyCycleError,
+):
+    """Raised when a listener profile is part of a dependency cycle during listener profile
+    dependency resolution.
+    """
+
+    code = "LISTENER_PROFILE_DEPENDENCY_CYCLE_ERROR"
+
+
+class ConflictingListenerProfileLabelError(
+    ListenerProfileDependencyError,
+    ext_excs.ConflictingExtensionLabelError,
+):
+    """Raised during listener profile dependency resolution when a listener profile's label is also
+    used by another listener profile in the same load or by one that is already loaded.
+    """
+
+    code = "CONFLICTING_LISTENER_PROFILE_LABEL_ERROR"
 
 
 class ExtensionDependencyNotRunningError(

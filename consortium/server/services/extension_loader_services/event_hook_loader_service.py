@@ -3,8 +3,10 @@ from consortium.framework._core.framework_exceptions.event_hooks_framework_excep
 )
 from consortium.framework.event_hooks.base_event_hook import BaseEventHook
 from consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions import (
+    ConflictingEventHookLabelError,
     DuplicateEventHookLabelError,
     EventHookAlreadyRegisteredError,
+    EventHookDependencyCycleError,
     EventHookDependsOnInvalidExtensionDependencyError,
     EventHookEntryPointModuleNotFoundError,
     EventHookInterfaceError,
@@ -50,6 +52,8 @@ class EventHookLoaderService(ExtensionLoaderService[BaseEventHook]):
         extension_dependency_not_found=ExtensionDependencyNotFoundError,
         incompatible_extension_dependency_version=IncompatibleExtensionDependencyVersionError,
         depends_on_invalid_extension_dependency=EventHookDependsOnInvalidExtensionDependencyError,
+        dependency_cycle=EventHookDependencyCycleError,
+        conflicting_label=ConflictingEventHookLabelError,
         not_found=EventHookNotFoundError,
         already_registered=EventHookAlreadyRegisteredError,
         duplicate_label=DuplicateEventHookLabelError,

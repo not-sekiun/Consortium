@@ -246,12 +246,17 @@ class Plugin(BasePlugin):
 Because a label is stable and unique, it is a safe thing to depend on. At load time the
 framework:
 
-1. Confirms every named dependency label is registered, and that its `version` satisfies
+1. Skips every extension whose label is also used by another extension in the same load,
+   or by one that is already loaded.
+2. Confirms every named dependency label is registered, and that its `version` satisfies
    the specifier (missing or incompatible dependencies cause the dependent extension to
    be skipped, not the whole load to fail).
-2. Builds a dependency graph from the surviving extensions and topologically sorts it, so
+3. Builds a dependency graph from the surviving extensions and topologically sorts it, so
    an extension is always started after everything it depends on.
-3. Aborts the load if the graph contains a cycle.
+4. Skips the extensions in a dependency cycle and logs the cycle. The rest still load.
+
+An extension that depends on a skipped extension is skipped too, and so on down the
+graph. Each skipped extension is logged with the reason.
 
 ## Where to go next
 

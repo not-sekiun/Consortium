@@ -1,4 +1,3 @@
-import graphlib
 import pathlib
 import uuid
 
@@ -359,9 +358,10 @@ class AgentProfilesService:
 
         Profiles are loaded in dependency order, so a profile that names another
         profile's agent type loads after it. Disabled profiles, profiles with missing or
-        incompatible `extension_dependencies`, and profiles that fail to load are logged
-        and skipped without aborting the overall load. A cycle in the dependency graph
-        is logged and aborts the load, so no profile is loaded.
+        incompatible `extension_dependencies`, profiles whose label is already in use,
+        profiles in a dependency cycle, and profiles that fail to load are logged and
+        skipped without aborting the overall load. A profile that depends on a skipped
+        profile is skipped too.
 
         Args:
             ignore_enabled_flag: When `True`, bypasses the
@@ -389,21 +389,11 @@ class AgentProfilesService:
                     str(error),
                 )
 
-        try:
-            ordered_agent_profiles, unresolved_agent_profiles = (
-                self._agent_profile_registry_service.resolve_extension_load_order(
-                    extensions=retrieved,
-                )
+        ordered_agent_profiles, unresolved_agent_profiles = (
+            self._agent_profile_registry_service.resolve_extension_load_order(
+                extensions=retrieved,
             )
-        except graphlib.CycleError as exc:
-            self._logger.error(
-                "Unable to load framework agent profiles. Detected circular "
-                "dependencies in the agent profile dependency graph: {}. Either remove "
-                "the circularly dependent agent profile(s) or fix their dependencies to "
-                "resolve the issue.",
-                " -> ".join(exc.args[1]),
-            )
-            return
+        )
         for _, error in unresolved_agent_profiles:
             self._logger.error("- {}", error)
 

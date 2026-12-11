@@ -1,5 +1,4 @@
 import asyncio
-import graphlib
 import pathlib
 import uuid
 from collections.abc import Callable
@@ -559,8 +558,10 @@ class PluginsService:
         resolved into a dependency-respecting load order, then registered and (when the
         plugin has `autostart` set) started. Disabled plugins are skipped unless
         `ignore_enabled_flag` is set. Discovery errors, unresolved dependencies,
-        circular dependencies, and per-plugin load failures are logged rather than
-        raised so that a single bad background plugin does not abort loading the rest.
+        dependency cycles, label conflicts, and per-plugin load failures are logged
+        rather than raised so that a single bad background plugin does not abort
+        loading the rest. A plugin in a dependency cycle is skipped along with the
+        plugins that depend on it.
         HTTP registration errors and failures after registering HTTP contributions
         propagate to abort startup before serving a partially configured app.
 
@@ -592,23 +593,12 @@ class PluginsService:
                     str(error),
                 )
 
-        try:
-            resolved_ordered_plugins, unresolved_plugins = (
-                self._plugin_loader_service.resolve_extension_load_order(
-                    extensions=retrieved,
-                    already_loaded_extensions=self.get_all_plugins(),
-                )
+        resolved_ordered_plugins, unresolved_plugins = (
+            self._plugin_loader_service.resolve_extension_load_order(
+                extensions=retrieved,
+                already_loaded_extensions=self.get_all_plugins(),
             )
-        except graphlib.CycleError as exc:
-            circular_dependency_path = " -> ".join(exc.args[1])
-            self._logger.error(
-                "Unable to load framework plugins. Detected circular "
-                "dependencies in the plugin dependency graph: {}. Either remove "
-                "the circularly dependent plugin(s) or fix their dependencies to "
-                "resolve the issue.",
-                circular_dependency_path,
-            )
-            return
+        )
         for plugin in unresolved_plugins:
             self._logger.error("- {}", plugin[1])
 

@@ -236,18 +236,22 @@ async def test_unloaded_profiles_and_their_types_are_gone(c2):
 # A second agent profile, copied from the API suite's other mock agent, whose template's
 # agent type is replaced: by a string naming another profile's agent type, by a class of
 # its own with the given name ("class:<name>"), or by a literal value ("raw:<value>").
-# `depends_on` adds that label to the template's `extension_dependencies`.
+# `depends_on` adds that label to the template's `extension_dependencies`, and `label`
+# replaces the profile's label.
 def _write_second_agent(
     c2,
     agent_type: str,
     depends_on: str | None = None,
     directory_name: str = "second_agent",
+    label: str = _SECOND_AGENT_LABEL,
 ) -> pathlib.Path:
     directory = c2.root / directory_name
     shutil.copytree(_API_MOCKS / "mock_agent_2", directory)
     template = directory / "agent_template.py"
     source = template.read_text(encoding="utf-8")
     assert source.count("agent_type = AgentType") == 1
+    assert source.count(f'label = "{_SECOND_AGENT_LABEL}"') == 1
+    source = source.replace(f'label = "{_SECOND_AGENT_LABEL}"', f'label = "{label}"')
     if agent_type.startswith("class:"):
         type_module = directory / "agent_type.py"
         type_source = type_module.read_text(encoding="utf-8")
@@ -382,19 +386,34 @@ async def test_the_framework_load_resolves_a_reference_to_an_already_loaded_prof
     assert c2.types.get_all_agent_types() == [agent.agent_type]
 
 
-async def test_a_dependency_cycle_aborts_the_framework_load(c2):
-    template = c2.agent_directory / "agent_template.py"
-    source = template.read_text(encoding="utf-8")
-    template.write_text(
-        source.replace(
-            "    agent_type = ",
-            f"    extension_dependencies = {{{_SECOND_AGENT_LABEL!r}}}\n"
-            "    agent_type = ",
-        ),
-        encoding="utf-8",
+async def test_a_dependency_cycle_skips_only_the_profiles_in_it(c2):
+    third_label = "consortium.agents.mock_3"
+    _write_second_agent(c2, "class:second_type", depends_on=third_label)
+    _write_second_agent(
+        c2,
+        "class:third_type",
+        depends_on=_SECOND_AGENT_LABEL,
+        directory_name="third_agent",
+        label=third_label,
     )
-    _write_second_agent(c2, "class:other_type", depends_on=_AGENT_LABEL)
 
     await c2.agents.load_framework_agent_profiles()
 
-    assert c2.agents.get_all_agent_profiles() == []
+    assert _loaded_labels(c2) == [_AGENT_LABEL]
+
+
+async def test_a_profile_that_depends_on_itself_does_not_stop_the_framework_load(c2):
+    _write_second_agent(c2, "class:other_type", depends_on=_SECOND_AGENT_LABEL)
+
+    await c2.agents.load_framework_agent_profiles()
+
+    assert _loaded_labels(c2) == [_AGENT_LABEL]
+
+
+async def test_profiles_sharing_a_label_are_all_skipped_by_the_framework_load(c2):
+    _write_second_agent(c2, "class:first_type", directory_name="first_copy")
+    _write_second_agent(c2, "class:second_type", directory_name="second_copy")
+
+    await c2.agents.load_framework_agent_profiles()
+
+    assert _loaded_labels(c2) == [_AGENT_LABEL]

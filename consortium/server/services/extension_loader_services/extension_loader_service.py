@@ -1,3 +1,5 @@
+import collections
+import contextlib
 import graphlib
 import importlib.metadata
 import json
@@ -20,8 +22,10 @@ from consortium.framework._core.framework_exceptions.extensions_framework_except
     ExtensionConfigurationError,
 )
 from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+    ConflictingExtensionLabelError,
     DuplicateExtensionLabelError,
     ExtensionAlreadyRegisteredError,
+    ExtensionDependencyCycleError,
     ExtensionDependencyError,
     ExtensionDependencyNotFoundError,
     ExtensionDependsOnInvalidExtensionDependencyError,
@@ -110,6 +114,12 @@ class ExtensionLoadingExceptions:
     depends_on_invalid_extension_dependency: type[
         ExtensionDependsOnInvalidExtensionDependencyError
     ] = ExtensionDependsOnInvalidExtensionDependencyError
+    dependency_cycle: type[ExtensionDependencyCycleError] = (
+        ExtensionDependencyCycleError
+    )
+    conflicting_label: type[ConflictingExtensionLabelError] = (
+        ConflictingExtensionLabelError
+    )
     not_found: type[ExtensionNotFoundError] = ExtensionNotFoundError
     already_registered: type[ExtensionAlreadyRegisteredError] = (
         ExtensionAlreadyRegisteredError
@@ -548,26 +558,33 @@ class ExtensionLoaderService[Extension: ExtensionMetadata]:
             for registered_extension in registered_extensions
         }
         for dependency in extension.extension_dependencies:
-            # Check dependency exists
-            if dependency.name not in label_registered_extension_map:
-                raise self._extension_exceptions.extension_dependency_not_found(
-                    extension_str=str(extension),
-                    missing_dependency=dependency.name,
-                ) from None
-            if (
-                label_registered_extension_map[dependency.name].version
-                and label_registered_extension_map[dependency.name].version
-                not in dependency.specifier
-            ):
-                raise self._extension_exceptions.incompatible_extension_dependency_version(
-                    extension_str=str(extension),
-                    incompatible_dependency=dependency.name,
-                    required_version=str(dependency.specifier),
-                    installed_version=str(
-                        label_registered_extension_map[dependency.name].version,
-                    ),
-                ) from None
+            self._validate_extension_dependency(
+                extension=extension,
+                dependency=dependency,
+                label_extension_map=label_registered_extension_map,
+            )
         return True
+
+    def _validate_extension_dependency(
+        self,
+        extension: Extension,
+        dependency: requirements.Requirement,
+        label_extension_map: dict[str, Any],
+    ) -> None:
+        # Check dependency exists
+        if dependency.name not in label_extension_map:
+            raise self._extension_exceptions.extension_dependency_not_found(
+                extension_str=str(extension),
+                missing_dependency=dependency.name,
+            ) from None
+        dependency_version = label_extension_map[dependency.name].version
+        if dependency_version and dependency_version not in dependency.specifier:
+            raise self._extension_exceptions.incompatible_extension_dependency_version(
+                extension_str=str(extension),
+                incompatible_dependency=dependency.name,
+                required_version=str(dependency.specifier),
+                installed_version=str(dependency_version),
+            ) from None
 
     def resolve_extension_load_order(
         # TODO: abstract load order across plugins listeners event hooks and generators.
@@ -580,78 +597,225 @@ class ExtensionLoaderService[Extension: ExtensionMetadata]:
         list[Extension],
         list[tuple[Extension, ExtensionDependencyError]],
     ]:
+        """Works out the order to load a batch of extensions in, skipping the ones that can't load.
+
+        An extension is skipped, with the reason, when:
+
+        - its label is also used by another extension in the batch (all of them are
+          skipped) or by an already loaded extension
+        - one of its `extension_dependencies` is missing or has an incompatible version
+        - it is part of a dependency cycle
+        - it depends, directly or through others, on an extension skipped for any of
+          these reasons
+
+        A dependency on an already loaded extension is checked against that extension
+        and adds no ordering. The rest are loaded in dependency order: each extension
+        comes after every extension of the batch it depends on. The load order, and
+        which extensions are skipped and why, do not depend on the order of
+        `extensions`: extensions that are ready to load at the same point come in label
+        order.
+
+        Args:
+            extensions: The extensions to load.
+            already_loaded_extensions: The extensions that are already loaded.
+
+        Returns:
+            The extensions to load, in load order, and each skipped extension with the
+            reason it was skipped.
+        """
         already_loaded_label_extension_map = {
             extension.label: extension for extension in already_loaded_extensions
         }
-        current_batch_label_extension_map = {
-            extension.label: extension for extension in extensions
-        }
+        skipped_extensions: list[tuple[Extension, ExtensionDependencyError]] = []
+        # Labels whose extensions were skipped. A batch extension that depends on one of
+        # them is skipped too, unless an already loaded extension has that label.
+        invalid_labels: set[str] = set()
 
-        # Extract all invalid extensions that cannot be loaded due to missing or
-        # incompatible dependencies first. Run first past to construct DAG from only
-        # the valid extensions.
-        skipped_extensions = []
-        valid_extension_labels_dag = {}
+        # A label used twice makes a dependency on it ambiguous, so every batch
+        # extension with a repeated label is skipped.
+        batch_label_extensions_map: dict[str, list[Extension]] = {}
         for extension in extensions:
-            # Check if all plugin dependencies for an extension are available and of
-            # compatible versions. If not, skip loading that plugin entirely. But
-            # continue to try loading other plugins
-            try:
-                self.validate_extension_extension_dependencies(
-                    extension=extension,
-                    registered_extensions=already_loaded_extensions + extensions,
-                )
-                valid_extension_labels_dag[extension.label] = set()
-                for dependency in extension.extension_dependencies:
-                    # Skip adding a dependency to the DAG if it is already loaded.
-                    if dependency.name in already_loaded_label_extension_map:
-                        continue
-                    valid_extension_labels_dag[extension.label].add(dependency.name)
-            except ExtensionDependencyError as exc:
-                skipped_extensions.append((extension, exc))
-
-        def in_skipped_extensions(
-            label: str,
-        ) -> bool:
-            for extension, _ in skipped_extensions:
-                if extension.label == label:
-                    return True
-            return False
-
-        # Construct DAG from only the valid extensions to resolve extension start
-        # order. The nodes of the DAG are the labels of the plugins being loaded.
-        while True:
-            clean_pass = True
-            for (
-                extension_label,
-                dependency_labels,
-            ) in valid_extension_labels_dag.copy().items():
-                for dep_label in dependency_labels:
-                    if in_skipped_extensions(dep_label):
-                        skipped_extension = current_batch_label_extension_map[
-                            extension_label
-                        ]
-                        skipped_extensions.append(
-                            (
-                                skipped_extension,
-                                self._extension_exceptions.depends_on_invalid_extension_dependency(
-                                    extension_str=str(skipped_extension),
-                                    invalid_dependency=dep_label,
+            batch_label_extensions_map.setdefault(extension.label, []).append(extension)
+        candidate_label_extension_map: dict[str, Extension] = {}
+        for label in sorted(batch_label_extensions_map):
+            same_label_extensions = batch_label_extensions_map[label]
+            if label in already_loaded_label_extension_map:
+                for extension in same_label_extensions:
+                    skipped_extensions.append(
+                        (
+                            extension,
+                            self._extension_exceptions.conflicting_label(
+                                extension_str=str(extension),
+                                label=label,
+                                conflicting_extension_str=str(
+                                    already_loaded_label_extension_map[label]
                                 ),
                             ),
                         )
-                        del valid_extension_labels_dag[extension_label]
-                        clean_pass = False
-                        break
-            if clean_pass:
-                break
+                    )
+            elif len(same_label_extensions) > 1:
+                for index, extension in enumerate(same_label_extensions):
+                    conflicting_extension = same_label_extensions[0 if index else 1]
+                    skipped_extensions.append(
+                        (
+                            extension,
+                            self._extension_exceptions.conflicting_label(
+                                extension_str=str(extension),
+                                label=label,
+                                conflicting_extension_str=str(conflicting_extension),
+                            ),
+                        )
+                    )
+                invalid_labels.add(label)
+            else:
+                candidate_label_extension_map[label] = same_label_extensions[0]
+        repeated_labels = frozenset(invalid_labels)
 
-        # Check for cyclic dependencies in the dependency graph before proceeding to
-        # load plugins. Cyclic dependencies abort the entire load process by raising
-        # `graphlib.CycleError` which should be handled upwards.
-        topological_sorter = graphlib.TopologicalSorter(valid_extension_labels_dag)
-        ordered_load_extensions = [
-            current_batch_label_extension_map[label]
-            for label in topological_sorter.static_order()
-        ]  # Construct order of plugins to load
-        return ordered_load_extensions, skipped_extensions
+        # Check every dependency that is not on a repeated label against the extensions
+        # that are loaded or may load. A dependency on a repeated label is handled when
+        # dependents are pruned below. Failures join `invalid_labels` only after the
+        # loop, so each extension is checked the same way whatever the label order.
+        available_label_extension_map: dict[str, Any] = {
+            **candidate_label_extension_map,
+            **already_loaded_label_extension_map,
+        }
+        failed_labels: set[str] = set()
+        for label in sorted(candidate_label_extension_map):
+            extension = candidate_label_extension_map[label]
+            try:
+                for dependency in sorted(
+                    extension.extension_dependencies,
+                    key=lambda dependency: (dependency.name, str(dependency)),
+                ):
+                    if dependency.name in repeated_labels:
+                        continue
+                    self._validate_extension_dependency(
+                        extension=extension,
+                        dependency=dependency,
+                        label_extension_map=available_label_extension_map,
+                    )
+            except ExtensionDependencyError as exc:
+                skipped_extensions.append((extension, exc))
+                failed_labels.add(label)
+        invalid_labels |= failed_labels
+        for label in invalid_labels:
+            candidate_label_extension_map.pop(label, None)
+
+        # The batch labels each remaining extension depends on. Each one is either
+        # skipped or still a candidate.
+        label_dependency_labels_map = {
+            label: {
+                dependency.name
+                for dependency in extension.extension_dependencies
+                if dependency.name not in already_loaded_label_extension_map
+            }
+            for label, extension in candidate_label_extension_map.items()
+        }
+
+        # Skip the dependents of skipped extensions, and their dependents in turn.
+        label_dependent_labels_map: dict[str, set[str]] = {}
+        for label, dependency_labels in label_dependency_labels_map.items():
+            for dependency_label in dependency_labels:
+                label_dependent_labels_map.setdefault(dependency_label, set()).add(
+                    label
+                )
+        invalid_label_queue = collections.deque(sorted(invalid_labels))
+        while invalid_label_queue:
+            invalid_label = invalid_label_queue.popleft()
+            for dependent_label in sorted(
+                label_dependent_labels_map.get(invalid_label, ())
+            ):
+                if dependent_label not in candidate_label_extension_map:
+                    continue
+                dependent_extension = candidate_label_extension_map.pop(dependent_label)
+                skipped_extensions.append(
+                    (
+                        dependent_extension,
+                        self._extension_exceptions.depends_on_invalid_extension_dependency(
+                            extension_str=str(dependent_extension),
+                            invalid_dependency=invalid_label,
+                        ),
+                    )
+                )
+                invalid_label_queue.append(dependent_label)
+
+        # Sort the remaining extensions. An extension in a cycle, or that depends on
+        # one, never becomes ready: those are skipped and the rest still load.
+        topological_sorter: graphlib.TopologicalSorter[str] = (
+            graphlib.TopologicalSorter()
+        )
+        for label in sorted(candidate_label_extension_map):
+            topological_sorter.add(label, *sorted(label_dependency_labels_map[label]))
+        # `prepare` raises when it finds a cycle, but the nodes that do not depend on
+        # one can still be taken with `get_ready`.
+        with contextlib.suppress(graphlib.CycleError):
+            topological_sorter.prepare()
+        ordered_labels: list[str] = []
+        while topological_sorter.is_active():
+            ready_labels = sorted(topological_sorter.get_ready())
+            if not ready_labels:
+                break
+            ordered_labels.extend(ready_labels)
+            topological_sorter.done(*ready_labels)
+
+        blocked_labels = set(candidate_label_extension_map) - set(ordered_labels)
+        for label in sorted(blocked_labels):
+            extension = candidate_label_extension_map[label]
+            dependency_cycle = self._find_dependency_cycle(
+                label=label,
+                label_dependency_labels_map=label_dependency_labels_map,
+                blocked_labels=blocked_labels,
+            )
+            if dependency_cycle is not None:
+                skipped_extensions.append(
+                    (
+                        extension,
+                        self._extension_exceptions.dependency_cycle(
+                            extension_str=str(extension),
+                            dependency_cycle=" -> ".join(dependency_cycle),
+                        ),
+                    )
+                )
+            else:
+                # Not in a cycle itself, so it waits on a blocked dependency.
+                skipped_extensions.append(
+                    (
+                        extension,
+                        self._extension_exceptions.depends_on_invalid_extension_dependency(
+                            extension_str=str(extension),
+                            invalid_dependency=min(
+                                label_dependency_labels_map[label] & blocked_labels
+                            ),
+                        ),
+                    )
+                )
+
+        return [
+            candidate_label_extension_map[label] for label in ordered_labels
+        ], skipped_extensions
+
+    @staticmethod
+    def _find_dependency_cycle(
+        label: str,
+        label_dependency_labels_map: dict[str, set[str]],
+        blocked_labels: set[str],
+    ) -> list[str] | None:
+        # Breadth-first search from `label` along its dependencies back to `label`, so
+        # the cycle found is a shortest one. Returns the labels on it, starting and
+        # ending with `label`, or `None` when `label` is not in a cycle.
+        previous_labels: dict[str, str] = {}
+        label_queue = collections.deque([label])
+        while label_queue:
+            current_label = label_queue.popleft()
+            for dependency_label in sorted(
+                label_dependency_labels_map[current_label] & blocked_labels
+            ):
+                if dependency_label == label:
+                    cycle = [label, current_label]
+                    while cycle[-1] != label:
+                        cycle.append(previous_labels[cycle[-1]])
+                    return cycle[::-1]
+                if dependency_label not in previous_labels:
+                    previous_labels[dependency_label] = current_label
+                    label_queue.append(dependency_label)
+        return None

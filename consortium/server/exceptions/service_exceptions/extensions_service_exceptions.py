@@ -26,6 +26,8 @@ Exception hierarchy:
             - [`ExtensionDependencyNotFoundError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionDependencyNotFoundError]
             - [`IncompatibleExtensionDependencyVersionError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.IncompatibleExtensionDependencyVersionError]
             - [`ExtensionDependsOnInvalidExtensionDependencyError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionDependsOnInvalidExtensionDependencyError]
+            - [`ExtensionDependencyCycleError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionDependencyCycleError]
+            - [`ConflictingExtensionLabelError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ConflictingExtensionLabelError]
             - [`ExtensionDependencyNotRunningError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionDependencyNotRunningError]
         - [`ExtensionNotFoundError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionNotFoundError]
         - [`ExtensionDiscoveryFileSystemError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionDiscoveryFileSystemError]
@@ -507,6 +509,56 @@ class ExtensionDependsOnInvalidExtensionDependencyError(ExtensionDependencyError
         super().__init__(
             extension_str=extension_str,
             invalid_dependency=invalid_dependency,
+        )
+
+
+class ExtensionDependencyCycleError(ExtensionDependencyError):
+    """Raised when an extension is part of a dependency cycle during extension dependency
+    resolution.
+    """
+
+    code = "EXTENSION_DEPENDENCY_CYCLE_ERROR"
+
+    _MESSAGE_TEMPLATE = (
+        "Failed to load the $EXTENSION_TYPE$ '{extension_str}' due to a dependency error. "
+        "The $EXTENSION_TYPE$ is part of the dependency cycle '{dependency_cycle}'. "
+        "Remove one of the dependencies in the cycle."
+    )
+
+    def __init__(
+        self,
+        extension_str: str,
+        dependency_cycle: str,
+    ):
+        super().__init__(
+            extension_str=extension_str,
+            dependency_cycle=dependency_cycle,
+        )
+
+
+class ConflictingExtensionLabelError(ExtensionDependencyError):
+    """Raised during extension dependency resolution when an extension's label is also used
+    by another extension in the same load or by one that is already loaded.
+    """
+
+    code = "CONFLICTING_EXTENSION_LABEL_ERROR"
+
+    _MESSAGE_TEMPLATE = (
+        "Failed to load the $EXTENSION_TYPE$ '{extension_str}'. Its label '{label}' is "
+        "also used by '{conflicting_extension_str}'. Labels must be unique: give one of "
+        "them a different label or remove one of them."
+    )
+
+    def __init__(
+        self,
+        extension_str: str,
+        label: str,
+        conflicting_extension_str: str,
+    ):
+        super().__init__(
+            extension_str=extension_str,
+            label=label,
+            conflicting_extension_str=conflicting_extension_str,
         )
 
 

@@ -12,12 +12,14 @@ from consortium.framework._core.framework_exceptions.agent_templates_framework_e
 from consortium.framework.agents.base_agent_template import BaseAgentTemplate
 from consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions import (
     AgentProfileAlreadyRegisteredError,
+    AgentProfileDependencyCycleError,
     AgentProfileDependsOnInvalidExtensionDependencyError,
     AgentProfileEntryPointModuleNotFoundError,
     AgentProfileInterfaceError,
     AgentProfileManifestFileNotFoundError,
     AgentProfileNotFoundError,
     AgentProfileSymbolNotFoundError,
+    ConflictingAgentProfileLabelError,
     DuplicateAgentProfileLabelError,
     ExtensionDependencyNotFoundError,
     IncompatibleAgentProfileFrameworkVersionError,
@@ -66,6 +68,8 @@ class AgentProfileLoaderService(ExtensionLoaderService[BaseAgentTemplate]):
         extension_dependency_not_found=ExtensionDependencyNotFoundError,
         incompatible_extension_dependency_version=IncompatibleExtensionDependencyVersionError,
         depends_on_invalid_extension_dependency=AgentProfileDependsOnInvalidExtensionDependencyError,
+        dependency_cycle=AgentProfileDependencyCycleError,
+        conflicting_label=ConflictingAgentProfileLabelError,
         not_found=AgentProfileNotFoundError,
         already_registered=AgentProfileAlreadyRegisteredError,
         duplicate_label=DuplicateAgentProfileLabelError,
