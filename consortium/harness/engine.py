@@ -116,6 +116,7 @@ class Engine:
         self, interrupt: Interrupt, reviewer: Reviewer
     ) -> list[HITLDecision]:
         decisions: list[HITLDecision] = []
+        approved_for_session: list[ReviewItem] = []
         for action in interrupt.value["action_requests"]:
             name, args = action["name"], action["args"]
             item = ReviewItem(
@@ -124,14 +125,19 @@ class Engine:
                 classification=self._check.policy.classify(name, args),
                 recheck=lambda edited, name=name: self._check.check(name, edited),
             )
-            decisions.append(self._decision(item, await reviewer(item)))
+            decision = await reviewer(item)
+            if isinstance(decision, Approve) and decision.for_session:
+                approved_for_session.append(item)
+            decisions.append(self._decision(item, decision))
+        # Only once every call is reviewed: a review cancelled partway through must
+        # not leave approvals behind for later turns.
+        for item in approved_for_session:
+            self.permissions.approve_for_session(item.tool, item.args)
         return decisions
 
     def _decision(self, item: ReviewItem, decision: ReviewDecision) -> HITLDecision:
         match decision:
-            case Approve(for_session=for_session):
-                if for_session:
-                    self.permissions.approve_for_session(item.tool, item.args)
+            case Approve():
                 return {"type": "approve"}
             case Edit(args=args):
                 return {

@@ -9,6 +9,7 @@ gets the reason in place of the tool's result.
 import threading
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Any
+from uuid import uuid4
 
 from langchain.agents.middleware import (
     AgentMiddleware,
@@ -16,7 +17,7 @@ from langchain.agents.middleware import (
     InterruptOnConfig,
     ToolCallRequest,
 )
-from langchain.messages import ToolCall, ToolMessage
+from langchain.messages import AIMessage, ToolCall, ToolMessage
 from langgraph.types import Command
 
 from consortium.harness.permissions.policy import (
@@ -70,11 +71,38 @@ class PermissionCheck:
 
 
 class PermissionGate(AgentMiddleware):
-    """Refuses a forbidden call as it is about to run, after any reviewer edit."""
+    """Refuses a forbidden call as it is about to run, after any reviewer edit.
+
+    It also gives every tool call the model made a unique id before the review sees
+    them. LangChain matches a reviewer's edit and a rejection's message to their call
+    by id, so a missing or repeated id would let an edited call run unedited, run an
+    edit twice, or leave a call without a result.
+    """
 
     def __init__(self, check: PermissionCheck) -> None:
         super().__init__()
         self._check = check
+
+    def after_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
+        # `create_agent` runs `after_model` hooks in reverse order, so this runs
+        # before the review that comes ahead of it in `permission_middleware`.
+        message = next(
+            (m for m in reversed(state["messages"]) if isinstance(m, AIMessage)), None
+        )
+        if message is None or not message.tool_calls:
+            return None
+        seen: set[str] = set()
+        tool_calls: list[ToolCall] = []
+        for tool_call in message.tool_calls:
+            call_id = tool_call.get("id")
+            if not call_id or call_id in seen:
+                tool_call = {**tool_call, "id": f"call_{uuid4().hex}"}
+            seen.add(tool_call["id"])
+            tool_calls.append(tool_call)
+        if tool_calls == message.tool_calls:
+            return None
+        # The same message id, so the state replaces the message rather than adding it.
+        return {"messages": [message.model_copy(update={"tool_calls": tool_calls})]}
 
     def wrap_tool_call(
         self, request: ToolCallRequest, handler: ToolCallHandler
