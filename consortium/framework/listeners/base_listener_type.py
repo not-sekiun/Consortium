@@ -7,7 +7,7 @@ from consortium.framework._core.framework_exceptions.c2_types_framework_exceptio
     ListenerTypeConfigurationParameterTypeError,
 )
 from consortium.framework._core.utils import (
-    resolve_component_filepath,
+    resolve_extension_filepath,
     resolve_validation_error_parameter,
 )
 
@@ -45,20 +45,20 @@ class BaseListenerType:
                 parameter_types=get_type_hints(_BaseListenerTypeModel),
             )
             raise ListenerTypeConfigurationParameterTypeError(
-                listener_type_filepath=resolve_component_filepath(cls),
+                listener_type_filepath=resolve_extension_filepath(cls),
                 parameter_name=parameter_name,
                 parameter_type=parameter_type,
             ) from None
 
         if not isinstance(cls.name, str):
             raise ListenerTypeConfigurationParameterTypeError(
-                listener_type_filepath=resolve_component_filepath(cls),
+                listener_type_filepath=resolve_extension_filepath(cls),
                 parameter_name="name",
                 parameter_type="str",
             )
         if not cls.name:
             raise EmptyListenerTypeNameError(
-                listener_type_filepath=resolve_component_filepath(cls),
+                listener_type_filepath=resolve_extension_filepath(cls),
             )
 
     def __str__(self) -> str:

@@ -11,7 +11,7 @@
     changing anything, then installs the missing tools with winget. Once PostgreSQL is
     running it offers to create the default 'consortium' role and database, and once the
     prerequisites are in place it offers to run 'uv sync --all-packages' in the
-    repository root to install the framework and bundled component dependencies. With the
+    repository root to install the framework and bundled extension dependencies. With the
     database set up, it offers to create an ADMIN account 'admin' with a generated
     password and save it in the client configuration, data\client\client_config.json.
 

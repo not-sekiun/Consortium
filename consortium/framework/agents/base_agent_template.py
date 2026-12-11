@@ -7,11 +7,11 @@ from typing import get_type_hints
 
 from pydantic import ConfigDict, JsonValue
 
-from consortium.framework._core.components import (
-    ComponentMetadata,
-    ComponentMetadataExceptions,
-    ComponentMetadataModel,
-    ComponentServicesMixin,
+from consortium.framework._core.extensions import (
+    ExtensionMetadata,
+    ExtensionMetadataExceptions,
+    ExtensionMetadataModel,
+    ExtensionServicesMixin,
 )
 from consortium.framework._core.framework_exceptions.agent_templates_framework_exceptions import (
     AgentTemplateOptionNotFoundError,
@@ -31,7 +31,7 @@ from consortium.framework._core.framework_exceptions.options_framework_exception
 )
 from consortium.framework._core.utils import (
     format_docstring_to_single_line,
-    resolve_component_filepath,
+    resolve_extension_filepath,
 )
 from consortium.framework.agents.base_agent_generator import BaseAgentGenerator
 from consortium.framework.agents.base_agent_type import BaseAgentType
@@ -59,7 +59,7 @@ type Options = (
 )
 
 
-class _AgentTemplateMetadataModel(ComponentMetadataModel):
+class _AgentTemplateMetadataModel(ExtensionMetadataModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     agent_generator: type[BaseAgentGenerator]
@@ -75,7 +75,7 @@ class _AgentTemplateMetadataModel(ComponentMetadataModel):
     )
 
 
-class BaseAgentTemplate(ComponentServicesMixin, ComponentMetadata):
+class BaseAgentTemplate(ExtensionServicesMixin, ExtensionMetadata):
     """Abstract base class for agent templates that govern agent generator creation.
 
     An agent template declares the configuration schema (options, validating function),
@@ -100,10 +100,10 @@ class BaseAgentTemplate(ComponentServicesMixin, ComponentMetadata):
             set of resolved option values before generator creation.
     """
 
-    _component_metadata_model = _AgentTemplateMetadataModel
+    _extension_metadata_model = _AgentTemplateMetadataModel
     # Raise agent template framework exceptions directly from the shared metadata validation
-    # instead of raising generic component exceptions and remapping them in __init_subclass__.
-    _component_metadata_exceptions = ComponentMetadataExceptions(
+    # instead of raising generic extension exceptions and remapping them in __init_subclass__.
+    _extension_metadata_exceptions = ExtensionMetadataExceptions(
         missing_configuration_parameter=MissingAgentTemplateConfigurationParameterError,
         invalid_configuration_parameter_type=InvalidAgentTemplateConfigurationParameterTypeError,
         empty_label=EmptyAgentTemplateLabelError,
@@ -121,7 +121,7 @@ class BaseAgentTemplate(ComponentServicesMixin, ComponentMetadata):
     def __init_subclass__(cls, **kwargs):
         cls.options = cls.options or set()
         cls.root_directory = pathlib.Path(
-            resolve_component_filepath(cls),
+            resolve_extension_filepath(cls),
         ).parents[0]
         cls.compatible_listener_types = cls.compatible_listener_types or set()
 
@@ -142,7 +142,7 @@ class BaseAgentTemplate(ComponentServicesMixin, ComponentMetadata):
             function_signature = signature(cls.validating_function)
             if len(function_signature.parameters) != 1:
                 raise InvalidAgentTemplateConfigurationParameterTypeError(
-                    component_str=cls.name,
+                    extension_str=cls.name,
                     parameter_name="validating_function",
                     parameter_type=get_type_hints(cls)["validating_function"],
                 )
@@ -170,7 +170,7 @@ class BaseAgentTemplate(ComponentServicesMixin, ComponentMetadata):
             f"version={self.version!r}, "
             f"compatible_framework_version={self.compatible_framework_version!r}, "
             f"authors={self.authors!r}, "
-            f"component_dependencies={self.component_dependencies!r}, "
+            f"extension_dependencies={self.extension_dependencies!r}, "
             f"agent_generator={self.agent_generator!r}, "
             f"agent_type={self.agent_type!r}, "
             f"compatible_listener_types={self.compatible_listener_types!r}, "
@@ -307,7 +307,7 @@ class BaseAgentTemplate(ComponentServicesMixin, ComponentMetadata):
             "version": str(self.version),
             "compatible_framework_version": str(self.compatible_framework_version),
             "authors": list(self.authors),
-            "component_dependencies": list(map(str, self.component_dependencies)),
+            "extension_dependencies": list(map(str, self.extension_dependencies)),
             "third_party_dependencies": list(map(str, self.third_party_dependencies)),
             "agent_type": self.agent_type.to_json(),
             "compatible_listener_types": list(self.compatible_listener_types),

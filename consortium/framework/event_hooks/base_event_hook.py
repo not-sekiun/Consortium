@@ -6,14 +6,14 @@ from loguru import logger
 from pydantic import JsonValue
 
 from consortium.api.models.enums import EventType
-from consortium.framework._core.components import (
-    ComponentMetadata,
-    ComponentMetadataExceptions,
-    ComponentMetadataModel,
-    ComponentServicesMixin,
-)
 from consortium.framework._core.event_logging.event_log import EventLog
 from consortium.framework._core.event_logging.event_logger import EventLogger
+from consortium.framework._core.extensions import (
+    ExtensionMetadata,
+    ExtensionMetadataExceptions,
+    ExtensionMetadataModel,
+    ExtensionServicesMixin,
+)
 from consortium.framework._core.framework_exceptions.event_hooks_framework_exceptions import (
     EmptyEventHookLabelError,
     InvalidEventHookConfigurationParameterTypeError,
@@ -22,18 +22,18 @@ from consortium.framework._core.framework_exceptions.event_hooks_framework_excep
     InvalidFrameworkVersionSpecifierError,
     MissingEventHookConfigurationParameterError,
 )
-from consortium.framework._core.utils import resolve_component_filepath
+from consortium.framework._core.utils import resolve_extension_filepath
 from consortium.framework.event_hooks._event import Event
 
 
-class _EventHookMetadataModel(ComponentMetadataModel):
+class _EventHookMetadataModel(ExtensionMetadataModel):
     event_types: set[EventType] | None = None
 
 
-class BaseEventHook(ComponentServicesMixin, ComponentMetadata):
+class BaseEventHook(ExtensionServicesMixin, ExtensionMetadata):
     """Base class for implementing custom event hooks in the Consortium framework.
 
-    Event hooks allow components to react to specific framework events by executing
+    Event hooks allow extensions to react to specific framework events by executing
     user-defined logic. All custom event hooks must inherit from this class and
     implement the required event hook methods.
 
@@ -55,8 +55,8 @@ class BaseEventHook(ComponentServicesMixin, ComponentMetadata):
             change made at runtime through `subscribe_to_event_type` and
             `unsubscribe_from_event_type`. Empty for a hook that is not currently
             loaded, regardless of what it declares.
-        component_dependencies: Version-pinned dependencies on other framework
-            components, defined using PEP 440 specifiers.
+        extension_dependencies: Version-pinned dependencies on other framework
+            extensions, defined using PEP 440 specifiers.
         third_party_dependencies: Third-party library dependencies required for this
             event hook to function.
         root_directory: Filesystem path to the project directory containing
@@ -72,10 +72,10 @@ class BaseEventHook(ComponentServicesMixin, ComponentMetadata):
             Entries are optionally mirrored to the hook's system logger.
     """
 
-    _component_metadata_model = _EventHookMetadataModel
+    _extension_metadata_model = _EventHookMetadataModel
     # Raise event hook framework exceptions directly from the shared metadata validation
-    # instead of raising generic component exceptions and remapping them in __init_subclass__.
-    _component_metadata_exceptions = ComponentMetadataExceptions(
+    # instead of raising generic extension exceptions and remapping them in __init_subclass__.
+    _extension_metadata_exceptions = ExtensionMetadataExceptions(
         missing_configuration_parameter=MissingEventHookConfigurationParameterError,
         invalid_configuration_parameter_type=InvalidEventHookConfigurationParameterTypeError,
         empty_label=EmptyEventHookLabelError,
@@ -109,7 +109,7 @@ class BaseEventHook(ComponentServicesMixin, ComponentMetadata):
         # own subscriptions untouched. Metadata validation coerces it back to a set.
         cls.event_types = frozenset(cls.event_types or set())
         cls.root_directory = pathlib.Path(
-            resolve_component_filepath(cls),
+            resolve_extension_filepath(cls),
         ).parents[0]
 
         cls._validate_metadata()
@@ -129,7 +129,7 @@ class BaseEventHook(ComponentServicesMixin, ComponentMetadata):
             f"version={self.version!r}, "
             f"compatible_framework_version={self.compatible_framework_version!r}, "
             f"authors={self.authors!r}, "
-            f"component_dependencies={self.component_dependencies!r}, "
+            f"extension_dependencies={self.extension_dependencies!r}, "
             f"third_party_dependencies={self.third_party_dependencies!r}, "
             f"subscribed_event_types={self.subscribed_event_types!r}"
             f")"
@@ -265,7 +265,7 @@ class BaseEventHook(ComponentServicesMixin, ComponentMetadata):
 
         Returns:
             A dictionary containing the event hook ID, label, name, description,
-            authors, version, framework compatibility, component dependencies, declared
+            authors, version, framework compatibility, extension dependencies, declared
             event types, live subscribed event types, third-party dependencies, and
             event log.
         """
@@ -277,7 +277,7 @@ class BaseEventHook(ComponentServicesMixin, ComponentMetadata):
             "authors": list(self.authors),
             "version": str(self.version),
             "compatible_framework_version": str(self.compatible_framework_version),
-            "component_dependencies": list(map(str, self.component_dependencies)),
+            "extension_dependencies": list(map(str, self.extension_dependencies)),
             "event_types": sorted(
                 str(event_type) for event_type in type(self).event_types
             ),

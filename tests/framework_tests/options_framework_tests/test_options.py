@@ -16,7 +16,7 @@ from consortium.framework.signal_exceptions.options_signal_exceptions import (
 )
 
 
-# A component author's validating function signals rejection by raising the public
+# An extension author's validating function signals rejection by raising the public
 # signal exception; the option must surface it as its own validation error.
 def _reject_forbidden(value):
     if str(value).startswith("forb"):

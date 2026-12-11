@@ -22,7 +22,7 @@ from tests.database_helpers import create_test_accounts
 #
 # Loop model (this is the crux of the setup): the Consortium server is a heavyweight
 # modulith whose startup is NOT idempotent (it registers uniquely-labelled plugins and
-# loads the seeded user accounts) and whose async components bind runtime tasks/primitives
+# loads the seeded user accounts) and whose async extensions bind runtime tasks/primitives
 # to the event loop that started them. It therefore behaves exactly like tests/api_tests:
 # ONE event loop must run startup, every request and shutdown.
 #

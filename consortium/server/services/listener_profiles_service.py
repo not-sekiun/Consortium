@@ -14,7 +14,7 @@ from consortium.server.exceptions.service_exceptions.listener_profiles_service_e
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.c2_profile_objects import ListenerProfile
 from consortium.server.services.c2_types_service import C2TypesService
-from consortium.server.services.component_registry_services.listener_profile_registry_service import (
+from consortium.server.services.extension_registry_services.listener_profile_registry_service import (
     ListenerProfileRegistryService,
 )
 from consortium.server.services.paths_service import PathsService
@@ -92,9 +92,9 @@ class ListenerProfilesService:
                 loading the profile.
         """
         listener_profile = (
-            self._listener_profile_registry_service.get_component_from_directory(
+            self._listener_profile_registry_service.get_extension_from_directory(
                 directory=directory,
-                ignore_enabled_component_flag=ignore_enabled_flag,
+                ignore_enabled_extension_flag=ignore_enabled_flag,
             )
         )
         if listener_profile is None:
@@ -148,9 +148,9 @@ class ListenerProfilesService:
             path=directory,
         ):
             retrieved, skipped, errored = (
-                self._listener_profile_registry_service.get_all_components_from_directory(
+                self._listener_profile_registry_service.get_all_extensions_from_directory(
                     directory=directory,
-                    ignore_enabled_component_flag=ignore_enabled_flag,
+                    ignore_enabled_extension_flag=ignore_enabled_flag,
                 )
             )
         self._logger.debug(
@@ -182,8 +182,8 @@ class ListenerProfilesService:
             ListenerProfileAlreadyRegisteredError: If a listener profile with the same
                 ID is already registered in the listener profiles service.
         """
-        listener_profile = await self._listener_profile_registry_service.load_component(
-            component=listener_profile,
+        listener_profile = await self._listener_profile_registry_service.load_extension(
+            extension=listener_profile,
         )
         self._c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles(
             listener_profile
@@ -236,9 +236,9 @@ class ListenerProfilesService:
                 ID is already registered in the listener profiles service.
         """
         listener_profile = (
-            await self._listener_profile_registry_service.load_component_from_directory(
+            await self._listener_profile_registry_service.load_extension_from_directory(
                 directory=directory,
-                ignore_enabled_component_flag=ignore_enabled_flag,
+                ignore_enabled_extension_flag=ignore_enabled_flag,
             )
         )
         if listener_profile is None:
@@ -272,8 +272,8 @@ class ListenerProfilesService:
                 registered.
         """
         listener_profile = await (
-            self._listener_profile_registry_service.unload_component_by_component_id(
-                component_id=listener_profile_id,
+            self._listener_profile_registry_service.unload_extension_by_extension_id(
+                extension_id=listener_profile_id,
             )
         )
         self._logger.info("Unloaded listener profile: {}", listener_profile)
@@ -324,9 +324,9 @@ class ListenerProfilesService:
                 ID is already registered in the listener profiles service.
         """
         listener_profile = await (
-            self._listener_profile_registry_service.reload_component_by_component_id(
-                component_id=listener_profile_id,
-                ignore_enabled_component_flag=ignore_enabled_flag,
+            self._listener_profile_registry_service.reload_extension_by_extension_id(
+                extension_id=listener_profile_id,
+                ignore_enabled_extension_flag=ignore_enabled_flag,
             )
         )
         if listener_profile is None:
@@ -452,7 +452,7 @@ class ListenerProfilesService:
             A list of all loaded listener profiles. Empty if
                 none are loaded.
         """
-        listener_profiles = self._listener_profile_registry_service.get_all_components()
+        listener_profiles = self._listener_profile_registry_service.get_all_extensions()
         self._logger.debug(
             "Retrieved all listener profiles ({} retrieved)",
             len(listener_profiles),
@@ -478,8 +478,8 @@ class ListenerProfilesService:
                 registered.
         """
         listener_profile = (
-            self._listener_profile_registry_service.get_component_by_component_id(
-                component_id=listener_profile_id,
+            self._listener_profile_registry_service.get_extension_by_extension_id(
+                extension_id=listener_profile_id,
             )
         )
         self._logger.debug("Retrieved listener profile: {!r}", listener_profile)

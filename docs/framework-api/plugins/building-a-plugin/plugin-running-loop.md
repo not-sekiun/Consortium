@@ -60,7 +60,7 @@ listeners = self.services.listeners_service.get_all_listeners()
 generators = self.services.agent_generators_service.get_all_agent_generators()
 ```
 
-Other operations, including lifecycle changes, component loading and event dispatch,
+Other operations, including lifecycle changes, extension loading and event dispatch,
 are async. Follow each method's signature in the
 [service reference](../../../framework-reference/services/listeners-service-reference.md)
 and await async methods. For example, to start a listener you have selected:
@@ -74,7 +74,7 @@ await self.services.listeners_service.start_listener_by_listener_id(
 Browse the available services in `consortium/server/services/`. Each file corresponds
 to one service on the namespace (e.g. `agents_service.py` becomes
 `self.services.agents_service`). The debug console plugin
-(`consortium/components/plugins/debug_console/`) gives you live tab-completed access to
+(`consortium/extensions/plugins/debug_console/`) gives you live tab-completed access to
 every service at runtime.
 
 Continue to [Plugin Shutdown](plugin-shutdown.md) to handle the end of the loop.

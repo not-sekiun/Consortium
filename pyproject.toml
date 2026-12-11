@@ -63,9 +63,9 @@ exclude-newer = "1 week"
 
 [tool.uv.workspace]
 members = [
-    "consortium/components/agents/consortium/eula/python",
-    "consortium/components/event_hooks/webhook_sender",
-    "consortium/components/listeners/consortium/http",
+    "consortium/extensions/agents/consortium/eula/python",
+    "consortium/extensions/event_hooks/webhook_sender",
+    "consortium/extensions/listeners/consortium/http",
 ]
 
 

@@ -1,29 +1,29 @@
 from typing import Any
 
-from consortium.framework._core.framework_exceptions.components_framework_exceptions import (
-    ComponentConfigurationError,
-    ComponentsFrameworkError,
-    EmptyComponentLabelError,
-    InvalidComponentConfigurationParameterTypeError,
-    InvalidComponentDependencyVersionSpecifierError,
-    InvalidComponentVersionError,
+from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+    EmptyExtensionLabelError,
+    ExtensionConfigurationError,
+    ExtensionsFrameworkError,
+    InvalidExtensionConfigurationParameterTypeError,
+    InvalidExtensionDependencyVersionSpecifierError,
+    InvalidExtensionVersionError,
     InvalidFrameworkVersionSpecifierError,
-    MissingComponentConfigurationParameterError,
+    MissingExtensionConfigurationParameterError,
 )
 
 
 class ListenerTemplatesFrameworkError(
-    ComponentsFrameworkError,
+    ExtensionsFrameworkError,
 ):
     """Base exception for all errors that occur within the listener templates framework."""
 
     code = "LISTENER_TEMPLATES_FRAMEWORK_ERROR"
 
-    _COMPONENT_TYPE = "listener template"
+    _EXTENSION_TYPE = "listener template"
 
 
 class ListenerTemplateConfigurationError(
-    ComponentConfigurationError,
+    ExtensionConfigurationError,
     ListenerTemplatesFrameworkError,
 ):
     """Base exception for all errors that occur during the configuration of a particular
@@ -34,7 +34,7 @@ class ListenerTemplateConfigurationError(
 
 
 class InvalidListenerTemplateConfigurationParameterTypeError(
-    InvalidComponentConfigurationParameterTypeError,
+    InvalidExtensionConfigurationParameterTypeError,
     ListenerTemplateConfigurationError,
 ):
     """Raised when a listener template's configuration parameter is not of the expected
@@ -45,7 +45,7 @@ class InvalidListenerTemplateConfigurationParameterTypeError(
 
 
 class MissingListenerTemplateConfigurationParameterError(
-    MissingComponentConfigurationParameterError,
+    MissingExtensionConfigurationParameterError,
     ListenerTemplateConfigurationError,
 ):
     """Raised when a required parameter is not declared in a listener template's definition
@@ -56,7 +56,7 @@ class MissingListenerTemplateConfigurationParameterError(
 
 
 class EmptyListenerTemplateLabelError(
-    EmptyComponentLabelError,
+    EmptyExtensionLabelError,
     ListenerTemplateConfigurationError,
 ):
     """Raised when an empty label is provided in a listener template's definition during
@@ -67,7 +67,7 @@ class EmptyListenerTemplateLabelError(
 
 
 class InvalidListenerTemplateVersionError(
-    InvalidComponentVersionError,
+    InvalidExtensionVersionError,
     ListenerTemplateConfigurationError,
 ):
     """Raised when the listener template version string provided in a listener template's
@@ -91,7 +91,7 @@ class InvalidFrameworkVersionSpecifierError(
 
 
 class InvalidListenerTemplateDependencyVersionSpecifierError(
-    InvalidComponentDependencyVersionSpecifierError,
+    InvalidExtensionDependencyVersionSpecifierError,
     ListenerTemplateConfigurationError,
 ):
     """Raised when a listener template dependency version specifier string provided in a

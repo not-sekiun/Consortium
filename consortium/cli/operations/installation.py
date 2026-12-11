@@ -14,7 +14,7 @@ import zipfile
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 
-from consortium.cli.operations.components import (
+from consortium.cli.operations.extensions import (
     BatchResult,
     ItemFailure,
     ItemSuccess,
@@ -22,8 +22,8 @@ from consortium.cli.operations.components import (
 )
 from consortium.cli.operations.manifests import read_manifest
 from consortium.cli.output import CLIOperationError, CLIUsageError
-from consortium.server.component_discovery import COMPONENT_DIRECTORIES
-from consortium.server.models.component_models import ComponentType
+from consortium.server.extension_discovery import EXTENSION_DIRECTORIES
+from consortium.server.models.extension_models import ExtensionType
 
 INSTALL_IGNORE = (
     ".git",
@@ -40,7 +40,7 @@ class InstallationPlan:
     source: str
     identifier: str
     destination: pathlib.Path
-    component_type: ComponentType
+    extension_type: ExtensionType
     valid: bool
     error: str | None
 
@@ -75,7 +75,7 @@ def stage_and_place_directory(
         with tempfile.TemporaryDirectory(
             prefix=".consortium_stage_", dir=staging_parent
         ) as temporary:
-            staged = pathlib.Path(temporary) / "component"
+            staged = pathlib.Path(temporary) / "extension"
             staged.mkdir()
             populate(staged)
             if destination.exists() or destination.is_symlink():
@@ -236,7 +236,7 @@ def acquire_source(
                 extract_archive(archive_path=archive_path, destination=directory)
             yield directory
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        raise CLIOperationError(f"Cannot acquire component source: {error}") from error
+        raise CLIOperationError(f"Cannot acquire extension source: {error}") from error
 
 
 def discover_projects(source_directory: pathlib.Path) -> dict[str, pathlib.Path]:
@@ -247,9 +247,9 @@ def discover_projects(source_directory: pathlib.Path) -> dict[str, pathlib.Path]
 
 
 def plan_installations(
-    components_directory: pathlib.Path,
+    extensions_directory: pathlib.Path,
     source_directory: pathlib.Path,
-    component_type: ComponentType | None = None,
+    extension_type: ExtensionType | None = None,
     selections: list[str] | None = None,
     install_all: bool = False,
     name: str | None = None,
@@ -277,7 +277,7 @@ def plan_installations(
             "Unknown --select path. Available projects: " + ", ".join(projects)
         )
     if name is not None and len(selected) != 1:
-        raise CLIUsageError("--name is only allowed for a single selected component.")
+        raise CLIUsageError("--name is only allowed for a single selected extension.")
     plans = []
     destinations = set()
     for relative in selected:
@@ -292,20 +292,20 @@ def plan_installations(
         if (
             isinstance(raw, dict)
             and "type" in raw
-            and (not isinstance(declared, str) or declared not in COMPONENT_DIRECTORIES)
+            and (not isinstance(declared, str) or declared not in EXTENSION_DIRECTORIES)
         ):
             raise CLIUsageError(
                 f"{relative}: manifest declares an unsupported type {declared!r}."
             )
         if (
             declared is not None
-            and component_type is not None
-            and declared != component_type
+            and extension_type is not None
+            and declared != extension_type
         ):
             raise CLIUsageError(
-                f"{relative}: manifest type {declared!r} conflicts with --type {component_type!r}."
+                f"{relative}: manifest type {declared!r} conflicts with --type {extension_type!r}."
             )
-        kind = declared or component_type
+        kind = declared or extension_type
         if kind is None:
             raise CLIUsageError(f"{relative}: manifest omits type; pass --type.")
         if manifest is None and not allow_invalid:
@@ -313,16 +313,16 @@ def plan_installations(
         folder = validate_destination_name(
             name=name if name is not None else project.name
         )
-        destination = components_directory / COMPONENT_DIRECTORIES[kind] / folder
+        destination = extensions_directory / EXTENSION_DIRECTORIES[kind] / folder
         if destination.resolve().is_relative_to(project.resolve()):
             raise CLIUsageError(
-                "Cannot install a component inside its own source directory."
+                "Cannot install an extension inside its own source directory."
             )
         if not destination.parent.resolve().is_relative_to(
-            components_directory.resolve()
+            extensions_directory.resolve()
         ):
             raise CLIOperationError(
-                f"Destination escapes components directory: {destination}"
+                f"Destination escapes extensions directory: {destination}"
             )
         if (
             destination.exists()
@@ -341,9 +341,9 @@ def plan_installations(
         plans.append(
             InstallationPlan(
                 source=relative,
-                identifier=destination.relative_to(components_directory).as_posix(),
+                identifier=destination.relative_to(extensions_directory).as_posix(),
                 destination=destination,
-                component_type=kind,
+                extension_type=kind,
                 valid=manifest is not None,
                 error=error,
             )
@@ -385,11 +385,11 @@ def place_installations(
     return result
 
 
-def install_components(
-    components_directory: pathlib.Path,
+def install_extensions(
+    extensions_directory: pathlib.Path,
     source: str,
     source_kind: str | None = None,
-    component_type: ComponentType | None = None,
+    extension_type: ExtensionType | None = None,
     selections: list[str] | None = None,
     install_all: bool = False,
     name: str | None = None,
@@ -401,9 +401,9 @@ def install_components(
         source=source, source_kind=source_kind, ref=ref
     ) as source_directory:
         plans = plan_installations(
-            components_directory=components_directory,
+            extensions_directory=extensions_directory,
             source_directory=source_directory,
-            component_type=component_type,
+            extension_type=extension_type,
             selections=selections,
             install_all=install_all,
             name=name,

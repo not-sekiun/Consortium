@@ -62,13 +62,13 @@ def make_app_service() -> AppService:
     )
 
 
-# A directory for components a test writes, importable as a top-level package with a
+# A directory for extensions a test writes, importable as a top-level package with a
 # name unique to the test so that their modules never collide in `sys.modules`. Loaders
-# import components by their path below `consortium_root`, so services under test take
+# import extensions by their path below `consortium_root`, so services under test take
 # its parent as the root.
 @pytest.fixture
-def component_directory(tmp_path, monkeypatch) -> pathlib.Path:
+def extension_directory(tmp_path, monkeypatch) -> pathlib.Path:
     monkeypatch.syspath_prepend(str(tmp_path))
-    directory = tmp_path / f"components_{uuid.uuid4().hex}"
+    directory = tmp_path / f"extensions_{uuid.uuid4().hex}"
     directory.mkdir()
     return directory

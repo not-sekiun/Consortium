@@ -154,7 +154,7 @@ class AgentTemplate(BaseAgentTemplate):
 
 ## Further examples
 
-`consortium/components/agents/consortium/http/` is the most complete reference
+`consortium/extensions/agents/consortium/http/` is the most complete reference
 implementation. Beyond the basic pattern above, it demonstrates:
 
 - Multiple factory-generated capabilities with custom `task_handler`, `result_handler`,

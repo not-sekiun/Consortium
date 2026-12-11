@@ -29,7 +29,7 @@ def _make_event_hook_class(event_types=None, label="test.event_hook"):
     return type("EventHook", (BaseEventHook,), namespace)
 
 
-# The loaders bind a component's services by setting `_services`; there is no public
+# The loaders bind an extension's services by setting `_services`; there is no public
 # setter, and a hook needs only the events service for its subscription API.
 def _bind(hook: BaseEventHook, events_service: EventsService) -> BaseEventHook:
     hook._services = SimpleNamespace(events_service=events_service)

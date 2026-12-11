@@ -9,9 +9,9 @@ from loguru import logger
 from packaging.requirements import Requirement
 
 from consortium.api.models.enums import State
-from consortium.server.exceptions.service_exceptions.components_service_exceptions import (
-    ComponentDependencyNotFoundError,
-    IncompatibleComponentDependencyVersionError,
+from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+    ExtensionDependencyNotFoundError,
+    IncompatibleExtensionDependencyVersionError,
 )
 from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
     DuplicatePluginLabelError,
@@ -52,7 +52,7 @@ def _plugins_service(
         paths_service=make_mock_paths_service(
             plugins_directory=plugins_directory, consortium_root=consortium_root
         ),
-        get_component_services=MagicMock(),
+        get_extension_services=MagicMock(),
     )
 
 
@@ -62,8 +62,8 @@ def plugins_service(release_service):
 
 
 @pytest.fixture
-def plugins_directory(component_directory) -> pathlib.Path:
-    return component_directory
+def plugins_directory(extension_directory) -> pathlib.Path:
+    return extension_directory
 
 
 @pytest.fixture
@@ -173,7 +173,7 @@ async def test_a_plugin_inside_another_plugin_is_not_loaded_and_is_warned_about(
     assert [plugin.label for plugin in tmp_plugins_service.get_all_plugins()] == [
         "test.outer"
     ]
-    hidden = [warning for warning in warnings if "inside the component" in warning]
+    hidden = [warning for warning in warnings if "inside the extension" in warning]
     assert len(hidden) == 1
     # Quoted, so the outer path is not matched as a prefix of the inner one.
     assert f"'{inner}'" in hidden[0]
@@ -230,11 +230,11 @@ async def test_load_plugin_validates_before_setup(plugins_service, conflict):
     else:
         plugin.label = "tests.dependent_plugin"
         if conflict == "missing_dependency":
-            plugin.component_dependencies = {Requirement("tests.missing_plugin>=1")}
-            expected_error = ComponentDependencyNotFoundError
+            plugin.extension_dependencies = {Requirement("tests.missing_plugin>=1")}
+            expected_error = ExtensionDependencyNotFoundError
         else:
-            plugin.component_dependencies = {Requirement(f"{existing.label}>=1")}
-            expected_error = IncompatibleComponentDependencyVersionError
+            plugin.extension_dependencies = {Requirement(f"{existing.label}>=1")}
+            expected_error = IncompatibleExtensionDependencyVersionError
 
     with pytest.raises(expected_error):
         await plugins_service.load_plugin(plugin=plugin)

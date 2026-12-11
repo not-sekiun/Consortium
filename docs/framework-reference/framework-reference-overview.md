@@ -9,9 +9,9 @@ system.
 
 The [Framework](framework/agents-reference.md) section documents the framework
 primitives located at `consortium/framework`. These are the base classes, options, and
-types that user created components (listeners, agents, plugins, and event hooks) are
-built on top of. If you are extending Consortium by writing your own component, this is
-the API you compose against. For a guided walkthrough of building components, see the
+types that user created extensions (listeners, agents, plugins, and event hooks) are
+built on top of. If you are extending Consortium by writing your own extension, this is
+the API you compose against. For a guided walkthrough of building extensions, see the
 [Framework API](../framework-api/listeners/listeners-overview.md) section.
 
 ## Services

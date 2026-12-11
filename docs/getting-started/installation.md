@@ -6,14 +6,14 @@ Consortium can be installed in one of two ways.
 |----------------------------|--------------------------------------|---------------------------------------------------------------|
 | Runs                       | Directly on the host                 | Server in a container, client on demand                       |
 | Requires                   | Python 3.14+, uv, Git, PostgreSQL, Docker | Docker, Git                                              |
-| Component dependencies     | Installed into the local environment | Bundled ones built into the image, added ones synced on start |
+| Extension dependencies     | Installed into the local environment | Bundled ones built into the image, added ones synced on start |
 | Framework reloading (`-r`) | Supported                            | Not supported                                                 |
 | Listener ports             | Bound directly on the host           | Published from the container                                  |
 
 The manual install is the better fit for developing the framework itself, because source
 changes take effect immediately and framework reloading works. The Docker install is the
 better fit for running a server without provisioning Python on the host. Writing
-components suits either.
+extensions suits either.
 
 Both installs read configuration files from the same `data/` directory, but their account
 databases are separate by default. A manual install connects to `127.0.0.1:5432`, while
@@ -104,7 +104,7 @@ for what each one installs.
 
 ### Installing Consortium
 
-1. Clone the repository and install base dependencies along with component dependencies
+1. Clone the repository and install base dependencies along with extension dependencies
    using `uv`.
     ```shell
     git clone https://github.com/not-sekiun/Consortium
@@ -130,8 +130,8 @@ for what each one installs.
     uv run consortium.py client
     ```
 
-For component dependencies see
-[Installing Component Dependencies](#installing-component-dependencies), and for
+For extension dependencies see
+[Installing Extension Dependencies](#installing-extension-dependencies), and for
 configuring the server and client see
 [Server Usage](../server-usage/server-usage-overview.md) and
 [Client Usage](../client-usage/client-usage-overview.md).
@@ -188,11 +188,11 @@ docker compose down             # stop the stack, leaving data/ intact
 
 ### What the Compose stack does
 
-- **Configuration, state, and components live on the host.** `data/` and
-  `consortium/components/` are bind mounted, so the server reads the same configuration
+- **Configuration, state, and extensions live on the host.** `data/` and
+  `consortium/extensions/` are bind mounted, so the server reads the same configuration
   files a manual install uses, everything it writes survives `docker compose down`, and
-  components you add or edit take effect on the next server start. See
-  [Adding components](#adding-components).
+  extensions you add or edit take effect on the next server start. See
+  [Adding extensions](#adding-extensions).
 - **Database state persists in the `postgres-data` volume.** The `postgres` service
   runs PostgreSQL 18 and the server connects to it via `CONSORTIUM_DATABASE_URL`
   (overriding the host loopback URL in `data/server/server_config.json`). Credentials
@@ -261,10 +261,10 @@ If you do not intend to build these agents, delete the `dind` service from
 entry under `depends_on`. Preserve the `postgres` dependency and its
 `condition: service_healthy` setting.
 
-### Adding components
+### Adding extensions
 
-`consortium/components/` is bind mounted, so adding a component is the same as on a
-manual install: drop its directory into the right component type folder on the host and
+`consortium/extensions/` is bind mounted, so adding an extension is the same as on a
+manual install: drop its directory into the right extension type folder on the host and
 restart the server, which syncs any dependencies it declares as part of that restart.
 
 ```shell
@@ -272,43 +272,43 @@ docker compose restart server
 ```
 
 !!! note
-    Editing a component's source, its manifest, or the Dockerfile a containerized agent
+    Editing an extension's source, its manifest, or the Dockerfile a containerized agent
     generator builds with only needs this restart too. Changes to the framework or server
     code are baked into the image and need `docker compose up -d --build server`.
 
-## Installing Component Dependencies
+## Installing Extension Dependencies
 
 !!! note
     This section applies to the manual install. In a Docker install, every bundled
-    component's dependencies are already built into the image, and components you add
+    extension's dependencies are already built into the image, and extensions you add
     later are synced automatically when the server starts.
 
-Consortium ships with a set of default components that extend the framework. They live in
-`consortium/components` and come in four types: **listeners**, **agents**, **plugins**,
+Consortium ships with a set of default extensions that extend the framework. They live in
+`consortium/extensions` and come in four types: **listeners**, **agents**, **plugins**,
 and **event-hooks**.
 
-A component that needs its own third-party Python packages declares them in a
+An extension that needs its own third-party Python packages declares them in a
 `pyproject.toml` of its own and is registered as a `uv` workspace member, so syncing the
 whole workspace with `--all-packages` installs the base framework dependencies **and**
-the dependencies of every bundled component in one step.
+the dependencies of every bundled extension in one step.
 
 ```shell
 uv sync --all-packages
 ```
 
 !!! important
-    A component will **not load** if its declared Python dependencies are not installed
-    in your environment. If you find a default component is missing at runtime, make
+    An extension will **not load** if its declared Python dependencies are not installed
+    in your environment. If you find a default extension is missing at runtime, make
     sure you synced the workspace with `--all-packages` so its package dependencies were
     installed.
 
-To install the dependencies for only a **particular** component, sync just that workspace
-package with `--package`, passing the name declared in that component's own
+To install the dependencies for only a **particular** extension, sync just that workspace
+package with `--package`, passing the name declared in that extension's own
 `pyproject.toml` (`[project].name`). Several can be synced at once by passing the flag
 more than once.
 
 ```shell
-uv sync --package <component-package-name>
+uv sync --package <extension-package-name>
 ```
 
 ## Installing the Agentic Harness

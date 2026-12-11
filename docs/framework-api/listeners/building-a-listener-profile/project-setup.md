@@ -26,24 +26,24 @@ the contract the `Listener` class exists to satisfy.
     Rather than creating these files by hand, you can generate a ready-to-edit listener
     profile (directory, `manifest.json`, and commented `listener_type.py`,
     `listener_template.py`, and `listener.py` files) with
-    `consortium component create listener <name>` (see
-    [Managing Components](../../../cli-usage/managing-components.md#creating-a-component)).
+    `consortium extension create listener <name>` (see
+    [Managing Extensions](../../../cli-usage/managing-extensions.md#creating-an-extension)).
     This guide is still worth reading to understand what the generated files do.
 
 ## Setting up the project files
 
 Each listener profile lives in its own directory under
-`consortium/components/listeners/`. Create one for the profile now:
+`consortium/extensions/listeners/`. Create one for the profile now:
 
 ```
-consortium/components/listeners/tcp_json/
+consortium/extensions/listeners/tcp_json/
 ├── manifest.json
 ├── listener_type.py
 ├── listener_template.py
 └── listener.py
 ```
 
-`manifest.json` points the component loader at the profile entry class. The entry point
+`manifest.json` points the extension loader at the profile entry class. The entry point
 format is `<module>:<class>`, and by convention it must always be
 `listener_template:ListenerTemplate`:
 

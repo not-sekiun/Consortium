@@ -51,7 +51,7 @@ def test_bare_command_prints_help(capsys):
         "server",
         "client",
         "harness",
-        "component",
+        "extension",
         "repo",
         "account",
         "role",
@@ -74,11 +74,11 @@ for argv in (
     ["server", "--help"],
     ["client", "--help"],
     ["harness", "--help"],
-    ["component", "--help"],
+    ["extension", "--help"],
     ["repo", "--help"],
     ["account", "--help"],
     ["role", "--help"],
-    ["component", "list", "--json"],
+    ["extension", "list", "--json"],
 ):
     try:
         code = run(argv=argv)
@@ -101,7 +101,7 @@ for forbidden in (
     "consortium.server.start_server",
     "consortium.client.start_client",
     "consortium.cli.ui.widgets",
-    "consortium.cli.ui.component_browser",
+    "consortium.cli.ui.extension_browser",
     "consortium.cli.ui.repo_browser",
     "consortium.cli.ui.account_browser",
     "prompt_toolkit",
@@ -285,7 +285,7 @@ def test_root_invalid_json_flag_does_not_emit_json_envelope(capsys):
     assert "--json" in captured.err
 
 
-@pytest.mark.parametrize("group", ["component", "repo", "account"])
+@pytest.mark.parametrize("group", ["extension", "repo", "account"])
 @pytest.mark.parametrize("flag", ["--json", "--verbose"])
 def test_browse_rejects_direct_command_flags_in_plain_text(group, flag, capsys):
     # Browsers draw a full-screen UI that log lines or a JSON envelope would corrupt.
@@ -305,7 +305,7 @@ def test_direct_commands_report_usage_errors_in_their_json_envelope(capsys):
     assert "--bogus" in envelope["errors"][0]["message"]
 
 
-@pytest.mark.parametrize("group", ["component", "repo"])
+@pytest.mark.parametrize("group", ["extension", "repo"])
 def test_direct_commands_accept_verbose(group, server_data_directory, capsys):
     assert run(argv=[group, "list", "--json", "--verbose"]) == output.EXIT_OK
     assert json.loads(capsys.readouterr().out)["ok"] is True

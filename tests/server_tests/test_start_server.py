@@ -43,7 +43,7 @@ def test_start_server_loads_config_and_handles_load_errors(
     server = Mock(start_server=AsyncMock())
     server_factory = Mock(return_value=server)
     monkeypatch.setattr(
-        start_server.server_component_dependency_syncer, "main", AsyncMock()
+        start_server.server_extension_dependency_syncer, "main", AsyncMock()
     )
     monkeypatch.setattr(start_server, "load_server_config", load_server)
     monkeypatch.setattr(start_server, "load_logging_config", load_logging)
@@ -80,7 +80,7 @@ def test_start_server_uses_default_config_paths(monkeypatch, tmp_path):
     arguments = _server_arguments([])
     load_server = Mock(side_effect=ServerConfigLoadError(message="stop here"))
     monkeypatch.setattr(
-        start_server.server_component_dependency_syncer, "main", AsyncMock()
+        start_server.server_extension_dependency_syncer, "main", AsyncMock()
     )
     monkeypatch.setattr(start_server, "default_server_data_directory", lambda: tmp_path)
     monkeypatch.setattr(start_server, "load_server_config", load_server)
@@ -115,7 +115,7 @@ def test_start_server_passes_command_line_overrides(monkeypatch, tmp_path):
     )
     load_server = Mock(side_effect=ServerConfigLoadError(message="stop here"))
     monkeypatch.setattr(
-        start_server.server_component_dependency_syncer, "main", AsyncMock()
+        start_server.server_extension_dependency_syncer, "main", AsyncMock()
     )
     monkeypatch.setattr(start_server, "load_server_config", load_server)
 
@@ -154,7 +154,7 @@ def test_start_server_passes_in_memory_admin_options(
     server = Mock(start_server=AsyncMock())
     server_factory = Mock(return_value=server)
     monkeypatch.setattr(
-        start_server.server_component_dependency_syncer, "main", AsyncMock()
+        start_server.server_extension_dependency_syncer, "main", AsyncMock()
     )
     monkeypatch.setattr(start_server, "default_server_data_directory", lambda: tmp_path)
     monkeypatch.setattr(

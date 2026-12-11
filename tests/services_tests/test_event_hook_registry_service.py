@@ -12,13 +12,13 @@ from consortium.server.exceptions.service_exceptions.event_hooks_service_excepti
     EventHookSetupError,
     EventHookTeardownError,
 )
-from consortium.server.services.component_loader_services.event_hook_loader_service import (
+from consortium.server.services.events_service import EventsService
+from consortium.server.services.extension_loader_services.event_hook_loader_service import (
     EventHookLoaderService,
 )
-from consortium.server.services.component_registry_services.event_hook_registry_service import (
+from consortium.server.services.extension_registry_services.event_hook_registry_service import (
     EventHookRegistryService,
 )
-from consortium.server.services.events_service import EventsService
 from consortium.server.services.release_service import ReleaseService
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
 
@@ -72,14 +72,14 @@ def events_service():
 @pytest.fixture
 def registry(events_service):
     return EventHookRegistryService(
-        component_loader_service=EventHookLoaderService(
+        extension_loader_service=EventHookLoaderService(
             release_service=ReleaseService(
                 release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
             ),
             paths_service=make_mock_paths_service(),
-            get_component_services=MagicMock(),
+            get_extension_services=MagicMock(),
         ),
-        component_framework_directory=_CONSORTIUM_ROOT,
+        extension_framework_directory=_CONSORTIUM_ROOT,
         events_service=events_service,
     )
 
@@ -119,7 +119,7 @@ async def test_a_loaded_hook_receives_its_declared_and_runtime_subscriptions(
 
     hook = hook_factory(on_setup=_resubscribe)
 
-    await registry.load_component(component=hook)
+    await registry.load_extension(extension=hook)
     await _trigger_all(
         events_service,
         EventType.AGENT_REGISTERED,
@@ -141,20 +141,20 @@ async def test_a_hook_that_fails_setup_is_not_loaded_or_subscribed(
     hook = hook_factory(on_setup=_raise(error))
 
     with pytest.raises(EventHookSetupError):
-        await registry.load_component(component=hook)
+        await registry.load_extension(extension=hook)
 
-    assert registry.get_all_components() == []
+    assert registry.get_all_extensions() == []
     assert _subscriptions(events_service, hook) == set()
 
 
 async def test_an_unloaded_hook_is_unsubscribed(registry, events_service, hook_factory):
     hook = hook_factory()
-    await registry.load_component(component=hook)
+    await registry.load_extension(extension=hook)
 
-    await registry.unload_component_by_component_id(component_id=hook.event_hook_id)
+    await registry.unload_extension_by_extension_id(extension_id=hook.event_hook_id)
     await _trigger_all(events_service, EventType.AGENT_REGISTERED)
 
-    assert registry.get_all_components() == []
+    assert registry.get_all_extensions() == []
     assert hook.triggered == []
 
 
@@ -162,10 +162,10 @@ async def test_a_hook_that_fails_teardown_stays_loaded_and_subscribed(
     registry, events_service, hook_factory
 ):
     hook = hook_factory(on_teardown=_raise(RuntimeError("teardown failed")))
-    await registry.load_component(component=hook)
+    await registry.load_extension(extension=hook)
 
     with pytest.raises(EventHookTeardownError):
-        await registry.unload_component_by_component_id(component_id=hook.event_hook_id)
+        await registry.unload_extension_by_extension_id(extension_id=hook.event_hook_id)
 
-    assert registry.get_all_components() == [hook]
+    assert registry.get_all_extensions() == [hook]
     assert _subscriptions(events_service, hook) == {EventType.AGENT_REGISTERED}

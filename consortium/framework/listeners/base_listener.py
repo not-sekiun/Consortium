@@ -10,10 +10,12 @@ from consortium.framework._core.components import (
     ComponentLifeCycle,
     ComponentLifeCycleExceptions,
     ComponentLifeCyclePhase,
-    ComponentServicesMixin,
 )
 from consortium.framework._core.event_logging.event_log import EventLog
 from consortium.framework._core.event_logging.event_logger import EventLogger
+from consortium.framework._core.extensions import (
+    ExtensionServicesMixin,
+)
 from consortium.framework._core.framework_exceptions.listeners_framework_exceptions import (
     ListenerAlreadyRunningError,
     ListenerCreationParameterTypeError,
@@ -43,7 +45,7 @@ class _BaseListenerParametersModel(BaseModel):
     parameters: dict[str, JsonValue]
 
 
-class BaseListener(ComponentServicesMixin, ComponentLifeCycle):
+class BaseListener(ExtensionServicesMixin, ComponentLifeCycle):
     """Base class for implementing custom listeners in the Consortium framework.
 
     Listeners manage the complete lifecycle of connected agents, including registration,

@@ -10,22 +10,22 @@ will demonstrate every major event hook concept.
 
     Rather than creating these files by hand, you can generate a ready-to-edit event hook
     (directory, `manifest.json`, and a commented `event_hook.py`) with
-    `consortium component create event-hook <name>` (see
-    [Managing Components](../../../cli-usage/managing-components.md#creating-a-component)).
+    `consortium extension create event-hook <name>` (see
+    [Managing Extensions](../../../cli-usage/managing-extensions.md#creating-an-extension)).
     This guide is still worth reading to understand what the
     generated files do.
 
 ## Setting up the project files
 
-Create a directory under `consortium/components/event_hooks/`:
+Create a directory under `consortium/extensions/event_hooks/`:
 
 ```
-consortium/components/event_hooks/agent_activity_tracker/
+consortium/extensions/event_hooks/agent_activity_tracker/
 ├── manifest.json
 └── event_hook.py
 ```
 
-`manifest.json` points the component loader at the entry class. The entry point format
+`manifest.json` points the extension loader at the entry class. The entry point format
 is `<module>:<class>`. The class must be named `EventHook` by convention:
 
 ```json

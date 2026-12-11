@@ -13,7 +13,7 @@ CONSORTIUM_ROOT = REPO_ROOT / "consortium"
 FRAMEWORK_TO_SERVER_ALLOWLIST: frozenset[tuple[str, str, bool]] = frozenset(
     {
         (
-            "framework/_core/components/component_services_mixin.py",
+            "framework/_core/extensions/extension_services_mixin.py",
             "consortium.server.server_services",
             True,
         ),

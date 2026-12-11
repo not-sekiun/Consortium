@@ -766,7 +766,7 @@ def make_plugins_service(app_service, tmp_path):
         plugin_store_service=MagicMock(),
         release_service=MagicMock(),
         paths_service=make_mock_paths_service(plugins_directory=tmp_path),
-        get_component_services=MagicMock(),
+        get_extension_services=MagicMock(),
     )
     return service
 
@@ -932,7 +932,7 @@ async def test_framework_startup_only_propagates_http_failures(
     owner.on_setup = on_setup
     owner.start = start
     service.get_all_plugins_from_directory = MagicMock(return_value=([owner], [], []))
-    service._plugin_loader_service.resolve_component_load_order = MagicMock(
+    service._plugin_loader_service.resolve_extension_load_order = MagicMock(
         return_value=([owner], [])
     )
     if failure == "background":
@@ -1110,10 +1110,10 @@ def server_services(server_config, tmp_path):
 
 
 def test_services_and_app_expose_config_without_server_control(server_services):
-    component_services = server_services.to_component_services()
-    assert not hasattr(component_services, "app_service")
+    extension_services = server_services.to_extension_services()
+    assert not hasattr(extension_services, "app_service")
     assert (
-        component_services.server_config_service
+        extension_services.server_config_service
         is server_services.server_config_service
     )
     server = Server(

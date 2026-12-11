@@ -42,7 +42,7 @@ def _event_hooks_service(
             event_hooks_directory=event_hooks_directory,
             consortium_root=consortium_root,
         ),
-        get_component_services=MagicMock(),
+        get_extension_services=MagicMock(),
     )
 
 
@@ -53,8 +53,8 @@ def event_hooks_service(release_service):
 
 # An event hook that records every event it is triggered with.
 @pytest.fixture
-async def recording_hook(release_service, component_directory):
-    directory = component_directory / "recording"
+async def recording_hook(release_service, extension_directory):
+    directory = extension_directory / "recording"
     directory.mkdir()
     (directory / "event_hook.py").write_text(
         """from consortium.framework.event_hooks import BaseEventHook, EventType
@@ -82,7 +82,7 @@ class EventHook(BaseEventHook):
         encoding="utf-8",
     )
     service = _event_hooks_service(
-        release_service, component_directory, consortium_root=component_directory.parent
+        release_service, extension_directory, consortium_root=extension_directory.parent
     )
     hook = await service.load_event_hook_from_directory(directory=directory)
     return service, hook

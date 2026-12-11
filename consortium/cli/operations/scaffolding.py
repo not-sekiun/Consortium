@@ -10,13 +10,13 @@ from consortium.cli.operations.installation import (
 )
 from consortium.cli.operations.manifests import write_manifest
 from consortium.cli.output import CLIOperationError, CLIUsageError
-from consortium.server.component_discovery import COMPONENT_DIRECTORIES
 from consortium.server.exceptions.service_exceptions.release_service_exceptions import (
     ReleaseServiceError,
 )
-from consortium.server.models.component_models import (
-    ComponentManifestModel,
-    ComponentType,
+from consortium.server.extension_discovery import EXTENSION_DIRECTORIES
+from consortium.server.models.extension_models import (
+    ExtensionManifestModel,
+    ExtensionType,
 )
 from consortium.server.services.release_service import ReleaseService
 
@@ -51,7 +51,7 @@ def default_compatible_framework_version(release_json_file: pathlib.Path) -> str
     return f">={release.version}"
 
 
-def add_component_dependencies(
+def add_extension_dependencies(
     project_directory: pathlib.Path, dependencies: list[str]
 ) -> None:
     try:
@@ -74,7 +74,7 @@ def add_component_dependencies(
             f"Cannot add dependencies in {project_directory}: {error}"
         ) from error
     # `uv add --no-sync` writes a standalone uv.lock outside the workspace; remove it
-    # so the component matches workspace components that ship only pyproject.toml.
+    # so the extension matches workspace extensions that ship only pyproject.toml.
     (project_directory / "uv.lock").unlink(missing_ok=True)
 
 
@@ -84,9 +84,9 @@ def render_template(filename: str, tokens: dict[str, str]) -> str:
     return re.sub(r"%%([A-Z_]+)%%", lambda match: tokens[match[1]], template)
 
 
-def create_component(
-    components_directory: pathlib.Path,
-    component_type: ComponentType,
+def create_extension(
+    extensions_directory: pathlib.Path,
+    extension_type: ExtensionType,
     name: str,
     compatible_framework_version: str,
     label: str | None = None,
@@ -98,11 +98,11 @@ def create_component(
     event_types: list[str] | None = None,
     dry_run: bool = False,
 ) -> ScaffoldResult:
-    if component_type not in COMPONENT_DIRECTORIES:
-        raise CLIUsageError(f"Unsupported component type: {component_type}")
-    if autostart and component_type != "plugin":
+    if extension_type not in EXTENSION_DIRECTORIES:
+        raise CLIUsageError(f"Unsupported extension type: {extension_type}")
+    if autostart and extension_type != "plugin":
         raise CLIUsageError("--autostart is only supported for plugins.")
-    if event_types and component_type != "event-hook":
+    if event_types and extension_type != "event-hook":
         raise CLIUsageError("--event-type is only supported for event hooks.")
     if event_types:
         from consortium.framework.event_hooks import EventType
@@ -111,14 +111,14 @@ def create_component(
             raise CLIUsageError("Unknown event type. Use an EventType member name.")
     # Display names are arbitrary text; only the derived folder is an identifier.
     if any(token in name for token in ("/", "\\", "..")):
-        raise CLIUsageError("Component name must not contain paths or '..'.")
+        raise CLIUsageError("Extension name must not contain paths or '..'.")
     folder = re.sub(r"\W+", "_", name, flags=re.UNICODE).strip("_").lower()
     folder = validate_destination_name(name=folder)
-    category = COMPONENT_DIRECTORIES[component_type]
-    destination = components_directory / category / folder
-    if not destination.parent.resolve().is_relative_to(components_directory.resolve()):
+    category = EXTENSION_DIRECTORIES[extension_type]
+    destination = extensions_directory / category / folder
+    if not destination.parent.resolve().is_relative_to(extensions_directory.resolve()):
         raise CLIOperationError(
-            f"Destination escapes components directory: {destination}"
+            f"Destination escapes extensions directory: {destination}"
         )
     if destination.exists() or destination.is_symlink():
         raise CLIOperationError(f"Destination already exists: {destination}")
@@ -143,9 +143,9 @@ def create_component(
     )
     files = {
         filename: render_template(filename=filename, tokens=tokens)
-        for filename in TYPE_FILES[component_type]
+        for filename in TYPE_FILES[extension_type]
     }
-    readme_tokens = {**values, "TYPE_DISPLAY": component_type}
+    readme_tokens = {**values, "TYPE_DISPLAY": extension_type}
     files["README.md"] = render_template(filename="README.md", tokens=readme_tokens)
     files["__init__.py"] = ""
     if dependencies:
@@ -153,7 +153,7 @@ def create_component(
             filename="pyproject.toml",
             tokens={
                 "PROJECT_NAME": json.dumps(
-                    f"consortium-{folder.replace('_', '-')}-{component_type}"
+                    f"consortium-{folder.replace('_', '-')}-{extension_type}"
                 )
             },
         )
@@ -165,8 +165,8 @@ def create_component(
     )
     if dry_run:
         return result
-    manifest = ComponentManifestModel(
-        entry_point=ENTRY_POINTS[component_type], enabled=True, type=component_type
+    manifest = ExtensionManifestModel(
+        entry_point=ENTRY_POINTS[extension_type], enabled=True, type=extension_type
     )
 
     def populate(staged: pathlib.Path) -> None:
@@ -174,7 +174,7 @@ def create_component(
             (staged / filename).write_text(content, encoding="utf-8")
         write_manifest(manifest_path=staged / "manifest.json", manifest=manifest)
         if dependencies:
-            add_component_dependencies(
+            add_extension_dependencies(
                 project_directory=staged, dependencies=dependencies
             )
 

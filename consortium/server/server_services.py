@@ -19,22 +19,22 @@ from consortium.server.services.artifacts_service import ArtifactsService
 from consortium.server.services.assets_service import AssetsService
 from consortium.server.services.authorization_service import AuthorizationService
 from consortium.server.services.c2_types_service import C2TypesService
-from consortium.server.services.component_loader_services.agent_profile_loader_service import (
-    AgentProfileLoaderService,
-)
-from consortium.server.services.component_loader_services.listener_profile_loader_service import (
-    ListenerProfileLoaderService,
-)
-from consortium.server.services.component_registry_services.agent_profile_registry_service import (
-    AgentProfileRegistryService,
-)
-from consortium.server.services.component_registry_services.listener_profile_registry_service import (
-    ListenerProfileRegistryService,
-)
 from consortium.server.services.database_service import DatabaseService
 from consortium.server.services.event_hooks_service import EventHooksService
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.events_websocket_service import EventsWebsocketService
+from consortium.server.services.extension_loader_services.agent_profile_loader_service import (
+    AgentProfileLoaderService,
+)
+from consortium.server.services.extension_loader_services.listener_profile_loader_service import (
+    ListenerProfileLoaderService,
+)
+from consortium.server.services.extension_registry_services.agent_profile_registry_service import (
+    AgentProfileRegistryService,
+)
+from consortium.server.services.extension_registry_services.listener_profile_registry_service import (
+    ListenerProfileRegistryService,
+)
 from consortium.server.services.listener_profiles_service import ListenerProfilesService
 from consortium.server.services.listener_templates_service import (
     ListenerTemplatesService,
@@ -58,7 +58,7 @@ from consortium.server.services.websocket_tickets_service import (
 
 
 @dataclass(frozen=True)
-class ComponentServices:
+class ExtensionServices:
     server_config_service: ServerConfigService
     logging_service: LoggingService | None
     authorization_service: AuthorizationService
@@ -117,8 +117,8 @@ class ServerServices:
     artifacts_repository_service: RepositoryService
     plugins_service: PluginsService
 
-    def to_component_services(self) -> ComponentServices:
-        return ComponentServices(
+    def to_extension_services(self) -> ExtensionServices:
+        return ExtensionServices(
             server_config_service=self.server_config_service,
             logging_service=self.logging_service,
             authorization_service=self.authorization_service,
@@ -167,14 +167,14 @@ def build_server_services(
         ConsortiumFileSystemError: If a framework file or directory is missing or
             invalid.
     """
-    component_services: ComponentServices | None = None
+    extension_services: ExtensionServices | None = None
 
-    def get_component_services() -> ComponentServices:
-        if component_services is None:
+    def get_extension_services() -> ExtensionServices:
+        if extension_services is None:
             raise RuntimeError(
-                "Component services accessed before build_server_services() finished."
+                "Extension services accessed before build_server_services() finished."
             )
-        return component_services
+        return extension_services
 
     # Logging service must be instantiated and configure default logging first before
     # any other service is initialized otherwise their debug logs that log on
@@ -217,26 +217,26 @@ def build_server_services(
         events_service=events_service,
         release_service=release_service,
         paths_service=paths_service,
-        get_component_services=get_component_services,
+        get_extension_services=get_extension_services,
     )
 
     agent_profile_loader_service = AgentProfileLoaderService(
         release_service=release_service,
         paths_service=paths_service,
-        get_component_services=get_component_services,
+        get_extension_services=get_extension_services,
     )
     agent_profile_registry_service = AgentProfileRegistryService(
-        component_loader_service=agent_profile_loader_service,
-        component_framework_directory=paths_service.agents_directory,
+        extension_loader_service=agent_profile_loader_service,
+        extension_framework_directory=paths_service.agents_directory,
     )
     listener_profile_loader_service = ListenerProfileLoaderService(
         release_service=release_service,
         paths_service=paths_service,
-        get_component_services=get_component_services,
+        get_extension_services=get_extension_services,
     )
     listener_profile_registry_service = ListenerProfileRegistryService(
-        component_loader_service=listener_profile_loader_service,
-        component_framework_directory=paths_service.listeners_directory,
+        extension_loader_service=listener_profile_loader_service,
+        extension_framework_directory=paths_service.listeners_directory,
     )
 
     c2_types_service = C2TypesService(
@@ -289,7 +289,7 @@ def build_server_services(
         listeners_service=listeners_service,
         payloads_service=payloads_service,
         c2_types_service=c2_types_service,
-        get_component_services=get_component_services,
+        get_extension_services=get_extension_services,
     )
     assets_repository_service = RepositoryService(
         repository_directory_path=paths_service.assets_directory,
@@ -315,7 +315,7 @@ def build_server_services(
         plugin_store_service=plugin_store_service,
         release_service=release_service,
         paths_service=paths_service,
-        get_component_services=get_component_services,
+        get_extension_services=get_extension_services,
     )
 
     server_services = ServerServices(
@@ -351,5 +351,5 @@ def build_server_services(
         artifacts_repository_service=artifacts_repository_service,
         plugins_service=plugins_service,
     )
-    component_services = server_services.to_component_services()
+    extension_services = server_services.to_extension_services()
     return server_services

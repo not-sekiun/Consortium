@@ -1,5 +1,5 @@
 from consortium.api.models.enums import State
-from consortium.framework._core.framework_exceptions.components_framework_exceptions import (
+from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
     ComponentFatalError,
     ComponentRuntimeError,
 )

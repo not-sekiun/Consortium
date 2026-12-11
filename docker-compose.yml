@@ -64,13 +64,13 @@ services:
     restart: unless-stopped
     volumes:
       - ./data:/consortium/data
-      # Components are user content, like data/, so they are mounted rather than
-      # left frozen in the image. Dropping a component in and restarting the
+      # Extensions are user content, like data/, so they are mounted rather than
+      # left frozen in the image. Dropping an extension in and restarting the
       # server picks it up: the pre-flight dependency sync registers it as a
       # workspace member on the next start and installs its dependencies, which
-      # matches how a manual install behaves. Without this, adding a component
+      # matches how a manual install behaves. Without this, adding an extension
       # would mean rebuilding the image.
-      - ./consortium/components:/consortium/consortium/components
+      - ./consortium/extensions:/consortium/consortium/extensions
     environment:
       # Points the server at the PostgreSQL sidecar instead of the host loopback
       # default in data/server/server_config.json.
@@ -94,7 +94,7 @@ services:
         condition: service_healthy
       # Agent generators that compile in a container check for a reachable engine
       # in their start hook and refuse to start without one, so the engine has to
-      # be up before the server loads its components.
+      # be up before the server loads its extensions.
       dind:
         condition: service_healthy
     healthcheck:
@@ -106,7 +106,7 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
-      # The server runs a uv based component dependency sync before it binds, so
+      # The server runs a uv based extension dependency sync before it binds, so
       # give it room to finish before failed probes start counting.
       start_period: 30s
 

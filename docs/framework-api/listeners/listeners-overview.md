@@ -52,10 +52,10 @@ appears in the agent template's `compatible_listener_types`. Agent registration 
 ## Project structure
 
 Each listener profile lives in its own directory under
-`consortium/components/listeners/`:
+`consortium/extensions/listeners/`:
 
 ```
-consortium/components/listeners/my_listener/
+consortium/extensions/listeners/my_listener/
 ├── manifest.json
 ├── listener_type.py
 ├── listener_template.py
@@ -124,7 +124,7 @@ encoding) is entirely up to the listener implementation.
 
 ## Real-world examples
 
-`consortium/components/listeners/consortium/http/` is the canonical reference
+`consortium/extensions/listeners/consortium/http/` is the canonical reference
 implementation. It demonstrates:
 
 - Socket availability check in `on_started` with `ListenerStartError`

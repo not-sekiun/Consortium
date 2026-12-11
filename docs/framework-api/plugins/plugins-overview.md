@@ -1,6 +1,6 @@
 # Plugins Overview
 
-A plugin is a persistent background component that runs continuously alongside the
+A plugin is a persistent background extension that runs continuously alongside the
 Consortium server for the duration of its lifetime. Plugins are the right tool for tasks
 that need to run independently of any specific agent, listener, or user action: polling
 external services, scheduling periodic work, running integrations, or augmenting server
@@ -54,11 +54,11 @@ class Plugin(BasePlugin):
 
 ## Project structure
 
-Each plugin lives in its own directory under `consortium/components/plugins/`. The
+Each plugin lives in its own directory under `consortium/extensions/plugins/`. The
 directory must contain at minimum two files:
 
 ```
-consortium/components/plugins/my_plugin/
+consortium/extensions/plugins/my_plugin/
 ├── manifest.json
 └── plugin.py
 ```
@@ -111,15 +111,15 @@ loop; a couple of transitions are omitted from the diagram for clarity:
 
 ## Real-world examples
 
-- `consortium/components/plugins/persistent_listeners/` restores previously running
+- `consortium/extensions/plugins/persistent_listeners/` restores previously running
   listeners on server restart by reading a JSON file in `on_started`, waiting on
   `stop_event` in `on_running`, and writing current listener state in `on_stopped`.
 
-- `consortium/components/plugins/debug_console/` launches an interactive REPL in
+- `consortium/extensions/plugins/debug_console/` launches an interactive REPL in
   `on_started` and runs its prompt loop inside `on_running`, giving operators direct
   Python access to all framework services.
 
-- `consortium/components/plugins/auto_updater/` performs a one-shot check in
+- `consortium/extensions/plugins/auto_updater/` performs a one-shot check in
   `on_running`
   and exits naturally (triggering `on_completed`), demonstrating plugins that do not
   need a persistent loop.

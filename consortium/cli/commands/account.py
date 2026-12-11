@@ -318,7 +318,7 @@ def _update(arguments: argparse.Namespace, password: str | None) -> Any:
 
 def _delete(arguments: argparse.Namespace) -> Any:
     from consortium.cli.operations import accounts
-    from consortium.cli.operations.components import ItemSuccess
+    from consortium.cli.operations.extensions import ItemSuccess
 
     plan = _run_async(
         arguments=arguments,

@@ -85,7 +85,7 @@ paths below. Both read their configuration from the same `data/` directory.
 |          | [Manual install](#manual-installation)         | [Docker install](#docker-installation)       |
 |----------|------------------------------------------------|----------------------------------------------|
 | Requires | Python 3.14+, uv, Git, Docker                  | Docker, Git                                  |
-| Best for | Developing the framework or writing components | Running a server without provisioning Python |
+| Best for | Developing the framework or writing extensions | Running a server without provisioning Python |
 
 Full instructions for both are in the
 [installation documentation](https://not-sekiun.github.io/Consortium/getting-started/installation/).

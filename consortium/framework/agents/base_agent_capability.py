@@ -7,7 +7,9 @@ from typing import TYPE_CHECKING, Any, get_type_hints
 
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
-from consortium.framework._core.components import ComponentServicesMixin
+from consortium.framework._core.extensions import (
+    ExtensionServicesMixin,
+)
 from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityFatalError,
     DuplicateAgentCapabilityOptionNameError,
@@ -17,7 +19,7 @@ from consortium.framework._core.framework_exceptions.agent_capabilities_framewor
 )
 from consortium.framework._core.utils import (
     format_docstring_to_single_line,
-    resolve_component_filepath,
+    resolve_extension_filepath,
     resolve_validation_error_parameter,
 )
 from consortium.framework.agents._agent_communicator import _AgentCommunicator
@@ -114,7 +116,7 @@ class _BaseAgentCapabilityModel(BaseModel):
     validating_function: Callable[[dict[str, JsonValue]], None] | None
 
 
-class BaseAgentCapability(ComponentServicesMixin, _AgentCommunicator):
+class BaseAgentCapability(ExtensionServicesMixin, _AgentCommunicator):
     """Base class for all agent capabilities that define executable commands.
 
     Subclasses declare capability metadata as class attributes (name, description,
@@ -179,7 +181,7 @@ class BaseAgentCapability(ComponentServicesMixin, _AgentCommunicator):
                 parameter_name="name",
                 # Since the agent template cannot be identified by name we identify
                 # it by the filepath it was declared in.
-                agent_capability_filepath=resolve_component_filepath(cls),
+                agent_capability_filepath=resolve_extension_filepath(cls),
             )
 
         cls.options = cls.options or set()
@@ -203,14 +205,14 @@ class BaseAgentCapability(ComponentServicesMixin, _AgentCommunicator):
                 parameter_types=get_type_hints(_BaseAgentCapabilityModel),
             )
             raise InvalidAgentCapabilityConfigurationParameterTypeError(
-                agent_capability_str=resolve_component_filepath(cls),
+                agent_capability_str=resolve_extension_filepath(cls),
                 parameter_name=parameter_name,
                 parameter_type=parameter_type,
             ) from None
 
         if not cls.name:
             raise EmptyAgentCapabilityNameError(
-                agent_capability_filepath=resolve_component_filepath(cls),
+                agent_capability_filepath=resolve_extension_filepath(cls),
             )
         # Normalize supported OSes to enum values if any valid supported OSes are
         # provided as strings. Otherwise, leave as is to allow for declaration of

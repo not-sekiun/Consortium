@@ -1,6 +1,6 @@
 # Event Hooks Overview
 
-An event hook is a component that reacts to specific framework events. Unlike plugins,
+An event hook is an extension that reacts to specific framework events. Unlike plugins,
 which run continuously in the background, event hooks are driven entirely by the events
 the framework emits. They are set up once when the server starts, called whenever a
 subscribed event fires, and torn down when the server stops.
@@ -38,7 +38,7 @@ reference.
 
 ## Project structure
 
-Each event hook lives in its own directory under `consortium/components/event_hooks/`,
+Each event hook lives in its own directory under `consortium/extensions/event_hooks/`,
 containing at minimum a `manifest.json` and an `event_hook.py`. See
 [Project Setup](building-an-event-hook/project-setup.md) for the full directory layout
 and manifest format.

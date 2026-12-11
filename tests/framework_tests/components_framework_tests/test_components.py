@@ -9,13 +9,15 @@ from consortium.framework._core.components import (
     ComponentLifeCycle,
     ComponentLifeCycleExceptions,
     ComponentLifeCyclePhase,
-    ComponentMetadata,
-    ComponentMetadataModel,
     State,
 )
 from consortium.framework._core.components.component_status import Status
+from consortium.framework._core.extensions import (
+    ExtensionMetadata,
+    ExtensionMetadataModel,
+)
 from consortium.framework._core.framework_exceptions import (
-    components_framework_exceptions as frmwrk_excs,
+    extensions_framework_exceptions as frmwrk_excs,
 )
 from consortium.framework.signal_exceptions import (
     _component_signal_exceptions as sig_excs,
@@ -608,7 +610,7 @@ async def test_cancel_when_the_runtime_task_has_already_finished(
 
     try:
         await blocking_component.cancel()
-    except frmwrk_excs.ComponentsFrameworkError:
+    except frmwrk_excs.ExtensionsFrameworkError:
         pass
 
     assert blocking_component.status.state in _TERMINAL_STATES
@@ -867,24 +869,24 @@ async def test_a_cancelled_start_waiting_for_a_drain_changes_nothing(
 
 
 # ---------------------------------------------------------------------------
-# ComponentMetadata
+# ExtensionMetadata
 #
 # These call the private `_validate_metadata()` directly. Every domain base class
 # (BasePlugin, BaseEventHook, the agent and listener templates) runs it from its own
-# `__init_subclass__`, but the shared ComponentMetadata core has no public trigger, and
+# `__init_subclass__`, but the shared ExtensionMetadata core has no public trigger, and
 # going through one domain would test that domain's wiring rather than the core rules.
 # ---------------------------------------------------------------------------
 
 
 def test_metadata_normalizes_a_fully_populated_declaration():
-    class _Component(ComponentMetadata):
+    class _Component(ExtensionMetadata):
         label = "my-component"
         name = "My Component"
         description = "does things"
         version = "1.2.3"
         compatible_framework_version = ">=1.0,<2.0"
         authors = {"someone"}
-        component_dependencies = {"other-component>=2.0"}
+        extension_dependencies = {"other-component>=2.0"}
 
     _Component._validate_metadata()
 
@@ -895,7 +897,7 @@ def test_metadata_normalizes_a_fully_populated_declaration():
         ">=1.0,<2.0",
     )
     assert _Component.authors == {"someone"}
-    assert _Component.component_dependencies == {
+    assert _Component.extension_dependencies == {
         requirements.Requirement("other-component>=2.0")
     }
     # Seeded empty, populated later by the loader from the component's pyproject.toml.
@@ -903,7 +905,7 @@ def test_metadata_normalizes_a_fully_populated_declaration():
 
 
 def test_metadata_defaults_name_to_label_and_empties_optional_collections():
-    class _Component(ComponentMetadata):
+    class _Component(ExtensionMetadata):
         label = "minimal"
 
     _Component._validate_metadata()
@@ -913,15 +915,15 @@ def test_metadata_defaults_name_to_label_and_empties_optional_collections():
     assert _Component.version is None
     assert _Component.compatible_framework_version is None
     assert _Component.authors == set()
-    assert _Component.component_dependencies == set()
+    assert _Component.extension_dependencies == set()
 
 
 def test_metadata_ignores_instance_annotations_but_checks_model_extensions():
-    class _ExtendedMetadataModel(ComponentMetadataModel):
+    class _ExtendedMetadataModel(ExtensionMetadataModel):
         enabled: bool
 
-    class _Component(ComponentMetadata):
-        _component_metadata_model = _ExtendedMetadataModel
+    class _Component(ExtensionMetadata):
+        _extension_metadata_model = _ExtendedMetadataModel
         label = "with-instance-state"
         enabled = True
         connection: object
@@ -929,13 +931,13 @@ def test_metadata_ignores_instance_annotations_but_checks_model_extensions():
     _Component._validate_metadata()
     assert _Component.enabled is True
 
-    class _MissingExtension(ComponentMetadata):
-        _component_metadata_model = _ExtendedMetadataModel
+    class _MissingExtension(ExtensionMetadata):
+        _extension_metadata_model = _ExtendedMetadataModel
         label = "missing-extension"
         connection: object
 
     with pytest.raises(
-        frmwrk_excs.MissingComponentConfigurationParameterError,
+        frmwrk_excs.MissingExtensionConfigurationParameterError,
         match="enabled",
     ):
         _MissingExtension._validate_metadata()
@@ -946,16 +948,16 @@ def test_metadata_ignores_instance_annotations_but_checks_model_extensions():
 @pytest.mark.parametrize(
     ("declaration", "error", "named"),
     [
-        ({}, frmwrk_excs.MissingComponentConfigurationParameterError, "label"),
-        ({"label": ""}, frmwrk_excs.EmptyComponentLabelError, __file__),
+        ({}, frmwrk_excs.MissingExtensionConfigurationParameterError, "label"),
+        ({"label": ""}, frmwrk_excs.EmptyExtensionLabelError, __file__),
         (
             {"label": "bad-authors", "authors": 12345},
-            frmwrk_excs.InvalidComponentConfigurationParameterTypeError,
+            frmwrk_excs.InvalidExtensionConfigurationParameterTypeError,
             "authors",
         ),
         (
             {"label": "bad-version", "version": "not a version"},
-            frmwrk_excs.InvalidComponentVersionError,
+            frmwrk_excs.InvalidExtensionVersionError,
             "not a version",
         ),
         (
@@ -964,8 +966,8 @@ def test_metadata_ignores_instance_annotations_but_checks_model_extensions():
             "bad-specifier",
         ),
         (
-            {"label": "bad-dependency", "component_dependencies": {"=="}},
-            frmwrk_excs.InvalidComponentDependencyVersionSpecifierError,
+            {"label": "bad-dependency", "extension_dependencies": {"=="}},
+            frmwrk_excs.InvalidExtensionDependencyVersionSpecifierError,
             "==",
         ),
     ],
@@ -983,7 +985,7 @@ def test_metadata_rejects_an_invalid_declaration(
     error: type[Exception],
     named: str,
 ):
-    component_class = type("_Component", (ComponentMetadata,), dict(declaration))
+    component_class = type("_Component", (ExtensionMetadata,), dict(declaration))
 
     with pytest.raises(error) as exc_info:
         component_class._validate_metadata()
@@ -996,11 +998,11 @@ def test_metadata_rejects_an_invalid_declaration(
 # validated class is validated again by __init_subclass__ against the values it
 # inherited, so those normalized values have to survive a second pass.
 def test_metadata_validation_survives_revalidation_and_inheritance():
-    class _Component(ComponentMetadata):
+    class _Component(ExtensionMetadata):
         label = "parent"
         version = "1.0.0"
         compatible_framework_version = ">=0.1.0a1"
-        component_dependencies = {"some-component==1.0.0"}
+        extension_dependencies = {"some-component==1.0.0"}
 
     _Component._validate_metadata()
     _Component._validate_metadata()
@@ -1015,7 +1017,7 @@ def test_metadata_validation_survives_revalidation_and_inheritance():
         assert validated.compatible_framework_version == specifiers.SpecifierSet(
             ">=0.1.0a1"
         )
-        assert validated.component_dependencies == {
+        assert validated.extension_dependencies == {
             requirements.Requirement("some-component==1.0.0")
         }
 
@@ -1028,10 +1030,10 @@ def test_metadata_validation_survives_revalidation_and_inheritance():
 # A domain that overrides the life cycle exception set, standing in for BaseListener and
 # friends. The message templates render "$C_LOWER$" as "widget", so a message that was
 # formatted twice is visible as a repeated prefix.
-class _WidgetsFrameworkError(frmwrk_excs.ComponentsFrameworkError):
+class _WidgetsFrameworkError(frmwrk_excs.ExtensionsFrameworkError):
     code = "WIDGETS_FRAMEWORK_ERROR"
 
-    _COMPONENT_TYPE = "widget"
+    _EXTENSION_TYPE = "widget"
 
 
 class _WidgetStartError(frmwrk_excs.ComponentStartError, _WidgetsFrameworkError):

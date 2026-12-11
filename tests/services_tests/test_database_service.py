@@ -298,7 +298,7 @@ def test_plugin_database_is_bound_automatically(tmp_path, binding):
         logging_config=LoggingConfigModel(),
         server_data_directory=tmp_path,
     )
-    assert not hasattr(services.to_component_services(), "database_service")
+    assert not hasattr(services.to_extension_services(), "database_service")
 
     if binding == "loader":
         plugin = services.plugins_service.get_plugin_from_directory(

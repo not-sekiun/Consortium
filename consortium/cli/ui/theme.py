@@ -33,7 +33,7 @@ MENU_STYLE = Style.from_dict(
 )
 
 
-def component_status_badge(enabled: bool, valid: bool = True) -> tuple[str, str]:
+def extension_status_badge(enabled: bool, valid: bool = True) -> tuple[str, str]:
     status = "invalid" if not valid else "enabled" if enabled else "disabled"
     return (f"class:{status}", f"[{status}]")
 

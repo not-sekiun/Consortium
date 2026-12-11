@@ -63,6 +63,6 @@ listeners and agents.
       [plugins](framework-api/plugins/plugins-overview.md)
       or [event hooks](framework-api/event-hooks/event-hooks-overview.md)
     - Look through the [API reference](framework-reference/framework-reference-overview.md) for more
-      information on working with framework components.
+      information on working with framework extensions.
 
 </div>

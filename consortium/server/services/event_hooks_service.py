@@ -17,13 +17,13 @@ from consortium.server.exceptions.service_exceptions.event_hooks_service_excepti
     EventHooksServiceError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.services.component_loader_services.event_hook_loader_service import (
+from consortium.server.services.events_service import EventsService
+from consortium.server.services.extension_loader_services.event_hook_loader_service import (
     EventHookLoaderService,
 )
-from consortium.server.services.component_registry_services.event_hook_registry_service import (
+from consortium.server.services.extension_registry_services.event_hook_registry_service import (
     EventHookRegistryService,
 )
-from consortium.server.services.events_service import EventsService
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.release_service import ReleaseService
 from consortium.server.utils import (
@@ -32,7 +32,7 @@ from consortium.server.utils import (
 )
 
 if TYPE_CHECKING:
-    from consortium.server.server_services import ComponentServices
+    from consortium.server.server_services import ExtensionServices
 
 
 class EventHooksService:
@@ -41,18 +41,18 @@ class EventHooksService:
         events_service: EventsService,
         release_service: ReleaseService,
         paths_service: PathsService,
-        get_component_services: Callable[[], ComponentServices],
+        get_extension_services: Callable[[], ExtensionServices],
     ) -> None:
         self._event_hooks_directory = paths_service.event_hooks_directory
         self._events_service = events_service
         self._event_hook_loader_service = EventHookLoaderService(
             release_service=release_service,
             paths_service=paths_service,
-            get_component_services=get_component_services,
+            get_extension_services=get_extension_services,
         )
         self._event_hook_registry_service = EventHookRegistryService(
-            component_loader_service=self._event_hook_loader_service,
-            component_framework_directory=self._event_hooks_directory,
+            extension_loader_service=self._event_hook_loader_service,
+            extension_framework_directory=self._event_hooks_directory,
             events_service=events_service,
         )
         self._logger = logger.bind(
@@ -108,9 +108,9 @@ class EventHooksService:
             InternalEventHookError: If an unhandled exception occurs while
                 loading the event hook.
         """
-        event_hook = self._event_hook_registry_service.get_component_from_directory(
+        event_hook = self._event_hook_registry_service.get_extension_from_directory(
             directory=directory,
-            ignore_enabled_component_flag=ignore_enabled_flag,
+            ignore_enabled_extension_flag=ignore_enabled_flag,
         )
         if event_hook is None:
             self._logger.debug(
@@ -167,9 +167,9 @@ class EventHooksService:
             path=directory,
         ):
             retrieved, skipped, errored = (
-                self._event_hook_registry_service.get_all_components_from_directory(
+                self._event_hook_registry_service.get_all_extensions_from_directory(
                     directory=directory,
-                    ignore_enabled_component_flag=ignore_enabled_flag,
+                    ignore_enabled_extension_flag=ignore_enabled_flag,
                 )
             )
         self._logger.debug(
@@ -201,14 +201,14 @@ class EventHooksService:
                 already registered.
             DuplicateEventHookLabelError: If an event hook with the same label is
                 already registered.
-            ComponentDependencyNotFoundError: If the event hook declares a dependency
-                on another component that is not registered.
-            IncompatibleComponentDependencyVersionError: If the event hook declares a
-                dependency on a registered component whose version does not satisfy
+            ExtensionDependencyNotFoundError: If the event hook declares a dependency
+                on another extension that is not registered.
+            IncompatibleExtensionDependencyVersionError: If the event hook declares a
+                dependency on a registered extension whose version does not satisfy
                 the required specifier.
         """
-        self._event_hook_registry_service.register_component(
-            component=event_hook,
+        self._event_hook_registry_service.register_extension(
+            extension=event_hook,
         )
         self._logger.debug("Registered event hook: {!r}", event_hook)
         return event_hook
@@ -258,16 +258,16 @@ class EventHooksService:
                 already registered.
             DuplicateEventHookLabelError: If an event hook with the same label is
                 already registered.
-            ComponentDependencyNotFoundError: If the event hook declares a dependency
-                on another component that is not registered.
-            IncompatibleComponentDependencyVersionError: If the event hook declares a
-                dependency on a registered component whose version does not satisfy
+            ExtensionDependencyNotFoundError: If the event hook declares a dependency
+                on another extension that is not registered.
+            IncompatibleExtensionDependencyVersionError: If the event hook declares a
+                dependency on a registered extension whose version does not satisfy
                 the required specifier.
         """
         event_hook = (
-            self._event_hook_registry_service.register_component_from_directory(
+            self._event_hook_registry_service.register_extension_from_directory(
                 directory=directory,
-                ignore_enabled_component_flag=ignore_enabled_flag,
+                ignore_enabled_extension_flag=ignore_enabled_flag,
             )
         )
         if event_hook is None:
@@ -297,16 +297,16 @@ class EventHooksService:
                 already registered.
             DuplicateEventHookLabelError: If an event hook with the same label is
                 already registered.
-            ComponentDependencyNotFoundError: If the event hook declares a dependency
-                on another component that is not registered.
-            IncompatibleComponentDependencyVersionError: If the event hook declares a
-                dependency on a registered component whose version does not satisfy
+            ExtensionDependencyNotFoundError: If the event hook declares a dependency
+                on another extension that is not registered.
+            IncompatibleExtensionDependencyVersionError: If the event hook declares a
+                dependency on a registered extension whose version does not satisfy
                 the required specifier.
             EventHookSetupError: If an error occurs while the event hook is setting
                 up.
         """
-        event_hook = await self._event_hook_registry_service.load_component(
-            component=event_hook,
+        event_hook = await self._event_hook_registry_service.load_extension(
+            extension=event_hook,
         )
         self._logger.debug("Loaded event hook: {!r}", event_hook)
         return event_hook
@@ -352,18 +352,18 @@ class EventHooksService:
                 already registered.
             DuplicateEventHookLabelError: If an event hook with the same label is
                 already registered.
-            ComponentDependencyNotFoundError: If the event hook declares a dependency
-                on another component that is not registered.
-            IncompatibleComponentDependencyVersionError: If the event hook declares a
-                dependency on a registered component whose version does not satisfy
+            ExtensionDependencyNotFoundError: If the event hook declares a dependency
+                on another extension that is not registered.
+            IncompatibleExtensionDependencyVersionError: If the event hook declares a
+                dependency on a registered extension whose version does not satisfy
                 the required specifier.
             EventHookSetupError: If an error occurs while the event hook is setting
                 up.
         """
         event_hook = (
-            await self._event_hook_registry_service.load_component_from_directory(
+            await self._event_hook_registry_service.load_extension_from_directory(
                 directory=directory,
-                ignore_enabled_component_flag=ignore_enabled_flag,
+                ignore_enabled_extension_flag=ignore_enabled_flag,
             )
         )
         if event_hook is None:
@@ -394,8 +394,8 @@ class EventHooksService:
                 tearing down.
         """
         event_hook = (
-            await self._event_hook_registry_service.unload_component_by_component_id(
-                component_id=event_hook_id,
+            await self._event_hook_registry_service.unload_extension_by_extension_id(
+                extension_id=event_hook_id,
             )
         )
         self._logger.info("Unloaded event hook: {}", event_hook)
@@ -445,18 +445,18 @@ class EventHooksService:
                 already registered.
             DuplicateEventHookLabelError: If the reloaded event hook's label is
                 already registered.
-            ComponentDependencyNotFoundError: If the reloaded event hook declares a
-                dependency on another component that is not registered.
-            IncompatibleComponentDependencyVersionError: If the reloaded event hook
-                declares a dependency on a registered component whose version does
+            ExtensionDependencyNotFoundError: If the reloaded event hook declares a
+                dependency on another extension that is not registered.
+            IncompatibleExtensionDependencyVersionError: If the reloaded event hook
+                declares a dependency on a registered extension whose version does
                 not satisfy the required specifier.
             EventHookSetupError: If an error occurs while the reloaded event hook
                 is setting up.
         """
         event_hook = (
-            await self._event_hook_registry_service.reload_component_by_component_id(
-                component_id=event_hook_id,
-                ignore_enabled_component_flag=ignore_enabled_flag,
+            await self._event_hook_registry_service.reload_extension_by_extension_id(
+                extension_id=event_hook_id,
+                ignore_enabled_extension_flag=ignore_enabled_flag,
             )
         )
         if event_hook is None:
@@ -594,8 +594,8 @@ class EventHooksService:
         Raises:
             EventHookNotFoundError: If no event hook with the given ID is registered.
         """
-        event_hook = self._event_hook_registry_service.get_component_by_component_id(
-            component_id=event_hook_id,
+        event_hook = self._event_hook_registry_service.get_extension_by_extension_id(
+            extension_id=event_hook_id,
         )
         self._logger.debug(f"Retrieved event hook: {event_hook!r}")
         return event_hook
@@ -608,7 +608,7 @@ class EventHooksService:
             A list of all loaded event hooks. Empty if none are
                 loaded.
         """
-        event_hooks = self._event_hook_registry_service.get_all_components()
+        event_hooks = self._event_hook_registry_service.get_all_extensions()
         self._logger.debug(
             "Retrieved all event hooks ({} event hook(s) retrieved)",
             len(event_hooks),

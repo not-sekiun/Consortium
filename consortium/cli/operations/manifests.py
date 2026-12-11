@@ -4,19 +4,19 @@ import pathlib
 from pydantic import ValidationError
 
 from consortium.cli.output import CLIOperationError
-from consortium.server.models.component_models import (
-    ComponentManifestModel,
-    ComponentType,
+from consortium.server.models.extension_models import (
+    ExtensionManifestModel,
+    ExtensionType,
 )
 from consortium.server.utils import atomic_write_bytes, format_validation_error
 
 
 def read_manifest(
-    manifest_path: pathlib.Path, expected_type: ComponentType | None = None
-) -> tuple[ComponentManifestModel | None, str | None]:
+    manifest_path: pathlib.Path, expected_type: ExtensionType | None = None
+) -> tuple[ExtensionManifestModel | None, str | None]:
     try:
         data = json.loads(manifest_path.read_text(encoding="utf-8"))
-        manifest = ComponentManifestModel.model_validate(data)
+        manifest = ExtensionManifestModel.model_validate(data)
     except (OSError, UnicodeError, ValueError) as error:
         message = (
             format_validation_error(exc=error)
@@ -37,7 +37,7 @@ def read_manifest(
 
 
 def write_manifest(
-    manifest_path: pathlib.Path, manifest: ComponentManifestModel
+    manifest_path: pathlib.Path, manifest: ExtensionManifestModel
 ) -> None:
     data = manifest.model_dump(exclude_none=True)
     try:

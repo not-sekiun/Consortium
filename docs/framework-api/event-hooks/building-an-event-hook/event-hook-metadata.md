@@ -40,7 +40,7 @@ the class is defined. To change subscriptions while the hook is running, call
 `webhook_sender` does:
 
 ```python
-# From consortium/components/event_hooks/webhook_sender/event_hook.py
+# From consortium/extensions/event_hooks/webhook_sender/event_hook.py
 for event in config["events"]:
     if event not in EventType:
         self.logger.warning("'{}' is not a valid event type.", event)

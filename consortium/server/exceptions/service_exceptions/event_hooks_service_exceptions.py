@@ -24,10 +24,10 @@ Exception hierarchy:
         - [`EventHookDependencyError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.EventHookDependencyError]
             - [`ThirdPartyDependencyNotFoundError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.ThirdPartyDependencyNotFoundError]
             - [`IncompatibleThirdPartyDependencyVersionError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.IncompatibleThirdPartyDependencyVersionError]
-            - [`ComponentDependencyNotFoundError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.ComponentDependencyNotFoundError]
-            - [`IncompatibleComponentDependencyVersionError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.IncompatibleComponentDependencyVersionError]
-            - [`EventHookDependsOnInvalidComponentDependencyError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.EventHookDependsOnInvalidComponentDependencyError]
-            - [`ComponentDependencyNotRunningError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.ComponentDependencyNotRunningError]
+            - [`ExtensionDependencyNotFoundError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.ExtensionDependencyNotFoundError]
+            - [`IncompatibleExtensionDependencyVersionError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.IncompatibleExtensionDependencyVersionError]
+            - [`EventHookDependsOnInvalidExtensionDependencyError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.EventHookDependsOnInvalidExtensionDependencyError]
+            - [`ExtensionDependencyNotRunningError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.ExtensionDependencyNotRunningError]
         - [`EventHookOperationError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.EventHookOperationError]
             - [`EventHookSetupError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.EventHookSetupError]
             - [`EventHookTriggerError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.EventHookTriggerError]
@@ -35,19 +35,19 @@ Exception hierarchy:
         - [`EventHookDiscoveryFileSystemError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.EventHookDiscoveryFileSystemError]
 
 The loading, dependency, and registry exceptions below carry no `__init__` of their own: they
-are constructed by the shared component loader/registry pipeline with the generic component
-keyword arguments (`component_directory`, `component_str`, `component_id`, ...) inherited from
-their `components_service_exceptions` base. Only the operation errors, which are raised directly
+are constructed by the shared extension loader/registry pipeline with the generic extension
+keyword arguments (`extension_directory`, `extension_str`, `extension_id`, ...) inherited from
+their `extensions_service_exceptions` base. Only the operation errors, which are raised directly
 by the event hook registry with a bespoke message, define their own constructor.
 `EventHookDiscoveryFileSystemError` also carries no `__init__` of its own: it inherits the
-`operation`/`path`/`underlying_error` constructor from `ComponentDiscoveryFileSystemError` so it
+`operation`/`path`/`underlying_error` constructor from `ExtensionDiscoveryFileSystemError` so it
 plugs directly into the shared `wrap_filesystem_errors` helper.
 """
 
 from pydantic import JsonValue
 
 from consortium.server.exceptions.service_exceptions import (
-    components_service_exceptions as comp_excs,
+    extensions_service_exceptions as ext_excs,
 )
 from consortium.server.exceptions.service_exceptions.base_service_exception import (
     BaseServiceError,
@@ -70,29 +70,29 @@ class EventHooksServiceError(BaseServiceError):
 
 class EventHookNotFoundError(
     EventHooksServiceError,
-    comp_excs.ComponentNotFoundError,
+    ext_excs.ExtensionNotFoundError,
 ):
     """Raised when the requested event hook with the provided event hook ID was not found in the
     event hooks service.
     """
 
     code = "EVENT_HOOK_NOT_FOUND_ERROR"
-    _COMPONENT_TYPE = "event hook"
+    _EXTENSION_TYPE = "event hook"
 
 
 class EventHookLoadingError(
     EventHooksServiceError,
-    comp_excs.ComponentLoadingError,
+    ext_excs.ExtensionLoadingError,
 ):
     """Base exception for all errors that occur during the loading of an event hook."""
 
     code = "EVENT_HOOK_LOADING_ERROR"
-    _COMPONENT_TYPE = "event hook"
+    _EXTENSION_TYPE = "event hook"
 
 
 class InvalidEventHookManifestFileError(
     EventHookLoadingError,
-    comp_excs.InvalidComponentManifestFileError,
+    ext_excs.InvalidExtensionManifestFileError,
 ):
     """Base exception for all errors that occur due to an invalid event hook manifest
     file during event hook loading.
@@ -103,7 +103,7 @@ class InvalidEventHookManifestFileError(
 
 class InvalidEventHookManifestFileJSONError(
     InvalidEventHookManifestFileError,
-    comp_excs.InvalidComponentManifestFileJSONError,
+    ext_excs.InvalidExtensionManifestFileJSONError,
 ):
     """Raised when the event hook manifest file is not valid JSON during event hook
     loading.
@@ -114,7 +114,7 @@ class InvalidEventHookManifestFileJSONError(
 
 class InvalidEventHookManifestFileSchemaError(
     InvalidEventHookManifestFileError,
-    comp_excs.InvalidComponentManifestFileSchemaError,
+    ext_excs.InvalidExtensionManifestFileSchemaError,
 ):
     """Raised when the event hook manifest file does not conform to the expected JSON
     schema during event hook loading.
@@ -125,7 +125,7 @@ class InvalidEventHookManifestFileSchemaError(
 
 class InvalidEventHookPyProjectFileError(
     EventHookLoadingError,
-    comp_excs.InvalidComponentPyProjectFileError,
+    ext_excs.InvalidExtensionPyProjectFileError,
 ):
     """Base exception for all errors that occur due to an invalid `pyproject.toml` file
     during event hook loading.
@@ -136,7 +136,7 @@ class InvalidEventHookPyProjectFileError(
 
 class InvalidEventHookPyProjectFileTOMLError(
     EventHookLoadingError,
-    comp_excs.InvalidComponentPyProjectFileTOMLError,
+    ext_excs.InvalidExtensionPyProjectFileTOMLError,
 ):
     """Raised when the `pyproject.toml` file is not a valid TOML file during event hook loading."""
 
@@ -145,7 +145,7 @@ class InvalidEventHookPyProjectFileTOMLError(
 
 class InvalidEventHookPyProjectFileDependencyError(
     EventHookLoadingError,
-    comp_excs.InvalidComponentPyProjectFileDependencyError,
+    ext_excs.InvalidExtensionPyProjectFileDependencyError,
 ):
     """Raised when the `pyproject.toml` file contains an invalid dependency entry during
     event hook loading.
@@ -156,7 +156,7 @@ class InvalidEventHookPyProjectFileDependencyError(
 
 class InvalidEventHookDirectoryStructureError(
     EventHookLoadingError,
-    comp_excs.InvalidComponentDirectoryStructureError,
+    ext_excs.InvalidExtensionDirectoryStructureError,
 ):
     """Base exception for all errors that occur due to an invalid event hook directory
     structure during event hook loading.
@@ -167,7 +167,7 @@ class InvalidEventHookDirectoryStructureError(
 
 class EventHookManifestFileNotFoundError(
     InvalidEventHookDirectoryStructureError,
-    comp_excs.ComponentManifestFileNotFoundError,
+    ext_excs.ExtensionManifestFileNotFoundError,
 ):
     """Raised when the event hook manifest file is not found in the event hook
     directory during event hook loading.
@@ -178,7 +178,7 @@ class EventHookManifestFileNotFoundError(
 
 class EventHookEntryPointModuleNotFoundError(
     InvalidEventHookDirectoryStructureError,
-    comp_excs.ComponentEntryPointModuleNotFoundError,
+    ext_excs.ExtensionEntryPointModuleNotFoundError,
 ):
     """Raised when the event hook entry point module specified in the manifest file
     is not found in the event hook directory during event hook loading.
@@ -189,7 +189,7 @@ class EventHookEntryPointModuleNotFoundError(
 
 class InvalidEventHookImplementationError(
     EventHookLoadingError,
-    comp_excs.InvalidComponentImplementationError,
+    ext_excs.InvalidExtensionImplementationError,
 ):
     """Base exception for all errors that occur due to the event hook not implementing
     the required interface during event hook loading.
@@ -200,7 +200,7 @@ class InvalidEventHookImplementationError(
 
 class EventHookSymbolNotFoundError(
     InvalidEventHookImplementationError,
-    comp_excs.ComponentSymbolNotFoundError,
+    ext_excs.ExtensionSymbolNotFoundError,
 ):
     """Raised when the event hook symbol name specified in the manifest file is not
     found in the event hook entry point module during event hook loading.
@@ -211,7 +211,7 @@ class EventHookSymbolNotFoundError(
 
 class EventHookInterfaceError(
     InvalidEventHookImplementationError,
-    comp_excs.ComponentInterfaceError,
+    ext_excs.ExtensionInterfaceError,
 ):
     """Raised when the event hook class does not implement the required interface during
     event hook loading.
@@ -222,7 +222,7 @@ class EventHookInterfaceError(
 
 class InternalEventHookError(
     InvalidEventHookImplementationError,
-    comp_excs.InternalComponentError,
+    ext_excs.InternalExtensionError,
 ):
     """Raised when an unhandled exception from within the event hook is raised during event hook
     loading.
@@ -233,7 +233,7 @@ class InternalEventHookError(
 
 class IncompatibleEventHookFrameworkVersionError(
     EventHookLoadingError,
-    comp_excs.IncompatibleComponentFrameworkVersionError,
+    ext_excs.IncompatibleExtensionFrameworkVersionError,
 ):
     """Raised when an event hook's required framework version is incompatible with the current
     framework version during event hook loading.
@@ -244,7 +244,7 @@ class IncompatibleEventHookFrameworkVersionError(
 
 class EventHookAlreadyRegisteredError(
     EventHookLoadingError,
-    comp_excs.ComponentAlreadyRegisteredError,
+    ext_excs.ExtensionAlreadyRegisteredError,
 ):
     """Raised when an event hook with the same ID is already registered in the event hooks service
     during event hook loading.
@@ -255,7 +255,7 @@ class EventHookAlreadyRegisteredError(
 
 class DuplicateEventHookLabelError(
     EventHookLoadingError,
-    comp_excs.DuplicateComponentLabelError,
+    ext_excs.DuplicateExtensionLabelError,
 ):
     """Raised when the label provided in the event hook's definition is already in use by
     another event hook during event hook loading.
@@ -266,19 +266,19 @@ class DuplicateEventHookLabelError(
 
 class EventHookDependencyError(
     EventHooksServiceError,
-    comp_excs.ComponentDependencyError,
+    ext_excs.ExtensionDependencyError,
 ):
     """Base exception for all errors that occur during the resolution of event hook
     dependencies.
     """
 
     code = "EVENT_HOOK_DEPENDENCY_ERROR"
-    _COMPONENT_TYPE = "event hook"
+    _EXTENSION_TYPE = "event hook"
 
 
 class ThirdPartyDependencyNotFoundError(
     EventHookDependencyError,
-    comp_excs.ThirdPartyDependencyNotFoundError,
+    ext_excs.ThirdPartyDependencyNotFoundError,
 ):
     """Raised when a third-party dependency required by an event hook is not installed during
     event hook dependency resolution.
@@ -289,7 +289,7 @@ class ThirdPartyDependencyNotFoundError(
 
 class IncompatibleThirdPartyDependencyVersionError(
     EventHookDependencyError,
-    comp_excs.IncompatibleThirdPartyDependencyVersionError,
+    ext_excs.IncompatibleThirdPartyDependencyVersionError,
 ):
     """Raised when a third-party dependency's installed version is incompatible with the
     version required by the event hook during event hook dependency resolution.
@@ -298,48 +298,48 @@ class IncompatibleThirdPartyDependencyVersionError(
     code = "INCOMPATIBLE_THIRD_PARTY_DEPENDENCY_VERSION_ERROR"
 
 
-class ComponentDependencyNotFoundError(
+class ExtensionDependencyNotFoundError(
     EventHookDependencyError,
-    comp_excs.ComponentDependencyNotFoundError,
+    ext_excs.ExtensionDependencyNotFoundError,
 ):
     """Raised when an event hook dependency required by the event hook is not found in the event hooks
     service during event hook dependency resolution.
     """
 
-    code = "COMPONENT_DEPENDENCY_NOT_FOUND_ERROR"
+    code = "EXTENSION_DEPENDENCY_NOT_FOUND_ERROR"
 
 
-class IncompatibleComponentDependencyVersionError(
+class IncompatibleExtensionDependencyVersionError(
     EventHookDependencyError,
-    comp_excs.IncompatibleComponentDependencyVersionError,
+    ext_excs.IncompatibleExtensionDependencyVersionError,
 ):
     """Raised when an event hook dependency's version is incompatible with the version required
     by the event hook during event hook dependency resolution.
     """
 
-    code = "INCOMPATIBLE_COMPONENT_DEPENDENCY_VERSION_ERROR"
+    code = "INCOMPATIBLE_EXTENSION_DEPENDENCY_VERSION_ERROR"
 
 
-class EventHookDependsOnInvalidComponentDependencyError(
+class EventHookDependsOnInvalidExtensionDependencyError(
     EventHookDependencyError,
-    comp_excs.ComponentDependsOnInvalidComponentDependencyError,
+    ext_excs.ExtensionDependsOnInvalidExtensionDependencyError,
 ):
     """Raised when an event hook depends on another event hook that itself has invalid dependencies
     during event hook dependency resolution.
     """
 
-    code = "EVENT_HOOK_DEPENDS_ON_INVALID_COMPONENT_DEPENDENCY_ERROR"
+    code = "EVENT_HOOK_DEPENDS_ON_INVALID_EXTENSION_DEPENDENCY_ERROR"
 
 
-class ComponentDependencyNotRunningError(
+class ExtensionDependencyNotRunningError(
     EventHookDependencyError,
-    comp_excs.ComponentDependencyNotRunningError,
+    ext_excs.ExtensionDependencyNotRunningError,
 ):
     """Raised when an event hook dependency required by the event hook is present but not currently
     running during event hook dependency resolution.
     """
 
-    code = "COMPONENT_DEPENDENCY_NOT_RUNNING_ERROR"
+    code = "EXTENSION_DEPENDENCY_NOT_RUNNING_ERROR"
 
 
 class EventHookOperationError(EventHooksServiceError):
@@ -414,7 +414,7 @@ class EventHookTeardownError(EventHookOperationError):
 
 class EventHookDiscoveryFileSystemError(
     EventHooksServiceError,
-    comp_excs.ComponentDiscoveryFileSystemError,
+    ext_excs.ExtensionDiscoveryFileSystemError,
 ):
     """Raised when a recursive filesystem scan for event hooks fails at the filesystem level."""
 

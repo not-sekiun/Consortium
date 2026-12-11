@@ -4,7 +4,7 @@ The options framework provides a set of options classes, [`SingleValueOption`][c
 [`ToggleableChoicesValueOption`][consortium.framework.options.ToggleableChoicesValueOption],
 and [`DictionaryValueOption`][consortium.framework.options.DictionaryValueOption] that
 are used across the framework to define the parameters that different framework
-components accept as well as to perform validation on the arguments that are set on
+extensions accept as well as to perform validation on the arguments that are set on
 those options.
 
 The options classes should be imported and used from this module.
