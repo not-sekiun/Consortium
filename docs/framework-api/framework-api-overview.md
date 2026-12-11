@@ -239,7 +239,7 @@ class Plugin(BasePlugin):
     label = "consortium.plugins.agent_report"
     ...
     component_dependencies = {
-        "consortium.plugins.persistent_listeners>=0.1.0",
+        "consortium.plugins.persistent_listeners_plugin>=0.1.0",
     }
 ```
 

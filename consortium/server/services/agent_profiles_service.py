@@ -186,11 +186,6 @@ class AgentProfilesService:
             UnresolvableAgentTypeReferenceError: If any registered profile's
                 `agent_type` is a string reference that cannot be resolved to a
                 registered agent type while agent type references are resolved.
-            TypeError: If a registered profile's `agent_type` is a string reference
-                that resolves to another agent profile. The resolver in
-                `c2_types_service` then attempts to call that profile as a
-                constructor, which is not callable, so this is raised whenever the
-                string-reference resolution path is taken.
         """
         agent_profile = await self._agent_profile_registry_service.load_component(
             component=agent_profile,
@@ -245,11 +240,6 @@ class AgentProfilesService:
             UnresolvableAgentTypeReferenceError: If any registered profile's
                 `agent_type` is a string reference that cannot be resolved to a
                 registered agent type while agent type references are resolved.
-            TypeError: If a registered profile's `agent_type` is a string reference
-                that resolves to another agent profile. The resolver in
-                `c2_types_service` then attempts to call that profile as a
-                constructor, which is not callable, so this is raised whenever the
-                string-reference resolution path is taken.
         """
         agent_profile = (
             await self._agent_profile_registry_service.load_component_from_directory(
@@ -347,11 +337,6 @@ class AgentProfilesService:
             UnresolvableAgentTypeReferenceError: If any registered profile's
                 `agent_type` is a string reference that cannot be resolved to a
                 registered agent type while agent type references are resolved.
-            TypeError: If a registered profile's `agent_type` is a string reference
-                that resolves to another agent profile. The resolver in
-                `c2_types_service` then attempts to call that profile as a
-                constructor, which is not callable, so this is raised whenever the
-                string-reference resolution path is taken.
         """
         agent_profile = await (
             self._agent_profile_registry_service.reload_component_by_component_id(
@@ -403,12 +388,6 @@ class AgentProfilesService:
                 registered agent type while agent type references are resolved. Not
                 caught by the per-profile error handling for the same reason as
                 above.
-            TypeError: If a registered profile's `agent_type` is a string reference
-                that resolves to another agent profile. The resolver in
-                `c2_types_service` then attempts to call that profile as a
-                constructor, which is not callable, so this is raised whenever the
-                string-reference resolution path is taken. Not caught by the
-                per-profile error handling for the same reason as above.
         """
         self._logger.info("Loading framework agent profiles...")
         retrieved, skipped, errored = self.get_all_agent_profiles_from_directory(
@@ -490,11 +469,6 @@ class AgentProfilesService:
                 `agent_type` is a string reference that cannot be resolved to a
                 registered agent type while agent type references are resolved,
                 during the load half.
-            TypeError: If a registered profile's `agent_type` is a string reference
-                that resolves to another agent profile. The resolver in
-                `c2_types_service` then attempts to call that profile as a
-                constructor, which is not callable, so this is raised whenever the
-                string-reference resolution path is taken during the load half.
         """
         self._logger.info("Reloading framework agent profiles...")
         await self.unload_framework_agent_profiles()
