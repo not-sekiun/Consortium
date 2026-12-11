@@ -1,9 +1,9 @@
 # Event Types
 
-`EventType` is a `StrEnum` defined in `consortium/framework/event_hooks/event_type.py`.
-Each value is a string identifier for a specific framework occurrence. Use these values
-in the `event_types` class attribute of a `BaseEventHook` subclass to declare which
-events the hook subscribes to.
+`EventType` is a `StrEnum` defined in `consortium/api/models/enums.py` and re-exported
+from `consortium.framework.event_hooks`. Each value is a string identifier for a specific
+framework occurrence. Use these values in the `event_types` class attribute of a
+`BaseEventHook` subclass to declare which events the hook subscribes to.
 
 Because `EventType` is a `StrEnum`, its values compare equal to their string
 representations. A set literal of strings like `{"AGENT_REGISTERED", "STOP_SERVER"}`
@@ -58,6 +58,7 @@ running, use `subscribed_event_types`, `subscribe_to_event_type()` and
 | `AGENT_DELETED`        | An agent is deleted from the framework registry                    |
 | `AGENT_TASKED`         | A task is dispatched to an agent                                   |
 | `AGENT_TASK_COMPLETED` | An agent submits the result of a completed task                    |
+| `TASK_DELETED`         | A retained task record is deleted                                  |
 
 ## User events
 

@@ -152,10 +152,16 @@ would cause all steps to fail.
 | `on_started()`                 | Before build steps begin               | Pre-build validation; fail fast with `AgentGeneratorStartError` |
 | `on_running()`                 | **@final** -- do not override          | Drives the step pipeline automatically                          |
 | `on_completed()`               | After all steps succeed                | Post-build notifications, cleanup                               |
-| `on_stopped()`                 | When stopped before all steps complete | Resource cleanup on early halt                                  |
-| `on_cancelled()`               | When cancelled externally              | Resource cleanup on abort                                       |
+| `on_stopped()`                 | When stopped before all steps complete | Resource cleanup on early halt; raising `AgentGeneratorStopError` refuses the stop and keeps the pipeline running |
+| `on_cancelled()`               | When cancelled externally              | Resource cleanup on abort (runs after the active build step has been cancelled) |
 | `on_errored(error)`            | `AgentGeneratorRuntimeError` raised    | Custom error handling                                           |
 | `on_fatal(exc, phase)` | Unhandled exception in any hook        | Last-resort alerting                                            |
+
+When a running generator is **stopped** (`stop()`), `on_stopped()` runs first while the
+active build step is still live; once the stop is committed (or if `on_stopped()` fails
+fatally), the generator stops the active build step so it does not outlive the run. When a
+running generator is **cancelled** (`cancel()`), the generator cancels and joins the
+active build step before transitioning to `CANCELLED` and running `on_cancelled()`.
 
 ## What lives on self
 

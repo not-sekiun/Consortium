@@ -59,8 +59,12 @@ nav = [
         ] },
         "client-usage/aliases-and-resource-files.md"
     ] },
+    { "Harness Usage" = [
+        "harness-usage/harness-usage-overview.md"
+    ] },
     { "Server API" = [
         "server-api/server-api-overview.md",
+        "server-api/python-client.md",
         { "REST API" = [
             "server-api/rest-api/introduction.md"
         ] },
@@ -188,6 +192,7 @@ nav = [
                 "framework-reference/exceptions/service-exceptions/authorization-service-errors.md",
                 "framework-reference/exceptions/service-exceptions/c2-types-service-errors.md",
                 "framework-reference/exceptions/service-exceptions/components-service-errors.md",
+                "framework-reference/exceptions/service-exceptions/database-service-errors.md",
                 "framework-reference/exceptions/service-exceptions/event-hooks-service-errors.md",
                 "framework-reference/exceptions/service-exceptions/events-service-errors.md",
                 "framework-reference/exceptions/service-exceptions/listener-profiles-service-errors.md",

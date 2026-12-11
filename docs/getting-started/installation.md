@@ -311,6 +311,21 @@ more than once.
 uv sync --package <component-package-name>
 ```
 
+## Installing the Agentic Harness
+
+The optional agentic harness (`consortium harness`) uses separate `uv` dependency groups
+so LLM dependencies are not installed unless you need them. Install the group matching
+your model backend:
+
+```shell
+uv sync --all-packages --group harness-ollama      # Local Ollama backend
+uv sync --all-packages --group harness-openai      # OpenAI backend (requires OPENAI_API_KEY)
+uv sync --all-packages --group harness-anthropic   # Anthropic backend (requires ANTHROPIC_API_KEY)
+```
+
+See [Harness Usage Overview](../harness-usage/harness-usage-overview.md) for configuration
+and usage details.
+
 ## Installing Consortium for Development
 
 If you want to contribute to the development of Consortium, you need to additionally

@@ -23,3 +23,8 @@ The events API suits two use cases: embedding in a client to react to server-pus
 without polling, or running standalone for scripting and automation. This documentation
 focuses on the standalone case, building a simple notification system from the ground
 up.
+
+!!! tip "Calling the Events API from Python"
+    If you want a ready-made typed async client with automatic ticket minting and
+    `EventMessageModel` validation, see
+    [`consortium.api.events.WebsocketsEventsAPI`](../python-client.md#using-websocketseventsapi).

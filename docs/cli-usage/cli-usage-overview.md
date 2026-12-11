@@ -17,15 +17,17 @@ Running `consortium` with no command prints the command list with examples.
 
 | Command     | Purpose                                                                                         | Guide                                             |
 |-------------|-------------------------------------------------------------------------------------------------|---------------------------------------------------|
-| `server`    | Start the Consortium server.                                                                    | [Server Usage](../server-usage/server-usage-overview.md) |
-| `client`    | Start the interactive client.                                                                   | [Client Usage](../client-usage/client-usage-overview.md) |
-| `component` | Scaffold, install, enable, disable, inspect and uninstall framework components.                 | [Managing Components](managing-components.md)     |
-| `repo`      | Inspect, export and delete entries in the `assets`, `artifacts` and `payloads` repositories.    | [Managing Repositories](managing-repositories.md) |
-| `account`   | Create, update, inspect and delete server user accounts stored in the database.                 | [Managing Accounts](managing-accounts.md)         |
-| `role`      | Create, update, inspect and delete server roles stored in the database.                         | [Managing Roles](managing-roles.md)               |
+| `server`    | Start the Consortium server.                                                                    | [Server Usage](../server-usage/server-usage-overview.md)   |
+| `client`    | Start the interactive client.                                                                   | [Client Usage](../client-usage/client-usage-overview.md)   |
+| `harness`   | Start the interactive agentic harness UI, or run a single prompt with `--prompt`.               | [Harness Usage](../harness-usage/harness-usage-overview.md) |
+| `component` | Scaffold, install, enable, disable, inspect and uninstall framework components.                 | [Managing Components](managing-components.md)              |
+| `repo`      | Inspect, export and delete entries in the `assets`, `artifacts` and `payloads` repositories.    | [Managing Repositories](managing-repositories.md)          |
+| `account`   | Create, update, inspect and delete server user accounts stored in the database.                 | [Managing Accounts](managing-accounts.md)                  |
+| `role`      | Create, update, inspect and delete server roles stored in the database.                         | [Managing Roles](managing-roles.md)                        |
 
-`server` and `client` keep their existing flags. The rest of this page covers the
-management commands, `component`, `repo`, `account` and `role`.
+`server`, `client`, and `harness` have their own flags and configuration files (see their
+guides above). The rest of this page covers the management commands: `component`, `repo`,
+`account`, and `role`.
 
 ## Interactive browsers and direct commands
 
