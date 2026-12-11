@@ -12,6 +12,7 @@ from consortium.framework._core.framework_exceptions.extensions_framework_except
     ExtensionsFrameworkError,
     InvalidExtensionConfigurationParameterTypeError,
     InvalidExtensionDependencyVersionSpecifierError,
+    InvalidExtensionLabelError,
     InvalidExtensionVersionError,
     InvalidFrameworkVersionSpecifierError as InvalidExtensionFrameworkVersionSpecifierError,
     MissingExtensionConfigurationParameterError,
@@ -70,6 +71,17 @@ class EmptyPluginLabelError(
     """
 
     code = "EMPTY_PLUGIN_LABEL_ERROR"
+
+
+class InvalidPluginLabelError(
+    InvalidExtensionLabelError,
+    PluginConfigurationError,
+):
+    """Raised when the label provided in a plugin's definition is not a valid label
+    during plugin configuration.
+    """
+
+    code = "INVALID_PLUGIN_LABEL_ERROR"
 
 
 class InvalidPluginVersionError(

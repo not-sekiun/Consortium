@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -8,6 +9,7 @@ from consortium.framework._core.framework_exceptions.extensions_framework_except
     EmptyExtensionLabelError,
     InvalidExtensionConfigurationParameterTypeError,
     InvalidExtensionDependencyVersionSpecifierError,
+    InvalidExtensionLabelError,
     InvalidExtensionVersionError,
     InvalidFrameworkVersionSpecifierError,
     MissingExtensionConfigurationParameterError,
@@ -36,6 +38,7 @@ class ExtensionMetadataExceptions:
         InvalidExtensionConfigurationParameterTypeError
     ] = InvalidExtensionConfigurationParameterTypeError
     empty_label: type[EmptyExtensionLabelError] = EmptyExtensionLabelError
+    invalid_label: type[InvalidExtensionLabelError] = InvalidExtensionLabelError
     invalid_version: type[InvalidExtensionVersionError] = InvalidExtensionVersionError
     invalid_framework_version_specifier: type[InvalidFrameworkVersionSpecifierError] = (
         InvalidFrameworkVersionSpecifierError
@@ -43,6 +46,22 @@ class ExtensionMetadataExceptions:
     invalid_dependency_version_specifier: type[
         InvalidExtensionDependencyVersionSpecifierError
     ] = InvalidExtensionDependencyVersionSpecifierError
+
+
+# ASCII letters, digits, ".", "_" and "-", starting and ending with a letter or digit. This
+# is the grammar of a PEP 508 distribution name, so every label can be named in another
+# extension's `extension_dependencies`. `packaging` parses names more leniently (it
+# accepts a trailing "_"), so dependency names are checked against it as well.
+_EXTENSION_LABEL_PATTERN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
+
+
+def is_valid_extension_label(label: str) -> bool:
+    """Returns whether `label` is a valid extension label.
+
+    A label may contain only ASCII letters, digits, ".", "_" and "-", and must start and
+    end with a letter or digit.
+    """
+    return _EXTENSION_LABEL_PATTERN.fullmatch(label) is not None
 
 
 def _as_declared_value(value: Any) -> Any:
@@ -153,6 +172,11 @@ class ExtensionMetadata:
             raise cls._extension_metadata_exceptions.empty_label(
                 extension_filepath=resolve_extension_filepath(cls),
             )
+        if not is_valid_extension_label(cls.label):
+            raise cls._extension_metadata_exceptions.invalid_label(
+                extension_filepath=resolve_extension_filepath(cls),
+                label=cls.label,
+            )
         cls.name = cls.label if cls.name is None else cls.name
         declared_version = metadata_fields.get("version")
         try:
@@ -176,14 +200,28 @@ class ExtensionMetadata:
                 framework_version_specifier=declared_framework_version,
                 extension_str=cls.label,
             ) from None
+        # A dependency names another extension by its label, matched exactly (case
+        # and separators included, with no PEP 503 normalization), optionally with a
+        # version specifier. Extras, markers and URLs mean nothing for an extension;
+        # `packaging` leaves `extras` empty for `label[]`, so the bracket is looked for
+        # in the entry itself.
         new_dependencies = set()
         for entry in metadata_fields.get("extension_dependencies", set()):
             try:
-                new_dependencies.add(requirements.Requirement(entry))
+                dependency = requirements.Requirement(entry)
             except requirements.InvalidRequirement:
+                dependency = None
+            if (
+                dependency is None
+                or not is_valid_extension_label(dependency.name)
+                or "[" in entry
+                or dependency.marker is not None
+                or dependency.url is not None
+            ):
                 raise cls._extension_metadata_exceptions.invalid_dependency_version_specifier(
                     extension_str=cls.label,
                     invalid_dependency_entry=entry,
                 ) from None
+            new_dependencies.add(dependency)
 
         cls.extension_dependencies = new_dependencies

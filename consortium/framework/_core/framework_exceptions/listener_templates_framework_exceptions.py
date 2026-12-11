@@ -6,6 +6,7 @@ from consortium.framework._core.framework_exceptions.extensions_framework_except
     ExtensionsFrameworkError,
     InvalidExtensionConfigurationParameterTypeError,
     InvalidExtensionDependencyVersionSpecifierError,
+    InvalidExtensionLabelError,
     InvalidExtensionVersionError,
     InvalidFrameworkVersionSpecifierError,
     MissingExtensionConfigurationParameterError,
@@ -64,6 +65,17 @@ class EmptyListenerTemplateLabelError(
     """
 
     code = "EMPTY_LISTENER_TEMPLATE_LABEL_ERROR"
+
+
+class InvalidListenerTemplateLabelError(
+    InvalidExtensionLabelError,
+    ListenerTemplateConfigurationError,
+):
+    """Raised when the label provided in a listener template's definition is not a valid label
+    during listener template configuration.
+    """
+
+    code = "INVALID_LISTENER_TEMPLATE_LABEL_ERROR"
 
 
 class InvalidListenerTemplateVersionError(

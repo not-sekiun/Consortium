@@ -970,6 +970,35 @@ def test_metadata_ignores_instance_annotations_but_checks_model_extensions():
             frmwrk_excs.InvalidExtensionDependencyVersionSpecifierError,
             "==",
         ),
+        *[
+            (
+                {"label": label},
+                frmwrk_excs.InvalidExtensionLabelError,
+                label,
+            )
+            for label in (
+                "-leading",
+                "trailing.",
+                "has space",
+                "has/slash",
+                "caf\u00e9",
+                "line\n",
+            )
+        ],
+        *[
+            (
+                {"label": "bad-dependency", "extension_dependencies": {entry}},
+                frmwrk_excs.InvalidExtensionDependencyVersionSpecifierError,
+                entry,
+            )
+            for entry in (
+                "other_>=1.0",
+                "other[]>=1.0",
+                "other[extra]>=1.0",
+                'other>=1.0; python_version >= "3"',
+                "other @ https://example.com/other.zip",
+            )
+        ],
     ],
     ids=[
         "missing-label",
@@ -978,6 +1007,17 @@ def test_metadata_ignores_instance_annotations_but_checks_model_extensions():
         "invalid-version",
         "invalid-framework-specifier",
         "invalid-dependency",
+        "label-leading-dash",
+        "label-trailing-dot",
+        "label-space",
+        "label-slash",
+        "label-non-ascii",
+        "label-trailing-newline",
+        "dependency-name-not-a-label",
+        "dependency-empty-extras",
+        "dependency-extras",
+        "dependency-marker",
+        "dependency-url",
     ],
 )
 def test_metadata_rejects_an_invalid_declaration(
@@ -991,6 +1031,30 @@ def test_metadata_rejects_an_invalid_declaration(
         component_class._validate_metadata()
 
     assert named in exc_info.value.message
+
+
+@pytest.mark.parametrize(
+    "label", ["a", "A1", "consortium.plugins.agent_report", "x-y_z.0"]
+)
+def test_metadata_accepts_a_valid_label(label: str):
+    component_class = type("_Component", (ExtensionMetadata,), {"label": label})
+
+    component_class._validate_metadata()
+
+    assert component_class.label == label
+
+
+def test_metadata_keeps_a_dependency_label_exactly_as_written():
+    # Labels are matched exactly, so no PEP 503 normalization may change the name.
+    class _Component(ExtensionMetadata):
+        label = "dependent"
+        extension_dependencies = {"Other_Component.Name>=1"}
+
+    _Component._validate_metadata()
+
+    assert [dependency.name for dependency in _Component.extension_dependencies] == [
+        "Other_Component.Name"
+    ]
 
 
 # CONTRACT: _validate_metadata() is idempotent. It normalizes the class attributes in

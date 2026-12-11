@@ -4,6 +4,7 @@ from consortium.framework._core.framework_exceptions.extensions_framework_except
     ExtensionsFrameworkError,
     InvalidExtensionConfigurationParameterTypeError,
     InvalidExtensionDependencyVersionSpecifierError,
+    InvalidExtensionLabelError,
     InvalidExtensionVersionError,
     InvalidFrameworkVersionSpecifierError,
     MissingExtensionConfigurationParameterError,
@@ -62,6 +63,17 @@ class EmptyEventHookLabelError(
     """
 
     code = "EMPTY_EVENT_HOOK_LABEL_ERROR"
+
+
+class InvalidEventHookLabelError(
+    InvalidExtensionLabelError,
+    EventHookConfigurationError,
+):
+    """Raised when the label provided in an event hook's definition is not a valid label
+    during event hook configuration.
+    """
+
+    code = "INVALID_EVENT_HOOK_LABEL_ERROR"
 
 
 class InvalidEventHookVersionError(

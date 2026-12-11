@@ -118,6 +118,24 @@ class EmptyExtensionLabelError(ExtensionConfigurationError):
         super().__init__(extension_filepath=extension_filepath)
 
 
+class InvalidExtensionLabelError(ExtensionConfigurationError):
+    """Raised when the label provided in an extension's definition is not a valid label
+    during extension configuration.
+    """
+
+    code = "INVALID_EXTENSION_LABEL_ERROR"
+
+    _MESSAGE_TEMPLATE = (
+        "Failed to configure the $C_LOWER$ defined at '{extension_filepath}'. The "
+        "label '{label}' provided in the $C_LOWER$'s definition is not valid. A label "
+        "may contain only ASCII letters, digits, '.', '_' and '-', and must start and "
+        "end with a letter or digit, for example 'consortium.plugins.agent_report'."
+    )
+
+    def __init__(self, extension_filepath: str, label: str):
+        super().__init__(extension_filepath=extension_filepath, label=label)
+
+
 class InvalidExtensionVersionError(ExtensionConfigurationError):
     """Raised when the extension version string provided in the extension's definition is not a
     valid version string according to PEP 440 during extension configuration.
@@ -158,9 +176,9 @@ class InvalidFrameworkVersionSpecifierError(ExtensionConfigurationError):
 
 
 class InvalidExtensionDependencyVersionSpecifierError(ExtensionConfigurationError):
-    """Raised when an extension dependency version specifier string provided in the extension's
-    definition is not a valid version specifier string as defined in PEP 440 during
-    extension configuration.
+    """Raised when an entry of the extension's `extension_dependencies` is not an extension
+    label with an optional PEP 440 version specifier during extension configuration. Extras,
+    environment markers and URLs are not allowed.
     """
 
     code = "INVALID_EXTENSION_DEPENDENCY_VERSION_SPECIFIER_ERROR"
@@ -168,8 +186,10 @@ class InvalidExtensionDependencyVersionSpecifierError(ExtensionConfigurationErro
     _MESSAGE_TEMPLATE = (
         "Failed to configure the $C_LOWER$ {extension_str}. The extension's "
         "`extension_dependencies` configuration parameter contains the invalid "
-        "dependency entry '{invalid_dependency_entry}'. Check that the dependency "
-        "parameter contains entries conforming to PEP 508."
+        "dependency entry '{invalid_dependency_entry}'. Each entry must be the label "
+        "of an extension, optionally followed by a PEP 440 version specifier, for "
+        "example 'consortium.plugins.persistence_plugin>=0.1.0'. Extras, environment "
+        "markers and URLs are not allowed."
     )
 
     def __init__(
