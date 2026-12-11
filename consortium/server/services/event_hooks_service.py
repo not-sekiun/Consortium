@@ -201,6 +201,11 @@ class EventHooksService:
                 already registered.
             DuplicateEventHookLabelError: If an event hook with the same label is
                 already registered.
+            ComponentDependencyNotFoundError: If the event hook declares a dependency
+                on another component that is not registered.
+            IncompatibleComponentDependencyVersionError: If the event hook declares a
+                dependency on a registered component whose version does not satisfy
+                the required specifier.
         """
         self._event_hook_registry_service.register_component(
             component=event_hook,
@@ -253,6 +258,11 @@ class EventHooksService:
                 already registered.
             DuplicateEventHookLabelError: If an event hook with the same label is
                 already registered.
+            ComponentDependencyNotFoundError: If the event hook declares a dependency
+                on another component that is not registered.
+            IncompatibleComponentDependencyVersionError: If the event hook declares a
+                dependency on a registered component whose version does not satisfy
+                the required specifier.
         """
         event_hook = (
             self._event_hook_registry_service.register_component_from_directory(
@@ -284,10 +294,14 @@ class EventHooksService:
 
         Raises:
             EventHookAlreadyRegisteredError: If an event hook with the same ID is
-                already registered. This path only checks for a duplicate ID, not a
-                duplicate label: `DuplicateEventHookLabelError` and the component
-                dependency errors are only raised by the registration path
-                (`register_event_hook`), not this loading path.
+                already registered.
+            DuplicateEventHookLabelError: If an event hook with the same label is
+                already registered.
+            ComponentDependencyNotFoundError: If the event hook declares a dependency
+                on another component that is not registered.
+            IncompatibleComponentDependencyVersionError: If the event hook declares a
+                dependency on a registered component whose version does not satisfy
+                the required specifier.
             EventHookSetupError: If an error occurs while the event hook is setting
                 up.
         """
@@ -335,10 +349,14 @@ class EventHooksService:
             InternalEventHookError: If an unhandled exception occurs while
                 loading the event hook.
             EventHookAlreadyRegisteredError: If an event hook with the same ID is
-                already registered. As with `load_event_hook`, this path only checks
-                for a duplicate ID: `DuplicateEventHookLabelError` and the component
-                dependency errors are only raised by the registration path
-                (`register_event_hook_from_directory`), not this loading path.
+                already registered.
+            DuplicateEventHookLabelError: If an event hook with the same label is
+                already registered.
+            ComponentDependencyNotFoundError: If the event hook declares a dependency
+                on another component that is not registered.
+            IncompatibleComponentDependencyVersionError: If the event hook declares a
+                dependency on a registered component whose version does not satisfy
+                the required specifier.
             EventHookSetupError: If an error occurs while the event hook is setting
                 up.
         """
@@ -425,11 +443,15 @@ class EventHooksService:
                 reloading the event hook.
             EventHookAlreadyRegisteredError: If the reloaded event hook's ID is
                 already registered.
+            DuplicateEventHookLabelError: If the reloaded event hook's label is
+                already registered.
+            ComponentDependencyNotFoundError: If the reloaded event hook declares a
+                dependency on another component that is not registered.
+            IncompatibleComponentDependencyVersionError: If the reloaded event hook
+                declares a dependency on a registered component whose version does
+                not satisfy the required specifier.
             EventHookSetupError: If an error occurs while the reloaded event hook
-                is setting up. Same as `load_event_hook_from_directory`, this method
-                does not raise `DuplicateEventHookLabelError` or the component
-                dependency errors: it reloads through the same loading path, not the
-                registration path.
+                is setting up.
         """
         event_hook = (
             await self._event_hook_registry_service.reload_component_by_component_id(
