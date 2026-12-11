@@ -213,7 +213,7 @@ class Listener(BaseListener):
 
 ## Further examples
 
-`consortium/components/listeners/consortium/http/` is the most complete reference
+`consortium/extensions/listeners/consortium/http/` is the most complete reference
 implementation. Beyond the basic pattern above, it demonstrates:
 
 - Using `aiohttp` in `on_running` instead of raw asyncio streams

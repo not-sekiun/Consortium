@@ -644,7 +644,7 @@ harness-openai = [
 [[package]]
 name = "consortium-agents-eula-python"
 version = "0.1.0"
-source = { virtual = "consortium/components/agents/consortium/eula/python" }
+source = { virtual = "consortium/extensions/agents/consortium/eula/python" }
 dependencies = [
     { name = "pyinstaller" },
     { name = "python-minifier" },
@@ -659,7 +659,7 @@ requires-dist = [
 [[package]]
 name = "consortium-event-hooks-webhook-sender"
 version = "0.1.0"
-source = { virtual = "consortium/components/event_hooks/webhook_sender" }
+source = { virtual = "consortium/extensions/event_hooks/webhook_sender" }
 dependencies = [
     { name = "aiohttp" },
     { name = "jsonschema" },
@@ -674,7 +674,7 @@ requires-dist = [
 [[package]]
 name = "consortium-listeners-http-consortium"
 version = "0.1.0"
-source = { virtual = "consortium/components/listeners/consortium/http" }
+source = { virtual = "consortium/extensions/listeners/consortium/http" }
 dependencies = [
     { name = "aiohttp" },
 ]

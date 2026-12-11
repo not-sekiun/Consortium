@@ -24,23 +24,23 @@ Exception hierarchy:
         - [`AgentProfileDependencyError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.AgentProfileDependencyError]
             - [`ThirdPartyDependencyNotFoundError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.ThirdPartyDependencyNotFoundError]
             - [`IncompatibleThirdPartyDependencyVersionError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.IncompatibleThirdPartyDependencyVersionError]
-            - [`ComponentDependencyNotFoundError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.ComponentDependencyNotFoundError]
-            - [`IncompatibleComponentDependencyVersionError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.IncompatibleComponentDependencyVersionError]
-            - [`AgentProfileDependsOnInvalidComponentDependencyError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.AgentProfileDependsOnInvalidComponentDependencyError]
-            - [`ComponentDependencyNotRunningError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.ComponentDependencyNotRunningError]
+            - [`ExtensionDependencyNotFoundError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.ExtensionDependencyNotFoundError]
+            - [`IncompatibleExtensionDependencyVersionError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.IncompatibleExtensionDependencyVersionError]
+            - [`AgentProfileDependsOnInvalidExtensionDependencyError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.AgentProfileDependsOnInvalidExtensionDependencyError]
+            - [`ExtensionDependencyNotRunningError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.ExtensionDependencyNotRunningError]
         - [`AgentProfileDiscoveryFileSystemError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.AgentProfileDiscoveryFileSystemError]
 
 The loading, dependency, and registry exceptions below carry no `__init__` of their own: they
-are constructed by the shared component loader/registry pipeline with the generic component
-keyword arguments (`component_directory`, `component_str`, `component_id`, ...) inherited from
-their `components_service_exceptions` base. `AgentProfileDiscoveryFileSystemError` also carries
+are constructed by the shared extension loader/registry pipeline with the generic extension
+keyword arguments (`extension_directory`, `extension_str`, `extension_id`, ...) inherited from
+their `extensions_service_exceptions` base. `AgentProfileDiscoveryFileSystemError` also carries
 no `__init__` of its own: it inherits the `operation`/`path`/`underlying_error` constructor from
-`ComponentDiscoveryFileSystemError` so it plugs directly into the shared
+`ExtensionDiscoveryFileSystemError` so it plugs directly into the shared
 `wrap_filesystem_errors` helper.
 """
 
 from consortium.server.exceptions.service_exceptions import (
-    components_service_exceptions as comp_excs,
+    extensions_service_exceptions as ext_excs,
 )
 from consortium.server.exceptions.service_exceptions.base_service_exception import (
     BaseServiceError,
@@ -63,7 +63,7 @@ class AgentProfilesServiceError(BaseServiceError):
 
 class AgentProfileNotFoundError(
     AgentProfilesServiceError,
-    comp_excs.ComponentNotFoundError,
+    ext_excs.ExtensionNotFoundError,
 ):
     """Raised when the requested agent profile with the provided agent profile ID was not
     found in the agent profiles service.
@@ -71,23 +71,23 @@ class AgentProfileNotFoundError(
 
     code = "AGENT_PROFILE_NOT_FOUND_ERROR"
 
-    _COMPONENT_TYPE = "agent profile"
+    _EXTENSION_TYPE = "agent profile"
 
 
 class AgentProfileLoadingError(
     AgentProfilesServiceError,
-    comp_excs.ComponentLoadingError,
+    ext_excs.ExtensionLoadingError,
 ):
     """Base exception for all errors that occur during the loading of an agent profile."""
 
     code = "AGENT_PROFILE_LOADING_ERROR"
 
-    _COMPONENT_TYPE = "agent profile"
+    _EXTENSION_TYPE = "agent profile"
 
 
 class InvalidAgentProfileManifestFileError(
     AgentProfileLoadingError,
-    comp_excs.InvalidComponentManifestFileError,
+    ext_excs.InvalidExtensionManifestFileError,
 ):
     """Base exception for all errors that occur due to an invalid agent profile
     manifest file during agent profile loading.
@@ -98,7 +98,7 @@ class InvalidAgentProfileManifestFileError(
 
 class InvalidAgentProfileManifestFileJSONError(
     InvalidAgentProfileManifestFileError,
-    comp_excs.InvalidComponentManifestFileJSONError,
+    ext_excs.InvalidExtensionManifestFileJSONError,
 ):
     """Raised when the agent profile manifest file is not valid JSON during agent
     profile loading.
@@ -109,7 +109,7 @@ class InvalidAgentProfileManifestFileJSONError(
 
 class InvalidAgentProfileManifestFileSchemaError(
     InvalidAgentProfileManifestFileError,
-    comp_excs.InvalidComponentManifestFileSchemaError,
+    ext_excs.InvalidExtensionManifestFileSchemaError,
 ):
     """Raised when the agent profile manifest file does not conform to the expected
     JSON schema during agent profile loading.
@@ -120,7 +120,7 @@ class InvalidAgentProfileManifestFileSchemaError(
 
 class InvalidAgentProfilePyProjectFileError(
     AgentProfileLoadingError,
-    comp_excs.InvalidComponentPyProjectFileError,
+    ext_excs.InvalidExtensionPyProjectFileError,
 ):
     """Base exception for all errors that occur due to an invalid `pyproject.toml` file
     during agent profile loading.
@@ -131,7 +131,7 @@ class InvalidAgentProfilePyProjectFileError(
 
 class InvalidAgentProfilePyProjectFileTOMLError(
     AgentProfileLoadingError,
-    comp_excs.InvalidComponentPyProjectFileTOMLError,
+    ext_excs.InvalidExtensionPyProjectFileTOMLError,
 ):
     """Raised when the `pyproject.toml` file is not a valid TOML file during agent profile
     loading.
@@ -142,7 +142,7 @@ class InvalidAgentProfilePyProjectFileTOMLError(
 
 class InvalidAgentProfilePyProjectFileDependencyError(
     AgentProfileLoadingError,
-    comp_excs.InvalidComponentPyProjectFileDependencyError,
+    ext_excs.InvalidExtensionPyProjectFileDependencyError,
 ):
     """Raised when the `pyproject.toml` file contains an invalid dependency entry during
     agent profile loading.
@@ -153,7 +153,7 @@ class InvalidAgentProfilePyProjectFileDependencyError(
 
 class InvalidAgentProfileDirectoryStructureError(
     AgentProfileLoadingError,
-    comp_excs.InvalidComponentDirectoryStructureError,
+    ext_excs.InvalidExtensionDirectoryStructureError,
 ):
     """Base exception for all errors that occur due to an invalid agent profile
     directory structure during agent profile loading.
@@ -164,7 +164,7 @@ class InvalidAgentProfileDirectoryStructureError(
 
 class AgentProfileManifestFileNotFoundError(
     InvalidAgentProfileDirectoryStructureError,
-    comp_excs.ComponentManifestFileNotFoundError,
+    ext_excs.ExtensionManifestFileNotFoundError,
 ):
     """Raised when the agent profile manifest file is not found in the agent profile
     directory during agent profile loading.
@@ -175,7 +175,7 @@ class AgentProfileManifestFileNotFoundError(
 
 class AgentProfileEntryPointModuleNotFoundError(
     InvalidAgentProfileDirectoryStructureError,
-    comp_excs.ComponentEntryPointModuleNotFoundError,
+    ext_excs.ExtensionEntryPointModuleNotFoundError,
 ):
     """Raised when the agent profile entry point module specified in the manifest file
     is not found in the agent profile directory during agent profile loading.
@@ -186,7 +186,7 @@ class AgentProfileEntryPointModuleNotFoundError(
 
 class InvalidAgentProfileImplementationError(
     AgentProfileLoadingError,
-    comp_excs.InvalidComponentImplementationError,
+    ext_excs.InvalidExtensionImplementationError,
 ):
     """Base exception for all errors that occur due to the agent profile not
     implementing the required interface during agent profile loading.
@@ -197,7 +197,7 @@ class InvalidAgentProfileImplementationError(
 
 class AgentProfileSymbolNotFoundError(
     InvalidAgentProfileImplementationError,
-    comp_excs.ComponentSymbolNotFoundError,
+    ext_excs.ExtensionSymbolNotFoundError,
 ):
     """Raised when the agent profile symbol name specified in the manifest file is not
     found in the agent profile entry point module during agent profile loading.
@@ -208,7 +208,7 @@ class AgentProfileSymbolNotFoundError(
 
 class AgentProfileInterfaceError(
     InvalidAgentProfileImplementationError,
-    comp_excs.ComponentInterfaceError,
+    ext_excs.ExtensionInterfaceError,
 ):
     """Raised when the agent profile class does not implement the required interface during
     agent profile loading.
@@ -219,7 +219,7 @@ class AgentProfileInterfaceError(
 
 class InternalAgentProfileError(
     InvalidAgentProfileImplementationError,
-    comp_excs.InternalComponentError,
+    ext_excs.InternalExtensionError,
 ):
     """Raised when an unhandled exception from within the agent profile is raised during
     agent profile loading.
@@ -230,7 +230,7 @@ class InternalAgentProfileError(
 
 class IncompatibleAgentProfileFrameworkVersionError(
     AgentProfileLoadingError,
-    comp_excs.IncompatibleComponentFrameworkVersionError,
+    ext_excs.IncompatibleExtensionFrameworkVersionError,
 ):
     """Raised when an agent profile's required framework version is incompatible with the
     current framework version during agent profile loading.
@@ -241,7 +241,7 @@ class IncompatibleAgentProfileFrameworkVersionError(
 
 class AgentProfileAlreadyRegisteredError(
     AgentProfileLoadingError,
-    comp_excs.ComponentAlreadyRegisteredError,
+    ext_excs.ExtensionAlreadyRegisteredError,
 ):
     """Raised when an agent profile with the same ID is already registered in the agent
     profiles service during agent profile loading.
@@ -252,7 +252,7 @@ class AgentProfileAlreadyRegisteredError(
 
 class DuplicateAgentProfileLabelError(
     AgentProfileLoadingError,
-    comp_excs.DuplicateComponentLabelError,
+    ext_excs.DuplicateExtensionLabelError,
 ):
     """Raised when the label provided in the agent profile's definition is already in use by
     another agent profile during agent profile loading.
@@ -263,7 +263,7 @@ class DuplicateAgentProfileLabelError(
 
 class AgentProfileDependencyError(
     AgentProfilesServiceError,
-    comp_excs.ComponentDependencyError,
+    ext_excs.ExtensionDependencyError,
 ):
     """Base exception for all errors that occur during the resolution of agent profile
     dependencies.
@@ -271,12 +271,12 @@ class AgentProfileDependencyError(
 
     code = "AGENT_PROFILE_DEPENDENCY_ERROR"
 
-    _COMPONENT_TYPE = "agent profile"
+    _EXTENSION_TYPE = "agent profile"
 
 
 class ThirdPartyDependencyNotFoundError(
     AgentProfileDependencyError,
-    comp_excs.ThirdPartyDependencyNotFoundError,
+    ext_excs.ThirdPartyDependencyNotFoundError,
 ):
     """Raised when a third-party dependency required by an agent profile is not installed
     during agent profile dependency resolution.
@@ -287,7 +287,7 @@ class ThirdPartyDependencyNotFoundError(
 
 class IncompatibleThirdPartyDependencyVersionError(
     AgentProfileDependencyError,
-    comp_excs.IncompatibleThirdPartyDependencyVersionError,
+    ext_excs.IncompatibleThirdPartyDependencyVersionError,
 ):
     """Raised when a third-party dependency's installed version is incompatible with the
     version required by the agent profile during agent profile dependency resolution.
@@ -296,53 +296,53 @@ class IncompatibleThirdPartyDependencyVersionError(
     code = "INCOMPATIBLE_THIRD_PARTY_DEPENDENCY_VERSION_ERROR"
 
 
-class ComponentDependencyNotFoundError(
+class ExtensionDependencyNotFoundError(
     AgentProfileDependencyError,
-    comp_excs.ComponentDependencyNotFoundError,
+    ext_excs.ExtensionDependencyNotFoundError,
 ):
-    """Raised when a component dependency required by the agent profile is not found in the
-    components service during agent profile dependency resolution.
+    """Raised when an extension dependency required by the agent profile is not found in the
+    extensions service during agent profile dependency resolution.
     """
 
-    code = "COMPONENT_DEPENDENCY_NOT_FOUND_ERROR"
+    code = "EXTENSION_DEPENDENCY_NOT_FOUND_ERROR"
 
 
-class IncompatibleComponentDependencyVersionError(
+class IncompatibleExtensionDependencyVersionError(
     AgentProfileDependencyError,
-    comp_excs.IncompatibleComponentDependencyVersionError,
+    ext_excs.IncompatibleExtensionDependencyVersionError,
 ):
-    """Raised when a component dependency's version is incompatible with the version required
+    """Raised when an extension dependency's version is incompatible with the version required
     by the agent profile during agent profile dependency resolution.
     """
 
-    code = "INCOMPATIBLE_COMPONENT_DEPENDENCY_VERSION_ERROR"
+    code = "INCOMPATIBLE_EXTENSION_DEPENDENCY_VERSION_ERROR"
 
 
-class AgentProfileDependsOnInvalidComponentDependencyError(
+class AgentProfileDependsOnInvalidExtensionDependencyError(
     AgentProfileDependencyError,
-    comp_excs.ComponentDependsOnInvalidComponentDependencyError,
+    ext_excs.ExtensionDependsOnInvalidExtensionDependencyError,
 ):
-    """Raised when an agent profile depends on another component dependency that itself has
+    """Raised when an agent profile depends on another extension dependency that itself has
     invalid dependencies during agent profile dependency resolution.
     """
 
-    code = "AGENT_PROFILE_DEPENDS_ON_INVALID_COMPONENT_DEPENDENCY_ERROR"
+    code = "AGENT_PROFILE_DEPENDS_ON_INVALID_EXTENSION_DEPENDENCY_ERROR"
 
 
-class ComponentDependencyNotRunningError(
+class ExtensionDependencyNotRunningError(
     AgentProfileDependencyError,
-    comp_excs.ComponentDependencyNotRunningError,
+    ext_excs.ExtensionDependencyNotRunningError,
 ):
-    """Raised when a component dependency required by the agent profile is present but not
+    """Raised when an extension dependency required by the agent profile is present but not
     currently running during agent profile dependency resolution.
     """
 
-    code = "COMPONENT_DEPENDENCY_NOT_RUNNING_ERROR"
+    code = "EXTENSION_DEPENDENCY_NOT_RUNNING_ERROR"
 
 
 class AgentProfileDiscoveryFileSystemError(
     AgentProfilesServiceError,
-    comp_excs.ComponentDiscoveryFileSystemError,
+    ext_excs.ExtensionDiscoveryFileSystemError,
 ):
     """Raised when a recursive filesystem scan for agent profiles fails at the filesystem level."""
 

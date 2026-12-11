@@ -101,7 +101,7 @@ Companion `config.json`:
 
 ## Further examples
 
-The built-in plugins in `consortium/components/plugins/` cover the full range of plugin
+The built-in plugins in `consortium/extensions/plugins/` cover the full range of plugin
 patterns:
 
 - `persistent_listeners/plugin.py` - loads JSON state in `on_started`, blocks on

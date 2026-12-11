@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
 from consortium.cli.context import CLIContext
 from consortium.cli.operations import roles
-from consortium.cli.operations.components import BatchResult, ItemFailure, ItemSuccess
+from consortium.cli.operations.extensions import BatchResult, ItemFailure, ItemSuccess
 from consortium.cli.output import CLIOperationError, CLIUsageError
 from consortium.server.exceptions.service_exceptions.base_service_exception import (
     BaseServiceError,

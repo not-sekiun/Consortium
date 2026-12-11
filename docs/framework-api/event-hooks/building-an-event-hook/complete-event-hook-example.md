@@ -69,7 +69,7 @@ class EventHook(BaseEventHook):
 
 ## Further examples
 
-`consortium/components/event_hooks/webhook_sender/event_hook.py` is the most complete
+`consortium/extensions/event_hooks/webhook_sender/event_hook.py` is the most complete
 reference implementation available. Beyond the basic pattern above, it demonstrates:
 
 - Validating config against a JSON schema in `on_setup` using `jsonschema`

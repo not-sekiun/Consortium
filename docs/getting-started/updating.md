@@ -34,7 +34,7 @@ If you want the Consortium server to perform its own automatic checking/installa
 updates from the GitHub repository, you can enable the `auto_updater` plugin that is
 bundled by default with the framework. Navigate to
 the plugin configuration file at
-`consortium/components/plugins/auto_updater/manifest.json` and set the
+`consortium/extensions/plugins/auto_updater/manifest.json` and set the
 `enabled` field to `true`.
 
 ```json hl_lines="3" title="manifest.json"

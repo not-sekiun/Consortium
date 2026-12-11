@@ -10,13 +10,15 @@ from consortium.framework._core.components import (
     ComponentLifeCycle,
     ComponentLifeCycleExceptions,
     ComponentLifeCyclePhase,
-    ComponentMetadata,
-    ComponentMetadataExceptions,
-    ComponentMetadataModel,
-    ComponentServicesMixin,
 )
 from consortium.framework._core.event_logging.event_log import EventLog
 from consortium.framework._core.event_logging.event_logger import EventLogger
+from consortium.framework._core.extensions import (
+    ExtensionMetadata,
+    ExtensionMetadataExceptions,
+    ExtensionMetadataModel,
+    ExtensionServicesMixin,
+)
 from consortium.framework._core.framework_exceptions.plugins_framework_exceptions import (
     EmptyPluginLabelError,
     InvalidFrameworkVersionSpecifierError,
@@ -31,7 +33,7 @@ from consortium.framework._core.framework_exceptions.plugins_framework_exception
     PluginStartError,
     PluginStopError,
 )
-from consortium.framework._core.utils import resolve_component_filepath
+from consortium.framework._core.utils import resolve_extension_filepath
 from consortium.server.models.logging_models import LoggerType
 
 if TYPE_CHECKING:
@@ -41,14 +43,14 @@ if TYPE_CHECKING:
     )
 
 
-class _PluginMetadataModel(ComponentMetadataModel):
+class _PluginMetadataModel(ExtensionMetadataModel):
     autostart: bool = True
 
 
-class BasePlugin(ComponentServicesMixin, ComponentMetadata, ComponentLifeCycle):
+class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, ComponentLifeCycle):
     """Base class for implementing custom server plugins in the Consortium framework.
 
-    Plugins run as long-lived background components alongside the server, performing
+    Plugins run as long-lived background extensions alongside the server, performing
     tasks such as integrating with external services, scheduling work, or augmenting
     server behavior. All custom plugins must inherit from this class and implement
     the required lifecycle hook methods.
@@ -62,8 +64,8 @@ class BasePlugin(ComponentServicesMixin, ComponentMetadata, ComponentLifeCycle):
         compatible_framework_version: Framework version specifier defining which
             versions of Consortium this plugin is compatible with.
         authors: Set of authors associated with this plugin.
-        component_dependencies: Version-pinned dependencies on other framework
-            components, defined using PEP 440 specifiers.
+        extension_dependencies: Version-pinned dependencies on other framework
+            extensions, defined using PEP 440 specifiers.
         third_party_dependencies: Third-party library dependencies required for this
             plugin to function.
         autostart: Whether the framework should start this plugin automatically on
@@ -81,10 +83,10 @@ class BasePlugin(ComponentServicesMixin, ComponentMetadata, ComponentLifeCycle):
     _app_service = None
     _database_service = None
 
-    _component_metadata_model = _PluginMetadataModel
+    _extension_metadata_model = _PluginMetadataModel
     # Raise plugin framework exceptions directly from the shared metadata validation instead
-    # of raising generic component exceptions and remapping them in __init_subclass__.
-    _component_metadata_exceptions = ComponentMetadataExceptions(
+    # of raising generic extension exceptions and remapping them in __init_subclass__.
+    _extension_metadata_exceptions = ExtensionMetadataExceptions(
         missing_configuration_parameter=MissingPluginConfigurationParameterError,
         invalid_configuration_parameter_type=InvalidPluginConfigurationParameterTypeError,
         empty_label=EmptyPluginLabelError,
@@ -140,7 +142,7 @@ class BasePlugin(ComponentServicesMixin, ComponentMetadata, ComponentLifeCycle):
 
     def __init_subclass__(cls, **kwargs):
         cls.root_directory = pathlib.Path(
-            resolve_component_filepath(cls),
+            resolve_extension_filepath(cls),
         ).parents[0]
 
         cls._validate_metadata()
@@ -160,7 +162,7 @@ class BasePlugin(ComponentServicesMixin, ComponentMetadata, ComponentLifeCycle):
             f"version={self.version!r}, "
             f"compatible_framework_version={self.compatible_framework_version!r}, "
             f"authors={self.authors!r}, "
-            f"component_dependencies={self.component_dependencies!r}, "
+            f"extension_dependencies={self.extension_dependencies!r}, "
             f"third_party_dependencies={self.third_party_dependencies}"
             f"autostart={self.autostart!r}, "
             f")"
@@ -320,7 +322,7 @@ class BasePlugin(ComponentServicesMixin, ComponentMetadata, ComponentLifeCycle):
             "version": str(self.version),
             "compatible_framework_version": str(self.compatible_framework_version),
             "authors": list(self.authors),
-            "component_dependencies": list(map(str, self.component_dependencies)),
+            "extension_dependencies": list(map(str, self.extension_dependencies)),
             "third_party_dependencies": list(map(str, self.third_party_dependencies)),
             "autostart": self.autostart,
             "status": self.status.to_json(),
@@ -337,7 +339,7 @@ class BasePlugin(ComponentServicesMixin, ComponentMetadata, ComponentLifeCycle):
         return {
             "plugin_id": str(self.plugin_id),
             "label": self.label,
-            # `name` is declared optional so component authors can omit it, and metadata
+            # `name` is declared optional so extension authors can omit it, and metadata
             # validation falls it back to the label when it was not declared.
             "name": self.name or self.label,
         }

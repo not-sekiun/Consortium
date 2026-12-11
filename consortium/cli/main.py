@@ -37,7 +37,7 @@ def run(argv: list[str] | None = None) -> int:
     from consortium.cli.commands import (
         account,
         client,
-        component,
+        extension,
         harness,
         repo,
         role,
@@ -55,7 +55,7 @@ def run(argv: list[str] | None = None) -> int:
         )
         parser = parser_class(
             prog="consortium",
-            description="Run the Consortium server, client, or harness, browse components, and manage local repositories, user accounts and roles.",
+            description="Run the Consortium server, client, or harness, browse extensions, and manage local repositories, user accounts and roles.",
             formatter_class=argparse.RawDescriptionHelpFormatter,
             epilog=format_argparse_epilog(
                 epilog_str="""
@@ -63,8 +63,8 @@ def run(argv: list[str] | None = None) -> int:
                     consortium server --help
                     consortium client --help
                     consortium harness --help
-                    consortium component
-                    consortium component list --json
+                    consortium extension
+                    consortium extension list --json
                     consortium repo
                     consortium repo list --json
                     consortium account list --json
@@ -74,13 +74,13 @@ def run(argv: list[str] | None = None) -> int:
             ),
         )
         subparsers = parser.add_subparsers(
-            help="Commands for the server, client, harness, components, repositories, accounts and roles",
+            help="Commands for the server, client, harness, extensions, repositories, accounts and roles",
             dest="command",
         )
         server.register_parser(subparsers=subparsers)
         client.register_parser(subparsers=subparsers)
         harness.register_parser(subparsers=subparsers)
-        component.register_parser(subparsers=subparsers)
+        extension.register_parser(subparsers=subparsers)
         repo.register_parser(subparsers=subparsers)
         account.register_parser(subparsers=subparsers)
         role.register_parser(subparsers=subparsers)

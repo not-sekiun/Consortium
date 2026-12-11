@@ -11,11 +11,13 @@ from consortium.framework._core.components import (
     ComponentLifeCycle,
     ComponentLifeCycleExceptions,
     ComponentLifeCyclePhase,
-    ComponentServicesMixin,
     State,
 )
 from consortium.framework._core.event_logging.event_log import EventLog
 from consortium.framework._core.event_logging.event_logger import EventLogger
+from consortium.framework._core.extensions import (
+    ExtensionServicesMixin,
+)
 from consortium.framework._core.framework_exceptions.agent_generators_framework_exceptions import (
     AgentGeneratorAlreadyRunningError,
     AgentGeneratorBuildStepConfigurationParameterTypeError,
@@ -34,11 +36,11 @@ from consortium.framework._core.framework_exceptions.agent_generators_framework_
     MissingAgentGeneratorBuildStepConfigurationParameterError,
     MissingAgentGeneratorConfigurationParameterError,
 )
-from consortium.framework._core.framework_exceptions.components_framework_exceptions import (
+from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
     ComponentNotRunningError,
 )
 from consortium.framework._core.utils import (
-    resolve_component_filepath,
+    resolve_extension_filepath,
     resolve_validation_error_parameter,
     utc_now,
 )
@@ -62,7 +64,7 @@ class _BaseAgentGeneratorBuildStepModel(BaseModel):
     description: str
 
 
-class BaseAgentGeneratorBuildStep(ComponentServicesMixin, ComponentLifeCycle):
+class BaseAgentGeneratorBuildStep(ExtensionServicesMixin, ComponentLifeCycle):
     """A single step in an agent generator's build pipeline.
 
     Subclasses implement build() to perform one discrete stage of the agent creation
@@ -134,11 +136,11 @@ class BaseAgentGeneratorBuildStep(ComponentServicesMixin, ComponentLifeCycle):
         ):
             if method_name in cls.__dict__:
                 raise AgentGeneratorBuildStepOverridesFinalMethodError(
-                    agent_generator_build_step_filepath=resolve_component_filepath(cls),
+                    agent_generator_build_step_filepath=resolve_extension_filepath(cls),
                     method_name=method_name,
                 )
 
-        cls.root_directory = pathlib.Path(resolve_component_filepath(cls)).parent
+        cls.root_directory = pathlib.Path(resolve_extension_filepath(cls)).parent
 
         expected_attrs_and_types_map = get_type_hints(cls)
 
@@ -146,7 +148,7 @@ class BaseAgentGeneratorBuildStep(ComponentServicesMixin, ComponentLifeCycle):
         for attr in expected_attrs_and_types_map.keys():
             if not hasattr(cls, attr):
                 raise MissingAgentGeneratorBuildStepConfigurationParameterError(
-                    agent_generator_build_step_filepath=resolve_component_filepath(cls),
+                    agent_generator_build_step_filepath=resolve_extension_filepath(cls),
                     parameter_name=attr,
                 )
 
@@ -367,7 +369,7 @@ class _BaseAgentGeneratorModel(BaseModel):
     agent_generator_build_steps: list[type[BaseAgentGeneratorBuildStep]]
 
 
-class BaseAgentGenerator(ComponentServicesMixin, ComponentLifeCycle):
+class BaseAgentGenerator(ExtensionServicesMixin, ComponentLifeCycle):
     """Orchestrates a pipeline of build steps to produce a deployable agent payload.
 
     Subclasses declare a list of BaseAgentGeneratorBuildStep classes that are
@@ -495,15 +497,15 @@ class BaseAgentGenerator(ComponentServicesMixin, ComponentLifeCycle):
     def __init_subclass__(cls, **kwargs):
         if "on_running" in cls.__dict__:
             raise AgentGeneratorOverridesFinalMethodError(
-                agent_generator_filepath=resolve_component_filepath(cls),
+                agent_generator_filepath=resolve_extension_filepath(cls),
                 method_name="on_running",
             )
 
-        cls.root_directory = pathlib.Path(resolve_component_filepath(cls)).parent
+        cls.root_directory = pathlib.Path(resolve_extension_filepath(cls)).parent
 
         if not hasattr(cls, "agent_generator_build_steps"):
             raise MissingAgentGeneratorConfigurationParameterError(
-                agent_generator_filepath=resolve_component_filepath(cls),
+                agent_generator_filepath=resolve_extension_filepath(cls),
                 parameter_name="agent_generator_build_steps",
             )
         if cls.agent_generator_build_steps is None:
@@ -519,7 +521,7 @@ class BaseAgentGenerator(ComponentServicesMixin, ComponentLifeCycle):
                 parameter_types=get_type_hints(_BaseAgentGeneratorModel),
             )
             raise AgentGeneratorConfigurationParameterTypeError(
-                agent_generator_filepath=resolve_component_filepath(cls),
+                agent_generator_filepath=resolve_extension_filepath(cls),
                 parameter_name=parameter_name,
                 parameter_type=parameter_type,
             ) from None
@@ -532,7 +534,7 @@ class BaseAgentGenerator(ComponentServicesMixin, ComponentLifeCycle):
                 seen.add(agent_generator_build_step.name)
             else:
                 raise DuplicateAgentGeneratorBuildStepNameError(
-                    agent_generator_filepath=resolve_component_filepath(cls),
+                    agent_generator_filepath=resolve_extension_filepath(cls),
                     agent_generator_build_step_name=agent_generator_build_step.name,
                 )
 

@@ -10,12 +10,12 @@ from consortium.cli.commands import repo
 from consortium.cli.context import CLIContext
 from consortium.cli.main import run
 from consortium.cli.operations import (
-    components,
+    extensions,
     installation,
     repositories,
     scaffolding,
 )
-from consortium.cli.ui import component_browser, repo_browser, widgets
+from consortium.cli.ui import extension_browser, repo_browser, widgets
 from consortium.server.services.paths_service import PathsService
 
 
@@ -28,14 +28,14 @@ def ui(monkeypatch):
 
 
 @pytest.fixture
-def component_environment(tmp_path, monkeypatch):
-    directory = tmp_path / "components"
+def extension_environment(tmp_path, monkeypatch):
+    directory = tmp_path / "extensions"
     monkeypatch.setattr(
         CLIContext,
         "paths_service",
         property(
             lambda self: SimpleNamespace(
-                components_directory=directory,
+                extensions_directory=directory,
                 consortium_root=tmp_path,
                 release_json_file=PathsService().release_json_file,
             )
@@ -45,7 +45,7 @@ def component_environment(tmp_path, monkeypatch):
         CLIContext,
         "get_server_services",
         Mock(
-            side_effect=AssertionError("Component browsing initialized server services")
+            side_effect=AssertionError("Extension browsing initialized server services")
         ),
     )
     with CLIContext() as context:
@@ -59,14 +59,14 @@ def _project(directory: pathlib.Path, enabled: bool = True) -> pathlib.Path:
         json.dumps(
             {
                 "type": "plugin",
-                "entry_point": "entry:Component",
+                "entry_point": "entry:Extension",
                 "enabled": enabled,
             }
         ),
         encoding="utf-8",
     )
     (directory / "entry.py").write_text(
-        "class Component:\n    name = 'Loaded browser metadata'\n", encoding="utf-8"
+        "class Extension:\n    name = 'Loaded browser metadata'\n", encoding="utf-8"
     )
     return manifest
 
@@ -116,8 +116,8 @@ def _menus(monkeypatch, events, choices):
 @pytest.mark.parametrize(
     "argv",
     [
-        ["component"],
-        ["component", "browse"],
+        ["extension"],
+        ["extension", "browse"],
         ["repo"],
         ["repo", "browse"],
         ["repo", "browse", "assets"],
@@ -140,14 +140,14 @@ def test_non_tty_rejection_before_any_services(argv, monkeypatch, capsys):
 @pytest.mark.parametrize(
     "argv, category",
     [
-        (["component"], None),
-        (["component", "browse", "--type", "plugin"], "plugin"),
+        (["extension"], None),
+        (["extension", "browse", "--type", "plugin"], "plugin"),
     ],
 )
-def test_component_launch_state_and_fresh_manifests(
-    component_environment, ui, monkeypatch, argv, category
+def test_extension_launch_state_and_fresh_manifests(
+    extension_environment, ui, monkeypatch, argv, category
 ):
-    manifest = _project(directory=component_environment.directory / "plugins" / "one")
+    manifest = _project(directory=extension_environment.directory / "plugins" / "one")
     states = []
 
     def browse(message, items, state):
@@ -173,28 +173,28 @@ def test_component_launch_state_and_fresh_manifests(
 
 
 @pytest.mark.parametrize("action", ["enable", "disable", "load", "uninstall"])
-def test_component_details_real_operations(
-    component_environment, ui, monkeypatch, capsys, action
+def test_extension_details_real_operations(
+    extension_environment, ui, monkeypatch, capsys, action
 ):
     manifest = _project(
-        directory=component_environment.directory / "plugins" / "one",
+        directory=extension_environment.directory / "plugins" / "one",
         enabled=action != "enable",
     )
     operation_name = {
-        "enable": "set_components_enabled",
-        "disable": "set_components_enabled",
-        "load": "load_component_metadata",
-        "uninstall": "uninstall_components",
+        "enable": "set_extensions_enabled",
+        "disable": "set_extensions_enabled",
+        "load": "load_extension_metadata",
+        "uninstall": "uninstall_extensions",
     }[action]
-    operation = Mock(wraps=getattr(components, operation_name))
-    monkeypatch.setattr(components, operation_name, operation)
+    operation = Mock(wraps=getattr(extensions, operation_name))
+    monkeypatch.setattr(extensions, operation_name, operation)
     browser, _menu = _menus(
         monkeypatch=monkeypatch,
         events=[("open", "plugins/one"), ("back", None)],
         choices=[action],
     )
     assert (
-        component_browser.run_component_browser(context=component_environment.context)
+        extension_browser.run_extension_browser(context=extension_environment.context)
         == 0
     )
     operation.assert_called_once()
@@ -211,7 +211,7 @@ def test_component_details_real_operations(
     if action == "load":
         assert "Loaded browser metadata" in output
     else:
-        assert f"Tip: consortium component {action} plugins/one" in output
+        assert f"Tip: consortium extension {action} plugins/one" in output
         if action == "uninstall":
             assert not manifest.exists()
             ui.assert_called_once_with(
@@ -230,12 +230,12 @@ def test_component_details_real_operations(
 
 
 @pytest.mark.parametrize("action", ["enable", "disable", "uninstall"])
-def test_component_selected_batch(
-    component_environment, ui, monkeypatch, capsys, action
+def test_extension_selected_batch(
+    extension_environment, ui, monkeypatch, capsys, action
 ):
     for name in ("one", "two"):
         _project(
-            directory=component_environment.directory / "plugins" / name,
+            directory=extension_environment.directory / "plugins" / name,
             enabled=action != "enable",
         )
     calls = 0
@@ -256,11 +256,11 @@ def test_component_selected_batch(
     monkeypatch.setattr(widgets, "run_list_browser", browse)
     monkeypatch.setattr(widgets, "select_one", Mock(return_value=action))
     assert (
-        component_browser.run_component_browser(context=component_environment.context)
+        extension_browser.run_extension_browser(context=extension_environment.context)
         == 0
     )
     assert (
-        f"Tip: consortium component {action} plugins/one plugins/two"
+        f"Tip: consortium extension {action} plugins/one plugins/two"
         in capsys.readouterr().out
     )
     if action == "uninstall":
@@ -270,10 +270,10 @@ def test_component_selected_batch(
 
 
 @pytest.mark.parametrize("event", ["open", "actions"])
-def test_component_disappearing_target(
-    component_environment, ui, monkeypatch, capsys, event
+def test_extension_disappearing_target(
+    extension_environment, ui, monkeypatch, capsys, event
 ):
-    manifest = _project(directory=component_environment.directory / "plugins" / "gone")
+    manifest = _project(directory=extension_environment.directory / "plugins" / "gone")
     calls = 0
 
     def browse(message, items, state):
@@ -288,15 +288,15 @@ def test_component_disappearing_target(
     monkeypatch.setattr(widgets, "run_list_browser", browse)
     monkeypatch.setattr(widgets, "select_one", Mock(return_value="enable"))
     assert (
-        component_browser.run_component_browser(context=component_environment.context)
+        extension_browser.run_extension_browser(context=extension_environment.context)
         == 0
     )
     assert "gone" in capsys.readouterr().err
 
 
-def test_invalid_component_details(component_environment, ui, monkeypatch, capsys):
+def test_invalid_extension_details(extension_environment, ui, monkeypatch, capsys):
     manifest = _project(
-        directory=component_environment.directory / "plugins" / "broken"
+        directory=extension_environment.directory / "plugins" / "broken"
     )
     manifest.write_text("invalid", encoding="utf-8")
     browser, menu = _menus(
@@ -305,7 +305,7 @@ def test_invalid_component_details(component_environment, ui, monkeypatch, capsy
         choices=["back"],
     )
     assert (
-        component_browser.run_component_browser(context=component_environment.context)
+        extension_browser.run_extension_browser(context=extension_environment.context)
         == 0
     )
     assert "[invalid]" in browser.call_args_list[0].kwargs["items"][0].label
@@ -317,12 +317,12 @@ def test_invalid_component_details(component_environment, ui, monkeypatch, capsy
 
 
 @pytest.mark.parametrize("action", ["create", "install"])
-def test_component_wizards_reuse_real_operations(
-    component_environment, tmp_path, ui, monkeypatch, capsys, action
+def test_extension_wizards_reuse_real_operations(
+    extension_environment, tmp_path, ui, monkeypatch, capsys, action
 ):
     if action == "create":
-        operation = Mock(wraps=scaffolding.create_component)
-        monkeypatch.setattr(scaffolding, "create_component", operation)
+        operation = Mock(wraps=scaffolding.create_extension)
+        monkeypatch.setattr(scaffolding, "create_extension", operation)
         choices = ["create", "plugin"]
         answers = ["created", "Label", "Description", "0.2.0", ">=0.1.0a1", "", ""]
         expected = "created"
@@ -340,54 +340,54 @@ def test_component_wizards_reuse_real_operations(
     )
     monkeypatch.setattr(widgets, "prompt_text", Mock(side_effect=answers))
     assert (
-        component_browser.run_component_browser(context=component_environment.context)
+        extension_browser.run_extension_browser(context=extension_environment.context)
         == 0
     )
     assert operation.called
     assert (
-        component_environment.directory / "plugins" / expected / "manifest.json"
+        extension_environment.directory / "plugins" / expected / "manifest.json"
     ).exists()
     output = capsys.readouterr().out
-    assert f"Tip: consortium component {action}" in output
+    assert f"Tip: consortium extension {action}" in output
     assert expected in output
 
 
 @pytest.mark.parametrize("event, expected", [("cancel", 130), ("back", 0)])
-def test_component_exit(component_environment, ui, monkeypatch, event, expected):
+def test_extension_exit(extension_environment, ui, monkeypatch, event, expected):
     _menus(monkeypatch=monkeypatch, events=[(event, None)], choices=[])
     assert (
-        component_browser.run_component_browser(context=component_environment.context)
+        extension_browser.run_extension_browser(context=extension_environment.context)
         == expected
     )
 
 
-def test_component_browser_handles_discovery_error_and_ignores_hidden_selections(
-    component_environment, ui, monkeypatch, capsys
+def test_extension_browser_handles_discovery_error_and_ignores_hidden_selections(
+    extension_environment, ui, monkeypatch, capsys
 ):
     from consortium.cli.output import CLIOperationError
 
     with monkeypatch.context() as patch:
         patch.setattr(
-            components,
-            "discover_components",
+            extensions,
+            "discover_extensions",
             Mock(side_effect=CLIOperationError("Permission denied")),
         )
         assert (
-            component_browser.run_component_browser(
-                context=component_environment.context
+            extension_browser.run_extension_browser(
+                context=extension_environment.context
             )
             == 1
         )
     assert "Permission denied" in capsys.readouterr().err
 
-    _project(directory=component_environment.directory / "plugins" / "hidden_p")
-    listener_dir = component_environment.directory / "listeners" / "visible_l"
+    _project(directory=extension_environment.directory / "plugins" / "hidden_p")
+    listener_dir = extension_environment.directory / "listeners" / "visible_l"
     listener_dir.mkdir(parents=True)
     (listener_dir / "manifest.json").write_text(
         json.dumps(
             {
                 "type": "listener",
-                "entry_point": "entry:Component",
+                "entry_point": "entry:Extension",
                 "enabled": True,
             }
         ),
@@ -406,13 +406,13 @@ def test_component_browser_handles_discovery_error_and_ignores_hidden_selections
     monkeypatch.setattr(widgets, "run_list_browser", fake_browser)
     monkeypatch.setattr(widgets, "select_one", Mock(return_value="disable"))
     assert (
-        component_browser.run_component_browser(context=component_environment.context)
+        extension_browser.run_extension_browser(context=extension_environment.context)
         == 0
     )
     assert (
         json.loads(
             (
-                component_environment.directory
+                extension_environment.directory
                 / "plugins"
                 / "hidden_p"
                 / "manifest.json"
@@ -423,7 +423,7 @@ def test_component_browser_handles_discovery_error_and_ignores_hidden_selections
     assert (
         json.loads(
             (
-                component_environment.directory
+                extension_environment.directory
                 / "listeners"
                 / "visible_l"
                 / "manifest.json"
@@ -736,10 +736,10 @@ def test_repository_overview_cancel(repository_environment, ui, monkeypatch):
 
 
 @pytest.mark.parametrize("answer", [False, None])
-def test_component_uninstall_requires_explicit_confirmation(
-    component_environment, ui, monkeypatch, capsys, answer
+def test_extension_uninstall_requires_explicit_confirmation(
+    extension_environment, ui, monkeypatch, capsys, answer
 ):
-    manifest = _project(directory=component_environment.directory / "plugins" / "keep")
+    manifest = _project(directory=extension_environment.directory / "plugins" / "keep")
     ui.return_value = answer
     _menus(
         monkeypatch=monkeypatch,
@@ -747,7 +747,7 @@ def test_component_uninstall_requires_explicit_confirmation(
         choices=["uninstall"],
     )
     assert (
-        component_browser.run_component_browser(context=component_environment.context)
+        extension_browser.run_extension_browser(context=extension_environment.context)
         == 0
     )
     assert manifest.exists()
@@ -844,9 +844,9 @@ def test_repository_direct_browse_handles_new_corruption(
 
 
 @pytest.mark.parametrize("keys, expected", [("\x03", 130), ("\x1b", 0)])
-@pytest.mark.parametrize("group", ["component", "repo"])
+@pytest.mark.parametrize("group", ["extension", "repo"])
 def test_browser_exit_keys_with_pipe_input(
-    component_environment, ui, monkeypatch, group, keys, expected
+    extension_environment, ui, monkeypatch, group, keys, expected
 ):
     from prompt_toolkit.application import create_app_session
     from prompt_toolkit.input import create_pipe_input
@@ -864,7 +864,7 @@ def test_browser_exit_keys_with_pipe_input(
             pipe.send_text(keys)
             assert (
                 repo_browser.run_repo_browser(
-                    context=component_environment.context, repository="assets"
+                    context=extension_environment.context, repository="assets"
                 )
                 == expected
             )
@@ -875,8 +875,8 @@ def test_browser_exit_keys_with_pipe_input(
         ):
             pipe.send_text(keys)
             assert (
-                component_browser.run_component_browser(
-                    context=component_environment.context
+                extension_browser.run_extension_browser(
+                    context=extension_environment.context
                 )
                 == expected
             )

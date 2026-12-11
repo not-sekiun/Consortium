@@ -20,26 +20,26 @@ Running `consortium` with no command prints the command list with examples.
 | `server`    | Start the Consortium server.                                                                    | [Server Usage](../server-usage/server-usage-overview.md)   |
 | `client`    | Start the interactive client.                                                                   | [Client Usage](../client-usage/client-usage-overview.md)   |
 | `harness`   | Start the interactive agentic harness UI, or run a single prompt with `--prompt`.               | [Harness Usage](../harness-usage/harness-usage-overview.md) |
-| `component` | Scaffold, install, enable, disable, inspect and uninstall framework components.                 | [Managing Components](managing-components.md)              |
+| `extension` | Scaffold, install, enable, disable, inspect and uninstall framework extensions.                 | [Managing Extensions](managing-extensions.md)              |
 | `repo`      | Inspect, export and delete entries in the `assets`, `artifacts` and `payloads` repositories.    | [Managing Repositories](managing-repositories.md)          |
 | `account`   | Create, update, inspect and delete server user accounts stored in the database.                 | [Managing Accounts](managing-accounts.md)                  |
 | `role`      | Create, update, inspect and delete server roles stored in the database.                         | [Managing Roles](managing-roles.md)                        |
 
 `server`, `client`, and `harness` have their own flags and configuration files (see their
-guides above). The rest of this page covers the management commands: `component`, `repo`,
+guides above). The rest of this page covers the management commands: `extension`, `repo`,
 `account`, and `role`.
 
 ## Interactive browsers and direct commands
 
 Each management command works in two modes:
 
-- **Interactive browser.** Running the command on its own (`consortium component`) or with
-  `browse` (`consortium component browse`) opens a full-screen browser for that domain.
+- **Interactive browser.** Running the command on its own (`consortium extension`) or with
+  `browse` (`consortium extension browse`) opens a full-screen browser for that domain.
   After an action in the browser succeeds, the browser prints the equivalent direct
   command so you can reuse it in scripts. Passwords are never included in it.
-- **Direct commands.** A complete subcommand (`consortium component list`) runs once and
+- **Direct commands.** A complete subcommand (`consortium extension list`) runs once and
   exits, which suits scripts and automation. An incomplete one exits with a usage error;
-  it never falls back to interactive prompts. `component create`, `component install` and
+  it never falls back to interactive prompts. `extension create`, `extension install` and
   `account create` accept `--interactive` to prompt for their inputs instead.
 
 The browsers and `--interactive` need a terminal. Without one they exit with a usage error
@@ -81,7 +81,7 @@ parsed.
 
 | Code  | Meaning                                                                                                                                    |
 |-------|--------------------------------------------------------------------------------------------------------------------------------------------|
-| `0`   | Success, including no-ops such as enabling an already enabled component.                                                                   |
+| `0`   | Success, including no-ops such as enabling an already enabled extension.                                                                   |
 | `1`   | The operation failed, or some items in a batch failed.                                                                                     |
 | `2`   | Usage error: a missing or ambiguous target, a confirmation needed without a terminal, or an interactive command run without a terminal. |
 | `130` | Cancelled with `Ctrl+C`.                                                                                                                 |

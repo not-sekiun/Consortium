@@ -8,11 +8,11 @@ from typing import get_type_hints
 
 from pydantic import ConfigDict, JsonValue
 
-from consortium.framework._core.components import (
-    ComponentMetadata,
-    ComponentMetadataExceptions,
-    ComponentMetadataModel,
-    ComponentServicesMixin,
+from consortium.framework._core.extensions import (
+    ExtensionMetadata,
+    ExtensionMetadataExceptions,
+    ExtensionMetadataModel,
+    ExtensionServicesMixin,
 )
 from consortium.framework._core.framework_exceptions.listener_templates_framework_exceptions import (
     DuplicateListenerTemplateOptionNameError,
@@ -32,7 +32,7 @@ from consortium.framework._core.framework_exceptions.options_framework_exception
 )
 from consortium.framework._core.utils import (
     format_docstring_to_single_line,
-    resolve_component_filepath,
+    resolve_extension_filepath,
 )
 from consortium.framework.framework_types import (
     Primitive,
@@ -60,7 +60,7 @@ type Options = (
 )
 
 
-class _ListenerTemplateMetadataModel(ComponentMetadataModel):
+class _ListenerTemplateMetadataModel(ExtensionMetadataModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     listener: type[BaseListener]
@@ -71,7 +71,7 @@ class _ListenerTemplateMetadataModel(ComponentMetadataModel):
     ) = None
 
 
-class BaseListenerTemplate(ComponentServicesMixin, ComponentMetadata, ABC):
+class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
     """Abstract base class for listener templates that govern listener creation.
 
     A listener template declares the configuration schema (options, validating function),
@@ -90,11 +90,11 @@ class BaseListenerTemplate(ComponentServicesMixin, ComponentMetadata, ABC):
             set of resolved option values before listener creation.
     """
 
-    _component_metadata_model = _ListenerTemplateMetadataModel
+    _extension_metadata_model = _ListenerTemplateMetadataModel
     # Raise listener template framework exceptions directly from the shared metadata
-    # validation instead of raising generic component exceptions and remapping them in
+    # validation instead of raising generic extension exceptions and remapping them in
     # __init_subclass__.
-    _component_metadata_exceptions = ComponentMetadataExceptions(
+    _extension_metadata_exceptions = ExtensionMetadataExceptions(
         missing_configuration_parameter=MissingListenerTemplateConfigurationParameterError,
         invalid_configuration_parameter_type=InvalidListenerTemplateConfigurationParameterTypeError,
         empty_label=EmptyListenerTemplateLabelError,
@@ -113,7 +113,7 @@ class BaseListenerTemplate(ComponentServicesMixin, ComponentMetadata, ABC):
     def __init_subclass__(cls, **kwargs):
         cls.options = cls.options or set()
         cls.root_directory = pathlib.Path(
-            resolve_component_filepath(cls),
+            resolve_extension_filepath(cls),
         ).parents[0]
         cls.registered_compatible_agent_types = set()
 
@@ -134,7 +134,7 @@ class BaseListenerTemplate(ComponentServicesMixin, ComponentMetadata, ABC):
             function_signature = signature(cls.validating_function)
             if len(function_signature.parameters) != 1:
                 raise InvalidListenerTemplateConfigurationParameterTypeError(
-                    component_str=cls.name,
+                    extension_str=cls.name,
                     parameter_name="validating_function",
                     parameter_type=get_type_hints(cls)["validating_function"],
                 )
@@ -162,7 +162,7 @@ class BaseListenerTemplate(ComponentServicesMixin, ComponentMetadata, ABC):
             f"version={self.version!r}, "
             f"compatible_framework_version={self.compatible_framework_version!r}, "
             f"authors={self.authors!r}, "
-            f"component_dependencies={self.component_dependencies!r}, "
+            f"extension_dependencies={self.extension_dependencies!r}, "
             f"listener={self.listener!r}, "
             f"listener_type={self.listener_type!r}, "
             f"registered_compatible_agent_types={self.registered_compatible_agent_types!r}, "
@@ -326,7 +326,7 @@ class BaseListenerTemplate(ComponentServicesMixin, ComponentMetadata, ABC):
             "version": str(self.version),
             "compatible_framework_version": str(self.compatible_framework_version),
             "authors": list(self.authors),
-            "component_dependencies": list(map(str, self.component_dependencies)),
+            "extension_dependencies": list(map(str, self.extension_dependencies)),
             "third_party_dependencies": list(map(str, self.third_party_dependencies)),
             "listener_type": self.listener_type.to_json(),
             "options": {

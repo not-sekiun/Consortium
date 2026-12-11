@@ -48,16 +48,16 @@ def types():
             agent_template=SimpleNamespace(compatible_listener_types=compatible),
         )
 
-    listener_registry = MagicMock(spec=["get_all_components"])
+    listener_registry = MagicMock(spec=["get_all_extensions"])
     # The same listener type registered by two profiles.
-    listener_registry.get_all_components.return_value = [
+    listener_registry.get_all_extensions.return_value = [
         SimpleNamespace(listener_type=listener_a),
         SimpleNamespace(listener_type=listener_a),
         SimpleNamespace(listener_type=listener_b),
     ]
-    agent_registry = MagicMock(spec=["get_all_components"])
+    agent_registry = MagicMock(spec=["get_all_extensions"])
     # agent_x is declared by two templates with overlapping compatible listener types.
-    agent_registry.get_all_components.return_value = [
+    agent_registry.get_all_extensions.return_value = [
         _agent(agent_x, {"type_a", "type_b"}),
         _agent(agent_x, {"type_a"}),
         _agent(agent_y, set()),

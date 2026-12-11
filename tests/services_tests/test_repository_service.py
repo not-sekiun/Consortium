@@ -18,7 +18,7 @@ from consortium.server.exceptions.service_exceptions.repository_service_exceptio
 )
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
-from consortium.server.server_services import ComponentServices, build_server_services
+from consortium.server.server_services import ExtensionServices, build_server_services
 from consortium.server.services.repository_service import RepositoryService
 
 # A resource name carrying non-ASCII characters. Used to pin the explicit UTF-8 encoding
@@ -493,5 +493,5 @@ def test_build_server_services_exposes_repository_services(tmp_path: pathlib.Pat
             is repository_service
         )
         assert (
-            f"{kind}_repository_service" not in ComponentServices.__dataclass_fields__
+            f"{kind}_repository_service" not in ExtensionServices.__dataclass_fields__
         )

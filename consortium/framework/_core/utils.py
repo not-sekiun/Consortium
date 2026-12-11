@@ -6,7 +6,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-# Reported in place of a module filepath when a component's declaring module was not
+# Reported in place of a module filepath when an extension's declaring module was not
 # loaded from disk and in place of a parameter type that could not be resolved.
 _UNKNOWN_PARAMETER_TYPE = "unknown"
 
@@ -54,9 +54,9 @@ def resolve_validating_function_string(
         return None
 
 
-def resolve_component_filepath(cls: type) -> str:
+def resolve_extension_filepath(cls: type) -> str:
     # A module assembled at runtime rather than imported from disk has no `__file__`,
-    # so fall back to the module name to keep the component identifiable in errors.
+    # so fall back to the module name to keep the extension identifiable in errors.
     module = sys.modules.get(cls.__module__)
     filepath = getattr(module, "__file__", None)
 

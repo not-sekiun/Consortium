@@ -1,35 +1,35 @@
-from consortium.framework._core.framework_exceptions.components_framework_exceptions import (
+from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
     ComponentAlreadyRunningError,
-    ComponentConfigurationError,
     ComponentFatalError,
     ComponentNotRunningError,
     ComponentOperationError,
     ComponentRuntimeError,
-    ComponentsFrameworkError,
     ComponentStartError,
     ComponentStateError,
     ComponentStopError,
-    EmptyComponentLabelError,
-    InvalidComponentConfigurationParameterTypeError,
-    InvalidComponentDependencyVersionSpecifierError,
-    InvalidComponentVersionError,
-    InvalidFrameworkVersionSpecifierError as InvalidComponentFrameworkVersionSpecifierError,
-    MissingComponentConfigurationParameterError,
+    EmptyExtensionLabelError,
+    ExtensionConfigurationError,
+    ExtensionsFrameworkError,
+    InvalidExtensionConfigurationParameterTypeError,
+    InvalidExtensionDependencyVersionSpecifierError,
+    InvalidExtensionVersionError,
+    InvalidFrameworkVersionSpecifierError as InvalidExtensionFrameworkVersionSpecifierError,
+    MissingExtensionConfigurationParameterError,
 )
 
 
 class PluginsFrameworkError(
-    ComponentsFrameworkError,
+    ExtensionsFrameworkError,
 ):
     """Base exception for all errors that occur within the plugins framework."""
 
     code = "PLUGINS_FRAMEWORK_ERROR"
 
-    _COMPONENT_TYPE = "plugin"
+    _EXTENSION_TYPE = "plugin"
 
 
 class PluginConfigurationError(
-    ComponentConfigurationError,
+    ExtensionConfigurationError,
     PluginsFrameworkError,
 ):
     """Base exception for all errors that occur during the configuration of a particular
@@ -40,7 +40,7 @@ class PluginConfigurationError(
 
 
 class InvalidPluginConfigurationParameterTypeError(
-    InvalidComponentConfigurationParameterTypeError,
+    InvalidExtensionConfigurationParameterTypeError,
     PluginConfigurationError,
 ):
     """Raised when a plugin's configuration parameter is not of the expected type during
@@ -51,7 +51,7 @@ class InvalidPluginConfigurationParameterTypeError(
 
 
 class MissingPluginConfigurationParameterError(
-    MissingComponentConfigurationParameterError,
+    MissingExtensionConfigurationParameterError,
     PluginConfigurationError,
 ):
     """Raised when a required parameter is not declared in a plugin's definition during
@@ -62,7 +62,7 @@ class MissingPluginConfigurationParameterError(
 
 
 class EmptyPluginLabelError(
-    EmptyComponentLabelError,
+    EmptyExtensionLabelError,
     PluginConfigurationError,
 ):
     """Raised when an empty label is provided in a plugin's definition during plugin
@@ -73,7 +73,7 @@ class EmptyPluginLabelError(
 
 
 class InvalidPluginVersionError(
-    InvalidComponentVersionError,
+    InvalidExtensionVersionError,
     PluginConfigurationError,
 ):
     """Raised when the plugin version string provided in the plugin's definition is not a
@@ -84,7 +84,7 @@ class InvalidPluginVersionError(
 
 
 class InvalidFrameworkVersionSpecifierError(
-    InvalidComponentFrameworkVersionSpecifierError,
+    InvalidExtensionFrameworkVersionSpecifierError,
     PluginConfigurationError,
 ):
     """Raised when the framework version specifier string provided in the plugin's
@@ -96,7 +96,7 @@ class InvalidFrameworkVersionSpecifierError(
 
 
 class InvalidPluginDependencyVersionSpecifierError(
-    InvalidComponentDependencyVersionSpecifierError,
+    InvalidExtensionDependencyVersionSpecifierError,
     PluginConfigurationError,
 ):
     """Raised when a plugin dependency version specifier string provided in the plugin's

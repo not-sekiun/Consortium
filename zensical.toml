@@ -30,7 +30,7 @@ nav = [
     ] },
     { "CLI Usage" = [
         "cli-usage/cli-usage-overview.md",
-        "cli-usage/managing-components.md",
+        "cli-usage/managing-extensions.md",
         "cli-usage/managing-repositories.md",
         "cli-usage/managing-accounts.md",
         "cli-usage/managing-roles.md"
@@ -191,7 +191,7 @@ nav = [
                 "framework-reference/exceptions/service-exceptions/agent-templates-service-errors.md",
                 "framework-reference/exceptions/service-exceptions/authorization-service-errors.md",
                 "framework-reference/exceptions/service-exceptions/c2-types-service-errors.md",
-                "framework-reference/exceptions/service-exceptions/components-service-errors.md",
+                "framework-reference/exceptions/service-exceptions/extensions-service-errors.md",
                 "framework-reference/exceptions/service-exceptions/database-service-errors.md",
                 "framework-reference/exceptions/service-exceptions/event-hooks-service-errors.md",
                 "framework-reference/exceptions/service-exceptions/events-service-errors.md",
@@ -213,7 +213,7 @@ nav = [
                 "framework-reference/exceptions/framework-exceptions/agent-generators-framework-errors.md",
                 "framework-reference/exceptions/framework-exceptions/agent-templates-framework-errors.md",
                 "framework-reference/exceptions/framework-exceptions/c2-types-framework-errors.md",
-                "framework-reference/exceptions/framework-exceptions/components-framework-errors.md",
+                "framework-reference/exceptions/framework-exceptions/extensions-framework-errors.md",
                 "framework-reference/exceptions/framework-exceptions/event-hooks-framework-errors.md",
                 "framework-reference/exceptions/framework-exceptions/listeners-framework-errors.md",
                 "framework-reference/exceptions/framework-exceptions/listener-templates-framework-errors.md",

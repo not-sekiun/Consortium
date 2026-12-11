@@ -73,7 +73,7 @@ async def _settle() -> None:
 # Teardown errors the task, and that outcome stands however the capability reacts to
 # being cancelled: it never becomes a completion, and a capability that raises while
 # cleaning up is a declined transition rather than an illegal-transition AssertionError.
-# A capability that suppresses its own cancellation is a component bug the framework
+# A capability that suppresses its own cancellation is an extension bug the framework
 # recovers from, so it is reported in a warning naming the task.
 @pytest.mark.parametrize(
     ("capability", "reported"),

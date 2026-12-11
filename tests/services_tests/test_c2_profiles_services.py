@@ -21,16 +21,16 @@ from consortium.server.exceptions.service_exceptions.listener_profiles_service_e
 )
 from consortium.server.services.agent_profiles_service import AgentProfilesService
 from consortium.server.services.c2_types_service import C2TypesService
-from consortium.server.services.component_loader_services.agent_profile_loader_service import (
+from consortium.server.services.extension_loader_services.agent_profile_loader_service import (
     AgentProfileLoaderService,
 )
-from consortium.server.services.component_loader_services.listener_profile_loader_service import (
+from consortium.server.services.extension_loader_services.listener_profile_loader_service import (
     ListenerProfileLoaderService,
 )
-from consortium.server.services.component_registry_services.agent_profile_registry_service import (
+from consortium.server.services.extension_registry_services.agent_profile_registry_service import (
     AgentProfileRegistryService,
 )
-from consortium.server.services.component_registry_services.listener_profile_registry_service import (
+from consortium.server.services.extension_registry_services.listener_profile_registry_service import (
     ListenerProfileRegistryService,
 )
 from consortium.server.services.listener_profiles_service import ListenerProfilesService
@@ -52,9 +52,9 @@ _LISTENER_TYPE = "mock_consortium_1"
 
 
 @pytest.fixture
-def c2(component_directory):
-    agent_directory = component_directory / "agent"
-    listener_directory = component_directory / "listener"
+def c2(extension_directory):
+    agent_directory = extension_directory / "agent"
+    listener_directory = extension_directory / "listener"
     shutil.copytree(_API_MOCKS / "mock_agent_1", agent_directory)
     shutil.copytree(_API_MOCKS / "mock_listener_1", listener_directory)
     template = agent_directory / "agent_template.py"
@@ -69,24 +69,24 @@ def c2(component_directory):
     )
 
     paths_service = make_mock_paths_service(
-        consortium_root=component_directory.parent,
-        agents_directory=component_directory,
-        listeners_directory=component_directory,
+        consortium_root=extension_directory.parent,
+        agents_directory=extension_directory,
+        listeners_directory=extension_directory,
     )
     loader_arguments = {
         "release_service": ReleaseService(
             release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
         ),
         "paths_service": paths_service,
-        "get_component_services": MagicMock(),
+        "get_extension_services": MagicMock(),
     }
     agent_registry = AgentProfileRegistryService(
-        component_loader_service=AgentProfileLoaderService(**loader_arguments),
-        component_framework_directory=component_directory,
+        extension_loader_service=AgentProfileLoaderService(**loader_arguments),
+        extension_framework_directory=extension_directory,
     )
     listener_registry = ListenerProfileRegistryService(
-        component_loader_service=ListenerProfileLoaderService(**loader_arguments),
-        component_framework_directory=component_directory,
+        extension_loader_service=ListenerProfileLoaderService(**loader_arguments),
+        extension_framework_directory=extension_directory,
     )
     c2_types = C2TypesService(
         listener_profile_registry_service=listener_registry,
@@ -104,7 +104,7 @@ def c2(component_directory):
             listener_profile_registry_service=listener_registry,
             c2_types_service=c2_types,
         ),
-        root=component_directory,
+        root=extension_directory,
         agent_directory=agent_directory,
         listener_directory=listener_directory,
     )

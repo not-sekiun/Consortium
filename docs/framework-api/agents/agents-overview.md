@@ -79,14 +79,14 @@ class AgentTemplate(BaseAgentTemplate):
     Rather than creating these files by hand, you can generate a ready-to-edit agent
     profile (directory, `manifest.json`, and commented `agent_type.py`,
     `agent_generator.py`, and `agent_template.py` files) with
-    `consortium component create agent <name>` (see
-    [Managing Components](../../cli-usage/managing-components.md#creating-a-component)). This
+    `consortium extension create agent <name>` (see
+    [Managing Extensions](../../cli-usage/managing-extensions.md#creating-an-extension)). This
     section is still worth reading to understand what the generated files do.
 
-Each agent profile lives in its own directory under `consortium/components/agents/`:
+Each agent profile lives in its own directory under `consortium/extensions/agents/`:
 
 ```
-consortium/components/agents/my_agent/
+consortium/extensions/agents/my_agent/
 ├── manifest.json
 ├── agent_type.py      (declares capabilities and the AgentType)
 ├── agent_template.py  (declares the AgentTemplate)
@@ -164,7 +164,7 @@ run; persist that state through the appropriate service instead.
 
 ## Real-world examples
 
-`consortium/components/agents/consortium/http/` is the canonical reference
+`consortium/extensions/agents/consortium/http/` is the canonical reference
 implementation. It demonstrates:
 
 - Multiple `BaseAgentCapability` subclasses, including custom `on_execute()` handlers

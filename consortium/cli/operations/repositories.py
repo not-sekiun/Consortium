@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from consortium.cli.context import CLIContext
-from consortium.cli.operations.components import BatchResult, ItemFailure, ItemSuccess
+from consortium.cli.operations.extensions import BatchResult, ItemFailure, ItemSuccess
 from consortium.cli.output import CLIOperationError, CLIUsageError
 from consortium.server.exceptions.object_exceptions.repository_object_exceptions import (
     RepositoryResourceFileSystemError,

@@ -1,29 +1,29 @@
 from typing import Any
 
-from consortium.framework._core.framework_exceptions.components_framework_exceptions import (
-    ComponentConfigurationError,
-    ComponentsFrameworkError,
-    EmptyComponentLabelError,
-    InvalidComponentConfigurationParameterTypeError,
-    InvalidComponentDependencyVersionSpecifierError,
-    InvalidComponentVersionError,
+from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+    EmptyExtensionLabelError,
+    ExtensionConfigurationError,
+    ExtensionsFrameworkError,
+    InvalidExtensionConfigurationParameterTypeError,
+    InvalidExtensionDependencyVersionSpecifierError,
+    InvalidExtensionVersionError,
     InvalidFrameworkVersionSpecifierError,
-    MissingComponentConfigurationParameterError,
+    MissingExtensionConfigurationParameterError,
 )
 
 
 class AgentTemplatesFrameworkError(
-    ComponentsFrameworkError,
+    ExtensionsFrameworkError,
 ):
     """Base exception for all errors that occur within the agent templates framework."""
 
     code = "AGENT_TEMPLATES_FRAMEWORK_ERROR"
 
-    _COMPONENT_TYPE = "agent template"
+    _EXTENSION_TYPE = "agent template"
 
 
 class AgentTemplateConfigurationError(
-    ComponentConfigurationError,
+    ExtensionConfigurationError,
     AgentTemplatesFrameworkError,
 ):
     """Base exception for all errors that occur during the configuration of a particular
@@ -34,7 +34,7 @@ class AgentTemplateConfigurationError(
 
 
 class InvalidAgentTemplateConfigurationParameterTypeError(
-    InvalidComponentConfigurationParameterTypeError,
+    InvalidExtensionConfigurationParameterTypeError,
     AgentTemplateConfigurationError,
 ):
     """Raised when an agent template's configuration parameter is not of the expected
@@ -45,7 +45,7 @@ class InvalidAgentTemplateConfigurationParameterTypeError(
 
 
 class MissingAgentTemplateConfigurationParameterError(
-    MissingComponentConfigurationParameterError,
+    MissingExtensionConfigurationParameterError,
     AgentTemplateConfigurationError,
 ):
     """Raised when a required parameter is not declared in an agent template's definition
@@ -56,7 +56,7 @@ class MissingAgentTemplateConfigurationParameterError(
 
 
 class EmptyAgentTemplateLabelError(
-    EmptyComponentLabelError,
+    EmptyExtensionLabelError,
     AgentTemplateConfigurationError,
 ):
     """Raised when an empty label is provided in an agent template's definition during
@@ -67,7 +67,7 @@ class EmptyAgentTemplateLabelError(
 
 
 class InvalidAgentTemplateVersionError(
-    InvalidComponentVersionError,
+    InvalidExtensionVersionError,
     AgentTemplateConfigurationError,
 ):
     """Raised when the agent template version string provided in an agent template's
@@ -91,7 +91,7 @@ class InvalidFrameworkVersionSpecifierError(
 
 
 class InvalidAgentTemplateDependencyVersionSpecifierError(
-    InvalidComponentDependencyVersionSpecifierError,
+    InvalidExtensionDependencyVersionSpecifierError,
     AgentTemplateConfigurationError,
 ):
     """Raised when an agent template dependency version specifier string provided in an

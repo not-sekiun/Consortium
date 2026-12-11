@@ -11,7 +11,7 @@ from consortium.framework._core.framework_exceptions.options_framework_exception
     OptionValueValidationError,
 )
 from consortium.framework._core.utils import (
-    resolve_component_filepath,
+    resolve_extension_filepath,
     resolve_validation_error_parameter,
 )
 
@@ -100,7 +100,7 @@ class BaseOption[ValueType](ABC):
             )
         if not self.name:
             raise EmptyOptionNameError(
-                option_filepath=resolve_component_filepath(type(self)),
+                option_filepath=resolve_extension_filepath(type(self)),
             )
 
         try:

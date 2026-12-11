@@ -25,10 +25,10 @@ Exception hierarchy:
         - [`PluginDependencyError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginDependencyError]
             - [`ThirdPartyDependencyNotFoundError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.ThirdPartyDependencyNotFoundError]
             - [`IncompatibleThirdPartyDependencyVersionError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.IncompatibleThirdPartyDependencyVersionError]
-            - [`ComponentDependencyNotFoundError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.ComponentDependencyNotFoundError]
-            - [`IncompatibleComponentDependencyVersionError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.IncompatibleComponentDependencyVersionError]
-            - [`PluginDependsOnInvalidComponentDependencyError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginDependsOnInvalidComponentDependencyError]
-            - [`ComponentDependencyNotRunningError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.ComponentDependencyNotRunningError]
+            - [`ExtensionDependencyNotFoundError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.ExtensionDependencyNotFoundError]
+            - [`IncompatibleExtensionDependencyVersionError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.IncompatibleExtensionDependencyVersionError]
+            - [`PluginDependsOnInvalidExtensionDependencyError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginDependsOnInvalidExtensionDependencyError]
+            - [`ExtensionDependencyNotRunningError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.ExtensionDependencyNotRunningError]
         - [`PluginUnloadingError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginUnloadingError]
             - [`PluginStopTimeoutError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginStopTimeoutError]
             - [`PluginTeardownError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginTeardownError]
@@ -36,19 +36,19 @@ Exception hierarchy:
         - [`PluginDiscoveryFileSystemError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginDiscoveryFileSystemError]
 
 The loading, dependency, and registry exceptions below carry no `__init__` of their own: they
-are constructed by the shared component loader/registry pipeline with the generic component
-keyword arguments (`component_directory`, `component_str`, `component_id`, ...) inherited from
-their `components_service_exceptions` base. Only the unloading errors, which are raised directly
+are constructed by the shared extension loader/registry pipeline with the generic extension
+keyword arguments (`extension_directory`, `extension_str`, `extension_id`, ...) inherited from
+their `extensions_service_exceptions` base. Only the unloading errors, which are raised directly
 by the plugin registry with a bespoke message, define their own constructor.
 `PluginDiscoveryFileSystemError` also carries no `__init__` of its own: it inherits the
-`operation`/`path`/`underlying_error` constructor from `ComponentDiscoveryFileSystemError` so
+`operation`/`path`/`underlying_error` constructor from `ExtensionDiscoveryFileSystemError` so
 it plugs directly into the shared `wrap_filesystem_errors` helper.
 """
 
 from pydantic import JsonValue
 
 from consortium.server.exceptions.service_exceptions import (
-    components_service_exceptions as comp_excs,
+    extensions_service_exceptions as ext_excs,
 )
 from consortium.server.exceptions.service_exceptions.base_service_exception import (
     BaseServiceError,
@@ -71,7 +71,7 @@ class PluginsServiceError(BaseServiceError):
 
 class PluginNotFoundError(
     PluginsServiceError,
-    comp_excs.ComponentNotFoundError,
+    ext_excs.ExtensionNotFoundError,
 ):
     """Raised when the requested plugin with the provided plugin ID was not found in the
     plugins service.
@@ -79,20 +79,20 @@ class PluginNotFoundError(
 
     code = "PLUGIN_NOT_FOUND_ERROR"
 
-    _COMPONENT_TYPE = "plugin"
+    _EXTENSION_TYPE = "plugin"
 
 
-class PluginLoadingError(PluginsServiceError, comp_excs.ComponentLoadingError):
+class PluginLoadingError(PluginsServiceError, ext_excs.ExtensionLoadingError):
     """Base exception for all errors that occur during the loading of a plugin."""
 
     code = "PLUGIN_LOADING_ERROR"
 
-    _COMPONENT_TYPE = "plugin"
+    _EXTENSION_TYPE = "plugin"
 
 
 class InvalidPluginManifestFileError(
     PluginLoadingError,
-    comp_excs.InvalidComponentManifestFileError,
+    ext_excs.InvalidExtensionManifestFileError,
 ):
     """Base exception for all errors that occur due to an invalid plugin manifest
     file during plugin loading.
@@ -103,7 +103,7 @@ class InvalidPluginManifestFileError(
 
 class InvalidPluginManifestFileJSONError(
     InvalidPluginManifestFileError,
-    comp_excs.InvalidComponentManifestFileJSONError,
+    ext_excs.InvalidExtensionManifestFileJSONError,
 ):
     """Raised when the plugin manifest file is not valid JSON during plugin
     loading.
@@ -114,7 +114,7 @@ class InvalidPluginManifestFileJSONError(
 
 class InvalidPluginManifestFileSchemaError(
     InvalidPluginManifestFileError,
-    comp_excs.InvalidComponentManifestFileSchemaError,
+    ext_excs.InvalidExtensionManifestFileSchemaError,
 ):
     """Raised when the plugin manifest file does not conform to the expected JSON
     schema during plugin loading.
@@ -125,7 +125,7 @@ class InvalidPluginManifestFileSchemaError(
 
 class InvalidPluginPyProjectFileError(
     PluginLoadingError,
-    comp_excs.InvalidComponentPyProjectFileError,
+    ext_excs.InvalidExtensionPyProjectFileError,
 ):
     """Base exception for all errors that occur due to an invalid `pyproject.toml` file
     during plugin loading.
@@ -136,7 +136,7 @@ class InvalidPluginPyProjectFileError(
 
 class InvalidPluginPyProjectFileTOMLError(
     PluginLoadingError,
-    comp_excs.InvalidComponentPyProjectFileTOMLError,
+    ext_excs.InvalidExtensionPyProjectFileTOMLError,
 ):
     """Raised when the `pyproject.toml` file is not a valid TOML file during plugin loading."""
 
@@ -145,7 +145,7 @@ class InvalidPluginPyProjectFileTOMLError(
 
 class InvalidPluginPyProjectFileDependencyError(
     PluginLoadingError,
-    comp_excs.InvalidComponentPyProjectFileDependencyError,
+    ext_excs.InvalidExtensionPyProjectFileDependencyError,
 ):
     """Raised when the `pyproject.toml` file contains an invalid dependency entry during
     plugin loading.
@@ -156,7 +156,7 @@ class InvalidPluginPyProjectFileDependencyError(
 
 class InvalidPluginDirectoryStructureError(
     PluginLoadingError,
-    comp_excs.InvalidComponentDirectoryStructureError,
+    ext_excs.InvalidExtensionDirectoryStructureError,
 ):
     """Base exception for all errors that occur due to an invalid plugin directory
     structure during plugin loading.
@@ -167,7 +167,7 @@ class InvalidPluginDirectoryStructureError(
 
 class PluginManifestFileNotFoundError(
     InvalidPluginDirectoryStructureError,
-    comp_excs.ComponentManifestFileNotFoundError,
+    ext_excs.ExtensionManifestFileNotFoundError,
 ):
     """Raised when the plugin manifest file is not found in the plugin
     directory during plugin loading.
@@ -178,7 +178,7 @@ class PluginManifestFileNotFoundError(
 
 class PluginEntryPointModuleNotFoundError(
     InvalidPluginDirectoryStructureError,
-    comp_excs.ComponentEntryPointModuleNotFoundError,
+    ext_excs.ExtensionEntryPointModuleNotFoundError,
 ):
     """Raised when the plugin entry point module specified in the manifest file is not
     found in the plugin directory during plugin loading.
@@ -189,7 +189,7 @@ class PluginEntryPointModuleNotFoundError(
 
 class InvalidPluginImplementationError(
     PluginLoadingError,
-    comp_excs.InvalidComponentImplementationError,
+    ext_excs.InvalidExtensionImplementationError,
 ):
     """Base exception for all errors that occur due to the plugin not implementing
     the required interface during plugin loading.
@@ -200,7 +200,7 @@ class InvalidPluginImplementationError(
 
 class PluginSymbolNotFoundError(
     InvalidPluginImplementationError,
-    comp_excs.ComponentSymbolNotFoundError,
+    ext_excs.ExtensionSymbolNotFoundError,
 ):
     """Raised when the plugin symbol name specified in the manifest file is not found in
     the plugin entry point module during plugin loading.
@@ -211,7 +211,7 @@ class PluginSymbolNotFoundError(
 
 class PluginInterfaceError(
     InvalidPluginImplementationError,
-    comp_excs.ComponentInterfaceError,
+    ext_excs.ExtensionInterfaceError,
 ):
     """Raised when the plugin class does not implement the required interface during
     plugin loading.
@@ -222,7 +222,7 @@ class PluginInterfaceError(
 
 class InternalPluginError(
     InvalidPluginImplementationError,
-    comp_excs.InternalComponentError,
+    ext_excs.InternalExtensionError,
 ):
     """Raised when an unhandled exception from within the plugin is raised during plugin
     loading.
@@ -233,7 +233,7 @@ class InternalPluginError(
 
 class IncompatiblePluginFrameworkVersionError(
     PluginLoadingError,
-    comp_excs.IncompatibleComponentFrameworkVersionError,
+    ext_excs.IncompatibleExtensionFrameworkVersionError,
 ):
     """Raised when a plugin's required framework version is incompatible with the current
     framework version during plugin loading.
@@ -244,7 +244,7 @@ class IncompatiblePluginFrameworkVersionError(
 
 class PluginAlreadyRegisteredError(
     PluginLoadingError,
-    comp_excs.ComponentAlreadyRegisteredError,
+    ext_excs.ExtensionAlreadyRegisteredError,
 ):
     """Raised when a plugin with the same ID is already registered in the plugins service
     during plugin loading.
@@ -255,7 +255,7 @@ class PluginAlreadyRegisteredError(
 
 class DuplicatePluginLabelError(
     PluginLoadingError,
-    comp_excs.DuplicateComponentLabelError,
+    ext_excs.DuplicateExtensionLabelError,
 ):
     """Raised when the label provided in the plugin's definition is already in use by
     another plugin during plugin loading.
@@ -266,7 +266,7 @@ class DuplicatePluginLabelError(
 
 class PluginDependencyError(
     PluginsServiceError,
-    comp_excs.ComponentDependencyError,
+    ext_excs.ExtensionDependencyError,
 ):
     """Base exception for all errors that occur during the resolution of plugin
     dependencies.
@@ -274,12 +274,12 @@ class PluginDependencyError(
 
     code = "PLUGIN_DEPENDENCY_ERROR"
 
-    _COMPONENT_TYPE = "plugin"
+    _EXTENSION_TYPE = "plugin"
 
 
 class ThirdPartyDependencyNotFoundError(
     PluginDependencyError,
-    comp_excs.ThirdPartyDependencyNotFoundError,
+    ext_excs.ThirdPartyDependencyNotFoundError,
 ):
     """Raised when a third-party dependency required by a plugin is not installed during
     plugin dependency resolution.
@@ -290,7 +290,7 @@ class ThirdPartyDependencyNotFoundError(
 
 class IncompatibleThirdPartyDependencyVersionError(
     PluginDependencyError,
-    comp_excs.IncompatibleThirdPartyDependencyVersionError,
+    ext_excs.IncompatibleThirdPartyDependencyVersionError,
 ):
     """Raised when a third-party dependency's installed version is incompatible with the
     version required by the plugin during plugin dependency resolution.
@@ -299,48 +299,48 @@ class IncompatibleThirdPartyDependencyVersionError(
     code = "INCOMPATIBLE_THIRD_PARTY_DEPENDENCY_VERSION_ERROR"
 
 
-class ComponentDependencyNotFoundError(
+class ExtensionDependencyNotFoundError(
     PluginDependencyError,
-    comp_excs.ComponentDependencyNotFoundError,
+    ext_excs.ExtensionDependencyNotFoundError,
 ):
     """Raised when a plugin dependency required by the plugin is not found in the plugins
     service during plugin dependency resolution.
     """
 
-    code = "COMPONENT_DEPENDENCY_NOT_FOUND_ERROR"
+    code = "EXTENSION_DEPENDENCY_NOT_FOUND_ERROR"
 
 
-class IncompatibleComponentDependencyVersionError(
+class IncompatibleExtensionDependencyVersionError(
     PluginDependencyError,
-    comp_excs.IncompatibleComponentDependencyVersionError,
+    ext_excs.IncompatibleExtensionDependencyVersionError,
 ):
     """Raised when a plugin dependency's version is incompatible with the version required
     by the plugin during plugin dependency resolution.
     """
 
-    code = "INCOMPATIBLE_COMPONENT_DEPENDENCY_VERSION_ERROR"
+    code = "INCOMPATIBLE_EXTENSION_DEPENDENCY_VERSION_ERROR"
 
 
-class PluginDependsOnInvalidComponentDependencyError(
+class PluginDependsOnInvalidExtensionDependencyError(
     PluginDependencyError,
-    comp_excs.ComponentDependsOnInvalidComponentDependencyError,
+    ext_excs.ExtensionDependsOnInvalidExtensionDependencyError,
 ):
     """Raised when a plugin depends on another plugin that itself has invalid dependencies
     during plugin dependency resolution.
     """
 
-    code = "PLUGIN_DEPENDS_ON_INVALID_COMPONENT_DEPENDENCY_ERROR"
+    code = "PLUGIN_DEPENDS_ON_INVALID_EXTENSION_DEPENDENCY_ERROR"
 
 
-class ComponentDependencyNotRunningError(
+class ExtensionDependencyNotRunningError(
     PluginDependencyError,
-    comp_excs.ComponentDependencyNotRunningError,
+    ext_excs.ExtensionDependencyNotRunningError,
 ):
     """Raised when a plugin dependency required by the plugin is present but not currently
     running during plugin dependency resolution.
     """
 
-    code = "COMPONENT_DEPENDENCY_NOT_RUNNING_ERROR"
+    code = "EXTENSION_DEPENDENCY_NOT_RUNNING_ERROR"
 
 
 class PluginUnloadingError(PluginsServiceError):
@@ -367,7 +367,7 @@ class PluginStopTimeoutError(PluginUnloadingError):
 
 class PluginDiscoveryFileSystemError(
     PluginsServiceError,
-    comp_excs.ComponentDiscoveryFileSystemError,
+    ext_excs.ExtensionDiscoveryFileSystemError,
 ):
     """Raised when a recursive filesystem scan for plugins fails at the filesystem level."""
 

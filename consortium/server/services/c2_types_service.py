@@ -10,10 +10,10 @@ from consortium.server.exceptions.service_exceptions.c2_types_service_exceptions
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.c2_profile_objects import ListenerProfile
-from consortium.server.services.component_registry_services.agent_profile_registry_service import (
+from consortium.server.services.extension_registry_services.agent_profile_registry_service import (
     AgentProfileRegistryService,
 )
-from consortium.server.services.component_registry_services.listener_profile_registry_service import (
+from consortium.server.services.extension_registry_services.listener_profile_registry_service import (
     ListenerProfileRegistryService,
 )
 from consortium.server.utils import log_and_propagate_error_on_service_method
@@ -56,7 +56,7 @@ class C2TypesService:
         listener_types = []
         for (
             listener_profile
-        ) in self._listener_profile_registry_service.get_all_components():
+        ) in self._listener_profile_registry_service.get_all_extensions():
             if listener_profile.listener_type not in listener_types:
                 listener_types.append(listener_profile.listener_type)
         self._logger.debug(
@@ -97,7 +97,7 @@ class C2TypesService:
             loaded.
         """
         agent_types = []
-        for agent_profile in self._agent_profile_registry_service.get_all_components():
+        for agent_profile in self._agent_profile_registry_service.get_all_extensions():
             if agent_profile.agent_type not in agent_types:
                 agent_types.append(agent_profile.agent_type)
         self._logger.debug(
@@ -147,7 +147,7 @@ class C2TypesService:
             type is not registered or has no compatible listener types.
         """
         compatible_listener_types = []
-        for agent_profile in self._agent_profile_registry_service.get_all_components():
+        for agent_profile in self._agent_profile_registry_service.get_all_extensions():
             if str(agent_profile.agent_type.name) == agent_type_name:
                 # Read off the template, not the agent type: `compatible_listener_types`
                 # is declared by `BaseAgentTemplate` and `BaseAgentType` has no such
@@ -187,7 +187,7 @@ class C2TypesService:
         compatible_agent_types = []
         for (
             listener_profile
-        ) in self._listener_profile_registry_service.get_all_components():
+        ) in self._listener_profile_registry_service.get_all_extensions():
             if str(listener_profile.listener_type.name) == listener_type_name:
                 for (
                     agent_type
@@ -306,12 +306,12 @@ class C2TypesService:
     ) -> None:
         if not listener_profiles:
             listener_profiles = (
-                self._listener_profile_registry_service.get_all_components()
+                self._listener_profile_registry_service.get_all_extensions()
             )
 
         # `registered_compatible_agent_types` for each listener type is a reverse index
         # of the `compatible_listener_types` for each agent type.
-        for agent_profile in self._agent_profile_registry_service.get_all_components():
+        for agent_profile in self._agent_profile_registry_service.get_all_extensions():
             for listener_profile in listener_profiles:
                 if (
                     listener_profile.listener_type.name
@@ -326,7 +326,7 @@ class C2TypesService:
         # Construct a mapping of agent type names to agent profiles for reference
         # resolution. While constructing, check for duplicate agent type names mapped to
         # different agent type classes.
-        for agent_profile in self._agent_profile_registry_service.get_all_components():
+        for agent_profile in self._agent_profile_registry_service.get_all_extensions():
             agent_type = agent_profile.agent_type
             # At this point agent type could be a string indicating an agent type
             # reference.
@@ -352,7 +352,7 @@ class C2TypesService:
                     )
 
         # Resolve agent type references in agent profiles.
-        for agent_profile in self._agent_profile_registry_service.get_all_components():
+        for agent_profile in self._agent_profile_registry_service.get_all_extensions():
             agent_type = agent_profile.agent_type
             if isinstance(agent_type, str):
                 if agent_type in agent_type_name_to_agent_profile_map:

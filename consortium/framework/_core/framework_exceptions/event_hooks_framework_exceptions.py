@@ -1,27 +1,27 @@
-from consortium.framework._core.framework_exceptions.components_framework_exceptions import (
-    ComponentConfigurationError,
-    ComponentsFrameworkError,
-    EmptyComponentLabelError,
-    InvalidComponentConfigurationParameterTypeError,
-    InvalidComponentDependencyVersionSpecifierError,
-    InvalidComponentVersionError,
+from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+    EmptyExtensionLabelError,
+    ExtensionConfigurationError,
+    ExtensionsFrameworkError,
+    InvalidExtensionConfigurationParameterTypeError,
+    InvalidExtensionDependencyVersionSpecifierError,
+    InvalidExtensionVersionError,
     InvalidFrameworkVersionSpecifierError,
-    MissingComponentConfigurationParameterError,
+    MissingExtensionConfigurationParameterError,
 )
 
 
 class EventHooksFrameworkError(
-    ComponentsFrameworkError,
+    ExtensionsFrameworkError,
 ):
     """Base exception for all errors that occur within the event hooks framework."""
 
     code = "EVENT_HOOKS_FRAMEWORK_ERROR"
 
-    _COMPONENT_TYPE = "event hook"
+    _EXTENSION_TYPE = "event hook"
 
 
 class EventHookConfigurationError(
-    ComponentConfigurationError,
+    ExtensionConfigurationError,
     EventHooksFrameworkError,
 ):
     """Base exception for all errors that occur during the configuration of a particular
@@ -32,7 +32,7 @@ class EventHookConfigurationError(
 
 
 class InvalidEventHookConfigurationParameterTypeError(
-    InvalidComponentConfigurationParameterTypeError,
+    InvalidExtensionConfigurationParameterTypeError,
     EventHookConfigurationError,
 ):
     """Raised when an event hook's configuration parameter is not of the expected type during
@@ -43,7 +43,7 @@ class InvalidEventHookConfigurationParameterTypeError(
 
 
 class MissingEventHookConfigurationParameterError(
-    MissingComponentConfigurationParameterError,
+    MissingExtensionConfigurationParameterError,
     EventHookConfigurationError,
 ):
     """Raised when a required parameter is not declared in an event hook's definition during
@@ -54,7 +54,7 @@ class MissingEventHookConfigurationParameterError(
 
 
 class EmptyEventHookLabelError(
-    EmptyComponentLabelError,
+    EmptyExtensionLabelError,
     EventHookConfigurationError,
 ):
     """Raised when an empty label is provided in an event hook's definition during event
@@ -65,7 +65,7 @@ class EmptyEventHookLabelError(
 
 
 class InvalidEventHookVersionError(
-    InvalidComponentVersionError,
+    InvalidExtensionVersionError,
     EventHookConfigurationError,
 ):
     """Raised when the event hook version string provided in the event hook's definition
@@ -88,7 +88,7 @@ class InvalidFrameworkVersionSpecifierError(
 
 
 class InvalidEventHookDependencyVersionSpecifierError(
-    InvalidComponentDependencyVersionSpecifierError,
+    InvalidExtensionDependencyVersionSpecifierError,
     EventHookConfigurationError,
 ):
     """Raised when an event hook dependency version specifier string provided in the event hook's

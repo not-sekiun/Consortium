@@ -23,10 +23,10 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.services.app_service import AppService
-from consortium.server.services.component_loader_services.plugin_loader_service import (
+from consortium.server.services.extension_loader_services.plugin_loader_service import (
     PluginLoaderService,
 )
-from consortium.server.services.component_registry_services.plugin_registry_service import (
+from consortium.server.services.extension_registry_services.plugin_registry_service import (
     PluginRegistryService,
 )
 from consortium.server.services.paths_service import PathsService
@@ -39,7 +39,7 @@ from consortium.server.utils import (
 )
 
 if TYPE_CHECKING:
-    from consortium.server.server_services import ComponentServices
+    from consortium.server.server_services import ExtensionServices
 
 
 class PluginsService:
@@ -49,7 +49,7 @@ class PluginsService:
         plugin_store_service: PluginStoreService,
         release_service: ReleaseService,
         paths_service: PathsService,
-        get_component_services: Callable[[], ComponentServices],
+        get_extension_services: Callable[[], ExtensionServices],
     ) -> None:
         self._app_service = app_service
         self._plugin_store_service = plugin_store_service
@@ -59,13 +59,13 @@ class PluginsService:
             plugin_store_service=plugin_store_service,
             release_service=release_service,
             paths_service=paths_service,
-            get_component_services=get_component_services,
+            get_extension_services=get_extension_services,
         )
         self._plugin_registry_service = PluginRegistryService(
             app_service=app_service,
             plugin_store_service=plugin_store_service,
-            component_loader_service=self._plugin_loader_service,
-            component_framework_directory=self._plugins_directory,
+            extension_loader_service=self._plugin_loader_service,
+            extension_framework_directory=self._plugins_directory,
         )
         self._restart_plugin_tasks = set()
         self._logger = logger.bind(
@@ -142,9 +142,9 @@ class PluginsService:
             InternalPluginError: If an unhandled exception occurs while
                 loading the plugin.
         """
-        plugin = self._plugin_registry_service.get_component_from_directory(
+        plugin = self._plugin_registry_service.get_extension_from_directory(
             directory=directory,
-            ignore_enabled_component_flag=ignore_enabled_flag,
+            ignore_enabled_extension_flag=ignore_enabled_flag,
         )
         if plugin is None:
             self._logger.debug(
@@ -199,9 +199,9 @@ class PluginsService:
             path=directory,
         ):
             retrieved, skipped, errored = (
-                self._plugin_registry_service.get_all_components_from_directory(
+                self._plugin_registry_service.get_all_extensions_from_directory(
                     directory=directory,
-                    ignore_enabled_component_flag=ignore_enabled_flag,
+                    ignore_enabled_extension_flag=ignore_enabled_flag,
                 )
             )
         self._logger.debug(
@@ -226,7 +226,7 @@ class PluginsService:
         """Registers an already-instantiated plugin with the service.
 
         Each plugin is uniquely identified by its `plugin_id`. Registration validates
-        that the plugin's ID and label are unique and that all of its declared component
+        that the plugin's ID and label are unique and that all of its declared extension
         dependencies are satisfied. Registering a plugin does not start it.
 
         Args:
@@ -237,13 +237,13 @@ class PluginsService:
                 registered.
             DuplicatePluginLabelError: If a plugin with the same label is already
                 registered.
-            ComponentDependencyNotFoundError: If the plugin declares a dependency on
-                another component that is not registered.
-            IncompatibleComponentDependencyVersionError: If the plugin declares a
-                dependency on a registered component whose version does not satisfy the
+            ExtensionDependencyNotFoundError: If the plugin declares a dependency on
+                another extension that is not registered.
+            IncompatibleExtensionDependencyVersionError: If the plugin declares a
+                dependency on a registered extension whose version does not satisfy the
                 required specifier.
         """
-        self._plugin_registry_service.register_component(component=plugin)
+        self._plugin_registry_service.register_extension(extension=plugin)
         bind_plugin_services(
             plugin=plugin,
             app_service=self._app_service,
@@ -302,15 +302,15 @@ class PluginsService:
                 registered.
             DuplicatePluginLabelError: If a plugin with the same label is already
                 registered.
-            ComponentDependencyNotFoundError: If the plugin declares a dependency on
-                another component that is not registered.
-            IncompatibleComponentDependencyVersionError: If the plugin declares a
-                dependency on a registered component whose version does not satisfy the
+            ExtensionDependencyNotFoundError: If the plugin declares a dependency on
+                another extension that is not registered.
+            IncompatibleExtensionDependencyVersionError: If the plugin declares a
+                dependency on a registered extension whose version does not satisfy the
                 required specifier.
         """
-        plugin = self._plugin_registry_service.register_component_from_directory(
+        plugin = self._plugin_registry_service.register_extension_from_directory(
             directory=directory,
-            ignore_enabled_component_flag=ignore_enabled_flag,
+            ignore_enabled_extension_flag=ignore_enabled_flag,
         )
         self._logger.debug("Registered plugin: {!r}", plugin)
         return plugin
@@ -339,8 +339,8 @@ class PluginsService:
             PluginFatalError: If the plugin autostarts and an unhandled exception escapes
                 its `on_started` hook, leaving the plugin in a fatal state.
         """
-        plugin = await self._plugin_registry_service.load_component(
-            component=plugin,
+        plugin = await self._plugin_registry_service.load_extension(
+            extension=plugin,
             context={"timeout": timeout},
         )
         self._logger.success("Loaded plugin: {}", plugin)
@@ -404,9 +404,9 @@ class PluginsService:
             PluginFatalError: If the plugin autostarts and an unhandled exception escapes
                 its `on_started` hook, leaving the plugin in a fatal state.
         """
-        plugin = await self._plugin_registry_service.load_component_from_directory(
+        plugin = await self._plugin_registry_service.load_extension_from_directory(
             directory=directory,
-            ignore_enabled_component_flag=ignore_enabled_flag,
+            ignore_enabled_extension_flag=ignore_enabled_flag,
             context={"timeout": timeout},
         )
         self._logger.success("Loaded plugin: {}", plugin)
@@ -446,8 +446,8 @@ class PluginsService:
         self._require_hot_lifecycle_support(
             plugin=self.get_plugin_by_plugin_id(plugin_id=plugin_id)
         )
-        plugin = await self._plugin_registry_service.unload_component_by_component_id(
-            component_id=plugin_id,
+        plugin = await self._plugin_registry_service.unload_extension_by_extension_id(
+            extension_id=plugin_id,
             context={
                 "timeout": timeout,
                 "force_unload": force_unload,
@@ -532,9 +532,9 @@ class PluginsService:
         self._require_hot_lifecycle_support(
             plugin=self.get_plugin_by_plugin_id(plugin_id=plugin_id)
         )
-        plugin = await self._plugin_registry_service.reload_component_by_component_id(
-            component_id=plugin_id,
-            ignore_enabled_component_flag=ignore_enabled_flag,
+        plugin = await self._plugin_registry_service.reload_extension_by_extension_id(
+            extension_id=plugin_id,
+            ignore_enabled_extension_flag=ignore_enabled_flag,
             load_context={
                 "timeout": load_timeout,
             },
@@ -594,9 +594,9 @@ class PluginsService:
 
         try:
             resolved_ordered_plugins, unresolved_plugins = (
-                self._plugin_loader_service.resolve_component_load_order(
-                    components=retrieved,
-                    already_loaded_components=self.get_all_plugins(),
+                self._plugin_loader_service.resolve_extension_load_order(
+                    extensions=retrieved,
+                    already_loaded_extensions=self.get_all_plugins(),
                 )
             )
         except graphlib.CycleError as exc:
@@ -763,7 +763,7 @@ class PluginsService:
             operation="recursively scan for plugin manifest files",
             path=self._plugins_directory,
         ):
-            plugin_directories = self._plugin_loader_service.find_component_directories(
+            plugin_directories = self._plugin_loader_service.find_extension_directories(
                 directory=self._plugins_directory
             )
         for plugin_directory in plugin_directories:
@@ -939,8 +939,8 @@ class PluginsService:
         Raises:
             PluginNotFoundError: If no plugin with the given ID is registered.
         """
-        plugin = self._plugin_registry_service.get_component_by_component_id(
-            component_id=plugin_id,
+        plugin = self._plugin_registry_service.get_extension_by_extension_id(
+            extension_id=plugin_id,
         )
         self._logger.debug("Retrieved plugin: {!r}", plugin)
         return plugin
@@ -955,7 +955,7 @@ class PluginsService:
         Returns:
             All loaded plugins whose label matches. Empty if none match.
         """
-        return self._plugin_registry_service.get_components_by_label(label=label)
+        return self._plugin_registry_service.get_extensions_by_label(label=label)
 
     @log_and_propagate_error_on_service_method
     def get_all_plugins(self) -> list[BasePlugin]:
@@ -964,7 +964,7 @@ class PluginsService:
         Returns:
             A list of all plugins loaded in the service.
         """
-        plugins = self._plugin_registry_service.get_all_components()
+        plugins = self._plugin_registry_service.get_all_extensions()
         self._logger.debug(
             "Retrieved all plugins ({} plugin(s) retrieved)",
             len(plugins),

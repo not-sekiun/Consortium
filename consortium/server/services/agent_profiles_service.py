@@ -14,7 +14,7 @@ from consortium.server.exceptions.service_exceptions.agent_profiles_service_exce
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.c2_profile_objects import AgentProfile
 from consortium.server.services.c2_types_service import C2TypesService
-from consortium.server.services.component_registry_services.agent_profile_registry_service import (
+from consortium.server.services.extension_registry_services.agent_profile_registry_service import (
     AgentProfileRegistryService,
 )
 from consortium.server.services.paths_service import PathsService
@@ -93,9 +93,9 @@ class AgentProfilesService:
                 loading the profile.
         """
         agent_profile = (
-            self._agent_profile_registry_service.get_component_from_directory(
+            self._agent_profile_registry_service.get_extension_from_directory(
                 directory=directory,
-                ignore_enabled_component_flag=ignore_enabled_flag,
+                ignore_enabled_extension_flag=ignore_enabled_flag,
             )
         )
         if agent_profile is None:
@@ -148,9 +148,9 @@ class AgentProfilesService:
             path=directory,
         ):
             retrieved, skipped, errored = (
-                self._agent_profile_registry_service.get_all_components_from_directory(
+                self._agent_profile_registry_service.get_all_extensions_from_directory(
                     directory=directory,
-                    ignore_enabled_component_flag=ignore_enabled_flag,
+                    ignore_enabled_extension_flag=ignore_enabled_flag,
                 )
             )
         self._logger.debug(
@@ -187,8 +187,8 @@ class AgentProfilesService:
                 `agent_type` is a string reference that cannot be resolved to a
                 registered agent type while agent type references are resolved.
         """
-        agent_profile = await self._agent_profile_registry_service.load_component(
-            component=agent_profile,
+        agent_profile = await self._agent_profile_registry_service.load_extension(
+            extension=agent_profile,
         )
         self._c2_types_service._resolve_agent_type_references()
         self._c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles()
@@ -242,9 +242,9 @@ class AgentProfilesService:
                 registered agent type while agent type references are resolved.
         """
         agent_profile = (
-            await self._agent_profile_registry_service.load_component_from_directory(
+            await self._agent_profile_registry_service.load_extension_from_directory(
                 directory=directory,
-                ignore_enabled_component_flag=ignore_enabled_flag,
+                ignore_enabled_extension_flag=ignore_enabled_flag,
             )
         )
         if agent_profile is None:
@@ -279,8 +279,8 @@ class AgentProfilesService:
                 registered.
         """
         agent_profile = await (
-            self._agent_profile_registry_service.unload_component_by_component_id(
-                component_id=agent_profile_id,
+            self._agent_profile_registry_service.unload_extension_by_extension_id(
+                extension_id=agent_profile_id,
             )
         )
         self._c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles()
@@ -339,9 +339,9 @@ class AgentProfilesService:
                 registered agent type while agent type references are resolved.
         """
         agent_profile = await (
-            self._agent_profile_registry_service.reload_component_by_component_id(
-                component_id=agent_profile_id,
-                ignore_enabled_component_flag=ignore_enabled_flag,
+            self._agent_profile_registry_service.reload_extension_by_extension_id(
+                extension_id=agent_profile_id,
+                ignore_enabled_extension_flag=ignore_enabled_flag,
             )
         )
         if agent_profile is None:
@@ -483,7 +483,7 @@ class AgentProfilesService:
             A list of all loaded agent profiles. Empty if none are
                 loaded.
         """
-        agent_profiles = self._agent_profile_registry_service.get_all_components()
+        agent_profiles = self._agent_profile_registry_service.get_all_extensions()
         self._logger.debug(
             "Retrieved all agent profiles ({} retrieved)",
             len(agent_profiles),
@@ -509,8 +509,8 @@ class AgentProfilesService:
         agent_profile_id = normalize_uuid(agent_profile_id)
 
         agent_profile = (
-            self._agent_profile_registry_service.get_component_by_component_id(
-                component_id=agent_profile_id,
+            self._agent_profile_registry_service.get_extension_by_extension_id(
+                extension_id=agent_profile_id,
             )
         )
         self._logger.debug("Retrieved agent profile: {!r}", agent_profile)

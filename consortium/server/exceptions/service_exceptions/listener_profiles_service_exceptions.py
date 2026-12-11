@@ -24,23 +24,23 @@ Exception hierarchy:
         - [`ListenerProfileDependencyError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.ListenerProfileDependencyError]
             - [`ThirdPartyDependencyNotFoundError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.ThirdPartyDependencyNotFoundError]
             - [`IncompatibleThirdPartyDependencyVersionError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.IncompatibleThirdPartyDependencyVersionError]
-            - [`ComponentDependencyNotFoundError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.ComponentDependencyNotFoundError]
-            - [`IncompatibleComponentDependencyVersionError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.IncompatibleComponentDependencyVersionError]
-            - [`ListenerProfileDependsOnInvalidComponentDependencyError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.ListenerProfileDependsOnInvalidComponentDependencyError]
-            - [`ComponentDependencyNotRunningError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.ComponentDependencyNotRunningError]
+            - [`ExtensionDependencyNotFoundError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.ExtensionDependencyNotFoundError]
+            - [`IncompatibleExtensionDependencyVersionError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.IncompatibleExtensionDependencyVersionError]
+            - [`ListenerProfileDependsOnInvalidExtensionDependencyError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.ListenerProfileDependsOnInvalidExtensionDependencyError]
+            - [`ExtensionDependencyNotRunningError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.ExtensionDependencyNotRunningError]
         - [`ListenerProfileDiscoveryFileSystemError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.ListenerProfileDiscoveryFileSystemError]
 
 The loading, dependency, and registry exceptions below carry no `__init__` of their own: they
-are constructed by the shared component loader/registry pipeline with the generic component
-keyword arguments (`component_directory`, `component_str`, `component_id`, ...) inherited from
-their `components_service_exceptions` base. `ListenerProfileDiscoveryFileSystemError` also
+are constructed by the shared extension loader/registry pipeline with the generic extension
+keyword arguments (`extension_directory`, `extension_str`, `extension_id`, ...) inherited from
+their `extensions_service_exceptions` base. `ListenerProfileDiscoveryFileSystemError` also
 carries no `__init__` of its own: it inherits the `operation`/`path`/`underlying_error`
-constructor from `ComponentDiscoveryFileSystemError` so it plugs directly into the shared
+constructor from `ExtensionDiscoveryFileSystemError` so it plugs directly into the shared
 `wrap_filesystem_errors` helper.
 """
 
 from consortium.server.exceptions.service_exceptions import (
-    components_service_exceptions as comp_excs,
+    extensions_service_exceptions as ext_excs,
 )
 from consortium.server.exceptions.service_exceptions.base_service_exception import (
     BaseServiceError,
@@ -63,7 +63,7 @@ class ListenerProfilesServiceError(BaseServiceError):
 
 class ListenerProfileNotFoundError(
     ListenerProfilesServiceError,
-    comp_excs.ComponentNotFoundError,
+    ext_excs.ExtensionNotFoundError,
 ):
     """Raised when the requested listener profile with the provided listener profile ID was not
     found in the listener profiles service.
@@ -71,23 +71,23 @@ class ListenerProfileNotFoundError(
 
     code = "LISTENER_PROFILE_NOT_FOUND_ERROR"
 
-    _COMPONENT_TYPE = "listener profile"
+    _EXTENSION_TYPE = "listener profile"
 
 
 class ListenerProfileLoadingError(
     ListenerProfilesServiceError,
-    comp_excs.ComponentLoadingError,
+    ext_excs.ExtensionLoadingError,
 ):
     """Base exception for all errors that occur during the loading of a listener profile."""
 
     code = "LISTENER_PROFILE_LOADING_ERROR"
 
-    _COMPONENT_TYPE = "listener profile"
+    _EXTENSION_TYPE = "listener profile"
 
 
 class InvalidListenerProfileManifestFileError(
     ListenerProfileLoadingError,
-    comp_excs.InvalidComponentManifestFileError,
+    ext_excs.InvalidExtensionManifestFileError,
 ):
     """Base exception for all errors that occur due to an invalid listener profile
     manifest file during listener profile loading.
@@ -98,7 +98,7 @@ class InvalidListenerProfileManifestFileError(
 
 class InvalidListenerProfileManifestFileJSONError(
     InvalidListenerProfileManifestFileError,
-    comp_excs.InvalidComponentManifestFileJSONError,
+    ext_excs.InvalidExtensionManifestFileJSONError,
 ):
     """Raised when the listener profile manifest file is not valid JSON during
     listener profile loading.
@@ -109,7 +109,7 @@ class InvalidListenerProfileManifestFileJSONError(
 
 class InvalidListenerProfileManifestFileSchemaError(
     InvalidListenerProfileManifestFileError,
-    comp_excs.InvalidComponentManifestFileSchemaError,
+    ext_excs.InvalidExtensionManifestFileSchemaError,
 ):
     """Raised when the listener profile manifest file does not conform to the expected
     JSON schema during listener profile loading.
@@ -120,7 +120,7 @@ class InvalidListenerProfileManifestFileSchemaError(
 
 class InvalidListenerProfilePyProjectFileError(
     ListenerProfileLoadingError,
-    comp_excs.InvalidComponentPyProjectFileError,
+    ext_excs.InvalidExtensionPyProjectFileError,
 ):
     """Base exception for all errors that occur due to an invalid `pyproject.toml` file
     during listener profile loading.
@@ -131,7 +131,7 @@ class InvalidListenerProfilePyProjectFileError(
 
 class InvalidListenerProfilePyProjectFileTOMLError(
     ListenerProfileLoadingError,
-    comp_excs.InvalidComponentPyProjectFileTOMLError,
+    ext_excs.InvalidExtensionPyProjectFileTOMLError,
 ):
     """Raised when the `pyproject.toml` file is not a valid TOML file during listener profile
     loading.
@@ -142,7 +142,7 @@ class InvalidListenerProfilePyProjectFileTOMLError(
 
 class InvalidListenerProfilePyProjectFileDependencyError(
     ListenerProfileLoadingError,
-    comp_excs.InvalidComponentPyProjectFileDependencyError,
+    ext_excs.InvalidExtensionPyProjectFileDependencyError,
 ):
     """Raised when the `pyproject.toml` file contains an invalid dependency entry during
     listener profile loading.
@@ -153,7 +153,7 @@ class InvalidListenerProfilePyProjectFileDependencyError(
 
 class InvalidListenerProfileDirectoryStructureError(
     ListenerProfileLoadingError,
-    comp_excs.InvalidComponentDirectoryStructureError,
+    ext_excs.InvalidExtensionDirectoryStructureError,
 ):
     """Base exception for all errors that occur due to an invalid listener profile
     directory structure during listener profile loading.
@@ -164,7 +164,7 @@ class InvalidListenerProfileDirectoryStructureError(
 
 class ListenerProfileManifestFileNotFoundError(
     InvalidListenerProfileDirectoryStructureError,
-    comp_excs.ComponentManifestFileNotFoundError,
+    ext_excs.ExtensionManifestFileNotFoundError,
 ):
     """Raised when the listener profile manifest file is not found in the listener
     profile directory during listener profile loading.
@@ -175,7 +175,7 @@ class ListenerProfileManifestFileNotFoundError(
 
 class ListenerProfileEntryPointModuleNotFoundError(
     InvalidListenerProfileDirectoryStructureError,
-    comp_excs.ComponentEntryPointModuleNotFoundError,
+    ext_excs.ExtensionEntryPointModuleNotFoundError,
 ):
     """Raised when the listener profile entry point module specified in the manifest
     file is not found in the listener profile directory during listener profile loading.
@@ -186,7 +186,7 @@ class ListenerProfileEntryPointModuleNotFoundError(
 
 class InvalidListenerProfileImplementationError(
     ListenerProfileLoadingError,
-    comp_excs.InvalidComponentImplementationError,
+    ext_excs.InvalidExtensionImplementationError,
 ):
     """Base exception for all errors that occur due to the listener profile not
     implementing the required interface during listener profile loading.
@@ -197,7 +197,7 @@ class InvalidListenerProfileImplementationError(
 
 class ListenerProfileSymbolNotFoundError(
     InvalidListenerProfileImplementationError,
-    comp_excs.ComponentSymbolNotFoundError,
+    ext_excs.ExtensionSymbolNotFoundError,
 ):
     """Raised when the listener profile symbol name specified in the manifest file is
     not found in the listener profile entry point module during listener profile loading.
@@ -208,7 +208,7 @@ class ListenerProfileSymbolNotFoundError(
 
 class ListenerProfileInterfaceError(
     InvalidListenerProfileImplementationError,
-    comp_excs.ComponentInterfaceError,
+    ext_excs.ExtensionInterfaceError,
 ):
     """Raised when the listener profile class does not implement the required interface during
     listener profile loading.
@@ -219,7 +219,7 @@ class ListenerProfileInterfaceError(
 
 class InternalListenerProfileError(
     InvalidListenerProfileImplementationError,
-    comp_excs.InternalComponentError,
+    ext_excs.InternalExtensionError,
 ):
     """Raised when an unhandled exception from within the listener profile is raised during
     listener profile loading.
@@ -230,7 +230,7 @@ class InternalListenerProfileError(
 
 class IncompatibleListenerProfileFrameworkVersionError(
     ListenerProfileLoadingError,
-    comp_excs.IncompatibleComponentFrameworkVersionError,
+    ext_excs.IncompatibleExtensionFrameworkVersionError,
 ):
     """Raised when a listener profile's required framework version is incompatible with the
     current framework version during listener profile loading.
@@ -241,7 +241,7 @@ class IncompatibleListenerProfileFrameworkVersionError(
 
 class ListenerProfileAlreadyRegisteredError(
     ListenerProfileLoadingError,
-    comp_excs.ComponentAlreadyRegisteredError,
+    ext_excs.ExtensionAlreadyRegisteredError,
 ):
     """Raised when a listener profile with the same ID is already registered in the listener
     profiles service during listener profile loading.
@@ -252,7 +252,7 @@ class ListenerProfileAlreadyRegisteredError(
 
 class DuplicateListenerProfileLabelError(
     ListenerProfileLoadingError,
-    comp_excs.DuplicateComponentLabelError,
+    ext_excs.DuplicateExtensionLabelError,
 ):
     """Raised when the label provided in the listener profile's definition is already in use by
     another listener profile during listener profile loading.
@@ -263,7 +263,7 @@ class DuplicateListenerProfileLabelError(
 
 class ListenerProfileDependencyError(
     ListenerProfilesServiceError,
-    comp_excs.ComponentDependencyError,
+    ext_excs.ExtensionDependencyError,
 ):
     """Base exception for all errors that occur during the resolution of listener profile's
     dependencies.
@@ -271,12 +271,12 @@ class ListenerProfileDependencyError(
 
     code = "LISTENER_PROFILE_DEPENDENCY_ERROR"
 
-    _COMPONENT_TYPE = "listener profile"
+    _EXTENSION_TYPE = "listener profile"
 
 
 class ThirdPartyDependencyNotFoundError(
     ListenerProfileDependencyError,
-    comp_excs.ThirdPartyDependencyNotFoundError,
+    ext_excs.ThirdPartyDependencyNotFoundError,
 ):
     """Raised when a third-party dependency required by a listener profile is not installed
     during listener profile dependency resolution.
@@ -287,7 +287,7 @@ class ThirdPartyDependencyNotFoundError(
 
 class IncompatibleThirdPartyDependencyVersionError(
     ListenerProfileDependencyError,
-    comp_excs.IncompatibleThirdPartyDependencyVersionError,
+    ext_excs.IncompatibleThirdPartyDependencyVersionError,
 ):
     """Raised when a third-party dependency's installed version is incompatible with the
     version required by the listener profile during listener profile dependency resolution.
@@ -296,53 +296,53 @@ class IncompatibleThirdPartyDependencyVersionError(
     code = "INCOMPATIBLE_THIRD_PARTY_DEPENDENCY_VERSION_ERROR"
 
 
-class ComponentDependencyNotFoundError(
+class ExtensionDependencyNotFoundError(
     ListenerProfileDependencyError,
-    comp_excs.ComponentDependencyNotFoundError,
+    ext_excs.ExtensionDependencyNotFoundError,
 ):
-    """Raised when a component dependency required by the listener profile is not found in the
-    components service during listener profile dependency resolution.
+    """Raised when an extension dependency required by the listener profile is not found in the
+    extensions service during listener profile dependency resolution.
     """
 
-    code = "COMPONENT_DEPENDENCY_NOT_FOUND_ERROR"
+    code = "EXTENSION_DEPENDENCY_NOT_FOUND_ERROR"
 
 
-class IncompatibleComponentDependencyVersionError(
+class IncompatibleExtensionDependencyVersionError(
     ListenerProfileDependencyError,
-    comp_excs.IncompatibleComponentDependencyVersionError,
+    ext_excs.IncompatibleExtensionDependencyVersionError,
 ):
-    """Raised when a component dependency's version is incompatible with the version required
+    """Raised when an extension dependency's version is incompatible with the version required
     by the listener profile during listener profile dependency resolution.
     """
 
-    code = "INCOMPATIBLE_COMPONENT_DEPENDENCY_VERSION_ERROR"
+    code = "INCOMPATIBLE_EXTENSION_DEPENDENCY_VERSION_ERROR"
 
 
-class ListenerProfileDependsOnInvalidComponentDependencyError(
+class ListenerProfileDependsOnInvalidExtensionDependencyError(
     ListenerProfileDependencyError,
-    comp_excs.ComponentDependsOnInvalidComponentDependencyError,
+    ext_excs.ExtensionDependsOnInvalidExtensionDependencyError,
 ):
-    """Raised when a listener profile depends on another component dependency that itself has
+    """Raised when a listener profile depends on another extension dependency that itself has
     invalid dependencies during listener profile dependency resolution.
     """
 
-    code = "LISTENER_PROFILE_DEPENDS_ON_INVALID_COMPONENT_DEPENDENCY_ERROR"
+    code = "LISTENER_PROFILE_DEPENDS_ON_INVALID_EXTENSION_DEPENDENCY_ERROR"
 
 
-class ComponentDependencyNotRunningError(
+class ExtensionDependencyNotRunningError(
     ListenerProfileDependencyError,
-    comp_excs.ComponentDependencyNotRunningError,
+    ext_excs.ExtensionDependencyNotRunningError,
 ):
-    """Raised when a component dependency required by the listener profile is present but not
+    """Raised when an extension dependency required by the listener profile is present but not
     currently running during listener profile dependency resolution.
     """
 
-    code = "COMPONENT_DEPENDENCY_NOT_RUNNING_ERROR"
+    code = "EXTENSION_DEPENDENCY_NOT_RUNNING_ERROR"
 
 
 class ListenerProfileDiscoveryFileSystemError(
     ListenerProfilesServiceError,
-    comp_excs.ComponentDiscoveryFileSystemError,
+    ext_excs.ExtensionDiscoveryFileSystemError,
 ):
     """Raised when a recursive filesystem scan for listener profiles fails at the filesystem level."""
 

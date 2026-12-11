@@ -65,8 +65,8 @@ class ListenerProfile:
         return self.listener_template.authors
 
     @property
-    def component_dependencies(self) -> set[str]:
-        return self.listener_template.component_dependencies
+    def extension_dependencies(self) -> set[str]:
+        return self.listener_template.extension_dependencies
 
     @property
     def root_directory(self) -> Path:
@@ -122,8 +122,8 @@ class AgentProfile:
         return self.agent_template.authors
 
     @property
-    def component_dependencies(self) -> set[str]:
-        return self.agent_template.component_dependencies
+    def extension_dependencies(self) -> set[str]:
+        return self.agent_template.extension_dependencies
 
     @property
     def root_directory(self) -> Path:

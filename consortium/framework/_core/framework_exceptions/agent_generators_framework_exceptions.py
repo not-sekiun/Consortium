@@ -1,22 +1,22 @@
-from consortium.framework._core.framework_exceptions.components_framework_exceptions import (
+from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
     ComponentAlreadyRunningError,
     ComponentFatalError,
     ComponentNotRunningError,
     ComponentOperationError,
     ComponentRuntimeError,
-    ComponentsFrameworkError,
     ComponentStartError,
     ComponentStateError,
     ComponentStopError,
+    ExtensionsFrameworkError,
 )
 
 
-class AgentGeneratorsFrameworkError(ComponentsFrameworkError):
+class AgentGeneratorsFrameworkError(ExtensionsFrameworkError):
     """Base exception for all errors that occur within the agent generators framework."""
 
     code = "AGENT_GENERATORS_FRAMEWORK_ERROR"
 
-    _COMPONENT_TYPE = "agent generator"
+    _EXTENSION_TYPE = "agent generator"
 
 
 class AgentGeneratorConfigurationError(AgentGeneratorsFrameworkError):
@@ -287,7 +287,7 @@ class AgentGeneratorBuildStepRuntimeError(
     """
 
     code = "AGENT_GENERATOR_BUILD_STEP_RUNTIME_ERROR"
-    _COMPONENT_TYPE = "agent generator build step"
+    _EXTENSION_TYPE = "agent generator build step"
 
 
 class AgentGeneratorStopError(ComponentStopError, AgentGeneratorOperationError):
@@ -313,7 +313,7 @@ class AgentGeneratorBuildStepFatalError(
     """
 
     code = "AGENT_GENERATOR_BUILD_STEP_FATAL_ERROR"
-    _COMPONENT_TYPE = "agent generator build step"
+    _EXTENSION_TYPE = "agent generator build step"
 
 
 class AgentGeneratorStateError(

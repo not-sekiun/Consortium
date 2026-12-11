@@ -8,7 +8,7 @@ from consortium.framework._core.framework_exceptions.c2_types_framework_exceptio
     EmptyAgentTypeNameError,
 )
 from consortium.framework._core.utils import (
-    resolve_component_filepath,
+    resolve_extension_filepath,
     resolve_validation_error_parameter,
 )
 from consortium.framework.agents.base_agent_capability import BaseAgentCapability
@@ -56,14 +56,14 @@ class BaseAgentType:
                 parameter_types=get_type_hints(_BaseAgentTypeModel),
             )
             raise AgentTypeConfigurationParameterTypeError(
-                agent_type_filepath=resolve_component_filepath(cls),
+                agent_type_filepath=resolve_extension_filepath(cls),
                 parameter_name=parameter_name,
                 parameter_type=parameter_type,
             ) from None
 
         if not cls.name:
             raise EmptyAgentTypeNameError(
-                agent_type_filepath=resolve_component_filepath(cls),
+                agent_type_filepath=resolve_extension_filepath(cls),
             )
 
         # Check for duplicate agent capability names
@@ -73,7 +73,7 @@ class BaseAgentType:
                 seen.add(agent_capability.name)
             else:
                 raise DuplicateAgentCapabilityNameError(
-                    agent_type_filepath=resolve_component_filepath(cls),
+                    agent_type_filepath=resolve_extension_filepath(cls),
                     agent_capability_name=agent_capability.name,
                 )
 

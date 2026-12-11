@@ -4,7 +4,7 @@ This document describes what an agent binary must implement to communicate with 
 Consortium listener. The framework defines the server-side protocol obligations (via
 `ConnectedAgentsService`), but the wire protocol is defined by the listener
 implementation. The protocol described here matches the built-in HTTP listener in
-`consortium/components/listeners/consortium/http/`.
+`consortium/extensions/listeners/consortium/http/`.
 
 If you are writing an agent for a custom listener, replace the HTTP-specific details
 with whatever transport your listener implements. The three obligations remain the same

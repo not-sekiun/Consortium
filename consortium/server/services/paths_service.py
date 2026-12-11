@@ -57,7 +57,7 @@ class PathsService:
         server_config_json_file: The server configuration JSON file under
             `server_data_directory`. Not preflight-validated by this service: it is read
             directly by `start_server.py` before this service is usable, so kept here
-            only so plugins and components have a single place to resolve it.
+            only so plugins and extensions have a single place to resolve it.
         logging_config_json_file: The logging configuration JSON file under
             `server_data_directory`. Not preflight-validated by this service, for the
             same reason as `server_config_json_file` above.
@@ -69,12 +69,12 @@ class PathsService:
             resources are stored.
         payloads_directory: The directory under `server_data_directory` where payload
             resources are stored.
-        components_directory: The `consortium/components` directory holding user-created
-            components that extend the framework.
-        listeners_directory: The listeners subdirectory of the components directory.
-        agents_directory: The agents subdirectory of the components directory.
-        plugins_directory: The plugins subdirectory of the components directory.
-        event_hooks_directory: The event hooks subdirectory of the components directory.
+        extensions_directory: The `consortium/extensions` directory holding user-created
+            extensions that extend the framework.
+        listeners_directory: The listeners subdirectory of the extensions directory.
+        agents_directory: The agents subdirectory of the extensions directory.
+        plugins_directory: The plugins subdirectory of the extensions directory.
+        event_hooks_directory: The event hooks subdirectory of the extensions directory.
 
     Raises:
         ConsortiumReleaseFileSystemError: If, when `_run_preflight_path_validations` is
@@ -115,7 +115,7 @@ class PathsService:
         # Not preflight-validated here: start_server.py reads the config files before
         # this service exists, through the module-level names above (see the comment at
         # the top of this module for why). Kept as attributes regardless so plugins and
-        # components have a single place to resolve them.
+        # extensions have a single place to resolve them.
         self.server_config_json_file: pathlib.Path = (
             self.server_data_directory / SERVER_CONFIG_FILE_NAME
         )
@@ -131,15 +131,15 @@ class PathsService:
         )
         self.payloads_directory: pathlib.Path = self.server_data_directory / "payloads"
 
-        # Component directory paths
-        self.components_directory: pathlib.Path = (
-            self.consortium_root / "consortium" / "components"
+        # Extension directory paths
+        self.extensions_directory: pathlib.Path = (
+            self.consortium_root / "consortium" / "extensions"
         )
-        self.listeners_directory: pathlib.Path = self.components_directory / "listeners"
-        self.agents_directory: pathlib.Path = self.components_directory / "agents"
-        self.plugins_directory: pathlib.Path = self.components_directory / "plugins"
+        self.listeners_directory: pathlib.Path = self.extensions_directory / "listeners"
+        self.agents_directory: pathlib.Path = self.extensions_directory / "agents"
+        self.plugins_directory: pathlib.Path = self.extensions_directory / "plugins"
         self.event_hooks_directory: pathlib.Path = (
-            self.components_directory / "event_hooks"
+            self.extensions_directory / "event_hooks"
         )
 
         # Construction is deliberately side-effect free beyond resolving paths.
@@ -198,7 +198,7 @@ class PathsService:
     def _auto_create_missing_directories(self) -> None:
         expected_directories = [
             self.server_logs_directory,
-            self.components_directory,
+            self.extensions_directory,
             self.listeners_directory,
             self.agents_directory,
             self.plugins_directory,

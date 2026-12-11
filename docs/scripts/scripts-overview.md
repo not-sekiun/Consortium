@@ -25,6 +25,6 @@ scripts rather than Python ones.
 
 Each script is documented on its own page linked above.
 
-Component and repository management used to live here as `manage_components.py` and
-`manage_repository.py`. They are now the `consortium component` and `consortium repo`
+Extension and repository management used to live here as `manage_components.py` and
+`manage_repository.py`. They are now the `consortium extension` and `consortium repo`
 commands: see [CLI Usage](../cli-usage/cli-usage-overview.md).

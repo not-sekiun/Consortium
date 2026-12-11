@@ -17,17 +17,17 @@ WORKDIR /consortium
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-cache --no-dev --no-install-workspace
 
-# The uv workspace members live under consortium/components/*, so they can only
+# The uv workspace members live under consortium/extensions/*, so they can only
 # be installed once the package tree has been copied in. `--all-packages` is what
 # installs their own dependencies: a plain sync from the workspace root resolves
-# the whole workspace but only installs the root project, which leaves components
+# the whole workspace but only installs the root project, which leaves extensions
 # failing to load at runtime on a missing third-party dependency.
 COPY consortium/ consortium/
 RUN uv sync --locked --no-cache --no-dev --all-packages
 
 FROM python:3.14-slim-bookworm AS runtime
 
-# uv is a runtime dependency, not just a build tool. The server runs a component
+# uv is a runtime dependency, not just a build tool. The server runs an extension
 # dependency pre-flight sync on startup which aborts if uv is not on PATH.
 COPY --from=builder /bin/uv /bin/uv
 

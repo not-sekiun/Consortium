@@ -101,7 +101,7 @@ class AgentHarness:
             listeners_service=MagicMock(),
             payloads_service=MagicMock(),
             c2_types_service=c2_types_service,
-            get_component_services=MagicMock,
+            get_extension_services=MagicMock,
         )
 
     def register_agent(self) -> Agent:

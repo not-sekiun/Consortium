@@ -12,17 +12,17 @@ from consortium.framework.signal_exceptions.plugins_signal_exceptions import (
     PluginStopError as PluginStopSignalError,
     PluginTeardownError as PluginTeardownSignalError,
 )
-from consortium.server.exceptions.service_exceptions.components_service_exceptions import (
-    ComponentAlreadyRegisteredError,
+from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+    ExtensionAlreadyRegisteredError,
 )
 from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
     PluginSetupError,
     PluginTeardownError,
 )
-from consortium.server.services.component_loader_services.plugin_loader_service import (
+from consortium.server.services.extension_loader_services.plugin_loader_service import (
     PluginLoaderService,
 )
-from consortium.server.services.component_registry_services.plugin_registry_service import (
+from consortium.server.services.extension_registry_services.plugin_registry_service import (
     PluginRegistryService,
 )
 from consortium.server.services.release_service import ReleaseService
@@ -87,26 +87,26 @@ def registry():
     return PluginRegistryService(
         app_service=app_service,
         plugin_store_service=MagicMock(),
-        component_loader_service=PluginLoaderService(
+        extension_loader_service=PluginLoaderService(
             app_service=app_service,
             plugin_store_service=MagicMock(),
             release_service=ReleaseService(
                 release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
             ),
             paths_service=make_mock_paths_service(),
-            get_component_services=MagicMock(),
+            get_extension_services=MagicMock(),
         ),
-        component_framework_directory=_CONSORTIUM_ROOT,
+        extension_framework_directory=_CONSORTIUM_ROOT,
     )
 
 
 async def _load(registry, plugin):
-    return await registry.load_component(component=plugin, context={"timeout": 1})
+    return await registry.load_extension(extension=plugin, context={"timeout": 1})
 
 
 async def _unload(registry, plugin, **context):
-    await registry.unload_component_by_component_id(
-        component_id=plugin.plugin_id,
+    await registry.unload_extension_by_extension_id(
+        extension_id=plugin.plugin_id,
         context=_UNLOAD | {"logger": MagicMock()} | context,
     )
 
@@ -130,8 +130,8 @@ async def test_loading_sets_a_plugin_up_and_starts_it_only_with_autostart(
                 await asyncio.sleep(0.001)
 
     assert plugin.calls == (["on_setup", "on_started"] if autostart else ["on_setup"])
-    assert registry.get_all_components() == [plugin]
-    assert registry.get_component_by_component_id(component_id=plugin.plugin_id) is (
+    assert registry.get_all_extensions() == [plugin]
+    assert registry.get_extension_by_extension_id(extension_id=plugin.plugin_id) is (
         plugin
     )
 
@@ -141,7 +141,7 @@ async def test_a_plugin_id_is_validated_before_setup(registry):
     duplicate = _Plugin()
     duplicate.plugin_id = existing.plugin_id
 
-    with pytest.raises(ComponentAlreadyRegisteredError):
+    with pytest.raises(ExtensionAlreadyRegisteredError):
         await _load(registry, duplicate)
 
     assert duplicate.calls == []
@@ -161,7 +161,7 @@ async def test_a_plugin_that_fails_setup_is_not_started_torn_down_or_loaded(
         await _load(registry, plugin)
 
     assert plugin.calls == ["on_setup"]
-    assert registry.get_all_components() == []
+    assert registry.get_all_extensions() == []
 
 
 async def test_a_plugin_whose_autostart_times_out_is_torn_down_and_not_loaded(
@@ -170,10 +170,10 @@ async def test_a_plugin_whose_autostart_times_out_is_torn_down_and_not_loaded(
     plugin = _Plugin(autostart=True, on_started="hang")
 
     with pytest.raises(TimeoutError):
-        await registry.load_component(component=plugin, context={"timeout": 0.05})
+        await registry.load_extension(extension=plugin, context={"timeout": 0.05})
 
     assert plugin.calls == ["on_setup", "on_started", "on_teardown"]
-    assert registry.get_all_components() == []
+    assert registry.get_all_extensions() == []
 
 
 @pytest.mark.parametrize("running", [False, True])
@@ -190,7 +190,7 @@ async def test_unloading_stops_a_running_plugin_then_tears_it_down(registry, run
     assert plugin.calls == (
         ["on_stopped", "on_teardown"] if running else ["on_teardown"]
     )
-    assert registry.get_all_components() == []
+    assert registry.get_all_extensions() == []
 
 
 @pytest.mark.parametrize(
@@ -203,10 +203,10 @@ async def test_a_teardown_failure_keeps_the_plugin_unless_forced(registry, error
 
     with pytest.raises(PluginTeardownError):
         await _unload(registry, plugin)
-    assert registry.get_all_components() == [plugin]
+    assert registry.get_all_extensions() == [plugin]
 
     await _unload(registry, plugin, force_unload=True)
-    assert registry.get_all_components() == []
+    assert registry.get_all_extensions() == []
 
 
 # A failed stop leaves the plugin RUNNING (a signalled refusal), STOPPING (on_stopped
@@ -236,10 +236,10 @@ async def test_a_plugin_that_fails_to_stop_is_only_unloaded_when_forced(
         # unforced unload succeeds instead of raising.
         with pytest.raises(Exception):  # noqa: B017
             await _unload(registry, plugin)
-        assert registry.get_all_components() == [plugin]
+        assert registry.get_all_extensions() == [plugin]
 
     plugin.calls.clear()
     await _unload(registry, plugin, force_unload=True, timeout=0.05)
 
     assert ("on_cancelled" in plugin.calls) is cancelled
-    assert registry.get_all_components() == []
+    assert registry.get_all_extensions() == []

@@ -6,7 +6,7 @@ from typing import Any
 from loguru import logger
 from pydantic import SecretStr
 
-import consortium.server.server_component_dependency_syncer as server_component_dependency_syncer
+import consortium.server.server_extension_dependency_syncer as server_extension_dependency_syncer
 import consortium.server.server_reloader as server_reloader
 from consortium.server.database.engine import is_in_memory_sqlite_url
 from consortium.server.exceptions.infrastructure_exceptions.config_exceptions import (
@@ -52,7 +52,7 @@ def _server_config_overrides(arguments: argparse.Namespace) -> dict[str, Any]:
 
 
 async def _start_server(arguments: argparse.Namespace) -> None:
-    await server_component_dependency_syncer.main()
+    await server_extension_dependency_syncer.main()
 
     # The reloader re-runs the entry point script, so it needs the project root.
     consortium_root = pathlib.Path(__file__).parents[2]

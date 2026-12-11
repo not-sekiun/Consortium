@@ -110,8 +110,8 @@ the default connection string in `data/server/server_config.json`.
 
 The script then offers to run `uv sync --all-packages` in the repository root, which
 installs the framework dependencies along with the dependencies of every bundled
-component. Declining leaves you to run it yourself before starting the server. See
-[Installing Component Dependencies](../getting-started/installation.md#installing-component-dependencies).
+extension. Declining leaves you to run it yourself before starting the server. See
+[Installing Extension Dependencies](../getting-started/installation.md#installing-extension-dependencies).
 
 Once the database is set up, the script offers to create an administrator account: an
 account `admin` with the `ADMIN` role and a generated password, in the database that

@@ -1,24 +1,24 @@
-from consortium.framework._core.framework_exceptions.components_framework_exceptions import (
+from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
     ComponentAlreadyRunningError,
     ComponentFatalError,
     ComponentNotRunningError,
     ComponentOperationError,
     ComponentRuntimeError,
-    ComponentsFrameworkError,
     ComponentStartError,
     ComponentStateError,
     ComponentStopError,
+    ExtensionsFrameworkError,
 )
 
 
 class ListenersFrameworkError(
-    ComponentsFrameworkError,
+    ExtensionsFrameworkError,
 ):
     """Base exception for all errors that occur within the listeners framework."""
 
     code = "LISTENERS_FRAMEWORK_ERROR"
 
-    _COMPONENT_TYPE = "listener"
+    _EXTENSION_TYPE = "listener"
 
 
 class ListenerOperationError(

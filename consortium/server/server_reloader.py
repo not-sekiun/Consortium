@@ -84,10 +84,10 @@ def main(consortium_root: pathlib.Path) -> None:
     )
 
     observed_directories = [
-        str((consortium_root / "consortium" / "components" / "listeners").resolve()),
-        str((consortium_root / "consortium" / "components" / "agents").resolve()),
-        str((consortium_root / "consortium" / "components" / "event_hooks").resolve()),
-        str((consortium_root / "consortium" / "components" / "plugins").resolve()),
+        str((consortium_root / "consortium" / "extensions" / "listeners").resolve()),
+        str((consortium_root / "consortium" / "extensions" / "agents").resolve()),
+        str((consortium_root / "consortium" / "extensions" / "event_hooks").resolve()),
+        str((consortium_root / "consortium" / "extensions" / "plugins").resolve()),
     ]
     observer = Observer()
     for directory in observed_directories:
