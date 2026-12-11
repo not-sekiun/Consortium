@@ -170,6 +170,8 @@ class HarnessUI:
         self._model_error_printed = False
         # Set while a prompt waits for the model to load; it reports a failure itself.
         self._prompt_waiting_for_model = False
+        # Set once the operator quits: nothing more is reported then.
+        self._quitting = False
 
         self._commands: dict[str, SlashCommand] = {}
         self.completer = SlashCommandCompleter(lambda: self._commands.values())
@@ -271,6 +273,7 @@ class HarnessUI:
                 except KeyboardInterrupt:
                     continue
                 except EOFError:
+                    self._quitting = True
                     return
                 finally:
                     self._end_banner(line)
@@ -283,12 +286,14 @@ class HarnessUI:
         if not self._banner_live:
             return
         self._banner_live = False
+        if line is not None and line.strip().partition(" ")[0] == "/exit":
+            self._quitting = True
         # While the banner was showing, a model failure was only in the status bar. A
         # line for the model reports it as its answer, so it is not printed twice.
         going_to_model = bool(
             line and line.strip() and not line.strip().startswith("/")
         )
-        if self._model_error is not None and not going_to_model:
+        if self._model_error is not None and not going_to_model and not self._quitting:
             self._report_model_error()
 
     # Says why no model is loaded: in full the first time, then by its first line.
@@ -394,6 +399,7 @@ class HarnessUI:
             self._model_error is not None
             and not self._banner_live
             and not self._prompt_waiting_for_model
+            and not self._quitting
         ):
             self._report_model_error()
         app = get_app_or_none()
@@ -422,6 +428,7 @@ class HarnessUI:
         self._print([("class:marker", f"{self._symbols.bullet} "), ("", reply)])
 
     async def _exit_command(self, arguments: str) -> bool:
+        self._quitting = True
         return False
 
     # Asks what to do with a tool call the model wants to make. Ctrl-C or Ctrl-D here
