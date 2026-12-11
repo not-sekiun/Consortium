@@ -12,7 +12,11 @@ import shutil
 import socket
 import stat
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import (
+    Callable,
+    Coroutine,
+    Set as AbstractSet,
+)
 from typing import TYPE_CHECKING, Any
 
 import jwt
@@ -322,6 +326,41 @@ def run_async_background_task(coroutine: Coroutine) -> None:
     _background_tasks.add(task)
     task.add_done_callback(_background_tasks.discard)
     task.add_done_callback(_log_background_task_error)
+
+
+async def wait_for_background_tasks(
+    timeout: float,
+    ignore: AbstractSet[asyncio.Task] = frozenset(),
+) -> set[asyncio.Task]:
+    """Waits for the scheduled background tasks to finish, including any they schedule.
+
+    Args:
+        timeout: The most seconds to wait in total.
+        ignore: Tasks not to wait for.
+
+    Returns:
+        The tasks still running when the timeout ran out, which keep running. Empty if
+            every task finished.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    # The caller may itself be a background task, which cannot wait for itself.
+    current_task = asyncio.current_task()
+    # A task can schedule more tasks (an event handler that emits another event), so
+    # look again after each wait until nothing is left.
+    while pending := {
+        task
+        for task in _background_tasks
+        if task is not current_task and task not in ignore
+    }:
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            return pending
+        _, still_running = await asyncio.wait(pending, timeout=remaining)
+        # With the default `ALL_COMPLETED`, tasks are left only if the timeout ran out.
+        if still_running:
+            return still_running
+    return set()
 
 
 def wrap_function_with_exception_reraising(

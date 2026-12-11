@@ -1,3 +1,5 @@
+import asyncio
+
 from fastapi import FastAPI
 from loguru import logger
 from pydantic import SecretStr
@@ -40,7 +42,12 @@ from consortium.server.server_services import ServerServices
 from consortium.server.utils import (
     get_container_networking_warnings,
     use_route_name_as_operation_id,
+    wait_for_background_tasks,
 )
+
+# How long shutdown waits for the events already emitted to reach their handlers before
+# it tears down the extensions that handle them.
+_PENDING_EVENTS_TIMEOUT_SECONDS = 5.0
 
 
 class Server:
@@ -210,12 +217,47 @@ class Server:
                     "  - Plugin {} is not running, skipped stop procedure.",
                     plugin,
                 )
+
+        # Tear down only after every plugin has stopped, so a running plugin never sees
+        # another one torn down. Event hooks go last, so they still receive any event a
+        # plugin emits while it stops or tears down. Most events are emitted in the
+        # background, so each teardown first waits for the ones already emitted.
+        abandoned_event_tasks: set[asyncio.Task] = set()
+        await self._wait_for_pending_events(abandoned_event_tasks)
+        self._logger.info("Tearing down all plugins...")
+        for plugin in self._services.plugins_service.get_all_plugins():
             try:
                 await plugin.on_teardown()
             except Exception as exc:
                 self._logger.error(
                     "  - Failed to tear down plugin {} due to error: {}",
                     plugin,
+                    exc,
+                )
+
+        await self._wait_for_pending_events(abandoned_event_tasks)
+        # Unsubscribe every hook before any of them tears down, so no event, including
+        # one emitted by a hook's own teardown, reaches a hook that is tearing down.
+        events_service = self._services.events_service
+        event_hooks = self._services.event_hooks_service.get_all_event_hooks()
+        for event_hook in event_hooks:
+            for (
+                event_type
+            ) in events_service.get_event_types_from_registered_event_handler(
+                event_handler=event_hook.on_triggered,
+            ):
+                events_service.deregister_event_handler_from_event_type(
+                    event_type=event_type,
+                    event_handler=event_hook.on_triggered,
+                )
+        self._logger.info("Tearing down all event hooks...")
+        for event_hook in event_hooks:
+            try:
+                await event_hook.on_teardown()
+            except Exception as exc:
+                self._logger.error(
+                    "  - Failed to tear down event hook {} due to error: {}",
+                    event_hook,
                     exc,
                 )
 
@@ -229,6 +271,23 @@ class Server:
             self._logger.opt(exception=exc).error("Failed to stop the database")
 
         self._status = ServerStatus.STOPPED
+
+    async def _wait_for_pending_events(
+        self, abandoned_event_tasks: set[asyncio.Task]
+    ) -> None:
+        # Tasks an earlier wait gave up on are not waited for again, so one stuck event
+        # handler delays shutdown only once.
+        still_running = await wait_for_background_tasks(
+            timeout=_PENDING_EVENTS_TIMEOUT_SECONDS, ignore=abandoned_event_tasks
+        )
+        if still_running:
+            abandoned_event_tasks.update(still_running)
+            self._logger.warning(
+                "{} event(s) emitted during shutdown were still being handled after {} "
+                "seconds. Shutdown goes on without them.",
+                len(still_running),
+                _PENDING_EVENTS_TIMEOUT_SECONDS,
+            )
 
     async def _prepare_user_accounts(self) -> None:
         user_accounts_service = self._services.user_accounts_service
