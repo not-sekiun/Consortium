@@ -18,8 +18,7 @@ data/client/logs/**
 data/harness/logs/**
 !data/harness/logs/.gitkeep
 
-consortium/extensions/plugins/persistent_agent_generators/persistent_agent_generators.json
-consortium/extensions/plugins/persistent_listeners/persistent_listeners.json
+consortium/extensions/plugins/persistence/persistence.json
 consortium/extensions/event_hooks/webhook_sender/config.json
 
 .pytest_cache/

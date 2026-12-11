@@ -114,10 +114,10 @@ loop; a couple of transitions are omitted from the diagram for clarity:
 
 ## Real-world examples
 
-- `consortium/extensions/plugins/persistent_listeners/` restores previously running
-  listeners on server restart. It subscribes to `START_SERVER` (read a JSON file and
-  recreate the listeners) and `STOP_SERVER` (write the current listeners, before the
-  server stops them) in `on_setup`. Its `on_running` only waits on `stop_event`, so it
+- `consortium/extensions/plugins/persistence/` restores listeners and agent generators
+  on server restart, and starts the listeners that were running. It subscribes to
+  `START_SERVER` (read a JSON file and recreate them) and `STOP_SERVER` (write the
+  current ones, before the server stops them) in `on_setup`. Its `on_running` only waits on `stop_event`, so it
   shows as running, and its handlers do nothing while it is stopped.
 
 - `consortium/extensions/plugins/debug_console/` launches an interactive REPL in

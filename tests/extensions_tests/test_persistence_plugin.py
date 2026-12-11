@@ -9,12 +9,7 @@ import pytest
 from pydantic import SecretStr
 
 from consortium.api.models.enums import EventType, State
-from consortium.extensions.plugins.persistent_agent_generators import (
-    plugin as persistent_agent_generators,
-)
-from consortium.extensions.plugins.persistent_listeners import (
-    plugin as persistent_listeners,
-)
+from consortium.extensions.plugins.persistence import plugin as persistence
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
@@ -29,19 +24,22 @@ def anyio_backend():
 
 
 @dataclass(frozen=True)
-class _PluginSpec:
-    """What differs between the two plugins, for the tests that apply to both."""
+class _KindSpec:
+    """What differs between listeners and agent generators, for the shared tests."""
 
-    module: object
-    file_name: str
+    key: str
     templates_service: str
     get_all_templates: str
     items_service: str
     get_all_items: str
     create_item: str
 
+    @property
+    def is_listeners(self):
+        return self.key == "listeners"
+
     def template(self, label):
-        if self.module is persistent_listeners:
+        if self.is_listeners:
             return SimpleNamespace(label=label, listener_template_id=uuid.uuid4())
         return SimpleNamespace(label=label, agent_template_id=uuid.uuid4())
 
@@ -53,7 +51,7 @@ class _PluginSpec:
             parameters={"port": 8080} if parameters is None else parameters,
             status=SimpleNamespace(state=state),
         )
-        if self.module is persistent_listeners:
+        if self.is_listeners:
             item.creating_listener_template = SimpleNamespace(label=label)
         else:
             item.creating_agent_template = SimpleNamespace(label=label)
@@ -61,42 +59,49 @@ class _PluginSpec:
 
     def entry(self, name):
         entry = {"name": name, "description": "", "parameters": {}}
-        if self.module is persistent_listeners:
+        if self.is_listeners:
             entry["previously_running"] = False
         return entry
 
 
-_LISTENERS = _PluginSpec(
-    module=persistent_listeners,
-    file_name=persistent_listeners.PERSISTENT_LISTENERS_FILE_NAME,
+_LISTENERS = _KindSpec(
+    key="listeners",
     templates_service="listener_templates_service",
     get_all_templates="get_all_listener_templates",
     items_service="listeners_service",
     get_all_items="get_all_listeners",
     create_item="create_listener_from_listener_template_by_listener_template_id",
 )
-_AGENT_GENERATORS = _PluginSpec(
-    module=persistent_agent_generators,
-    file_name=persistent_agent_generators.PERSISTENT_AGENT_GENERATORS_FILE_NAME,
+_AGENT_GENERATORS = _KindSpec(
+    key="agent_generators",
     templates_service="agent_templates_service",
     get_all_templates="get_all_agent_templates",
     items_service="agent_generators_service",
     get_all_items="get_all_agent_generators",
     create_item="create_agent_generator_from_agent_template_by_agent_template_id",
 )
-both_plugins = pytest.mark.parametrize(
-    "spec", [_LISTENERS, _AGENT_GENERATORS], ids=["listeners", "agent-generators"]
+_KINDS = (_LISTENERS, _AGENT_GENERATORS)
+both_kinds = pytest.mark.parametrize(
+    "spec", _KINDS, ids=["listeners", "agent-generators"]
 )
+
+
+def _other(spec):
+    return _AGENT_GENERATORS if spec is _LISTENERS else _LISTENERS
 
 
 @pytest.fixture
 def plugin_directory(tmp_path, monkeypatch):
-    # The plugins keep their file next to their code; point both at a temporary one.
+    # The plugin keeps its file next to its code; point it at a temporary one.
     directory = tmp_path / "plugin"
     directory.mkdir()
-    monkeypatch.setattr(persistent_listeners.Plugin, "root_directory", directory)
-    monkeypatch.setattr(persistent_agent_generators.Plugin, "root_directory", directory)
+    monkeypatch.setattr(persistence.Plugin, "root_directory", directory)
     return directory
+
+
+@pytest.fixture
+def file(plugin_directory):
+    return plugin_directory / persistence.PERSISTENCE_FILE_NAME
 
 
 def _make_server(data_directory):
@@ -114,8 +119,8 @@ def _make_server(data_directory):
     return server, services
 
 
-async def _load(spec, services):
-    plugin = spec.module.Plugin()
+async def _load(services):
+    plugin = persistence.Plugin()
     plugin._services = services.to_extension_services()
     plugin.event_logger = MagicMock()
     await services.plugins_service.load_plugin(plugin)
@@ -134,15 +139,40 @@ async def _stop(services):
     await services.events_service.trigger_event(event_type=EventType.STOP_SERVER)
 
 
-# --- Both plugins ---
+async def _stop_plugin(services, plugin):
+    await plugin.wait_until_started()
+    await services.plugins_service.stop_plugin_by_plugin_id(
+        plugin_id=str(plugin.plugin_id)
+    )
 
 
-@both_plugins
-async def test_the_plugins_run_until_stopped_and_unsubscribe_on_teardown(
-    tmp_path, plugin_directory, spec
+def _patch_items(monkeypatch, services, spec, created, label="label"):
+    """Serves one template, records every create, and lists `created` as existing."""
+    items_service = getattr(services, spec.items_service)
+
+    def create(**kwargs):
+        created.append(spec.item(kwargs["name"], label))
+        return created[-1]
+
+    create_item = MagicMock(side_effect=create)
+    monkeypatch.setattr(items_service, spec.create_item, create_item)
+    monkeypatch.setattr(items_service, spec.get_all_items, lambda: list(created))
+    monkeypatch.setattr(
+        getattr(services, spec.templates_service),
+        spec.get_all_templates,
+        lambda: [spec.template(label)],
+    )
+    return create_item
+
+
+# --- Lifecycle ---
+
+
+async def test_the_plugin_runs_until_stopped_and_unsubscribes_on_teardown(
+    tmp_path, plugin_directory
 ):
     _, services = _make_server(tmp_path / "data")
-    plugin = await _load(spec, services)
+    plugin = await _load(services)
     events_service = services.events_service
 
     def subscriptions():
@@ -165,40 +195,13 @@ async def test_the_plugins_run_until_stopped_and_unsubscribe_on_teardown(
     assert subscriptions() == set()
 
 
-def _patch_items(monkeypatch, services, spec, created):
-    """Serves one template, records every create, and lists `created` as existing."""
-    items_service = getattr(services, spec.items_service)
-
-    def create(**kwargs):
-        created.append(spec.item(kwargs["name"], "label"))
-        return created[-1]
-
-    create_item = MagicMock(side_effect=create)
-    monkeypatch.setattr(items_service, spec.create_item, create_item)
-    monkeypatch.setattr(items_service, spec.get_all_items, lambda: list(created))
-    monkeypatch.setattr(
-        getattr(services, spec.templates_service),
-        spec.get_all_templates,
-        lambda: [spec.template("label")],
-    )
-    return create_item
-
-
-async def _stop_plugin(services, plugin):
-    await services.plugins_service.stop_plugin_by_plugin_id(
-        plugin_id=str(plugin.plugin_id)
-    )
-
-
-@both_plugins
+@both_kinds
 async def test_a_plugin_stopped_before_the_start_event_restores_nothing(
-    tmp_path, plugin_directory, monkeypatch, spec
+    tmp_path, file, monkeypatch, spec
 ):
-    file = plugin_directory / spec.file_name
-    file.write_text(json.dumps({"label": [spec.entry("saved")]}))
+    file.write_text(json.dumps({spec.key: {"label": [spec.entry("saved")]}}))
     _, services = _make_server(tmp_path / "data")
-    plugin = await _load(spec, services)
-    await plugin.wait_until_started()
+    plugin = await _load(services)
     await _stop_plugin(services, plugin)
     create_item = _patch_items(monkeypatch, services, spec, [])
 
@@ -208,15 +211,14 @@ async def test_a_plugin_stopped_before_the_start_event_restores_nothing(
     create_item.assert_not_called()
 
 
-@both_plugins
+@both_kinds
 async def test_a_plugin_stopped_after_restoring_does_not_save(
-    tmp_path, plugin_directory, monkeypatch, spec
+    tmp_path, file, monkeypatch, spec
 ):
-    file = plugin_directory / spec.file_name
-    file.write_text(json.dumps({"label": [spec.entry("saved")]}))
+    file.write_text(json.dumps({spec.key: {"label": [spec.entry("saved")]}}))
     original = file.read_bytes()
     _, services = _make_server(tmp_path / "data")
-    plugin = await _load(spec, services)
+    plugin = await _load(services)
     created = []
     create_item = _patch_items(monkeypatch, services, spec, created)
 
@@ -225,7 +227,6 @@ async def test_a_plugin_stopped_after_restoring_does_not_save(
     await _start(services)
     create_item.assert_called_once()
     created.append(spec.item("made later", "label"))
-    await plugin.wait_until_started()
     await _stop_plugin(services, plugin)
     await _stop(services)
 
@@ -233,20 +234,18 @@ async def test_a_plugin_stopped_after_restoring_does_not_save(
     plugin.event_logger.warning.assert_not_called()
 
 
-@both_plugins
+@both_kinds
 async def test_a_plugin_stopped_and_started_again_still_saves(
-    tmp_path, plugin_directory, monkeypatch, spec
+    tmp_path, file, monkeypatch, spec
 ):
-    file = plugin_directory / spec.file_name
-    file.write_text(json.dumps({"label": [spec.entry("saved")]}))
+    file.write_text(json.dumps({spec.key: {"label": [spec.entry("saved")]}}))
     _, services = _make_server(tmp_path / "data")
-    plugin = await _load(spec, services)
+    plugin = await _load(services)
     created = []
     _patch_items(monkeypatch, services, spec, created)
 
     await _start(services)
     created.append(spec.item("made later", "label"))
-    await plugin.wait_until_started()
     await _stop_plugin(services, plugin)
     await services.plugins_service.start_plugin_by_plugin_id(
         plugin_id=str(plugin.plugin_id)
@@ -254,102 +253,124 @@ async def test_a_plugin_stopped_and_started_again_still_saves(
     await _stop(services)
 
     saved = json.loads(file.read_text())
-    assert [entry["name"] for entry in saved["label"]] == ["saved", "made later"]
+    assert [entry["name"] for entry in saved[spec.key]["label"]] == [
+        "saved",
+        "made later",
+    ]
 
 
-@both_plugins
+@both_kinds
 async def test_a_plugin_that_has_not_reached_running_yet_still_restores(
-    tmp_path, plugin_directory, monkeypatch, spec
+    tmp_path, file, monkeypatch, spec
 ):
-    file = plugin_directory / spec.file_name
-    file.write_text(json.dumps({"label": [spec.entry("saved")]}))
+    file.write_text(json.dumps({spec.key: {"label": [spec.entry("saved")]}}))
     _, services = _make_server(tmp_path / "data")
-    plugin = await _load(spec, services)
-    create_item = MagicMock(return_value=spec.item("saved", "label"))
-    monkeypatch.setattr(
-        getattr(services, spec.items_service), spec.create_item, create_item
-    )
-    monkeypatch.setattr(
-        getattr(services, spec.templates_service),
-        spec.get_all_templates,
-        lambda: [spec.template("label")],
-    )
+    plugin = await _load(services)
+    create_item = _patch_items(monkeypatch, services, spec, [])
 
     # Starting returns before the run loop begins, so the server can emit the start
     # event while the plugin is still STARTED. Call the handler directly, since
     # emitting the event yields long enough for the plugin to reach RUNNING.
-    restore = (
-        plugin.restore_listeners
-        if spec.module is persistent_listeners
-        else plugin.restore_agent_generators
-    )
     assert plugin.status.state == State.STARTED
-    await restore()
+    await plugin.restore()
 
     create_item.assert_called_once()
 
 
-@both_plugins
+# --- The file ---
+
+
 @pytest.mark.parametrize(
-    "content", [None, "", "  \n"], ids=["missing", "empty", "blank"]
+    "content",
+    [None, "", "  \n", "{}", '{"listeners": {}}'],
+    ids=["missing", "empty", "blank", "no-sections", "empty-section"],
 )
 async def test_a_missing_or_empty_file_restores_nothing(
-    tmp_path, plugin_directory, spec, content
+    tmp_path, file, monkeypatch, content
 ):
-    file = plugin_directory / spec.file_name
     if content is not None:
         file.write_text(content)
     _, services = _make_server(tmp_path / "data")
-    plugin = await _load(spec, services)
+    plugin = await _load(services)
+    create_items = [_patch_items(monkeypatch, services, spec, []) for spec in _KINDS]
+
+    def failing_lookup():
+        raise RuntimeError("templates unavailable")
+
+    # With nothing to restore the templates are not looked up, so a failing lookup is
+    # never reported.
+    for spec in _KINDS:
+        monkeypatch.setattr(
+            getattr(services, spec.templates_service),
+            spec.get_all_templates,
+            failing_lookup,
+        )
 
     await _start(services)
 
+    for create_item in create_items:
+        create_item.assert_not_called()
     plugin.event_logger.error.assert_not_called()
     # Restoring does not create the file.
     assert file.exists() is (content is not None)
 
 
-@both_plugins
+_VALID_LISTENERS = json.dumps({"label": [_LISTENERS.entry("valid")]})
+
+
 @pytest.mark.parametrize(
     "content",
-    ["not json", "[]", '{"label": {}}', b"\xff\xfe"],
-    ids=["invalid", "list", "no-lists", "not-utf-8"],
+    [
+        "not json",
+        "[]",
+        '{"listeners": []}',
+        # A valid listeners section with them, so a partial restore would show.
+        '{"listeners": ' + _VALID_LISTENERS + ', "agent_generators": {"label": {}}}',
+        '{"listeners": ' + _VALID_LISTENERS + ', "agent_generator": {}}',
+        b"\xff\xfe",
+    ],
+    ids=[
+        "invalid",
+        "list",
+        "section-not-object",
+        "no-lists",
+        "unknown-section",
+        "not-utf-8",
+    ],
 )
 async def test_an_unreadable_file_is_left_for_the_user_to_fix(
-    tmp_path, plugin_directory, monkeypatch, spec, content
+    tmp_path, file, monkeypatch, content
 ):
-    file = plugin_directory / spec.file_name
     if isinstance(content, bytes):
         file.write_bytes(content)
     else:
         file.write_text(content)
     original = file.read_bytes()
     _, services = _make_server(tmp_path / "data")
-    plugin = await _load(spec, services)
-    create_item = MagicMock()
-    items_service = getattr(services, spec.items_service)
-    monkeypatch.setattr(items_service, spec.create_item, create_item)
-    monkeypatch.setattr(
-        items_service, spec.get_all_items, lambda: [spec.item("new", "label")]
-    )
+    plugin = await _load(services)
+    create_items = [
+        _patch_items(monkeypatch, services, spec, [spec.item("live", "label")])
+        for spec in _KINDS
+    ]
 
     await _start(services)
     await _stop(services)
 
-    create_item.assert_not_called()
+    for create_item in create_items:
+        create_item.assert_not_called()
     plugin.event_logger.error.assert_called_once()
     assert file.read_bytes() == original
 
 
-@both_plugins
 async def test_a_startup_that_fails_before_the_start_event_keeps_the_file(
-    tmp_path, plugin_directory, spec
+    tmp_path, file
 ):
-    file = plugin_directory / spec.file_name
-    file.write_text(json.dumps({"label": [spec.entry("saved")]}))
+    file.write_text(
+        json.dumps({spec.key: {"label": [spec.entry("saved")]} for spec in _KINDS})
+    )
     original = file.read_bytes()
     server, services = _make_server(tmp_path / "data")
-    await _load(spec, services)
+    await _load(services)
 
     # As when a later plugin or the route freeze fails: the server shuts down, which
     # emits the stop event, without ever emitting the start event.
@@ -358,27 +379,83 @@ async def test_a_startup_that_fails_before_the_start_event_keeps_the_file(
     assert file.read_bytes() == original
 
 
-@both_plugins
-async def test_a_bad_entry_is_logged_and_the_rest_are_restored(
-    tmp_path, plugin_directory, monkeypatch, spec
+@pytest.mark.parametrize("failure", ["unserialisable", "write-error"])
+async def test_a_failed_save_keeps_the_previous_file(
+    tmp_path, file, monkeypatch, failure
 ):
-    broken_entry = spec.entry("missing a field")
-    del broken_entry["parameters"]
-    (plugin_directory / spec.file_name).write_text(
+    previous = '{"listeners": {"previous": []}}'
+    file.write_text(previous)
+    _, services = _make_server(tmp_path / "data")
+    plugin = await _load(services)
+    parameters = {"value": object()} if failure == "unserialisable" else {}
+    monkeypatch.setattr(
+        services.listeners_service,
+        "get_all_listeners",
+        lambda: [_LISTENERS.item("item", "label", parameters=parameters)],
+    )
+    if failure == "write-error":
+
+        def failing_write(path, data):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(persistence, "atomic_write_bytes", failing_write)
+
+    await _start(services)
+    await _stop(services)
+
+    plugin.event_logger.error.assert_called_once()
+    assert file.read_text() == previous
+
+
+async def test_both_kinds_are_restored_from_one_file_listeners_first(
+    tmp_path, file, monkeypatch
+):
+    file.write_text(
         json.dumps(
             {
-                "gone": [spec.entry("orphan")],
-                "label": [
-                    None,
-                    broken_entry,
-                    spec.entry("fails to be created"),
-                    spec.entry("fine"),
-                ],
+                "agent_generators": {"label": [_AGENT_GENERATORS.entry("generator")]},
+                "listeners": {"label": [_LISTENERS.entry("listener")]},
             }
         )
     )
     _, services = _make_server(tmp_path / "data")
-    plugin = await _load(spec, services)
+    plugin = await _load(services)
+    created = []
+    for spec in _KINDS:
+        _patch_items(monkeypatch, services, spec, created)
+
+    await _start(services)
+
+    assert [item.name for item in created] == ["listener", "generator"]
+    plugin.event_logger.error.assert_not_called()
+
+
+# --- Entries ---
+
+
+@both_kinds
+async def test_a_bad_entry_is_logged_and_the_rest_are_restored(
+    tmp_path, file, monkeypatch, spec
+):
+    broken_entry = spec.entry("missing a field")
+    del broken_entry["parameters"]
+    file.write_text(
+        json.dumps(
+            {
+                spec.key: {
+                    "gone": [spec.entry("orphan")],
+                    "label": [
+                        None,
+                        broken_entry,
+                        spec.entry("fails to be created"),
+                        spec.entry("fine"),
+                    ],
+                }
+            }
+        )
+    )
+    _, services = _make_server(tmp_path / "data")
+    plugin = await _load(services)
     created = []
 
     def create_item(**kwargs):
@@ -408,44 +485,28 @@ async def test_a_bad_entry_is_logged_and_the_rest_are_restored(
     assert "cannot create" in errors
 
 
-@both_plugins
-@pytest.mark.parametrize("failure", ["unserialisable", "write-error"])
-async def test_a_failed_save_keeps_the_previous_file(
-    tmp_path, plugin_directory, monkeypatch, spec, failure
+@both_kinds
+async def test_a_failing_template_lookup_keeps_its_section_and_restores_the_other(
+    tmp_path, file, monkeypatch, spec
 ):
-    file = plugin_directory / spec.file_name
-    file.write_text('{"previous": []}')
-    _, services = _make_server(tmp_path / "data")
-    plugin = await _load(spec, services)
-    parameters = {"value": object()} if failure == "unserialisable" else {}
-    monkeypatch.setattr(
-        getattr(services, spec.items_service),
-        spec.get_all_items,
-        lambda: [spec.item("item", "label", parameters=parameters)],
+    other = _other(spec)
+    file.write_text(
+        json.dumps(
+            {
+                spec.key: {"label": [spec.entry("kept")]},
+                other.key: {"label": [other.entry("restored")]},
+            }
+        )
     )
-    if failure == "write-error":
-
-        def failing_write(path, data):
-            raise OSError("disk full")
-
-        monkeypatch.setattr(spec.module, "atomic_write_bytes", failing_write)
-
-    await _start(services)
-    await _stop(services)
-
-    plugin.event_logger.error.assert_called_once()
-    assert file.read_text() == '{"previous": []}'
-
-
-@both_plugins
-async def test_a_failing_template_lookup_restores_nothing_and_keeps_the_file(
-    tmp_path, plugin_directory, monkeypatch, spec
-):
-    file = plugin_directory / spec.file_name
-    file.write_text(json.dumps({"label": [spec.entry("saved")]}))
-    original = file.read_bytes()
+    saved_section = json.loads(file.read_text())[spec.key]
     _, services = _make_server(tmp_path / "data")
-    plugin = await _load(spec, services)
+    plugin = await _load(services)
+    failing_kind_created = [spec.item("live", "label")]
+    create_failing_kind = _patch_items(
+        monkeypatch, services, spec, failing_kind_created
+    )
+    other_created = []
+    _patch_items(monkeypatch, services, other, other_created)
 
     def failing_lookup():
         raise RuntimeError("templates unavailable")
@@ -458,38 +519,37 @@ async def test_a_failing_template_lookup_restores_nothing_and_keeps_the_file(
 
     # Raises nothing, so the server start goes on.
     await _start(services)
+    other_created.append(other.item("made later", "label"))
     await _stop(services)
 
+    create_failing_kind.assert_not_called()
+    assert [item.name for item in other_created] == ["restored", "made later"]
     assert "templates unavailable" in _log_messages(plugin.event_logger.error)
-    assert file.read_bytes() == original
+    saved = json.loads(file.read_text())
+    # The section that could not be restored is written back as it was, not replaced
+    # by what exists now.
+    assert saved[spec.key] == saved_section
+    # The other section is saved from what exists now.
+    assert [entry["name"] for entry in saved[other.key]["label"]] == [
+        "restored",
+        "made later",
+    ]
 
 
 # --- Listeners ---
 
 
 async def test_an_invalid_previously_running_creates_nothing(
-    tmp_path, plugin_directory, monkeypatch
+    tmp_path, file, monkeypatch
 ):
     missing = _LISTENERS.entry("missing")
     del missing["previously_running"]
     not_a_bool = _LISTENERS.entry("not a bool")
     not_a_bool["previously_running"] = "false"
-    (plugin_directory / _LISTENERS.file_name).write_text(
-        json.dumps({"http": [missing, not_a_bool]})
-    )
+    file.write_text(json.dumps({"listeners": {"label": [missing, not_a_bool]}}))
     _, services = _make_server(tmp_path / "data")
-    plugin = await _load(_LISTENERS, services)
-    create_listener = MagicMock()
-    monkeypatch.setattr(
-        services.listener_templates_service,
-        "get_all_listener_templates",
-        lambda: [_LISTENERS.template("http")],
-    )
-    monkeypatch.setattr(
-        services.listeners_service,
-        "create_listener_from_listener_template_by_listener_template_id",
-        create_listener,
-    )
+    plugin = await _load(services)
+    create_listener = _patch_items(monkeypatch, services, _LISTENERS, [])
 
     await _start(services)
 
@@ -499,45 +559,26 @@ async def test_an_invalid_previously_running_creates_nothing(
     assert "must be true or false" in errors
 
 
-async def test_a_restore_cut_short_keeps_the_file(
-    tmp_path, plugin_directory, monkeypatch
-):
+async def test_a_restore_cut_short_keeps_the_file(tmp_path, file, monkeypatch):
     entries = [_LISTENERS.entry("first"), _LISTENERS.entry("second")]
     entries[0]["previously_running"] = True
-    file = plugin_directory / _LISTENERS.file_name
-    file.write_text(json.dumps({"http": entries}))
+    file.write_text(json.dumps({"listeners": {"label": entries}}))
     original = file.read_bytes()
     _, services = _make_server(tmp_path / "data")
-    plugin = await _load(_LISTENERS, services)
+    plugin = await _load(services)
     created = []
-
-    def create_listener(**kwargs):
-        created.append(_LISTENERS.item(kwargs["name"], "http", State.RUNNING))
-        return created[-1]
+    _patch_items(monkeypatch, services, _LISTENERS, created)
 
     async def cancelled_start(listener_id):
         # As when the server is stopped while it is still starting.
         raise asyncio.CancelledError
 
     monkeypatch.setattr(
-        services.listener_templates_service,
-        "get_all_listener_templates",
-        lambda: [_LISTENERS.template("http")],
-    )
-    monkeypatch.setattr(
-        services.listeners_service,
-        "create_listener_from_listener_template_by_listener_template_id",
-        create_listener,
-    )
-    monkeypatch.setattr(
         services.listeners_service, "start_listener_by_listener_id", cancelled_start
-    )
-    monkeypatch.setattr(
-        services.listeners_service, "get_all_listeners", lambda: created
     )
 
     with pytest.raises(asyncio.CancelledError):
-        await plugin.restore_listeners()
+        await plugin.restore()
     await _stop(services)
 
     # Only the first listener was restored; saving it alone would lose the second.
@@ -546,11 +587,11 @@ async def test_a_restore_cut_short_keeps_the_file(
 
 
 async def test_running_listeners_are_started_again_after_a_restart(
-    tmp_path, plugin_directory, monkeypatch
+    tmp_path, file, monkeypatch
 ):
     # First run: one running and one stopped listener when the server shuts down.
     server, services = _make_server(tmp_path / "first")
-    await _load(_LISTENERS, services)
+    await _load(services)
     await _start(services)
     running = _LISTENERS.item("running", "http", State.RUNNING)
     stopped = _LISTENERS.item("stopped", "http", State.STOPPED)
@@ -568,13 +609,16 @@ async def test_running_listeners_are_started_again_after_a_restart(
     )
     await server._server_shutdown_procedure()
 
-    saved = json.loads((plugin_directory / _LISTENERS.file_name).read_text())
-    assert [entry["previously_running"] for entry in saved["http"]] == [True, False]
+    saved = json.loads(file.read_text())
+    assert [entry["previously_running"] for entry in saved["listeners"]["http"]] == [
+        True,
+        False,
+    ]
 
     # Second run: both are created again from the template, and only the one that
     # was running is started.
     server, services = _make_server(tmp_path / "second")
-    plugin = await _load(_LISTENERS, services)
+    plugin = await _load(services)
     template = _LISTENERS.template("http")
     created = {}
 
@@ -611,45 +655,31 @@ async def test_running_listeners_are_started_again_after_a_restart(
 
 
 async def test_a_listener_that_fails_to_start_stays_created(
-    tmp_path, plugin_directory, monkeypatch
+    tmp_path, file, monkeypatch
 ):
     entries = [_LISTENERS.entry("fails to start"), _LISTENERS.entry("starts")]
     for entry in entries:
         entry["previously_running"] = True
-    (plugin_directory / _LISTENERS.file_name).write_text(json.dumps({"http": entries}))
+    file.write_text(json.dumps({"listeners": {"label": entries}}))
     _, services = _make_server(tmp_path / "data")
-    plugin = await _load(_LISTENERS, services)
-    created = {}
-
-    def create_listener(**kwargs):
-        created[kwargs["name"]] = _LISTENERS.item(kwargs["name"], "http")
-        return created[kwargs["name"]]
-
+    plugin = await _load(services)
+    created = []
+    _patch_items(monkeypatch, services, _LISTENERS, created)
     started = []
 
     async def start_listener(listener_id):
-        if listener_id == str(created["fails to start"].listener_id):
+        if listener_id == str(created[0].listener_id):
             raise OSError("port in use")
         started.append(listener_id)
 
-    monkeypatch.setattr(
-        services.listener_templates_service,
-        "get_all_listener_templates",
-        lambda: [_LISTENERS.template("http")],
-    )
-    monkeypatch.setattr(
-        services.listeners_service,
-        "create_listener_from_listener_template_by_listener_template_id",
-        create_listener,
-    )
     monkeypatch.setattr(
         services.listeners_service, "start_listener_by_listener_id", start_listener
     )
 
     await _start(services)
 
-    assert list(created) == ["fails to start", "starts"]
-    assert started == [str(created["starts"].listener_id)]
+    assert [listener.name for listener in created] == ["fails to start", "starts"]
+    assert started == [str(created[1].listener_id)]
     plugin.event_logger.error.assert_called_once()
     assert "but failed to start it" in _log_messages(plugin.event_logger.error)
 
@@ -658,10 +688,10 @@ async def test_a_listener_that_fails_to_start_stays_created(
 
 
 async def test_agent_generators_are_created_again_after_a_restart(
-    tmp_path, plugin_directory, monkeypatch
+    tmp_path, file, monkeypatch
 ):
     server, services = _make_server(tmp_path / "first")
-    await _load(_AGENT_GENERATORS, services)
+    await _load(services)
     await _start(services)
     agent_generator = _AGENT_GENERATORS.item(
         "windows-http", "http_agent", parameters={"callback_host": "10.0.0.1"}
@@ -674,7 +704,7 @@ async def test_agent_generators_are_created_again_after_a_restart(
     await server._server_shutdown_procedure()
 
     _, services = _make_server(tmp_path / "second")
-    plugin = await _load(_AGENT_GENERATORS, services)
+    plugin = await _load(services)
     template = _AGENT_GENERATORS.template("http_agent")
     create_agent_generator = MagicMock(
         side_effect=lambda **kwargs: SimpleNamespace(name=kwargs["name"])
