@@ -8,7 +8,7 @@ combines the two through a fixed table, and only the bypass flag
 
 import json
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -72,18 +72,50 @@ def decide(risk: Risk, mode: Mode, *, bypass: bool = False) -> Decision:
     return _TABLE[mode][risk]
 
 
-class ToolPolicy:
-    """How risky each tool's calls are, from the classifiers the tools carry.
+# Takes a tool's name and a call's arguments; `None` when the rule does not apply.
+Rule = Callable[[str, Mapping[str, Any]], Classification | None]
 
-    Built once, when the tools load; classifying a call is then a lookup and one
-    function call. It fails closed: a tool without a classifier, or a classifier that
-    raises or returns something else, makes the call risky.
+
+class ToolPolicy:
+    """How risky each tool's calls are, from the classifiers the tools carry and the
+    operator's rules.
+
+    Built once, when the tools load; classifying a call is then a lookup and a few
+    function calls. The operator's rules come first, and the first that applies
+    decides, except that no rule can let through a call its tool forbids. It fails
+    closed: a tool without a classifier, or a classifier or rule that raises or
+    returns something else, makes the call risky (or forbidden, if a later rule
+    forbids it).
     """
 
-    def __init__(self, classifiers: Mapping[str, Classifier]) -> None:
+    def __init__(
+        self, classifiers: Mapping[str, Classifier], rules: Sequence[Rule] = ()
+    ) -> None:
         self._classifiers = dict(classifiers)
+        self._rules = tuple(rules)
 
     def classify(self, tool: str, args: Mapping[str, Any]) -> Classification:
+        own = self._own_classification(tool, args)
+        if own.risk is Risk.FORBIDDEN:
+            return own
+        failed = False
+        for rule in self._rules:
+            try:
+                result = rule(tool, args)
+            except Exception:  # noqa: BLE001 - fail closed on any rule bug
+                failed = True
+                continue
+            if result is None:
+                continue
+            if not isinstance(result, Classification):
+                failed = True
+                continue
+            # Once a rule has failed, the call is risky unless a later rule forbids it.
+            if not failed or result.risk is Risk.FORBIDDEN:
+                return result
+        return _unclassifiable(tool) if failed else own
+
+    def _own_classification(self, tool: str, args: Mapping[str, Any]) -> Classification:
         classifier = self._classifiers.get(tool)
         if classifier is None:
             return Classification(
@@ -94,11 +126,15 @@ class ToolPolicy:
         except Exception:  # noqa: BLE001 - fail closed on any classifier bug
             result = None
         if not isinstance(result, Classification):
-            return Classification(
-                Risk.RISKY,
-                f"The call to '{tool}' could not be classified, so it counts as risky.",
-            )
+            return _unclassifiable(tool)
         return result
+
+
+def _unclassifiable(tool: str) -> Classification:
+    return Classification(
+        Risk.RISKY,
+        f"The call to '{tool}' could not be classified, so it counts as risky.",
+    )
 
 
 @dataclass(frozen=True)

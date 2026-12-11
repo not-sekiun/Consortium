@@ -8,6 +8,7 @@ from langchain.messages import AIMessage, ToolMessage
 from langchain.tools import tool
 
 from consortium.harness.engine import Engine
+from consortium.harness.exceptions import ModelConfigError
 from consortium.harness.permissions.policy import (
     Classification,
     Decision,
@@ -24,13 +25,19 @@ from consortium.harness.permissions.review import (
     ReviewDecision,
     ReviewItem,
 )
+from consortium.harness.permissions.rules import compile_rules
 from consortium.harness.permissions.tagging import risk, tool_policy
 from consortium.harness.simulated_tools import (
     classify_command,
     classify_read,
     simulated_tools,
 )
-from tests.harness_tests.fakes import ScriptedModel, tool_call, tool_calls
+from tests.harness_tests.fakes import (
+    ScriptedModel,
+    harness_config,
+    tool_call,
+    tool_calls,
+)
 
 # The decision table, cell by cell.
 
@@ -231,9 +238,17 @@ class _Reviewer:
 
 
 def _engine(
-    model: ScriptedModel, mode: Mode = Mode.ASK_RISKY, *, bypass: bool = False
+    model: ScriptedModel,
+    mode: Mode = Mode.ASK_RISKY,
+    *,
+    bypass: bool = False,
+    rules: list[dict[str, Any]] | None = None,
 ) -> Engine:
-    with patch("consortium.harness.engine.load_model", return_value=model):
+    config = harness_config(rules=rules or [])
+    with (
+        patch("consortium.harness.engine.load_config", return_value=config),
+        patch("consortium.harness.engine.load_model", return_value=model),
+    ):
         return Engine(
             config_path="config.yaml", permissions=Permissions(mode, bypass=bypass)
         )
@@ -544,3 +559,265 @@ def test_without_the_ui_a_call_that_needs_approval_is_rejected():
     ((status, text),) = _tool_results(engine)
     assert status == "error"
     assert "without its interactive UI" in text
+
+
+# The operator's rules, from the `permissions:` block of the harness config.
+
+
+def _policy(*rules: dict[str, Any]):
+    tools = simulated_tools()
+    config = harness_config(rules=list(rules))
+    return tool_policy(tools, compile_rules(config.permissions.rules, tools))
+
+
+def _risk_of(policy, tool: str, **args: Any) -> Risk:
+    return policy.classify(tool, args).risk
+
+
+def test_a_rule_overrides_the_tools_own_risk():
+    policy = _policy(
+        {"tool": "write_file", "when": {"path": {"glob": "notes/**"}}, "risk": "safe"}
+    )
+    assert _risk_of(policy, "write_file", path="notes/a/b.md", content="") is Risk.SAFE
+    assert _risk_of(policy, "write_file", path="src/app.py", content="") is Risk.RISKY
+    classification = policy.classify("write_file", {"path": "notes/x", "content": ""})
+    assert classification.reason == "Rule 1 of the harness config makes it safe."
+
+
+def test_the_first_matching_rule_wins():
+    policy = _policy(
+        {"tool": "run_shell", "when": {"command": {"prefix": "make"}}, "risk": "safe"},
+        {"tool": "run_shell", "risk": "forbidden"},
+    )
+    assert _risk_of(policy, "run_shell", command="make test") is Risk.SAFE
+    assert _risk_of(policy, "run_shell", command="git push") is Risk.FORBIDDEN
+
+
+def test_no_rule_lets_through_a_call_its_tool_forbids():
+    policy = _policy({"tool": "run_shell", "risk": "safe"})
+    assert _risk_of(policy, "run_shell", command="rm -rf /") is Risk.FORBIDDEN
+    assert _risk_of(policy, "run_shell", command="git push") is Risk.SAFE
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git status; rm -rf build",
+        "git status && rm -rf build",
+        "git status | sh",
+        "git status > out.txt",
+        "git status `rm x`",
+        "git status $(rm x)",
+        "git status\nrm -rf build",
+    ],
+)
+def test_a_rule_that_makes_calls_safe_never_matches_a_chained_command(command):
+    policy = _policy(
+        {
+            "tool": "run_shell",
+            "when": {"command": {"regex": "^git status"}},
+            "risk": "safe",
+        }
+    )
+    assert _risk_of(policy, "run_shell", command="git status -s") is Risk.SAFE
+    assert _risk_of(policy, "run_shell", command=command) is Risk.RISKY
+
+
+def test_a_rule_that_tightens_still_matches_a_chained_command():
+    policy = _policy(
+        {
+            "tool": "run_shell",
+            "when": {"command": {"regex": "git push"}},
+            "risk": "forbidden",
+        }
+    )
+    assert _risk_of(policy, "run_shell", command="ls; git push") is Risk.FORBIDDEN
+
+
+@pytest.mark.parametrize(
+    ("match", "value", "expected"),
+    [
+        ({"eq": "a.txt"}, "a.txt", True),
+        ({"eq": "a.txt"}, "b.txt", False),
+        ({"in": ["a.txt", "b.txt"]}, "b.txt", True),
+        ({"in": ["a.txt"]}, "c.txt", False),
+        ({"prefix": "docs/"}, "docs/x.md", True),
+        ({"prefix": "docs/"}, "src/docs/x.md", False),
+        ({"regex": r"\.md$"}, "src/x.md", True),
+        ({"regex": r"\.md$"}, "src/x.py", False),
+        ({"glob": "**/*.pem"}, "keys/server.pem", True),
+        ({"glob": "**/*.pem"}, "server.pem", True),
+        ({"glob": ["*.key", "**/*.pem"]}, "a.key", True),
+        ({"glob": "keys/*"}, "keys\\server.pem", True),
+        ({"glob": "keys/*"}, "keys/sub/server.pem", False),
+        ({"glob": "keys\\*.pem"}, "keys/server.pem", True),
+        ({"glob": "**/*.pem"}, "/server.pem", True),
+        ({"glob": "**/*.pem"}, "C:\\keys\\server.pem", True),
+        ({"glob": "**/*.pem"}, "./server.pem", True),
+        ({"glob": "**/*.pem"}, "keys/SERVER.PEM", True),
+        ({"glob": "keys/*.pem"}, "keys/sub/../server.pem", True),
+        ({"glob": "keys/**"}, "keys/../.env", False),
+        ({"glob": "."}, "", False),
+    ],
+)
+def test_argument_matches(match, value, expected):
+    policy = _policy(
+        {"tool": "read_file", "when": {"path": match}, "risk": "forbidden"}
+    )
+    assert (_risk_of(policy, "read_file", path=value) is Risk.FORBIDDEN) is expected
+
+
+@pytest.mark.parametrize(
+    "path", ["notes/../.env", "notes\\..\\.env", "notes/../../etc/passwd", "NOTES/a.md"]
+)
+def test_a_rule_that_makes_paths_safe_cannot_be_walked_out_of(path):
+    policy = _policy(
+        {"tool": "write_file", "when": {"path": {"glob": "notes/**"}}, "risk": "safe"}
+    )
+    assert _risk_of(policy, "write_file", path="notes/a.md", content="") is Risk.SAFE
+    assert _risk_of(policy, "write_file", path=path, content="") is Risk.RISKY
+
+
+def test_a_rule_tests_the_default_of_an_argument_the_model_left_out():
+    policy = _policy(
+        {"tool": "list_files", "when": {"directory": {"eq": "."}}, "risk": "forbidden"}
+    )
+    assert _risk_of(policy, "list_files") is Risk.FORBIDDEN
+    assert _risk_of(policy, "list_files", directory="src") is Risk.SAFE
+
+
+def test_eq_compares_types_as_well_as_values():
+    @risk(Risk.RISKY)
+    @tool
+    def toggle(on: bool) -> str:
+        """Toggle."""
+        return ""
+
+    config = harness_config(
+        rules=[{"tool": "toggle", "when": {"on": {"eq": 1}}, "risk": "safe"}]
+    )
+    policy = tool_policy([toggle], compile_rules(config.permissions.rules, [toggle]))
+    assert policy.classify("toggle", {"on": True}).risk is Risk.RISKY
+    assert policy.classify("toggle", {"on": 1}).risk is Risk.SAFE
+
+
+def test_a_rule_only_matches_a_call_that_has_its_arguments():
+    policy = _policy({"tool": "*", "when": {"path": {"glob": "**"}}, "risk": "safe"})
+    assert _risk_of(policy, "read_file", path=".env") is Risk.SAFE
+    assert _risk_of(policy, "run_shell", command="git push") is Risk.RISKY
+
+
+def test_a_tool_name_pattern_covers_every_tool_it_matches():
+    policy = _policy({"tool": "*_file*", "risk": "forbidden"})
+    assert _risk_of(policy, "read_file", path="a") is Risk.FORBIDDEN
+    assert _risk_of(policy, "list_files", directory=".") is Risk.FORBIDDEN
+    assert _risk_of(policy, "run_shell", command="ls") is Risk.SAFE
+
+
+def test_a_pattern_may_match_no_tool_yet():
+    policy = _policy({"tool": "mcp_*", "risk": "forbidden"})
+    assert _risk_of(policy, "run_shell", command="ls") is Risk.SAFE
+
+
+def test_a_misspelt_tool_stops_the_harness():
+    with pytest.raises(ModelConfigError) as raised:
+        _policy({"tool": "run_shel", "risk": "safe"})
+    message = str(raised.value)
+    assert "permissions.rules[1]" in message
+    assert "no tool named 'run_shel'" in message
+    assert "run_shell" in message
+
+
+def test_arguments_no_single_tool_has_stop_the_harness():
+    with pytest.raises(ModelConfigError) as raised:
+        _policy(
+            {
+                "tool": "*",
+                "when": {"path": {"glob": "**"}, "command": {"eq": "ls"}},
+                "risk": "forbidden",
+            }
+        )
+    assert "all of the arguments 'path', 'command'" in str(raised.value)
+
+
+def test_a_misspelt_argument_stops_the_harness():
+    with pytest.raises(ModelConfigError) as raised:
+        _policy(
+            {"tool": "run_shell", "risk": "safe"},
+            {"tool": "run_shell", "when": {"cmd": {"eq": "ls"}}, "risk": "safe"},
+        )
+    assert "permissions.rules[2]" in str(raised.value)
+    assert "argument 'cmd'" in str(raised.value)
+
+
+def test_a_rule_that_raises_makes_the_call_risky():
+    def broken(tool: str, args: Mapping[str, Any]) -> Classification | None:
+        raise RuntimeError("bug")
+
+    policy = ToolPolicy({"look": lambda args: Classification(Risk.SAFE, "")}, [broken])
+    assert policy.classify("look", {}).risk is Risk.RISKY
+
+
+def test_a_later_rule_still_forbids_a_call_after_one_fails():
+    def broken(tool: str, args: Mapping[str, Any]) -> Classification | None:
+        raise RuntimeError("bug")
+
+    def returns_junk(tool: str, args: Mapping[str, Any]) -> Classification | None:
+        return "safe"  # type: ignore[return-value]
+
+    def allows(tool: str, args: Mapping[str, Any]) -> Classification | None:
+        return Classification(Risk.SAFE, "")
+
+    def forbids(tool: str, args: Mapping[str, Any]) -> Classification | None:
+        return Classification(Risk.FORBIDDEN, "")
+
+    own = {"look": lambda args: Classification(Risk.SAFE, "")}
+    for failing in (broken, returns_junk):
+        assert ToolPolicy(own, [failing, forbids]).classify("look", {}).risk is (
+            Risk.FORBIDDEN
+        )
+        assert ToolPolicy(own, [failing, allows]).classify("look", {}).risk is (
+            Risk.RISKY
+        )
+
+
+def test_config_rules_apply_through_the_agent_graph():
+    engine = _engine(
+        ScriptedModel.replying(
+            tool_calls(
+                ("run_shell", {"command": "make test"}),
+                ("read_file", {"path": "keys/server.pem"}),
+            ),
+            "Done.",
+        ),
+        rules=[
+            {
+                "tool": "run_shell",
+                "when": {"command": {"eq": "make test"}},
+                "risk": "safe",
+            },
+            {
+                "tool": "read_file",
+                "when": {"path": {"glob": "**/*.pem"}},
+                "risk": "forbidden",
+            },
+        ],
+    )
+    reviewer = _Reviewer()
+
+    _ask(engine, reviewer)
+
+    assert reviewer.items == []
+    (shell, read) = _tool_results(engine)
+    assert shell == ("success", "(simulated) Ran: make test")
+    assert read[0] == "error"
+    assert "Rule 2 of the harness config makes it forbidden." in read[1]
+
+
+def test_the_shipped_rules_fit_the_simulated_tools():
+    from consortium.harness.config import load_config
+    from consortium.harness.start_harness import HARNESS_CONFIG_YAML_FILE
+
+    rules = load_config(HARNESS_CONFIG_YAML_FILE).permissions.rules
+    assert rules
+    compile_rules(rules, simulated_tools())

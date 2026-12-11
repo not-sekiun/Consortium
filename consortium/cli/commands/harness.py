@@ -53,13 +53,14 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
         "--permission-mode",
         help=(
             "How much to ask before the agent's tool calls run: allow_all runs safe "
-            "and risky calls without asking, ask_risky (the default) asks before "
-            "risky ones, ask_all before every call. Forbidden calls never run. The "
-            "/permissions command changes it in the UI. With --prompt, a call that "
-            "needs approval is rejected."
+            "and risky calls without asking, ask_risky asks before risky ones, "
+            "ask_all before every call. Forbidden calls never run. It overrides "
+            "`permissions.mode` in the harness config, which defaults to ask_risky. "
+            "The /permissions command changes it in the UI. With --prompt, a call "
+            "that needs approval is rejected."
         ),
         choices=PERMISSION_MODES,
-        default="ask_risky",
+        default=None,
     )
     harness_parser.add_argument(
         "--dangerously-skip-permissions",

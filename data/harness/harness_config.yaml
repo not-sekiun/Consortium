@@ -19,6 +19,29 @@ server:
   username: admin
   password: admin
 
+# How much the harness asks before the agent's tool calls run. Each call is safe, risky
+# or forbidden; the tools decide that themselves, from each call's arguments, and the
+# rules below can change it.
+permissions:
+  # allow_all | ask_risky | ask_all. `--permission-mode` overrides it, and
+  # /permissions changes it while the harness runs. Forbidden calls never run.
+  mode: ask_risky
+  # Checked in order, before the tools' own rules: the first that matches sets the
+  # risk. `tool` is a name or a pattern such as `mcp_*`. `when` tests arguments, all
+  # of which must match, with one of: eq, in, prefix, regex (searched for) or glob
+  # (paths, `**` included). Nothing here can let through a call its tool forbids, and
+  # a rule that makes calls safe never matches a value that chains shell commands
+  # (; & | < > ` $( or a newline). A misspelt tool or argument stops the harness.
+  rules:
+    - tool: run_shell
+      when:
+        command: { in: [git status, git diff, git log] }
+      risk: safe
+    - tool: read_file
+      when:
+        path: { glob: ["**/*.pem", "**/*.key"] }
+      risk: forbidden
+
 # OpenAI alternative (set OPENAI_API_KEY in your environment):
 #   uv sync --all-packages --group harness-openai
 # llm:

@@ -737,6 +737,23 @@ async def test_permissions_shows_and_sets_the_mode(tmp_path):
     assert permissions.mode is Mode.ASK_ALL
 
 
+async def test_without_permissions_the_ui_takes_the_mode_from_the_config(tmp_path):
+    engines: list[_Engine] = []
+
+    def engine_factory(config_path: Path, permissions: Permissions) -> _Engine:
+        engines.append(_Engine(config_path, permissions))
+        return engines[-1]
+
+    ui = _ui(
+        _config(tmp_path, _LLM + "permissions:\n  mode: ask_all\n"),
+        engine_factory=engine_factory,
+    )
+    shown = await _type(ui, "Say hi", "/exit")
+
+    assert [engine.permissions.mode for engine in engines] == [Mode.ASK_ALL]
+    assert "ask_all" in shown  # the status bar
+
+
 async def test_skipped_permissions_are_shown_in_the_banner_and_status_bar(tmp_path):
     ui = _ui(
         _config(tmp_path, _LLM),
