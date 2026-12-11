@@ -30,7 +30,6 @@ Exception hierarchy:
             - [`PluginDependsOnInvalidExtensionDependencyError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginDependsOnInvalidExtensionDependencyError]
             - [`PluginDependencyCycleError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginDependencyCycleError]
             - [`ConflictingPluginLabelError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.ConflictingPluginLabelError]
-            - [`ExtensionDependencyNotRunningError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.ExtensionDependencyNotRunningError]
         - [`PluginUnloadingError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginUnloadingError]
             - [`PluginStopTimeoutError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginStopTimeoutError]
             - [`PluginTeardownError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginTeardownError]
@@ -354,17 +353,6 @@ class ConflictingPluginLabelError(
     """
 
     code = "CONFLICTING_PLUGIN_LABEL_ERROR"
-
-
-class ExtensionDependencyNotRunningError(
-    PluginDependencyError,
-    ext_excs.ExtensionDependencyNotRunningError,
-):
-    """Raised when a plugin dependency required by the plugin is present but not currently
-    running during plugin dependency resolution.
-    """
-
-    code = "EXTENSION_DEPENDENCY_NOT_RUNNING_ERROR"
 
 
 class PluginUnloadingError(PluginsServiceError):

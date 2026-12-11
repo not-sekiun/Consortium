@@ -29,7 +29,6 @@ Exception hierarchy:
             - [`AgentProfileDependsOnInvalidExtensionDependencyError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.AgentProfileDependsOnInvalidExtensionDependencyError]
             - [`AgentProfileDependencyCycleError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.AgentProfileDependencyCycleError]
             - [`ConflictingAgentProfileLabelError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.ConflictingAgentProfileLabelError]
-            - [`ExtensionDependencyNotRunningError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.ExtensionDependencyNotRunningError]
         - [`AgentProfileDiscoveryFileSystemError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.AgentProfileDiscoveryFileSystemError]
 
 The loading, dependency, and registry exceptions below carry no `__init__` of their own: they
@@ -351,17 +350,6 @@ class ConflictingAgentProfileLabelError(
     """
 
     code = "CONFLICTING_AGENT_PROFILE_LABEL_ERROR"
-
-
-class ExtensionDependencyNotRunningError(
-    AgentProfileDependencyError,
-    ext_excs.ExtensionDependencyNotRunningError,
-):
-    """Raised when an extension dependency required by the agent profile is present but not
-    currently running during agent profile dependency resolution.
-    """
-
-    code = "EXTENSION_DEPENDENCY_NOT_RUNNING_ERROR"
 
 
 class AgentProfileDiscoveryFileSystemError(

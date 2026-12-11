@@ -29,7 +29,6 @@ Exception hierarchy:
             - [`ListenerProfileDependsOnInvalidExtensionDependencyError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.ListenerProfileDependsOnInvalidExtensionDependencyError]
             - [`ListenerProfileDependencyCycleError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.ListenerProfileDependencyCycleError]
             - [`ConflictingListenerProfileLabelError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.ConflictingListenerProfileLabelError]
-            - [`ExtensionDependencyNotRunningError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.ExtensionDependencyNotRunningError]
         - [`ListenerProfileDiscoveryFileSystemError`][consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions.ListenerProfileDiscoveryFileSystemError]
 
 The loading, dependency, and registry exceptions below carry no `__init__` of their own: they
@@ -351,17 +350,6 @@ class ConflictingListenerProfileLabelError(
     """
 
     code = "CONFLICTING_LISTENER_PROFILE_LABEL_ERROR"
-
-
-class ExtensionDependencyNotRunningError(
-    ListenerProfileDependencyError,
-    ext_excs.ExtensionDependencyNotRunningError,
-):
-    """Raised when an extension dependency required by the listener profile is present but not
-    currently running during listener profile dependency resolution.
-    """
-
-    code = "EXTENSION_DEPENDENCY_NOT_RUNNING_ERROR"
 
 
 class ListenerProfileDiscoveryFileSystemError(
