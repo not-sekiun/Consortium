@@ -257,6 +257,39 @@ async def test_framework_plugins_load_the_enabled_plugins_in_the_directory(
     assert [plugin.label for plugin in service.get_all_plugins()] == [_VALID_LABEL]
 
 
+async def test_framework_plugins_skip_cycles_and_repeated_labels_and_load_the_rest(
+    tmp_plugins_service, plugins_directory
+):
+    def depends_on(*labels: str) -> str:
+        return f"    extension_dependencies = {set(labels)!r}\n"
+
+    _write_plugin(plugins_directory / "a", "tests.a", depends_on("tests.b"))
+    _write_plugin(plugins_directory / "b", "tests.b", depends_on("tests.a"))
+    _write_plugin(
+        plugins_directory / "on_cycle", "tests.on_cycle", depends_on("tests.a")
+    )
+    _write_plugin(plugins_directory / "twin_1", "tests.twin")
+    _write_plugin(plugins_directory / "twin_2", "tests.twin")
+    _write_plugin(plugins_directory / "base", "tests.base")
+    _write_plugin(
+        plugins_directory / "on_base", "tests.on_base", depends_on("tests.base")
+    )
+    errors: list[str] = []
+    sink_id = logger.add(lambda message: errors.append(str(message)), level="ERROR")
+    try:
+        await tmp_plugins_service.load_framework_plugins()
+    finally:
+        logger.remove(sink_id)
+
+    assert sorted(plugin.label for plugin in tmp_plugins_service.get_all_plugins()) == [
+        "tests.base",
+        "tests.on_base",
+    ]
+    assert any("'tests.a -> tests.b -> tests.a'" in error for error in errors)
+    assert any("'tests.b -> tests.a -> tests.b'" in error for error in errors)
+    assert sum("label 'tests.twin'" in error for error in errors) == 2
+
+
 async def test_reload_replaces_every_plugin_that_unloads_cleanly(
     tmp_plugins_service, plugins_directory
 ):

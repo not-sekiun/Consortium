@@ -27,6 +27,8 @@ Exception hierarchy:
             - [`ExtensionDependencyNotFoundError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.ExtensionDependencyNotFoundError]
             - [`IncompatibleExtensionDependencyVersionError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.IncompatibleExtensionDependencyVersionError]
             - [`EventHookDependsOnInvalidExtensionDependencyError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.EventHookDependsOnInvalidExtensionDependencyError]
+            - [`EventHookDependencyCycleError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.EventHookDependencyCycleError]
+            - [`ConflictingEventHookLabelError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.ConflictingEventHookLabelError]
             - [`ExtensionDependencyNotRunningError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.ExtensionDependencyNotRunningError]
         - [`EventHookOperationError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.EventHookOperationError]
             - [`EventHookSetupError`][consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions.EventHookSetupError]
@@ -329,6 +331,28 @@ class EventHookDependsOnInvalidExtensionDependencyError(
     """
 
     code = "EVENT_HOOK_DEPENDS_ON_INVALID_EXTENSION_DEPENDENCY_ERROR"
+
+
+class EventHookDependencyCycleError(
+    EventHookDependencyError,
+    ext_excs.ExtensionDependencyCycleError,
+):
+    """Raised when an event hook is part of a dependency cycle during event hook
+    dependency resolution.
+    """
+
+    code = "EVENT_HOOK_DEPENDENCY_CYCLE_ERROR"
+
+
+class ConflictingEventHookLabelError(
+    EventHookDependencyError,
+    ext_excs.ConflictingExtensionLabelError,
+):
+    """Raised during event hook dependency resolution when an event hook's label is also
+    used by another event hook in the same load or by one that is already loaded.
+    """
+
+    code = "CONFLICTING_EVENT_HOOK_LABEL_ERROR"
 
 
 class ExtensionDependencyNotRunningError(

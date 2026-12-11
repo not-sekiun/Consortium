@@ -27,6 +27,8 @@ Exception hierarchy:
             - [`ExtensionDependencyNotFoundError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.ExtensionDependencyNotFoundError]
             - [`IncompatibleExtensionDependencyVersionError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.IncompatibleExtensionDependencyVersionError]
             - [`AgentProfileDependsOnInvalidExtensionDependencyError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.AgentProfileDependsOnInvalidExtensionDependencyError]
+            - [`AgentProfileDependencyCycleError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.AgentProfileDependencyCycleError]
+            - [`ConflictingAgentProfileLabelError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.ConflictingAgentProfileLabelError]
             - [`ExtensionDependencyNotRunningError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.ExtensionDependencyNotRunningError]
         - [`AgentProfileDiscoveryFileSystemError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.AgentProfileDiscoveryFileSystemError]
 
@@ -327,6 +329,28 @@ class AgentProfileDependsOnInvalidExtensionDependencyError(
     """
 
     code = "AGENT_PROFILE_DEPENDS_ON_INVALID_EXTENSION_DEPENDENCY_ERROR"
+
+
+class AgentProfileDependencyCycleError(
+    AgentProfileDependencyError,
+    ext_excs.ExtensionDependencyCycleError,
+):
+    """Raised when an agent profile is part of a dependency cycle during agent profile
+    dependency resolution.
+    """
+
+    code = "AGENT_PROFILE_DEPENDENCY_CYCLE_ERROR"
+
+
+class ConflictingAgentProfileLabelError(
+    AgentProfileDependencyError,
+    ext_excs.ConflictingExtensionLabelError,
+):
+    """Raised during agent profile dependency resolution when an agent profile's label is also
+    used by another agent profile in the same load or by one that is already loaded.
+    """
+
+    code = "CONFLICTING_AGENT_PROFILE_LABEL_ERROR"
 
 
 class ExtensionDependencyNotRunningError(

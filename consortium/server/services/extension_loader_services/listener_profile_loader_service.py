@@ -11,6 +11,7 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     ExtensionLoadingError,
 )
 from consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions import (
+    ConflictingListenerProfileLabelError,
     DuplicateListenerProfileLabelError,
     ExtensionDependencyNotFoundError,
     IncompatibleExtensionDependencyVersionError,
@@ -22,6 +23,7 @@ from consortium.server.exceptions.service_exceptions.listener_profiles_service_e
     InvalidListenerProfilePyProjectFileDependencyError,
     InvalidListenerProfilePyProjectFileTOMLError,
     ListenerProfileAlreadyRegisteredError,
+    ListenerProfileDependencyCycleError,
     ListenerProfileDependsOnInvalidExtensionDependencyError,
     ListenerProfileEntryPointModuleNotFoundError,
     ListenerProfileInterfaceError,
@@ -62,6 +64,8 @@ class ListenerProfileLoaderService(ExtensionLoaderService[BaseListenerTemplate])
         extension_dependency_not_found=ExtensionDependencyNotFoundError,
         incompatible_extension_dependency_version=IncompatibleExtensionDependencyVersionError,
         depends_on_invalid_extension_dependency=ListenerProfileDependsOnInvalidExtensionDependencyError,
+        dependency_cycle=ListenerProfileDependencyCycleError,
+        conflicting_label=ConflictingListenerProfileLabelError,
         not_found=ListenerProfileNotFoundError,
         already_registered=ListenerProfileAlreadyRegisteredError,
         duplicate_label=DuplicateListenerProfileLabelError,
