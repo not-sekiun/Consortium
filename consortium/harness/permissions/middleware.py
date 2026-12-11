@@ -20,12 +20,14 @@ from langchain.agents.middleware import (
 from langchain.messages import AIMessage, ToolCall, ToolMessage
 from langgraph.types import Command
 
+from consortium.harness.permissions.audit import AuditLog
 from consortium.harness.permissions.policy import (
     Decision,
     Permissions,
     ToolPolicy,
     Verdict,
     args_key,
+    decide,
 )
 
 type ToolCallHandler = Callable[[ToolCallRequest], ToolMessage | Command[Any]]
@@ -43,6 +45,8 @@ class PermissionCheck:
         self.permissions = permissions
         self._lock = threading.Lock()
         self._asked: dict[tuple[str | None, str, str], Verdict] = {}
+        # The first verdict each call id got, and the arguments it had then.
+        self._first: dict[str, tuple[str, Verdict]] = {}
 
     def check(self, tool: str, args: Mapping[str, Any]) -> Verdict:
         """The verdict now, for this call."""
@@ -62,12 +66,24 @@ class PermissionCheck:
                 verdict = self._asked[key] = self.check(
                     tool_call["name"], tool_call["args"]
                 )
+                call_id = tool_call.get("id")
+                if call_id:
+                    self._first.setdefault(call_id, (key[2], verdict))
             return verdict
+
+    def first_verdict(self, call_id: str | None) -> tuple[str, Verdict] | None:
+        """The arguments (as `args_key`) and verdict a call had when the model made
+        it, if this turn has seen it."""
+        if not call_id:
+            return None
+        with self._lock:
+            return self._first.get(call_id)
 
     def forget(self) -> None:
         """Start a new turn: verdicts given to earlier calls are not kept."""
         with self._lock:
             self._asked.clear()
+            self._first.clear()
 
 
 class PermissionGate(AgentMiddleware):
@@ -79,9 +95,10 @@ class PermissionGate(AgentMiddleware):
     edit twice, or leave a call without a result.
     """
 
-    def __init__(self, check: PermissionCheck) -> None:
+    def __init__(self, check: PermissionCheck, audit: AuditLog | None = None) -> None:
         super().__init__()
         self._check = check
+        self._audit = AuditLog(None) if audit is None else audit
 
     def after_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
         # `create_agent` runs `after_model` hooks in reverse order, so this runs
@@ -91,7 +108,14 @@ class PermissionGate(AgentMiddleware):
         )
         if message is None or not message.tool_calls:
             return None
-        seen: set[str] = set()
+        # Unique across the conversation, not just this message: the audit log and
+        # the per-turn verdicts tell calls apart by id.
+        seen = {
+            tool_call.get("id") or ""
+            for earlier in state["messages"]
+            if isinstance(earlier, AIMessage) and earlier is not message
+            for tool_call in earlier.tool_calls
+        }
         tool_calls: list[ToolCall] = []
         for tool_call in message.tool_calls:
             call_id = tool_call.get("id")
@@ -118,22 +142,65 @@ class PermissionGate(AgentMiddleware):
 
     def _refusal(self, tool_call: ToolCall) -> ToolMessage | None:
         verdict = self._check.check(tool_call["name"], tool_call["args"])
-        if verdict.decision is not Decision.DENY:
-            return None
-        return ToolMessage(
-            content=(
+        logged = self._record(tool_call, verdict)
+        if verdict.decision is Decision.DENY:
+            return _refused(
+                tool_call,
                 "The harness permission policy refused this call: "
                 f"{verdict.classification.reason} The tool was not run. Do not retry "
-                "this call."
-            ),
-            name=tool_call["name"],
-            tool_call_id=tool_call["id"],
-            status="error",
+                "this call.",
+            )
+        # No call runs without a record of it.
+        if not logged:
+            return _refused(
+                tool_call,
+                "The harness could not write this call to its permission audit log, "
+                "so the tool was not run.",
+            )
+        return None
+
+    def _record(self, tool_call: ToolCall, verdict: Verdict) -> bool:
+        """Write the call to the audit log, with what let it run or refused it."""
+        first = self._check.first_verdict(tool_call.get("id"))
+        reviewed = first is not None and first[1].decision is Decision.ASK
+        permissions = self._check.permissions
+        risk = verdict.classification.risk
+        if verdict.decision is Decision.DENY:
+            decided_by = "policy"
+        elif reviewed:
+            decided_by = "reviewer"
+        elif verdict.approved_for_session:
+            decided_by = "session_approval"
+        elif (
+            permissions.bypass
+            and decide(risk, permissions.mode, bypass=False) is not Decision.ALLOW
+        ):
+            decided_by = "bypass_flag"
+        else:
+            decided_by = "policy"
+        return self._audit.call(
+            call_id=tool_call.get("id"),
+            tool=tool_call["name"],
+            args=tool_call["args"],
+            classification=verdict.classification,
+            permissions=permissions,
+            outcome="refused" if verdict.decision is Decision.DENY else "allowed",
+            decided_by=decided_by,
+            edited=first is not None and first[0] != args_key(tool_call["args"]),
         )
 
 
+def _refused(tool_call: ToolCall, reason: str) -> ToolMessage:
+    return ToolMessage(
+        content=reason,
+        name=tool_call["name"],
+        tool_call_id=tool_call["id"],
+        status="error",
+    )
+
+
 def permission_middleware(
-    check: PermissionCheck, tool_names: Iterable[str]
+    check: PermissionCheck, tool_names: Iterable[str], audit: AuditLog | None = None
 ) -> list[AgentMiddleware]:
     """The middleware to give `create_agent`, in this order: review, then the gate."""
 
@@ -153,4 +220,4 @@ def permission_middleware(
             for name in tool_names
         }
     )
-    return [review, PermissionGate(check)]
+    return [review, PermissionGate(check, audit)]

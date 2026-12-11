@@ -6,20 +6,21 @@ from uuid import uuid4
 
 from langchain.agents import create_agent
 from langchain.agents.middleware.human_in_the_loop import Decision as HITLDecision
-from langchain.messages import AnyMessage, HumanMessage
+from langchain.messages import AIMessage, AnyMessage, HumanMessage
 from langchain.tools import BaseTool
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command, GraphOutput, Interrupt
 
-from consortium.harness.config import load_config
+from consortium.harness.config import HarnessConfig, load_config
 from consortium.harness.exceptions import AgentRunError
 from consortium.harness.load_model import load_model
+from consortium.harness.permissions.audit import AuditLog
 from consortium.harness.permissions.middleware import (
     PermissionCheck,
     permission_middleware,
 )
-from consortium.harness.permissions.policy import Permissions
+from consortium.harness.permissions.policy import Decision, Permissions
 from consortium.harness.permissions.review import (
     Approve,
     Edit,
@@ -59,6 +60,7 @@ class Engine:
         )
         rules = compile_rules(config.permissions.rules, self.tools)
         self._check = PermissionCheck(tool_policy(self.tools, rules), self.permissions)
+        self.audit = AuditLog(_audit_directory(config, Path(config_path)))
         # Pausing for a review needs a checkpointer; each turn has its own thread in
         # it, deleted when the turn ends. The conversation is kept in `_history`.
         self._checkpointer = InMemorySaver()
@@ -66,7 +68,7 @@ class Engine:
             model=self.model,
             tools=self.tools,
             middleware=permission_middleware(
-                self._check, (tool.name for tool in self.tools)
+                self._check, (tool.name for tool in self.tools), self.audit
             ),
             checkpointer=self._checkpointer,
         )
@@ -96,7 +98,8 @@ class Engine:
                 if not output.interrupts:
                     break
                 (interrupt,) = output.interrupts
-                decisions = await self._review(interrupt, reviewer)
+                call_ids = await self._reviewed_call_ids(config)
+                decisions = await self._review(interrupt, reviewer, call_ids)
                 request = Command(resume={"decisions": decisions})
         finally:
             self._checkpointer.delete_thread(thread_id)
@@ -118,12 +121,40 @@ class Engine:
                 "model is installed."
             ) from exc
 
+    async def _reviewed_call_ids(self, config: RunnableConfig) -> list[str | None]:
+        """The ids of the calls waiting for review, in the order they are reviewed.
+
+        The review lists calls without their ids; they are the calls in the model's
+        last message that were asked about, in order, as LangChain picks them: it
+        only asks about the calls to tools it has.
+        """
+        names = {tool.name for tool in self.tools}
+        state = await self.agent.aget_state(config)
+        message = next(
+            (m for m in reversed(state.values["messages"]) if isinstance(m, AIMessage)),
+            None,
+        )
+        if message is None:
+            return []
+        return [
+            tool_call.get("id")
+            for tool_call in message.tool_calls
+            if tool_call["name"] in names
+            and self._check.verdict_for(tool_call).decision is Decision.ASK
+        ]
+
     async def _review(
-        self, interrupt: Interrupt, reviewer: Reviewer
+        self,
+        interrupt: Interrupt,
+        reviewer: Reviewer,
+        call_ids: Sequence[str | None] = (),
     ) -> list[HITLDecision]:
         decisions: list[HITLDecision] = []
         approved_for_session: list[ReviewItem] = []
-        for action in interrupt.value["action_requests"]:
+        actions = interrupt.value["action_requests"]
+        if len(call_ids) != len(actions):
+            call_ids = [None] * len(actions)
+        for action, call_id in zip(actions, call_ids, strict=True):
             name, args = action["name"], action["args"]
             item = ReviewItem(
                 tool=name,
@@ -134,12 +165,35 @@ class Engine:
             decision = await reviewer(item)
             if isinstance(decision, Approve) and decision.for_session:
                 approved_for_session.append(item)
+            self._record_review(call_id, item, decision)
             decisions.append(self._decision(item, decision))
         # Only once every call is reviewed: a review cancelled partway through must
         # not leave approvals behind for later turns.
         for item in approved_for_session:
             self.permissions.approve_for_session(item.tool, item.args)
         return decisions
+
+    def _record_review(
+        self, call_id: str | None, item: ReviewItem, decision: ReviewDecision
+    ) -> None:
+        match decision:
+            case Approve(for_session=True):
+                answer, edited, message = "approve_for_session", None, ""
+            case Approve():
+                answer, edited, message = "approve", None, ""
+            case Edit(args=args):
+                answer, edited, message = "edit", args, ""
+            case Reject(reason=reason):
+                answer, edited, message = "reject", None, reason
+        self.audit.review(
+            call_id=call_id,
+            tool=item.tool,
+            args=item.args,
+            classification=item.classification,
+            answer=answer,
+            edited_args=edited,
+            message=message,
+        )
 
     def _decision(self, item: ReviewItem, decision: ReviewDecision) -> HITLDecision:
         match decision:
@@ -154,3 +208,9 @@ class Engine:
                 return {"type": "reject", "message": reason}
             case _:
                 return {"type": "reject"}
+
+
+def _audit_directory(config: HarnessConfig, config_path: Path) -> Path | None:
+    if config.permissions.audit_log is None:
+        return None
+    return config_path.parent / config.permissions.audit_log
