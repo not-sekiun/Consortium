@@ -6,6 +6,7 @@ from fastapi import APIRouter
 from pydantic import SecretStr
 
 from consortium.api.models.enums import EventType, State
+from consortium.framework.plugins import BasePlugin
 from consortium.server import server as server_module
 from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
     AppConfigurationFrozenError,
@@ -338,3 +339,124 @@ async def test_a_hung_event_handler_delays_shutdown_once(server, monkeypatch):
     # Given up on before the plugins tear down, and not waited for again before the
     # event hooks do.
     assert server._logger.warning.call_count == 1
+
+
+class _ParkedPlugin(BasePlugin):
+    label = "tests.server.parked_plugin"
+    name = "Parked plugin"
+    description = "Runs until it is stopped."
+    version = "0.1.0"
+    compatible_framework_version = ">=0.1.0a1"
+    authors = {"test"}
+    autostart = False
+
+    async def on_running(self):
+        await self.stop_event.wait()
+
+
+@pytest.mark.anyio
+async def test_shutdown_stops_a_plugin_whose_run_loop_has_not_begun(server):
+    server, services = server
+    plugin = _ParkedPlugin()
+    services.plugins_service.register_plugin(plugin=plugin)
+    # `start` returns as soon as the run loop is scheduled, before it reaches RUNNING.
+    await plugin.start()
+    assert plugin.status.state == State.STARTED
+
+    await server._server_shutdown_procedure()
+
+    assert plugin.status.state == State.STOPPED
+
+
+def _starting_extension(name, steps):
+    """A stand-in that is still starting, and reaches RUNNING once its start is waited for."""
+    extension = MagicMock(name=name)
+    extension.status.state = State.STARTED
+
+    async def wait_until_started():
+        steps.append(f"wait {name}")
+        extension.status.state = State.RUNNING
+
+    extension.wait_until_started = wait_until_started
+    extension.on_teardown = AsyncMock()
+    return extension
+
+
+@pytest.mark.anyio
+async def test_shutdown_waits_for_every_starting_component_then_stops_it(
+    server, monkeypatch
+):
+    server, services = server
+    steps = []
+    listener = _starting_extension("listener", steps)
+    generator = _starting_extension("generator", steps)
+    plugin = _starting_extension("plugin", steps)
+    monkeypatch.setattr(
+        services.listeners_service, "get_all_listeners", lambda: [listener]
+    )
+    monkeypatch.setattr(
+        services.listeners_service,
+        "stop_listener_by_listener_id",
+        AsyncMock(side_effect=lambda **kwargs: steps.append("stop listener")),
+    )
+    monkeypatch.setattr(
+        services.agent_generators_service,
+        "get_all_agent_generators",
+        lambda: [generator],
+    )
+    monkeypatch.setattr(
+        services.agent_generators_service,
+        "stop_agent_generator_by_agent_generator_id",
+        AsyncMock(side_effect=lambda **kwargs: steps.append("stop generator")),
+    )
+    monkeypatch.setattr(services.plugins_service, "get_all_plugins", lambda: [plugin])
+    monkeypatch.setattr(
+        services.plugins_service,
+        "stop_plugin_by_plugin_id",
+        AsyncMock(side_effect=lambda **kwargs: steps.append("stop plugin")),
+    )
+
+    await server._server_shutdown_procedure()
+
+    assert steps == [
+        "wait listener",
+        "stop listener",
+        "wait generator",
+        "stop generator",
+        "wait plugin",
+        "stop plugin",
+    ]
+
+
+@pytest.mark.anyio
+async def test_a_start_that_hangs_does_not_stall_shutdown(server, monkeypatch):
+    server, services = server
+    monkeypatch.setattr(server_module, "_PENDING_START_TIMEOUT_SECONDS", 0.05)
+    release = asyncio.Event()
+
+    class _HangingPlugin(_ParkedPlugin):
+        label = "tests.server.hanging_plugin"
+
+        async def on_started(self):
+            await release.wait()
+
+    plugin = _HangingPlugin()
+    services.plugins_service.register_plugin(plugin=plugin)
+    start = asyncio.create_task(plugin.start())
+    await asyncio.sleep(0)
+    assert plugin.status.state == State.STARTED
+    warnings = []
+    sink_id = server_module.logger.add(
+        lambda message: warnings.append(str(message)), level="WARNING"
+    )
+    try:
+        async with asyncio.timeout(5):
+            await server._server_shutdown_procedure()
+    finally:
+        server_module.logger.remove(sink_id)
+        release.set()
+        await start
+        await plugin.wait_until_started()
+        await plugin.stop()
+
+    assert any("was still starting after 0.05 seconds" in w for w in warnings)

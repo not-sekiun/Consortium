@@ -6,6 +6,7 @@ from pydantic import SecretStr
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from consortium.api.models.enums import EventType, State
+from consortium.framework._core.components import ComponentLifeCycle
 from consortium.server.api import (
     agent_generators_api,
     agent_templates_api,
@@ -48,6 +49,9 @@ from consortium.server.utils import (
 # How long shutdown waits for the events already emitted to reach their handlers before
 # it tears down the extensions that handle them.
 _PENDING_EVENTS_TIMEOUT_SECONDS = 5.0
+# How long shutdown waits for a listener, agent generator or plugin that is still
+# starting to finish starting, so that it can be stopped.
+_PENDING_START_TIMEOUT_SECONDS = 5.0
 
 
 class Server:
@@ -144,6 +148,7 @@ class Server:
         self._logger.info("Stopping all running listeners...")
         # Gracefully stop all running listeners.
         for listener in self._services.listeners_service.get_all_listeners():
+            await self._wait_for_pending_start(listener)
             if listener.status.state == State.RUNNING:
                 try:
                     await self._services.listeners_service.stop_listener_by_listener_id(
@@ -171,6 +176,7 @@ class Server:
         for (
             agent_generator
         ) in self._services.agent_generators_service.get_all_agent_generators():
+            await self._wait_for_pending_start(agent_generator)
             if agent_generator.status.state == State.RUNNING:
                 try:
                     await self._services.agent_generators_service.stop_agent_generator_by_agent_generator_id(
@@ -196,6 +202,7 @@ class Server:
         # Gracefully stop all running plugins.
         self._logger.info("Stopping all running plugins...")
         for plugin in self._services.plugins_service.get_all_plugins():
+            await self._wait_for_pending_start(plugin)
             if plugin.status.state == State.RUNNING:
                 try:
                     await self._services.plugins_service.stop_plugin_by_plugin_id(
@@ -271,6 +278,23 @@ class Server:
             self._logger.opt(exception=exc).error("Failed to stop the database")
 
         self._status = ServerStatus.STOPPED
+
+    async def _wait_for_pending_start(self, component: ComponentLifeCycle) -> None:
+        # A component that is still starting (its `on_started` is running, or its run
+        # loop has not reached RUNNING yet) cannot be stopped. Wait for the start to
+        # finish, so that it is stopped like any running component, but not forever: a
+        # component whose start hangs is left as it is.
+        if component.status.state is not State.STARTED:
+            return
+        try:
+            async with asyncio.timeout(_PENDING_START_TIMEOUT_SECONDS):
+                await component.wait_until_started()
+        except TimeoutError:
+            self._logger.warning(
+                "- {} was still starting after {} seconds and is not stopped.",
+                component,
+                _PENDING_START_TIMEOUT_SECONDS,
+            )
 
     async def _wait_for_pending_events(
         self, abandoned_event_tasks: set[asyncio.Task]
