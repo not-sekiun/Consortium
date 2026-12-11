@@ -25,17 +25,17 @@ anything else transitions the listener straight to `FATAL` and calls `on_fatal()
 instead. Let genuinely unexpected exceptions bubble up as fatal so they stand out
 clearly in the logs.
 
-## on_fatal and ComponentLifeCyclePhase
+## on_fatal and RunnableLifeCyclePhase
 
 Any unhandled exception that escapes `on_started()`, `on_running()`, `on_stopped()`, or
 `on_cancelled()` calls `on_fatal()`. The `phase` argument identifies which
 lifecycle phase the exception came from:
 
 ```python
-from consortium.framework._core.components import ComponentLifeCyclePhase
+from consortium.framework._core.runnables import RunnableLifeCyclePhase
 
 
-async def on_fatal(self, exc: Exception, phase: ComponentLifeCyclePhase) -> None:
+async def on_fatal(self, exc: Exception, phase: RunnableLifeCyclePhase) -> None:
     # The default logs the full traceback. Override to add a monitoring webhook
     # call, send an alert, or attempt some form of recovery.
     self.logger.error(
@@ -46,7 +46,7 @@ async def on_fatal(self, exc: Exception, phase: ComponentLifeCyclePhase) -> None
     )
 ```
 
-The values of `ComponentLifeCyclePhase` are `START`, `RUNNING`, `STOP`, `CANCEL`,
+The values of `RunnableLifeCyclePhase` are `START`, `RUNNING`, `STOP`, `CANCEL`,
 and `ERROR` (fatal during `on_errored`). The default `on_fatal` from `BaseListener` logs
 the full traceback; override it only when you need behaviour beyond logging.
 

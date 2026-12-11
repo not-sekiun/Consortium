@@ -245,7 +245,7 @@ class AgentGeneratorsService:
         )
         if agent_generator.status.state == State.RUNNING:
             raise AgentGeneratorAlreadyRunningError(
-                component_str=str(agent_generator),
+                runnable_str=str(agent_generator),
             )
 
         removed_agent_generator = self._agent_generators.pop(
@@ -325,7 +325,7 @@ class AgentGeneratorsService:
             # reflected in the agent generator.
             if agent_generator.status.state == State.RUNNING:
                 raise AgentGeneratorAlreadyRunningError(
-                    component_str=str(agent_generator),
+                    runnable_str=str(agent_generator),
                 )
 
             # Fill in any missing parameters with values from the existing set of

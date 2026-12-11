@@ -163,7 +163,7 @@ class AgentCapabilityFatalError(AgentCapabilitiesFrameworkError):
     """Raised when an unexpected exception escapes an agent capability's hooks or its
     execution infrastructure, terminating the task fatally.
 
-    This is the agent capability analogue of `ComponentFatalError`. Unlike
+    This is the agent capability analogue of `RunnableFatalError`. Unlike
     `AgentCapabilityLaunchError` and `AgentCapabilityExecutionError`, which report the
     capability's deliberate, typed failure paths, this reports an unhandled exception that
     escaped `on_launch`, message dispatch, or `on_execute`. The `phase` identifies which of

@@ -1,13 +1,13 @@
 from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
-    ComponentAlreadyRunningError,
-    ComponentFatalError,
-    ComponentNotRunningError,
-    ComponentOperationError,
-    ComponentRuntimeError,
-    ComponentStartError,
-    ComponentStateError,
-    ComponentStopError,
     ExtensionsFrameworkError,
+    RunnableAlreadyRunningError,
+    RunnableFatalError,
+    RunnableNotRunningError,
+    RunnableOperationError,
+    RunnableRuntimeError,
+    RunnableStartError,
+    RunnableStateError,
+    RunnableStopError,
 )
 
 
@@ -22,7 +22,7 @@ class ListenersFrameworkError(
 
 
 class ListenerOperationError(
-    ComponentOperationError,
+    RunnableOperationError,
     ListenersFrameworkError,
 ):
     """Base exception for all errors that occur during the operation of a particular
@@ -32,13 +32,13 @@ class ListenerOperationError(
     code = "LISTENER_OPERATION_ERROR"
 
 
-class ListenerStartError(ComponentStartError, ListenerOperationError):
+class ListenerStartError(RunnableStartError, ListenerOperationError):
     """Raised when a listener fails to start during listener operation."""
 
     code = "LISTENER_START_ERROR"
 
 
-class ListenerRuntimeError(ComponentRuntimeError, ListenerOperationError):
+class ListenerRuntimeError(RunnableRuntimeError, ListenerOperationError):
     """Raised when a listener encounters an unhandled error at runtime during listener
     operation.
     """
@@ -46,13 +46,13 @@ class ListenerRuntimeError(ComponentRuntimeError, ListenerOperationError):
     code = "LISTENER_RUNTIME_ERROR"
 
 
-class ListenerStopError(ComponentStopError, ListenerOperationError):
+class ListenerStopError(RunnableStopError, ListenerOperationError):
     """Raised when a listener fails to stop during listener operation."""
 
     code = "LISTENER_STOP_ERROR"
 
 
-class ListenerFatalError(ComponentFatalError, ListenerOperationError):
+class ListenerFatalError(RunnableFatalError, ListenerOperationError):
     """Raised when an unhandled exception escapes one of a listener's life cycle hooks,
     terminating the listener fatally during listener operation.
     """
@@ -61,7 +61,7 @@ class ListenerFatalError(ComponentFatalError, ListenerOperationError):
 
 
 class ListenerStateError(
-    ComponentStateError,
+    RunnableStateError,
     ListenersFrameworkError,
 ):
     """Base exception for all errors that occur due to invalid listener status during
@@ -72,7 +72,7 @@ class ListenerStateError(
 
 
 class ListenerNotRunningError(
-    ComponentNotRunningError,
+    RunnableNotRunningError,
     ListenerStateError,
 ):
     """Raised when an operation is attempted on a listener that requires the listener to
@@ -83,7 +83,7 @@ class ListenerNotRunningError(
 
 
 class ListenerAlreadyRunningError(
-    ComponentAlreadyRunningError,
+    RunnableAlreadyRunningError,
     ListenerStateError,
 ):
     """Raised when an operation is attempted on a listener that requires the listener to

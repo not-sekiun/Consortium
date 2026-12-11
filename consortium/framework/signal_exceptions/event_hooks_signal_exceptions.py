@@ -3,8 +3,8 @@ from consortium.framework.signal_exceptions.base_signal_exception import (
 )
 
 
-# Event hooks don't share the component lifecycle with listeners, plugins or agent
-# generators, so they cannot properly make use of the component lifecycle's class of
+# Event hooks don't share the runnable lifecycle with listeners, plugins or agent
+# generators, so they cannot properly make use of the runnable lifecycle's class of
 # framework errors. Therefore, we define their own set of exceptions to be raised and
 # handled by the event hook registry service
 class EventHookSetupError(BaseSignalException):

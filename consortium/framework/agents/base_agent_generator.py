@@ -7,12 +7,6 @@ from typing import TYPE_CHECKING, Any, final, get_type_hints
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
-from consortium.framework._core.components import (
-    ComponentLifeCycle,
-    ComponentLifeCycleExceptions,
-    ComponentLifeCyclePhase,
-    State,
-)
 from consortium.framework._core.event_logging.event_log import EventLog
 from consortium.framework._core.event_logging.event_logger import EventLogger
 from consortium.framework._core.extensions import (
@@ -37,7 +31,13 @@ from consortium.framework._core.framework_exceptions.agent_generators_framework_
     MissingAgentGeneratorConfigurationParameterError,
 )
 from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
-    ComponentNotRunningError,
+    RunnableNotRunningError,
+)
+from consortium.framework._core.runnables import (
+    RunnableLifeCycle,
+    RunnableLifeCycleExceptions,
+    RunnableLifeCyclePhase,
+    State,
 )
 from consortium.framework._core.utils import (
     resolve_extension_filepath,
@@ -45,7 +45,7 @@ from consortium.framework._core.utils import (
     utc_now,
 )
 from consortium.framework.signal_exceptions import (
-    _component_signal_exceptions as sig_excs,
+    _runnable_signal_exceptions as sig_excs,
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.utils import generate_random_human_readable_name
@@ -64,7 +64,7 @@ class _BaseAgentGeneratorBuildStepModel(BaseModel):
     description: str
 
 
-class BaseAgentGeneratorBuildStep(ExtensionServicesMixin, ComponentLifeCycle):
+class BaseAgentGeneratorBuildStep(ExtensionServicesMixin, RunnableLifeCycle):
     """A single step in an agent generator's build pipeline.
 
     Subclasses implement build() to perform one discrete stage of the agent creation
@@ -95,9 +95,9 @@ class BaseAgentGeneratorBuildStep(ExtensionServicesMixin, ComponentLifeCycle):
 
     # Only the runtime and fatal slots have a build step specific class, since those are
     # the two a build step failure actually reaches. The remaining slots keep the generic
-    # component errors, so a build step start or stop failure reports as a component
+    # runnable errors, so a build step start or stop failure reports as a runnable
     # exactly as it did before this set existed.
-    _component_life_cycle_exceptions = ComponentLifeCycleExceptions(
+    _runnable_life_cycle_exceptions = RunnableLifeCycleExceptions(
         runtime=AgentGeneratorBuildStepRuntimeError,
         fatal=AgentGeneratorBuildStepFatalError,
     )
@@ -265,7 +265,7 @@ class BaseAgentGeneratorBuildStep(ExtensionServicesMixin, ComponentLifeCycle):
     async def on_fatal(
         self,
         exc: Exception,
-        phase: ComponentLifeCyclePhase,
+        phase: RunnableLifeCyclePhase,
     ) -> None:
         """Hook invoked when an unrecoverable error occurs in the build step lifecycle.
 
@@ -275,11 +275,11 @@ class BaseAgentGeneratorBuildStep(ExtensionServicesMixin, ComponentLifeCycle):
                 during which the fatal error occurred.
         """
         phase_to_str_map = {
-            ComponentLifeCyclePhase.START: "starting",
-            ComponentLifeCyclePhase.RUNNING: "running",
-            ComponentLifeCyclePhase.STOP: "stopping",
-            ComponentLifeCyclePhase.CANCEL: "being cancelled",
-            ComponentLifeCyclePhase.ERROR: "handling a runtime error",
+            RunnableLifeCyclePhase.START: "starting",
+            RunnableLifeCyclePhase.RUNNING: "running",
+            RunnableLifeCyclePhase.STOP: "stopping",
+            RunnableLifeCyclePhase.CANCEL: "being cancelled",
+            RunnableLifeCyclePhase.ERROR: "handling a runtime error",
         }
         # Pass the exception object rather than a pre-rendered traceback string: it
         # reaches sinks as `record["exception"]`, so a registered sink can walk the
@@ -300,7 +300,7 @@ class BaseAgentGeneratorBuildStep(ExtensionServicesMixin, ComponentLifeCycle):
 
         This is the entry point called by BaseAgentGenerator during pipeline execution.
         It injects the shared environment, parameter set, and event logger before
-        starting the component lifecycle.
+        starting the runnable lifecycle.
 
         Args:
             parameters: Key-value configuration parameters forwarded from the generator.
@@ -369,7 +369,7 @@ class _BaseAgentGeneratorModel(BaseModel):
     agent_generator_build_steps: list[type[BaseAgentGeneratorBuildStep]]
 
 
-class BaseAgentGenerator(ExtensionServicesMixin, ComponentLifeCycle):
+class BaseAgentGenerator(ExtensionServicesMixin, RunnableLifeCycle):
     """Orchestrates a pipeline of build steps to produce a deployable agent payload.
 
     Subclasses declare a list of BaseAgentGeneratorBuildStep classes that are
@@ -406,9 +406,9 @@ class BaseAgentGenerator(ExtensionServicesMixin, ComponentLifeCycle):
     agent_generator_build_steps: list[type[BaseAgentGeneratorBuildStep]] = None
 
     # Raise agent generator errors directly from the shared lifecycle instead of raising
-    # generic component errors and remapping them here, which would format the message
+    # generic runnable errors and remapping them here, which would format the message
     # twice.
-    _component_life_cycle_exceptions = ComponentLifeCycleExceptions(
+    _runnable_life_cycle_exceptions = RunnableLifeCycleExceptions(
         start=AgentGeneratorStartError,
         stop=AgentGeneratorStopError,
         runtime=AgentGeneratorRuntimeError,
@@ -596,7 +596,7 @@ class BaseAgentGenerator(ExtensionServicesMixin, ComponentLifeCycle):
         This method is final and must not be overridden.
 
         Raises:
-            ComponentRuntimeError: If a build step enters an errored or fatal state.
+            RunnableRuntimeError: If a build step enters an errored or fatal state.
         """
         # Reset each build step before running them in case the agent generator is
         # started more than once.
@@ -641,15 +641,15 @@ class BaseAgentGenerator(ExtensionServicesMixin, ComponentLifeCycle):
 
             # Since we are in the agent generator's on_running() method to communicate
             # upwards that the agent generator failed we must throw a
-            # ComponentRuntimeError signalling error from consortium.framework.exceptions
-            # module. We can throw the generic ComponentRuntimeError because it will be
-            # caught and translated by the _construct_component_runtime_error_* methods
+            # RunnableRuntimeError signalling error from consortium.framework.exceptions
+            # module. We can throw the generic RunnableRuntimeError because it will be
+            # caught and translated by the _construct_runnable_runtime_error_* methods
             # in this class to the appropriate AgentGeneratorRuntimeError.
             # TODO: Allow a build step to error but not cut the pipeline out early with
             #  an exit_on_fail boolean on agent generator build steps, default to true
             #  and have it be opt in false
             if agent_generator_build_step.status.state in (State.ERRORED, State.FATAL):
-                raise sig_excs.ComponentRuntimeError(
+                raise sig_excs.RunnableRuntimeError(
                     message=f"The following agent generator build step(s) failed: {agent_generator_build_step}",
                     detail={
                         "errored_agent_generator_build_steps": [
@@ -695,7 +695,7 @@ class BaseAgentGenerator(ExtensionServicesMixin, ComponentLifeCycle):
     async def on_fatal(
         self,
         exc: Exception,
-        phase: ComponentLifeCyclePhase,
+        phase: RunnableLifeCyclePhase,
     ) -> None:
         """Hook invoked when an unrecoverable error occurs in the generator lifecycle.
 
@@ -705,11 +705,11 @@ class BaseAgentGenerator(ExtensionServicesMixin, ComponentLifeCycle):
                 during which the fatal error occurred.
         """
         phase_to_str_map = {
-            ComponentLifeCyclePhase.START: "starting",
-            ComponentLifeCyclePhase.RUNNING: "running",
-            ComponentLifeCyclePhase.STOP: "stopping",
-            ComponentLifeCyclePhase.CANCEL: "being cancelled",
-            ComponentLifeCyclePhase.ERROR: "handling a runtime error",
+            RunnableLifeCyclePhase.START: "starting",
+            RunnableLifeCyclePhase.RUNNING: "running",
+            RunnableLifeCyclePhase.STOP: "stopping",
+            RunnableLifeCyclePhase.CANCEL: "being cancelled",
+            RunnableLifeCyclePhase.ERROR: "handling a runtime error",
         }
         # Pass the exception object rather than a pre-rendered traceback string: it
         # reaches sinks as `record["exception"]`, so a registered sink can walk the
@@ -727,9 +727,9 @@ class BaseAgentGenerator(ExtensionServicesMixin, ComponentLifeCycle):
     # in _on_stop_committed() below. cancel() needs none: on_running() cancels the
     # running build step as the cancellation unwinds it.
     #
-    # Do NOT reintroduce a try/except in any of them to convert component errors into
+    # Do NOT reintroduce a try/except in any of them to convert runnable errors into
     # agent generator errors. The lifecycle already raises the agent generator errors
-    # directly via `_component_life_cycle_exceptions`; catching and re-raising would pass
+    # directly via `_runnable_life_cycle_exceptions`; catching and re-raising would pass
     # an already formatted message back through a second template and nest the prefix.
 
     async def start(self) -> None:
@@ -803,7 +803,7 @@ class BaseAgentGenerator(ExtensionServicesMixin, ComponentLifeCycle):
                 await build_step.stop()
         # It already finished on its own. Build steps cannot override on_stopped() or
         # on_cancelled(), so a live step's stop or cancel cannot be refused.
-        except ComponentNotRunningError:
+        except RunnableNotRunningError:
             pass
 
     def to_json(

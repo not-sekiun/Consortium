@@ -1,13 +1,13 @@
 from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
-    ComponentAlreadyRunningError,
-    ComponentFatalError,
-    ComponentNotRunningError,
-    ComponentOperationError,
-    ComponentRuntimeError,
-    ComponentStartError,
-    ComponentStateError,
-    ComponentStopError,
     ExtensionsFrameworkError,
+    RunnableAlreadyRunningError,
+    RunnableFatalError,
+    RunnableNotRunningError,
+    RunnableOperationError,
+    RunnableRuntimeError,
+    RunnableStartError,
+    RunnableStateError,
+    RunnableStopError,
 )
 
 
@@ -254,7 +254,7 @@ class EmptyAgentGeneratorBuildStepNameError(AgentGeneratorBuildStepConfiguration
 
 
 class AgentGeneratorOperationError(
-    ComponentOperationError,
+    RunnableOperationError,
     AgentGeneratorsFrameworkError,
 ):
     """Base exception for all errors that occur during the operation of a particular
@@ -264,13 +264,13 @@ class AgentGeneratorOperationError(
     code = "AGENT_GENERATOR_OPERATION_ERROR"
 
 
-class AgentGeneratorStartError(ComponentStartError, AgentGeneratorOperationError):
+class AgentGeneratorStartError(RunnableStartError, AgentGeneratorOperationError):
     """Raised when an agent generator fails to start during agent generator operation."""
 
     code = "AGENT_GENERATOR_START_ERROR"
 
 
-class AgentGeneratorRuntimeError(ComponentRuntimeError, AgentGeneratorOperationError):
+class AgentGeneratorRuntimeError(RunnableRuntimeError, AgentGeneratorOperationError):
     """Raised when an agent generator encounters an unhandled error at runtime during
     agent generator operation.
     """
@@ -279,7 +279,7 @@ class AgentGeneratorRuntimeError(ComponentRuntimeError, AgentGeneratorOperationE
 
 
 class AgentGeneratorBuildStepRuntimeError(
-    ComponentRuntimeError,
+    RunnableRuntimeError,
     AgentGeneratorOperationError,
 ):
     """Raised when an agent generator build step encounters an unhandled error at runtime
@@ -290,13 +290,13 @@ class AgentGeneratorBuildStepRuntimeError(
     _EXTENSION_TYPE = "agent generator build step"
 
 
-class AgentGeneratorStopError(ComponentStopError, AgentGeneratorOperationError):
+class AgentGeneratorStopError(RunnableStopError, AgentGeneratorOperationError):
     """Raised when an agent generator fails to stop during agent generator operation."""
 
     code = "AGENT_GENERATOR_STOP_ERROR"
 
 
-class AgentGeneratorFatalError(ComponentFatalError, AgentGeneratorOperationError):
+class AgentGeneratorFatalError(RunnableFatalError, AgentGeneratorOperationError):
     """Raised when an unhandled exception escapes one of an agent generator's life cycle
     hooks, terminating the agent generator fatally during agent generator operation.
     """
@@ -305,7 +305,7 @@ class AgentGeneratorFatalError(ComponentFatalError, AgentGeneratorOperationError
 
 
 class AgentGeneratorBuildStepFatalError(
-    ComponentFatalError,
+    RunnableFatalError,
     AgentGeneratorOperationError,
 ):
     """Raised when an unhandled exception escapes one of an agent generator build step's
@@ -317,7 +317,7 @@ class AgentGeneratorBuildStepFatalError(
 
 
 class AgentGeneratorStateError(
-    ComponentStateError,
+    RunnableStateError,
     AgentGeneratorsFrameworkError,
 ):
     """Base exception for all errors that occur due to invalid status transitions or
@@ -327,7 +327,7 @@ class AgentGeneratorStateError(
     code = "AGENT_GENERATOR_STATE_ERROR"
 
 
-class AgentGeneratorNotRunningError(ComponentNotRunningError, AgentGeneratorStateError):
+class AgentGeneratorNotRunningError(RunnableNotRunningError, AgentGeneratorStateError):
     """Raised when an operation is attempted on an agent generator that requires the agent
     generator to already be running but the agent generator is not running.
     """
@@ -336,7 +336,7 @@ class AgentGeneratorNotRunningError(ComponentNotRunningError, AgentGeneratorStat
 
 
 class AgentGeneratorAlreadyRunningError(
-    ComponentAlreadyRunningError,
+    RunnableAlreadyRunningError,
     AgentGeneratorStateError,
 ):
     """Raised when an operation is attempted on an agent generator that requires the agent

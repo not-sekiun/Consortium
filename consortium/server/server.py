@@ -6,7 +6,7 @@ from pydantic import SecretStr
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from consortium.api.models.enums import EventType, State
-from consortium.framework._core.components import ComponentLifeCycle
+from consortium.framework._core.runnables import RunnableLifeCycle
 from consortium.server.api import (
     agent_generators_api,
     agent_templates_api,
@@ -279,20 +279,20 @@ class Server:
 
         self._status = ServerStatus.STOPPED
 
-    async def _wait_for_pending_start(self, component: ComponentLifeCycle) -> None:
-        # A component that is still starting (its `on_started` is running, or its run
+    async def _wait_for_pending_start(self, runnable: RunnableLifeCycle) -> None:
+        # A runnable that is still starting (its `on_started` is running, or its run
         # loop has not reached RUNNING yet) cannot be stopped. Wait for the start to
-        # finish, so that it is stopped like any running component, but not forever: a
-        # component whose start hangs is left as it is.
-        if component.status.state is not State.STARTED:
+        # finish, so that it is stopped like any running runnable, but not forever: a
+        # runnable whose start hangs is left as it is.
+        if runnable.status.state is not State.STARTED:
             return
         try:
             async with asyncio.timeout(_PENDING_START_TIMEOUT_SECONDS):
-                await component.wait_until_started()
+                await runnable.wait_until_started()
         except TimeoutError:
             self._logger.warning(
                 "- {} was still starting after {} seconds and is not stopped.",
-                component,
+                runnable,
                 _PENDING_START_TIMEOUT_SECONDS,
             )
 

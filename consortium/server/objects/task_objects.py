@@ -13,7 +13,7 @@ from consortium.framework._core.utils import utc_now
 from consortium.server.models.logging_models import LoggerType
 
 
-# TODO: Find some way to subsume into Component Status, Component Status should be made
+# TODO: Find some way to subsume into Runnable Status, Runnable Status should be made
 #  more reusable across different objects this is some dogshit code
 class TaskStatus:
     _valid_state_transitions = {

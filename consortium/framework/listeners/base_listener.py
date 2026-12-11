@@ -6,11 +6,6 @@ from typing import TYPE_CHECKING, Any, get_type_hints
 from loguru import logger
 from pydantic import BaseModel, JsonValue, ValidationError
 
-from consortium.framework._core.components import (
-    ComponentLifeCycle,
-    ComponentLifeCycleExceptions,
-    ComponentLifeCyclePhase,
-)
 from consortium.framework._core.event_logging.event_log import EventLog
 from consortium.framework._core.event_logging.event_logger import EventLogger
 from consortium.framework._core.extensions import (
@@ -24,6 +19,11 @@ from consortium.framework._core.framework_exceptions.listeners_framework_excepti
     ListenerRuntimeError,
     ListenerStartError,
     ListenerStopError,
+)
+from consortium.framework._core.runnables import (
+    RunnableLifeCycle,
+    RunnableLifeCycleExceptions,
+    RunnableLifeCyclePhase,
 )
 from consortium.framework._core.utils import resolve_validation_error_parameter, utc_now
 from consortium.server.models.logging_models import LoggerType
@@ -45,7 +45,7 @@ class _BaseListenerParametersModel(BaseModel):
     parameters: dict[str, JsonValue]
 
 
-class BaseListener(ExtensionServicesMixin, ComponentLifeCycle):
+class BaseListener(ExtensionServicesMixin, RunnableLifeCycle):
     """Base class for implementing custom listeners in the Consortium framework.
 
     Listeners manage the complete lifecycle of connected agents, including registration,
@@ -84,8 +84,8 @@ class BaseListener(ExtensionServicesMixin, ComponentLifeCycle):
     creating_listener_template: BaseListenerTemplate
 
     # Raise listener errors directly from the shared lifecycle instead of raising generic
-    # component errors and remapping them here, which would format the message twice.
-    _component_life_cycle_exceptions = ComponentLifeCycleExceptions(
+    # runnable errors and remapping them here, which would format the message twice.
+    _runnable_life_cycle_exceptions = RunnableLifeCycleExceptions(
         start=ListenerStartError,
         stop=ListenerStopError,
         runtime=ListenerRuntimeError,
@@ -255,7 +255,7 @@ class BaseListener(ExtensionServicesMixin, ComponentLifeCycle):
     async def on_fatal(
         self,
         exc: Exception,
-        phase: ComponentLifeCyclePhase,
+        phase: RunnableLifeCyclePhase,
     ) -> None:
         """Called when an unhandled exception causes the listener to terminate fatally.
 
@@ -268,11 +268,11 @@ class BaseListener(ExtensionServicesMixin, ComponentLifeCycle):
                 occurred (starting, running, stopping, cancelling, or error handling).
         """
         phase_to_str_map = {
-            ComponentLifeCyclePhase.START: "starting",
-            ComponentLifeCyclePhase.RUNNING: "running",
-            ComponentLifeCyclePhase.STOP: "stopping",
-            ComponentLifeCyclePhase.CANCEL: "being cancelled",
-            ComponentLifeCyclePhase.ERROR: "handling a runtime error",
+            RunnableLifeCyclePhase.START: "starting",
+            RunnableLifeCyclePhase.RUNNING: "running",
+            RunnableLifeCyclePhase.STOP: "stopping",
+            RunnableLifeCyclePhase.CANCEL: "being cancelled",
+            RunnableLifeCyclePhase.ERROR: "handling a runtime error",
         }
         # Pass the exception object rather than a pre-rendered traceback string: it
         # reaches sinks as `record["exception"]`, so a registered sink can walk the
@@ -288,9 +288,9 @@ class BaseListener(ExtensionServicesMixin, ComponentLifeCycle):
     # follow the MRO, so the listener specific `Raises:` entries have to be physically
     # present on this class to be published.
     #
-    # Do NOT reintroduce a try/except here to convert component errors into listener
+    # Do NOT reintroduce a try/except here to convert runnable errors into listener
     # errors. The lifecycle already raises the listener errors directly via
-    # `_component_life_cycle_exceptions`; catching and re-raising would pass an already
+    # `_runnable_life_cycle_exceptions`; catching and re-raising would pass an already
     # formatted message back through a second template and nest the prefix.
 
     async def start(self) -> None:

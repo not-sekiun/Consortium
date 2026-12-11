@@ -55,12 +55,12 @@ _agent_generator_not_found_error = (
 )
 _agent_generator_already_running_error = api_excs.AgentGeneratorAlreadyRunningError.from_consortium_exception(
     consortium_exception=agent_generators_framework_exceptions.AgentGeneratorAlreadyRunningError(
-        component_str="<agent_generator_str>"
+        runnable_str="<agent_generator_str>"
     )
 )
 _agent_generator_not_running_error = api_excs.AgentGeneratorNotRunningError.from_consortium_exception(
     consortium_exception=agent_generators_framework_exceptions.AgentGeneratorNotRunningError(
-        component_str="<agent_generator_str>"
+        runnable_str="<agent_generator_str>"
     )
 )
 _invalid_uuid_error = InvalidUUIDError(

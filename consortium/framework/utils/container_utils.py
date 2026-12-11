@@ -5,9 +5,9 @@ import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
-from consortium.framework.signal_exceptions._component_signal_exceptions import (
-    ComponentRuntimeError,
-    ComponentStartError,
+from consortium.framework.signal_exceptions._runnable_signal_exceptions import (
+    RunnableRuntimeError,
+    RunnableStartError,
 )
 from consortium.framework.utils.path_utils import unique_path
 from consortium.framework.utils.shell_utils import run_command
@@ -16,20 +16,20 @@ _IMAGE_TAG_PREFIX = "consortium-builder"
 _DISALLOWED_IMAGE_TAG_CHARACTERS = re.compile(r"[^a-z0-9._-]")
 
 
-class ContainerRuntimeUnavailableError(ComponentStartError):
+class ContainerRuntimeUnavailableError(RunnableStartError):
     """Raised when no usable container runtime can be reached.
 
-    Subclasses ComponentStartError, so raising it from a component's start hook
+    Subclasses RunnableStartError, so raising it from a runnable's start hook
     aborts the start with a clean, client-facing error rather than an unhandled
     traceback.
     """
 
 
-class ContainerBuildError(ComponentRuntimeError):
+class ContainerBuildError(RunnableRuntimeError):
     """Raised when a containerized build fails.
 
-    Subclasses ComponentRuntimeError, so raising it from an agent generator build
-    step, a listener, or a plugin surfaces as that component's own runtime error
+    Subclasses RunnableRuntimeError, so raising it from an agent generator build
+    step, a listener, or a plugin surfaces as that runnable's own runtime error
     without the caller needing to catch and re-raise it.
     """
 
@@ -67,7 +67,7 @@ async def _run_or_raise(command: list[str], description: str) -> None:
 async def ensure_container_runtime_available() -> None:
     """Verify that a container runtime is installed and reachable.
 
-    Call this from a component's start hook so the component refuses to start on a
+    Call this from a runnable's start hook so the runnable refuses to start on a
     machine that cannot build, instead of failing partway through a build.
 
     Raises:

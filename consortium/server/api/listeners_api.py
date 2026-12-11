@@ -47,14 +47,14 @@ _listener_not_found_error = api_excs.ListenerNotFoundError.from_consortium_excep
 _listener_already_running_error = (
     api_excs.ListenerAlreadyRunningError.from_consortium_exception(
         consortium_exception=listeners_framework_exceptions.ListenerAlreadyRunningError(
-            component_str="<listener_string>",
+            runnable_str="<listener_string>",
         ),
     )
 )
 _listener_not_running_error = (
     api_excs.ListenerNotRunningError.from_consortium_exception(
         consortium_exception=listeners_framework_exceptions.ListenerNotRunningError(
-            component_str="<listener_string>",
+            runnable_str="<listener_string>",
         ),
     )
 )
