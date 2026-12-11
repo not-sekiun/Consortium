@@ -127,6 +127,9 @@ class PermissionsConfig(BaseModel):
     mode: Mode = Field(default=Mode.ASK_RISKY, strict=False)
     # Checked in order, before the tools' own rules: the first that matches wins.
     rules: list[PermissionRule] = Field(default_factory=list)
+    # The folder the permission audit log is written to, relative to the config file's
+    # folder unless absolute; `null` turns the log off.
+    audit_log: str | None = Field(default="logs", min_length=1)
 
 
 class HarnessConfig(BaseModel):

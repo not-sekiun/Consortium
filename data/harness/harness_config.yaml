@@ -41,6 +41,10 @@ permissions:
       when:
         path: { glob: ["**/*.pem", "**/*.key"] }
       risk: forbidden
+  # Every call that runs or is refused, and every answer at the review prompt, is
+  # logged as one JSON line in <folder>/audit-<date>.jsonl. The folder is relative to
+  # this file's folder; null turns the log off.
+  audit_log: logs
 
 # OpenAI alternative (set OPENAI_API_KEY in your environment):
 #   uv sync --all-packages --group harness-openai

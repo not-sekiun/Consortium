@@ -111,6 +111,7 @@ that. The mode then decides whether a call runs, waits for your approval, or is 
 |---------|-------------|
 | `mode`  | `allow_all`, `ask_risky` or `ask_all`. `--permission-mode` overrides it, and `/permissions` changes it while the harness runs. |
 | `rules` | A list of rules, checked in order before the tools' own classification. The first rule that matches a call sets its risk. |
+| `audit_log` | The folder for the audit log (see below), relative to the config file's folder unless absolute. Defaults to `logs`; `null` turns the log off. |
 
 Each rule has:
 
@@ -153,6 +154,27 @@ When a call needs approval, the UI shows it with its risk and asks you to **appr
 it, approve it for the rest of the **session**, **edit** its arguments (the edit is
 checked again, and a forbidden edit is refused) or **reject** it with a reason for the
 model. In one-shot mode (`--prompt`) nobody can approve, so such a call is rejected.
+
+#### Audit log
+
+Each decision is written as one JSON line to `audit-<date>.jsonl` in the `audit_log`
+folder (`data/harness/logs/` with the shipped config). Each line has the time (UTC), a
+session id shared by one harness run, and the call's id, tool, arguments, risk and
+reason. There are two kinds of line:
+
+- `"event": "call"`: a call about to run (`"outcome": "allowed"`) or refused
+  (`"refused"`), with the mode, whether the bypass flag is set, whether a reviewer edited
+  it, and what decided it in `decided_by`: `policy` (the rules and mode),
+  `reviewer`, `session_approval` (approved earlier for the session) or `bypass_flag`
+  (it ran only because of `--dangerously-skip-permissions`).
+- `"event": "review"`: your answer at the review prompt, in `answer`: `approve`,
+  `approve_for_session`, `edit` (with `edited_args`) or `reject` (with your `message`).
+  A rejected call has no `call` line, since it never runs.
+
+Arguments named like secrets (`password`, `token`, `api_key` and so on) are written as
+`[redacted]`, and text longer than 2,000 characters is cut short. If the folder cannot be
+written, the harness stops at startup. If a call's line cannot be written later, the call is
+refused rather than run without a record.
 
 The harness currently loads simulated tools (`list_files`, `read_file`, `write_file`,
 `run_shell`) that only report what they would have done.

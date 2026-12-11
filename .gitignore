@@ -15,6 +15,8 @@ data/server/logs/**
 !data/server/logs/.gitkeep
 data/client/logs/**
 !data/client/logs/.gitkeep
+data/harness/logs/**
+!data/harness/logs/.gitkeep
 
 consortium/components/plugins/persistent_agent_generators/persistent_agent_generators.json
 consortium/components/plugins/persistent_listeners/persistent_listeners.json
