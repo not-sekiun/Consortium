@@ -1,6 +1,9 @@
+import argparse
 import asyncio
 import io
+import signal
 import threading
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -13,16 +16,41 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output.plain_text import PlainTextOutput
 
 from consortium.api.models.server_models import ReleaseModel
+from consortium.harness import start_harness
 from consortium.harness.banner import ServerDetails
 from consortium.harness.config import ServerConfig
 from consortium.harness.exceptions import (
     BackendUnavailableError,
     ServerRequestError,
 )
+from consortium.harness.permissions.policy import (
+    Classification,
+    Decision,
+    Mode,
+    Permissions,
+    Risk,
+    Verdict,
+)
+from consortium.harness.permissions.review import (
+    Approve,
+    Edit,
+    Reject,
+    ReviewDecision,
+    Reviewer,
+    ReviewItem,
+)
 from consortium.harness.terminal import TerminalSupport
 from consortium.harness.ui import HarnessUI
 
 pytestmark = pytest.mark.anyio
+
+
+# Under TERM=dumb (as in some CI runners and IDEs) prompt_toolkit swaps the prompt for
+# a bare one without the banner or status bar, which these tests check.
+@pytest.fixture(autouse=True)
+def _capable_terminal(monkeypatch):
+    monkeypatch.setenv("TERM", "xterm-256color")
+
 
 # The UI is driven through a pipe, as a user typing, and checked on the text it writes.
 # A plain-text output keeps the text but not the cursor movements, so a redrawn prompt
@@ -36,12 +64,19 @@ _SERVER = (
 
 
 class _Engine:
-    def __init__(self, config_path: Path) -> None:
+    def __init__(
+        self, config_path: Path, permissions: Permissions | None = None
+    ) -> None:
+        self.permissions = permissions
         self.prompts: list[str] = []
+        self.resets = 0
 
-    def run(self, prompt: str) -> str:
+    async def arun(self, prompt: str, reviewer: Reviewer) -> str:
         self.prompts.append(prompt)
         return f"reply to {prompt}"
+
+    def reset(self) -> None:
+        self.resets += 1
 
 
 def _config(tmp_path: Path, text: str) -> Path:
@@ -106,8 +141,8 @@ async def _no_version(server: ServerConfig) -> str:
 async def test_shows_the_banner_then_answers_prompts_with_the_loaded_model(tmp_path):
     engines: list[_Engine] = []
 
-    def engine_factory(config_path: Path) -> _Engine:
-        engines.append(_Engine(config_path))
+    def engine_factory(config_path: Path, permissions: Permissions) -> _Engine:
+        engines.append(_Engine(config_path, permissions))
         return engines[-1]
 
     ui = _ui(_config(tmp_path, _LLM), engine_factory=engine_factory)
@@ -117,13 +152,27 @@ async def test_shows_the_banner_then_answers_prompts_with_the_loaded_model(tmp_p
     assert [engine.prompts for engine in engines] == [["Say hi"]]
 
 
+async def test_clear_starts_a_new_conversation(tmp_path):
+    engines: list[_Engine] = []
+
+    def engine_factory(config_path: Path, permissions: Permissions) -> _Engine:
+        engines.append(_Engine(config_path, permissions))
+        return engines[-1]
+
+    ui = _ui(_config(tmp_path, _LLM), engine_factory=engine_factory)
+    shown = await _type(ui, "Say hi", "/clear", "/exit")
+
+    assert shown.index("reply to Say hi") < shown.index("Conversation cleared.")
+    assert [engine.resets for engine in engines] == [1]
+
+
 async def test_a_prompt_typed_while_the_model_loads_waits_for_it(tmp_path):
     waiting = threading.Event()
 
     # The model finishes loading only once the UI says it is waiting for it.
-    def engine_factory(config_path: Path) -> _Engine:
+    def engine_factory(config_path: Path, permissions: Permissions) -> _Engine:
         assert waiting.wait(10)
-        return _Engine(config_path)
+        return _Engine(config_path, permissions)
 
     ui = _ui(_config(tmp_path, _LLM), engine_factory=engine_factory)
     shown = await _type(
@@ -193,7 +242,7 @@ async def test_unexpected_errors_name_only_their_type(tmp_path):
 async def test_a_model_that_fails_to_load_is_reported_and_prompts_are_refused(
     tmp_path,
 ):
-    def engine_factory(config_path: Path) -> _Engine:
+    def engine_factory(config_path: Path, permissions: Permissions) -> _Engine:
         raise BackendUnavailableError("The 'ollama' backend is unavailable.")
 
     async def fetch(server: ServerConfig) -> str:
@@ -224,7 +273,7 @@ async def test_each_prompt_for_a_model_that_failed_reports_it_once(
     # The model fails either before the first line, or while that line waits for it.
     release = threading.Event()
 
-    def engine_factory(config_path: Path) -> _Engine:
+    def engine_factory(config_path: Path, permissions: Permissions) -> _Engine:
         assert release.wait(10)
         raise BackendUnavailableError("The 'ollama' backend is unavailable.")
 
@@ -241,7 +290,7 @@ async def test_each_prompt_for_a_model_that_failed_reports_it_once(
 async def test_a_model_failure_is_reported_once_when_the_first_line_is_a_command(
     tmp_path,
 ):
-    def engine_factory(config_path: Path) -> _Engine:
+    def engine_factory(config_path: Path, permissions: Permissions) -> _Engine:
         raise BackendUnavailableError("The 'ollama' backend is unavailable.")
 
     ui = _ui(_config(tmp_path, _LLM), engine_factory=engine_factory)
@@ -280,9 +329,92 @@ async def test_help_lists_the_commands_and_unknown_commands_are_refused(tmp_path
     ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
     shown = await _type(ui, "/help", "/nope", "/exit")
 
-    for command in ("/help", "/version", "/exit"):
+    for command in ("/help", "/version", "/clear", "/permissions", "/exit"):
         assert command in shown
     assert "Unknown command /nope." in shown
+
+
+# Synchronous: what is checked is that `asyncio.run()`, which the harness runs under,
+# returns once the UI is cancelled, rather than waiting for the model's answer.
+def test_quitting_does_not_wait_for_a_model_that_is_still_answering(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("TERM", "xterm-256color")
+    asked = threading.Event()
+
+    class _SlowEngine(_Engine):
+        async def arun(self, prompt: str, reviewer: Reviewer) -> str:
+            asked.set()
+            await asyncio.sleep(10)
+            return await super().arun(prompt, reviewer)
+
+    ui = _ui(_config(tmp_path, _LLM), engine_factory=_SlowEngine)
+
+    async def ask_then_interrupt() -> None:
+        with (
+            create_pipe_input() as pipe_input,
+            create_app_session(input=pipe_input, output=PlainTextOutput(io.StringIO())),
+        ):
+            pipe_input.send_text("Say hi\r")
+            running = asyncio.ensure_future(ui.run())
+            assert await asyncio.to_thread(asked.wait, 10)
+            # Ctrl-C outside the prompt: asyncio.run() cancels the main task.
+            running.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await running
+
+    started = time.monotonic()
+    asyncio.run(ask_then_interrupt())
+    assert time.monotonic() - started < 5
+
+
+# Synchronous: the SIGINT goes to the handler `asyncio.run()` installs, which would
+# cancel the whole UI if the UI did not take Ctrl-C over while it handles a line.
+def test_ctrl_c_while_the_model_answers_returns_to_the_prompt(tmp_path, monkeypatch):
+    monkeypatch.setenv("TERM", "xterm-256color")
+    asked = threading.Event()
+
+    class _SlowFirstEngine(_Engine):
+        async def arun(self, prompt: str, reviewer: Reviewer) -> str:
+            if not asked.is_set():
+                asked.set()
+                await asyncio.sleep(10)
+            return await super().arun(prompt, reviewer)
+
+    ui = _ui(_config(tmp_path, _LLM), engine_factory=_SlowFirstEngine)
+    output = io.StringIO()
+
+    async def ask_interrupt_then_ask_again() -> None:
+        with (
+            create_pipe_input() as pipe_input,
+            create_app_session(input=pipe_input, output=PlainTextOutput(output)),
+        ):
+            pipe_input.send_text("Say hi\rSay bye\r/exit\r")
+            running = asyncio.ensure_future(ui.run())
+            assert await asyncio.to_thread(asked.wait, 10)
+            signal.raise_signal(signal.SIGINT)
+            await asyncio.wait_for(running, 10)
+
+    previous_handler = signal.getsignal(signal.SIGINT)
+    asyncio.run(ask_interrupt_then_ask_again())
+
+    shown = output.getvalue()
+    assert shown.index("Interrupted.") < shown.index("reply to Say bye")
+    assert "reply to Say hi" not in shown
+    assert signal.getsignal(signal.SIGINT) is previous_handler
+
+
+def test_the_interactive_harness_needs_a_terminal(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr("sys.stdin", io.StringIO())
+    arguments = argparse.Namespace(
+        harness_config=str(tmp_path / "x.yaml"),
+        prompt=None,
+        permission_mode="ask_risky",
+        dangerously_skip_permissions=False,
+    )
+
+    assert start_harness.main(arguments=arguments) == 2
+    assert "--prompt" in capsys.readouterr().err
 
 
 async def test_ctrl_d_quits(tmp_path):
@@ -400,7 +532,13 @@ def _completions(ui: HarnessUI, text: str) -> dict[str, str]:
 def test_slash_commands_complete_with_their_descriptions(tmp_path):
     ui = _ui(_config(tmp_path, _LLM))
 
-    assert set(_completions(ui, "/")) == {"/help", "/version", "/exit"}
+    assert set(_completions(ui, "/")) == {
+        "/help",
+        "/version",
+        "/clear",
+        "/permissions",
+        "/exit",
+    }
     assert _completions(ui, "/ve") == {
         "/version": "Print the Consortium server's version (through LangGraph)."
     }
@@ -435,3 +573,180 @@ def test_command_names_are_one_word_starting_with_a_slash(tmp_path, name):
 
     with pytest.raises(ValueError):
         ui.register_command(name, "Nothing.", handler)
+
+
+async def test_a_call_raising_stop_iteration_still_wakes_its_waiter():
+    from consortium.harness.ui import _in_daemon_thread
+
+    def stops() -> None:
+        raise StopIteration
+
+    with pytest.raises(RuntimeError) as raised:
+        await asyncio.wait_for(_in_daemon_thread(stops), 2)
+    assert isinstance(raised.value.__cause__, StopIteration)
+
+
+# Reviewing tool calls.
+
+_RISKY = Classification(Risk.RISKY, "A shell command can change the system.")
+
+
+def _recheck(args: Any) -> Verdict:
+    if args.get("command") == "rm -rf /":
+        return Verdict(
+            Classification(Risk.FORBIDDEN, "It would destroy the system."),
+            Decision.DENY,
+        )
+    return Verdict(Classification(Risk.SAFE, "It only reads."), Decision.ALLOW)
+
+
+class _ReviewingEngine(_Engine):
+    """Asks for a review of one shell call per prompt, running the prompt's text."""
+
+    def __init__(
+        self, config_path: Path, permissions: Permissions | None = None
+    ) -> None:
+        super().__init__(config_path, permissions)
+        self.decisions: list[ReviewDecision] = []
+
+    async def arun(self, prompt: str, reviewer: Reviewer) -> str:
+        item = ReviewItem("run_shell", {"command": prompt}, _RISKY, recheck=_recheck)
+        self.decisions.append(await reviewer(item))
+        return f"reply to {prompt}"
+
+
+async def _review(tmp_path: Path, *lines: str) -> tuple[str, list[ReviewDecision]]:
+    engines: list[_ReviewingEngine] = []
+
+    def engine_factory(config_path: Path, permissions: Permissions) -> _Engine:
+        engines.append(_ReviewingEngine(config_path, permissions))
+        return engines[-1]
+
+    ui = _ui(_config(tmp_path, _LLM), engine_factory=engine_factory)
+    shown = await _type(ui, "rm notes.txt", *lines, "/exit")
+    return shown, engines[0].decisions
+
+
+async def test_a_call_that_needs_approval_shows_its_risk_and_arguments(tmp_path):
+    shown, decisions = await _review(tmp_path, "a")
+
+    assert "run_shell needs approval: risky" in shown
+    assert "A shell command can change the system." in shown
+    assert '{"command": "rm notes.txt"}' in shown
+    assert "[a]pprove, approve for the [s]ession, [e]dit or [r]eject?" in shown
+    assert decisions == [Approve()]
+    assert shown.index("needs approval") < shown.index("reply to rm notes.txt")
+
+
+@pytest.mark.parametrize(
+    ("answers", "decision"),
+    [
+        (["yes"], Approve()),
+        (["s"], Approve(for_session=True)),
+        (["r", "Not today."], Reject("Not today.")),
+        (["reject", ""], Reject("")),
+    ],
+)
+async def test_the_reviewer_answers_a_call(tmp_path, answers, decision):
+    shown, decisions = await _review(tmp_path, *answers)
+    assert decisions == [decision]
+
+
+async def test_an_unknown_answer_is_asked_again(tmp_path):
+    shown, decisions = await _review(tmp_path, "maybe", "a")
+    assert "Answer a, s, e or r." in shown
+    assert decisions == [Approve()]
+
+
+# Ctrl-U clears the arguments the edit prompt starts with.
+_CLEAR = "\x15"
+
+
+async def test_the_reviewer_edits_a_call(tmp_path):
+    shown, decisions = await _review(tmp_path, "e", _CLEAR + '{"command": "ls"}')
+
+    assert decisions == [Edit({"command": "ls"})]
+    assert "Edited call: safe. It only reads." in shown
+
+
+async def test_an_edit_into_a_forbidden_call_is_refused_and_asked_again(tmp_path):
+    shown, decisions = await _review(
+        tmp_path, "e", _CLEAR + '{"command": "rm -rf /"}', "r", ""
+    )
+
+    assert "Still refused: It would destroy the system." in shown
+    assert decisions == [Reject("")]
+
+
+@pytest.mark.parametrize(
+    ("edited", "error"),
+    [
+        ("not json", "That is not valid JSON."),
+        ('["ls"]', "The arguments must be a JSON object."),
+    ],
+)
+async def test_an_edit_that_is_not_arguments_is_asked_again(tmp_path, edited, error):
+    shown, decisions = await _review(tmp_path, "e", _CLEAR + edited, "a")
+
+    assert error in shown
+    assert decisions == [Approve()]
+
+
+async def test_ctrl_c_while_reviewing_interrupts_the_turn(tmp_path):
+    shown, decisions = await _review(tmp_path, "\x03")
+
+    assert "Interrupted." in shown
+    assert "reply to rm notes.txt" not in shown
+    assert decisions == []
+
+
+# The permission mode.
+
+
+async def test_the_engine_gets_the_sessions_permissions(tmp_path):
+    engines: list[_Engine] = []
+
+    def engine_factory(config_path: Path, permissions: Permissions) -> _Engine:
+        engines.append(_Engine(config_path, permissions))
+        return engines[-1]
+
+    permissions = Permissions(Mode.ASK_ALL)
+    ui = _ui(
+        _config(tmp_path, _LLM), engine_factory=engine_factory, permissions=permissions
+    )
+    shown = await _type(ui, "Say hi", "/exit")
+
+    assert [engine.permissions for engine in engines] == [permissions]
+    assert "ask_all" in shown  # the status bar
+
+
+async def test_permissions_shows_and_sets_the_mode(tmp_path):
+    permissions = Permissions()
+    ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine, permissions=permissions)
+
+    shown = await _type(
+        ui, "/permissions", "/permissions ask-all", "/permissions yolo", "/exit"
+    )
+
+    assert "Permission mode ask_risky: ask before risky calls." in shown
+    assert "Permission mode ask_all: ask before every call." in shown
+    assert (
+        "Unknown permission mode yolo. Use one of: allow_all, ask_risky, ask_all."
+        in shown
+    )
+    assert permissions.mode is Mode.ASK_ALL
+
+
+async def test_skipped_permissions_are_shown_in_the_banner_and_status_bar(tmp_path):
+    ui = _ui(
+        _config(tmp_path, _LLM),
+        engine_factory=_Engine,
+        permissions=Permissions(bypass=True),
+    )
+
+    shown = await _type(ui, "/permissions", "/exit")
+
+    warning = "--dangerously-skip-permissions: every tool call runs without asking"
+    assert shown.index(warning) < shown.index("Type /help for commands.")
+    assert _printed(shown, warning) >= 1  # /permissions repeats it
+    assert "permissions skipped" in shown

@@ -2,7 +2,7 @@ import argparse
 
 from consortium.cli.commands.common import add_password_option, read_password_option
 from consortium.cli.main import format_argparse_epilog
-from consortium.cli.output import EXIT_OK
+from consortium.cli.output import EXIT_OK, CLIUsageError
 
 IN_MEMORY_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
@@ -164,5 +164,17 @@ def handle(arguments: argparse.Namespace) -> int:
         arguments.admin_password = read_password_option(
             value=arguments.admin_password, confirm_password=True
         )
+    _check_admin_password_length(password=arguments.admin_password)
     start_server.main(arguments=arguments)
     return EXIT_OK
+
+
+def _check_admin_password_length(password: object) -> None:
+    # Login refuses longer passwords, so an admin account with one could never log in.
+    from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
+
+    if isinstance(password, str) and len(password) > MAX_PASSWORD_LENGTH:
+        raise CLIUsageError(
+            f"The admin password is too long (the maximum is {MAX_PASSWORD_LENGTH} "
+            "characters)."
+        )

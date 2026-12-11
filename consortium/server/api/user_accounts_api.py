@@ -212,6 +212,10 @@ async def create_user_account(
         raise api_excs.EmptyUserAccountPasswordError.from_consortium_exception(
             consortium_exception=exc,
         ) from None
+    except svc_excs.UserAccountPasswordTooLongError as exc:
+        raise api_excs.UserAccountPasswordTooLongError.from_consortium_exception(
+            consortium_exception=exc,
+        ) from None
     except svc_excs.InvalidUserAccountRoleError as exc:
         raise api_excs.InvalidUserAccountRoleError.from_consortium_exception(
             consortium_exception=exc,
@@ -276,6 +280,10 @@ async def update_own_user_account(
         ) from None
     except svc_excs.EmptyUserAccountPasswordError as exc:
         raise api_excs.EmptyUserAccountPasswordError.from_consortium_exception(
+            consortium_exception=exc,
+        ) from None
+    except svc_excs.UserAccountPasswordTooLongError as exc:
+        raise api_excs.UserAccountPasswordTooLongError.from_consortium_exception(
             consortium_exception=exc,
         ) from None
     except svc_excs.UserAccountIDNotFoundError:
@@ -356,6 +364,10 @@ async def update_user_account_by_user_account_id(
         ) from None
     except svc_excs.EmptyUserAccountPasswordError as exc:
         raise api_excs.EmptyUserAccountPasswordError.from_consortium_exception(
+            consortium_exception=exc,
+        ) from None
+    except svc_excs.UserAccountPasswordTooLongError as exc:
+        raise api_excs.UserAccountPasswordTooLongError.from_consortium_exception(
             consortium_exception=exc,
         ) from None
     except svc_excs.InvalidUserAccountRoleError as exc:

@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 from argon2 import PasswordHasher
 
+from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
 from consortium.server import passwords
 from consortium.server.database.database_models import RoleDBModel
 from consortium.server.database.engine import create_session_factory
@@ -20,6 +21,7 @@ from consortium.server.exceptions.service_exceptions.user_accounts_service_excep
     InvalidUserAccountRoleError,
     UserAccountAuthenticationError,
     UserAccountIDNotFoundError,
+    UserAccountPasswordTooLongError,
     UserAccountsDatabaseError,
     UserAccountUsernameAlreadyExistsError,
     UserAccountUsernameNotFoundError,
@@ -188,6 +190,10 @@ async def test_missing_accounts_and_wrong_credentials_are_errors(
     [
         ({"username": ""}, EmptyUserAccountUsernameError),
         ({"password": ""}, EmptyUserAccountPasswordError),
+        (
+            {"password": "x" * (MAX_PASSWORD_LENGTH + 1)},
+            UserAccountPasswordTooLongError,
+        ),
         ({"role_id": uuid.uuid4()}, InvalidUserAccountRoleError),
         ({"username": "operator"}, UserAccountUsernameAlreadyExistsError),
     ],
@@ -266,6 +272,17 @@ async def test_an_update_changes_only_the_fields_it_changes(
     [
         ({"username": ""}, EmptyUserAccountUsernameError),
         ({"username": "renamed", "password": ""}, EmptyUserAccountPasswordError),
+        (
+            {"username": "renamed", "password": "x" * (MAX_PASSWORD_LENGTH + 1)},
+            UserAccountPasswordTooLongError,
+        ),
+        (
+            {
+                "username": "renamed",
+                "current_password": "x" * (MAX_PASSWORD_LENGTH + 1),
+            },
+            UserAccountAuthenticationError,
+        ),
         ({"username": "renamed", "role_id": uuid.uuid4()}, InvalidUserAccountRoleError),
         (
             {"username": "operator", "role_id": uuid.uuid4()},
@@ -766,3 +783,27 @@ async def test_login_upgrades_a_hash_made_with_weaker_parameters(
         )
     ) == authenticated
     assert session.user_account == authenticated
+
+
+async def test_an_overlong_login_password_is_refused_without_hashing(
+    service: UserAccountsService, monkeypatch
+):
+    await _operator(service)
+    hashed: list[str] = []
+
+    async def spy(*arguments: str) -> bool:
+        hashed.append("hashed")
+        return False
+
+    for name in ("verify_password", "verify_dummy"):
+        monkeypatch.setattr(
+            f"consortium.server.services.user_accounts_service.{name}", spy
+        )
+
+    for username in ("operator", "nobody"):
+        with pytest.raises(UserAccountAuthenticationError):
+            await service.authenticate_user_account_credentials(
+                username=username, password="x" * (MAX_PASSWORD_LENGTH + 1)
+            )
+
+    assert hashed == []

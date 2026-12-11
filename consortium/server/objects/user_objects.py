@@ -99,8 +99,8 @@ class User:
                 if self.user_account is not None
                 else None
             ),
-            "datetime_connected": self.datetime_connected,
-            "datetime_last_active": self.datetime_last_active,
+            "datetime_connected": self.datetime_connected.isoformat(),
+            "datetime_last_active": self.datetime_last_active.isoformat(),
         }
 
     def __str__(self) -> str:

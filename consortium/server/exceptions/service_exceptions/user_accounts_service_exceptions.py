@@ -12,6 +12,7 @@ Exception hierarchy:
             - [`UserAccountUsernameAlreadyExistsError`][consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions.UserAccountUsernameAlreadyExistsError]
             - [`EmptyUserAccountUsernameError`][consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions.EmptyUserAccountUsernameError]
             - [`EmptyUserAccountPasswordError`][consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions.EmptyUserAccountPasswordError]
+            - [`UserAccountPasswordTooLongError`][consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions.UserAccountPasswordTooLongError]
             - [`InvalidUserAccountRoleError`][consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions.InvalidUserAccountRoleError]
 """
 
@@ -207,6 +208,40 @@ class EmptyUserAccountPasswordError(UserAccountManagementError):
                 f"Failed to modify the user account {user_account_str}. The provided "
                 "password cannot be empty."
             ),
+        )
+
+
+class UserAccountPasswordTooLongError(UserAccountManagementError):
+    """Raised when attempting to create or modify a user account with a password longer
+    than the maximum length.
+    """
+
+    code = "USER_ACCOUNT_PASSWORD_TOO_LONG_ERROR"
+
+    @classmethod
+    def _during_user_account_creation(
+        cls, max_length: int
+    ) -> UserAccountPasswordTooLongError:
+        return cls(
+            message=(
+                "Failed to create the user account. The provided password is longer "
+                f"than the maximum of {max_length} characters."
+            ),
+            detail={"max_length": max_length},
+        )
+
+    @classmethod
+    def _during_user_account_modification(
+        cls,
+        user_account_str: str,
+        max_length: int,
+    ) -> UserAccountPasswordTooLongError:
+        return cls(
+            message=(
+                f"Failed to modify the user account {user_account_str}. The provided "
+                f"password is longer than the maximum of {max_length} characters."
+            ),
+            detail={"max_length": max_length},
         )
 
 

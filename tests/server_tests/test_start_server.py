@@ -7,8 +7,10 @@ import pytest
 from loguru import logger
 from pydantic import SecretStr
 
+from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
 from consortium.cli.commands import server as server_command
 from consortium.cli.commands.common import PASSWORD_FROM_INPUT
+from consortium.cli.output import EXIT_USAGE
 from consortium.server import start_server
 from consortium.server.exceptions.infrastructure_exceptions.config_exceptions import (
     LoggingConfigLoadError,
@@ -187,3 +189,16 @@ def test_server_command_reads_a_bare_admin_password_from_stdin(reload, monkeypat
     # With --reload the server subprocess reads the password itself.
     expected = PASSWORD_FROM_INPUT if reload else "piped-secret"
     assert started.call_args.kwargs["arguments"].admin_password == expected
+
+
+def test_server_command_refuses_an_overlong_admin_password(monkeypatch, capsys):
+    from consortium.cli.main import run
+
+    started = Mock()
+    monkeypatch.setattr(start_server, "main", started)
+    too_long = "x" * (MAX_PASSWORD_LENGTH + 1)
+
+    assert run(argv=["server", "--admin-password", too_long]) == EXIT_USAGE
+
+    started.assert_not_called()
+    assert too_long not in capsys.readouterr().err

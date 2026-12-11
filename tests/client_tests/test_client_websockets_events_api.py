@@ -8,6 +8,7 @@ it is.
 
 import asyncio
 import urllib.parse
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -574,3 +575,72 @@ async def test_cancelled_exchange_preserves_cancellation_if_socket_close_fails(
         await operation
     assert "close failed" in raised.value.__notes__[0]
     assert not api.connected and not api.running
+
+
+async def test_reconnecting_after_a_receiver_failure_starts_afresh(connection):
+    api, socket = connection
+    calls = []
+    delivered = asyncio.Event()
+
+    async def handler(message):
+        calls.append(message.data["id"])
+        delivered.set()
+
+    await _subscribe(api, socket, handler)
+    socket.incoming.put_nowait(OSError("connection lost"))
+    with pytest.raises(WebsocketsAPIReceiverError):
+        await asyncio.wait_for(api.wait_for_failure(), 1)
+    stale_dispatcher = api._dispatcher_task
+
+    await api.connect(
+        SimpleNamespace(
+            issue_websocket_ticket=AsyncMock(
+                return_value=WebsocketTicketModel(
+                    ticket="next", time_to_live_seconds=30
+                )
+            )
+        )
+    )
+
+    # The failed connection's dispatcher is gone, and so are its subscriptions: the new
+    # connection has none, so subscribing again goes over the wire.
+    assert stale_dispatcher.done()
+    assert await api.get_all_event_handlers() == {}
+    await _subscribe(api, socket, handler)
+    socket.event(data={"id": 1})
+    await asyncio.wait_for(delivered.wait(), 1)
+    assert calls == [1]
+
+
+def _ticket_rest_api(ticket: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        issue_websocket_ticket=AsyncMock(
+            return_value=WebsocketTicketModel(ticket=ticket, time_to_live_seconds=30)
+        )
+    )
+
+
+async def test_a_handler_that_reconnects_leaves_only_the_new_dispatcher(connection):
+    api, socket = connection
+    in_handler = asyncio.Event()
+    release = asyncio.Event()
+
+    async def reconnecting(_message):
+        in_handler.set()
+        await release.wait()
+        await api.connect(_ticket_rest_api("next"))
+
+    await _subscribe(api, socket, reconnecting)
+    socket.event()
+    await asyncio.wait_for(in_handler.wait(), 1)
+    stale_dispatcher = api._dispatcher_task
+    socket.incoming.put_nowait(OSError("connection lost"))
+    with pytest.raises(WebsocketsAPIReceiverError):
+        await asyncio.wait_for(api.wait_for_failure(), 1)
+
+    release.set()
+    await asyncio.wait_for(asyncio.wait([stale_dispatcher]), 1)
+
+    assert api.connected
+    assert api._dispatcher_task is not stale_dispatcher
+    assert not api._dispatcher_task.done()

@@ -243,3 +243,40 @@ async def test_ending_a_generator_just_started_ends_its_build_step(
 
     assert generator.status.state is expected_state
     assert build_step.status.state is expected_state
+
+
+# CONTRACT: a start() racing a stop waits until the stop has ended the build step. The
+# step is ended under the lifecycle lock, so the new run cannot find it still live (and
+# go FATAL resetting it), nor have its own step stopped by the old stop.
+async def test_a_start_racing_a_stop_waits_for_its_build_step_to_end():
+    generator = _create_generator(_AgentTemplate)
+    generator.environment.building = asyncio.Event()
+    (build_step,) = generator.agent_generator_build_steps
+    await generator.start()
+    await generator.wait_until_started()
+    # The stop has to wait for this step's start to conclude before it can stop it.
+    assert build_step.status.state is State.STARTED
+
+    stopping = asyncio.ensure_future(generator.stop())
+    restarting = asyncio.ensure_future(generator.start())
+    await asyncio.wait_for(stopping, timeout=5)
+    await asyncio.wait_for(restarting, timeout=5)
+    try:
+        # The new run gets its build step building again.
+        await asyncio.wait_for(
+            _until(
+                lambda: (
+                    generator.status.state is State.RUNNING
+                    and build_step.status.state is State.RUNNING
+                )
+            ),
+            timeout=5,
+        )
+    finally:
+        if generator.status.state is State.RUNNING:
+            await generator.cancel()
+
+
+async def _until(condition) -> None:
+    while not condition():
+        await asyncio.sleep(0.01)

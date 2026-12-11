@@ -808,6 +808,64 @@ async def test_stop_racing_natural_completion_does_not_corrupt_the_status(
     assert component.status.state is not State.FATAL
 
 
+# CONTRACT: a start() after a stop waits for the stopped run's on_running() to drain, and
+# waits without the lifecycle lock, so the new run cannot overlap the old one. The old
+# run, seeing stop_event cleared by the new start and the new run's RUNNING state, would
+# otherwise take the completion branch.
+async def test_start_waits_for_a_stopped_run_to_drain_without_the_lock(
+    component: _RecordingComponent,
+):
+    drained = asyncio.Event()
+
+    async def _drain_slowly() -> None:
+        await component.stop_event.wait()
+        await drained.wait()
+
+    component.behaviours["on_running"] = _drain_slowly
+    await _bring_to_running(component)
+    await component.stop()
+
+    restart = asyncio.ensure_future(component.start())
+    await _settle()
+    assert not restart.done()
+    assert not component._lifecycle_lock.locked()
+    # The old run's handle cannot be reset away while it drains.
+    with pytest.raises(frmwrk_excs.ComponentAlreadyRunningError):
+        component.reset()
+
+    component.behaviours["on_running"] = component.stop_event.wait
+    drained.set()
+    await asyncio.wait_for(restart, timeout=_TIMEOUT)
+    await asyncio.wait_for(component.wait_until_started(), timeout=_TIMEOUT)
+    await _settle()
+
+    assert component.status.state is State.RUNNING
+    assert "on_completed" not in component.calls
+    await component.cancel()
+
+
+# CONTRACT: a start() whose wait for an undrained run is cancelled leaves the component
+# as it was, with the lifecycle lock free.
+async def test_a_cancelled_start_waiting_for_a_drain_changes_nothing(
+    component: _RecordingComponent,
+):
+    never = asyncio.Event()
+    component.behaviours["on_running"] = never.wait
+    await _bring_to_running(component)
+    await component.stop()
+
+    restart = asyncio.ensure_future(component.start())
+    await _settle()
+    restart.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await restart
+
+    assert component.status.state is State.STOPPED
+    assert not component._lifecycle_lock.locked()
+    never.set()
+    await asyncio.wait_for(component.wait_until_stopped(), timeout=_TIMEOUT)
+
+
 # ---------------------------------------------------------------------------
 # ComponentMetadata
 #

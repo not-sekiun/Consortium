@@ -718,11 +718,11 @@ class BaseAgentGenerator(ComponentServicesMixin, ComponentLifeCycle):
             phase_to_str_map[phase],
         )
 
-    # start() and cancel() below add no behaviour and exist purely to carry their
+    # start(), stop() and cancel() below add no behaviour and exist purely to carry their
     # documentation. The documentation generator infers docstrings statically and does not
     # follow the MRO, so the agent generator specific `Raises:` entries have to be
-    # physically present on this class to be published. stop() does carry behaviour, in
-    # the build step teardown below. cancel() needs none: on_running() cancels the
+    # physically present on this class to be published. A stop's build step teardown is
+    # in _on_stop_committed() below. cancel() needs none: on_running() cancels the
     # running build step as the cancellation unwinds it.
     #
     # Do NOT reintroduce a try/except in any of them to convert component errors into
@@ -765,19 +765,17 @@ class BaseAgentGenerator(ComponentServicesMixin, ComponentLifeCycle):
                 leaving the generator in a fatal state. The original exception is chained
                 onto it as `__cause__`.
         """
+        await super().stop()
+
+    async def _on_stop_committed(self) -> None:
         # on_stopped() is the guard that may refuse the stop, so it has to run while the
         # build step is still live: a refusal (AgentGeneratorStopError) keeps the
         # generator RUNNING with its pipeline intact, and a generator that was not
-        # running has no step to stop. The step is stopped once the stop is committed.
-        try:
-            await super().stop()
-        except AgentGeneratorFatalError:
-            # on_stopped() failed and the generator went FATAL. It accepts no further
-            # stop() or cancel(), so this is the last chance to stop the step.
-            await self._end_build_step(
-                self._current_agent_generator_build_step, cancel=False
-            )
-            raise
+        # running has no step to stop. The step is stopped once the stop is committed,
+        # including when on_stopped() failed and the generator went FATAL: it then
+        # accepts no further stop() or cancel(), so this is the last chance to stop it.
+        # This runs under the lifecycle lock, so a start() racing the stop cannot reset
+        # the step while it is still live, nor have its new run's step stopped here.
         await self._end_build_step(
             self._current_agent_generator_build_step, cancel=False
         )
