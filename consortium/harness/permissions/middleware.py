@@ -99,6 +99,10 @@ class PermissionGate(AgentMiddleware):
         super().__init__()
         self._check = check
         self._audit = AuditLog(None) if audit is None else audit
+        # Every call id given out, with the id of the message that holds it. Earlier
+        # messages can be summarized away, so the state alone cannot show which ids
+        # were used.
+        self._owners: dict[str, str | None] = {}
 
     def after_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
         # `create_agent` runs `after_model` hooks in reverse order, so this runs
@@ -108,8 +112,8 @@ class PermissionGate(AgentMiddleware):
         )
         if message is None or not message.tool_calls:
             return None
-        # Unique across the conversation, not just this message: the audit log and
-        # the per-turn verdicts tell calls apart by id.
+        # Unique across the session, not just this message: the audit log and the
+        # per-turn verdicts tell calls apart by id.
         seen = {
             tool_call.get("id") or ""
             for earlier in state["messages"]
@@ -119,9 +123,14 @@ class PermissionGate(AgentMiddleware):
         tool_calls: list[ToolCall] = []
         for tool_call in message.tool_calls:
             call_id = tool_call.get("id")
-            if not call_id or call_id in seen:
+            if (
+                not call_id
+                or call_id in seen
+                or self._owners.get(call_id, message.id) != message.id
+            ):
                 tool_call = {**tool_call, "id": f"call_{uuid4().hex}"}
             seen.add(tool_call["id"])
+            self._owners[tool_call["id"]] = message.id
             tool_calls.append(tool_call)
         if tool_calls == message.tool_calls:
             return None

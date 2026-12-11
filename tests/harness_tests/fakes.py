@@ -36,13 +36,17 @@ class ScriptedModel(GenericFakeChatModel):
         return super()._generate(messages, *args, **kwargs)
 
 
-def harness_config(**permissions: Any) -> HarnessConfig:
-    """A valid harness config, with these settings in its `permissions:` block."""
+def harness_config(
+    *, history: dict[str, Any] | None = None, **permissions: Any
+) -> HarnessConfig:
+    """A valid harness config, with these settings in its `permissions:` block and,
+    if given, its `history:` block."""
     # No audit log unless a test asks for one: it would be written to the disk.
     return HarnessConfig.model_validate(
         {
             "llm": {"provider": "ollama", "model": "fake"},
             "permissions": {"audit_log": None, **permissions},
+            "history": history or {},
         }
     )
 

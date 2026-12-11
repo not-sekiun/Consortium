@@ -5,9 +5,11 @@ from typing import Any
 from uuid import uuid4
 
 from langchain.agents import create_agent
+from langchain.agents.middleware import AgentMiddleware, SummarizationMiddleware
 from langchain.agents.middleware.human_in_the_loop import Decision as HITLDecision
 from langchain.messages import AIMessage, AnyMessage, HumanMessage
 from langchain.tools import BaseTool
+from langchain_core.messages import BaseMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command, GraphOutput, Interrupt
@@ -67,12 +69,17 @@ class Engine:
         self.agent = create_agent(
             model=self.model,
             tools=self.tools,
-            middleware=permission_middleware(
-                self._check, (tool.name for tool in self.tools), self.audit
-            ),
+            middleware=[
+                *_history_middleware(config, self.model),
+                *permission_middleware(
+                    self._check, (tool.name for tool in self.tools), self.audit
+                ),
+            ],
             checkpointer=self._checkpointer,
         )
         self._history: list[AnyMessage] = []
+        # Whether the last turn replaced older messages with a summary.
+        self.summarized = False
 
     @property
     def history(self) -> list[AnyMessage]:
@@ -103,12 +110,18 @@ class Engine:
                 request = Command(resume={"decisions": decisions})
         finally:
             self._checkpointer.delete_thread(thread_id)
+        earlier = {message.id for message in self._history}
         self._history = list(output.value["messages"])
+        self.summarized = any(
+            _is_summary(message) and message.id not in earlier
+            for message in self._history
+        )
         return self._history[-1].text
 
     def reset(self) -> None:
         """Forget the conversation: the next prompt starts a new one."""
         self._history = []
+        self.summarized = False
 
     async def _invoke(self, request: Any, config: RunnableConfig) -> GraphOutput:
         try:
@@ -208,6 +221,34 @@ class Engine:
                 return {"type": "reject", "message": reason}
             case _:
                 return {"type": "reject"}
+
+
+def _history_middleware(
+    config: HarnessConfig, model: Any
+) -> list[AgentMiddleware[Any, Any, Any]]:
+    """Summarizes the older part of a long conversation, keeping tool calls with their
+    results, so it stays within the model's context."""
+    limit = config.history.summarize_at_tokens
+    if limit is None:
+        return []
+    return [
+        SummarizationMiddleware(
+            model,
+            trigger=("tokens", limit),
+            keep=("tokens", config.history.keep_tokens),
+            # Not trimmed: trimming cuts from the start, where the earlier summary
+            # is, and a large tool result can push the rest past any fixed budget.
+            # What is summarized is never more than the model is about to be sent.
+            trim_tokens_to_summarize=None,
+        )
+    ]
+
+
+def _is_summary(message: BaseMessage) -> bool:
+    return (
+        isinstance(message, HumanMessage)
+        and message.additional_kwargs.get("lc_source") == "summarization"
+    )
 
 
 def _audit_directory(config: HarnessConfig, config_path: Path) -> Path | None:

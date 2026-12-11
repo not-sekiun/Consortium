@@ -46,6 +46,15 @@ permissions:
   # this file's folder; null turns the log off.
   audit_log: logs
 
+# How long the conversation can grow. Once it reaches about `summarize_at_tokens`, the
+# model summarizes its older part and the summary replaces it, keeping the most recent
+# `keep_tokens` word for word. Set the limit below the model's context window (Ollama's
+# default is small: raise `num_ctx` in llm.options for longer conversations); null keeps
+# every message.
+history:
+  summarize_at_tokens: 24000
+  keep_tokens: 6000
+
 # OpenAI alternative (set OPENAI_API_KEY in your environment):
 #   uv sync --all-packages --group harness-openai
 # llm:

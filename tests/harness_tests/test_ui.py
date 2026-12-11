@@ -70,6 +70,7 @@ class _Engine:
         self.permissions = permissions
         self.prompts: list[str] = []
         self.resets = 0
+        self.summarized = False
 
     async def arun(self, prompt: str, reviewer: Reviewer) -> str:
         self.prompts.append(prompt)
@@ -150,6 +151,20 @@ async def test_shows_the_banner_then_answers_prompts_with_the_loaded_model(tmp_p
 
     assert shown.index("Type /help for commands.") < shown.index("reply to Say hi")
     assert [engine.prompts for engine in engines] == [["Say hi"]]
+
+
+async def test_a_summarized_conversation_is_mentioned(tmp_path):
+    class _SummarizingEngine(_Engine):
+        async def arun(self, prompt: str, reviewer: Reviewer) -> str:
+            self.summarized = prompt == "long"
+            return await super().arun(prompt, reviewer)
+
+    ui = _ui(_config(tmp_path, _LLM), engine_factory=_SummarizingEngine)
+    shown = await _type(ui, "short", "long", "/exit")
+
+    assert _printed(shown, "The conversation grew long") == 1
+    assert shown.index("reply to short") < shown.index("The conversation grew long")
+    assert shown.index("The conversation grew long") < shown.index("reply to long")
 
 
 async def test_clear_starts_a_new_conversation(tmp_path):

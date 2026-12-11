@@ -73,6 +73,11 @@ permissions:
       when:
         path: { glob: ["**/*.pem", "**/*.key"] }
       risk: forbidden
+  audit_log: logs
+
+history:
+  summarize_at_tokens: 24000
+  keep_tokens: 6000
 ```
 
 ### `llm` section (required)
@@ -178,6 +183,24 @@ refused rather than run without a record.
 
 The harness currently loads simulated tools (`list_files`, `read_file`, `write_file`,
 `run_shell`) that only report what they would have done.
+
+### `history` section (optional)
+
+The harness remembers the conversation and sends it with each prompt. So that a long
+session stays within the model's context window, the older part is summarized once the
+conversation reaches a size you set: the model writes a summary, which replaces those
+messages, and the most recent messages are kept word for word. A tool call is never
+parted from its result. The UI says when this happens, since details in the summarized
+part can be lost.
+
+| Field | Description |
+|-------|-------------|
+| `summarize_at_tokens` | Summarize once the conversation reaches about this many tokens (estimated from its length; at least 1000). `null` keeps every message. Defaults to 24000. |
+| `keep_tokens` | How much of the most recent conversation is kept word for word, in tokens. Must be less than `summarize_at_tokens`. Defaults to 6000. |
+
+Set the limit below the model's context window. Ollama's default window is small, so for
+a longer conversation raise `num_ctx` in `llm.options` as well. `/clear` starts a new
+conversation at any time.
 
 ## Launching the harness
 

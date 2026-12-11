@@ -1,8 +1,12 @@
 import asyncio
+import json
 from pathlib import Path
+from typing import Any
 from unittest.mock import ANY, AsyncMock, patch
 
 import pytest
+from langchain.messages import AIMessage, ToolMessage
+from langchain.tools import BaseTool, tool
 
 from consortium.cli.commands.harness import PERMISSION_MODES
 from consortium.cli.main import run
@@ -14,10 +18,16 @@ from consortium.harness.exceptions import (
     HarnessError,
     ModelConfigError,
 )
-from consortium.harness.permissions.policy import Mode, Permissions
-from consortium.harness.permissions.review import Reject, ReviewItem
+from consortium.harness.permissions.policy import Mode, Permissions, Risk
+from consortium.harness.permissions.review import Approve, Reject, ReviewItem
+from consortium.harness.permissions.tagging import risk
 from consortium.harness.start_harness import HARNESS_CONFIG_YAML_FILE
-from tests.harness_tests.fakes import ScriptedModel, harness_config, tool_call
+from tests.harness_tests.fakes import (
+    ScriptedModel,
+    harness_config,
+    tool_call,
+    tool_calls,
+)
 
 
 def _engine_with(model: ScriptedModel) -> Engine:
@@ -268,3 +278,148 @@ def test_an_engine_without_permissions_takes_the_mode_from_the_config() -> None:
 def test_an_unreadable_config_leaves_the_default_mode(tmp_path: Path) -> None:
     missing = tmp_path / "missing.yaml"
     assert _permissions_for(["-c", str(missing)]).mode is Mode.ASK_RISKY
+
+
+# A long conversation's older part is summarized.
+
+_LONG = "x" * 2400  # about 600 tokens
+
+
+def _engine_with_history(
+    model: ScriptedModel,
+    tools: list[BaseTool] | None = None,
+    *,
+    audit: Path | None = None,
+    **history: Any,
+) -> Engine:
+    permissions = {} if audit is None else {"audit_log": str(audit)}
+    with (
+        patch(
+            "consortium.harness.engine.load_config",
+            return_value=harness_config(history=history, **permissions),
+        ),
+        patch("consortium.harness.engine.load_model", return_value=model),
+    ):
+        return Engine(config_path="config.yaml", tools=tools)
+
+
+async def _approve(item: ReviewItem) -> Approve:
+    return Approve()
+
+
+def test_a_long_conversation_is_summarized() -> None:
+    model = ScriptedModel.replying("First.", "THE SUMMARY", "Second.")
+    engine = _engine_with_history(model, summarize_at_tokens=1000, keep_tokens=700)
+
+    assert asyncio.run(engine.arun(f"One {_LONG}", _approve)) == "First."
+    assert engine.summarized is False
+    assert asyncio.run(engine.arun(f"Two {_LONG}", _approve)) == "Second."
+    assert engine.summarized is True
+
+    summary_prompt, answer_prompt = model.prompts[1:]
+    assert "One xxx" in summary_prompt[-1].text
+    history = engine.history
+    assert "THE SUMMARY" in history[0].text
+    assert [message.text for message in history[-2:]] == [f"Two {_LONG}", "Second."]
+    assert not any("One xxx" in message.text for message in history)
+    # The model answered from the summary and what was kept, not the first prompt.
+    assert [message.text for message in answer_prompt] == [
+        message.text for message in history[:-1]
+    ]
+
+
+def test_a_summary_is_only_reported_for_the_turn_that_made_it() -> None:
+    model = ScriptedModel.replying("First.", "THE SUMMARY", "Second.", "Third.")
+    engine = _engine_with_history(model, summarize_at_tokens=1000, keep_tokens=700)
+    for prompt in (f"One {_LONG}", f"Two {_LONG}"):
+        asyncio.run(engine.arun(prompt, _approve))
+    assert engine.summarized is True
+
+    asyncio.run(engine.arun("Three.", _approve))
+    assert engine.summarized is False
+
+
+def test_the_history_limit_can_be_turned_off() -> None:
+    model = ScriptedModel.replying("First.", "Second.")
+    engine = _engine_with_history(model, summarize_at_tokens=None)
+    for prompt in (f"One {_LONG}", f"Two {_LONG}"):
+        asyncio.run(engine.arun(prompt, _approve))
+
+    assert engine.summarized is False
+    assert len(engine.history) == 4
+
+
+@pytest.mark.parametrize("keep_tokens", [50, 200, 400, 600, 800, 950])
+def test_a_summary_never_parts_a_tool_call_from_its_result(keep_tokens: int) -> None:
+    @tool
+    def fetch(page: int) -> str:
+        """Fetch a page."""
+        return "y" * 800  # about 200 tokens
+
+    model = ScriptedModel.replying(
+        tool_calls(("fetch", {"page": 1}), ("fetch", {"page": 2})),
+        tool_call("fetch", {"page": 3}),
+        "Fetched.",
+        "THE SUMMARY",
+        "Done.",
+    )
+    engine = _engine_with_history(
+        model,
+        [risk(Risk.SAFE)(fetch)],
+        summarize_at_tokens=1000,
+        keep_tokens=keep_tokens,
+    )
+    asyncio.run(engine.arun("Fetch the pages.", _approve))
+    asyncio.run(engine.arun(f"Now {_LONG}", _approve))
+
+    assert engine.summarized is True
+    called: set[str] = set()
+    for message in engine.history:
+        if isinstance(message, AIMessage):
+            called.update(call["id"] for call in message.tool_calls)
+        if isinstance(message, ToolMessage):
+            assert message.tool_call_id in called
+
+
+def test_a_later_summary_still_summarizes_the_earlier_one() -> None:
+    # A long first summary, and most of the conversation kept: what the second
+    # summary covers is then larger than the limit.
+    first_summary = "THE FIRST SUMMARY " + "z" * 2000
+    model = ScriptedModel.replying(
+        "First.", first_summary, "Second.", "THE SECOND SUMMARY", "Third."
+    )
+    engine = _engine_with_history(model, summarize_at_tokens=1000, keep_tokens=900)
+    for prompt in (f"One {_LONG}", f"Two {_LONG}", f"Three {_LONG}"):
+        asyncio.run(engine.arun(prompt, _approve))
+
+    second_summary_prompt = model.prompts[3][-1].text
+    assert "THE FIRST SUMMARY" in second_summary_prompt
+    assert "THE SECOND SUMMARY" in engine.history[0].text
+
+
+def test_an_id_from_a_summarized_message_is_not_used_again(tmp_path: Path) -> None:
+    def listing() -> AIMessage:
+        return AIMessage(
+            content="",
+            tool_calls=[{"name": "run_shell", "args": {"command": "ls"}, "id": "x"}],
+        )
+
+    # The second turn summarizes away the message that held the first "x".
+    model = ScriptedModel.replying(
+        listing(), "Done.", "THE SUMMARY", listing(), "SUMMARY 2", "Again."
+    )
+    engine = _engine_with_history(
+        model, audit=tmp_path, summarize_at_tokens=1000, keep_tokens=100
+    )
+    asyncio.run(engine.arun("List the files.", _approve))
+    asyncio.run(engine.arun(f"Again {_LONG}{_LONG}", _approve))
+
+    assert engine.summarized is True
+    events = [
+        json.loads(line)
+        for path in tmp_path.glob("audit-*.jsonl")
+        for line in path.read_text(encoding="utf-8").splitlines()
+    ]
+    first, second = events
+    assert first["call_id"] == "x"
+    assert second["call_id"] != "x"
