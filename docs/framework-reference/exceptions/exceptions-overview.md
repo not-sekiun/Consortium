@@ -57,7 +57,10 @@ roots; they are related by role rather than by inheritance:
 - Database exceptions are translated by services. `UserAccountsService` translates
   `BaseDatabaseError` into `UserAccountsDatabaseError`; constraint violations during
   account creation or username updates can instead become
-  `UserAccountUsernameAlreadyExistsError`.
+  `UserAccountUsernameAlreadyExistsError`. Database initialization errors derive from
+  `DatabaseServiceError` (including `PersistentDatabaseUnavailableError` and
+  `IncompatibleDatabaseSchemaError`, which always fails startup rather than falling back
+  to an in-memory database).
 - Config loading exceptions are handled at startup: the server prints the error message
   and returns, while the CLI translates `ServerConfigLoadError` into `CLIUsageError`.
   Both config and database exceptions inherit from `BaseInfrastructureError`.

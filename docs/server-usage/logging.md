@@ -36,8 +36,8 @@ rotation, and retention of the server's logs.
 
 The server and the client follow the same rules:
 
-- **Passwords are never logged.** This includes password hashes once accounts store
-  them. `log_secrets` does not change this. A password change is logged as an event
+- **Passwords are never logged.** This includes stored Argon2id password hashes.
+  `log_secrets` does not change this. A password change is logged as an event
   ("Updated password for user account ..."), never with the old or new value.
 - **Session diagnostics are masked unless `log_secrets` is on.** Masked values appear as
   `**********`, the same mask Pydantic's `SecretStr` uses.
@@ -45,8 +45,9 @@ The server and the client follow the same rules:
   password fields out of their `repr()`, and the client stores passwords as `SecretStr`.
 - **Request logs never include bodies.** The client logs one line per REST request with
   the method, URL, status, response length and duration, at `DEBUG` level.
-- **Database and validation errors are logged without their inputs,** so a failed write
-  cannot leak the credential it carried.
+- **Database and validation errors are logged and returned without secret inputs,** so a
+  failed write or `422` validation error response cannot echo or leak the password it
+  carried.
 
 To load a logging configuration file from a different location, use the `-l/--logging-config`
 flag when starting the server. Passing `--debug` at startup overrides `level` and raises it

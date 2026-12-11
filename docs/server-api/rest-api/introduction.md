@@ -13,12 +13,18 @@ To prevent server fingerprinting or information leakage, the documentation pages
     The websocket events API is **not** covered here. See the
     [Events Websockets API](../events-websockets-api/introduction.md) documentation.
 
+!!! tip "Calling the REST API from Python"
+    You can use the typed async [`consortium.api.rest.RestAPI`](../python-client.md)
+    client instead of constructing HTTP requests manually.
+
 ## Authentication
 
 !!! note
     Runtime database failures on account and authentication endpoints return HTTP `500`
     without exposing database error details. The fallback to in-memory SQLite applies
     only during startup (see [Server Configuration](../../server-usage/server-configuration.md#database)).
+    Account endpoints never return passwords or password hashes, and `422` validation
+    errors omit rejected password inputs.
 
 Most endpoints require a Bearer token. Obtain one by sending a `POST` request to
 `/api/login` with your credentials as form data.

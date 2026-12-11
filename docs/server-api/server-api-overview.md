@@ -25,3 +25,11 @@ standalone scripts for automation.
 
 See the [Events Websockets API introduction](events-websockets-api/introduction.md) to
 get started with subscriptions and action commands.
+
+## Python Client (`consortium.api`)
+
+If you are writing automation, tooling, or custom clients in Python, the
+[`consortium.api`](python-client.md) package wraps both the REST API (`RestAPI`) and the
+Events Websockets API (`WebsocketsEventsAPI`) with typed Pydantic wire models and
+automatic single-use ticket handling. It is the same transport layer used internally by
+the Consortium client and agentic harness.

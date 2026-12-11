@@ -54,6 +54,11 @@ SQLite database.
     `ADMIN` account in it at startup (`admin` / `admin` by default, or the account given
     with `--admin-username` and `--admin-password`) and logs its username.
 
+    An incompatible database schema from an earlier version (such as the old plaintext
+    `password` column in `user_accounts`) is an exception to this fallback: startup fails
+    with `IncompatibleDatabaseSchemaError` rather than silently starting on an empty
+    in-memory database. See [Password storage](user-accounts.md#password-storage).
+
 When the server starts against a persistent database it adds the default roles if they are
 missing (see [Roles and Permissions](roles-and-permissions.md#default-roles)) and no user
 accounts. See [User Accounts](user-accounts.md#creating-the-first-account) to create the

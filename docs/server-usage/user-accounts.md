@@ -38,13 +38,28 @@ also be created from the client with `user_account create`.
 | Field      | Description                                           | Restrictions                                                                                                                                                                            |
 |------------|-------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `username` | The username of the user.                             | - Cannot contain leading or trailing whitespace characters.<br>- Cannot be an empty string.<br>- Can only contain printable ASCII characters.<br>- Must be unique across user accounts. |
-| `password` | The password of the user.                             | - Cannot be an empty string.<br>- Can only contain printable ASCII characters.                                                                                                          |
+| `password` | The password of the user.                             | - Cannot be an empty string.<br>- At most 1024 characters.<br>- Can only contain printable ASCII characters.                                                                            |
 | `role`     | The role controlling the user's access to the server. | - Must be a role stored in the database. Commands accept the role's name or ID.                                                                                                        |
 
 The `role` field determines the permissions a user has when connecting to the server. A new
 database has three roles, `ADMIN`, `OPERATOR` and `SPECTATOR`. What each one grants, and
 how to change roles or define your own, is covered in
 [Roles and Permissions](roles-and-permissions.md).
+
+## Password storage
+
+Passwords are stored in the database as **Argon2id** hashes, never in plaintext. No REST
+API endpoint or CLI command ever returns a user's password or password hash, and `422`
+validation errors on password fields omit the rejected input value. If an existing hash was
+created with weaker Argon2 parameters, the server transparently rehashes it on the next
+successful login.
+
+!!! important "Upgrading from a pre-hashing database"
+    Databases created by an earlier version that stored a plaintext `password` column are
+    rejected at startup with `IncompatibleDatabaseSchemaError`. Neither the server nor
+    `consortium account` falls back to an in-memory database for this error. Point the
+    server at a new database, or drop the `user_accounts` table and recreate accounts with
+    `consortium account create`.
 
 ## Updating accounts
 
