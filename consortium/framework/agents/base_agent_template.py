@@ -64,9 +64,10 @@ class _AgentTemplateMetadataModel(ExtensionMetadataModel):
 
     agent_generator: type[BaseAgentGenerator]
     # A `str` is an agent type reference: the name of an agent type declared by another
-    # agent profile, resolved to that profile's agent type instance after all profiles
-    # are loaded. Declaring the type as a class only would reject the reference here, at
-    # class definition time, long before there is anything to resolve it against.
+    # agent profile, which must be one of this profile's `extension_dependencies`. It is
+    # resolved to that profile's agent type instance when this profile loads. Declaring
+    # the type as a class only would reject the reference here, at class definition
+    # time, long before there is anything to resolve it against.
     agent_type: type[BaseAgentType] | str
     compatible_listener_types: set[str]
     options: set[Options]
@@ -89,9 +90,10 @@ class BaseAgentTemplate(ExtensionServicesMixin, ExtensionMetadata):
             creating a new agent generator.
         agent_type: The agent type that identifies which capabilities the generated
             agent supports. Either the agent type class, or the name of an agent type
-            declared by another agent profile as a string reference to it. Both forms
-            are resolved to a shared agent type instance once every agent profile is
-            loaded, so this always reads back as a `BaseAgentType` instance at runtime.
+            declared by another agent profile as a string reference to it. That profile
+            must be listed in `extension_dependencies`. Both forms are resolved to an
+            agent type instance when the profile loads, so this always reads back as a
+            `BaseAgentType` instance on a loaded profile.
         compatible_listener_types: Names of listener types that agents generated from
             this template can connect through.
         options: Configuration options accepted when creating a generator from this

@@ -72,18 +72,17 @@ class DuplicateAgentTypeNameError(C2TypesServiceError):
     ):
         super().__init__(
             message=(
-                f"Failed to resolve agent type references. Agent template "
-                f"{agent_template_str} declared agent type '{agent_type_name}', but "
-                f"{conflicting_agent_template_str} already declared another distinct"
-                f"agent type with that name. Check that distinct agent types declare "
-                f"distinct names."
+                f"Failed to load agent template {agent_template_str}. It declares "
+                f"agent type '{agent_type_name}', but {conflicting_agent_template_str} "
+                f"already declared another distinct agent type with that name. Check "
+                f"that distinct agent types declare distinct names."
             ),
         )
 
 
 class UnresolvableAgentTypeReferenceError(C2TypesServiceError):
-    """Raised when an agent type reference cannot be resolved to a known agent type in
-    the C2 types service.
+    """Raised when an agent type reference cannot be resolved to an agent type defined
+    by one of the referencing agent profile's extension dependencies.
     """
 
     code = "UNRESOLVABLE_AGENT_TYPE_REFERENCE_ERROR"
@@ -92,9 +91,9 @@ class UnresolvableAgentTypeReferenceError(C2TypesServiceError):
         super().__init__(
             message=(
                 f"Failed to resolve agent type reference for agent template "
-                f"{agent_template_str}. No known agent type with the name "
-                f"'{agent_type_name}' could be found. Check that at least one agent "
-                f"type was defined with that name and loaded for the reference to be "
-                f"resolved."
+                f"{agent_template_str}. None of the agent profiles in its "
+                f"`extension_dependencies` defines an agent type named "
+                f"'{agent_type_name}'. Add the label of the agent profile that defines "
+                f"it to `extension_dependencies`."
             ),
         )

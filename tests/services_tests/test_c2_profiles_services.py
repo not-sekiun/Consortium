@@ -10,6 +10,7 @@ from consortium.framework._core.framework_exceptions.agent_templates_framework_e
 )
 from consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions import (
     AgentProfileNotFoundError,
+    ExtensionDependencyNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.c2_types_service_exceptions import (
     DuplicateAgentTypeNameError,
@@ -42,6 +43,8 @@ pytestmark = pytest.mark.anyio
 _CONSORTIUM_ROOT = pathlib.Path(__file__).parents[2]
 _API_MOCKS = _CONSORTIUM_ROOT / "tests" / "api_tests" / "mocks"
 _AGENT_TYPE = "mock_alpha"
+_AGENT_LABEL = "consortium.agents.mock_1"
+_SECOND_AGENT_LABEL = "consortium.agents.mock_2"
 _LISTENER_TYPE = "mock_consortium_1"
 
 # The agent and listener profile services wired as the server wires them: real loaders
@@ -199,8 +202,14 @@ async def test_unloaded_profiles_and_their_types_are_gone(c2):
 # A second agent profile, copied from the API suite's other mock agent, whose template's
 # agent type is replaced: by a string naming another profile's agent type, by a class of
 # its own with the given name ("class:<name>"), or by a literal value ("raw:<value>").
-async def _load_second_agent(c2, agent_type: str):
-    directory = c2.root / "second_agent"
+# `depends_on` adds that label to the template's `extension_dependencies`.
+def _write_second_agent(
+    c2,
+    agent_type: str,
+    depends_on: str | None = None,
+    directory_name: str = "second_agent",
+) -> pathlib.Path:
+    directory = c2.root / directory_name
     shutil.copytree(_API_MOCKS / "mock_agent_2", directory)
     template = directory / "agent_template.py"
     source = template.read_text(encoding="utf-8")
@@ -214,36 +223,33 @@ async def _load_second_agent(c2, agent_type: str):
             encoding="utf-8",
         )
     else:
-        template.write_text(
-            source.replace(
-                "agent_type = AgentType",
-                "agent_type = "
-                + (
-                    agent_type[4:]
-                    if agent_type.startswith("raw:")
-                    else repr(agent_type)
-                ),
-            ),
-            encoding="utf-8",
+        source = source.replace(
+            "agent_type = AgentType",
+            "agent_type = "
+            + (agent_type[4:] if agent_type.startswith("raw:") else repr(agent_type)),
         )
-    return await c2.agents.load_agent_profile_from_directory(directory=directory)
+    if depends_on is not None:
+        source = source.replace(
+            "    agent_type = ",
+            f"    extension_dependencies = {{{depends_on!r}}}\n    agent_type = ",
+        )
+    template.write_text(source, encoding="utf-8")
+    return directory
 
 
-@pytest.mark.parametrize("referencing_first", [False, True], ids=["after", "before"])
-async def test_an_agent_type_named_by_reference_resolves_to_the_shared_instance(
-    c2, referencing_first
-):
-    # Loading a reference before the profile it names raises, but the referencing
-    # profile stays registered and is resolved once the named profile loads. Every
-    # later load resolves again, which has to leave it unchanged.
-    if referencing_first:
-        with pytest.raises(UnresolvableAgentTypeReferenceError):
-            await _load_second_agent(c2, _AGENT_TYPE)
-        referencing = c2.agents.get_all_agent_profiles()[0]
-        agent = await _load_agent(c2)
-    else:
-        agent = await _load_agent(c2)
-        referencing = await _load_second_agent(c2, _AGENT_TYPE)
+async def _load_second_agent(c2, agent_type: str, depends_on: str | None = None):
+    return await c2.agents.load_agent_profile_from_directory(
+        directory=_write_second_agent(c2, agent_type, depends_on=depends_on)
+    )
+
+
+def _loaded_labels(c2) -> list[str]:
+    return sorted(profile.label for profile in c2.agents.get_all_agent_profiles())
+
+
+async def test_an_agent_type_named_by_reference_resolves_to_the_shared_instance(c2):
+    agent = await _load_agent(c2)
+    referencing = await _load_second_agent(c2, _AGENT_TYPE, depends_on=_AGENT_LABEL)
     await _load_listener(c2)
 
     assert referencing.agent_type is agent.agent_type
@@ -252,18 +258,109 @@ async def test_an_agent_type_named_by_reference_resolves_to_the_shared_instance(
 
 
 @pytest.mark.parametrize(
-    ("second_agent_type", "error"),
+    ("second_agent_type", "depends_on", "error"),
     [
-        ("missing_type", UnresolvableAgentTypeReferenceError),
-        (f"class:{_AGENT_TYPE}", DuplicateAgentTypeNameError),
-        ("raw:42", InvalidAgentTemplateConfigurationParameterTypeError),
+        ("missing_type", _AGENT_LABEL, UnresolvableAgentTypeReferenceError),
+        (_AGENT_TYPE, None, UnresolvableAgentTypeReferenceError),
+        (f"class:{_AGENT_TYPE}", None, DuplicateAgentTypeNameError),
+        ("raw:42", None, InvalidAgentTemplateConfigurationParameterTypeError),
     ],
-    ids=["unresolvable reference", "duplicate name", "neither class nor name"],
+    ids=[
+        "unresolvable reference",
+        "reference to a profile it does not depend on",
+        "duplicate name",
+        "neither class nor name",
+    ],
 )
-async def test_agent_types_that_cannot_be_told_apart_are_refused(
-    c2, second_agent_type, error
+async def test_agent_types_that_cannot_be_told_apart_are_refused_and_not_registered(
+    c2, second_agent_type, depends_on, error
 ):
-    await _load_agent(c2)
+    agent = await _load_agent(c2)
 
     with pytest.raises(error):
-        await _load_second_agent(c2, second_agent_type)
+        await _load_second_agent(c2, second_agent_type, depends_on=depends_on)
+
+    assert c2.agents.get_all_agent_profiles() == [agent]
+    assert c2.types.get_all_agent_types() == [agent.agent_type]
+
+
+async def test_a_reference_loaded_before_the_profile_it_names_is_refused_until_it_loads(
+    c2,
+):
+    directory = _write_second_agent(c2, _AGENT_TYPE, depends_on=_AGENT_LABEL)
+
+    with pytest.raises(ExtensionDependencyNotFoundError):
+        await c2.agents.load_agent_profile_from_directory(directory=directory)
+    assert c2.agents.get_all_agent_profiles() == []
+
+    agent = await _load_agent(c2)
+    referencing = await c2.agents.load_agent_profile_from_directory(directory=directory)
+
+    assert referencing.agent_type is agent.agent_type
+
+
+async def test_the_framework_load_puts_a_reference_after_the_profile_it_names(c2):
+    # Discovery is sorted by path, so this directory is found before the profile it
+    # names ("agent"), and only the dependency order loads it second.
+    _write_second_agent(
+        c2,
+        _AGENT_TYPE,
+        depends_on=_AGENT_LABEL,
+        directory_name="a_referencing_agent",
+    )
+
+    await c2.agents.load_framework_agent_profiles()
+
+    assert _loaded_labels(c2) == [_AGENT_LABEL, _SECOND_AGENT_LABEL]
+    assert len(c2.types.get_all_agent_types()) == 1
+
+
+@pytest.mark.parametrize(
+    ("second_agent_type", "depends_on"),
+    [("missing_type", None), ("class:other_type", "consortium.agents.missing")],
+    ids=["refused agent type", "missing dependency"],
+)
+async def test_a_refused_profile_does_not_stop_the_framework_load(
+    c2, second_agent_type, depends_on
+):
+    # Found before "agent", so "agent" only loads if the framework load carries on.
+    _write_second_agent(
+        c2, second_agent_type, depends_on=depends_on, directory_name="a_bad_agent"
+    )
+
+    await c2.agents.load_framework_agent_profiles()
+
+    assert _loaded_labels(c2) == [_AGENT_LABEL]
+
+
+async def test_the_framework_load_resolves_a_reference_to_an_already_loaded_profile(
+    c2,
+):
+    agent = await _load_agent(c2)
+    # Removed after loading, so the framework load finds only the reference and its
+    # dependency is met by the loaded profile alone.
+    shutil.rmtree(c2.agent_directory)
+    _write_second_agent(c2, _AGENT_TYPE, depends_on=_AGENT_LABEL)
+
+    await c2.agents.load_framework_agent_profiles()
+
+    assert _loaded_labels(c2) == [_AGENT_LABEL, _SECOND_AGENT_LABEL]
+    assert c2.types.get_all_agent_types() == [agent.agent_type]
+
+
+async def test_a_dependency_cycle_aborts_the_framework_load(c2):
+    template = c2.agent_directory / "agent_template.py"
+    source = template.read_text(encoding="utf-8")
+    template.write_text(
+        source.replace(
+            "    agent_type = ",
+            f"    extension_dependencies = {{{_SECOND_AGENT_LABEL!r}}}\n"
+            "    agent_type = ",
+        ),
+        encoding="utf-8",
+    )
+    _write_second_agent(c2, "class:other_type", depends_on=_AGENT_LABEL)
+
+    await c2.agents.load_framework_agent_profiles()
+
+    assert c2.agents.get_all_agent_profiles() == []

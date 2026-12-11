@@ -1,3 +1,4 @@
+import graphlib
 import pathlib
 import uuid
 
@@ -10,6 +11,9 @@ from consortium.server.exceptions.service_exceptions.agent_profiles_service_exce
     AgentProfileDiscoveryFileSystemError,
     AgentProfileLoadingError,
     AgentProfilesServiceError,
+)
+from consortium.server.exceptions.service_exceptions.c2_types_service_exceptions import (
+    C2TypesServiceError,
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.c2_profile_objects import AgentProfile
@@ -171,8 +175,11 @@ class AgentProfilesService:
     async def load_agent_profile(self, agent_profile: AgentProfile) -> None:
         """Registers and activates an already-instantiated agent profile.
 
-        After loading, agent type references across all profiles are resolved, and the
-        compatible agent type index for listener profiles is updated.
+        Before the profile is registered, its agent type is checked: a string
+        `agent_type` is resolved to the agent type of the profile it names, which must be
+        one of its `extension_dependencies`, and an agent type class is checked for a
+        name clash. A profile that fails either check is not registered. After loading,
+        the compatible agent type index for listener profiles is updated.
 
         Args:
             agent_profile: The agent profile instance to load.
@@ -180,17 +187,16 @@ class AgentProfilesService:
         Raises:
             AgentProfileAlreadyRegisteredError: If an agent profile with the same ID
                 is already registered in the agent profiles service.
-            DuplicateAgentTypeNameError: If the loaded profile's agent type name
-                collides with a distinct agent type already registered under the same
-                name while agent type references are resolved.
-            UnresolvableAgentTypeReferenceError: If any registered profile's
-                `agent_type` is a string reference that cannot be resolved to a
-                registered agent type while agent type references are resolved.
+            DuplicateAgentTypeNameError: If the profile's agent type class has the
+                same name as a distinct agent type class of a registered profile. The
+                profile is not registered.
+            UnresolvableAgentTypeReferenceError: If the profile's `agent_type` is a
+                string and no profile in its `extension_dependencies` defines an agent
+                type with that name. The profile is not registered.
         """
         agent_profile = await self._agent_profile_registry_service.load_extension(
             extension=agent_profile,
         )
-        self._c2_types_service._resolve_agent_type_references()
         self._c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles()
         self._logger.debug("Loaded agent profile: {}", agent_profile)
 
@@ -203,8 +209,9 @@ class AgentProfilesService:
         """Loads an agent profile from a directory, registering and activating it.
 
         Disabled profiles are skipped unless `ignore_enabled_flag` is
-        `True`. After a successful load, agent type references and the compatible agent
-        type index for listener profiles are updated.
+        `True`. The profile's agent type is checked before it is registered, as in
+        `load_agent_profile`. After a successful load, the compatible agent type index
+        for listener profiles is updated.
 
         Args:
             directory: Path to the directory
@@ -234,12 +241,12 @@ class AgentProfilesService:
                 loading the profile.
             AgentProfileAlreadyRegisteredError: If an agent profile with the same ID
                 is already registered in the agent profiles service.
-            DuplicateAgentTypeNameError: If the loaded profile's agent type name
-                collides with a distinct agent type already registered under the same
-                name while agent type references are resolved.
-            UnresolvableAgentTypeReferenceError: If any registered profile's
-                `agent_type` is a string reference that cannot be resolved to a
-                registered agent type while agent type references are resolved.
+            DuplicateAgentTypeNameError: If the profile's agent type class has the
+                same name as a distinct agent type class of a registered profile. The
+                profile is not registered.
+            UnresolvableAgentTypeReferenceError: If the profile's `agent_type` is a
+                string and no profile in its `extension_dependencies` defines an agent
+                type with that name. The profile is not registered.
         """
         agent_profile = (
             await self._agent_profile_registry_service.load_extension_from_directory(
@@ -256,7 +263,6 @@ class AgentProfilesService:
                 str(directory),
             )
         else:
-            self._c2_types_service._resolve_agent_type_references()
             self._c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles()
         self._logger.debug("Loaded agent profile: {}", agent_profile)
         return agent_profile
@@ -295,8 +301,9 @@ class AgentProfilesService:
     ) -> AgentProfile | None:
         """Unloads and reloads an agent profile from its original directory.
 
-        After a successful reload, agent type references and the compatible agent type
-        index for listener profiles are updated. If the profile is disabled after reload
+        The reloaded profile's agent type is checked before it is registered, as in
+        `load_agent_profile`. After a successful reload, the compatible agent type index
+        for listener profiles is updated. If the profile is disabled after reload
         and `ignore_enabled_flag` is `False`, the profile will only be
         unloaded, not reloaded.
 
@@ -331,12 +338,12 @@ class AgentProfilesService:
                 reloading the profile.
             AgentProfileAlreadyRegisteredError: If an agent profile with the same ID
                 is already registered in the agent profiles service.
-            DuplicateAgentTypeNameError: If the reloaded profile's agent type name
-                collides with a distinct agent type already registered under the same
-                name while agent type references are resolved.
-            UnresolvableAgentTypeReferenceError: If any registered profile's
-                `agent_type` is a string reference that cannot be resolved to a
-                registered agent type while agent type references are resolved.
+            DuplicateAgentTypeNameError: If the profile's agent type class has the
+                same name as a distinct agent type class of a registered profile. The
+                profile is not registered.
+            UnresolvableAgentTypeReferenceError: If the profile's `agent_type` is a
+                string and no profile in its `extension_dependencies` defines an agent
+                type with that name. The profile is not registered.
         """
         agent_profile = await (
             self._agent_profile_registry_service.reload_extension_by_extension_id(
@@ -353,7 +360,6 @@ class AgentProfilesService:
                 agent_profile_id,
             )
         else:
-            self._c2_types_service._resolve_agent_type_references()
             self._c2_types_service._resolve_registered_compatible_agent_types_for_listener_profiles()
         self._logger.info("Reloaded agent profile: {}", agent_profile)
         self._logger.debug("Reloaded agent profile: {!r}", agent_profile)
@@ -366,8 +372,11 @@ class AgentProfilesService:
     ) -> None:
         """Scans the framework's agent profiles directory and loads all enabled profiles.
 
-        Disabled profiles and profiles that fail to load are logged and skipped without
-        aborting the overall load.
+        Profiles are loaded in dependency order, so a profile that names another
+        profile's agent type loads after it. Disabled profiles, profiles with missing or
+        incompatible `extension_dependencies`, and profiles that fail to load are logged
+        and skipped without aborting the overall load. A cycle in the dependency graph
+        is logged and aborts the load, so no profile is loaded.
 
         Args:
             ignore_enabled_flag: When `True`, bypasses the
@@ -377,17 +386,6 @@ class AgentProfilesService:
             AgentProfileDiscoveryFileSystemError: If the framework agent profiles
                 directory cannot be scanned (for example, due to a permissions
                 error) while discovering candidate agent profile directories.
-            DuplicateAgentTypeNameError: If a loaded profile's agent type name
-                collides with a distinct agent type already registered under the same
-                name while agent type references are resolved. Per-profile loading
-                failures wrapped in `AgentTemplatesFrameworkError` or
-                `AgentProfilesServiceError` are caught and logged without aborting
-                the overall load, but this error is neither.
-            UnresolvableAgentTypeReferenceError: If any registered profile's
-                `agent_type` is a string reference that cannot be resolved to a
-                registered agent type while agent type references are resolved. Not
-                caught by the per-profile error handling for the same reason as
-                above.
         """
         self._logger.info("Loading framework agent profiles...")
         retrieved, skipped, errored = self.get_all_agent_profiles_from_directory(
@@ -406,10 +404,26 @@ class AgentProfilesService:
                     str(error),
                 )
 
-        # TODO: Build in topological sorting after figuring out how to implement the
-        #  dependency system?
+        try:
+            ordered_agent_profiles, unresolved_agent_profiles = (
+                self._agent_profile_registry_service.resolve_extension_load_order(
+                    extensions=retrieved,
+                )
+            )
+        except graphlib.CycleError as exc:
+            self._logger.error(
+                "Unable to load framework agent profiles. Detected circular "
+                "dependencies in the agent profile dependency graph: {}. Either remove "
+                "the circularly dependent agent profile(s) or fix their dependencies to "
+                "resolve the issue.",
+                " -> ".join(exc.args[1]),
+            )
+            return
+        for _, error in unresolved_agent_profiles:
+            self._logger.error("- {}", error)
+
         failed_to_load = 0
-        for agent_profile in retrieved:
+        for agent_profile in ordered_agent_profiles:
             try:
                 await self.load_agent_profile(agent_profile=agent_profile)
                 self._logger.success("- Loaded agent profile: {}", agent_profile)
@@ -417,7 +431,9 @@ class AgentProfilesService:
             except (
                 AgentTemplatesFrameworkError,
                 AgentProfilesServiceError,
+                C2TypesServiceError,
             ) as exc:
+                # A refused profile is never registered, so the rest can still load.
                 failed_to_load += 1
                 self._logger.error("- {}", exc)
 
@@ -425,9 +441,9 @@ class AgentProfilesService:
             "Loaded agent profiles from '{}' ({} agent profile(s) loaded, "
             "{} agent profile(s) skipped, {} agent profile(s) failed to load)",
             str(self._agents_directory),
-            len(retrieved) - failed_to_load,
+            len(ordered_agent_profiles) - failed_to_load,
             len(skipped),
-            len(errored) + failed_to_load,
+            len(errored) + len(unresolved_agent_profiles) + failed_to_load,
         )
 
     @log_and_propagate_error_on_service_method
@@ -462,13 +478,6 @@ class AgentProfilesService:
                 being listed and being unloaded, during the unload half.
             AgentProfileDiscoveryFileSystemError: If the framework agent profiles
                 directory cannot be scanned during the load half.
-            DuplicateAgentTypeNameError: If a loaded profile's agent type name
-                collides with a distinct agent type already registered under the same
-                name while agent type references are resolved, during the load half.
-            UnresolvableAgentTypeReferenceError: If any registered profile's
-                `agent_type` is a string reference that cannot be resolved to a
-                registered agent type while agent type references are resolved,
-                during the load half.
         """
         self._logger.info("Reloading framework agent profiles...")
         await self.unload_framework_agent_profiles()

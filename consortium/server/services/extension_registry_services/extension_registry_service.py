@@ -6,6 +6,7 @@ from consortium.framework._core.extensions import (
     ExtensionMetadata,
 )
 from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+    ExtensionDependencyError,
     ExtensionLoadingError,
 )
 from consortium.server.services.extension_loader_services.extension_loader_service import (
@@ -40,7 +41,8 @@ class ExtensionRegistryService[
     @abstractmethod
     def _get_extension_id(self, extension: Extension) -> uuid.UUID: ...
 
-    # Runs after an extension is registered.
+    # Runs after the registration checks and before the extension is committed to the
+    # registry, so an extension it raises for is never left registered.
     async def _extension_load_procedure(
         self,
         extension: Extension,
@@ -78,6 +80,18 @@ class ExtensionRegistryService[
         return self._extension_loader_service.get_all_extensions_from_directory(
             directory=directory,
             ignore_enabled_extension_flag=ignore_enabled_extension_flag,
+        )
+
+    def resolve_extension_load_order(
+        self,
+        extensions: list[Extension],
+    ) -> tuple[
+        list[Extension],
+        list[tuple[Extension, ExtensionDependencyError]],
+    ]:
+        return self._extension_loader_service.resolve_extension_load_order(
+            extensions=extensions,
+            already_loaded_extensions=self.get_all_extensions(),
         )
 
     def _validate_registration(self, extension: Extension) -> None:

@@ -77,10 +77,9 @@ class AgentProfileLoaderService(ExtensionLoaderService[BaseAgentTemplate]):
     ) -> AgentProfile:
         # Framework user passes in the agent type class, instantiate the agent type. A
         # `str` is an agent type reference to another profile's agent type and is left
-        # alone: the profile it names may not be loaded yet, so it can only be resolved
-        # once every profile is in, by
-        # `C2TypesService._resolve_agent_type_references`. Instantiating unconditionally
-        # here would call the string itself. The generator derives its agent type and
+        # alone: it is resolved against the loaded profiles when this profile loads, by
+        # `AgentProfileRegistryService._extension_load_procedure`. Instantiating
+        # unconditionally here would call the string itself. The generator derives its agent type and
         # compatible listener types from its creating template, so no class writes here.
         if not isinstance(extension_object.agent_type, str):
             extension_object.agent_type = extension_object.agent_type()

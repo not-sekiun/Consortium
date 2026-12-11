@@ -30,10 +30,30 @@ class AgentTemplate(BaseAgentTemplate):
 ```
 
 `agent_generator` and `agent_type` must be the classes themselves, not instances.
+`agent_type` can instead name another profile's agent type; see
+[Sharing another profile's agent type](#sharing-another-profiles-agent-type).
 `create_agent_generator()` binds each generator to its `creating_agent_template`.
 The generator's `agent_type` and `compatible_listener_types` properties read from
 that template. Read these values from the created instance, since multiple templates
 can share the same generator class.
+
+## Sharing another profile's agent type
+
+A profile can reuse the agent type of another agent profile by giving its `name` as a
+string instead of a class. List the profile that defines it in `extension_dependencies`,
+so that profile loads first:
+
+```python
+class AgentTemplate(BaseAgentTemplate):
+    label = "consortium.agents.recon_agent_lite"
+    ...
+    extension_dependencies = {"consortium.agents.recon_agent"}
+    agent_type = "recon_agent"  # the name of the recon agent profile's AgentType
+```
+
+Both profiles then share one agent type instance. If no profile in
+`extension_dependencies` defines an agent type with that name, the profile is refused
+and not loaded.
 
 ## compatible_listener_types
 
