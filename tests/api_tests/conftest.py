@@ -93,7 +93,6 @@ async def app(
         await create_test_accounts(
             services=server_services, usernames=("operator", "spectator")
         )
-        server_services.app_service.freeze()
         async with app.router.lifespan_context(app):
             yield app
     finally:

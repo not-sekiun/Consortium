@@ -304,6 +304,10 @@ class Server:
         # Load plugins last so that they can make use of other services during their
         # startup procedures.
         await self._services.plugins_service.load_framework_plugins()
+        # Routes can only be changed while plugins set up and start. Freezing before the
+        # start event means no start event handler can add a route, and a registration
+        # conflict found while freezing aborts startup before the start is announced.
+        self._services.app_service.freeze()
         # Trigger the server start event after all services have been started.
         await self._services.events_service.trigger_event(
             event_type=EventType.START_SERVER,
@@ -314,9 +318,6 @@ class Server:
         try:
             self._prepare_app()
             await self._server_startup_procedure()
-            # Freezing prevents plugins from modifying the server's routes as it runs
-            # modification can only happen at registration.
-            self._services.app_service.freeze()
             await self._services.app_service.serve()
         finally:
             await self._server_shutdown_procedure()

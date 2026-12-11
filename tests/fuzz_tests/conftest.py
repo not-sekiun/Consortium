@@ -111,7 +111,6 @@ def fuzz_server(
         await create_test_accounts(
             services=services, usernames=("operator", "spectator")
         )
-        services.app_service.freeze()
         await lifespan_stack.enter_async_context(app.router.lifespan_context(app))
         # The auth middleware guards every route (including /openapi.json), so a bearer
         # token is required both to load the schema and to make authorized fuzz requests.
