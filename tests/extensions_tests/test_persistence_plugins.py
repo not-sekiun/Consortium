@@ -138,7 +138,7 @@ async def _stop(services):
 
 
 @both_plugins
-async def test_the_plugins_never_run_and_unsubscribe_on_teardown(
+async def test_the_plugins_run_until_stopped_and_unsubscribe_on_teardown(
     tmp_path, plugin_directory, spec
 ):
     _, services = _make_server(tmp_path / "data")
@@ -154,7 +154,8 @@ async def test_the_plugins_never_run_and_unsubscribe_on_teardown(
             )
         }
 
-    assert plugin.status.state == State.INITIALIZED
+    await plugin.wait_until_started()
+    assert plugin.status.state == State.RUNNING
     assert subscriptions() == {EventType.START_SERVER, EventType.STOP_SERVER}
 
     await services.plugins_service.unload_plugin_by_plugin_id(
@@ -162,6 +163,130 @@ async def test_the_plugins_never_run_and_unsubscribe_on_teardown(
     )
 
     assert subscriptions() == set()
+
+
+def _patch_items(monkeypatch, services, spec, created):
+    """Serves one template, records every create, and lists `created` as existing."""
+    items_service = getattr(services, spec.items_service)
+
+    def create(**kwargs):
+        created.append(spec.item(kwargs["name"], "label"))
+        return created[-1]
+
+    create_item = MagicMock(side_effect=create)
+    monkeypatch.setattr(items_service, spec.create_item, create_item)
+    monkeypatch.setattr(items_service, spec.get_all_items, lambda: list(created))
+    monkeypatch.setattr(
+        getattr(services, spec.templates_service),
+        spec.get_all_templates,
+        lambda: [spec.template("label")],
+    )
+    return create_item
+
+
+async def _stop_plugin(services, plugin):
+    await services.plugins_service.stop_plugin_by_plugin_id(
+        plugin_id=str(plugin.plugin_id)
+    )
+
+
+@both_plugins
+async def test_a_plugin_stopped_before_the_start_event_restores_nothing(
+    tmp_path, plugin_directory, monkeypatch, spec
+):
+    file = plugin_directory / spec.file_name
+    file.write_text(json.dumps({"label": [spec.entry("saved")]}))
+    _, services = _make_server(tmp_path / "data")
+    plugin = await _load(spec, services)
+    await plugin.wait_until_started()
+    await _stop_plugin(services, plugin)
+    create_item = _patch_items(monkeypatch, services, spec, [])
+
+    await _start(services)
+
+    assert plugin.status.state == State.STOPPED
+    create_item.assert_not_called()
+
+
+@both_plugins
+async def test_a_plugin_stopped_after_restoring_does_not_save(
+    tmp_path, plugin_directory, monkeypatch, spec
+):
+    file = plugin_directory / spec.file_name
+    file.write_text(json.dumps({"label": [spec.entry("saved")]}))
+    original = file.read_bytes()
+    _, services = _make_server(tmp_path / "data")
+    plugin = await _load(spec, services)
+    created = []
+    create_item = _patch_items(monkeypatch, services, spec, created)
+
+    # The restore finishes while the plugin runs, so only the stopped state can keep
+    # the save from replacing the file.
+    await _start(services)
+    create_item.assert_called_once()
+    created.append(spec.item("made later", "label"))
+    await plugin.wait_until_started()
+    await _stop_plugin(services, plugin)
+    await _stop(services)
+
+    assert file.read_bytes() == original
+    plugin.event_logger.warning.assert_not_called()
+
+
+@both_plugins
+async def test_a_plugin_stopped_and_started_again_still_saves(
+    tmp_path, plugin_directory, monkeypatch, spec
+):
+    file = plugin_directory / spec.file_name
+    file.write_text(json.dumps({"label": [spec.entry("saved")]}))
+    _, services = _make_server(tmp_path / "data")
+    plugin = await _load(spec, services)
+    created = []
+    _patch_items(monkeypatch, services, spec, created)
+
+    await _start(services)
+    created.append(spec.item("made later", "label"))
+    await plugin.wait_until_started()
+    await _stop_plugin(services, plugin)
+    await services.plugins_service.start_plugin_by_plugin_id(
+        plugin_id=str(plugin.plugin_id)
+    )
+    await _stop(services)
+
+    saved = json.loads(file.read_text())
+    assert [entry["name"] for entry in saved["label"]] == ["saved", "made later"]
+
+
+@both_plugins
+async def test_a_plugin_that_has_not_reached_running_yet_still_restores(
+    tmp_path, plugin_directory, monkeypatch, spec
+):
+    file = plugin_directory / spec.file_name
+    file.write_text(json.dumps({"label": [spec.entry("saved")]}))
+    _, services = _make_server(tmp_path / "data")
+    plugin = await _load(spec, services)
+    create_item = MagicMock(return_value=spec.item("saved", "label"))
+    monkeypatch.setattr(
+        getattr(services, spec.items_service), spec.create_item, create_item
+    )
+    monkeypatch.setattr(
+        getattr(services, spec.templates_service),
+        spec.get_all_templates,
+        lambda: [spec.template("label")],
+    )
+
+    # Starting returns before the run loop begins, so the server can emit the start
+    # event while the plugin is still STARTED. Call the handler directly, since
+    # emitting the event yields long enough for the plugin to reach RUNNING.
+    restore = (
+        plugin.restore_listeners
+        if spec.module is persistent_listeners
+        else plugin.restore_agent_generators
+    )
+    assert plugin.status.state == State.STARTED
+    await restore()
+
+    create_item.assert_called_once()
 
 
 @both_plugins
