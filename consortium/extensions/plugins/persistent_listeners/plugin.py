@@ -23,8 +23,9 @@ class Plugin(BasePlugin):
     compatible_framework_version = ">=0.1.0a1"
     authors = {"Sekiun (github.com/not-sekiun)"}
     # The listeners are restored when the server starts and saved when it begins to
-    # stop, through the server's events, so there is nothing to run.
-    autostart = False
+    # stop, through the server's events. The plugin runs so that it shows as running and
+    # can be stopped: while it is not running, it neither restores nor saves.
+    autostart = True
 
     @property
     def persistent_listeners_file(self) -> pathlib.Path:
@@ -55,11 +56,25 @@ class Plugin(BasePlugin):
             event_type=EventType.STOP_SERVER, event_handler=self.save_listeners
         )
 
+    async def on_running(self) -> None:
+        # The work happens in the event handlers, so wait here until stopped.
+        await self.stop_event.wait()
+
+    def _is_running(self) -> bool:
+        # Starting returns before the run loop begins, so the plugin can still be
+        # STARTED when the server emits an event right after loading it.
+        return self.status.state in (State.STARTED, State.RUNNING)
+
     async def restore_listeners(self, event: object = None) -> None:
         """Creates the saved listeners again, and starts those that were running.
 
         Every failure is logged rather than raised, so the server always starts.
         """
+        if not self._is_running():
+            self.event_logger.info(
+                "The plugin is not running, so no listener was restored."
+            )
+            return
         try:
             saved_listeners = self._read_saved_listeners()
         except Exception as exc:
@@ -107,6 +122,12 @@ class Plugin(BasePlugin):
 
         A failure is logged rather than raised, and leaves the file as it was.
         """
+        if not self._is_running():
+            self.event_logger.info(
+                "The plugin is not running, so the listeners are not saved. The "
+                "file keeps what was saved before."
+            )
+            return
         if not self._restore_finished:
             self.event_logger.warning(
                 f"The listeners were not restored from {self.persistent_listeners_file} "

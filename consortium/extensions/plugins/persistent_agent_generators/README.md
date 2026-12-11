@@ -4,13 +4,14 @@ Saves the agent generators that exist when the server shuts down and recreates t
 the next startup.
 
 - Label: `consortium.plugins.persistent_agent_generators_plugin`
-- Autostart: no (it has nothing to run, see below)
+- Autostart: yes
 - Enabled by default: yes
 
 ## What it does
 
 The plugin subscribes to the server's `STOP_SERVER` and `START_SERVER` events in
-`on_setup()` and unsubscribes in `on_teardown()`.
+`on_setup()` and unsubscribes in `on_teardown()`. It acts on those events only while it
+is running.
 
 On `STOP_SERVER`, which the server emits before it stops any agent generator, the plugin
 walks `services.agent_generators_service.get_all_agent_generators()` and writes each
@@ -46,9 +47,10 @@ left alone, so you can fix it. The same goes for a startup that fails before
 the previous file in place. The file is replaced in one step, so a
 crash mid-write never leaves it half-written.
 
-Since everything happens in those event handlers, the plugin does not autostart and
-never runs: it stays `INITIALIZED`. There is no reason to start it, and doing so only
-completes it at once. To turn persistence off, disable the plugin in `manifest.json`.
+The plugin autostarts and stays `RUNNING` until it is stopped, waiting for those events.
+While it is stopped it neither restores nor saves, so stopping it before a shutdown
+leaves the file as it was. To turn persistence off for good, disable the plugin in
+`manifest.json`.
 
 ## Usage
 

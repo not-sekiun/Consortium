@@ -1,7 +1,7 @@
 import json
 import pathlib
 
-from consortium.api.models.enums import EventType
+from consortium.api.models.enums import EventType, State
 from consortium.framework.plugins import BasePlugin
 from consortium.server.utils import atomic_write_bytes
 
@@ -21,8 +21,10 @@ class Plugin(BasePlugin):
     compatible_framework_version = ">=0.1.0a1"
     authors = {"Sekiun (github.com/not-sekiun)"}
     # The agent generators are restored when the server starts and saved when it
-    # begins to stop, through the server's events, so there is nothing to run.
-    autostart = False
+    # begins to stop, through the server's events. The plugin runs so that it shows as
+    # running and can be stopped: while it is not running, it neither restores nor
+    # saves.
+    autostart = True
 
     @property
     def persistent_agent_generators_file(self) -> pathlib.Path:
@@ -54,11 +56,25 @@ class Plugin(BasePlugin):
             event_type=EventType.STOP_SERVER, event_handler=self.save_agent_generators
         )
 
+    async def on_running(self) -> None:
+        # The work happens in the event handlers, so wait here until stopped.
+        await self.stop_event.wait()
+
+    def _is_running(self) -> bool:
+        # Starting returns before the run loop begins, so the plugin can still be
+        # STARTED when the server emits an event right after loading it.
+        return self.status.state in (State.STARTED, State.RUNNING)
+
     async def restore_agent_generators(self, event: object = None) -> None:
         """Creates the saved agent generators again.
 
         Every failure is logged rather than raised, so the server always starts.
         """
+        if not self._is_running():
+            self.event_logger.info(
+                "The plugin is not running, so no agent generator was restored."
+            )
+            return
         try:
             saved_agent_generators = self._read_saved_agent_generators()
         except Exception as exc:
@@ -107,6 +123,12 @@ class Plugin(BasePlugin):
 
         A failure is logged rather than raised, and leaves the file as it was.
         """
+        if not self._is_running():
+            self.event_logger.info(
+                "The plugin is not running, so the agent generators are not saved. The "
+                "file keeps what was saved before."
+            )
+            return
         if not self._restore_finished:
             self.event_logger.warning(
                 f"The agent generators were not restored from "
