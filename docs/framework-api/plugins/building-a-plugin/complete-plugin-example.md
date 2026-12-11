@@ -104,13 +104,11 @@ Companion `config.json`:
 The built-in plugins in `consortium/extensions/plugins/` cover the full range of plugin
 patterns:
 
-- `persistent_listeners/plugin.py` - subscribes to `START_SERVER` and `STOP_SERVER` in
-  `on_setup` to restore listeners from a JSON file and save them back, while
-  `on_running` only waits on `stop_event`. The canonical example of a plugin that reacts
-  to server events instead of running a loop, and that bridges server restarts.
-
-- `persistent_agent_generators/plugin.py` - the same pattern applied to agent
-  generators.
+- `persistence/plugin.py` - subscribes to `START_SERVER` and `STOP_SERVER` in
+  `on_setup` to restore listeners and agent generators from a JSON file and save them
+  back, while `on_running` only waits on `stop_event`. The canonical example of a
+  plugin that reacts to server events instead of running a loop, and that bridges
+  server restarts.
 
 - `debug_console/plugin.py` - uses `on_started` to configure logging, then runs an
   interactive prompt loop in `on_running`. Demonstrates blocking with a prompt rather
