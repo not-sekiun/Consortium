@@ -12,6 +12,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command, GraphOutput, Interrupt
 
+from consortium.harness.config import load_config
 from consortium.harness.exceptions import AgentRunError
 from consortium.harness.load_model import load_model
 from consortium.harness.permissions.middleware import (
@@ -28,6 +29,7 @@ from consortium.harness.permissions.review import (
     ReviewItem,
     reject_all,
 )
+from consortium.harness.permissions.rules import compile_rules
 from consortium.harness.permissions.tagging import tool_policy
 from consortium.harness.simulated_tools import simulated_tools
 
@@ -48,11 +50,15 @@ class Engine:
         *,
         tools: Sequence[BaseTool] | None = None,
     ) -> None:
+        config = load_config(config_path)
         self.model = load_model(config_path=config_path)
         # Simulated until the harness has real tools.
         self.tools = list(simulated_tools() if tools is None else tools)
-        self.permissions = Permissions() if permissions is None else permissions
-        self._check = PermissionCheck(tool_policy(self.tools), self.permissions)
+        self.permissions = (
+            Permissions(config.permissions.mode) if permissions is None else permissions
+        )
+        rules = compile_rules(config.permissions.rules, self.tools)
+        self._check = PermissionCheck(tool_policy(self.tools, rules), self.permissions)
         # Pausing for a review needs a checkpointer; each turn has its own thread in
         # it, deleted when the turn ends. The conversation is kept in `_history`.
         self._checkpointer = InMemorySaver()

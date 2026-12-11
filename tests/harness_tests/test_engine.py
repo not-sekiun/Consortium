@@ -17,17 +17,23 @@ from consortium.harness.exceptions import (
 from consortium.harness.permissions.policy import Mode, Permissions
 from consortium.harness.permissions.review import Reject, ReviewItem
 from consortium.harness.start_harness import HARNESS_CONFIG_YAML_FILE
-from tests.harness_tests.fakes import ScriptedModel, tool_call
+from tests.harness_tests.fakes import ScriptedModel, harness_config, tool_call
 
 
 def _engine_with(model: ScriptedModel) -> Engine:
-    with patch("consortium.harness.engine.load_model", return_value=model):
+    with (
+        patch("consortium.harness.engine.load_config", return_value=harness_config()),
+        patch("consortium.harness.engine.load_model", return_value=model),
+    ):
         return Engine(config_path="config.yaml")
 
 
 def test_runs_hello_world_through_real_agent_graph() -> None:
     model = ScriptedModel.replying("Hello, world!")
-    with patch("consortium.harness.engine.load_model", return_value=model) as loader:
+    with (
+        patch("consortium.harness.engine.load_config", return_value=harness_config()),
+        patch("consortium.harness.engine.load_model", return_value=model) as loader,
+    ):
         engine = Engine(config_path="config.yaml")
     loader.assert_called_once_with(config_path="config.yaml")
     assert engine.run() == "Hello, world!"
@@ -67,6 +73,7 @@ def test_reset_starts_a_new_conversation() -> None:
 
 def test_a_failed_turn_is_not_remembered() -> None:
     with (
+        patch("consortium.harness.engine.load_config", return_value=harness_config()),
         patch("consortium.harness.engine.load_model"),
         patch("consortium.harness.engine.create_agent") as create,
     ):
@@ -99,6 +106,7 @@ def test_a_turn_cancelled_during_review_is_not_remembered() -> None:
 
 def test_provider_failure_is_reported_without_exposing_credentials() -> None:
     with (
+        patch("consortium.harness.engine.load_config", return_value=harness_config()),
         patch("consortium.harness.engine.load_model"),
         patch("consortium.harness.engine.create_agent") as create,
     ):
@@ -221,3 +229,42 @@ def test_cli_harness_refuses_an_unknown_permission_mode(capsys) -> None:
 
 def test_the_cli_offers_every_permission_mode() -> None:
     assert PERMISSION_MODES == tuple(mode.value for mode in Mode)
+
+
+def _permissions_for(argv: list[str]) -> Permissions:
+    with patch("consortium.harness.start_harness.Engine") as engine_cls:
+        engine_cls.return_value.run.return_value = "Done"
+        assert run(argv=["harness", *argv, "-p", "Go"]) == EXIT_OK
+    return engine_cls.call_args.kwargs["permissions"]
+
+
+def test_the_permission_mode_comes_from_the_config(tmp_path: Path) -> None:
+    config = tmp_path / "harness.yaml"
+    config.write_text(
+        "llm: {provider: ollama, model: m}\npermissions: {mode: ask_all}\n",
+        encoding="utf-8",
+    )
+    assert _permissions_for(["-c", str(config)]).mode is Mode.ASK_ALL
+    flagged = _permissions_for(["-c", str(config), "--permission-mode", "allow_all"])
+    assert flagged.mode is Mode.ALLOW_ALL
+
+
+def test_an_engine_without_permissions_takes_the_mode_from_the_config() -> None:
+    with (
+        patch(
+            "consortium.harness.engine.load_config",
+            return_value=harness_config(mode="ask_all"),
+        ),
+        patch(
+            "consortium.harness.engine.load_model",
+            return_value=ScriptedModel.replying("Hi"),
+        ),
+    ):
+        engine = Engine(config_path="config.yaml")
+    assert engine.permissions.mode is Mode.ASK_ALL
+    assert engine.permissions.bypass is False
+
+
+def test_an_unreadable_config_leaves_the_default_mode(tmp_path: Path) -> None:
+    missing = tmp_path / "missing.yaml"
+    assert _permissions_for(["-c", str(missing)]).mode is Mode.ASK_RISKY

@@ -1,5 +1,6 @@
+import re
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 import yaml
 from pydantic import (
@@ -9,9 +10,11 @@ from pydantic import (
     SecretStr,
     ValidationError,
     field_validator,
+    model_validator,
 )
 
 from consortium.harness.exceptions import ModelConfigError
+from consortium.harness.permissions.policy import Mode, Risk
 
 
 class LLMConfig(BaseModel):
@@ -65,11 +68,74 @@ class ServerConfig(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
+type ArgumentValue = str | int | float | bool
+
+
+class ArgumentMatch(BaseModel):
+    """One test on one argument of a tool call. Set exactly one of the fields."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+
+    # `eq: null` matches an argument that is null; the other tests need a value.
+    eq: ArgumentValue | None = None
+    in_: list[ArgumentValue] | None = Field(default=None, alias="in", min_length=1)
+    prefix: str | None = Field(default=None, min_length=1)
+    regex: str | None = Field(default=None, min_length=1)
+    # Path patterns, `**` included: matched with forward slashes.
+    glob: str | list[str] | None = None
+
+    @model_validator(mode="after")
+    def exactly_one_test(self) -> Self:
+        given = self.model_fields_set
+        if len(given) != 1:
+            raise ValueError(
+                "Give exactly one of 'eq', 'in', 'prefix', 'regex' or 'glob'."
+            )
+        (field,) = given
+        if field != "eq" and getattr(self, field) is None:
+            name = "in" if field == "in_" else field
+            raise ValueError(f"'{name}' needs a value.")
+        if self.regex is not None:
+            try:
+                re.compile(self.regex)
+            except re.error as exc:
+                raise ValueError(f"Invalid regex {self.regex!r}: {exc}") from exc
+        if isinstance(self.glob, list) and not self.glob:
+            raise ValueError("'glob' needs at least one pattern.")
+        globs = [self.glob] if isinstance(self.glob, str) else self.glob or []
+        if not all(globs):
+            raise ValueError("A 'glob' pattern cannot be empty.")
+        return self
+
+
+class PermissionRule(BaseModel):
+    """Sets the risk of the calls to a tool, or of those whose arguments match."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+
+    # A tool name, or a pattern of names such as `mcp_*`.
+    tool: str = Field(min_length=1)
+    # Every argument named here must match. Without any, every call matches.
+    when: dict[str, ArgumentMatch] = Field(default_factory=dict)
+    risk: Risk = Field(strict=False)
+
+
+class PermissionsConfig(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+
+    # `--permission-mode` overrides it.
+    mode: Mode = Field(default=Mode.ASK_RISKY, strict=False)
+    # Checked in order, before the tools' own rules: the first that matches wins.
+    rules: list[PermissionRule] = Field(default_factory=list)
+
+
 class HarnessConfig(BaseModel):
-    model_config = ConfigDict(strict=True, hide_input_in_errors=True)
+    # Unknown keys are refused, so a misspelt `permissions:` is not silently dropped.
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
 
     llm: LLMConfig
     server: ServerConfig | None = None
+    permissions: PermissionsConfig = Field(default_factory=PermissionsConfig)
 
 
 def load_config(config_path: str | Path) -> HarnessConfig:

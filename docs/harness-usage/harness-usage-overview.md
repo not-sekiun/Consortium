@@ -61,6 +61,18 @@ server:
   remote_port: 9999
   username: admin
   password: admin
+
+permissions:
+  mode: ask_risky
+  rules:
+    - tool: run_shell
+      when:
+        command: { in: [git status, git diff, git log] }
+      risk: safe
+    - tool: read_file
+      when:
+        path: { glob: ["**/*.pem", "**/*.key"] }
+      risk: forbidden
 ```
 
 ### `llm` section (required)
@@ -83,6 +95,68 @@ server:
 If the `server` section is omitted, the interactive UI still starts and can talk to the
 configured model, but server details in the startup banner and `/version` are unavailable.
 
+### `permissions` section (optional)
+
+Every tool call the agent makes is classified **safe**, **risky** or **forbidden**. The
+tools classify their own calls, from each call's arguments; the rules here can change
+that. The mode then decides whether a call runs, waits for your approval, or is refused:
+
+| Risk \ mode | `allow_all` | `ask_risky` (default) | `ask_all` |
+|-------------|-------------|-----------------------|-----------|
+| safe        | runs        | runs                  | asks      |
+| risky       | runs        | asks                  | asks      |
+| forbidden   | refused     | refused               | refused   |
+
+| Field   | Description |
+|---------|-------------|
+| `mode`  | `allow_all`, `ask_risky` or `ask_all`. `--permission-mode` overrides it, and `/permissions` changes it while the harness runs. |
+| `rules` | A list of rules, checked in order before the tools' own classification. The first rule that matches a call sets its risk. |
+
+Each rule has:
+
+| Field  | Description |
+|--------|-------------|
+| `tool` | A tool name, or a pattern of names such as `mcp_*`. |
+| `when` | Optional. Tests on the call's arguments, keyed by argument name; all must match. An argument the model leaves out is tested at its default value. Each test is one of `eq` (`1` does not match `true`), `in` (a list), `prefix`, `regex` or `glob` (see below). Without `when`, the rule matches every call to the tool. |
+| `risk` | `safe`, `risky` or `forbidden`. |
+
+How the tests read a value:
+
+- `regex` is searched for anywhere in the value: `git status` also matches
+  `echo git status`. Anchor it as `^git status$` to match the whole value.
+- `prefix` compares text only: `prefix: make` also matches `makeover`, and
+  `prefix: docs/` matches `docs/../.env`. Use `glob` for paths.
+- `glob` takes one path pattern or a list, `**` included. Backslashes count as forward
+  slashes, and `.` and `..` are resolved first, so `notes/../.env` is tested as `.env`.
+  `**/*.pem` also matches `/key.pem`. A rule that marks paths `safe` matches their case
+  exactly; any other rule ignores case, so `**/*.pem` catches `KEY.PEM`.
+
+Some limits keep the rules from weakening the checks by accident:
+
+- No rule can let through a call that its tool classifies as forbidden.
+- A rule that marks calls `safe` never matches when an argument it tests holds a value
+  that could chain another shell command (`;`, `&`, `|`, `<`, `>`, a backtick, `$(` or
+  a newline). Such a call falls through to the tool's own classification. Arguments
+  the rule does not test are not checked, so a `safe` rule for `run_shell` without
+  `when` does make every command safe, apart from those the tool forbids.
+- If a rule fails while matching a call, the call counts as risky, unless a later rule
+  forbids it.
+- A rule naming a tool that does not exist, or arguments that none of its tools has,
+  stops the harness at startup. A pattern may match no tool, for tools that are not
+  loaded yet.
+- Nothing in the file can turn off the checks: only the `--dangerously-skip-permissions`
+  flag does.
+- An unknown key anywhere in the file is an error, so a misspelt `permissions:` is
+  reported instead of being ignored.
+
+When a call needs approval, the UI shows it with its risk and asks you to **approve**
+it, approve it for the rest of the **session**, **edit** its arguments (the edit is
+checked again, and a forbidden edit is refused) or **reject** it with a reason for the
+model. In one-shot mode (`--prompt`) nobody can approve, so such a call is rejected.
+
+The harness currently loads simulated tools (`list_files`, `read_file`, `write_file`,
+`run_shell`) that only report what they would have done.
+
 ## Launching the harness
 
 Start the interactive UI from the project root:
@@ -104,6 +178,8 @@ uv run consortium.py harness -c data/harness/harness_config.yaml -p "Say hello w
 |-----------------------------|-----------------------------------------------------------------------------------------------------|
 | `-c`, `--harness-config`    | Path to a custom harness YAML configuration file. Defaults to `data/harness/harness_config.yaml`.   |
 | `-p`, `--prompt <text>`     | Send one prompt to the harness agent, print the reply to stdout, and exit instead of opening the UI. |
+| `--permission-mode <mode>`  | `allow_all`, `ask_risky` or `ask_all`. Overrides `permissions.mode` in the configuration file. |
+| `--dangerously-skip-permissions` | Run every tool call without asking, forbidden ones included. Only for a sandbox you can throw away. The status bar warns while it is on. |
 
 In one-shot mode (`--prompt`), configuration, backend, or model errors are printed to
 stderr and exit with code `2`. Interrupting the interactive UI with `Ctrl+C` while a
@@ -126,6 +202,8 @@ When launched without `--prompt`, the harness opens an interactive `prompt_toolk
 |------------|------------------------------------------------------------------------------------------|
 | `/help`    | List all registered slash commands and their descriptions.                               |
 | `/version` | Query the configured Consortium server's version and release codename through LangGraph. |
+| `/clear`   | Forget the conversation and start a new one.                                             |
+| `/permissions [mode]` | Show the permission mode, or set it to `allow_all`, `ask_risky` or `ask_all`. |
 | `/exit`    | Quit the harness (`Ctrl+D` also quits).                                                  |
 
 ### Terminal adaptation

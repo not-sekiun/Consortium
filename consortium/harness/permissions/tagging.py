@@ -9,7 +9,7 @@ def list_files(directory: str) -> str: ...
 def run_shell(command: str) -> str: ...
 """
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
 from langchain.tools import BaseTool
@@ -18,6 +18,7 @@ from consortium.harness.permissions.policy import (
     Classification,
     Classifier,
     Risk,
+    Rule,
     ToolPolicy,
 )
 
@@ -36,14 +37,17 @@ def risk[T: BaseTool](rule: Risk | Classifier) -> Callable[[T], T]:
     return tag
 
 
-def tool_policy(tools: Iterable[BaseTool]) -> ToolPolicy:
-    """Compile the tags of these tools into a policy. Untagged tools count as risky."""
+def tool_policy(tools: Iterable[BaseTool], rules: Sequence[Rule] = ()) -> ToolPolicy:
+    """Compile the tags of these tools, and the operator's rules, into a policy.
+
+    Untagged tools count as risky unless a rule says otherwise.
+    """
     classifiers: dict[str, Classifier] = {}
     for tool in tools:
         classifier = (tool.metadata or {}).get(RISK_METADATA_KEY)
         if classifier is not None:
             classifiers[tool.name] = classifier
-    return ToolPolicy(classifiers)
+    return ToolPolicy(classifiers, rules)
 
 
 def _fixed(name: str, level: Risk) -> Classifier:

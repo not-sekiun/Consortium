@@ -144,6 +144,8 @@ class HarnessUI:
     ) -> None:
         self._config_path = Path(config_path)
         self._permissions = Permissions() if permissions is None else permissions
+        # Without permissions from the caller, the config file sets the mode.
+        self._mode_from_config = permissions is None
         self._engine_factory = engine_factory
         self._version_fetcher = version_fetcher
         self._details_fetcher = details_fetcher
@@ -372,6 +374,8 @@ class HarnessUI:
             self._model_error = str(exc)
             return
         self._config_loaded = True
+        if self._mode_from_config:
+            self._permissions.mode = config.permissions.mode
         self._server = config.server
         self._model_label = f"{config.llm.provider}:{config.llm.model}"
 

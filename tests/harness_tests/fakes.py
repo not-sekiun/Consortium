@@ -7,6 +7,8 @@ from langchain_core.messages import BaseMessage
 from langchain_core.outputs import ChatResult
 from pydantic import Field
 
+from consortium.harness.config import HarnessConfig
+
 _call_ids = itertools.count(1)
 
 
@@ -32,6 +34,13 @@ class ScriptedModel(GenericFakeChatModel):
     ) -> ChatResult:
         self.prompts.append(list(messages))
         return super()._generate(messages, *args, **kwargs)
+
+
+def harness_config(**permissions: Any) -> HarnessConfig:
+    """A valid harness config, with these settings in its `permissions:` block."""
+    return HarnessConfig.model_validate(
+        {"llm": {"provider": "ollama", "model": "fake"}, "permissions": permissions}
+    )
 
 
 def tool_calls(*calls: tuple[str, dict[str, Any]]) -> AIMessage:

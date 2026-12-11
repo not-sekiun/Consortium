@@ -3,6 +3,7 @@ import asyncio
 import pathlib
 import sys
 
+from consortium.harness.config import load_config
 from consortium.harness.engine import Engine
 from consortium.harness.exceptions import HarnessError
 from consortium.harness.permissions.policy import Mode, Permissions
@@ -22,7 +23,7 @@ def main(arguments: argparse.Namespace) -> int:
     )
     # The bypass flag comes from the command line only, never from a file.
     permissions = Permissions(
-        Mode(arguments.permission_mode),
+        _permission_mode(arguments.permission_mode, config_path),
         bypass=arguments.dangerously_skip_permissions,
     )
     if arguments.prompt is None:
@@ -30,6 +31,17 @@ def main(arguments: argparse.Namespace) -> int:
     return _run_once(
         config_path=config_path, prompt=arguments.prompt, permissions=permissions
     )
+
+
+def _permission_mode(flag: str | None, config_path: pathlib.Path) -> Mode:
+    """The mode from `--permission-mode`, else from the config, else the default."""
+    if flag is not None:
+        return Mode(flag)
+    try:
+        return load_config(config_path).permissions.mode
+    except HarnessError:
+        # The engine reads the config again and reports what is wrong with it.
+        return Mode.ASK_RISKY
 
 
 def _run_interactive(config_path: pathlib.Path, permissions: Permissions) -> int:
