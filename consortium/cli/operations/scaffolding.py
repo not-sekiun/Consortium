@@ -115,6 +115,15 @@ def create_extension(
     folder = re.sub(r"\W+", "_", name, flags=re.UNICODE).strip("_").lower()
     folder = validate_destination_name(name=folder)
     category = EXTENSION_DIRECTORIES[extension_type]
+    resolved_label = label if label is not None else f"consortium.{category}.{folder}"
+    from consortium.framework._core.extensions import is_valid_extension_label
+
+    if not is_valid_extension_label(resolved_label):
+        raise CLIUsageError(
+            f"Invalid extension label '{resolved_label}'. A label may contain only "
+            "ASCII letters, digits, '.', '_' and '-', and must start and end with a "
+            "letter or digit. Pass --label to choose one."
+        )
     destination = extensions_directory / category / folder
     if not destination.parent.resolve().is_relative_to(extensions_directory.resolve()):
         raise CLIOperationError(
@@ -122,7 +131,6 @@ def create_extension(
         )
     if destination.exists() or destination.is_symlink():
         raise CLIOperationError(f"Destination already exists: {destination}")
-    resolved_label = label if label is not None else f"consortium.{category}.{folder}"
     values = {
         "LABEL": resolved_label,
         "NAME": name,

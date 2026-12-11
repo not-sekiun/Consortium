@@ -82,8 +82,9 @@ They exist for different reasons and are set at different times.
 ### Label
 
 The `label` is the extension's stable, globally unique identifier. It is a class
-attribute the author declares, and it is validated at class-definition time (a missing or
-empty label fails at import, not at runtime). Because it never changes, the framework
+attribute the author declares, and it is validated at class-definition time (a missing,
+empty or invalid label fails at import, not at runtime). A label may contain only ASCII
+letters, digits, `.`, `_` and `-`, and must start and end with a letter or digit. Because it never changes, the framework
 uses it wherever an extension must be referenced durably:
 
 - In persisted configuration and across server restarts.
@@ -242,6 +243,13 @@ class Plugin(BasePlugin):
         "consortium.plugins.persistence_plugin>=0.1.0",
     }
 ```
+
+Each entry is a label, optionally followed by a version specifier. The label must match
+exactly, case and separators included: unlike Python package names, labels are not
+normalized, so `Consortium.Plugins.Persistence_Plugin` does not match
+`consortium.plugins.persistence_plugin`. Extras (`label[extra]`), environment markers
+(`; python_version >= "3.12"`) and URLs (`label @ https://...`) are refused when the class
+is defined.
 
 Because a label is stable and unique, it is a safe thing to depend on. At load time the
 framework:

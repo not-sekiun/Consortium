@@ -70,9 +70,14 @@ uv run consortium.py extension create --interactive
 The folder name is derived from `<name>`: runs of non-word characters become `_` and the
 result is lowercased. `create` never overwrites an existing directory.
 
+The label defaults to `consortium.<type directory>.<folder>`. `create` refuses a label that
+the framework would reject: a label may contain only ASCII letters, digits, `.`, `_` and
+`-`, and must start and end with a letter or digit. If `<name>` has other letters, such as
+accented ones, pass `--label`.
+
 | Option                                   | Default    | Description                                                                 |
 |------------------------------------------|------------|-----------------------------------------------------------------------------|
-| `--label`                                |            | The extension's label.                                                      |
+| `--label`                                | `consortium.<type directory>.<folder>` | The extension's label.                          |
 | `--description`                          |            | The extension's description.                                                |
 | `--version`                              | `0.1.0`    | The extension's version.                                                    |
 | `--compatible-framework-version`         | `>=<release>` | The framework versions the extension supports (defaults to the current release in `data/release.json`). |

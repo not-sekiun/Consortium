@@ -6,6 +6,7 @@ from consortium.framework._core.framework_exceptions.extensions_framework_except
     ExtensionsFrameworkError,
     InvalidExtensionConfigurationParameterTypeError,
     InvalidExtensionDependencyVersionSpecifierError,
+    InvalidExtensionLabelError,
     InvalidExtensionVersionError,
     InvalidFrameworkVersionSpecifierError,
     MissingExtensionConfigurationParameterError,
@@ -64,6 +65,17 @@ class EmptyAgentTemplateLabelError(
     """
 
     code = "EMPTY_AGENT_TEMPLATE_LABEL_ERROR"
+
+
+class InvalidAgentTemplateLabelError(
+    InvalidExtensionLabelError,
+    AgentTemplateConfigurationError,
+):
+    """Raised when the label provided in an agent template's definition is not a valid label
+    during agent template configuration.
+    """
+
+    code = "INVALID_AGENT_TEMPLATE_LABEL_ERROR"
 
 
 class InvalidAgentTemplateVersionError(

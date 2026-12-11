@@ -340,7 +340,7 @@ def test_create_safe_templates_all_types(extension_root, capsys, kind):
             "--description",
             'Text " \\ \n %%NAME%%',
             "--label",
-            'Label"\\\n',
+            "tests.created-label_1",
             "--author",
             'Author " \\ \n',
         ],
@@ -364,6 +364,7 @@ def test_create_safe_templates_all_types(extension_root, capsys, kind):
     }
     release = json.loads(PathsService().release_json_file.read_text(encoding="utf-8"))
     assert ast.literal_eval(assignments["name"]) == name
+    assert ast.literal_eval(assignments["label"]) == "tests.created-label_1"
     assert ast.literal_eval(assignments["description"]) == 'Text " \\ \n %%NAME%%'
     assert ast.literal_eval(assignments["authors"]) == {'Author " \\ \n'}
     assert (
@@ -377,6 +378,29 @@ def test_create_safe_templates_all_types(extension_root, capsys, kind):
     assert load_result["result"]["metadata"]["name"] == name
     code, _result = invoke(capsys=capsys, arguments=["create", kind, name])
     assert code == 1
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--label", 'Label"\\\n'],
+        ["--label=-leading.dash"],
+        ["--label", "spaced label"],
+        # Without --label, the label comes from the name, here with a non-ASCII letter.
+        [],
+    ],
+    ids=["quoted", "leading-dash", "space", "derived-non-ascii"],
+)
+def test_create_refuses_an_invalid_label(extension_root, capsys, arguments):
+    code, result = invoke(
+        capsys=capsys, arguments=["create", "plugin", "caf\u00e9", *arguments]
+    )
+
+    assert code == 2 and result["ok"] is False
+    assert "Invalid extension label" in result["errors"][0]["message"]
+    assert not (extension_root / "plugins").exists() or not any(
+        (extension_root / "plugins").iterdir()
+    )
 
 
 def test_create_specific_options(extension_root, capsys):

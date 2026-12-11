@@ -2,21 +2,31 @@ import pytest
 
 from consortium.framework._core.framework_exceptions.agent_templates_framework_exceptions import (
     AgentTemplateValidatingFunctionError,
+    InvalidAgentTemplateLabelError,
+)
+from consortium.framework._core.framework_exceptions.event_hooks_framework_exceptions import (
+    InvalidEventHookLabelError,
 )
 from consortium.framework._core.framework_exceptions.listener_templates_framework_exceptions import (
+    InvalidListenerTemplateLabelError,
     ListenerTemplateValidatingFunctionError,
+)
+from consortium.framework._core.framework_exceptions.plugins_framework_exceptions import (
+    InvalidPluginLabelError,
 )
 from consortium.framework.agents import (
     BaseAgentGenerator,
     BaseAgentTemplate,
     BaseAgentType,
 )
+from consortium.framework.event_hooks import BaseEventHook
 from consortium.framework.listeners import (
     BaseListener,
     BaseListenerTemplate,
     BaseListenerType,
 )
 from consortium.framework.options import DictionaryValueOption, ListValueOption
+from consortium.framework.plugins import BasePlugin
 from consortium.framework.signal_exceptions.options_signal_exceptions import (
     OptionValueValidationError,
 )
@@ -194,3 +204,39 @@ def test_listener_template_validation_signal_is_translated():
     assert "Validating Listener" in exc_info.value.message
     assert "listener template options are incompatible" in exc_info.value.message
     assert exc_info.value.detail == {"reason": "incompatible"}
+
+
+# Every kind of extension refuses an invalid label with its own error. The template
+# bodies are otherwise valid, so the label is the only thing wrong.
+_VALID_TEMPLATE_BODIES = {
+    BaseAgentTemplate: {
+        "agent_generator": _SharedAgentGenerator,
+        "agent_type": _AgentTypeA,
+        "compatible_listener_types": {"listener_a"},
+        "options": set(),
+    },
+    BaseListenerTemplate: {
+        "listener": _SharedListener,
+        "listener_type": _ListenerTypeA,
+        "options": set(),
+        "resolve_listener_endpoint": lambda self, parameters: "",
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("base", "error"),
+    [
+        (BasePlugin, InvalidPluginLabelError),
+        (BaseEventHook, InvalidEventHookLabelError),
+        (BaseAgentTemplate, InvalidAgentTemplateLabelError),
+        (BaseListenerTemplate, InvalidListenerTemplateLabelError),
+    ],
+)
+def test_each_kind_refuses_an_invalid_label_with_its_own_error(base, error):
+    body = {**_VALID_TEMPLATE_BODIES.get(base, {}), "__module__": __name__}
+    # The same body with a valid label is accepted.
+    type("_GoodLabel", (base,), {**body, "label": "tests.good_label"})
+
+    with pytest.raises(error, match="'bad label'"):
+        type("_BadLabel", (base,), {**body, "label": "bad label"})
