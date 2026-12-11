@@ -299,6 +299,27 @@ async def test_a_model_failure_is_reported_once_when_the_first_line_is_a_command
     assert _printed(shown, "No model loaded: The 'ollama' backend") == 1
 
 
+@pytest.mark.parametrize("quit_with", ["/exit\r", "\x04"])  # /exit or Ctrl-D
+async def test_quitting_does_not_report_a_model_failure(tmp_path, quit_with):
+    def engine_factory(config_path: Path, permissions: Permissions) -> _Engine:
+        raise BackendUnavailableError("The 'ollama' backend is unavailable.")
+
+    failed = asyncio.Event()
+    output = _WatchedOutput("No model loaded", failed)  # in the status bar
+    with (
+        create_pipe_input() as pipe_input,
+        create_app_session(input=pipe_input, output=PlainTextOutput(output)),
+    ):
+        ui = _ui(_config(tmp_path, _LLM), engine_factory=engine_factory)
+        running = asyncio.ensure_future(ui.run())
+        # Quit only once the status bar shows the failure.
+        await asyncio.wait_for(failed.wait(), 10)
+        pipe_input.send_text(quit_with)
+        await asyncio.wait_for(running, 10)
+
+    assert _printed(output.getvalue(), "No model loaded") == 0
+
+
 async def test_an_unreadable_config_is_reported_in_the_status_bar(tmp_path):
     ui = _ui(
         tmp_path / "missing.yaml",
