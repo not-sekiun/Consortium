@@ -101,11 +101,7 @@ class Plugin(BasePlugin):
                     # also helps prevent log messages from other plugins/components from
                     # interleaving with the update process messages.
                     self.event_logger.info("[1/3] Changing to project root...")
-                    os.chdir(
-                        str(
-                            self.services.consortium_paths_service.consortium_root.resolve()
-                        )
-                    )
+                    os.chdir(str(self.services.paths_service.consortium_root.resolve()))
                     self.event_logger.info("[2/3] Pulling new release...")
                     return_code, stdout, stderr = self._run_cmd_with_spinner(
                         "git pull",
