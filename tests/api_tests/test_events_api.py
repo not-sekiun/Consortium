@@ -1,5 +1,6 @@
 """E2E tests for the WebSocket events API (/api/ws/events) and ticket endpoint (/api/ws/ticket)."""
 
+import asyncio
 import json
 import uuid
 
@@ -7,6 +8,7 @@ import httpx2
 import pytest
 
 from consortium.api.models.enums import EventType
+from consortium.api.models.user_models import UserModel
 from consortium.api.models.websocket_ticket_models import WebsocketTicketModel
 from consortium.server.services.websocket_tickets_service import (
     TICKET_TIME_TO_LIVE_SECONDS,
@@ -429,6 +431,21 @@ async def test_event_delivery_filtering_and_unsubscribe(ws, admin_client, servic
         data={},
     )
     assert not ws.has_pending_messages()
+
+
+async def test_a_login_is_delivered_as_a_user_logged_in_event(app, ws, admin_client):
+    await _open_with_ticket(ws, admin_client)
+    await _subscribe(ws, EventType.USER_LOGGED_IN)
+
+    fresh_client = await _login_client(app, "operator", "operator")
+    try:
+        event_message = await asyncio.wait_for(ws.receive_json(), 5)
+    finally:
+        await fresh_client.aclose()
+
+    assert event_message["event_type"] == str(EventType.USER_LOGGED_IN)
+    user = UserModel.model_validate(event_message["data"])
+    assert user.username == "operator"
 
 
 async def test_multiple_clients_both_receive_same_event(

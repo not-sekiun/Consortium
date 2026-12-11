@@ -119,6 +119,17 @@ class WebsocketsEventsAPI:
     async def connect(self, rest_api: RestAPI) -> None:
         if self.connected:
             raise WebsocketsAPIAlreadyConnectedError
+        # A connection that failed is marked disconnected but keeps its socket, tasks
+        # and handlers until close(). Dispose of them first: the old dispatcher would
+        # race the new one for the queue, and the old handlers would keep their event
+        # types from being subscribed to on the new connection, which starts with none.
+        if self._has_connection_state():
+            try:
+                await self.close()
+            # Closing the failed socket can fail in turn; close() clears the rest
+            # regardless, and the new connection does not depend on the old socket.
+            except OSError:
+                pass
 
         ticket = await self._issue_ticket(rest_api=rest_api)
         query_string = urllib.parse.urlencode({_TICKET_QUERY_PARAMETER: ticket})
@@ -143,6 +154,14 @@ class WebsocketsEventsAPI:
         self._failure.clear()
         self._terminal_error = None
         await self.start()
+
+    def _has_connection_state(self) -> bool:
+        return bool(
+            self._websocket is not None
+            or self._websocket_message_handler_task is not None
+            or self._dispatcher_task is not None
+            or self._event_handlers
+        )
 
     async def disconnect(self) -> None:
         await self.close()
@@ -433,10 +452,18 @@ class WebsocketsEventsAPI:
             self.running = False
 
     async def _dispatch_events(self) -> None:
+        # A dispatcher that a reconnect has replaced (one that was running the handler
+        # that reconnected, which close() cannot cancel) stops at its next turn rather
+        # than compete with its successor for the new connection's events.
+        def is_current() -> bool:
+            return self._dispatcher_task is asyncio.current_task()
+
         try:
-            while self.connected:
+            while self.connected and is_current():
                 message, handlers = await self._event_messages.get()
                 for handler in handlers:
+                    if not is_current():
+                        break
                     if handler not in self._event_handlers.get(message.event_type, ()):
                         continue
                     try:
@@ -448,7 +475,7 @@ class WebsocketsEventsAPI:
                     except Exception as exc:
                         self._report_callback_error(message, exc)
         finally:
-            if self.connected:
+            if self.connected and is_current():
                 self._terminate(
                     WebsocketsAPIReceiverError("The event dispatcher stopped.")
                 )

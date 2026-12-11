@@ -1,0 +1,158 @@
+"""Decide whether a tool call runs, waits for a person's approval, or is refused.
+
+Two questions are kept apart. A tool says how risky one call is, from its arguments
+(`Risk`). The operator says how much they want to be asked (`Mode`). `decide()`
+combines the two through a fixed table, and only the bypass flag
+(`--dangerously-skip-permissions`) lets a forbidden call run.
+"""
+
+import json
+import threading
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any
+
+
+class Risk(StrEnum):
+    SAFE = "safe"
+    RISKY = "risky"
+    FORBIDDEN = "forbidden"
+
+
+class Mode(StrEnum):
+    """How much the operator wants to be asked before a call runs."""
+
+    ALLOW_ALL = "allow_all"
+    ASK_RISKY = "ask_risky"
+    ASK_ALL = "ask_all"
+
+    @property
+    def description(self) -> str:
+        return _MODE_DESCRIPTIONS[self]
+
+
+_MODE_DESCRIPTIONS = {
+    Mode.ALLOW_ALL: "run safe and risky calls without asking",
+    Mode.ASK_RISKY: "ask before risky calls",
+    Mode.ASK_ALL: "ask before every call",
+}
+
+
+class Decision(StrEnum):
+    ALLOW = "allow"
+    ASK = "ask"
+    DENY = "deny"
+
+
+@dataclass(frozen=True)
+class Classification:
+    """How risky one call is, and why, in words a person reviewing it can read."""
+
+    risk: Risk
+    reason: str
+
+
+# Takes a call's arguments. It should be pure: the same arguments, the same answer.
+Classifier = Callable[[Mapping[str, Any]], Classification]
+
+_TABLE: dict[Mode, dict[Risk, Decision]] = {
+    Mode.ALLOW_ALL: {Risk.SAFE: Decision.ALLOW, Risk.RISKY: Decision.ALLOW},
+    Mode.ASK_RISKY: {Risk.SAFE: Decision.ALLOW, Risk.RISKY: Decision.ASK},
+    Mode.ASK_ALL: {Risk.SAFE: Decision.ASK, Risk.RISKY: Decision.ASK},
+}
+
+
+def decide(risk: Risk, mode: Mode, *, bypass: bool = False) -> Decision:
+    """The decision for a call of this risk: no mode lets a forbidden call run."""
+    if bypass:
+        return Decision.ALLOW
+    if risk is Risk.FORBIDDEN:
+        return Decision.DENY
+    return _TABLE[mode][risk]
+
+
+class ToolPolicy:
+    """How risky each tool's calls are, from the classifiers the tools carry.
+
+    Built once, when the tools load; classifying a call is then a lookup and one
+    function call. It fails closed: a tool without a classifier, or a classifier that
+    raises or returns something else, makes the call risky.
+    """
+
+    def __init__(self, classifiers: Mapping[str, Classifier]) -> None:
+        self._classifiers = dict(classifiers)
+
+    def classify(self, tool: str, args: Mapping[str, Any]) -> Classification:
+        classifier = self._classifiers.get(tool)
+        if classifier is None:
+            return Classification(
+                Risk.RISKY, f"'{tool}' has no risk rules, so it counts as risky."
+            )
+        try:
+            result = classifier(args)
+        except Exception:  # noqa: BLE001 - fail closed on any classifier bug
+            result = None
+        if not isinstance(result, Classification):
+            return Classification(
+                Risk.RISKY,
+                f"The call to '{tool}' could not be classified, so it counts as risky.",
+            )
+        return result
+
+
+@dataclass(frozen=True)
+class Verdict:
+    classification: Classification
+    decision: Decision
+    # Allowed because the operator approved this exact call earlier in the session.
+    approved_for_session: bool = False
+
+
+class Permissions:
+    """The operator's choices for this harness session.
+
+    The mode can change while the harness runs; the bypass flag is fixed when the
+    harness starts, and only the command line sets it. Calls the operator approved for
+    the session run again without asking, unless they are forbidden.
+    """
+
+    def __init__(self, mode: Mode = Mode.ASK_RISKY, *, bypass: bool = False) -> None:
+        self._lock = threading.Lock()
+        self._mode = mode
+        self._bypass = bypass
+        self._approved: set[tuple[str, str]] = set()
+
+    @property
+    def mode(self) -> Mode:
+        with self._lock:
+            return self._mode
+
+    @mode.setter
+    def mode(self, mode: Mode) -> None:
+        with self._lock:
+            self._mode = mode
+
+    @property
+    def bypass(self) -> bool:
+        return self._bypass
+
+    def approve_for_session(self, tool: str, args: Mapping[str, Any]) -> None:
+        with self._lock:
+            self._approved.add((tool, args_key(args)))
+
+    def verdict(
+        self, tool: str, args: Mapping[str, Any], classification: Classification
+    ) -> Verdict:
+        with self._lock:
+            mode = self._mode
+            approved = (tool, args_key(args)) in self._approved
+        if approved and classification.risk is not Risk.FORBIDDEN:
+            return Verdict(classification, Decision.ALLOW, approved_for_session=True)
+        return Verdict(
+            classification, decide(classification.risk, mode, bypass=self._bypass)
+        )
+
+
+def args_key(args: Mapping[str, Any]) -> str:
+    return json.dumps(args, sort_keys=True, default=str)

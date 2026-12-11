@@ -232,6 +232,33 @@ def test_keyboard_interrupt_returns_cancelled(entry_point):
     assert run(argv=["server"]) == output.EXIT_CANCELLED
 
 
+# LangChain is imported as the harness module loads; LangGraph only once the interactive
+# UI starts.
+@pytest.mark.parametrize(
+    ("missing", "argv"),
+    [("langchain", ["harness", "-p", "hello"]), ("langgraph", ["harness"])],
+)
+def test_harness_without_its_dependencies_is_a_clean_error(
+    missing, argv, monkeypatch, capsys
+):
+    # As if the optional `harness` dependency group were not installed.
+    harness_package = importlib.import_module("consortium.harness")
+    monkeypatch.setitem(sys.modules, missing, None)
+    for name in list(sys.modules):
+        if name.startswith(f"{missing}."):
+            monkeypatch.setitem(sys.modules, name, None)
+        elif name.startswith("consortium.harness."):
+            monkeypatch.delitem(sys.modules, name)
+            monkeypatch.delattr(harness_package, name.rpartition(".")[2], raising=False)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+
+    assert run(argv=argv) == output.EXIT_ERROR
+    error = capsys.readouterr().err
+    assert missing in error
+    assert "--group harness" in error
+
+
 def test_entry_points_match():
     results = [
         subprocess.run(

@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from loguru import logger
 
+from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
 from consortium.server.database.user_accounts_database import UserAccountsDatabase
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
@@ -16,6 +17,7 @@ from consortium.server.exceptions.service_exceptions.user_accounts_service_excep
     InvalidUserAccountRoleError,
     UserAccountAuthenticationError,
     UserAccountIDNotFoundError,
+    UserAccountPasswordTooLongError,
     UserAccountsDatabaseError,
     UserAccountUsernameAlreadyExistsError,
     UserAccountUsernameNotFoundError,
@@ -168,8 +170,9 @@ class UserAccountsService:
         Args:
             username: The username for the new account. Must be non-empty and
                 unique.
-            password: The plaintext password for the new account. Must be non-empty. Only
-                its Argon2id hash is stored.
+            password: The plaintext password for the new account. Must be non-empty and
+                at most `MAX_PASSWORD_LENGTH` characters. Only its Argon2id hash is
+                stored.
             role_id: The ID of the role to assign to the new account.
 
         Returns:
@@ -178,6 +181,8 @@ class UserAccountsService:
         Raises:
             EmptyUserAccountUsernameError: If `username` is empty.
             EmptyUserAccountPasswordError: If `password` is empty.
+            UserAccountPasswordTooLongError: If `password` is longer than
+                `MAX_PASSWORD_LENGTH`.
             InvalidUserAccountRoleError: If no role has the ID `role_id`.
             UserAccountUsernameAlreadyExistsError: If an account with the given username
                 already exists.
@@ -187,6 +192,11 @@ class UserAccountsService:
             raise EmptyUserAccountUsernameError._during_user_account_creation()
         if not password:
             raise EmptyUserAccountPasswordError._during_user_account_creation()
+        # Login refuses longer passwords, so an account with one could never log in.
+        if len(password) > MAX_PASSWORD_LENGTH:
+            raise UserAccountPasswordTooLongError._during_user_account_creation(
+                max_length=MAX_PASSWORD_LENGTH,
+            )
         # Hashing is slow, so it runs before the account lock is taken.
         password_hash = await hash_password(password)
         async with self._account_lock:
@@ -262,6 +272,8 @@ class UserAccountsService:
             UserAccountIDNotFoundError: If no user account with the given ID exists.
             EmptyUserAccountUsernameError: If `username` is an empty string.
             EmptyUserAccountPasswordError: If `password` is an empty string.
+            UserAccountPasswordTooLongError: If `password` is longer than
+                `MAX_PASSWORD_LENGTH`.
             InvalidUserAccountRoleError: If no role has the ID `role_id`.
             UserAccountUsernameAlreadyExistsError: If a different account already has
                 the given username.
@@ -277,8 +289,13 @@ class UserAccountsService:
 
             # Checked under the account lock so it is against the password the write
             # replaces, not one read before a concurrent change.
-            if current_password is not None and not await verify_password(
-                user_account.password_hash, current_password
+            # No account can have a password longer than the maximum, so a longer
+            # one is refused without the cost of hashing it.
+            if current_password is not None and (
+                len(current_password) > MAX_PASSWORD_LENGTH
+                or not await verify_password(
+                    user_account.password_hash, current_password
+                )
             ):
                 raise UserAccountAuthenticationError()
 
@@ -312,6 +329,11 @@ class UserAccountsService:
                 if not password:
                     raise EmptyUserAccountPasswordError._during_user_account_modification(
                         user_account_str=str(user_account),
+                    )
+                if len(password) > MAX_PASSWORD_LENGTH:
+                    raise UserAccountPasswordTooLongError._during_user_account_modification(
+                        user_account_str=str(user_account),
+                        max_length=MAX_PASSWORD_LENGTH,
                     )
 
             username_changed = (
@@ -449,6 +471,11 @@ class UserAccountsService:
                 the password was being verified.
             UserAccountsDatabaseError: If retrieving the account from the database fails.
         """
+        # No account can have a longer password, and hashing an unbounded one would let
+        # an unauthenticated caller spend the server's memory and CPU. The check does
+        # not depend on the username, so it says nothing about which accounts exist.
+        if len(password) > MAX_PASSWORD_LENGTH:
+            raise UserAccountAuthenticationError()
         # The slow hash verification runs outside the account lock so logins do not
         # queue behind one another.
         try:
@@ -509,4 +536,7 @@ class UserAccountsService:
 
     async def password_matches(self, user_account: UserAccount, password: str) -> bool:
         """Returns whether a plaintext password matches the account's stored hash."""
+        # No account can have a longer password, so it is refused without hashing.
+        if len(password) > MAX_PASSWORD_LENGTH:
+            return False
         return await verify_password(user_account.password_hash, password)

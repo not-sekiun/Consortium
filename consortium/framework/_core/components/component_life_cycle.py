@@ -113,7 +113,8 @@ class ComponentLifeCycle(abc.ABC):
     ) -> None: ...
 
     async def start(self) -> None:
-        async with self._lifecycle_lock:
+        await self._acquire_lifecycle_lock_once_previous_run_ends()
+        try:
             if self.status.state in (State.RUNNING, State.STARTED):
                 raise self._component_life_cycle_exceptions.already_running(
                     component_str=str(self),
@@ -156,6 +157,29 @@ class ComponentLifeCycle(abc.ABC):
 
             self._runtime_loop_task = asyncio.create_task(self._runtime_loop())
             self._runtime_loop_task.add_done_callback(self._clear_runtime_loop_task)
+        finally:
+            self._lifecycle_lock.release()
+
+    async def _acquire_lifecycle_lock_once_previous_run_ends(self) -> None:
+        # A stopped run's on_running() may still be draining after stop() returns. A new
+        # run must not begin under it: clearing stop_event would keep it going, and it
+        # would then read the new run's RUNNING state as its own completion. It is
+        # waited for without the lock held, so a run that never drains (an on_running()
+        # that ignores stop_event) holds up only this start(), which its caller can
+        # cancel, and not every later lifecycle call.
+        while True:
+            await self._lifecycle_lock.acquire()
+            previous_run = self._runtime_loop_task
+            if (
+                self.status.state in (State.RUNNING, State.STARTED)
+                or previous_run is None
+                or previous_run.done()
+                # Started from within its own run: it cannot wait for itself.
+                or previous_run is asyncio.current_task()
+            ):
+                return
+            self._lifecycle_lock.release()
+            await asyncio.wait([previous_run])
 
     async def stop(self) -> None:
         async with self._lifecycle_lock:
@@ -199,6 +223,13 @@ class ComponentLifeCycle(abc.ABC):
                     exc=exc,
                     phase=ComponentLifeCyclePhase.STOP,
                 )
+                try:
+                    await self._on_stop_committed()
+                except Exception as hook_exc:
+                    # The component's own failure is the one to report.
+                    fatal_error.add_note(
+                        f"Winding down the stopped run also failed: {hook_exc!r}"
+                    )
                 raise fatal_error from exc
 
             # Accepted: commit the stop. Only now release the parked on_running() so its
@@ -206,6 +237,16 @@ class ComponentLifeCycle(abc.ABC):
             # STOPPED), never RUNNING, so it skips the completion branch.
             self.stop_event.set()
             self.status._transition_to_stopped()
+            await self._on_stop_committed()
+
+    async def _on_stop_committed(self) -> None:
+        """Framework hook: runs once a stop is committed, accepted or gone FATAL.
+
+        It runs under the lifecycle lock, so a start() cannot begin a new run until it
+        returns. A domain base class uses it to wind down what the run it stops still
+        has going, without racing the next run for it.
+        """
+        return None
 
     async def cancel(self) -> None:
         async with self._lifecycle_lock:
@@ -280,7 +321,11 @@ class ComponentLifeCycle(abc.ABC):
         # must be stopped or cancelled first; resetting it here would orphan the runtime
         # loop task, which would then transition the freshly reset status back to
         # RUNNING.
-        if self.status.state in (State.STARTED, State.RUNNING, State.STOPPING):
+        # The same goes for a stopped run whose runtime loop is still draining.
+        task = self._runtime_loop_task
+        if self.status.state in (State.STARTED, State.RUNNING, State.STOPPING) or (
+            task is not None and not task.done()
+        ):
             raise self._component_life_cycle_exceptions.already_running(
                 component_str=str(self),
             )
@@ -390,5 +435,7 @@ class ComponentLifeCycle(abc.ABC):
                 phase=ComponentLifeCyclePhase.RUNNING,
             )
 
-    def _clear_runtime_loop_task(self, _task: asyncio.Task) -> None:
-        self._runtime_loop_task = None
+    def _clear_runtime_loop_task(self, task: asyncio.Task) -> None:
+        # Only its own handle: a later run's task may have replaced it.
+        if self._runtime_loop_task is task:
+            self._runtime_loop_task = None

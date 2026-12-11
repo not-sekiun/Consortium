@@ -1,4 +1,5 @@
 import contextlib
+import json
 import uuid
 from unittest.mock import AsyncMock
 
@@ -494,3 +495,26 @@ async def test_overlong_passwords_are_rejected_and_change_nothing(
         assert too_long not in response.text, (method, path)
 
     assert (await admin_client.get("/api/user-accounts/all")).json() == before
+
+
+async def test_a_password_beside_an_invalid_field_is_not_echoed(admin_client, account):
+    # Errors that are not about the password itself can still echo it: a missing field
+    # reports the whole object as its `input`, and a body that is not an object at all
+    # (a list, or the object sent double-encoded as a JSON string) is the `input`.
+    secret = "SUPER_SECRET_PASSWORD"
+    own_password = {"old_password": secret, "new_password": secret}
+    requests = [
+        ("POST", "/api/user-accounts", {"username": "newuser", "password": secret}),
+        ("POST", "/api/user-accounts", [{"username": "u", "password": secret}]),
+        (
+            "PATCH",
+            f"/api/user-accounts/{account['user_account_id']}",
+            json.dumps({"password": secret}),
+        ),
+        ("PATCH", "/api/user-accounts/me", [{"password": own_password}]),
+    ]
+
+    for method, path, body in requests:
+        response = await admin_client.request(method, path, json=body)
+        assert response.status_code == 422, (method, path, response.text)
+        assert secret not in response.text, (method, path, response.text)

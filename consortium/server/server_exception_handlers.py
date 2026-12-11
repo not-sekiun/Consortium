@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from http import HTTPStatus
 from typing import Any
 
@@ -35,17 +35,42 @@ _rest_api_logger = logger.bind(
 )
 
 
+def _is_secret_key(key: object) -> bool:
+    return isinstance(key, str) and "password" in key.lower()
+
+
+def _without_secrets(value: Any) -> Any:
+    # Drops every password-named key, at any depth, from a value an error echoes.
+    if isinstance(value, Mapping):
+        return {
+            key: _without_secrets(item)
+            for key, item in value.items()
+            if not _is_secret_key(key)
+        }
+    if isinstance(value, list | tuple):
+        return [_without_secrets(item) for item in value]
+    return value
+
+
 def _redact_secret_inputs(errors: Sequence[Any]) -> list[Any]:
-    # Pydantic validation errors echo the rejected value as `input`. A password that
-    # fails validation (too long, wrong type) must not be sent back in the 422 body,
-    # where clients may print or log it.
+    # Pydantic validation errors echo the rejected value as `input`, and they must not
+    # send a password back in the 422 body, where clients may print or log it. A
+    # password that fails validation itself (too long, wrong type) is the whole
+    # `input`. When a sibling field fails instead (a missing `role_id`, say), `input`
+    # is the enclosing object, password and all, so password keys are dropped from it
+    # wherever they are nested. A body that is not an object at all (a JSON string
+    # holding one, sent double-encoded, say) cannot be scrubbed key by key, so it is
+    # not echoed.
     redacted = []
     for error in errors:
         location = error.get("loc", ())
-        if any(
-            isinstance(part, str) and "password" in part.lower() for part in location
+        whole_body = len(location) <= 1
+        if any(_is_secret_key(part) for part in location) or (
+            whole_body and not isinstance(error.get("input"), Mapping)
         ):
             error = {key: value for key, value in error.items() if key != "input"}
+        elif "input" in error:
+            error = {**error, "input": _without_secrets(error["input"])}
         redacted.append(error)
     return redacted
 

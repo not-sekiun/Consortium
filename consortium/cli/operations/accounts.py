@@ -19,6 +19,7 @@ from consortium.server.exceptions.service_exceptions.user_accounts_service_excep
     EmptyUserAccountUsernameError,
     InvalidUserAccountRoleError,
     UserAccountNotFoundError,
+    UserAccountPasswordTooLongError,
 )
 from consortium.server.objects.role_objects import Role
 from consortium.server.objects.user_account_objects import UserAccount
@@ -100,6 +101,7 @@ def _translate_service_errors() -> Generator[None]:
         InvalidUserAccountRoleError,
         EmptyUserAccountUsernameError,
         EmptyUserAccountPasswordError,
+        UserAccountPasswordTooLongError,
     ) as error:
         raise CLIUsageError(error.message or str(error)) from error
     except BaseServiceError as error:

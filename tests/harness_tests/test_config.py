@@ -42,3 +42,27 @@ def test_invalid_server_sections_are_rejected_without_echoing_the_password(
         load_config(_write(tmp_path, _LLM + "server:\n" + server))
     assert "server" in str(raised.value)
     assert "hunter2" not in str(raised.value)
+
+
+def test_server_fields_are_trimmed_but_the_password_is_kept_as_written(tmp_path):
+    server = load_config(
+        _write(
+            tmp_path,
+            _LLM + "server:\n  remote_host: ' h '\n  remote_port: 9999\n"
+            "  username: ' u '\n  password: ' pass word '\n",
+        )
+    ).server
+    assert server is not None
+    assert (server.remote_host, server.username) == ("h", "u")
+    assert server.password.get_secret_value() == " pass word "
+
+
+def test_a_blank_username_is_rejected(tmp_path):
+    with pytest.raises(ModelConfigError):
+        load_config(
+            _write(
+                tmp_path,
+                _LLM + "server:\n  remote_host: h\n  remote_port: 9999\n"
+                "  username: '  '\n  password: p\n",
+            )
+        )

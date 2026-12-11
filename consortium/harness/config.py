@@ -46,10 +46,11 @@ class LLMConfig(BaseModel):
 class ServerConfig(BaseModel):
     """The Consortium server the harness logs in to, as the REPL client does."""
 
+    # Not `str_strip_whitespace`: that would strip the password too, and spaces at
+    # either end of a password are part of it.
     model_config = ConfigDict(
         strict=True,
         extra="forbid",
-        str_strip_whitespace=True,
         hide_input_in_errors=True,
     )
 
@@ -57,6 +58,11 @@ class ServerConfig(BaseModel):
     remote_port: int = Field(ge=1, le=65535)
     username: str = Field(min_length=1)
     password: SecretStr
+
+    @field_validator("remote_host", "username", mode="before")
+    @classmethod
+    def strip_whitespace(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
 
 
 class HarnessConfig(BaseModel):

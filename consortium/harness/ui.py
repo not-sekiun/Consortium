@@ -2,19 +2,25 @@
 
 Output scrolls in the terminal as usual. The prompt sits at the bottom, below a rule,
 with a status bar under it that shows the model loading, the loaded model, or why no
-model is loaded. Lines starting with ``/`` are commands, completed as they are typed;
-anything else goes to the model. Until the first line is entered, the Consortium
+model is loaded, and the permission mode. Lines starting with ``/`` are commands,
+completed as they are typed; anything else goes to the model. A tool call that needs
+approval is shown with its risk, and the prompt asks what to do with it. Until the first line is entered, the Consortium
 banner sits above the prompt over its twinkling starfield, and fills in the server
 details as they load; it then stays in the scrollback as last drawn.
 """
 
 import asyncio
+import contextlib
+import json
 import random
+import signal
+import threading
 import time
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from types import FrameType
+from typing import Any, Protocol
 
 from loguru import logger
 from prompt_toolkit import PromptSession, print_formatted_text
@@ -38,10 +44,25 @@ from consortium.harness.banner import ServerDetails, fetch_server_details
 from consortium.harness.config import ServerConfig, load_config
 from consortium.harness.engine import Engine
 from consortium.harness.exceptions import HarnessError
+from consortium.harness.permissions.policy import Decision, Mode, Permissions
+from consortium.harness.permissions.review import (
+    Approve,
+    Edit,
+    Reject,
+    ReviewDecision,
+    Reviewer,
+    ReviewItem,
+)
 from consortium.harness.server_version import fetch_server_version
 from consortium.harness.terminal import TerminalSupport, detect_terminal
 
 _SPINNER_FRAMES_PER_SECOND = 10
+
+_REVIEW_QUESTION = "[a]pprove, approve for the [s]ession, [e]dit or [r]eject? "
+_BYPASS_WARNING = (
+    "--dangerously-skip-permissions: every tool call runs without asking, forbidden "
+    "ones included."
+)
 
 # How often the prompt redraws on its own: often enough for the banner's stars to
 # twinkle smoothly while it shows, then only as often as the status bar needs.
@@ -61,6 +82,10 @@ _STYLE = Style.from_dict(
         "marker": "#5faf5f",
         "error": "#ff5f5f",
         "command": "bold",
+        "warning": "#d7af00",
+        "risk.safe": "#5faf5f",
+        "risk.risky": "#d7af00",
+        "risk.forbidden": "bold #ff5f5f",
     }
 )
 
@@ -68,7 +93,9 @@ _STYLE = Style.from_dict(
 class Model(Protocol):
     """What the UI needs from a loaded model: `Engine` provides it."""
 
-    def run(self, prompt: str) -> str: ...
+    async def arun(self, prompt: str, reviewer: Reviewer) -> str: ...
+
+    def reset(self) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -105,7 +132,7 @@ class HarnessUI:
         self,
         config_path: str | Path,
         *,
-        engine_factory: Callable[[Path], Model] = Engine,
+        engine_factory: Callable[[Path, Permissions], Model] = Engine,
         version_fetcher: Callable[[ServerConfig], Awaitable[str]] = (
             fetch_server_version
         ),
@@ -113,8 +140,10 @@ class HarnessUI:
             [ServerConfig | None], Awaitable[ServerDetails | None]
         ] = fetch_server_details,
         terminal: TerminalSupport | None = None,
+        permissions: Permissions | None = None,
     ) -> None:
         self._config_path = Path(config_path)
+        self._permissions = Permissions() if permissions is None else permissions
         self._engine_factory = engine_factory
         self._version_fetcher = version_fetcher
         self._details_fetcher = details_fetcher
@@ -149,6 +178,18 @@ class HarnessUI:
             self._version_command,
         )
         self.register_command(
+            "/clear",
+            "Forget the conversation and start a new one.",
+            self._clear_command,
+        )
+        self.register_command(
+            "/permissions",
+            "Show the permission mode, or set it: "
+            + ", ".join(mode.value for mode in Mode)
+            + ".",
+            self._permissions_command,
+        )
+        self.register_command(
             "/exit", "Quit the harness. Ctrl-D also quits.", self._exit_command
         )
 
@@ -170,10 +211,18 @@ class HarnessUI:
             self._details = asyncio.ensure_future(self._details_fetcher(self._server))
             await self._read_lines()
         finally:
-            for task in (self._loading, self._details):
-                if task is not None:
-                    task.cancel()
-            logger.enable("consortium.api")
+            tasks = [
+                task for task in (self._loading, self._details) if task is not None
+            ]
+            for task in tasks:
+                task.cancel()
+            # Settled before the REST transport logs again, so a request still
+            # winding down does not write over the terminal. Logging comes back even
+            # if this wait is itself interrupted.
+            try:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            finally:
+                logger.enable("consortium.api")
 
     async def _read_lines(self) -> None:
         session: PromptSession[str] = PromptSession(
@@ -223,7 +272,7 @@ class HarnessUI:
                     return
                 finally:
                     self._end_banner(line)
-                if not await self._handle_line(line.strip()):
+                if not await self._handle_line_until_ctrl_c(line.strip()):
                     return
 
     # The first prompt has been answered (with `line`, or None when it was abandoned):
@@ -268,12 +317,32 @@ class HarnessUI:
             loading=self._details is not None and not self._details.done(),
             symbols=self._symbols,
         )
+        if self._permissions.bypass:
+            fragments += [("", "\n"), ("class:error", _BYPASS_WARNING)]
         fragments += [
             ("", "\n"),
             # The prompt's own window starts on the next line.
             ("class:hint", "Type /help for commands."),
         ]
         return fragments
+
+    # The prompt reads Ctrl-C as a key, and clears the line. Once a line is entered
+    # nothing reads keys, so Ctrl-C arrives as SIGINT, which `asyncio.run()` answers by
+    # cancelling the whole UI. Instead it cancels only the line's handling (a model
+    # answering, say), and the prompt comes back. Returns False when the harness should
+    # quit.
+    async def _handle_line_until_ctrl_c(self, line: str) -> bool:
+        handling = asyncio.ensure_future(self._handle_line(line))
+        try:
+            with _ctrl_c_cancels(handling):
+                await asyncio.wait([handling])
+        except asyncio.CancelledError:
+            handling.cancel()
+            raise
+        if handling.cancelled():
+            self._print([("class:hint", "Interrupted.")])
+            return True
+        return handling.result()
 
     # Returns False when the harness should quit.
     async def _handle_line(self, line: str) -> bool:
@@ -308,8 +377,8 @@ class HarnessUI:
 
     async def _load_model(self) -> None:
         try:
-            self._engine = await asyncio.to_thread(
-                self._engine_factory, self._config_path
+            self._engine = await _in_daemon_thread(
+                self._engine_factory, self._config_path, self._permissions
             )
         except HarnessError as exc:
             self._model_error = str(exc)
@@ -345,11 +414,101 @@ class HarnessUI:
         if self._engine is None:
             self._report_model_error()
             return
-        reply = await asyncio.to_thread(self._engine.run, prompt)
+        reply = await self._engine.arun(prompt, self._review)
         self._print([("class:marker", f"{self._symbols.bullet} "), ("", reply)])
 
     async def _exit_command(self, arguments: str) -> bool:
         return False
+
+    # Asks what to do with a tool call the model wants to make. Ctrl-C or Ctrl-D here
+    # interrupts the whole turn, as Ctrl-C does while the model answers.
+    async def _review(self, item: ReviewItem) -> ReviewDecision:
+        risk = item.classification.risk
+        self._print(
+            [
+                ("class:warning", f"{self._symbols.bullet} "),
+                ("class:command", item.tool),
+                ("", " needs approval: "),
+                (f"class:risk.{risk.value}", risk.value),
+            ]
+        )
+        self._print([("class:hint", f"  {item.classification.reason}")])
+        self._print([("", f"  {_format_args(item.args)}")])
+        while True:
+            answer = (await self._ask(_REVIEW_QUESTION)).strip().lower()
+            if answer in ("a", "approve", "y", "yes"):
+                return Approve()
+            if answer in ("s", "session"):
+                return Approve(for_session=True)
+            if answer in ("e", "edit"):
+                edit = await self._edit(item)
+                if edit is not None:
+                    return edit
+            elif answer in ("r", "reject", "n", "no"):
+                reason = await self._ask("Reason for the model (optional): ")
+                return Reject(reason.strip())
+            else:
+                self._error("Answer a, s, e or r.")
+
+    async def _edit(self, item: ReviewItem) -> Edit | None:
+        text = await self._ask(
+            "Arguments (JSON): ", default=json.dumps(dict(item.args), default=str)
+        )
+        try:
+            args = json.loads(text)
+        except json.JSONDecodeError:
+            self._error("That is not valid JSON.")
+            return None
+        if not isinstance(args, dict):
+            self._error("The arguments must be a JSON object.")
+            return None
+        verdict = item.recheck(args)
+        if verdict.decision is Decision.DENY:
+            self._error(f"Still refused: {verdict.classification.reason}")
+            return None
+        risk = verdict.classification.risk
+        self._print(
+            [
+                ("class:hint", "  Edited call: "),
+                (f"class:risk.{risk.value}", risk.value),
+                ("class:hint", f". {verdict.classification.reason}"),
+            ]
+        )
+        return Edit(args)
+
+    async def _ask(self, message: str, default: str = "") -> str:
+        session: PromptSession[str] = PromptSession()
+        try:
+            return await session.prompt_async(message, default=default)
+        except KeyboardInterrupt, EOFError:
+            raise asyncio.CancelledError from None
+
+    async def _permissions_command(self, arguments: str) -> bool:
+        if arguments:
+            try:
+                self._permissions.mode = Mode(arguments.lower().replace("-", "_"))
+            except ValueError:
+                modes = ", ".join(mode.value for mode in Mode)
+                self._error(
+                    f"Unknown permission mode {arguments}. Use one of: {modes}."
+                )
+                return True
+        mode = self._permissions.mode
+        self._print(
+            [
+                ("class:marker", f"{self._symbols.bullet} "),
+                ("", f"Permission mode {mode.value}: {mode.description}."),
+            ]
+        )
+        if self._permissions.bypass:
+            self._print([("class:error", _BYPASS_WARNING)])
+        return True
+
+    async def _clear_command(self, arguments: str) -> bool:
+        if self._engine is not None:
+            self._engine.reset()
+        self._print([("class:hint", "Conversation cleared.")])
+        return True
 
     async def _version_command(self, arguments: str) -> bool:
         if self._server is None:
@@ -413,8 +572,14 @@ class HarnessUI:
                 )
             ]
         separator = f"  {self._symbols.separator}  "
+        if self._permissions.bypass:
+            permissions = ("class:status.error", "permissions skipped")
+        else:
+            permissions = ("class:status.hint", self._permissions.mode.value)
         return [
             *status,
+            ("class:status.hint", separator),
+            permissions,
             ("class:status.hint", f"{separator}/help{separator}Ctrl-D to quit"),
         ]
 
@@ -439,5 +604,72 @@ class HarnessUI:
             write()
 
 
+@contextlib.contextmanager
+def _ctrl_c_cancels(task: asyncio.Future[Any]) -> Iterator[None]:
+    """While in the block, Ctrl-C (SIGINT) cancels `task` instead of the main task."""
+    # Only the main thread can set a signal handler, and a handler installed outside
+    # Python cannot be put back. In either case Ctrl-C keeps its usual effect.
+    previous = signal.getsignal(signal.SIGINT)
+    if threading.current_thread() is not threading.main_thread() or previous is None:
+        yield
+        return
+    loop = asyncio.get_running_loop()
+
+    def cancel_task(signal_number: int, frame: FrameType | None) -> None:
+        loop.call_soon_threadsafe(task.cancel)
+
+    signal.signal(signal.SIGINT, cancel_task)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
+async def _in_daemon_thread[T](function: Callable[..., T], *arguments: object) -> T:
+    """Run a blocking call in a daemon thread, and wait for it without blocking.
+
+    Loading a model is a blocking call that cannot be interrupted (asking it is
+    asynchronous, and is cancelled). In `asyncio.to_thread()` it would hold up Ctrl-C
+    and /exit: on its way out `asyncio.run()` waits for the default executor's
+    threads, and so does the interpreter. A daemon thread is left behind instead, and
+    its result discarded.
+    """
+    loop = asyncio.get_running_loop()
+    future: asyncio.Future[T] = loop.create_future()
+
+    def settle(result: T | None, error: BaseException | None) -> None:
+        if future.done():
+            return
+        if isinstance(error, StopIteration):
+            # A future refuses StopIteration, and the waiter would never wake.
+            wrapped = RuntimeError("The call raised StopIteration.")
+            wrapped.__cause__ = error
+            error = wrapped
+        if error is not None:
+            future.set_exception(error)
+        else:
+            future.set_result(result)  # type: ignore[arg-type]
+
+    def work() -> None:
+        try:
+            result = function(*arguments)
+        except BaseException as error:  # noqa: BLE001 - handed to the waiting task
+            outcome: tuple[T | None, BaseException | None] = (None, error)
+        else:
+            outcome = (result, None)
+        try:
+            loop.call_soon_threadsafe(settle, *outcome)
+        except RuntimeError:
+            # The loop has closed: the harness has quit and nobody is waiting.
+            pass
+
+    threading.Thread(target=work, name="harness-call", daemon=True).start()
+    return await future
+
+
 def _first_line(text: str) -> str:
     return text.splitlines()[0] if text else text
+
+
+def _format_args(args: object) -> str:
+    return json.dumps(args, default=str, ensure_ascii=False)

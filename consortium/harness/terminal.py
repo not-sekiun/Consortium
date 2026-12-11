@@ -202,12 +202,23 @@ def parse_theme_reply(reply: str) -> TerminalTheme | None:
 def _read_reply_windows(timeout: float) -> str:
     import ctypes
     import msvcrt
+    from ctypes import wintypes
 
-    kernel32 = ctypes.windll.kernel32
-    output = kernel32.GetStdHandle(-11)
-    input_ = kernel32.GetStdHandle(-10)
-    output_mode = ctypes.c_uint32()
-    input_mode = ctypes.c_uint32()
+    # A library object of its own, so declaring the signatures does not change them for
+    # anything else that calls kernel32 through `ctypes.windll`. Without them, a handle
+    # (pointer sized) would be truncated to a C int on 64-bit Windows.
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.GetStdHandle.argtypes = [wintypes.DWORD]
+    kernel32.GetStdHandle.restype = wintypes.HANDLE
+    kernel32.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetConsoleMode.restype = wintypes.BOOL
+    kernel32.SetConsoleMode.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.SetConsoleMode.restype = wintypes.BOOL
+
+    output = kernel32.GetStdHandle(wintypes.DWORD(-11 & 0xFFFFFFFF))
+    input_ = kernel32.GetStdHandle(wintypes.DWORD(-10 & 0xFFFFFFFF))
+    output_mode = wintypes.DWORD()
+    input_mode = wintypes.DWORD()
     if not (
         kernel32.GetConsoleMode(output, ctypes.byref(output_mode))
         and kernel32.GetConsoleMode(input_, ctypes.byref(input_mode))
@@ -216,9 +227,14 @@ def _read_reply_windows(timeout: float) -> str:
     reply = ""
     try:
         # Out, escape sequences; in, no echo or line buffering, and the reply as
-        # escape sequences rather than keys.
-        kernel32.SetConsoleMode(output, output_mode.value | 0x0004)
-        kernel32.SetConsoleMode(input_, (input_mode.value & ~0x0006) | 0x0200)
+        # escape sequences rather than keys. A console that refuses either (an older
+        # one, without virtual terminal support) would print the query as text and
+        # never answer it, so it is not asked.
+        if not (
+            kernel32.SetConsoleMode(output, output_mode.value | 0x0004)
+            and kernel32.SetConsoleMode(input_, (input_mode.value & ~0x0006) | 0x0200)
+        ):
+            return ""
         sys.stdout.write(_THEME_QUERY)
         sys.stdout.flush()
         deadline = time.monotonic() + timeout
@@ -275,7 +291,14 @@ def query_terminal_theme(timeout: float = 0.25) -> TerminalTheme | None:
         if os.name == "nt":
             reply = _read_reply_windows(timeout)
         else:
-            reply = _read_reply_posix(timeout)
+            import termios
+
+            try:
+                reply = _read_reply_posix(timeout)
+            # Not an OSError: a terminal that will not take the settings (a stdin
+            # that is a TTY yet no controlling terminal, say) does not say its theme.
+            except termios.error:
+                return None
     except OSError, ValueError:
         return None
     return parse_theme_reply(reply)

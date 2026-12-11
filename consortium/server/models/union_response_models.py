@@ -10,6 +10,7 @@
 # mirror the placeholder instances the API modules use, and because `to_pydantic_model()`
 # caches by exception class, the union members line up with the same components the rest
 # of the schema references.
+from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
 from consortium.framework._core.framework_exceptions import (
     agent_generators_framework_exceptions,
     agent_templates_framework_exceptions,
@@ -261,6 +262,12 @@ _empty_user_account_password_error = user_accounts_api_exceptions.EmptyUserAccou
         user_account_str="<user_account>",
     ),
 )
+_user_account_password_too_long_error = user_accounts_api_exceptions.UserAccountPasswordTooLongError.from_consortium_exception(
+    consortium_exception=user_accounts_service_exceptions.UserAccountPasswordTooLongError._during_user_account_modification(
+        user_account_str="<user_account>",
+        max_length=MAX_PASSWORD_LENGTH,
+    ),
+)
 _invalid_user_account_role_error = user_accounts_api_exceptions.InvalidUserAccountRoleError.from_consortium_exception(
     consortium_exception=user_accounts_service_exceptions.InvalidUserAccountRoleError._during_user_account_modification(
         user_account_str="<user_account>",
@@ -396,6 +403,7 @@ UserAccountCreationValidationErrorResponse = create_union_response_model(
     (
         _empty_user_account_username_error,
         _empty_user_account_password_error,
+        _user_account_password_too_long_error,
         _invalid_user_account_role_error,
         _unprocessable_entity_error,
     ),
@@ -408,6 +416,7 @@ OwnUserAccountUpdateValidationErrorResponse = create_union_response_model(
         _user_account_username_already_exists_error,
         _empty_user_account_username_error,
         _empty_user_account_password_error,
+        _user_account_password_too_long_error,
         _unprocessable_entity_error,
     ),
 )
@@ -419,6 +428,7 @@ UserAccountUpdateValidationErrorResponse = create_union_response_model(
         _user_account_username_already_exists_error,
         _empty_user_account_username_error,
         _empty_user_account_password_error,
+        _user_account_password_too_long_error,
         _invalid_user_account_role_error,
         _invalid_uuid_error,
         _unprocessable_entity_error,
