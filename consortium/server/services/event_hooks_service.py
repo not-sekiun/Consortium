@@ -16,8 +16,8 @@ from consortium.server.exceptions.service_exceptions.event_hooks_service_excepti
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.services.events_service import EventsService
-from consortium.server.services.extension_registry_services.event_hook_registry_service import (
-    EventHookRegistryService,
+from consortium.server.services.extension_registry_services.extension_registry_service import (
+    ExtensionRegistryService,
 )
 from consortium.server.services.paths_service import PathsService
 from consortium.server.utils import (
@@ -31,7 +31,9 @@ class EventHooksService:
         self,
         events_service: EventsService,
         paths_service: PathsService,
-        event_hook_registry_service: EventHookRegistryService,
+        event_hook_registry_service: ExtensionRegistryService[
+            BaseEventHook, BaseEventHook, EventHookLoadingError
+        ],
     ) -> None:
         self._event_hooks_directory = paths_service.event_hooks_directory
         self._events_service = events_service

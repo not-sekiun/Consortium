@@ -23,29 +23,19 @@ from consortium.server.services.database_service import DatabaseService
 from consortium.server.services.event_hooks_service import EventHooksService
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.events_websocket_service import EventsWebsocketService
-from consortium.server.services.extension_loader_services.agent_profile_loader_service import (
-    AgentProfileLoaderService,
+from consortium.server.services.extension_kinds.agent_profile_kind import (
+    AgentProfileKind,
 )
-from consortium.server.services.extension_loader_services.event_hook_loader_service import (
-    EventHookLoaderService,
+from consortium.server.services.extension_kinds.event_hook_kind import EventHookKind
+from consortium.server.services.extension_kinds.listener_profile_kind import (
+    ListenerProfileKind,
 )
-from consortium.server.services.extension_loader_services.listener_profile_loader_service import (
-    ListenerProfileLoaderService,
+from consortium.server.services.extension_kinds.plugin_kind import PluginKind
+from consortium.server.services.extension_loader_services.extension_loader_service import (
+    ExtensionLoaderService,
 )
-from consortium.server.services.extension_loader_services.plugin_loader_service import (
-    PluginLoaderService,
-)
-from consortium.server.services.extension_registry_services.agent_profile_registry_service import (
-    AgentProfileRegistryService,
-)
-from consortium.server.services.extension_registry_services.event_hook_registry_service import (
-    EventHookRegistryService,
-)
-from consortium.server.services.extension_registry_services.listener_profile_registry_service import (
-    ListenerProfileRegistryService,
-)
-from consortium.server.services.extension_registry_services.plugin_registry_service import (
-    PluginRegistryService,
+from consortium.server.services.extension_registry_services.extension_registry_service import (
+    ExtensionRegistryService,
 )
 from consortium.server.services.listener_profiles_service import ListenerProfilesService
 from consortium.server.services.listener_templates_service import (
@@ -225,15 +215,16 @@ def build_server_services(
         authorization_service=authorization_service,
     )
     websocket_tickets_service = WebsocketTicketsService()
-    event_hook_loader_service = EventHookLoaderService(
+    event_hook_kind = EventHookKind(events_service=events_service)
+    event_hook_loader_service = ExtensionLoaderService(
+        kind=event_hook_kind,
         release_service=release_service,
         paths_service=paths_service,
         get_extension_services=get_extension_services,
     )
-    event_hook_registry_service = EventHookRegistryService(
+    event_hook_registry_service = ExtensionRegistryService(
         extension_loader_service=event_hook_loader_service,
         extension_framework_directory=paths_service.event_hooks_directory,
-        events_service=events_service,
     )
     event_hooks_service = EventHooksService(
         events_service=events_service,
@@ -241,21 +232,25 @@ def build_server_services(
         event_hook_registry_service=event_hook_registry_service,
     )
 
-    agent_profile_loader_service = AgentProfileLoaderService(
+    agent_profile_kind = AgentProfileKind()
+    agent_profile_loader_service = ExtensionLoaderService(
+        kind=agent_profile_kind,
         release_service=release_service,
         paths_service=paths_service,
         get_extension_services=get_extension_services,
     )
-    agent_profile_registry_service = AgentProfileRegistryService(
+    agent_profile_registry_service = ExtensionRegistryService(
         extension_loader_service=agent_profile_loader_service,
         extension_framework_directory=paths_service.agents_directory,
     )
-    listener_profile_loader_service = ListenerProfileLoaderService(
+    listener_profile_kind = ListenerProfileKind()
+    listener_profile_loader_service = ExtensionLoaderService(
+        kind=listener_profile_kind,
         release_service=release_service,
         paths_service=paths_service,
         get_extension_services=get_extension_services,
     )
-    listener_profile_registry_service = ListenerProfileRegistryService(
+    listener_profile_registry_service = ExtensionRegistryService(
         extension_loader_service=listener_profile_loader_service,
         extension_framework_directory=paths_service.listeners_directory,
     )
@@ -329,16 +324,17 @@ def build_server_services(
         agents_service=agents_service,
     )
     app_service = AppService(server_config_service=server_config_service)
-    plugin_loader_service = PluginLoaderService(
+    plugin_kind = PluginKind(
         app_service=app_service,
         plugin_store_service=plugin_store_service,
+    )
+    plugin_loader_service = ExtensionLoaderService(
+        kind=plugin_kind,
         release_service=release_service,
         paths_service=paths_service,
         get_extension_services=get_extension_services,
     )
-    plugin_registry_service = PluginRegistryService(
-        app_service=app_service,
-        plugin_store_service=plugin_store_service,
+    plugin_registry_service = ExtensionRegistryService(
         extension_loader_service=plugin_loader_service,
         extension_framework_directory=paths_service.plugins_directory,
     )

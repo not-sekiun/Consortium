@@ -13,11 +13,12 @@ from consortium.server.exceptions.service_exceptions.event_hooks_service_excepti
     EventHookTeardownError,
 )
 from consortium.server.services.events_service import EventsService
-from consortium.server.services.extension_loader_services.event_hook_loader_service import (
-    EventHookLoaderService,
+from consortium.server.services.extension_kinds.event_hook_kind import EventHookKind
+from consortium.server.services.extension_loader_services.extension_loader_service import (
+    ExtensionLoaderService,
 )
-from consortium.server.services.extension_registry_services.event_hook_registry_service import (
-    EventHookRegistryService,
+from consortium.server.services.extension_registry_services.extension_registry_service import (
+    ExtensionRegistryService,
 )
 from consortium.server.services.release_service import ReleaseService
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
@@ -26,7 +27,7 @@ pytestmark = pytest.mark.anyio
 
 _CONSORTIUM_ROOT = pathlib.Path(__file__).parents[2]
 
-# A real EventHookRegistryService on a real EventsService, loading event hooks defined
+# A real event hook registry on a real EventsService, loading event hooks defined
 # here. What a hook is subscribed to is read back from the events service, and checked
 # by triggering events.
 
@@ -71,8 +72,9 @@ def events_service():
 
 @pytest.fixture
 def registry(events_service):
-    return EventHookRegistryService(
-        extension_loader_service=EventHookLoaderService(
+    return ExtensionRegistryService(
+        extension_loader_service=ExtensionLoaderService(
+            kind=EventHookKind(events_service=events_service),
             release_service=ReleaseService(
                 release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
             ),
@@ -80,7 +82,6 @@ def registry(events_service):
             get_extension_services=MagicMock(),
         ),
         extension_framework_directory=_CONSORTIUM_ROOT,
-        events_service=events_service,
     )
 
 

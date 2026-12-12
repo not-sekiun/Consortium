@@ -6,6 +6,7 @@ from loguru import logger
 from consortium.framework._core.framework_exceptions.listener_templates_framework_exceptions import (
     ListenerTemplatesFrameworkError,
 )
+from consortium.framework.listeners.base_listener_template import BaseListenerTemplate
 from consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions import (
     ListenerProfileDiscoveryFileSystemError,
     ListenerProfileLoadingError,
@@ -13,8 +14,8 @@ from consortium.server.exceptions.service_exceptions.listener_profiles_service_e
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.c2_profile_objects import ListenerProfile
-from consortium.server.services.extension_registry_services.listener_profile_registry_service import (
-    ListenerProfileRegistryService,
+from consortium.server.services.extension_registry_services.extension_registry_service import (
+    ExtensionRegistryService,
 )
 from consortium.server.services.paths_service import PathsService
 from consortium.server.utils import (
@@ -30,7 +31,9 @@ class ListenerProfilesService:
     def __init__(
         self,
         paths_service: PathsService,
-        listener_profile_registry_service: ListenerProfileRegistryService,
+        listener_profile_registry_service: ExtensionRegistryService[
+            BaseListenerTemplate, ListenerProfile, ListenerProfileLoadingError
+        ],
     ) -> None:
         self._listeners_directory = paths_service.listeners_directory
         self._listener_profile_registry_service = listener_profile_registry_service

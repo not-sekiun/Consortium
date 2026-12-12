@@ -21,17 +21,17 @@ from consortium.server.exceptions.service_exceptions.listener_profiles_service_e
 )
 from consortium.server.services.agent_profiles_service import AgentProfilesService
 from consortium.server.services.c2_types_service import C2TypesService
-from consortium.server.services.extension_loader_services.agent_profile_loader_service import (
-    AgentProfileLoaderService,
+from consortium.server.services.extension_kinds.agent_profile_kind import (
+    AgentProfileKind,
 )
-from consortium.server.services.extension_loader_services.listener_profile_loader_service import (
-    ListenerProfileLoaderService,
+from consortium.server.services.extension_kinds.listener_profile_kind import (
+    ListenerProfileKind,
 )
-from consortium.server.services.extension_registry_services.agent_profile_registry_service import (
-    AgentProfileRegistryService,
+from consortium.server.services.extension_loader_services.extension_loader_service import (
+    ExtensionLoaderService,
 )
-from consortium.server.services.extension_registry_services.listener_profile_registry_service import (
-    ListenerProfileRegistryService,
+from consortium.server.services.extension_registry_services.extension_registry_service import (
+    ExtensionRegistryService,
 )
 from consortium.server.services.listener_profiles_service import ListenerProfilesService
 from consortium.server.services.release_service import ReleaseService
@@ -83,12 +83,16 @@ def c2(extension_directory):
         "paths_service": paths_service,
         "get_extension_services": lambda: extension_services,
     }
-    agent_registry = AgentProfileRegistryService(
-        extension_loader_service=AgentProfileLoaderService(**loader_arguments),
+    agent_registry = ExtensionRegistryService(
+        extension_loader_service=ExtensionLoaderService(
+            kind=AgentProfileKind(), **loader_arguments
+        ),
         extension_framework_directory=extension_directory,
     )
-    listener_registry = ListenerProfileRegistryService(
-        extension_loader_service=ListenerProfileLoaderService(**loader_arguments),
+    listener_registry = ExtensionRegistryService(
+        extension_loader_service=ExtensionLoaderService(
+            kind=ListenerProfileKind(), **loader_arguments
+        ),
         extension_framework_directory=extension_directory,
     )
     c2_types = C2TypesService(

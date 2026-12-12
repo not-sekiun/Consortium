@@ -20,8 +20,8 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.services.app_service import AppService
-from consortium.server.services.extension_registry_services.plugin_registry_service import (
-    PluginRegistryService,
+from consortium.server.services.extension_registry_services.extension_registry_service import (
+    ExtensionRegistryService,
 )
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.plugin_service_binding import bind_plugin_services
@@ -38,7 +38,9 @@ class PluginsService:
         app_service: AppService,
         plugin_store_service: PluginStoreService,
         paths_service: PathsService,
-        plugin_registry_service: PluginRegistryService,
+        plugin_registry_service: ExtensionRegistryService[
+            BasePlugin, BasePlugin, PluginLoadingError
+        ],
     ) -> None:
         self._app_service = app_service
         self._plugin_store_service = plugin_store_service

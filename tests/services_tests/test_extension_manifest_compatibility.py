@@ -23,17 +23,16 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
     InvalidPluginManifestFileSchemaError,
 )
 from consortium.server.models.extension_models import ExtensionManifestModel
-from consortium.server.services.extension_loader_services.agent_profile_loader_service import (
-    AgentProfileLoaderService,
+from consortium.server.services.extension_kinds.agent_profile_kind import (
+    AgentProfileKind,
 )
-from consortium.server.services.extension_loader_services.event_hook_loader_service import (
-    EventHookLoaderService,
+from consortium.server.services.extension_kinds.event_hook_kind import EventHookKind
+from consortium.server.services.extension_kinds.listener_profile_kind import (
+    ListenerProfileKind,
 )
-from consortium.server.services.extension_loader_services.listener_profile_loader_service import (
-    ListenerProfileLoaderService,
-)
-from consortium.server.services.extension_loader_services.plugin_loader_service import (
-    PluginLoaderService,
+from consortium.server.services.extension_kinds.plugin_kind import PluginKind
+from consortium.server.services.extension_loader_services.extension_loader_service import (
+    ExtensionLoaderService,
 )
 from tests.services_tests.conftest import make_app_service
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
@@ -43,7 +42,7 @@ _EXTENSION_CASES = [
         (
             "plugins",
             "plugin",
-            PluginLoaderService,
+            PluginKind,
             InvalidPluginManifestFileSchemaError,
         ),
         id="plugin",
@@ -52,7 +51,7 @@ _EXTENSION_CASES = [
         (
             "event_hooks",
             "event-hook",
-            EventHookLoaderService,
+            EventHookKind,
             InvalidEventHookManifestFileSchemaError,
         ),
         id="event-hook",
@@ -61,7 +60,7 @@ _EXTENSION_CASES = [
         (
             "listeners",
             "listener",
-            ListenerProfileLoaderService,
+            ListenerProfileKind,
             InvalidListenerProfileManifestFileSchemaError,
         ),
         id="listener",
@@ -70,7 +69,7 @@ _EXTENSION_CASES = [
         (
             "agents",
             "agent",
-            AgentProfileLoaderService,
+            AgentProfileKind,
             InvalidAgentProfileManifestFileSchemaError,
         ),
         id="agent",
@@ -97,22 +96,23 @@ def extension_case(request):
     return request.param
 
 
-def _make_loader(loader_class, tmp_path):
+def _make_loader(kind_class, tmp_path):
     release_service = MagicMock()
     release_service.release.version = "0.1.0"
-    plugin_only = (
-        {
-            "app_service": make_app_service(),
-            "plugin_store_service": MagicMock(),
-        }
-        if loader_class is PluginLoaderService
-        else {}
-    )
-    return loader_class(
+    if kind_class is PluginKind:
+        kind = PluginKind(
+            app_service=make_app_service(),
+            plugin_store_service=MagicMock(),
+        )
+    elif kind_class is EventHookKind:
+        kind = EventHookKind(events_service=MagicMock())
+    else:
+        kind = kind_class()
+    return ExtensionLoaderService(
+        kind=kind,
         release_service=release_service,
         paths_service=make_mock_paths_service(consortium_root=tmp_path),
         get_extension_services=MagicMock(),
-        **plugin_only,
     )
 
 
@@ -145,8 +145,8 @@ def test_manifest_model_accepts_legacy_and_typed_manifests(extension_type):
 
 
 def test_loader_rejects_conflicting_and_invalid_manifest(extension_case, tmp_path):
-    _, expected_type, loader_class, schema_error = extension_case
-    loader = _make_loader(loader_class=loader_class, tmp_path=tmp_path)
+    _, expected_type, kind_class, schema_error = extension_case
+    loader = _make_loader(kind_class=kind_class, tmp_path=tmp_path)
     conflicting_type = _PUBLIC_TYPES[(_PUBLIC_TYPES.index(expected_type) + 1) % 4]
 
     for manifest in (
@@ -159,19 +159,19 @@ def test_loader_rejects_conflicting_and_invalid_manifest(extension_case, tmp_pat
 
 
 @pytest.mark.parametrize(
-    ("category", "extension_type", "loader_class", "mock_name"),
+    ("category", "extension_type", "kind_class", "mock_name"),
     [
-        ("plugins", "plugin", PluginLoaderService, "mock_plugin_valid"),
+        ("plugins", "plugin", PluginKind, "mock_plugin_valid"),
         (
             "event_hooks",
             "event-hook",
-            EventHookLoaderService,
+            EventHookKind,
             "mock_event_hook_valid",
         ),
     ],
 )
 def test_typed_extension_loads(
-    tmp_path, monkeypatch, category, extension_type, loader_class, mock_name
+    tmp_path, monkeypatch, category, extension_type, kind_class, mock_name
 ):
     source = pathlib.Path(__file__).parent / "mocks" / category / mock_name
     extension_dir = tmp_path / f"typed_{mock_name}"
@@ -181,7 +181,7 @@ def test_typed_extension_loads(
     manifest["type"] = extension_type
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     monkeypatch.syspath_prepend(str(tmp_path))
-    loader = _make_loader(loader_class=loader_class, tmp_path=tmp_path)
+    loader = _make_loader(kind_class=kind_class, tmp_path=tmp_path)
 
     extension = loader.get_extension_from_directory(directory=extension_dir)
 

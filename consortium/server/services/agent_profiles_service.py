@@ -6,6 +6,7 @@ from loguru import logger
 from consortium.framework._core.framework_exceptions.agent_templates_framework_exceptions import (
     AgentTemplatesFrameworkError,
 )
+from consortium.framework.agents.base_agent_template import BaseAgentTemplate
 from consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions import (
     AgentProfileDiscoveryFileSystemError,
     AgentProfileLoadingError,
@@ -16,8 +17,8 @@ from consortium.server.exceptions.service_exceptions.c2_types_service_exceptions
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.c2_profile_objects import AgentProfile
-from consortium.server.services.extension_registry_services.agent_profile_registry_service import (
-    AgentProfileRegistryService,
+from consortium.server.services.extension_registry_services.extension_registry_service import (
+    ExtensionRegistryService,
 )
 from consortium.server.services.paths_service import PathsService
 from consortium.server.utils import (
@@ -34,7 +35,9 @@ class AgentProfilesService:
     def __init__(
         self,
         paths_service: PathsService,
-        agent_profile_registry_service: AgentProfileRegistryService,
+        agent_profile_registry_service: ExtensionRegistryService[
+            BaseAgentTemplate, AgentProfile, AgentProfileLoadingError
+        ],
     ) -> None:
         self._agents_directory = paths_service.agents_directory
         self._agent_profile_registry_service = agent_profile_registry_service
