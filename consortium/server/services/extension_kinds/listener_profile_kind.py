@@ -1,5 +1,8 @@
 import uuid
 
+from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+    ExtensionConfigurationError,
+)
 from consortium.framework._core.framework_exceptions.listener_templates_framework_exceptions import (
     ListenerTemplatesFrameworkError,
 )
@@ -21,7 +24,10 @@ class ListenerProfileKind(ExtensionKind[BaseListenerTemplate, ListenerProfile]):
     entry_point_type = BaseListenerTemplate
     framework_error = (
         ListenerTemplatesFrameworkError,
+        # `ExtensionConfigurationError` is every kind's metadata error (a bad label, version,
+        # ...), which no kind-specific base covers.
         ListenersFrameworkError,
+        ExtensionConfigurationError,
     )
     # What the registry raises when no extension of this kind has the ID asked for.
     not_found = ListenerProfileNotFoundError

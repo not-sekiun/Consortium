@@ -9,7 +9,6 @@ from pydantic import ConfigDict, JsonValue
 
 from consortium.framework._core.extensions import (
     ExtensionMetadata,
-    ExtensionMetadataExceptions,
     ExtensionMetadataModel,
     ExtensionServicesMixin,
 )
@@ -18,14 +17,10 @@ from consortium.framework._core.framework_exceptions.agent_templates_framework_e
     AgentTemplateOptionValueValidationError,
     AgentTemplateValidatingFunctionError,
     DuplicateAgentTemplateOptionNameError,
-    EmptyAgentTemplateLabelError,
-    InvalidAgentTemplateConfigurationParameterTypeError,
-    InvalidAgentTemplateDependencyVersionSpecifierError,
-    InvalidAgentTemplateLabelError,
-    InvalidAgentTemplateVersionError,
-    InvalidFrameworkVersionSpecifierError,
-    MissingAgentTemplateConfigurationParameterError,
     MissingRequiredAgentTemplateOptionError,
+)
+from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+    InvalidExtensionConfigurationParameterTypeError,
 )
 from consortium.framework._core.framework_exceptions.options_framework_exceptions import (
     OptionValueValidationError as OptionValueValidationFrameworkError,
@@ -104,17 +99,6 @@ class BaseAgentTemplate(ExtensionServicesMixin, ExtensionMetadata):
     """
 
     _extension_metadata_model = _AgentTemplateMetadataModel
-    # Raise agent template framework exceptions directly from the shared metadata validation
-    # instead of raising generic extension exceptions and remapping them in __init_subclass__.
-    _extension_metadata_exceptions = ExtensionMetadataExceptions(
-        missing_configuration_parameter=MissingAgentTemplateConfigurationParameterError,
-        invalid_configuration_parameter_type=InvalidAgentTemplateConfigurationParameterTypeError,
-        empty_label=EmptyAgentTemplateLabelError,
-        invalid_label=InvalidAgentTemplateLabelError,
-        invalid_version=InvalidAgentTemplateVersionError,
-        invalid_framework_version_specifier=InvalidFrameworkVersionSpecifierError,
-        invalid_dependency_version_specifier=InvalidAgentTemplateDependencyVersionSpecifierError,
-    )
 
     agent_generator: type[BaseAgentGenerator]
     agent_type: type[BaseAgentType] | str
@@ -145,7 +129,7 @@ class BaseAgentTemplate(ExtensionServicesMixin, ExtensionMetadata):
         if cls.validating_function:
             function_signature = signature(cls.validating_function)
             if len(function_signature.parameters) != 1:
-                raise InvalidAgentTemplateConfigurationParameterTypeError(
+                raise InvalidExtensionConfigurationParameterTypeError(
                     extension_str=cls.name,
                     parameter_name="validating_function",
                     parameter_type=get_type_hints(cls)["validating_function"],

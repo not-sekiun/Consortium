@@ -1,13 +1,5 @@
 from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
-    EmptyExtensionLabelError,
-    ExtensionConfigurationError,
     ExtensionsFrameworkError,
-    InvalidExtensionConfigurationParameterTypeError,
-    InvalidExtensionDependencyVersionSpecifierError,
-    InvalidExtensionLabelError,
-    InvalidExtensionVersionError,
-    InvalidFrameworkVersionSpecifierError as InvalidExtensionFrameworkVersionSpecifierError,
-    MissingExtensionConfigurationParameterError,
     RunnableAlreadyRunningError,
     RunnableFatalError,
     RunnableNotRunningError,
@@ -27,96 +19,6 @@ class PluginsFrameworkError(
     code = "PLUGINS_FRAMEWORK_ERROR"
 
     _EXTENSION_TYPE = "plugin"
-
-
-class PluginConfigurationError(
-    ExtensionConfigurationError,
-    PluginsFrameworkError,
-):
-    """Base exception for all errors that occur during the configuration of a particular
-    plugin.
-    """
-
-    code = "PLUGIN_CONFIGURATION_ERROR"
-
-
-class InvalidPluginConfigurationParameterTypeError(
-    InvalidExtensionConfigurationParameterTypeError,
-    PluginConfigurationError,
-):
-    """Raised when a plugin's configuration parameter is not of the expected type during
-    plugin configuration.
-    """
-
-    code = "INVALID_PLUGIN_CONFIGURATION_PARAMETER_TYPE_ERROR"
-
-
-class MissingPluginConfigurationParameterError(
-    MissingExtensionConfigurationParameterError,
-    PluginConfigurationError,
-):
-    """Raised when a required parameter is not declared in a plugin's definition during
-    plugin configuration.
-    """
-
-    code = "MISSING_PLUGIN_CONFIGURATION_PARAMETER_ERROR"
-
-
-class EmptyPluginLabelError(
-    EmptyExtensionLabelError,
-    PluginConfigurationError,
-):
-    """Raised when an empty label is provided in a plugin's definition during plugin
-    configuration.
-    """
-
-    code = "EMPTY_PLUGIN_LABEL_ERROR"
-
-
-class InvalidPluginLabelError(
-    InvalidExtensionLabelError,
-    PluginConfigurationError,
-):
-    """Raised when the label provided in a plugin's definition is not a valid label
-    during plugin configuration.
-    """
-
-    code = "INVALID_PLUGIN_LABEL_ERROR"
-
-
-class InvalidPluginVersionError(
-    InvalidExtensionVersionError,
-    PluginConfigurationError,
-):
-    """Raised when the plugin version string provided in the plugin's definition is not a
-    valid version string according to PEP 440 during plugin configuration.
-    """
-
-    code = "INVALID_PLUGIN_VERSION_ERROR"
-
-
-class InvalidFrameworkVersionSpecifierError(
-    InvalidExtensionFrameworkVersionSpecifierError,
-    PluginConfigurationError,
-):
-    """Raised when the framework version specifier string provided in the plugin's
-    definition is not a valid version specifier string as defined in PEP 440 during
-    plugin configuration.
-    """
-
-    code = "INVALID_FRAMEWORK_VERSION_SPECIFIER_ERROR"
-
-
-class InvalidPluginDependencyVersionSpecifierError(
-    InvalidExtensionDependencyVersionSpecifierError,
-    PluginConfigurationError,
-):
-    """Raised when a plugin dependency version specifier string provided in the plugin's
-    definition is not a valid version specifier string as defined in PEP 440 during
-    plugin configuration.
-    """
-
-    code = "INVALID_PLUGIN_DEPENDENCY_VERSION_SPECIFIER_ERROR"
 
 
 class PluginOperationError(

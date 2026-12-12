@@ -10,18 +10,8 @@ from consortium.framework._core.event_logging.event_log import EventLog
 from consortium.framework._core.event_logging.event_logger import EventLogger
 from consortium.framework._core.extensions import (
     ExtensionMetadata,
-    ExtensionMetadataExceptions,
     ExtensionMetadataModel,
     ExtensionServicesMixin,
-)
-from consortium.framework._core.framework_exceptions.event_hooks_framework_exceptions import (
-    EmptyEventHookLabelError,
-    InvalidEventHookConfigurationParameterTypeError,
-    InvalidEventHookDependencyVersionSpecifierError,
-    InvalidEventHookLabelError,
-    InvalidEventHookVersionError,
-    InvalidFrameworkVersionSpecifierError,
-    MissingEventHookConfigurationParameterError,
 )
 from consortium.framework._core.utils import resolve_extension_filepath
 from consortium.framework.event_hooks._event import Event
@@ -74,17 +64,6 @@ class BaseEventHook(ExtensionServicesMixin, ExtensionMetadata):
     """
 
     _extension_metadata_model = _EventHookMetadataModel
-    # Raise event hook framework exceptions directly from the shared metadata validation
-    # instead of raising generic extension exceptions and remapping them in __init_subclass__.
-    _extension_metadata_exceptions = ExtensionMetadataExceptions(
-        missing_configuration_parameter=MissingEventHookConfigurationParameterError,
-        invalid_configuration_parameter_type=InvalidEventHookConfigurationParameterTypeError,
-        empty_label=EmptyEventHookLabelError,
-        invalid_label=InvalidEventHookLabelError,
-        invalid_version=InvalidEventHookVersionError,
-        invalid_framework_version_specifier=InvalidFrameworkVersionSpecifierError,
-        invalid_dependency_version_specifier=InvalidEventHookDependencyVersionSpecifierError,
-    )
 
     # The class body declaration and only that: metadata validation reads it off the
     # class before any instance exists. It is never the runtime truth, since a hook can

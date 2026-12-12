@@ -6,6 +6,9 @@ from loguru import logger as default_logger
 from consortium.framework._core.framework_exceptions.event_hooks_framework_exceptions import (
     EventHooksFrameworkError,
 )
+from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+    ExtensionConfigurationError,
+)
 from consortium.framework.event_hooks.base_event_hook import BaseEventHook
 from consortium.framework.signal_exceptions import (
     event_hooks_signal_exceptions as event_hook_framework_excs,
@@ -24,7 +27,9 @@ from consortium.server.services.extension_kinds.extension_kind import (
 class EventHookKind(ExtensionKind[BaseEventHook, BaseEventHook]):
     manifest_type = "event-hook"
     entry_point_type = BaseEventHook
-    framework_error = EventHooksFrameworkError
+    # `ExtensionConfigurationError` is every kind's metadata error (a bad label, version,
+    # ...), which no kind-specific base covers.
+    framework_error = (EventHooksFrameworkError, ExtensionConfigurationError)
     # What the registry raises when no extension of this kind has the ID asked for.
     not_found = EventHookNotFoundError
 

@@ -5,6 +5,9 @@ from collections.abc import Sequence
 from loguru import logger as default_logger
 
 from consortium.api.models.enums import State
+from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+    ExtensionConfigurationError,
+)
 from consortium.framework._core.framework_exceptions.plugins_framework_exceptions import (
     PluginsFrameworkError,
 )
@@ -54,7 +57,9 @@ def http_startup_failed(
 class PluginKind(ExtensionKind[BasePlugin, BasePlugin]):
     manifest_type = "plugin"
     entry_point_type = BasePlugin
-    framework_error = PluginsFrameworkError
+    # `ExtensionConfigurationError` is every kind's metadata error (a bad label, version,
+    # ...), which no kind-specific base covers.
+    framework_error = (PluginsFrameworkError, ExtensionConfigurationError)
     # What the registry raises when no extension of this kind has the ID asked for.
     not_found = PluginNotFoundError
 

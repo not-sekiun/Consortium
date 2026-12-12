@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from consortium.framework._core.framework_exceptions.agent_templates_framework_exceptions import (
-    InvalidAgentTemplateConfigurationParameterTypeError,
+from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+    InvalidExtensionConfigurationParameterTypeError,
 )
 from consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions import (
     AgentProfileNotFoundError,
@@ -326,7 +326,7 @@ async def test_an_agent_type_is_never_left_stale_by_a_reload_of_the_profile_it_c
         ("missing_type", _AGENT_LABEL, UnresolvableAgentTypeReferenceError),
         (_AGENT_TYPE, None, UnresolvableAgentTypeReferenceError),
         (f"class:{_AGENT_TYPE}", None, DuplicateAgentTypeNameError),
-        ("raw:42", None, InvalidAgentTemplateConfigurationParameterTypeError),
+        ("raw:42", None, InvalidExtensionConfigurationParameterTypeError),
     ],
     ids=[
         "unresolvable reference",

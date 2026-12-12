@@ -2,17 +2,12 @@ import pytest
 
 from consortium.framework._core.framework_exceptions.agent_templates_framework_exceptions import (
     AgentTemplateValidatingFunctionError,
-    InvalidAgentTemplateLabelError,
 )
-from consortium.framework._core.framework_exceptions.event_hooks_framework_exceptions import (
-    InvalidEventHookLabelError,
+from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+    InvalidExtensionLabelError,
 )
 from consortium.framework._core.framework_exceptions.listener_templates_framework_exceptions import (
-    InvalidListenerTemplateLabelError,
     ListenerTemplateValidatingFunctionError,
-)
-from consortium.framework._core.framework_exceptions.plugins_framework_exceptions import (
-    InvalidPluginLabelError,
 )
 from consortium.framework.agents import (
     BaseAgentGenerator,
@@ -225,18 +220,13 @@ _VALID_TEMPLATE_BODIES = {
 
 
 @pytest.mark.parametrize(
-    ("base", "error"),
-    [
-        (BasePlugin, InvalidPluginLabelError),
-        (BaseEventHook, InvalidEventHookLabelError),
-        (BaseAgentTemplate, InvalidAgentTemplateLabelError),
-        (BaseListenerTemplate, InvalidListenerTemplateLabelError),
-    ],
+    "base",
+    [BasePlugin, BaseEventHook, BaseAgentTemplate, BaseListenerTemplate],
 )
-def test_each_kind_refuses_an_invalid_label_with_its_own_error(base, error):
+def test_each_kind_refuses_an_invalid_label(base):
     body = {**_VALID_TEMPLATE_BODIES.get(base, {}), "__module__": __name__}
     # The same body with a valid label is accepted.
     type("_GoodLabel", (base,), {**body, "label": "tests.good_label"})
 
-    with pytest.raises(error, match="'bad label'"):
+    with pytest.raises(InvalidExtensionLabelError, match="'bad label'"):
         type("_BadLabel", (base,), {**body, "label": "bad label"})
