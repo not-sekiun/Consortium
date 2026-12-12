@@ -12,6 +12,9 @@ from consortium.framework.plugins.base_plugin import BasePlugin
 from consortium.framework.signal_exceptions import (
     plugins_signal_exceptions as plugins_signal_excs,
 )
+from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
+    AppServiceError,
+)
 from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
     ConflictingPluginLabelError,
     DuplicatePluginLabelError,
@@ -45,6 +48,27 @@ from consortium.server.services.extension_kinds.extension_kind import (
 )
 from consortium.server.services.plugin_service_binding import bind_plugin_services
 from consortium.server.services.plugin_store_service import PluginStoreService
+
+
+def http_startup_failed(
+    app_service: AppService, plugin: BasePlugin, exc: Exception
+) -> bool:
+    """Returns whether a failure to load or start `plugin` must abort startup.
+
+    It must when the plugin has registered HTTP contributions (a half-configured app
+    would otherwise be served), or when an `AppServiceError` is anywhere in the chain of
+    causes and contexts of `exc`, since that is a failure to register them.
+    """
+    if app_service.has_registered_owner(plugin_id=plugin.plugin_id):
+        return True
+    cause = exc
+    seen = set()
+    while cause is not None and id(cause) not in seen:
+        if isinstance(cause, AppServiceError):
+            return True
+        seen.add(id(cause))
+        cause = cause.__cause__ or cause.__context__
+    return False
 
 
 class PluginKind(ExtensionKind[BasePlugin, BasePlugin]):
@@ -124,23 +148,43 @@ class PluginKind(ExtensionKind[BasePlugin, BasePlugin]):
                 ),
                 detail={"type": type(exc).__name__, "message": str(exc)},
             ) from exc
+        except BaseException:
+            # A cancelled setup (or anything else that is not an `Exception`) may have
+            # acquired something already, and the plugin is not registered, so it will
+            # not go through unload later. A setup that raises an `Exception` is not
+            # rolled back, as before.
+            await self._roll_back(loaded, "setup was interrupted")
+            raise
 
         timeout = context["timeout"]
-        if loaded.autostart:
+        # A caller that starts plugins itself, after the plugin is registered, opts out
+        # of the autostart and its rollback. The default keeps the per-kind services, which
+        # pass no such key, as they were.
+        if loaded.autostart and context.get("autostart", True):
             try:
                 await asyncio.wait_for(loaded.start(), timeout=timeout)
-            except Exception:
-                # Roll back setup if autostart fails, since the plugin is not
-                # added to the registry and will not go through unload later.
-                try:
-                    await loaded.on_teardown()
-                except Exception as teardown_exc:
-                    default_logger.opt(exception=teardown_exc).error(
-                        "Failed to tear down plugin {} after autostart failure.",
-                        loaded,
-                    )
+            except BaseException:
+                # Roll back setup if autostart fails or is cancelled, since the plugin
+                # is not added to the registry and will not go through unload later.
+                await self._roll_back(loaded, "autostart failed")
                 raise
         return loaded
+
+    async def _roll_back(self, loaded: BasePlugin, reason: str) -> None:
+        # Called from an `except` block that re-raises the original exception, so this
+        # never raises, not even a `BaseException` such as the cancellation of the
+        # teardown itself: that would replace the exception that is being propagated.
+        try:
+            await loaded.on_teardown()
+        except BaseException as teardown_exc:
+            default_logger.opt(exception=teardown_exc).error(
+                "Failed to tear down plugin {} after {}.", loaded, reason
+            )
+
+    def aborts_startup(self, loaded: BasePlugin, exc: Exception) -> bool:
+        return http_startup_failed(
+            app_service=self._app_service, plugin=loaded, exc=exc
+        )
 
     async def on_unregister(
         self,
@@ -245,3 +289,14 @@ class PluginKind(ExtensionKind[BasePlugin, BasePlugin]):
             )
 
         return loaded
+
+    async def on_shutdown(self, loaded: BasePlugin, context: dict) -> None:
+        logger = context.get("logger", default_logger)
+        try:
+            await loaded.on_teardown()
+        except Exception as exc:
+            logger.error(
+                "  - Failed to tear down plugin {} due to error: {}",
+                loaded,
+                exc,
+            )

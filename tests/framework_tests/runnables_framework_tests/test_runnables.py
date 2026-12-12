@@ -647,6 +647,47 @@ async def test_wait_until_started_returns_after_a_failed_start(
     await asyncio.wait_for(waiter, timeout=_TIMEOUT)
 
 
+# REGRESSION: a start() cancelled while on_started() awaits (by its caller, or by a
+# timeout) left the runnable STARTED with the start never concluded, so a waiter in
+# wait_until_started() waited forever for a start that had ended.
+async def test_a_cancelled_start_settles_like_a_refused_one(
+    blocking_runnable: _RecordingRunnable,
+):
+    release = asyncio.Event()
+    blocking_runnable.behaviours["on_started"] = release.wait
+    start = asyncio.create_task(blocking_runnable.start())
+    await _settle()
+    assert blocking_runnable.status.state is State.STARTED
+    waiter = asyncio.create_task(blocking_runnable.wait_until_started())
+    await _settle()
+    assert not waiter.done()
+
+    start.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await start
+
+    await asyncio.wait_for(waiter, timeout=_TIMEOUT)
+    assert blocking_runnable.status.state is State.INITIALIZED
+    assert blocking_runnable.status.error is None
+    # The lifecycle lock is free again, and the runnable can be started afterwards.
+    blocking_runnable.behaviours.pop("on_started")
+    await blocking_runnable.start()
+    await asyncio.wait_for(blocking_runnable.wait_until_started(), timeout=_TIMEOUT)
+    assert blocking_runnable.status.state is State.RUNNING
+
+
+async def test_a_start_timed_out_in_on_started_settles_as_well(
+    runnable: _RecordingRunnable,
+):
+    runnable.behaviours["on_started"] = asyncio.Event().wait
+
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(runnable.start(), timeout=0.05)
+
+    await asyncio.wait_for(runnable.wait_until_started(), timeout=_TIMEOUT)
+    assert runnable.status.state is State.INITIALIZED
+
+
 async def test_wait_until_stopped_returns_immediately_when_never_started(
     runnable: _RecordingRunnable,
 ):

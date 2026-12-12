@@ -1,6 +1,8 @@
 import uuid
 from collections.abc import Sequence
 
+from loguru import logger as default_logger
+
 from consortium.framework._core.framework_exceptions.event_hooks_framework_exceptions import (
     EventHooksFrameworkError,
 )
@@ -118,6 +120,12 @@ class EventHookKind(ExtensionKind[BaseEventHook, BaseEventHook]):
                 ),
                 detail={"type": type(exc).__name__, "message": str(exc)},
             ) from exc
+        except BaseException:
+            # A cancelled setup (or anything else that is not an `Exception`) leaves the
+            # hook out of the registry with its subscriptions behind: it would keep
+            # receiving events, and loading it again would subscribe it twice.
+            self._deregister_all_event_types(loaded)
+            raise
 
         return loaded
 
@@ -146,12 +154,37 @@ class EventHookKind(ExtensionKind[BaseEventHook, BaseEventHook]):
         self._deregister_all_event_types(loaded)
         return loaded
 
+    async def on_shutdown_prepare(self, loaded: BaseEventHook, context: dict) -> None:
+        logger = context.get("logger", default_logger)
+        # Run for every event hook before any of them tears down, so no event reaches a
+        # hook that is tearing down or already torn down, including one that an earlier
+        # hook's teardown emitted and that is still queued.
+        try:
+            self._deregister_all_event_types(loaded)
+        except Exception as exc:
+            logger.error(
+                "  - Failed to unsubscribe event hook {} due to error: {}",
+                loaded,
+                exc,
+            )
+
+    async def on_shutdown(self, loaded: BaseEventHook, context: dict) -> None:
+        logger = context.get("logger", default_logger)
+        try:
+            await loaded.on_teardown()
+        except Exception as exc:
+            logger.error(
+                "  - Failed to tear down event hook {} due to error: {}",
+                loaded,
+                exc,
+            )
+
     # Deregistration is driven by what is actually registered with the events service,
     # rather than by the hook's declared or (formerly) locally-tracked subscriptions,
     # which may have changed after (or during) loading. Using the declared set would try
     # to remove subscriptions that were never registered and leave behind ones added at
-    # runtime. Shared by both `on_register` except blocks (rolling back a
-    # failed setup) and `on_unregister`.
+    # runtime. Shared by the `on_register` except blocks (rolling back a failed or
+    # cancelled setup), `on_unregister` and `on_shutdown_prepare`.
     def _deregister_all_event_types(self, loaded: BaseEventHook) -> None:
         registered_event_types = (
             self._events_service.get_event_types_from_registered_event_handler(

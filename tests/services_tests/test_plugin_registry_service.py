@@ -165,6 +165,20 @@ async def test_a_plugin_that_fails_setup_is_not_started_torn_down_or_loaded(
     assert registry.get_all_extensions() == []
 
 
+async def test_a_caller_that_starts_plugins_itself_can_turn_the_autostart_off(
+    registry,
+):
+    plugin = _Plugin(autostart=True)
+
+    await registry.load_extension(
+        extension=plugin, context={"timeout": 1, "autostart": False}
+    )
+
+    assert registry.get_all_extensions() == [plugin]
+    assert plugin.calls == ["on_setup"]
+    assert plugin.status.state == State.INITIALIZED
+
+
 async def test_a_plugin_whose_autostart_times_out_is_torn_down_and_not_loaded(
     registry,
 ):
