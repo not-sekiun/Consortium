@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -6,6 +7,7 @@ from fastapi import APIRouter
 from pydantic import SecretStr
 
 from consortium.api.models.enums import EventType, State
+from consortium.framework.event_hooks import BaseEventHook
 from consortium.framework.plugins import BasePlugin
 from consortium.server import server as server_module
 from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
@@ -90,25 +92,159 @@ async def test_a_route_conflict_aborts_startup_before_the_server_start_event(ser
     assert started == []
 
 
-def _fake_extension(name, steps, *, running=True):
-    """A stand-in for a listener, generator, plugin or event hook that records its teardown."""
-    extension = MagicMock(name=name)
-    extension.status.state = State.RUNNING if running else State.STOPPED
-    extension.on_teardown = AsyncMock(
-        side_effect=lambda: steps.append(f"teardown {name}")
-    )
-    return extension
+def _record_steps(monkeypatch, steps, targets):
+    """Replaces each (object, method name, step) of `targets` with a stub that records its step."""
+    for target, name, step in targets:
+        monkeypatch.setattr(
+            target,
+            name,
+            AsyncMock(side_effect=lambda *args, step=step, **kwargs: steps.append(step))
+            if inspect.iscoroutinefunction(getattr(target, name))
+            else MagicMock(
+                side_effect=lambda *args, step=step, **kwargs: steps.append(step)
+            ),
+        )
+
+
+def _startup_targets(services, server):
+    return [
+        (services.database_service, "start", "database"),
+        (services.authorization_service, "load_roles", "roles"),
+        (server, "_prepare_user_accounts", "accounts"),
+        (services.payloads_service, "load_repository_metadata", "payloads"),
+        (services.assets_service, "load_repository_metadata", "assets"),
+        (services.artifacts_service, "load_repository_metadata", "artifacts"),
+        (services.extensions_service, "load_framework_extensions", "extensions"),
+        (services.app_service, "freeze", "freeze"),
+    ]
 
 
 @pytest.mark.anyio
-async def test_shutdown_stops_everything_before_tearing_down(server, monkeypatch):
+async def test_startup_loads_the_extensions_after_the_repositories_and_before_the_routes_freeze(
+    server, monkeypatch
+):
     server, services = server
     steps = []
-    listener = _fake_extension("listener", steps)
-    generator = _fake_extension("generator", steps)
-    plugin_a = _fake_extension("plugin a", steps)
-    plugin_b = _fake_extension("plugin b", steps)
-    event_hook = _fake_extension("event hook", steps)
+    _record_steps(monkeypatch, steps, _startup_targets(services, server))
+    services.events_service.register_event_handler_to_event_type(
+        event_type=EventType.START_SERVER,
+        event_handler=lambda event: steps.append("start event"),
+    )
+
+    await server._server_startup_procedure()
+
+    assert steps == [
+        "database",
+        "roles",
+        "accounts",
+        "payloads",
+        "assets",
+        "artifacts",
+        "extensions",
+        "freeze",
+        "start event",
+    ]
+
+
+@pytest.mark.anyio
+async def test_a_failure_that_aborts_loading_the_extensions_aborts_the_server_startup(
+    server, monkeypatch
+):
+    # What makes the extensions service raise (a plugin that registered HTTP routes and
+    # then failed to start, for example) is covered with the extensions service. Here it
+    # is that the error reaches the caller, and the routes are not frozen and the start
+    # of the server is not announced.
+    server, services = server
+    steps = []
+    targets = [
+        target
+        for target in _startup_targets(services, server)
+        if target[2] != "extensions"
+    ]
+    _record_steps(monkeypatch, steps, targets)
+    monkeypatch.setattr(
+        services.extensions_service,
+        "load_framework_extensions",
+        AsyncMock(side_effect=AppRegistrationConflictError("conflict")),
+    )
+    services.events_service.register_event_handler_to_event_type(
+        event_type=EventType.START_SERVER,
+        event_handler=lambda event: steps.append("start event"),
+    )
+
+    with pytest.raises(AppRegistrationConflictError):
+        await server._server_startup_procedure()
+
+    assert "freeze" not in steps
+    assert "start event" not in steps
+
+
+def test_only_the_server_can_load_and_unload_extensions(server):
+    _, services = server
+
+    assert services.extensions_service is not None
+    assert not hasattr(services.to_extension_services(), "extensions_service")
+
+
+def _fake_runnable(name, *, running=True):
+    """A stand-in for a listener or agent generator that is running or stopped."""
+    runnable = MagicMock(name=name)
+    runnable.status.state = State.RUNNING if running else State.STOPPED
+    return runnable
+
+
+class _SteppedPlugin(BasePlugin):
+    """A plugin that records its teardown in `steps` and can emit an event while it does."""
+
+    label = "tests.server.stepped_plugin"
+    name = "Stepped plugin"
+    description = "Records its teardown."
+    version = "0.1.0"
+    compatible_framework_version = ">=0.1.0a1"
+    authors = {"test"}
+    autostart = False
+
+    def __init__(self, steps, emit_on_teardown=None):
+        super().__init__()
+        self._steps = steps
+        self._emit_on_teardown = emit_on_teardown
+
+    async def on_teardown(self):
+        self._steps.append("teardown plugin")
+        if self._emit_on_teardown is not None:
+            self._emit_on_teardown()
+
+
+class _SteppedEventHook(BaseEventHook):
+    """An event hook that records the events it gets and its teardown in `steps`."""
+
+    label = "tests.server.stepped_event_hook"
+    name = "Stepped event hook"
+    description = "Records what it gets."
+    version = "0.1.0"
+    compatible_framework_version = ">=0.1.0a1"
+    authors = {"test"}
+    event_types = {EventType.LISTENER_STOPPED, EventType.LISTENER_REMOVED}
+
+    def __init__(self, steps):
+        super().__init__()
+        self._steps = steps
+
+    async def on_triggered(self, event):
+        self._steps.append(f"event hook got {event.event_type}")
+
+    async def on_teardown(self):
+        self._steps.append("teardown event hook")
+
+
+@pytest.mark.anyio
+async def test_shutdown_stops_listeners_and_generators_then_the_extensions_then_the_database(
+    server, monkeypatch
+):
+    server, services = server
+    steps = []
+    listener = _fake_runnable("listener")
+    generator = _fake_runnable("generator")
 
     services.events_service.register_event_handler_to_event_type(
         event_type=EventType.STOP_SERVER,
@@ -132,16 +268,13 @@ async def test_shutdown_stops_everything_before_tearing_down(server, monkeypatch
         "stop_agent_generator_by_agent_generator_id",
         AsyncMock(side_effect=lambda **kwargs: steps.append("stop generator")),
     )
-    monkeypatch.setattr(
-        services.plugins_service, "get_all_plugins", lambda: [plugin_a, plugin_b]
+    shutdown_extensions = AsyncMock(
+        side_effect=lambda **kwargs: steps.append("shut down extensions")
     )
     monkeypatch.setattr(
-        services.plugins_service,
-        "stop_plugin_by_plugin_id",
-        AsyncMock(side_effect=lambda **kwargs: steps.append("stop plugin")),
-    )
-    monkeypatch.setattr(
-        services.event_hooks_service, "get_all_event_hooks", lambda: [event_hook]
+        services.extensions_service,
+        "shutdown_framework_extensions",
+        shutdown_extensions,
     )
     monkeypatch.setattr(
         services.database_service,
@@ -155,57 +288,15 @@ async def test_shutdown_stops_everything_before_tearing_down(server, monkeypatch
         "stop server event",
         "stop listener",
         "stop generator",
-        "stop plugin",
-        "stop plugin",
-        "teardown plugin a",
-        "teardown plugin b",
-        "teardown event hook",
+        "shut down extensions",
         "stop database",
     ]
-
-
-@pytest.mark.anyio
-async def test_a_failing_teardown_does_not_stop_the_rest(server, monkeypatch):
-    server, services = server
-    steps = []
-    failing_plugin = _fake_extension("failing plugin", steps, running=False)
-    failing_plugin.on_teardown = AsyncMock(side_effect=RuntimeError("boom"))
-    failing_event_hook = _fake_extension("failing event hook", steps)
-    failing_event_hook.on_teardown = AsyncMock(side_effect=RuntimeError("boom"))
-    plugin = _fake_extension("plugin", steps, running=False)
-    event_hook = _fake_extension("event hook", steps)
-    services.events_service.register_event_handler_to_event_type(
-        event_type=EventType.LISTENER_STOPPED,
-        event_handler=failing_event_hook.on_triggered,
-    )
-
-    monkeypatch.setattr(
-        services.plugins_service,
-        "get_all_plugins",
-        lambda: [failing_plugin, plugin],
-    )
-    monkeypatch.setattr(
-        services.event_hooks_service,
-        "get_all_event_hooks",
-        lambda: [failing_event_hook, event_hook],
-    )
-    monkeypatch.setattr(
-        services.database_service,
-        "stop",
-        AsyncMock(side_effect=lambda: steps.append("stop database")),
-    )
-
-    await server._server_shutdown_procedure()
-
-    failing_plugin.on_teardown.assert_awaited_once()
-    failing_event_hook.on_teardown.assert_awaited_once()
-    assert steps == ["teardown plugin", "teardown event hook", "stop database"]
-    assert (
-        services.events_service.get_event_types_from_registered_event_handler(
-            event_handler=failing_event_hook.on_triggered
-        )
-        == []
-    )
+    # The extensions are given the wait for the events already emitted, to run before
+    # each kind of extension is torn down.
+    shutdown_extensions.assert_awaited_once()
+    await_args = shutdown_extensions.await_args
+    assert await_args is not None
+    assert callable(await_args.kwargs["before_teardown"])
 
 
 @pytest.mark.anyio
@@ -215,9 +306,7 @@ async def test_events_emitted_during_shutdown_arrive_before_teardown(
     server, services = server
     events_service = services.events_service
     steps = []
-    listener = _fake_extension("listener", steps)
-    plugin = _fake_extension("plugin", steps, running=False)
-    event_hook = _fake_extension("event hook", steps)
+    listener = _fake_runnable("listener")
 
     def emit_in_background(event_type):
         # As the real services do: events are emitted in the background.
@@ -226,32 +315,21 @@ async def test_events_emitted_during_shutdown_arrive_before_teardown(
     async def stop_listener(**kwargs):
         emit_in_background(EventType.LISTENER_STOPPED)
 
-    async def tear_down_plugin():
-        steps.append("teardown plugin")
-        emit_in_background(EventType.LISTENER_REMOVED)
-
-    plugin.on_teardown = AsyncMock(side_effect=tear_down_plugin)
-    event_hook.on_triggered = AsyncMock(
-        side_effect=lambda event: steps.append(f"event hook got {event.event_type}")
+    plugin = _SteppedPlugin(
+        steps, emit_on_teardown=lambda: emit_in_background(EventType.LISTENER_REMOVED)
     )
+    event_hook = _SteppedEventHook(steps)
+    await services.plugins_service.load_plugin(plugin=plugin)
+    await services.event_hooks_service.load_event_hook(event_hook=event_hook)
     events_service.register_event_handler_to_event_type(
         event_type=EventType.LISTENER_STOPPED,
         event_handler=lambda event: steps.append(f"plugin got {event.event_type}"),
     )
-    for event_type in (EventType.LISTENER_STOPPED, EventType.LISTENER_REMOVED):
-        events_service.register_event_handler_to_event_type(
-            event_type=event_type, event_handler=event_hook.on_triggered
-        )
-
     monkeypatch.setattr(
         services.listeners_service, "get_all_listeners", lambda: [listener]
     )
     monkeypatch.setattr(
         services.listeners_service, "stop_listener_by_listener_id", stop_listener
-    )
-    monkeypatch.setattr(services.plugins_service, "get_all_plugins", lambda: [plugin])
-    monkeypatch.setattr(
-        services.event_hooks_service, "get_all_event_hooks", lambda: [event_hook]
     )
 
     await server._server_shutdown_procedure()
@@ -274,40 +352,6 @@ async def test_events_emitted_during_shutdown_arrive_before_teardown(
 
 
 @pytest.mark.anyio
-async def test_event_hooks_are_unsubscribed_before_they_tear_down(server, monkeypatch):
-    server, services = server
-    events_service = services.events_service
-    steps = []
-    event_hook_a = _fake_extension("event hook a", steps)
-    event_hook_b = _fake_extension("event hook b", steps)
-
-    async def tear_down_a():
-        steps.append("teardown event hook a")
-        await events_service.trigger_event(event_type=EventType.LISTENER_REMOVED)
-
-    event_hook_a.on_teardown = AsyncMock(side_effect=tear_down_a)
-    for name, event_hook in (("a", event_hook_a), ("b", event_hook_b)):
-        event_hook.on_triggered = AsyncMock(
-            side_effect=lambda event, name=name: steps.append(f"event hook {name} got")
-        )
-        events_service.register_event_handler_to_event_type(
-            event_type=EventType.LISTENER_REMOVED,
-            event_handler=event_hook.on_triggered,
-        )
-    monkeypatch.setattr(
-        services.event_hooks_service,
-        "get_all_event_hooks",
-        lambda: [event_hook_a, event_hook_b],
-    )
-
-    await server._server_shutdown_procedure()
-
-    # Neither hook, not even one still waiting to tear down, gets the event a hook
-    # emits from its own teardown.
-    assert steps == ["teardown event hook a", "teardown event hook b"]
-
-
-@pytest.mark.anyio
 async def test_a_hung_event_handler_delays_shutdown_once(server, monkeypatch):
     server, services = server
     monkeypatch.setattr(server_module, "_PENDING_EVENTS_TIMEOUT_SECONDS", 0.05)
@@ -324,9 +368,10 @@ async def test_a_hung_event_handler_delays_shutdown_once(server, monkeypatch):
     run_async_background_task(
         services.events_service.trigger_event(event_type=EventType.LISTENER_STOPPED)
     )
-    event_hook = _fake_extension("event hook", [])
-    monkeypatch.setattr(
-        services.event_hooks_service, "get_all_event_hooks", lambda: [event_hook]
+    steps = []
+    await services.plugins_service.load_plugin(plugin=_SteppedPlugin(steps))
+    await services.event_hooks_service.load_event_hook(
+        event_hook=_SteppedEventHook(steps)
     )
 
     try:
@@ -335,7 +380,10 @@ async def test_a_hung_event_handler_delays_shutdown_once(server, monkeypatch):
         hang.set()
         await wait_for_background_tasks(timeout=5)
 
-    event_hook.on_teardown.assert_awaited_once()
+    assert [step for step in steps if step.startswith("teardown")] == [
+        "teardown plugin",
+        "teardown event hook",
+    ]
     # Given up on before the plugins tear down, and not waited for again before the
     # event hooks do.
     assert server._logger.warning.call_count == 1
@@ -358,7 +406,7 @@ class _ParkedPlugin(BasePlugin):
 async def test_shutdown_stops_a_plugin_whose_run_loop_has_not_begun(server):
     server, services = server
     plugin = _ParkedPlugin()
-    services.plugins_service.register_plugin(plugin=plugin)
+    await services.plugins_service.load_plugin(plugin=plugin)
     # `start` returns as soon as the run loop is scheduled, before it reaches RUNNING.
     await plugin.start()
     assert plugin.status.state == State.STARTED
@@ -368,29 +416,27 @@ async def test_shutdown_stops_a_plugin_whose_run_loop_has_not_begun(server):
     assert plugin.status.state == State.STOPPED
 
 
-def _starting_extension(name, steps):
+def _starting_runnable(name, steps):
     """A stand-in that is still starting, and reaches RUNNING once its start is waited for."""
-    extension = MagicMock(name=name)
-    extension.status.state = State.STARTED
+    runnable = MagicMock(name=name)
+    runnable.status.state = State.STARTED
 
     async def wait_until_started():
         steps.append(f"wait {name}")
-        extension.status.state = State.RUNNING
+        runnable.status.state = State.RUNNING
 
-    extension.wait_until_started = wait_until_started
-    extension.on_teardown = AsyncMock()
-    return extension
+    runnable.wait_until_started = wait_until_started
+    return runnable
 
 
 @pytest.mark.anyio
-async def test_shutdown_waits_for_every_starting_runnable_then_stops_it(
+async def test_shutdown_waits_for_every_starting_listener_and_generator_then_stops_it(
     server, monkeypatch
 ):
     server, services = server
     steps = []
-    listener = _starting_extension("listener", steps)
-    generator = _starting_extension("generator", steps)
-    plugin = _starting_extension("plugin", steps)
+    listener = _starting_runnable("listener", steps)
+    generator = _starting_runnable("generator", steps)
     monkeypatch.setattr(
         services.listeners_service, "get_all_listeners", lambda: [listener]
     )
@@ -409,12 +455,6 @@ async def test_shutdown_waits_for_every_starting_runnable_then_stops_it(
         "stop_agent_generator_by_agent_generator_id",
         AsyncMock(side_effect=lambda **kwargs: steps.append("stop generator")),
     )
-    monkeypatch.setattr(services.plugins_service, "get_all_plugins", lambda: [plugin])
-    monkeypatch.setattr(
-        services.plugins_service,
-        "stop_plugin_by_plugin_id",
-        AsyncMock(side_effect=lambda **kwargs: steps.append("stop plugin")),
-    )
 
     await server._server_shutdown_procedure()
 
@@ -423,8 +463,6 @@ async def test_shutdown_waits_for_every_starting_runnable_then_stops_it(
         "stop listener",
         "wait generator",
         "stop generator",
-        "wait plugin",
-        "stop plugin",
     ]
 
 
@@ -441,7 +479,7 @@ async def test_a_start_that_hangs_does_not_stall_shutdown(server, monkeypatch):
             await release.wait()
 
     plugin = _HangingPlugin()
-    services.plugins_service.register_plugin(plugin=plugin)
+    await services.plugins_service.load_plugin(plugin=plugin)
     start = asyncio.create_task(plugin.start())
     await asyncio.sleep(0)
     assert plugin.status.state == State.STARTED

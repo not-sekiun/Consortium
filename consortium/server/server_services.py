@@ -31,12 +31,10 @@ from consortium.server.services.extension_kinds.listener_profile_kind import (
     ListenerProfileKind,
 )
 from consortium.server.services.extension_kinds.plugin_kind import PluginKind
-from consortium.server.services.extension_loader_services.extension_loader_service import (
-    ExtensionLoaderService,
+from consortium.server.services.extension_registry_services.extension_registry import (
+    ExtensionRegistry,
 )
-from consortium.server.services.extension_registry_services.extension_registry_service import (
-    ExtensionRegistryService,
-)
+from consortium.server.services.extensions_service import ExtensionsService
 from consortium.server.services.listener_profiles_service import ListenerProfilesService
 from consortium.server.services.listener_templates_service import (
     ListenerTemplatesService,
@@ -118,6 +116,8 @@ class ServerServices:
     assets_repository_service: RepositoryService
     artifacts_repository_service: RepositoryService
     plugins_service: PluginsService
+    # Only here, not in `ExtensionServices`: an extension must not load or unload others.
+    extensions_service: ExtensionsService
 
     def to_extension_services(self) -> ExtensionServices:
         return ExtensionServices(
@@ -215,53 +215,45 @@ def build_server_services(
         authorization_service=authorization_service,
     )
     websocket_tickets_service = WebsocketTicketsService()
+    app_service = AppService(server_config_service=server_config_service)
     event_hook_kind = EventHookKind(events_service=events_service)
-    event_hook_loader_service = ExtensionLoaderService(
-        kind=event_hook_kind,
+    agent_profile_kind = AgentProfileKind()
+    listener_profile_kind = ListenerProfileKind()
+    plugin_kind = PluginKind(
+        app_service=app_service,
+        plugin_store_service=plugin_store_service,
+    )
+    # One registry holds every kind of extension, and the extensions service is the one
+    # place that loads and unloads them. The per-kind services below are views over the
+    # same registry. The order of the kinds is their priority: extensions that are
+    # independent of each other load in it and shut down in the reverse of it. Event
+    # hooks come before plugins so a hook is subscribed before a plugin emits events
+    # from its setup, and are torn down after the plugins that emit them.
+    extension_registry = ExtensionRegistry()
+    extensions_service = ExtensionsService(
+        kinds=[listener_profile_kind, agent_profile_kind, event_hook_kind, plugin_kind],
+        registry=extension_registry,
         release_service=release_service,
         paths_service=paths_service,
         get_extension_services=get_extension_services,
-    )
-    event_hook_registry_service = ExtensionRegistryService(
-        extension_loader_service=event_hook_loader_service,
-        extension_framework_directory=paths_service.event_hooks_directory,
+        extensions_directory=paths_service.extensions_directory,
     )
     event_hooks_service = EventHooksService(
         events_service=events_service,
-        paths_service=paths_service,
-        event_hook_registry_service=event_hook_registry_service,
-    )
-
-    agent_profile_kind = AgentProfileKind()
-    agent_profile_loader_service = ExtensionLoaderService(
-        kind=agent_profile_kind,
-        release_service=release_service,
-        paths_service=paths_service,
-        get_extension_services=get_extension_services,
-    )
-    agent_profile_registry_service = ExtensionRegistryService(
-        extension_loader_service=agent_profile_loader_service,
-        extension_framework_directory=paths_service.agents_directory,
-    )
-    listener_profile_kind = ListenerProfileKind()
-    listener_profile_loader_service = ExtensionLoaderService(
-        kind=listener_profile_kind,
-        release_service=release_service,
-        paths_service=paths_service,
-        get_extension_services=get_extension_services,
-    )
-    listener_profile_registry_service = ExtensionRegistryService(
-        extension_loader_service=listener_profile_loader_service,
-        extension_framework_directory=paths_service.listeners_directory,
+        extension_registry=extension_registry,
+        event_hook_kind=event_hook_kind,
+        extensions_service=extensions_service,
     )
 
     c2_types_service = C2TypesService(
-        listener_profile_registry_service=listener_profile_registry_service,
-        agent_profile_registry_service=agent_profile_registry_service,
+        extension_registry=extension_registry,
+        listener_profile_kind=listener_profile_kind,
+        agent_profile_kind=agent_profile_kind,
     )
     agent_profiles_service = AgentProfilesService(
-        paths_service=paths_service,
-        agent_profile_registry_service=agent_profile_registry_service,
+        extension_registry=extension_registry,
+        agent_profile_kind=agent_profile_kind,
+        extensions_service=extensions_service,
     )
     agent_templates_service = AgentTemplatesService(
         agent_profiles_service=agent_profiles_service,
@@ -271,8 +263,9 @@ def build_server_services(
         events_service=events_service,
     )
     listener_profiles_service = ListenerProfilesService(
-        paths_service=paths_service,
-        listener_profile_registry_service=listener_profile_registry_service,
+        extension_registry=extension_registry,
+        listener_profile_kind=listener_profile_kind,
+        extensions_service=extensions_service,
     )
     listener_templates_service = ListenerTemplatesService(
         listener_profiles_service=listener_profiles_service,
@@ -323,26 +316,10 @@ def build_server_services(
         repository_service=artifacts_repository_service,
         agents_service=agents_service,
     )
-    app_service = AppService(server_config_service=server_config_service)
-    plugin_kind = PluginKind(
-        app_service=app_service,
-        plugin_store_service=plugin_store_service,
-    )
-    plugin_loader_service = ExtensionLoaderService(
-        kind=plugin_kind,
-        release_service=release_service,
-        paths_service=paths_service,
-        get_extension_services=get_extension_services,
-    )
-    plugin_registry_service = ExtensionRegistryService(
-        extension_loader_service=plugin_loader_service,
-        extension_framework_directory=paths_service.plugins_directory,
-    )
     plugins_service = PluginsService(
-        app_service=app_service,
-        plugin_store_service=plugin_store_service,
-        paths_service=paths_service,
-        plugin_registry_service=plugin_registry_service,
+        extension_registry=extension_registry,
+        plugin_kind=plugin_kind,
+        extensions_service=extensions_service,
     )
 
     server_services = ServerServices(
@@ -377,6 +354,7 @@ def build_server_services(
         assets_repository_service=assets_repository_service,
         artifacts_repository_service=artifacts_repository_service,
         plugins_service=plugins_service,
+        extensions_service=extensions_service,
     )
     extension_services = server_services.to_extension_services()
     return server_services

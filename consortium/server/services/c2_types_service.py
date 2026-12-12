@@ -1,39 +1,37 @@
 from loguru import logger
 
-from consortium.framework.agents.base_agent_template import BaseAgentTemplate
 from consortium.framework.agents.base_agent_type import BaseAgentType
-from consortium.framework.listeners.base_listener_template import BaseListenerTemplate
 from consortium.framework.listeners.base_listener_type import BaseListenerType
-from consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions import (
-    AgentProfileLoadingError,
-)
 from consortium.server.exceptions.service_exceptions.c2_types_service_exceptions import (
     AgentTypeNotFoundError,
     ListenerTypeNotFoundError,
 )
-from consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions import (
-    ListenerProfileLoadingError,
-)
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.objects.c2_profile_objects import AgentProfile, ListenerProfile
-from consortium.server.services.extension_registry_services.extension_registry_service import (
-    ExtensionRegistryService,
+from consortium.server.services.extension_kinds.agent_profile_kind import (
+    AgentProfileKind,
+)
+from consortium.server.services.extension_kinds.listener_profile_kind import (
+    ListenerProfileKind,
+)
+from consortium.server.services.extension_registry_services.extension_registry import (
+    ExtensionRegistry,
 )
 from consortium.server.utils import log_and_propagate_error_on_service_method
 
 
+# The agent and listener types are read off the profiles loaded in the shared extension
+# registry each time they are asked for, never kept in an index of their own, so they
+# cannot go stale when a profile is unloaded or reloaded.
 class C2TypesService:
     def __init__(
         self,
-        listener_profile_registry_service: ExtensionRegistryService[
-            BaseListenerTemplate, ListenerProfile, ListenerProfileLoadingError
-        ],
-        agent_profile_registry_service: ExtensionRegistryService[
-            BaseAgentTemplate, AgentProfile, AgentProfileLoadingError
-        ],
+        extension_registry: ExtensionRegistry,
+        listener_profile_kind: ListenerProfileKind,
+        agent_profile_kind: AgentProfileKind,
     ) -> None:
-        self._listener_profile_registry_service = listener_profile_registry_service
-        self._agent_profile_registry_service = agent_profile_registry_service
+        self._extension_registry = extension_registry
+        self._listener_profile_kind = listener_profile_kind
+        self._agent_profile_kind = agent_profile_kind
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
@@ -43,14 +41,7 @@ class C2TypesService:
         return "C2 Types Service"
 
     def __repr__(self) -> str:
-        return (
-            f"C2TypesService("
-            f"listener_profile_registry_service="
-            f"{self._listener_profile_registry_service!r}, "
-            f"agent_profile_registry_service="
-            f"{self._agent_profile_registry_service!r}"
-            f")"
-        )
+        return "C2TypesService()"
 
     @log_and_propagate_error_on_service_method
     def get_all_listener_types(self) -> list[BaseListenerType]:
@@ -61,9 +52,9 @@ class C2TypesService:
             are loaded.
         """
         listener_types = []
-        for (
-            listener_profile
-        ) in self._listener_profile_registry_service.get_all_extensions():
+        for listener_profile in self._extension_registry.get_extensions(
+            self._listener_profile_kind
+        ):
             if listener_profile.listener_type not in listener_types:
                 listener_types.append(listener_profile.listener_type)
         self._logger.debug(
@@ -104,7 +95,9 @@ class C2TypesService:
             loaded.
         """
         agent_types = []
-        for agent_profile in self._agent_profile_registry_service.get_all_extensions():
+        for agent_profile in self._extension_registry.get_extensions(
+            self._agent_profile_kind
+        ):
             if agent_profile.agent_type not in agent_types:
                 agent_types.append(agent_profile.agent_type)
         self._logger.debug(
@@ -154,7 +147,9 @@ class C2TypesService:
             type is not registered or has no compatible listener types.
         """
         compatible_listener_types = []
-        for agent_profile in self._agent_profile_registry_service.get_all_extensions():
+        for agent_profile in self._extension_registry.get_extensions(
+            self._agent_profile_kind
+        ):
             if str(agent_profile.agent_type.name) == agent_type_name:
                 # Read off the template, not the agent type: `compatible_listener_types`
                 # is declared by `BaseAgentTemplate` and `BaseAgentType` has no such
@@ -190,7 +185,9 @@ class C2TypesService:
             compatible.
         """
         compatible_agent_type_names = []
-        for agent_profile in self._agent_profile_registry_service.get_all_extensions():
+        for agent_profile in self._extension_registry.get_extensions(
+            self._agent_profile_kind
+        ):
             agent_type_name = agent_profile.agent_type.name
             if (
                 listener_type_name

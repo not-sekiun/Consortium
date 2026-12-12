@@ -18,12 +18,8 @@ from pydantic import ValidationError
 from consortium.framework._core.extensions import (
     ExtensionMetadata,
 )
-from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
-    ExtensionConfigurationError,
-)
 from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
     ExtensionDependencyError,
-    ExtensionLoadingError,
 )
 from consortium.server.extension_discovery import (
     MANIFEST_FILE_NAME,
@@ -441,54 +437,6 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
                 )
         return extension_directories
 
-    def get_all_extensions_from_directory(
-        self,
-        directory: pathlib.Path,
-        ignore_enabled_extension_flag: bool = False,
-    ) -> tuple[
-        list[LoadedT],
-        list[pathlib.Path],
-        list[tuple[pathlib.Path, ExtensionLoadingError]],
-    ]:
-        extension_directory_paths = self.find_extension_directories(directory=directory)
-        retrieved_extensions = []
-        skipped_extensions = []
-        errored_extensions = []
-        for directory in extension_directory_paths:
-            try:
-                extension = self.get_extension_from_directory(
-                    directory=directory,
-                    ignore_enabled_extension_flag=ignore_enabled_extension_flag,
-                )
-                if extension:
-                    retrieved_extensions.append(extension)
-                else:
-                    skipped_extensions.append(directory)
-            except (
-                ExtensionLoadingError,
-                ExtensionConfigurationError,
-                ExtensionDependencyError,
-            ) as exc:
-                errored_extensions.append((directory, exc))
-            # Domain framework errors escape the Extension*Error hierarchy entirely,
-            # so they need a separate clause to be collected rather than crashing
-            # the batch load.
-            except self._kind.framework_error as exc:
-                errored_extensions.append((directory, exc))
-            # Any other unexpected error is contained to its own extension so one bad
-            # extension cannot abort loading the rest.
-            except Exception as exc:
-                errored_extensions.append(
-                    (
-                        directory,
-                        self._kind.exceptions.internal_error(
-                            extension_directory=str(directory),
-                            internal_error_message=str(exc),
-                        ),
-                    )
-                )
-        return retrieved_extensions, skipped_extensions, errored_extensions
-
     def validate_extension_extension_dependencies(
         self,
         extension: LoadedT,
@@ -517,36 +465,6 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
             dependency=dependency,
             label_extension_map=label_extension_map,
             exceptions=self._kind.exceptions,
-        )
-
-    def resolve_extension_load_order(
-        # TODO: abstract load order across plugins listeners event hooks and generators.
-        #  ie an event hook depends on a listener and a plugin to be installed. Keep as
-        #  `Any` for now
-        self,
-        extensions: list[LoadedT],
-        already_loaded_extensions: list[Any],
-    ) -> tuple[
-        list[LoadedT],
-        list[tuple[LoadedT, ExtensionDependencyError]],
-    ]:
-        """Works out the order to load a batch of extensions in, skipping the ones that can't load.
-
-        See `resolve_extension_load_order` (the module function) for the rules. Every
-        error is raised from this loader's kind.
-
-        Args:
-            extensions: The extensions to load.
-            already_loaded_extensions: The extensions that are already loaded.
-
-        Returns:
-            The extensions to load, in load order, and each skipped extension with the
-            reason it was skipped.
-        """
-        return resolve_extension_load_order(
-            extensions=extensions,
-            already_loaded_extensions=already_loaded_extensions,
-            get_exceptions=lambda extension: self._kind.exceptions,
         )
 
     @staticmethod

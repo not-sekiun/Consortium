@@ -29,6 +29,7 @@ from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
 from consortium.server.services.app_service import AppService
+from consortium.server.services.extensions_service import DiscoveryResult
 from consortium.server.services.plugin_app_service import PluginAppService
 from consortium.server.services.server_config_service import ServerConfigService
 from consortium.server.utils import (
@@ -800,7 +801,7 @@ async def test_http_owner_cannot_be_unloaded_or_reloaded(
 ):
     service = make_plugins_service(app_service=app_service, tmp_path=tmp_path)
     plugin = _long_running_plugin()
-    service.register_plugin(plugin=plugin)
+    await service.load_plugin(plugin=plugin)
     app_service.include_router(router=make_router(), owner=plugin, prefix="/http")
     if running:
         await service.start_plugin_by_plugin_id(
@@ -822,7 +823,7 @@ async def test_http_owner_can_be_started_stopped_restarted_and_cancelled(
 ):
     service = make_plugins_service(app_service=app_service, tmp_path=tmp_path)
     plugin = _long_running_plugin()
-    service.register_plugin(plugin=plugin)
+    await service.load_plugin(plugin=plugin)
     app_service.include_router(router=make_router(), owner=plugin, prefix="/http")
     plugin_id = plugin.plugin_id
 
@@ -931,15 +932,15 @@ async def test_framework_startup_only_propagates_http_failures(
 
     owner.on_setup = on_setup
     owner.start = start
-    service.get_all_plugins_from_directory = MagicMock(return_value=([owner], [], []))
-    service._plugin_registry_service.resolve_extension_load_order = MagicMock(
-        return_value=([owner], [])
+    extensions_service = service._extensions_service
+    extensions_service.discover_extensions = MagicMock(
+        return_value=DiscoveryResult(found=[(service._plugin_kind, owner)])
     )
     if failure == "background":
-        await service.load_framework_plugins()
+        await extensions_service.load_framework_extensions()
     else:
         with pytest.raises((AppInvalidPathError, PluginSetupError, RuntimeError)):
-            await service.load_framework_plugins()
+            await extensions_service.load_framework_extensions()
 
 
 @pytest.mark.anyio
@@ -1136,20 +1137,21 @@ def test_services_and_app_expose_config_without_server_control(server_services):
     )
 
 
+@pytest.mark.anyio
 @pytest.mark.parametrize("binding", ["loader", "registration"])
-def test_plugin_app_service_is_bound_automatically(server_services, owner, binding):
+async def test_plugin_app_service_is_bound_automatically(
+    server_services, owner, binding
+):
     app = Server(
         services=server_services,
         in_memory_admin_username="admin",
         in_memory_admin_password=SecretStr("admin"),
     )._prepare_app()
     if binding == "loader":
-        plugin = server_services.plugins_service.get_plugin_from_directory(
-            directory=owner.root_directory
-        )
+        plugin = _discover_plugin(server_services, directory=owner.root_directory)
     else:
         plugin = owner
-        server_services.plugins_service.register_plugin(plugin=plugin)
+        await server_services.plugins_service.load_plugin(plugin=plugin)
     facade = plugin.app_service
     assert isinstance(facade, PluginAppService)
     assert facade.get_app() is app
@@ -1158,10 +1160,17 @@ def test_plugin_app_service_is_bound_automatically(server_services, owner, bindi
     assert facade.is_shutting_down
 
 
-def test_registration_preserves_bound_plugin_facade(server_services, owner):
-    plugin = server_services.plugins_service.get_plugin_from_directory(
-        directory=owner.root_directory
-    )
+@pytest.mark.anyio
+async def test_registration_preserves_bound_plugin_facade(server_services, owner):
+    plugin = _discover_plugin(server_services, directory=owner.root_directory)
     facade = plugin.app_service
-    server_services.plugins_service.register_plugin(plugin=plugin)
+    await server_services.plugins_service.load_plugin(plugin=plugin)
     assert plugin.app_service is facade
+
+
+# A plugin as the loader instantiates it, without registering it.
+def _discover_plugin(server_services, directory):
+    ((_, plugin),) = server_services.extensions_service.discover_extensions(
+        directory=directory
+    ).found
+    return plugin

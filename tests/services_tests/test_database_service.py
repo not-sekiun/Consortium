@@ -285,8 +285,9 @@ def test_unbound_plugin_database_raises():
         _ = plugin.database
 
 
+@pytest.mark.anyio
 @pytest.mark.parametrize("binding", ["loader", "registration"])
-def test_plugin_database_is_bound_automatically(tmp_path, binding):
+async def test_plugin_database_is_bound_automatically(tmp_path, binding):
     services = build_server_services(
         server_config=ServerConfigModel(
             local_host="127.0.0.1",
@@ -301,12 +302,12 @@ def test_plugin_database_is_bound_automatically(tmp_path, binding):
     assert not hasattr(services.to_extension_services(), "database_service")
 
     if binding == "loader":
-        plugin = services.plugins_service.get_plugin_from_directory(
+        ((_, plugin),) = services.extensions_service.discover_extensions(
             directory=Plugin.root_directory
-        )
+        ).found
     else:
         plugin = Plugin()
-        services.plugins_service.register_plugin(plugin=plugin)
+        await services.plugins_service.load_plugin(plugin=plugin)
 
     facade = plugin.database
     assert isinstance(facade, PluginDatabaseService)

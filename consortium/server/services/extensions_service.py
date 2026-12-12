@@ -57,10 +57,11 @@ class DiscoveryResult:
     errored: list[tuple[pathlib.Path, Exception]] = field(default_factory=list)
 
 
-# Loads, unloads, reloads, starts and shuts down extensions of every kind from one
+# Loads, unloads, reloads, starts and shuts down extensions of every kind in one
 # registry. It is the only thing that loads or unloads extensions: the per-kind services
-# are meant to be views over its registry. What differs per kind comes from the
-# `ExtensionKind`s it is built with.
+# are views over the same registry (it is built outside and passed in, so they can share
+# it), and their load, unload and reload methods are temporary delegates to this
+# service. What differs per kind comes from the `ExtensionKind`s it is built with.
 #
 # The order of `kinds` is the kinds' priority, and it matters: extensions that are
 # independent of each other load in that order, and shut down in the reverse of it. The
@@ -73,6 +74,7 @@ class ExtensionsService:
     def __init__(
         self,
         kinds: Sequence[ExtensionKind],
+        registry: ExtensionRegistry,
         release_service: ReleaseService,
         paths_service: PathsService,
         get_extension_services: Callable[[], Any],
@@ -98,7 +100,7 @@ class ExtensionsService:
             )
             for kind in kinds
         }
-        self._registry = ExtensionRegistry()
+        self._registry = registry
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
@@ -310,15 +312,52 @@ class ExtensionsService:
         )
         if loaded is None:
             return None
-        await self._register(kind=kind, loaded=loaded, timeout=timeout)
+        return await self._register_and_start(kind=kind, loaded=loaded, timeout=timeout)
+
+    @log_and_propagate_error_on_service_method
+    async def load_extension[EntryT: ExtensionMetadata, LoadedT](
+        self,
+        loaded: LoadedT,
+        kind: ExtensionKind[EntryT, LoadedT],
+        timeout: float | None = 5,
+    ) -> LoadedT:
+        """Loads an extension that is already instantiated, as `load_extension_from_directory` does.
+
+        The extension is registered (its label reserved, its kind's `on_register` run,
+        then committed) and, if it is a runnable with `autostart` set (a plugin),
+        started. A failed start does not undo the registration.
+
+        Args:
+            loaded: The extension, as the kind keeps it (a plugin, an event hook, a
+                profile).
+            kind: Its kind.
+            timeout: The seconds to wait for the extension to start. `None` waits
+                indefinitely.
+
+        Returns:
+            The loaded extension.
+
+        Raises:
+            ExtensionsServiceShuttingDownError: If shutdown has begun.
+            ExtensionLoadingError: Any loading error, from the extension's kind (a
+                missing or incompatible dependency, a duplicate label or ID, ...).
+            ExtensionsFrameworkError: Whatever the extension itself raises when it
+                is set up or started, as the kind reports it.
+        """
+        self._registry.ensure_open()
+        self._get_loader(kind)
+        return await self._register_and_start(kind=kind, loaded=loaded, timeout=timeout)
+
+    async def _register_and_start(
+        self, kind: ExtensionKind, loaded: Any, timeout: float | None
+    ) -> Any:
+        await self._register(kind=kind, loaded=loaded)
         await self._start_if_autostart(loaded=loaded, timeout=timeout)
         self._logger.info("Loaded {}: {}", kind.manifest_type, loaded)
         self._logger.debug("Loaded {}: {!r}", kind.manifest_type, loaded)
         return loaded
 
-    async def _register(
-        self, kind: ExtensionKind, loaded: Any, timeout: float | None
-    ) -> None:
+    async def _register(self, kind: ExtensionKind, loaded: Any) -> None:
         # Reserve, set up with the registry's lock released, then commit. Whatever goes
         # wrong in between (an error, or the caller being cancelled) gives the label
         # back, so a failed load never leaves a reservation behind.
@@ -333,7 +372,7 @@ class ExtensionsService:
             await kind.on_register(
                 loaded,
                 # The service starts the extension itself, after it is committed.
-                {"timeout": timeout, "autostart": False, "logger": self._logger},
+                {"logger": self._logger},
                 registered=self._registry.get_extensions(kind),
             )
         except BaseException:
@@ -465,7 +504,8 @@ class ExtensionsService:
         self,
         label: str,
         force: bool = False,
-        timeout: float | None = 5,
+        unload_timeout: float | None = 5,
+        load_timeout: float | None = 5,
         ignore_enabled: bool = False,
     ) -> Any | None:
         """Unloads an extension and loads it again from its root directory.
@@ -476,7 +516,9 @@ class ExtensionsService:
         Args:
             label: The label of the extension.
             force: As for `unload_extension`.
-            timeout: As for `unload_extension` and `load_extension_from_directory`.
+            unload_timeout: The `timeout` of the unload, as for `unload_extension`.
+            load_timeout: The `timeout` of the load, as for
+                `load_extension_from_directory`.
             ignore_enabled: When `True`, the extension loads again even if its manifest
                 now marks it as disabled.
 
@@ -493,12 +535,12 @@ class ExtensionsService:
         self._registry.ensure_open()
         kind, loaded = self._registry.get_entry(label)
         directory = loaded.root_directory
-        await self.unload_extension(label=label, force=force, timeout=timeout)
+        await self.unload_extension(label=label, force=force, timeout=unload_timeout)
         return await self.load_extension_from_directory(
             directory=directory,
             kind=kind,
             ignore_enabled=ignore_enabled,
-            timeout=timeout,
+            timeout=load_timeout,
         )
 
     @log_and_propagate_error_on_service_method
@@ -575,7 +617,7 @@ class ExtensionsService:
         for loaded in ordered:
             kind = kind_by_extension_id[id(loaded)]
             try:
-                await self._register(kind=kind, loaded=loaded, timeout=timeout)
+                await self._register(kind=kind, loaded=loaded)
             except ExtensionsServiceShuttingDownError:
                 # Shutdown began during the batch: nothing more may load, so this is
                 # not one extension failing to load but the batch being refused.

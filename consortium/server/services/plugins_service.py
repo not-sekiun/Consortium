@@ -4,48 +4,30 @@ import uuid
 
 from loguru import logger
 
-from consortium.framework._core.framework_exceptions.plugins_framework_exceptions import (
-    PluginsFrameworkError,
-)
 from consortium.framework.plugins.base_plugin import BasePlugin
-from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
-    PluginDiscoveryFileSystemError,
-    PluginLoadingError,
-    PluginRequiresServerRestartError,
-    PluginsServiceError,
-    PluginUnloadingError,
-)
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.services.app_service import AppService
-from consortium.server.services.extension_kinds.plugin_kind import (
-    http_startup_failed,
+from consortium.server.services.extension_kinds.plugin_kind import PluginKind
+from consortium.server.services.extension_registry_services.extension_registry import (
+    ExtensionRegistry,
 )
-from consortium.server.services.extension_registry_services.extension_registry_service import (
-    ExtensionRegistryService,
-)
-from consortium.server.services.paths_service import PathsService
-from consortium.server.services.plugin_service_binding import bind_plugin_services
-from consortium.server.services.plugin_store_service import PluginStoreService
-from consortium.server.utils import (
-    log_and_propagate_error_on_service_method,
-    wrap_filesystem_errors,
-)
+from consortium.server.services.extensions_service import ExtensionsService
+from consortium.server.utils import log_and_propagate_error_on_service_method
 
 
+# A typed view over the plugins in the shared extension registry, plus what is specific
+# to plugins: starting, stopping, restarting and cancelling one. The extensions service
+# is the only thing that loads and unloads extensions; the load, unload and reload
+# methods here are temporary delegates to it.
 class PluginsService:
     def __init__(
         self,
-        app_service: AppService,
-        plugin_store_service: PluginStoreService,
-        paths_service: PathsService,
-        plugin_registry_service: ExtensionRegistryService[
-            BasePlugin, BasePlugin, PluginLoadingError
-        ],
+        extension_registry: ExtensionRegistry,
+        plugin_kind: PluginKind,
+        extensions_service: ExtensionsService,
     ) -> None:
-        self._app_service = app_service
-        self._plugin_store_service = plugin_store_service
-        self._plugins_directory = paths_service.plugins_directory
-        self._plugin_registry_service = plugin_registry_service
+        self._extension_registry = extension_registry
+        self._plugin_kind = plugin_kind
+        self._extensions_service = extensions_service
         self._restart_plugin_tasks = set()
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
@@ -58,242 +40,15 @@ class PluginsService:
     def __repr__(self):
         return "PluginsService()"
 
-    def _require_hot_lifecycle_support(self, plugin: BasePlugin) -> None:
-        if self._app_service.has_registered_owner(plugin_id=plugin.plugin_id):
-            raise PluginRequiresServerRestartError(plugin_str=str(plugin))
-
-    def _raise_if_http_startup_failed(self, plugin: BasePlugin, exc: Exception) -> None:
-        if http_startup_failed(app_service=self._app_service, plugin=plugin, exc=exc):
-            raise exc
-
-    @log_and_propagate_error_on_service_method
-    def get_plugin_from_directory(
-        self,
-        directory: pathlib.Path,
-        ignore_enabled_flag: bool = False,
-    ) -> BasePlugin | None:
-        """Instantiates a plugin from a root directory without registering it.
-
-        Disabled plugins (as indicated by `enabled: false` in their `manifest.json`)
-        are not instantiated unless `ignore_enabled_flag` is `True`.
-
-        Args:
-            directory: Path to the directory containing the plugin
-                project files and `manifest.json`.
-            ignore_enabled_flag: When `True`, bypasses the `enabled` check in
-                the manifest. Defaults to `False`.
-
-        Returns:
-            The instantiated plugin, or `None` if the plugin is disabled and the
-            enabled check is not overridden.
-
-        Raises:
-            PluginManifestFileNotFoundError: If `manifest.json` is missing.
-            InvalidPluginManifestFileJSONError: If `manifest.json` contains
-                invalid JSON.
-            InvalidPluginManifestFileSchemaError: If `manifest.json` does not
-                follow the expected schema.
-            InvalidPluginPyProjectFileTOMLError: If `pyproject.toml` exists
-                but is not valid TOML.
-            InvalidPluginPyProjectFileDependencyError: If `pyproject.toml`
-                declares a dependency entry that cannot be parsed as a
-                requirement.
-            ThirdPartyDependencyNotFoundError: If a third-party dependency
-                declared in `pyproject.toml` is not installed.
-            IncompatibleThirdPartyDependencyVersionError: If a third-party
-                dependency declared in `pyproject.toml` is installed but its
-                version does not satisfy the required specifier.
-            PluginEntryPointModuleNotFoundError: If the entry-point module
-                cannot be found.
-            PluginSymbolNotFoundError: If the symbol specified in the manifest
-                is not found.
-            PluginInterfaceError: If the class does not inherit from the
-                expected base class.
-            IncompatiblePluginFrameworkVersionError: If the plugin is incompatible
-                with the current framework version.
-            InternalPluginError: If an unhandled exception occurs while
-                loading the plugin.
-        """
-        plugin = self._plugin_registry_service.get_extension_from_directory(
-            directory=directory,
-            ignore_enabled_extension_flag=ignore_enabled_flag,
-        )
-        if plugin is None:
-            self._logger.debug(
-                "Skipped loading plugin from '{}' because it was disabled",
-                str(directory),
-            )
-        else:
-            self._logger.debug(
-                "Retrieved plugin {} from plugin root directory: {}",
-                repr(plugin),
-                str(directory),
-            )
-        return plugin
-
-    @log_and_propagate_error_on_service_method
-    def get_all_plugins_from_directory(
-        self,
-        directory: pathlib.Path,
-        ignore_enabled_flag: bool = False,
-    ) -> tuple[
-        list[BasePlugin],
-        list[pathlib.Path],
-        list[tuple[pathlib.Path, PluginLoadingError]],
-    ]:
-        """Recursively scans a directory for plugin root directories and instantiates them.
-
-        Disabled plugins (as indicated by `enabled: false` in their `manifest.json`)
-        are skipped unless `ignore_enabled_flag` is `True`. Plugins that fail to
-        load are collected in the returned error list rather than aborting the scan.
-
-        Args:
-            directory: The directory to scan for plugin root directories.
-            ignore_enabled_flag: When `True`, bypasses the `enabled` check in
-                each plugin's manifest. Defaults to `False`.
-
-        Returns:
-            A three-element tuple: (1) a list of successfully instantiated plugins, (2)
-            a list of paths skipped because the plugin was disabled, and (3) a list of
-            `(path, error)` tuples for plugins that failed to load.
-
-        Raises:
-            PluginDiscoveryFileSystemError: If the recursive filesystem scan of
-                `directory` fails, for example because a subdirectory is removed
-                mid-scan or cannot be read due to a permissions error. This
-                happens before any individual plugin is loaded, so it is not one
-                of the per-plugin errors collected in the returned error list, it
-                propagates to the caller.
-        """
-        with wrap_filesystem_errors(
-            error_type=PluginDiscoveryFileSystemError,
-            operation="recursively scan for plugins",
-            path=directory,
-        ):
-            retrieved, skipped, errored = (
-                self._plugin_registry_service.get_all_extensions_from_directory(
-                    directory=directory,
-                    ignore_enabled_extension_flag=ignore_enabled_flag,
-                )
-            )
-        self._logger.debug(
-            "Retrieved plugins from '{}' ({} plugin(s) retrieved, {} plugin(s) "
-            "skipped, {} plugin(s) failed to load)",
-            directory,
-            len(retrieved),
-            len(skipped),
-            len(errored),
-        )
-        return (
-            retrieved,
-            skipped,
-            errored,
-        )
-
-    @log_and_propagate_error_on_service_method
-    def register_plugin(
-        self,
-        plugin: BasePlugin,
-    ) -> None:
-        """Registers an already-instantiated plugin with the service.
-
-        Each plugin is uniquely identified by its `plugin_id`. Registration validates
-        that the plugin's ID and label are unique and that all of its declared extension
-        dependencies are satisfied. Registering a plugin does not start it.
-
-        Args:
-            plugin: The plugin instance to register.
-
-        Raises:
-            PluginAlreadyRegisteredError: If a plugin with the same ID is already
-                registered.
-            DuplicatePluginLabelError: If a plugin with the same label is already
-                registered.
-            ExtensionDependencyNotFoundError: If the plugin declares a dependency on
-                another extension that is not registered.
-            IncompatibleExtensionDependencyVersionError: If the plugin declares a
-                dependency on a registered extension whose version does not satisfy the
-                required specifier.
-        """
-        self._plugin_registry_service.register_extension(extension=plugin)
-        bind_plugin_services(
-            plugin=plugin,
-            app_service=self._app_service,
-            plugin_store_service=self._plugin_store_service,
-        )
-        self._logger.debug("Registered plugin: {!r}", plugin)
-
-    @log_and_propagate_error_on_service_method
-    def register_plugin_from_directory(
-        self,
-        directory: pathlib.Path,
-        ignore_enabled_flag: bool = False,
-    ) -> BasePlugin | None:
-        """Instantiates and registers a plugin from a root directory.
-
-        Disabled plugins are skipped unless `ignore_enabled_flag` is `True`.
-        This method registers the plugin but does not start it.
-
-        Args:
-            directory: Path to the directory containing the plugin project
-                files and `manifest.json`.
-            ignore_enabled_flag: When `True`, bypasses the `enabled` check in
-                the manifest. Defaults to `False`.
-
-        Returns:
-            The registered plugin, or `None` if the plugin is disabled and the enabled
-            check is not overridden.
-
-        Raises:
-            PluginManifestFileNotFoundError: If `manifest.json` is missing.
-            InvalidPluginManifestFileJSONError: If `manifest.json` contains
-                invalid JSON.
-            InvalidPluginManifestFileSchemaError: If `manifest.json` does not
-                follow the expected schema.
-            InvalidPluginPyProjectFileTOMLError: If `pyproject.toml` exists
-                but is not valid TOML.
-            InvalidPluginPyProjectFileDependencyError: If `pyproject.toml`
-                declares a dependency entry that cannot be parsed as a
-                requirement.
-            ThirdPartyDependencyNotFoundError: If a third-party dependency
-                declared in `pyproject.toml` is not installed.
-            IncompatibleThirdPartyDependencyVersionError: If a third-party
-                dependency declared in `pyproject.toml` is installed but its
-                version does not satisfy the required specifier.
-            PluginEntryPointModuleNotFoundError: If the entry-point module
-                cannot be found.
-            PluginSymbolNotFoundError: If the symbol specified in the manifest
-                is not found.
-            PluginInterfaceError: If the class does not inherit from the
-                expected base class.
-            IncompatiblePluginFrameworkVersionError: If the plugin is incompatible
-                with the current framework version.
-            InternalPluginError: If an unhandled exception occurs while
-                loading the plugin.
-            PluginAlreadyRegisteredError: If a plugin with the same ID is already
-                registered.
-            DuplicatePluginLabelError: If a plugin with the same label is already
-                registered.
-            ExtensionDependencyNotFoundError: If the plugin declares a dependency on
-                another extension that is not registered.
-            IncompatibleExtensionDependencyVersionError: If the plugin declares a
-                dependency on a registered extension whose version does not satisfy the
-                required specifier.
-        """
-        plugin = self._plugin_registry_service.register_extension_from_directory(
-            directory=directory,
-            ignore_enabled_extension_flag=ignore_enabled_flag,
-        )
-        self._logger.debug("Registered plugin: {!r}", plugin)
-        return plugin
-
-    @log_and_propagate_error_on_service_method
+    # Temporary delegate (P3-alt commit 3): removed in commit 4.
     async def load_plugin(
         self,
         plugin: BasePlugin,
         timeout: int | None = 5,
     ) -> BasePlugin:
         """Loads an instantiated plugin, running `on_setup()` and starting it if it autostarts.
+
+        A failed autostart does not undo the load: the plugin stays loaded.
 
         Args:
             plugin: The plugin instance to load.
@@ -306,20 +61,18 @@ class PluginsService:
         Raises:
             PluginAlreadyRegisteredError: If a plugin with the same ID is already
                 registered.
+            DuplicatePluginLabelError: If an extension with the same label is already
+                loaded.
             PluginSetupError: If an error occurs while the plugin is setting up.
             PluginStartError: If the plugin autostarts but fails to start.
             PluginFatalError: If the plugin autostarts and an unhandled exception escapes
                 its `on_started` hook, leaving the plugin in a fatal state.
         """
-        plugin = await self._plugin_registry_service.load_extension(
-            extension=plugin,
-            context={"timeout": timeout},
+        return await self._extensions_service.load_extension(
+            loaded=plugin, kind=self._plugin_kind, timeout=timeout
         )
-        self._logger.success("Loaded plugin: {}", plugin)
-        self._logger.debug("Loaded plugin: {!r}", plugin)
-        return plugin
 
-    @log_and_propagate_error_on_service_method
+    # Temporary delegate (P3-alt commit 3): removed in commit 4.
     async def load_plugin_from_directory(
         self,
         directory: pathlib.Path,
@@ -328,9 +81,8 @@ class PluginsService:
     ) -> BasePlugin | None:
         """Loads a plugin from a root directory, registering it and starting it if it autostarts.
 
-        Disabled plugins are skipped unless `ignore_enabled_flag` is `True`.
-        After registration, the plugin is started when its `autostart` attribute is
-        `True`.
+        Disabled plugins are skipped unless `ignore_enabled_flag` is `True`. A failed
+        autostart does not undo the load: the plugin stays loaded.
 
         Args:
             directory: Path to the directory containing the plugin project
@@ -345,47 +97,21 @@ class PluginsService:
             check is not overridden.
 
         Raises:
-            PluginManifestFileNotFoundError: If `manifest.json` is missing.
-            InvalidPluginManifestFileJSONError: If `manifest.json` contains
-                invalid JSON.
-            InvalidPluginManifestFileSchemaError: If `manifest.json` does not
-                follow the expected schema.
-            InvalidPluginPyProjectFileTOMLError: If `pyproject.toml` exists
-                but is not valid TOML.
-            InvalidPluginPyProjectFileDependencyError: If `pyproject.toml`
-                declares a dependency entry that cannot be parsed as a
-                requirement.
-            ThirdPartyDependencyNotFoundError: If a third-party dependency
-                declared in `pyproject.toml` is not installed.
-            IncompatibleThirdPartyDependencyVersionError: If a third-party
-                dependency declared in `pyproject.toml` is installed but its
-                version does not satisfy the required specifier.
-            PluginEntryPointModuleNotFoundError: If the entry-point module
-                cannot be found.
-            PluginSymbolNotFoundError: If the symbol specified in the manifest
-                is not found.
-            PluginInterfaceError: If the class does not inherit from the
-                expected base class.
-            IncompatiblePluginFrameworkVersionError: If the plugin is incompatible
-                with the current framework version.
-            InternalPluginError: If an unhandled exception occurs while
-                loading the plugin.
-            PluginAlreadyRegisteredError: If a plugin with the same ID is already
-                registered.
+            PluginLoadingError: If the plugin cannot be found, imported, validated or
+                registered (see `ExtensionsService.load_extension_from_directory`).
+            PluginSetupError: If an error occurs while the plugin is setting up.
             PluginStartError: If the plugin autostarts but fails to start.
             PluginFatalError: If the plugin autostarts and an unhandled exception escapes
                 its `on_started` hook, leaving the plugin in a fatal state.
         """
-        plugin = await self._plugin_registry_service.load_extension_from_directory(
+        return await self._extensions_service.load_extension_from_directory(
             directory=directory,
-            ignore_enabled_extension_flag=ignore_enabled_flag,
-            context={"timeout": timeout},
+            kind=self._plugin_kind,
+            ignore_enabled=ignore_enabled_flag,
+            timeout=timeout,
         )
-        self._logger.success("Loaded plugin: {}", plugin)
-        self._logger.debug("Loaded plugin: {!r}", plugin)
-        return plugin
 
-    @log_and_propagate_error_on_service_method
+    # Temporary delegate (P3-alt commit 3): removed in commit 4.
     async def unload_plugin_by_plugin_id(
         self,
         plugin_id: str | uuid.UUID,
@@ -409,27 +135,21 @@ class PluginsService:
 
         Raises:
             PluginNotFoundError: If no plugin with the given ID is registered.
+            ExtensionHasDependentsError: If another loaded extension depends on the plugin.
+            PluginRequiresServerRestartError: If the plugin registered HTTP routes or
+                mounts.
             PluginStopError: If the plugin fails to stop and `force_unload` is `False`.
             PluginStopTimeoutError: If the plugin does not stop within `timeout` and
                 `force_unload` is `False`.
             PluginFatalError: If an unhandled exception escapes the plugin's `on_stopped`
                 hook and `force_unload` is `False`, leaving the plugin in a fatal state.
         """
-        self._require_hot_lifecycle_support(
-            plugin=self.get_plugin_by_plugin_id(plugin_id=plugin_id)
+        plugin = self.get_plugin_by_plugin_id(plugin_id=plugin_id)
+        await self._extensions_service.unload_extension(
+            label=plugin.label, force=force_unload, timeout=timeout
         )
-        plugin = await self._plugin_registry_service.unload_extension_by_extension_id(
-            extension_id=plugin_id,
-            context={
-                "timeout": timeout,
-                "force_unload": force_unload,
-                "logger": self._logger,
-            },
-        )
-        self._logger.info("Unloaded plugin: {}", plugin)
-        self._logger.debug("Unloaded plugin: {!r}", plugin)
 
-    @log_and_propagate_error_on_service_method
+    # Temporary delegate (P3-alt commit 3): removed in commit 4.
     async def reload_plugin_by_plugin_id(
         self,
         plugin_id: str | uuid.UUID,
@@ -464,300 +184,29 @@ class PluginsService:
 
         Raises:
             PluginNotFoundError: If no plugin with the given ID is registered.
+            ExtensionHasDependentsError: If another loaded extension depends on the plugin.
+            PluginRequiresServerRestartError: If the plugin registered HTTP routes or
+                mounts.
             PluginStopError: If the plugin fails to stop during unload and
                 `force_unload` is `False`.
             PluginStopTimeoutError: If the plugin does not stop within `unload_timeout`
                 and `force_unload` is `False`.
-            PluginManifestFileNotFoundError: If `manifest.json` is missing.
-            InvalidPluginManifestFileJSONError: If `manifest.json` contains
-                invalid JSON.
-            InvalidPluginManifestFileSchemaError: If `manifest.json` does not
-                follow the expected schema.
-            InvalidPluginPyProjectFileTOMLError: If `pyproject.toml` exists
-                but is not valid TOML.
-            InvalidPluginPyProjectFileDependencyError: If `pyproject.toml`
-                declares a dependency entry that cannot be parsed as a
-                requirement.
-            ThirdPartyDependencyNotFoundError: If a third-party dependency
-                declared in `pyproject.toml` is not installed.
-            IncompatibleThirdPartyDependencyVersionError: If a third-party
-                dependency declared in `pyproject.toml` is installed but its
-                version does not satisfy the required specifier.
-            PluginEntryPointModuleNotFoundError: If the entry-point module
-                cannot be found.
-            PluginSymbolNotFoundError: If the symbol specified in the manifest
-                is not found.
-            PluginInterfaceError: If the class does not inherit from the
-                expected base class.
-            IncompatiblePluginFrameworkVersionError: If the plugin is incompatible
-                with the current framework version.
-            InternalPluginError: If an unhandled exception occurs while
-                loading the plugin.
-            PluginAlreadyRegisteredError: If a plugin with the same ID is already
-                registered when it is reloaded.
+            PluginLoadingError: If the plugin cannot be loaded again (see
+                `ExtensionsService.load_extension_from_directory`).
             PluginStartError: If the reloaded plugin autostarts but fails to start.
             PluginFatalError: If an unhandled exception escapes the plugin's `on_stopped`
                 hook during unload and `force_unload` is `False`, or escapes its
                 `on_started` hook when the reloaded plugin autostarts, leaving the plugin
                 in a fatal state.
         """
-        self._require_hot_lifecycle_support(
-            plugin=self.get_plugin_by_plugin_id(plugin_id=plugin_id)
+        plugin = self.get_plugin_by_plugin_id(plugin_id=plugin_id)
+        return await self._extensions_service.reload_extension(
+            label=plugin.label,
+            force=force_unload,
+            unload_timeout=unload_timeout,
+            load_timeout=load_timeout,
+            ignore_enabled=ignore_enabled_flag,
         )
-        plugin = await self._plugin_registry_service.reload_extension_by_extension_id(
-            extension_id=plugin_id,
-            ignore_enabled_extension_flag=ignore_enabled_flag,
-            load_context={
-                "timeout": load_timeout,
-            },
-            unload_context={
-                "timeout": unload_timeout,
-                "force_unload": force_unload,
-                "logger": self._logger,
-            },
-        )
-        self._logger.info("Reloaded plugin: {}", plugin)
-        self._logger.debug("Reloaded plugin: {!r}", plugin)
-        return plugin
-
-    @log_and_propagate_error_on_service_method
-    async def load_framework_plugins(
-        self,
-        ignore_enabled_flag: bool = False,
-    ) -> None:
-        """Discovers and loads all plugins from the framework's plugins directory.
-
-        Every plugin root directory under the framework plugins directory is discovered,
-        resolved into a dependency-respecting load order, then registered and (when the
-        plugin has `autostart` set) started. Disabled plugins are skipped unless
-        `ignore_enabled_flag` is set. Discovery errors, unresolved dependencies,
-        dependency cycles, label conflicts, and per-plugin load failures are logged
-        rather than raised so that a single bad background plugin does not abort
-        loading the rest. A plugin in a dependency cycle is skipped along with the
-        plugins that depend on it.
-        HTTP registration errors and failures after registering HTTP contributions
-        propagate to abort startup before serving a partially configured app.
-
-        Args:
-            ignore_enabled_flag: When `True`, plugins are loaded even if they are
-                marked as disabled. When `False` (default), disabled plugins are skipped.
-
-        Raises:
-            PluginDiscoveryFileSystemError: If the initial recursive scan of the
-                framework plugins directory fails at the filesystem level. This
-                happens before any individual plugin is loaded, so unlike
-                per-plugin load failures it is not logged and swallowed, it
-                propagates to the caller.
-        """
-        self._logger.info("Loading framework plugins...")
-        retrieved, skipped, errored = self.get_all_plugins_from_directory(
-            directory=self._plugins_directory,
-            ignore_enabled_flag=ignore_enabled_flag,
-        )
-        for path in skipped:
-            self._logger.info(
-                "- Skipped loading plugin from '{}' because it was disabled",
-                str(path),
-            )
-        if errored:
-            for _, error in errored:
-                self._logger.error(
-                    "- {}",
-                    str(error),
-                )
-
-        resolved_ordered_plugins, unresolved_plugins = (
-            self._plugin_registry_service.resolve_extension_load_order(
-                extensions=retrieved,
-            )
-        )
-        for plugin in unresolved_plugins:
-            self._logger.error("- {}", plugin[1])
-
-        # Load each plugin according to the topological sort order determined.
-        failed_to_load = 0
-        for plugin in resolved_ordered_plugins:
-            try:
-                await self.load_plugin(plugin=plugin)
-                self._logger.success("- Loaded plugin: {}", plugin)
-                self._logger.debug("- Loaded plugin: {!r}", plugin)
-            except (PluginsServiceError, PluginsFrameworkError) as exc:
-                self._raise_if_http_startup_failed(plugin=plugin, exc=exc)
-                failed_to_load += 1
-                self._logger.error("- {}", str(exc))
-            except Exception as exc:
-                self._raise_if_http_startup_failed(plugin=plugin, exc=exc)
-                failed_to_load += 1
-                self._logger.error(
-                    "- Failed to load the plugin {}. An unhandled exception "
-                    "occurred while loading the plugin: {}",
-                    plugin,
-                    str(exc),
-                )
-
-        self._logger.info(
-            "Loaded plugins from '{}' ({} plugin(s) loaded, {} plugin(s) "
-            "skipped, {} plugin(s) failed to load)",
-            str(self._plugins_directory),
-            len(resolved_ordered_plugins) - failed_to_load,
-            len(skipped),
-            len(errored) + len(unresolved_plugins) + failed_to_load,
-        )
-
-    @log_and_propagate_error_on_service_method
-    async def unload_framework_plugins(
-        self,
-        force_unload: bool = False,
-        timeout: None | int = 5,
-    ) -> None:
-        """Unloads every loaded plugin that lives under the framework plugins directory.
-
-        Each matching plugin is unloaded concurrently. Failures to unload individual
-        plugins are logged rather than raised so that one failing plugin does not prevent
-        the others from being unloaded.
-
-        Args:
-            force_unload: When `True`, plugins are unloaded even if they do not stop
-                cleanly within `timeout`. When `False` (default), an unclean stop causes
-                that plugin's unload to fail.
-            timeout: The number of seconds to wait for each plugin to stop before its
-                unload is considered to have timed out. When `None`, waits indefinitely.
-        """
-        self._logger.info("Unloading framework plugins...")
-
-        number_of_unloaded_plugins = 0
-        unload_plugin_tasks = []
-        for plugin in self.get_all_plugins():
-            if plugin.root_directory.resolve().is_relative_to(
-                self._plugins_directory.resolve()
-            ):
-                unload_plugin_tasks.append(
-                    asyncio.create_task(
-                        self.unload_plugin_by_plugin_id(
-                            plugin_id=str(plugin.plugin_id),
-                            force_unload=force_unload,
-                            timeout=timeout,
-                        ),
-                    ),
-                )
-        unload_plugin_tasks_results = await asyncio.gather(
-            *unload_plugin_tasks,
-            return_exceptions=True,
-        )
-        for result in unload_plugin_tasks_results:
-            # A successful plugin unload will log the plugin load message. We only want
-            # to log errors here.
-            if isinstance(result, PluginUnloadingError):
-                self._logger.error(result)
-            else:
-                number_of_unloaded_plugins += 1
-
-        self._logger.info(
-            "Unloaded framework plugins ({} plugin(s) unloaded)",
-            number_of_unloaded_plugins,
-        )
-
-    @log_and_propagate_error_on_service_method
-    async def reload_framework_plugins(
-        self,
-        force_reload: bool = False,
-        timeout: None | int = 5,
-        ignore_enabled_flag: bool = False,
-    ) -> None:
-        """Unloads all currently loaded plugins and reloads them from disk.
-
-        Every currently loaded plugin is unloaded concurrently, then the framework
-        plugins directory is rescanned and any plugin that is not already
-        loaded (for example one that failed to unload) is loaded again. Per-plugin unload
-        and load failures are logged rather than raised so that one failing plugin does
-        not prevent the others from being reloaded.
-
-        Args:
-            force_reload: When `True`, plugins are unloaded even if they do not stop
-                cleanly within `timeout` before being loaded again. When `False`
-                (default), an unclean stop causes that plugin's unload to fail.
-            timeout: The number of seconds to wait for each plugin to stop before its
-                unload is considered to have timed out. When `None`, waits indefinitely.
-            ignore_enabled_flag: When `True`, plugins are loaded even if they are
-                marked as disabled. When `False` (default), disabled plugins are skipped
-                when reloading.
-
-        Raises:
-            PluginDiscoveryFileSystemError: If the recursive scan of the framework
-                plugins directory (used to find plugins that are not already
-                loaded, for example one that failed to unload) fails at the
-                filesystem level. This happens after plugins are unloaded but
-                before any are loaded again, so unlike per-plugin unload and load
-                failures it is not logged and swallowed, it propagates to the
-                caller.
-        """
-        self._logger.info("Reloading framework plugins...")
-
-        unload_plugin_tasks = []
-        load_plugin_tasks = []
-
-        for plugin in self.get_all_plugins():
-            unload_plugin_tasks.append(
-                asyncio.create_task(
-                    self.unload_plugin_by_plugin_id(
-                        plugin_id=plugin.plugin_id,
-                        force_unload=force_reload,
-                        timeout=timeout,
-                    ),
-                ),
-            )
-
-        unload_plugin_tasks_results = await asyncio.gather(
-            *unload_plugin_tasks,
-            return_exceptions=True,
-        )
-        for result in unload_plugin_tasks_results:
-            # A successful plugin unload will log the plugin load message. We only want
-            # to log errors here.
-            if isinstance(result, PluginUnloadingError):
-                self._logger.error(result)
-
-        # Recursively search through the framework's plugins directory to find all
-        # plugins. If a plugin is found that is not already loaded (it failed to
-        # unload), load it.
-        with wrap_filesystem_errors(
-            error_type=PluginDiscoveryFileSystemError,
-            operation="recursively scan for plugin manifest files",
-            path=self._plugins_directory,
-        ):
-            plugin_directories = (
-                self._plugin_registry_service.find_extension_directories(
-                    directory=self._plugins_directory
-                )
-            )
-        for plugin_directory in plugin_directories:
-            plugin_loaded = False
-            for plugin in self.get_all_plugins():
-                # root_directory is the entry point module's folder, which is the
-                # manifest folder or a subpackage below it.
-                if plugin.root_directory.is_relative_to(plugin_directory):
-                    plugin_loaded = True
-                    break
-            if not plugin_loaded:
-                load_plugin_tasks.append(
-                    asyncio.create_task(
-                        self.load_plugin_from_directory(
-                            directory=plugin_directory,
-                            ignore_enabled_flag=ignore_enabled_flag,
-                        ),
-                    ),
-                )
-        load_plugin_tasks_results = await asyncio.gather(
-            *load_plugin_tasks,
-            return_exceptions=True,
-        )
-        for result in load_plugin_tasks_results:
-            # A successful plugin load will log the plugin load message. We only want to
-            # log errors here.
-            if isinstance(result, PluginLoadingError):
-                self._logger.error(result)
-
-        self._logger.info("Reloaded framework plugins")
 
     @log_and_propagate_error_on_service_method
     async def start_plugin_by_plugin_id(
@@ -903,8 +352,8 @@ class PluginsService:
         Raises:
             PluginNotFoundError: If no plugin with the given ID is registered.
         """
-        plugin = self._plugin_registry_service.get_extension_by_extension_id(
-            extension_id=plugin_id,
+        plugin = self._extension_registry.get_extension_by_id(
+            self._plugin_kind, plugin_id
         )
         self._logger.debug("Retrieved plugin: {!r}", plugin)
         return plugin
@@ -913,13 +362,20 @@ class PluginsService:
     def get_plugins_by_label(self, label: str) -> list[BasePlugin]:
         """Returns all loaded plugins with the given label.
 
+        Labels are unique across every kind of extension, so this is empty or has one
+        plugin.
+
         Args:
             label: The label to filter by.
 
         Returns:
             All loaded plugins whose label matches. Empty if none match.
         """
-        return self._plugin_registry_service.get_extensions_by_label(label=label)
+        return [
+            plugin
+            for plugin in self._extension_registry.get_extensions(self._plugin_kind)
+            if plugin.label == label
+        ]
 
     @log_and_propagate_error_on_service_method
     def get_all_plugins(self) -> list[BasePlugin]:
@@ -928,7 +384,7 @@ class PluginsService:
         Returns:
             A list of all plugins loaded in the service.
         """
-        plugins = self._plugin_registry_service.get_all_extensions()
+        plugins = self._extension_registry.get_extensions(self._plugin_kind)
         self._logger.debug(
             "Retrieved all plugins ({} plugin(s) retrieved)",
             len(plugins),

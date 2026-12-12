@@ -17,12 +17,10 @@ from tests.services_tests.mocks.paths_service import make_mock_paths_service
 pytestmark = pytest.mark.anyio
 
 _HERE = pathlib.Path(__file__).parent
-_MOCK_EVENT_HOOKS = _HERE / "mocks" / "event_hooks"
 _CONSORTIUM_ROOT = _HERE.parent.parent
-_VALID_LABEL = "consortium.tests.services.mock_event_hook_valid"
 
-# Every test runs a real EventHooksService on a real EventsService, over the mock event
-# hooks shipped with the tests or event hooks written into a temporary root.
+# Every test runs a real EventHooksService on a real EventsService, over an event hook
+# written into a temporary root.
 
 
 @pytest.fixture(scope="module")
@@ -44,11 +42,6 @@ def _event_hooks_service(
         ),
         extension_services=MagicMock(),
     )
-
-
-@pytest.fixture
-def event_hooks_service(release_service):
-    return _event_hooks_service(release_service, _MOCK_EVENT_HOOKS)
 
 
 # An event hook that records every event it is triggered with.
@@ -86,34 +79,6 @@ class EventHook(BaseEventHook):
     )
     hook = await service.load_event_hook_from_directory(directory=directory)
     return service, hook
-
-
-def test_discovery_honours_the_enabled_flag(event_hooks_service):
-    assert (
-        event_hooks_service.get_event_hook_from_directory(
-            directory=_MOCK_EVENT_HOOKS / "mock_event_hook_valid"
-        ).label
-        == _VALID_LABEL
-    )
-    disabled = _MOCK_EVENT_HOOKS / "mock_event_hook_disabled"
-    assert event_hooks_service.get_event_hook_from_directory(directory=disabled) is None
-    assert (
-        event_hooks_service.get_event_hook_from_directory(
-            directory=disabled, ignore_enabled_flag=True
-        )
-        is not None
-    )
-
-
-async def test_framework_load_skips_disabled_hooks_and_hooks_that_fail_setup(
-    event_hooks_service,
-):
-    await event_hooks_service.load_framework_event_hooks()
-
-    assert {hook.label for hook in event_hooks_service.get_all_event_hooks()} == {
-        _VALID_LABEL,
-        "consortium.tests.services.mock_event_hook_teardown_error",
-    }
 
 
 async def test_a_loaded_hook_is_triggered_only_by_its_event_types(recording_hook):

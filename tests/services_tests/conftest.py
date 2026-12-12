@@ -12,12 +12,10 @@ from consortium.server.services.app_service import AppService
 from consortium.server.services.event_hooks_service import EventHooksService
 from consortium.server.services.extension_kinds.event_hook_kind import EventHookKind
 from consortium.server.services.extension_kinds.plugin_kind import PluginKind
-from consortium.server.services.extension_loader_services.extension_loader_service import (
-    ExtensionLoaderService,
+from consortium.server.services.extension_registry_services.extension_registry import (
+    ExtensionRegistry,
 )
-from consortium.server.services.extension_registry_services.extension_registry_service import (
-    ExtensionRegistryService,
-)
+from consortium.server.services.extensions_service import ExtensionsService
 from consortium.server.services.plugins_service import PluginsService
 from consortium.server.services.server_config_service import ServerConfigService
 
@@ -73,52 +71,61 @@ def make_app_service() -> AppService:
 
 
 # The plugins and event hooks services wired the way `build_server_services` wires them:
-# a loader, a registry over it, and the service over the registry.
+# one registry, an extensions service over it that loads from `extensions_directory`
+# (the plugins or event hooks directory of `paths_service` when it is not given), and the
+# per-kind service as a view over the registry.
 def build_plugins_service(
     app_service,
     plugin_store_service,
     release_service,
     paths_service,
     extension_services,
+    extensions_directory: pathlib.Path | None = None,
 ) -> PluginsService:
     kind = PluginKind(
         app_service=app_service,
         plugin_store_service=plugin_store_service,
     )
-    loader = ExtensionLoaderService(
-        kind=kind,
+    registry = ExtensionRegistry()
+    extensions_service = ExtensionsService(
+        kinds=[kind],
+        registry=registry,
         release_service=release_service,
         paths_service=paths_service,
         get_extension_services=extension_services,
+        extensions_directory=extensions_directory or paths_service.plugins_directory,
     )
     return PluginsService(
-        app_service=app_service,
-        plugin_store_service=plugin_store_service,
-        paths_service=paths_service,
-        plugin_registry_service=ExtensionRegistryService(
-            extension_loader_service=loader,
-            extension_framework_directory=paths_service.plugins_directory,
-        ),
+        extension_registry=registry,
+        plugin_kind=kind,
+        extensions_service=extensions_service,
     )
 
 
 def build_event_hooks_service(
-    events_service, release_service, paths_service, extension_services
+    events_service,
+    release_service,
+    paths_service,
+    extension_services,
+    extensions_directory: pathlib.Path | None = None,
 ) -> EventHooksService:
     kind = EventHookKind(events_service=events_service)
-    loader = ExtensionLoaderService(
-        kind=kind,
+    registry = ExtensionRegistry()
+    extensions_service = ExtensionsService(
+        kinds=[kind],
+        registry=registry,
         release_service=release_service,
         paths_service=paths_service,
         get_extension_services=extension_services,
+        extensions_directory=(
+            extensions_directory or paths_service.event_hooks_directory
+        ),
     )
     return EventHooksService(
         events_service=events_service,
-        paths_service=paths_service,
-        event_hook_registry_service=ExtensionRegistryService(
-            extension_loader_service=loader,
-            extension_framework_directory=paths_service.event_hooks_directory,
-        ),
+        extension_registry=registry,
+        event_hook_kind=kind,
+        extensions_service=extensions_service,
     )
 
 

@@ -1,6 +1,7 @@
 import asyncio
 import pathlib
 import uuid
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -20,12 +21,10 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
     PluginTeardownError,
 )
 from consortium.server.services.extension_kinds.plugin_kind import PluginKind
-from consortium.server.services.extension_loader_services.extension_loader_service import (
-    ExtensionLoaderService,
+from consortium.server.services.extension_registry_services.extension_registry import (
+    ExtensionRegistry,
 )
-from consortium.server.services.extension_registry_services.extension_registry_service import (
-    ExtensionRegistryService,
-)
+from consortium.server.services.extensions_service import ExtensionsService
 from consortium.server.services.release_service import ReleaseService
 from tests.services_tests.conftest import make_app_service
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
@@ -33,11 +32,10 @@ from tests.services_tests.mocks.paths_service import make_mock_paths_service
 pytestmark = pytest.mark.anyio
 
 _CONSORTIUM_ROOT = pathlib.Path(__file__).parents[2]
-_UNLOAD = {"timeout": 0.2, "force_unload": False}
 
-# A real plugin registry and loader loading and unloading plugins
-# defined here through the public registry methods. Each plugin records the hooks it
-# ran; a hook can be made to fail by giving it an exception, or to never return.
+# A real extensions service with the plugin kind, loading and unloading plugins defined
+# here. Each plugin records the hooks it ran; a hook can be made to fail by giving it an
+# exception, or to never return.
 
 
 class _Plugin(BasePlugin):
@@ -85,30 +83,35 @@ class _Plugin(BasePlugin):
 @pytest.fixture
 def registry():
     app_service = make_app_service()
-    return ExtensionRegistryService(
-        extension_loader_service=ExtensionLoaderService(
-            kind=PluginKind(
-                app_service=app_service,
-                plugin_store_service=MagicMock(),
-            ),
+    kind = PluginKind(app_service=app_service, plugin_store_service=MagicMock())
+    return SimpleNamespace(
+        kind=kind,
+        service=ExtensionsService(
+            kinds=[kind],
+            registry=ExtensionRegistry(),
             release_service=ReleaseService(
                 release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
             ),
             paths_service=make_mock_paths_service(),
             get_extension_services=MagicMock(),
+            extensions_directory=_CONSORTIUM_ROOT,
         ),
-        extension_framework_directory=_CONSORTIUM_ROOT,
     )
 
 
+def _loaded(registry) -> list[_Plugin]:
+    return registry.service.get_extensions(registry.kind)
+
+
 async def _load(registry, plugin):
-    return await registry.load_extension(extension=plugin, context={"timeout": 1})
+    return await registry.service.load_extension(
+        loaded=plugin, kind=registry.kind, timeout=1
+    )
 
 
 async def _unload(registry, plugin, **context):
-    await registry.unload_extension_by_extension_id(
-        extension_id=plugin.plugin_id,
-        context=_UNLOAD | {"logger": MagicMock()} | context,
+    await registry.service.unload_extension(
+        label=plugin.label, **({"timeout": 0.2, "force": False} | context)
     )
 
 
@@ -131,10 +134,8 @@ async def test_loading_sets_a_plugin_up_and_starts_it_only_with_autostart(
                 await asyncio.sleep(0.001)
 
     assert plugin.calls == (["on_setup", "on_started"] if autostart else ["on_setup"])
-    assert registry.get_all_extensions() == [plugin]
-    assert registry.get_extension_by_extension_id(extension_id=plugin.plugin_id) is (
-        plugin
-    )
+    assert _loaded(registry) == [plugin]
+    assert registry.service.get_extension_by_label(plugin.label) is plugin
 
 
 async def test_a_plugin_id_is_validated_before_setup(registry):
@@ -162,33 +163,24 @@ async def test_a_plugin_that_fails_setup_is_not_started_torn_down_or_loaded(
         await _load(registry, plugin)
 
     assert plugin.calls == ["on_setup"]
-    assert registry.get_all_extensions() == []
+    assert _loaded(registry) == []
 
 
-async def test_a_caller_that_starts_plugins_itself_can_turn_the_autostart_off(
-    registry,
-):
-    plugin = _Plugin(autostart=True)
-
-    await registry.load_extension(
-        extension=plugin, context={"timeout": 1, "autostart": False}
-    )
-
-    assert registry.get_all_extensions() == [plugin]
-    assert plugin.calls == ["on_setup"]
-    assert plugin.status.state == State.INITIALIZED
-
-
-async def test_a_plugin_whose_autostart_times_out_is_torn_down_and_not_loaded(
+async def test_a_plugin_whose_autostart_times_out_stays_loaded_and_is_not_torn_down(
     registry,
 ):
     plugin = _Plugin(autostart=True, on_started="hang")
 
     with pytest.raises(TimeoutError):
-        await registry.load_extension(extension=plugin, context={"timeout": 0.05})
+        await registry.service.load_extension(
+            loaded=plugin, kind=registry.kind, timeout=0.05
+        )
 
-    assert plugin.calls == ["on_setup", "on_started", "on_teardown"]
-    assert registry.get_all_extensions() == []
+    # The failed start does not undo the load: the plugin is still registered, and
+    # can be started again or unloaded.
+    assert plugin.calls == ["on_setup", "on_started"]
+    assert _loaded(registry) == [plugin]
+    assert plugin.status.state == State.INITIALIZED
 
 
 @pytest.mark.parametrize("running", [False, True])
@@ -205,7 +197,7 @@ async def test_unloading_stops_a_running_plugin_then_tears_it_down(registry, run
     assert plugin.calls == (
         ["on_stopped", "on_teardown"] if running else ["on_teardown"]
     )
-    assert registry.get_all_extensions() == []
+    assert _loaded(registry) == []
 
 
 @pytest.mark.parametrize(
@@ -218,10 +210,10 @@ async def test_a_teardown_failure_keeps_the_plugin_unless_forced(registry, error
 
     with pytest.raises(PluginTeardownError):
         await _unload(registry, plugin)
-    assert registry.get_all_extensions() == [plugin]
+    assert _loaded(registry) == [plugin]
 
-    await _unload(registry, plugin, force_unload=True)
-    assert registry.get_all_extensions() == []
+    await _unload(registry, plugin, force=True)
+    assert _loaded(registry) == []
 
 
 # A failed stop leaves the plugin RUNNING (a signalled refusal), STOPPING (on_stopped
@@ -251,10 +243,10 @@ async def test_a_plugin_that_fails_to_stop_is_only_unloaded_when_forced(
         # unforced unload succeeds instead of raising.
         with pytest.raises(Exception):  # noqa: B017
             await _unload(registry, plugin)
-        assert registry.get_all_extensions() == [plugin]
+        assert _loaded(registry) == [plugin]
 
     plugin.calls.clear()
-    await _unload(registry, plugin, force_unload=True, timeout=0.05)
+    await _unload(registry, plugin, force=True, timeout=0.05)
 
     assert ("on_cancelled" in plugin.calls) is cancelled
-    assert registry.get_all_extensions() == []
+    assert _loaded(registry) == []

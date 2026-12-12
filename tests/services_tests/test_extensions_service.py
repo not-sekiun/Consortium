@@ -33,6 +33,7 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     InvalidExtensionManifestFileSchemaError,
 )
 from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
+    InternalPluginError,
     PluginDependencyCycleError,
     PluginSetupError,
     PluginSymbolNotFoundError,
@@ -52,6 +53,9 @@ from consortium.server.services.extension_loader_services import (
 )
 from consortium.server.services.extension_loader_services.extension_loader_service import (
     resolve_extension_load_order,
+)
+from consortium.server.services.extension_registry_services.extension_registry import (
+    ExtensionRegistry,
 )
 from consortium.server.services.extensions_service import ExtensionsService
 from consortium.server.services.release_service import ReleaseService
@@ -100,6 +104,7 @@ def env(extension_directory):
         # In priority order: independent extensions load in it and shut down in the
         # reverse of it.
         kinds=[kinds.listener, kinds.agent, kinds.event_hook, kinds.plugin],
+        registry=ExtensionRegistry(),
         release_service=ReleaseService(
             release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
         ),
@@ -388,6 +393,60 @@ async def test_a_failure_of_the_initial_scan_is_raised(env, monkeypatch):
         await env.service.load_framework_extensions()
 
 
+async def test_an_unexpected_error_from_one_extension_is_contained_to_it(
+    env, monkeypatch
+):
+    write(env, "good", "listener", "fake.good")
+    bad = write(env, "bad", "plugin", "fake.bad")
+    loader = env.service._get_loader(env.kinds.plugin)
+    real = loader.get_extension_from_directory
+
+    def flaky(directory, ignore_enabled_extension_flag=False):
+        if directory == bad:
+            raise TypeError("unexpected loader failure")
+        return real(
+            directory=directory,
+            ignore_enabled_extension_flag=ignore_enabled_extension_flag,
+        )
+
+    monkeypatch.setattr(loader, "get_extension_from_directory", flaky)
+
+    result = env.service.discover_extensions()
+
+    assert [loaded.label for _, loaded in result.found] == ["fake.good"]
+    ((path, error),) = result.errored
+    # The error is the one of the kind the extension declared.
+    assert (path, type(error)) == (bad, InternalPluginError)
+
+
+@pytest.mark.parametrize("path", ["discovery", "batch load"])
+async def test_an_extension_inside_another_extension_is_not_loaded_and_is_warned_about(
+    env, path
+):
+    outer = write(env, "outer", "plugin", "fake.outer")
+    inner = write_fake_extension(outer / "bundled", "inner", "plugin", "fake.inner")
+    # An unrelated file that only shares the manifest's name is not warned about.
+    (outer / "payload").mkdir()
+    (outer / "payload" / "manifest.json").write_text('{"manifest_version": 3}')
+    warnings: list[str] = []
+    sink_id = logger.add(lambda message: warnings.append(str(message)), level="WARNING")
+    try:
+        if path == "discovery":
+            found = env.service.discover_extensions().found
+        else:
+            await env.service.load_framework_extensions()
+            found = env.service.get_extensions()
+    finally:
+        logger.remove(sink_id)
+
+    assert len(found) == 1
+    hidden = [warning for warning in warnings if "inside the extension" in warning]
+    assert len(hidden) == 1
+    # Quoted, so the outer path is not matched as a prefix of the inner one.
+    assert f"'{inner}'" in hidden[0]
+    assert f"'{outer}'" in hidden[0]
+
+
 async def test_loading_a_disabled_extension_returns_nothing(env):
     directory = write(env, "off", "plugin", "fake.off", enabled=False)
 
@@ -599,6 +658,26 @@ async def test_an_extension_is_loaded_again_by_a_reload(env):
     )
     assert await env.service.reload_extension("fake.plugin") is None
     assert labels(env) == ["fake.hook"]
+    await env.service.shutdown_framework_extensions()
+
+
+async def test_a_reload_gives_the_unload_and_the_load_their_own_timeouts(env):
+    directory = write(env, "plugin", "plugin", "fake.plugin", autostart=True)
+    await running(await env.service.load_extension_from_directory(directory))
+    gate = Gate("start", "fake.plugin")
+
+    # The new plugin takes longer to start than the unload may take: only the load's
+    # timeout applies to its start.
+    reloading = asyncio.create_task(
+        env.service.reload_extension("fake.plugin", unload_timeout=0.01, load_timeout=2)
+    )
+    await gate.entered()
+    await asyncio.sleep(0.05)
+    gate.open()
+    new = await reloading
+
+    await running(new)
+    assert recorder.labels_of("start") == ["fake.plugin", "fake.plugin"]
     await env.service.shutdown_framework_extensions()
 
 
@@ -1068,22 +1147,6 @@ async def test_a_cancelled_event_hook_setup_leaves_no_subscription_behind(env):
     assert len(subscribed()) == 1
 
 
-async def test_a_cancelled_plugin_autostart_tears_the_plugin_down(env):
-    write(env, "plugin", "plugin", "fake.plugin", autostart=True)
-    kind, plugin = env.service.discover_extensions().found[0]
-    gate = Gate("start", "fake.plugin")
-
-    registering = asyncio.create_task(
-        kind.on_register(plugin, {"timeout": None, "logger": logger}, registered=[])
-    )
-    await gate.entered()
-    registering.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await registering
-
-    assert recorder.labels_of("teardown") == ["fake.plugin"]
-
-
 # --- Unloading what is still starting ---
 
 
@@ -1395,21 +1458,18 @@ async def test_a_cancelled_plugin_setup_is_torn_down(env):
     assert registry_is_idle(env)
 
 
-@pytest.mark.parametrize("phase", ["setup", "start"])
 @pytest.mark.parametrize("rollback_error", [asyncio.CancelledError, _Interrupt])
 async def test_a_rollback_that_raises_does_not_replace_the_original_exception(
-    env, phase, rollback_error
+    env, rollback_error
 ):
     write(env, "plugin", "plugin", "fake.plugin", autostart=True)
     kind, plugin = env.service.discover_extensions().found[0]
     original = _Interrupt("original")
-    recorder.failures[(phase, "fake.plugin")] = original
+    recorder.failures[("setup", "fake.plugin")] = original
     recorder.failures[("teardown", "fake.plugin")] = rollback_error()
 
     with pytest.raises(BaseException) as raised:
-        await kind.on_register(
-            plugin, {"timeout": None, "logger": logger}, registered=[]
-        )
+        await kind.on_register(plugin, {"logger": logger}, registered=[])
 
     assert raised.value is original
     assert recorder.labels_of("teardown") == ["fake.plugin"]

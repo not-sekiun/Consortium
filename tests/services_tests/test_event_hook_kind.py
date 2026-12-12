@@ -14,12 +14,10 @@ from consortium.server.exceptions.service_exceptions.event_hooks_service_excepti
 )
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.extension_kinds.event_hook_kind import EventHookKind
-from consortium.server.services.extension_loader_services.extension_loader_service import (
-    ExtensionLoaderService,
+from consortium.server.services.extension_registry_services.extension_registry import (
+    ExtensionRegistry,
 )
-from consortium.server.services.extension_registry_services.extension_registry_service import (
-    ExtensionRegistryService,
-)
+from consortium.server.services.extensions_service import ExtensionsService
 from consortium.server.services.release_service import ReleaseService
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
 
@@ -27,8 +25,8 @@ pytestmark = pytest.mark.anyio
 
 _CONSORTIUM_ROOT = pathlib.Path(__file__).parents[2]
 
-# A real event hook registry on a real EventsService, loading event hooks defined
-# here. What a hook is subscribed to is read back from the events service, and checked
+# A real extensions service with the event hook kind, on a real EventsService, loading
+# event hooks defined here. What a hook is subscribed to is read back from the events service, and checked
 # by triggering events.
 
 
@@ -72,17 +70,28 @@ def events_service():
 
 @pytest.fixture
 def registry(events_service):
-    return ExtensionRegistryService(
-        extension_loader_service=ExtensionLoaderService(
-            kind=EventHookKind(events_service=events_service),
+    kind = EventHookKind(events_service=events_service)
+    return SimpleNamespace(
+        kind=kind,
+        service=ExtensionsService(
+            kinds=[kind],
+            registry=ExtensionRegistry(),
             release_service=ReleaseService(
                 release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
             ),
             paths_service=make_mock_paths_service(),
             get_extension_services=MagicMock(),
+            extensions_directory=_CONSORTIUM_ROOT,
         ),
-        extension_framework_directory=_CONSORTIUM_ROOT,
     )
+
+
+async def _load(registry, hook):
+    return await registry.service.load_extension(loaded=hook, kind=registry.kind)
+
+
+def _loaded(registry) -> list[_Hook]:
+    return registry.service.get_extensions(registry.kind)
 
 
 @pytest.fixture
@@ -120,7 +129,7 @@ async def test_a_loaded_hook_receives_its_declared_and_runtime_subscriptions(
 
     hook = hook_factory(on_setup=_resubscribe)
 
-    await registry.load_extension(extension=hook)
+    await _load(registry, hook)
     await _trigger_all(
         events_service,
         EventType.AGENT_REGISTERED,
@@ -142,20 +151,20 @@ async def test_a_hook_that_fails_setup_is_not_loaded_or_subscribed(
     hook = hook_factory(on_setup=_raise(error))
 
     with pytest.raises(EventHookSetupError):
-        await registry.load_extension(extension=hook)
+        await _load(registry, hook)
 
-    assert registry.get_all_extensions() == []
+    assert _loaded(registry) == []
     assert _subscriptions(events_service, hook) == set()
 
 
 async def test_an_unloaded_hook_is_unsubscribed(registry, events_service, hook_factory):
     hook = hook_factory()
-    await registry.load_extension(extension=hook)
+    await _load(registry, hook)
 
-    await registry.unload_extension_by_extension_id(extension_id=hook.event_hook_id)
+    await registry.service.unload_extension(label=hook.label)
     await _trigger_all(events_service, EventType.AGENT_REGISTERED)
 
-    assert registry.get_all_extensions() == []
+    assert _loaded(registry) == []
     assert hook.triggered == []
 
 
@@ -163,10 +172,10 @@ async def test_a_hook_that_fails_teardown_stays_loaded_and_subscribed(
     registry, events_service, hook_factory
 ):
     hook = hook_factory(on_teardown=_raise(RuntimeError("teardown failed")))
-    await registry.load_extension(extension=hook)
+    await _load(registry, hook)
 
     with pytest.raises(EventHookTeardownError):
-        await registry.unload_extension_by_extension_id(extension_id=hook.event_hook_id)
+        await registry.service.unload_extension(label=hook.label)
 
-    assert registry.get_all_extensions() == [hook]
+    assert _loaded(registry) == [hook]
     assert _subscriptions(events_service, hook) == {EventType.AGENT_REGISTERED}
