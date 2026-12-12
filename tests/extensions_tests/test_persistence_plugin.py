@@ -123,7 +123,9 @@ async def _load(services):
     plugin = persistence.Plugin()
     plugin._services = services.to_extension_services()
     plugin.event_logger = MagicMock()
-    await services.plugins_service.load_plugin(plugin)
+    await services.extensions_service.load_extension(
+        loaded=plugin, kind=services.plugin_kind
+    )
     return plugin
 
 
@@ -188,9 +190,7 @@ async def test_the_plugin_runs_until_stopped_and_unsubscribes_on_teardown(
     assert plugin.status.state == State.RUNNING
     assert subscriptions() == {EventType.START_SERVER, EventType.STOP_SERVER}
 
-    await services.plugins_service.unload_plugin_by_plugin_id(
-        plugin_id=str(plugin.plugin_id)
-    )
+    await services.extensions_service.unload_extension(label=plugin.label)
 
     assert subscriptions() == set()
 

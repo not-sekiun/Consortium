@@ -103,14 +103,14 @@ def c2(extension_directory):
         agents=AgentProfilesService(
             extension_registry=registry,
             agent_profile_kind=agent_kind,
-            extensions_service=extensions_service,
         ),
         listeners=ListenerProfilesService(
             extension_registry=registry,
             listener_profile_kind=listener_kind,
-            extensions_service=extensions_service,
         ),
         extensions=extensions_service,
+        agent_kind=agent_kind,
+        listener_kind=listener_kind,
         root=extension_directory,
         agent_directory=agent_directory,
         listener_directory=listener_directory,
@@ -118,14 +118,14 @@ def c2(extension_directory):
 
 
 async def _load_agent(c2):
-    return await c2.agents.load_agent_profile_from_directory(
-        directory=c2.agent_directory
+    return await c2.extensions.load_extension_from_directory(
+        directory=c2.agent_directory, kind=c2.agent_kind
     )
 
 
 async def _load_listener(c2):
-    return await c2.listeners.load_listener_profile_from_directory(
-        directory=c2.listener_directory
+    return await c2.extensions.load_extension_from_directory(
+        directory=c2.listener_directory, kind=c2.listener_kind
     )
 
 
@@ -154,14 +154,10 @@ async def test_a_reloaded_profile_keeps_its_compatibility(c2, kind):
     listener = await _load_listener(c2)
 
     if kind == "agent":
-        reloaded = await c2.agents.reload_agent_profile_by_agent_profile_id(
-            agent_profile_id=agent.agent_profile_id
-        )
+        reloaded = await c2.extensions.reload_extension(label=agent.label)
         assert c2.agents.get_all_agent_profiles() == [reloaded]
     else:
-        reloaded = await c2.listeners.reload_listener_profile_by_listener_profile_id(
-            listener_profile_id=listener.listener_profile_id
-        )
+        reloaded = await c2.extensions.reload_extension(label=listener.label)
         assert c2.listeners.get_all_listener_profiles() == [reloaded]
 
     assert _compatible_agent_types(c2) == [_AGENT_TYPE]
@@ -198,9 +194,7 @@ async def test_compatible_agent_types_on_the_wire_follow_agent_profile_loads(c2)
     agent = await _load_agent(c2)
     assert wire_listener_types() == expected([_AGENT_TYPE])
 
-    await c2.agents.unload_agent_profile_by_agent_profile_id(
-        agent_profile_id=agent.agent_profile_id
-    )
+    await c2.extensions.unload_extension(label=agent.label)
     assert wire_listener_types() == expected([])
 
 
@@ -214,12 +208,8 @@ async def test_unloaded_profiles_and_their_types_are_gone(c2):
         is agent
     )
 
-    await c2.agents.unload_agent_profile_by_agent_profile_id(
-        agent_profile_id=agent.agent_profile_id
-    )
-    await c2.listeners.unload_listener_profile_by_listener_profile_id(
-        listener_profile_id=listener.listener_profile_id
-    )
+    await c2.extensions.unload_extension(label=agent.label)
+    await c2.extensions.unload_extension(label=listener.label)
 
     assert c2.agents.get_all_agent_profiles() == []
     assert c2.listeners.get_all_listener_profiles() == []
@@ -279,8 +269,9 @@ def _write_second_agent(
 
 
 async def _load_second_agent(c2, agent_type: str, depends_on: str | None = None):
-    return await c2.agents.load_agent_profile_from_directory(
-        directory=_write_second_agent(c2, agent_type, depends_on=depends_on)
+    return await c2.extensions.load_extension_from_directory(
+        directory=_write_second_agent(c2, agent_type, depends_on=depends_on),
+        kind=c2.agent_kind,
     )
 
 
@@ -306,28 +297,25 @@ async def test_an_agent_type_is_never_left_stale_by_a_reload_of_the_profile_it_c
     # type nothing else lists, so it is refused while the reference stands.
     agent = await _load_agent(c2)
     directory = _write_second_agent(c2, _AGENT_TYPE, depends_on=_AGENT_LABEL)
-    referencing = await c2.agents.load_agent_profile_from_directory(directory=directory)
+    referencing = await c2.extensions.load_extension_from_directory(
+        directory=directory, kind=c2.agent_kind
+    )
 
-    for change in (
-        c2.agents.reload_agent_profile_by_agent_profile_id,
-        c2.agents.unload_agent_profile_by_agent_profile_id,
-    ):
+    for change in (c2.extensions.reload_extension, c2.extensions.unload_extension):
         with pytest.raises(ExtensionHasDependentsError):
-            await change(agent_profile_id=agent.agent_profile_id)
+            await change(label=agent.label)
         assert c2.agents.get_all_agent_profiles() == [agent, referencing]
         assert c2.types.get_all_agent_types() == [agent.agent_type]
         assert referencing.agent_type is agent.agent_type
 
     # Once nothing refers to it, it reloads, and the types follow the new profile.
-    await c2.agents.unload_agent_profile_by_agent_profile_id(
-        agent_profile_id=referencing.agent_profile_id
-    )
-    reloaded = await c2.agents.reload_agent_profile_by_agent_profile_id(
-        agent_profile_id=agent.agent_profile_id
-    )
+    await c2.extensions.unload_extension(label=referencing.label)
+    reloaded = await c2.extensions.reload_extension(label=agent.label)
     assert c2.types.get_all_agent_types() == [reloaded.agent_type]
     assert reloaded.agent_type is not agent.agent_type
-    referencing = await c2.agents.load_agent_profile_from_directory(directory=directory)
+    referencing = await c2.extensions.load_extension_from_directory(
+        directory=directory, kind=c2.agent_kind
+    )
     assert referencing.agent_type is reloaded.agent_type
     assert c2.types.get_all_agent_types() == [reloaded.agent_type]
 
@@ -365,11 +353,15 @@ async def test_a_reference_loaded_before_the_profile_it_names_is_refused_until_i
     directory = _write_second_agent(c2, _AGENT_TYPE, depends_on=_AGENT_LABEL)
 
     with pytest.raises(ExtensionDependencyNotFoundError):
-        await c2.agents.load_agent_profile_from_directory(directory=directory)
+        await c2.extensions.load_extension_from_directory(
+            directory=directory, kind=c2.agent_kind
+        )
     assert c2.agents.get_all_agent_profiles() == []
 
     agent = await _load_agent(c2)
-    referencing = await c2.agents.load_agent_profile_from_directory(directory=directory)
+    referencing = await c2.extensions.load_extension_from_directory(
+        directory=directory, kind=c2.agent_kind
+    )
 
     assert referencing.agent_type is agent.agent_type
 

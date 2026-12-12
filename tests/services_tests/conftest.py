@@ -70,10 +70,18 @@ def make_app_service() -> AppService:
     )
 
 
-# The plugins and event hooks services wired the way `build_server_services` wires them:
-# one registry, an extensions service over it that loads from `extensions_directory`
-# (the plugins or event hooks directory of `paths_service` when it is not given), and the
-# per-kind service as a view over the registry.
+# A per-kind service wired the way `build_server_services` wires it: one registry, an
+# extensions service over it that loads from `extensions_directory` (the plugins or event
+# hooks directory of `paths_service` when it is not given), and the per-kind service as a
+# view over the registry. The per-kind service does not load anything, so a test loads
+# through `extensions` with the `kind`.
+@dataclass
+class KindServices[ServiceT]:
+    service: ServiceT
+    extensions: ExtensionsService
+    kind: Any
+
+
 def build_plugins_service(
     app_service,
     plugin_store_service,
@@ -81,7 +89,7 @@ def build_plugins_service(
     paths_service,
     extension_services,
     extensions_directory: pathlib.Path | None = None,
-) -> PluginsService:
+) -> KindServices[PluginsService]:
     kind = PluginKind(
         app_service=app_service,
         plugin_store_service=plugin_store_service,
@@ -95,10 +103,10 @@ def build_plugins_service(
         get_extension_services=extension_services,
         extensions_directory=extensions_directory or paths_service.plugins_directory,
     )
-    return PluginsService(
-        extension_registry=registry,
-        plugin_kind=kind,
-        extensions_service=extensions_service,
+    return KindServices(
+        service=PluginsService(extension_registry=registry, plugin_kind=kind),
+        extensions=extensions_service,
+        kind=kind,
     )
 
 
@@ -108,7 +116,7 @@ def build_event_hooks_service(
     paths_service,
     extension_services,
     extensions_directory: pathlib.Path | None = None,
-) -> EventHooksService:
+) -> KindServices[EventHooksService]:
     kind = EventHookKind(events_service=events_service)
     registry = ExtensionRegistry()
     extensions_service = ExtensionsService(
@@ -121,11 +129,14 @@ def build_event_hooks_service(
             extensions_directory or paths_service.event_hooks_directory
         ),
     )
-    return EventHooksService(
-        events_service=events_service,
-        extension_registry=registry,
-        event_hook_kind=kind,
-        extensions_service=extensions_service,
+    return KindServices(
+        service=EventHooksService(
+            events_service=events_service,
+            extension_registry=registry,
+            event_hook_kind=kind,
+        ),
+        extensions=extensions_service,
+        kind=kind,
     )
 
 

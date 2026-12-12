@@ -122,6 +122,11 @@ class BaseEventHook(ExtensionServicesMixin, ExtensionMetadata):
         return f"'{self.name}' ({self.event_hook_id})"
 
     def __repr__(self):
+        # A repr must not raise: a hook with no services bound has no events service to
+        # read its subscriptions from.
+        subscribed_event_types = (
+            self.subscribed_event_types if self._services is not None else "unbound"
+        )
         return (
             f"EventHook("
             f"event_hook_id={self.event_hook_id!r}, "
@@ -133,7 +138,7 @@ class BaseEventHook(ExtensionServicesMixin, ExtensionMetadata):
             f"authors={self.authors!r}, "
             f"extension_dependencies={self.extension_dependencies!r}, "
             f"third_party_dependencies={self.third_party_dependencies!r}, "
-            f"subscribed_event_types={self.subscribed_event_types!r}"
+            f"subscribed_event_types={subscribed_event_types!r}"
             f")"
         )
 

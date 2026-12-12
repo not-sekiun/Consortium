@@ -74,15 +74,18 @@ class EventHook(BaseEventHook):
         json.dumps({"entry_point": "event_hook:EventHook", "enabled": True}),
         encoding="utf-8",
     )
-    service = _event_hooks_service(
+    wired = _event_hooks_service(
         release_service, extension_directory, consortium_root=extension_directory.parent
     )
-    hook = await service.load_event_hook_from_directory(directory=directory)
-    return service, hook
+    hook = await wired.extensions.load_extension_from_directory(
+        directory=directory, kind=wired.kind
+    )
+    return wired, hook
 
 
 async def test_a_loaded_hook_is_triggered_only_by_its_event_types(recording_hook):
-    service, hook = recording_hook
+    wired, hook = recording_hook
+    service = wired.service
 
     await service.trigger_event(Event(event_type=EventType.AGENT_REGISTERED))
     await service.trigger_event(Event(event_type=EventType.AGENT_DELETED))
@@ -91,13 +94,14 @@ async def test_a_loaded_hook_is_triggered_only_by_its_event_types(recording_hook
 
 
 async def test_an_unloaded_hook_is_gone_and_no_longer_triggered(recording_hook):
-    service, hook = recording_hook
+    wired, hook = recording_hook
+    service = wired.service
     assert (
         service.get_event_hook_by_event_hook_id(event_hook_id=hook.event_hook_id)
         is hook
     )
 
-    await service.unload_event_hook_by_event_hook_id(event_hook_id=hook.event_hook_id)
+    await wired.extensions.unload_extension(label=hook.label)
     await service.trigger_event(Event(event_type=EventType.AGENT_REGISTERED))
 
     assert hook.events == []
@@ -107,11 +111,10 @@ async def test_an_unloaded_hook_is_gone_and_no_longer_triggered(recording_hook):
 
 
 async def test_a_reloaded_hook_is_a_new_instance_that_is_triggered(recording_hook):
-    service, old = recording_hook
+    wired, old = recording_hook
+    service = wired.service
 
-    new = await service.reload_event_hook_by_event_hook_id(
-        event_hook_id=old.event_hook_id
-    )
+    new = await wired.extensions.reload_extension(label=old.label)
     await service.trigger_event(Event(event_type=EventType.AGENT_REGISTERED))
 
     assert new.event_hook_id != old.event_hook_id

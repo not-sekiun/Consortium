@@ -762,14 +762,14 @@ async def test_prepare_app_resets_all_run_state(app_service, owner):
 
 
 def make_plugins_service(app_service, tmp_path):
-    service = build_plugins_service(
+    wired = build_plugins_service(
         app_service=app_service,
         plugin_store_service=MagicMock(),
         release_service=MagicMock(),
         paths_service=make_mock_paths_service(plugins_directory=tmp_path),
         extension_services=MagicMock(),
     )
-    return service
+    return wired
 
 
 def _long_running_plugin():
@@ -789,19 +789,20 @@ def _long_running_plugin():
 @pytest.mark.parametrize(
     "method,kwargs",
     [
-        ("unload_plugin_by_plugin_id", {}),
-        ("unload_plugin_by_plugin_id", {"force_unload": True, "timeout": 0}),
-        ("reload_plugin_by_plugin_id", {}),
-        ("reload_plugin_by_plugin_id", {"force_unload": True}),
+        ("unload_extension", {}),
+        ("unload_extension", {"force": True, "timeout": 0}),
+        ("reload_extension", {}),
+        ("reload_extension", {"force": True}),
     ],
 )
 @pytest.mark.parametrize("running", [True, False], ids=["running", "initialized"])
 async def test_http_owner_cannot_be_unloaded_or_reloaded(
     app_service, tmp_path, method, kwargs, running
 ):
-    service = make_plugins_service(app_service=app_service, tmp_path=tmp_path)
+    wired = make_plugins_service(app_service=app_service, tmp_path=tmp_path)
+    service = wired.service
     plugin = _long_running_plugin()
-    await service.load_plugin(plugin=plugin)
+    await wired.extensions.load_extension(loaded=plugin, kind=wired.kind)
     app_service.include_router(router=make_router(), owner=plugin, prefix="/http")
     if running:
         await service.start_plugin_by_plugin_id(
@@ -809,7 +810,7 @@ async def test_http_owner_cannot_be_unloaded_or_reloaded(
         )
 
     with pytest.raises(PluginRequiresServerRestartError, match="server restart"):
-        await getattr(service, method)(plugin_id=str(plugin.plugin_id), **kwargs)
+        await getattr(wired.extensions, method)(label=plugin.label, **kwargs)
 
     assert plugin.status.state == (State.RUNNING if running else State.INITIALIZED)
     assert service.get_plugin_by_plugin_id(plugin_id=plugin.plugin_id) is plugin
@@ -821,9 +822,10 @@ async def test_http_owner_cannot_be_unloaded_or_reloaded(
 async def test_http_owner_can_be_started_stopped_restarted_and_cancelled(
     app_service, tmp_path
 ):
-    service = make_plugins_service(app_service=app_service, tmp_path=tmp_path)
+    wired = make_plugins_service(app_service=app_service, tmp_path=tmp_path)
+    service = wired.service
     plugin = _long_running_plugin()
-    await service.load_plugin(plugin=plugin)
+    await wired.extensions.load_extension(loaded=plugin, kind=wired.kind)
     app_service.include_router(router=make_router(), owner=plugin, prefix="/http")
     plugin_id = plugin.plugin_id
 
@@ -911,7 +913,7 @@ async def test_plugin_gate_middleware_tracks_plugin_state(app_service):
 async def test_framework_startup_only_propagates_http_failures(
     app_service, owner, tmp_path, failure
 ):
-    service = make_plugins_service(app_service=app_service, tmp_path=tmp_path)
+    wired = make_plugins_service(app_service=app_service, tmp_path=tmp_path)
     owner.autostart = True
 
     async def on_setup():
@@ -932,9 +934,9 @@ async def test_framework_startup_only_propagates_http_failures(
 
     owner.on_setup = on_setup
     owner.start = start
-    extensions_service = service._extensions_service
+    extensions_service = wired.extensions
     extensions_service.discover_extensions = MagicMock(
-        return_value=DiscoveryResult(found=[(service._plugin_kind, owner)])
+        return_value=DiscoveryResult(found=[(wired.kind, owner)])
     )
     if failure == "background":
         await extensions_service.load_framework_extensions()
@@ -1151,7 +1153,9 @@ async def test_plugin_app_service_is_bound_automatically(
         plugin = _discover_plugin(server_services, directory=owner.root_directory)
     else:
         plugin = owner
-        await server_services.plugins_service.load_plugin(plugin=plugin)
+        await server_services.extensions_service.load_extension(
+            loaded=plugin, kind=server_services.plugin_kind
+        )
     facade = plugin.app_service
     assert isinstance(facade, PluginAppService)
     assert facade.get_app() is app
@@ -1164,7 +1168,9 @@ async def test_plugin_app_service_is_bound_automatically(
 async def test_registration_preserves_bound_plugin_facade(server_services, owner):
     plugin = _discover_plugin(server_services, directory=owner.root_directory)
     facade = plugin.app_service
-    await server_services.plugins_service.load_plugin(plugin=plugin)
+    await server_services.extensions_service.load_extension(
+        loaded=plugin, kind=server_services.plugin_kind
+    )
     assert plugin.app_service is facade
 
 
