@@ -10,7 +10,9 @@ from consortium.server.models.extension_models import (
 # The file that marks a directory as an extension's root.
 MANIFEST_FILE_NAME = "manifest.json"
 
-# The category directory under the extensions directory that holds each extension type.
+# The default layout of the extensions directory: the category folder that `extension
+# create` and `extension install` put each extension type in. A convention, not a rule:
+# the server and the CLI find an extension anywhere and take its kind from its manifest.
 EXTENSION_DIRECTORIES: dict[ExtensionType, str] = {
     "plugin": "plugins",
     "event-hook": "event_hooks",
@@ -23,12 +25,17 @@ def _raise_walk_error(error: OSError) -> None:
     raise error
 
 
+def is_searchable_directory_name(name: str) -> bool:
+    """Whether discovery looks inside a directory with this name (it skips hidden
+    directories and `__pycache__`)."""
+    return not name.startswith(".") and name != "__pycache__"
+
+
 def _searchable_directories(root: pathlib.Path, directories: list[str]) -> list[str]:
     return sorted(
         name
         for name in directories
-        if not name.startswith(".")
-        and name != "__pycache__"
+        if is_searchable_directory_name(name)
         and not (root / name).is_symlink()
         and not (root / name).is_junction()
     )

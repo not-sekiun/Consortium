@@ -24,6 +24,12 @@ from consortium.cli.output import (
 )
 
 TYPES = ("plugin", "event-hook", "listener", "agent")
+DESTINATION_HELP = (
+    "Place the extension at this path instead of the default category folder, "
+    "relative to the extensions directory or absolute inside it. Allowed but "
+    "discouraged: folders are a convention, and the server loads an extension "
+    "wherever it is."
+)
 
 
 def _register_browse_parser(commands: argparse._SubParsersAction) -> None:
@@ -88,6 +94,7 @@ def _register_create_parser(commands: argparse._SubParsersAction) -> None:
     parser.add_argument("--author", action="append", default=[])
     parser.add_argument("--dependency", action="append", default=[])
     parser.add_argument("--event-type", action="append", default=[])
+    parser.add_argument("--destination", metavar="PATH", help=DESTINATION_HELP)
     parser.add_argument(
         "--autostart",
         action="store_true",
@@ -104,10 +111,15 @@ def _register_install_parser(commands: argparse._SubParsersAction) -> None:
     )
     parser.add_argument("source", nargs="?")
     parser.add_argument("--source-kind", choices=("local", "git", "archive"))
-    parser.add_argument("--type", choices=TYPES)
+    parser.add_argument(
+        "--type",
+        choices=TYPES,
+        help="The type to write into a manifest that has none",
+    )
     parser.add_argument("--select", action="append", default=[])
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--name")
+    parser.add_argument("--destination", metavar="PATH", help=DESTINATION_HELP)
     parser.add_argument("--ref")
     parser.add_argument("--allow-invalid", action="store_true")
     add_interactive_option(parser=parser)
@@ -248,6 +260,7 @@ def execute(arguments: argparse.Namespace, context: CLIContext) -> Any:
         name=arguments.name,
         ref=arguments.ref,
         allow_invalid=arguments.allow_invalid,
+        destination=arguments.destination,
         dry_run=arguments.dry_run,
     )
 
@@ -347,6 +360,7 @@ def create(
         "dependencies": arguments.dependency,
         "autostart": arguments.autostart,
         "event_types": arguments.event_type,
+        "destination_override": arguments.destination,
     }
     if arguments.interactive:
         plan = scaffolding.create_extension(**options, dry_run=True)
@@ -391,6 +405,10 @@ def interactive_install(arguments: argparse.Namespace, directory: pathlib.Path) 
             raise CLIUsageError(
                 "--name is only allowed for a single selected extension."
             )
+        if arguments.destination is not None and len(selected) != 1:
+            raise CLIUsageError(
+                "--destination is only allowed for a single selected extension."
+            )
         plans = []
         for selection in selected:
             normalized = selection.replace("\\", "/").rstrip("/") or "."
@@ -398,7 +416,8 @@ def interactive_install(arguments: argparse.Namespace, directory: pathlib.Path) 
                 raise CLIUsageError("Unknown --select path: " + selection)
             kind = arguments.type
             manifest, _error = read_manifest(
-                manifest_path=projects[normalized] / "manifest.json"
+                manifest_path=projects[normalized] / "manifest.json",
+                require_type=False,
             )
             if kind is None and (manifest is None or manifest.type is None):
                 kind = widgets.select_one(
@@ -408,7 +427,7 @@ def interactive_install(arguments: argparse.Namespace, directory: pathlib.Path) 
                 if kind is None:
                     return None
             name = arguments.name
-            if name is None:
+            if name is None and arguments.destination is None:
                 name = widgets.prompt_text(
                     message=f"Destination name for {selection}",
                     default=projects[normalized].name,
@@ -424,6 +443,7 @@ def interactive_install(arguments: argparse.Namespace, directory: pathlib.Path) 
                     install_all=False,
                     name=name,
                     allow_invalid=arguments.allow_invalid,
+                    destination_override=arguments.destination,
                 )
             )
         if len({plan.destination for plan in plans}) != len(plans):
@@ -454,6 +474,8 @@ def show_plan(result: Any, json_output: bool) -> None:
 
 
 def render_result(arguments: argparse.Namespace, result: Any) -> None:
+    from consortium.cli.operations.installation import outside_category_note
+
     command = arguments.extension_command
     if command == "list":
         for extension in result:
@@ -465,7 +487,8 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
                 else "disabled"
             )
             print(
-                f"{extension.identifier}  {extension.extension_type}  manifest: {state}"
+                f"{extension.identifier}  {extension.extension_type or 'unknown'}  "
+                f"manifest: {state}"
             )
             if extension.error:
                 print(f"  {extension.error}")
@@ -481,6 +504,14 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
             else:
                 message = f"{'Uninstalled' if command == 'uninstall' else 'Installed'} {item.identifier}."
             print(("Dry run: " if arguments.dry_run else "") + message)
+        for plan in getattr(result, "plan", []):
+            if plan.outside_category:
+                print(
+                    outside_category_note(
+                        identifier=plan.identifier,
+                        extension_type=plan.extension_type,
+                    )
+                )
         for failure in result.failures:
             print_error(message=f"{failure.identifier}: {failure.error}")
     elif command == "show":
@@ -493,7 +524,7 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
             else "disabled"
         )
         print(f"Identifier: {extension['identifier']}")
-        print(f"Type: {extension['extension_type']}")
+        print(f"Type: {extension['extension_type'] or 'unknown'}")
         print(f"Manifest state: {state}")
         print(f"Entry point: {extension['entry_point'] or 'unavailable'}")
         print(f"Location: {extension['directory']}")
@@ -512,5 +543,11 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
         prefix = "Dry run: would create" if result.dry_run else "Created"
         print(f"{prefix} {result.identifier} at {result.destination}.")
         print("Files: " + ", ".join(result.files))
+        if result.outside_category:
+            print(
+                outside_category_note(
+                    identifier=result.identifier, extension_type=arguments.type
+                )
+            )
     else:
         show_plan(result=result, json_output=False)

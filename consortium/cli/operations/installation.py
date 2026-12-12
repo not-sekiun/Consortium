@@ -20,9 +20,16 @@ from consortium.cli.operations.extensions import (
     ItemSuccess,
     find_manifests,
 )
-from consortium.cli.operations.manifests import read_manifest
+from consortium.cli.operations.manifests import (
+    read_manifest,
+    set_manifest_type,
+)
 from consortium.cli.output import CLIOperationError, CLIUsageError
-from consortium.server.extension_discovery import EXTENSION_DIRECTORIES
+from consortium.server.extension_discovery import (
+    EXTENSION_DIRECTORIES,
+    MANIFEST_FILE_NAME,
+    is_searchable_directory_name,
+)
 from consortium.server.models.extension_models import ExtensionType
 
 INSTALL_IGNORE = (
@@ -43,6 +50,10 @@ class InstallationPlan:
     extension_type: ExtensionType
     valid: bool
     error: str | None
+    # The source manifest has no `type`, so the installed copy gets `extension_type`.
+    write_type: bool = False
+    # The destination is not in `extension_type`'s category folder.
+    outside_category: bool = False
 
 
 @dataclass
@@ -60,7 +71,82 @@ def validate_destination_name(name: str) -> str:
         raise CLIUsageError(
             f"Invalid destination name {name!r}; use a Python package identifier."
         )
+    # Discovery never looks inside such a folder, so an extension there is never found.
+    if not is_searchable_directory_name(name):
+        raise CLIUsageError(
+            f"Invalid destination name {name!r}: the server does not look inside "
+            "folders with this name."
+        )
     return name
+
+
+def outside_category_note(identifier: str, extension_type: ExtensionType) -> str:
+    return (
+        f"Note: {identifier} is outside the {EXTENSION_DIRECTORIES[extension_type]}/ "
+        f"folder, where {extension_type} extensions go by default. The server still "
+        "loads it: folders are a convention, not a rule."
+    )
+
+
+def resolve_destination(
+    extensions_directory: pathlib.Path,
+    extension_type: ExtensionType,
+    folder: str,
+    destination: str | None,
+) -> tuple[pathlib.Path, bool]:
+    """Decides where a new extension goes.
+
+    Args:
+        extensions_directory: The extensions directory.
+        extension_type: The kind of the extension, which picks its default category folder.
+        folder: The folder name inside the category folder, used when there is no override.
+        destination: The override: a path relative to the extensions directory, or an
+            absolute one inside it.
+
+    Returns:
+        The destination, and whether it is outside the kind's category folder.
+
+    Raises:
+        CLIUsageError: If the override is outside the extensions directory, is not a
+            chain of plain package names, or is inside another extension.
+    """
+    category_path = extensions_directory / EXTENSION_DIRECTORIES[extension_type]
+    if destination is None:
+        result = category_path / folder
+        outside_category = False
+    else:
+        requested = pathlib.Path(destination)
+        if not requested.is_absolute():
+            requested = extensions_directory / requested
+        resolved = requested.resolve()
+        try:
+            relative = resolved.relative_to(extensions_directory.resolve())
+        except ValueError:
+            raise CLIUsageError(
+                f"Destination {destination!r} is outside the extensions directory."
+            ) from None
+        if not relative.parts:
+            raise CLIUsageError(
+                "Destination must be a folder inside the extensions directory."
+            )
+        # The extension is imported by its path, so every part must be a package name.
+        for part in relative.parts:
+            validate_destination_name(name=part)
+        result = extensions_directory.joinpath(*relative.parts)
+        outside_category = not resolved.is_relative_to(category_path.resolve())
+    # Discovery stops at an extension's root, so one placed inside another (the default
+    # category folder included, if an extension was put there) is never found.
+    for parent in result.parents:
+        if parent == extensions_directory:
+            break
+        if (parent / MANIFEST_FILE_NAME).exists():
+            raise CLIUsageError(
+                f"Destination {result.relative_to(extensions_directory).as_posix()!r} "
+                f"is inside the extension "
+                f"{parent.relative_to(extensions_directory).as_posix()}, so the "
+                "server would never find it."
+            )
+    return result, outside_category
 
 
 def stage_and_place_directory(
@@ -254,6 +340,7 @@ def plan_installations(
     install_all: bool = False,
     name: str | None = None,
     allow_invalid: bool = False,
+    destination_override: str | None = None,
 ) -> list[InstallationPlan]:
     projects = discover_projects(source_directory=source_directory)
     if not projects:
@@ -278,16 +365,22 @@ def plan_installations(
         )
     if name is not None and len(selected) != 1:
         raise CLIUsageError("--name is only allowed for a single selected extension.")
+    if destination_override is not None and len(selected) != 1:
+        raise CLIUsageError(
+            "--destination is only allowed for a single selected extension."
+        )
+    if destination_override is not None and name is not None:
+        raise CLIUsageError("Use either --name or --destination.")
     plans = []
     destinations = set()
     for relative in selected:
         project = projects[relative]
         manifest_path = project / "manifest.json"
-        manifest, error = read_manifest(manifest_path=manifest_path)
+        manifest, error = read_manifest(manifest_path=manifest_path, require_type=False)
         try:
             raw = json.loads(manifest_path.read_text(encoding="utf-8"))
         except OSError, UnicodeError, ValueError:
-            raw = {}
+            raw = None
         declared = raw.get("type") if isinstance(raw, dict) else None
         if (
             isinstance(raw, dict)
@@ -307,13 +400,31 @@ def plan_installations(
             )
         kind = declared or extension_type
         if kind is None:
-            raise CLIUsageError(f"{relative}: manifest omits type; pass --type.")
+            raise CLIUsageError(
+                f"{relative}: manifest omits type, which the server requires; "
+                "pass --type to write it into the installed manifest."
+            )
         if manifest is None and not allow_invalid:
             raise CLIOperationError(f"{relative}: invalid manifest: {error}")
-        folder = validate_destination_name(
-            name=name if name is not None else project.name
+        write_type = declared is None
+        if write_type and not isinstance(raw, dict):
+            raise CLIOperationError(
+                f"{relative}: cannot write the type into a manifest that is not a "
+                "JSON object."
+            )
+        # The folder name is used only for the default destination; an override names
+        # its own (and is refused with --name).
+        folder = (
+            validate_destination_name(name=name if name is not None else project.name)
+            if destination_override is None
+            else ""
         )
-        destination = extensions_directory / EXTENSION_DIRECTORIES[kind] / folder
+        destination, outside_category = resolve_destination(
+            extensions_directory=extensions_directory,
+            extension_type=kind,
+            folder=folder,
+            destination=destination_override,
+        )
         if destination.resolve().is_relative_to(project.resolve()):
             raise CLIUsageError(
                 "Cannot install an extension inside its own source directory."
@@ -346,6 +457,8 @@ def plan_installations(
                 extension_type=kind,
                 valid=manifest is not None,
                 error=error,
+                write_type=write_type,
+                outside_category=outside_category,
             )
         )
     return plans
@@ -362,6 +475,9 @@ def place_installations(
                 def populate(
                     staged: pathlib.Path,
                     source: pathlib.Path = source_directory / plan.source,
+                    write_type: ExtensionType | None = plan.extension_type
+                    if plan.write_type
+                    else None,
                 ) -> None:
                     shutil.copytree(
                         src=source,
@@ -369,6 +485,11 @@ def place_installations(
                         ignore=shutil.ignore_patterns(*INSTALL_IGNORE),
                         dirs_exist_ok=True,
                     )
+                    if write_type is not None:
+                        set_manifest_type(
+                            manifest_path=staged / "manifest.json",
+                            extension_type=write_type,
+                        )
 
                 stage_and_place_directory(
                     staging_parent=plan.destination.parent,
@@ -395,6 +516,7 @@ def install_extensions(
     name: str | None = None,
     ref: str | None = None,
     allow_invalid: bool = False,
+    destination: str | None = None,
     dry_run: bool = False,
 ) -> InstallationResult:
     with acquire_source(
@@ -408,6 +530,7 @@ def install_extensions(
             install_all=install_all,
             name=name,
             allow_invalid=allow_invalid,
+            destination_override=destination,
         )
         return place_installations(
             source_directory=source_directory, plans=plans, dry_run=dry_run

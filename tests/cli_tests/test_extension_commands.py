@@ -161,6 +161,7 @@ def test_discovery_filters_invalid_and_dependencies(extension_root, capsys):
     (second / "pyproject.toml").write_text("invalid toml [", encoding="utf-8")
     project(directory=extension_root / "plugins" / ".consortium_stage_x" / "hidden")
     project(directory=extension_root / "plugins" / "__pycache__" / "hidden")
+    # A type that differs from the folder is not a problem.
     project(directory=extension_root / "agents" / "wrong", kind="plugin")
     code, envelope = invoke(capsys=capsys, arguments=["list"])
     assert code == 0 and envelope["ok"]
@@ -171,15 +172,94 @@ def test_discovery_filters_invalid_and_dependencies(extension_root, capsys):
         "plugins/broken",
     ]
     assert envelope["result"][2]["dependencies"] == ["example>=1"]
-    assert envelope["result"][0]["valid"] is False
+    assert envelope["result"][0]["valid"] is True
+    assert envelope["result"][0]["extension_type"] == "plugin"
     for flags, identifiers in [
-        (["--type", "plugin", "--state", "enabled"], ["plugins/a"]),
+        (
+            ["--type", "plugin", "--state", "enabled"],
+            ["agents/wrong", "plugins/a"],
+        ),
         (["--state", "disabled"], ["listeners/nested/b"]),
-        (["--state", "invalid"], ["agents/wrong", "plugins/broken"]),
+        (["--state", "invalid"], ["plugins/broken"]),
     ]:
         code, envelope = invoke(capsys=capsys, arguments=["list", *flags])
         assert code == 0
         assert [value["identifier"] for value in envelope["result"]] == identifiers
+
+
+def test_extensions_are_found_anywhere_and_take_their_kind_from_the_manifest(
+    extension_root, capsys
+):
+    project(directory=extension_root / "mine" / "hook", kind="event-hook")
+    project(directory=extension_root / "top", kind="agent")
+    project(directory=extension_root / "plugins" / "mismatch", kind="listener")
+    code, envelope = invoke(capsys=capsys, arguments=["list"])
+    assert code == 0
+    assert {
+        value["identifier"]: (value["extension_type"], value["valid"])
+        for value in envelope["result"]
+    } == {
+        "mine/hook": ("event-hook", True),
+        "plugins/mismatch": ("listener", True),
+        "top": ("agent", True),
+    }
+    code, envelope = invoke(capsys=capsys, arguments=["list", "--type", "event-hook"])
+    assert [value["identifier"] for value in envelope["result"]] == ["mine/hook"]
+    # Every command resolves them, by path or by short name, and tells no one off for the
+    # folder.
+    code, envelope = invoke(capsys=capsys, arguments=["show", "mine/hook"])
+    assert (
+        code == 0 and envelope["result"]["extension"]["extension_type"] == "event-hook"
+    )
+    assert envelope["result"]["extension"]["error"] is None
+    code, _envelope = invoke(capsys=capsys, arguments=["disable", "top", "mismatch"])
+    assert code == 0
+    assert manifest(extension_root / "top")["enabled"] is False
+    assert run(argv=["extension", "list"]) == 0
+    assert "plugins/mismatch  listener  manifest: disabled" in capsys.readouterr().out
+    code, _envelope = invoke(capsys=capsys, arguments=["uninstall", "hook", "--yes"])
+    assert code == 0 and not (extension_root / "mine" / "hook").exists()
+
+
+def test_a_manifest_without_a_known_type_is_invalid_because_the_server_will_not_load_it(
+    extension_root, capsys
+):
+    project(directory=extension_root / "other" / "typeless", kind=None)
+    project(directory=extension_root / "other" / "unknown", kind="generator")
+    # An invalid manifest whose type is readable still has that kind.
+    project(
+        directory=extension_root / "plugins" / "extra",
+        kind="plugin",
+        extra={"unexpected": 1},
+    )
+    code, envelope = invoke(capsys=capsys, arguments=["list", "--state", "invalid"])
+    assert code == 0
+    by_identifier = {value["identifier"]: value for value in envelope["result"]}
+    assert set(by_identifier) == {"other/typeless", "other/unknown", "plugins/extra"}
+    assert by_identifier["other/typeless"]["extension_type"] is None
+    assert "'type' field is required" in by_identifier["other/typeless"]["error"]
+    assert "server will not load" in by_identifier["other/typeless"]["error"]
+    assert by_identifier["other/unknown"]["extension_type"] is None
+    assert by_identifier["other/unknown"]["valid"] is False
+    assert by_identifier["plugins/extra"]["extension_type"] == "plugin"
+    code, envelope = invoke(capsys=capsys, arguments=["list", "--type", "plugin"])
+    assert [value["identifier"] for value in envelope["result"]] == ["plugins/extra"]
+    code, envelope = invoke(capsys=capsys, arguments=["enable", "typeless"])
+    assert code == 1 and not envelope["ok"]
+    assert run(argv=["extension", "list"]) == 0
+    assert "other/typeless  unknown  manifest: invalid" in capsys.readouterr().out
+
+
+def test_a_manifest_nested_in_an_extension_is_skipped_as_the_server_skips_it(
+    extension_root, capsys
+):
+    outer = project(directory=extension_root / "mine" / "outer")
+    project(directory=outer / "fixtures" / "inner")
+    code, envelope = invoke(capsys=capsys, arguments=["list"])
+    assert code == 0
+    assert [value["identifier"] for value in envelope["result"]] == ["mine/outer"]
+    code, _envelope = invoke(capsys=capsys, arguments=["show", "inner"])
+    assert code == 2
 
 
 def test_static_show_and_explicit_load(extension_root, capsys):
@@ -454,6 +534,142 @@ def test_create_adds_dependencies_with_uv_before_placing(
     assert not list(extension_root.rglob(".consortium_stage_*"))
 
 
+def test_create_goes_to_the_category_folder_by_default(extension_root, capsys):
+    code, result = invoke(capsys=capsys, arguments=["create", "event-hook", "Hook One"])
+    assert code == 0
+    assert result["result"]["identifier"] == "event_hooks/hook_one"
+    assert result["result"]["outside_category"] is False
+    assert manifest(extension_root / "event_hooks" / "hook_one")["type"] == "event-hook"
+    assert run(argv=["extension", "create", "plugin", "Plain", "--dry-run"]) == 0
+    assert "Note:" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("destination", "identifier", "outside"),
+    [
+        ("mine/custom", "mine/custom", True),
+        ("plugins/grouped/custom", "plugins/grouped/custom", False),
+        ("plugins/custom", "plugins/custom", False),
+        ("plugins/../mine/custom", "mine/custom", True),
+        # An absolute path inside the extensions directory.
+        ("<absolute>", "mine/custom", True),
+    ],
+)
+def test_create_destination_override_inside_the_extensions_directory(
+    extension_root, capsys, destination, identifier, outside
+):
+    if destination == "<absolute>":
+        destination = str(extension_root / "mine" / "custom")
+    code, result = invoke(
+        capsys=capsys,
+        arguments=["create", "plugin", "Custom", "--destination", destination],
+    )
+    assert code == 0 and result["ok"]
+    assert result["result"]["identifier"] == identifier
+    assert result["result"]["outside_category"] is outside
+    assert manifest(extension_root / identifier)["type"] == "plugin"
+    # It is discovered, with its kind, wherever it was put.
+    code, listed = invoke(capsys=capsys, arguments=["list"])
+    assert [
+        (v["identifier"], v["extension_type"], v["valid"]) for v in listed["result"]
+    ] == [(identifier, "plugin", True)]
+
+
+def test_create_destination_note_is_printed_only_outside_the_category_folder(
+    extension_root, capsys
+):
+    assert (
+        run(argv=["extension", "create", "plugin", "A", "--destination", "mine/a"]) == 0
+    )
+    out = capsys.readouterr().out
+    assert "Note: mine/a is outside the plugins/ folder" in out
+    assert "folders are a convention" in out
+    assert (
+        run(argv=["extension", "create", "plugin", "B", "--destination", "plugins/b"])
+        == 0
+    )
+    assert "Note:" not in capsys.readouterr().out
+    assert (
+        run(
+            argv=[
+                "extension",
+                "create",
+                "plugin",
+                "C",
+                "--destination",
+                "mine/c",
+                "--dry-run",
+            ]
+        )
+        == 0
+    )
+    assert "Note: mine/c is outside" in capsys.readouterr().out
+    assert not (extension_root / "mine" / "c").exists()
+
+
+@pytest.mark.parametrize(
+    "destination",
+    [
+        "..",
+        "../escape",
+        "plugins/../../escape",
+        ".",
+        "plugins/not-an-identifier",
+        "plugins/.hidden",
+        "plugins/__pycache__/cached",
+        "plugins/existing_extension/inside",
+        "<outside>",
+    ],
+)
+def test_create_destination_override_refuses_unusable_paths(
+    extension_root, capsys, tmp_path, destination
+):
+    project(directory=extension_root / "plugins" / "existing_extension")
+    if destination == "<outside>":
+        destination = str(tmp_path / "elsewhere")
+    code, result = invoke(
+        capsys=capsys,
+        arguments=["create", "plugin", "Custom", "--destination", destination],
+    )
+    assert code == 2 and result["ok"] is False
+    assert [path.name for path in extension_root.iterdir()] == ["plugins"]
+    assert [path.name for path in (extension_root / "plugins").iterdir()] == [
+        "existing_extension"
+    ]
+    assert not (tmp_path / "elsewhere").exists() and not (tmp_path / "escape").exists()
+
+
+# An extension placed at the category folder itself makes the default destination of
+# every later one of that kind a folder inside it, which discovery would never reach.
+def test_create_default_destination_inside_an_extension_is_refused(
+    extension_root, capsys
+):
+    assert (
+        run(argv=["extension", "create", "plugin", "Outer", "--destination", "plugins"])
+        == 0
+    )
+    capsys.readouterr()
+    code, result = invoke(capsys=capsys, arguments=["create", "plugin", "Inner"])
+    assert code == 2 and result["ok"] is False
+    assert "inside the extension plugins" in result["errors"][0]["message"]
+    assert not (extension_root / "plugins" / "inner").exists()
+
+
+def test_create_destination_override_refuses_an_existing_destination(
+    extension_root, capsys
+):
+    project(directory=extension_root / "mine" / "taken")
+    code, result = invoke(
+        capsys=capsys,
+        arguments=["create", "plugin", "Taken", "--destination", "mine/taken"],
+    )
+    assert code == 1 and result["ok"] is False
+    assert [path.name for path in (extension_root / "mine" / "taken").iterdir()] == [
+        "entry.py",
+        "manifest.json",
+    ]
+
+
 @pytest.mark.parametrize(
     "arguments",
     [
@@ -608,6 +824,182 @@ def test_install_type_resolution_matrix(
     assert result["ok"] is (exit_code == 0)
     if exit_code != 0:
         assert not extension_root.exists()
+
+
+def test_install_without_a_type_writes_the_type_it_is_given(
+    extension_root, tmp_path, capsys
+):
+    source = project(directory=tmp_path / "source", kind=None)
+    original = manifest(source)
+    assert "type" not in original
+    # Neither the manifest nor `--type` says the kind: the server needs one.
+    code, result = invoke(capsys=capsys, arguments=["install", str(source)])
+    assert code == 2 and not result["ok"] and "--type" in result["errors"][0]["message"]
+    assert not extension_root.exists()
+
+    code, result = invoke(
+        capsys=capsys, arguments=["install", str(source), "--type", "listener"]
+    )
+    assert code == 0 and result["ok"]
+    installed = extension_root / "listeners" / "source"
+    assert manifest(installed) == {**original, "type": "listener"}
+    assert (installed / "manifest.json").read_bytes().endswith(b"\n")
+    # The source is left as it was, and the copy is a valid extension of that kind.
+    assert manifest(source) == original
+    code, listed = invoke(capsys=capsys, arguments=["list"])
+    assert [
+        (v["identifier"], v["extension_type"], v["valid"]) for v in listed["result"]
+    ] == [("listeners/source", "listener", True)]
+
+
+def test_install_dry_run_reports_that_it_would_write_the_type(
+    extension_root, tmp_path, capsys
+):
+    typed = project(directory=tmp_path / "typed")
+    untyped = project(directory=tmp_path / "untyped", kind=None)
+    original = manifest(untyped)
+    for source, writes in ((typed, False), (untyped, True)):
+        code, result = invoke(
+            capsys=capsys,
+            arguments=["install", str(source), "--type", "plugin", "--dry-run"],
+        )
+        assert code == 0
+        assert result["result"]["plan"][0]["write_type"] is writes
+    assert manifest(untyped) == original and not extension_root.exists()
+
+
+def test_install_writes_the_type_into_an_invalid_manifest_only_when_allowed(
+    extension_root, tmp_path, capsys
+):
+    source = project(directory=tmp_path / "source", kind=None, extra={"unexpected": 1})
+    code, _result = invoke(
+        capsys=capsys, arguments=["install", str(source), "--type", "agent"]
+    )
+    assert code == 1 and not extension_root.exists()
+    code, _result = invoke(
+        capsys=capsys,
+        arguments=["install", str(source), "--type", "agent", "--allow-invalid"],
+    )
+    assert code == 0
+    assert manifest(extension_root / "agents" / "source")["type"] == "agent"
+    # A manifest that cannot be read cannot be given a type.
+    broken = project(directory=tmp_path / "broken", kind=None)
+    (broken / "manifest.json").write_text("not json", encoding="utf-8")
+    code, _result = invoke(
+        capsys=capsys,
+        arguments=["install", str(broken), "--type", "agent", "--allow-invalid"],
+    )
+    assert code == 1 and not (extension_root / "agents" / "broken").exists()
+
+
+def test_install_goes_to_the_category_folder_by_default(
+    extension_root, tmp_path, capsys
+):
+    source = project(directory=tmp_path / "source", kind="event-hook")
+    code, result = invoke(capsys=capsys, arguments=["install", str(source)])
+    assert code == 0
+    assert result["result"]["plan"][0]["identifier"] == "event_hooks/source"
+    assert result["result"]["plan"][0]["outside_category"] is False
+    assert manifest(extension_root / "event_hooks" / "source")["type"] == "event-hook"
+
+
+def test_install_destination_override(extension_root, tmp_path, capsys):
+    source = project(directory=tmp_path / "source", kind=None)
+    assert (
+        run(
+            argv=[
+                "extension",
+                "install",
+                str(source),
+                "--type",
+                "plugin",
+                "--destination",
+                "mine/installed",
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "Installed mine/installed." in out
+    assert "Note: mine/installed is outside the plugins/ folder" in out
+    assert manifest(extension_root / "mine" / "installed")["type"] == "plugin"
+    code, listed = invoke(capsys=capsys, arguments=["list"])
+    assert [(v["identifier"], v["extension_type"]) for v in listed["result"]] == [
+        ("mine/installed", "plugin")
+    ]
+    # Inside the category folder there is nothing to note.
+    typed = project(directory=tmp_path / "typed")
+    assert (
+        run(
+            argv=[
+                "extension",
+                "install",
+                str(typed),
+                "--destination",
+                "plugins/group/typed",
+            ]
+        )
+        == 0
+    )
+    assert "Note:" not in capsys.readouterr().out
+
+
+# With an override the source folder's name is not used, so it need not be a package name.
+def test_install_destination_override_ignores_the_source_folder_name(
+    extension_root, tmp_path, capsys
+):
+    source = project(directory=tmp_path / "my-plugin")
+    assert (
+        run(argv=["extension", "install", str(source), "--destination", "mine/custom"])
+        == 0
+    )
+    assert (extension_root / "mine" / "custom" / "manifest.json").exists()
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["--destination", "../escape"],
+        ["--destination", "<outside>"],
+        ["--destination", "plugins/bad-name"],
+        ["--destination", "mine/x", "--name", "y"],
+    ],
+)
+def test_install_destination_override_refuses_unusable_paths(
+    extension_root, tmp_path, capsys, flags
+):
+    source = project(directory=tmp_path / "source")
+    flags = [str(tmp_path / "elsewhere") if f == "<outside>" else f for f in flags]
+    code, result = invoke(capsys=capsys, arguments=["install", str(source), *flags])
+    assert code == 2 and result["ok"] is False
+    assert not extension_root.exists()
+    assert not (tmp_path / "elsewhere").exists() and not (tmp_path / "escape").exists()
+
+
+def test_install_destination_override_needs_a_single_extension_and_a_free_path(
+    extension_root, tmp_path, capsys
+):
+    source = tmp_path / "source"
+    project(directory=source / "a")
+    project(directory=source / "b")
+    code, _result = invoke(
+        capsys=capsys,
+        arguments=["install", str(source), "--all", "--destination", "mine/x"],
+    )
+    assert code == 2 and not extension_root.exists()
+    project(directory=extension_root / "mine" / "taken")
+    code, _result = invoke(
+        capsys=capsys,
+        arguments=[
+            "install",
+            str(source),
+            "--select",
+            "a",
+            "--destination",
+            "mine/taken",
+        ],
+    )
+    assert code == 1
 
 
 def test_install_batch_failure_preserves_success_and_cleans_staging(
