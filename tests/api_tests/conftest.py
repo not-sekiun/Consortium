@@ -159,8 +159,8 @@ def client(admin_client, operator_client, spectator_client, request):
 async def load_mock_listener_profiles(app, services: ServerServices):
     mock_root = pathlib.Path(__file__).parent / "mocks"
     for folder in ("mock_listener_1", "mock_listener_2"):
-        await services.listener_profiles_service.load_listener_profile_from_directory(
-            directory=mock_root / folder,
+        await services.extensions_service.load_extension_from_directory(
+            directory=mock_root / folder
         )
 
 
@@ -168,8 +168,8 @@ async def load_mock_listener_profiles(app, services: ServerServices):
 async def load_mock_agent_profiles(app, services: ServerServices):
     mock_root = pathlib.Path(__file__).parent / "mocks"
     for folder in ("mock_agent_1", "mock_agent_2"):
-        await services.agent_profiles_service.load_agent_profile_from_directory(
-            directory=mock_root / folder,
+        await services.extensions_service.load_extension_from_directory(
+            directory=mock_root / folder
         )
 
 

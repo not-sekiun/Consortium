@@ -307,7 +307,9 @@ async def test_plugin_database_is_bound_automatically(tmp_path, binding):
         ).found
     else:
         plugin = Plugin()
-        await services.plugins_service.load_plugin(plugin=plugin)
+        await services.extensions_service.load_extension(
+            loaded=plugin, kind=services.plugin_kind
+        )
 
     facade = plugin.database
     assert isinstance(facade, PluginDatabaseService)

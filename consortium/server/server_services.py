@@ -118,6 +118,12 @@ class ServerServices:
     plugins_service: PluginsService
     # Only here, not in `ExtensionServices`: an extension must not load or unload others.
     extensions_service: ExtensionsService
+    # The kinds `extensions_service` was built with, for its calls that take the kind of
+    # what they load (`load_extension` of an already-instantiated extension).
+    plugin_kind: PluginKind
+    event_hook_kind: EventHookKind
+    agent_profile_kind: AgentProfileKind
+    listener_profile_kind: ListenerProfileKind
 
     def to_extension_services(self) -> ExtensionServices:
         return ExtensionServices(
@@ -242,7 +248,6 @@ def build_server_services(
         events_service=events_service,
         extension_registry=extension_registry,
         event_hook_kind=event_hook_kind,
-        extensions_service=extensions_service,
     )
 
     c2_types_service = C2TypesService(
@@ -253,7 +258,6 @@ def build_server_services(
     agent_profiles_service = AgentProfilesService(
         extension_registry=extension_registry,
         agent_profile_kind=agent_profile_kind,
-        extensions_service=extensions_service,
     )
     agent_templates_service = AgentTemplatesService(
         agent_profiles_service=agent_profiles_service,
@@ -265,7 +269,6 @@ def build_server_services(
     listener_profiles_service = ListenerProfilesService(
         extension_registry=extension_registry,
         listener_profile_kind=listener_profile_kind,
-        extensions_service=extensions_service,
     )
     listener_templates_service = ListenerTemplatesService(
         listener_profiles_service=listener_profiles_service,
@@ -319,7 +322,6 @@ def build_server_services(
     plugins_service = PluginsService(
         extension_registry=extension_registry,
         plugin_kind=plugin_kind,
-        extensions_service=extensions_service,
     )
 
     server_services = ServerServices(
@@ -355,6 +357,10 @@ def build_server_services(
         artifacts_repository_service=artifacts_repository_service,
         plugins_service=plugins_service,
         extensions_service=extensions_service,
+        plugin_kind=plugin_kind,
+        event_hook_kind=event_hook_kind,
+        agent_profile_kind=agent_profile_kind,
+        listener_profile_kind=listener_profile_kind,
     )
     extension_services = server_services.to_extension_services()
     return server_services

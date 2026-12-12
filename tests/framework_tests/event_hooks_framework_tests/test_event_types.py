@@ -70,6 +70,16 @@ def test_an_unloaded_hook_has_a_read_only_empty_view(events_service, declared):
         hook.subscribed_event_types = {EventType.PAYLOAD_CREATED}
 
 
+# A hook with no services bound yet (instantiated, not loaded by the server) cannot read
+# its subscriptions and says so, but its repr, which lists them, still works.
+def test_a_hook_without_services_refuses_subscriptions_but_has_a_repr():
+    hook = _make_event_hook_class({"START_SERVER"})()
+
+    with pytest.raises(RuntimeError, match="Services have not been bound to EventHook"):
+        _ = hook.subscribed_event_types
+    assert "subscribed_event_types='unbound'" in repr(hook)
+
+
 # Subscribing accepts an EventType or its name and is idempotent; unsubscribing from a
 # type the hook does not handle is a no-op.
 def test_runtime_subscriptions_update_the_view(events_service):

@@ -319,8 +319,12 @@ async def test_events_emitted_during_shutdown_arrive_before_teardown(
         steps, emit_on_teardown=lambda: emit_in_background(EventType.LISTENER_REMOVED)
     )
     event_hook = _SteppedEventHook(steps)
-    await services.plugins_service.load_plugin(plugin=plugin)
-    await services.event_hooks_service.load_event_hook(event_hook=event_hook)
+    await services.extensions_service.load_extension(
+        loaded=plugin, kind=services.plugin_kind
+    )
+    await services.extensions_service.load_extension(
+        loaded=event_hook, kind=services.event_hook_kind
+    )
     events_service.register_event_handler_to_event_type(
         event_type=EventType.LISTENER_STOPPED,
         event_handler=lambda event: steps.append(f"plugin got {event.event_type}"),
@@ -369,9 +373,11 @@ async def test_a_hung_event_handler_delays_shutdown_once(server, monkeypatch):
         services.events_service.trigger_event(event_type=EventType.LISTENER_STOPPED)
     )
     steps = []
-    await services.plugins_service.load_plugin(plugin=_SteppedPlugin(steps))
-    await services.event_hooks_service.load_event_hook(
-        event_hook=_SteppedEventHook(steps)
+    await services.extensions_service.load_extension(
+        loaded=_SteppedPlugin(steps), kind=services.plugin_kind
+    )
+    await services.extensions_service.load_extension(
+        loaded=_SteppedEventHook(steps), kind=services.event_hook_kind
     )
 
     try:
@@ -406,7 +412,9 @@ class _ParkedPlugin(BasePlugin):
 async def test_shutdown_stops_a_plugin_whose_run_loop_has_not_begun(server):
     server, services = server
     plugin = _ParkedPlugin()
-    await services.plugins_service.load_plugin(plugin=plugin)
+    await services.extensions_service.load_extension(
+        loaded=plugin, kind=services.plugin_kind
+    )
     # `start` returns as soon as the run loop is scheduled, before it reaches RUNNING.
     await plugin.start()
     assert plugin.status.state == State.STARTED
@@ -479,7 +487,9 @@ async def test_a_start_that_hangs_does_not_stall_shutdown(server, monkeypatch):
             await release.wait()
 
     plugin = _HangingPlugin()
-    await services.plugins_service.load_plugin(plugin=plugin)
+    await services.extensions_service.load_extension(
+        loaded=plugin, kind=services.plugin_kind
+    )
     start = asyncio.create_task(plugin.start())
     await asyncio.sleep(0)
     assert plugin.status.state == State.STARTED

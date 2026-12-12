@@ -60,8 +60,7 @@ class DiscoveryResult:
 # Loads, unloads, reloads, starts and shuts down extensions of every kind in one
 # registry. It is the only thing that loads or unloads extensions: the per-kind services
 # are views over the same registry (it is built outside and passed in, so they can share
-# it), and their load, unload and reload methods are temporary delegates to this
-# service. What differs per kind comes from the `ExtensionKind`s it is built with.
+# it). What differs per kind comes from the `ExtensionKind`s it is built with.
 #
 # The order of `kinds` is the kinds' priority, and it matters: extensions that are
 # independent of each other load in that order, and shut down in the reverse of it. The

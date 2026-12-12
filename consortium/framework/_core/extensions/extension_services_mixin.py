@@ -15,8 +15,10 @@ class ExtensionServicesMixin:
     @property
     def services(self) -> ExtensionServices:
         if self._services is None:
+            # Not `{self!r}`: a repr may read `.services` itself (an event hook's lists
+            # its subscribed event types), which would recurse.
             raise RuntimeError(
-                f"Services have not been bound to {self!r}. Extensions must be "
+                f"Services have not been bound to {type(self).__name__}. Extensions must be "
                 "loaded or created through the server before accessing `.services`."
             )
         return self._services
