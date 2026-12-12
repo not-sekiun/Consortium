@@ -1,5 +1,4 @@
 import re
-from dataclasses import dataclass
 from typing import Any
 
 from packaging import requirements, specifiers, version
@@ -18,35 +17,6 @@ from consortium.framework._core.utils import (
     resolve_extension_filepath,
     resolve_validation_error_parameter,
 )
-
-
-# A per-domain set of the configuration exception classes raised while validating extension
-# metadata. `_validate_metadata` raises from this set (via cls._extension_metadata_exceptions
-# .<slot>) so a domain (plugins, event hooks, agent templates, listener templates) can surface
-# its own framework exception types directly, without a base class catching the generic error
-# and remapping it into a domain error.
-#
-# Every slot defaults to the generic extension framework exception, so a domain that does not
-# override a slot transparently raises the generic type. A domain opts in by constructing an
-# ExtensionMetadataExceptions with the slots it wants replaced by its own subclasses.
-@dataclass(frozen=True)
-class ExtensionMetadataExceptions:
-    missing_configuration_parameter: type[
-        MissingExtensionConfigurationParameterError
-    ] = MissingExtensionConfigurationParameterError
-    invalid_configuration_parameter_type: type[
-        InvalidExtensionConfigurationParameterTypeError
-    ] = InvalidExtensionConfigurationParameterTypeError
-    empty_label: type[EmptyExtensionLabelError] = EmptyExtensionLabelError
-    invalid_label: type[InvalidExtensionLabelError] = InvalidExtensionLabelError
-    invalid_version: type[InvalidExtensionVersionError] = InvalidExtensionVersionError
-    invalid_framework_version_specifier: type[InvalidFrameworkVersionSpecifierError] = (
-        InvalidFrameworkVersionSpecifierError
-    )
-    invalid_dependency_version_specifier: type[
-        InvalidExtensionDependencyVersionSpecifierError
-    ] = InvalidExtensionDependencyVersionSpecifierError
-
 
 # ASCII letters, digits, ".", "_" and "-", starting and ending with a letter or digit. This
 # is the grammar of a PEP 508 distribution name, so every label can be named in another
@@ -94,12 +64,6 @@ class ExtensionMetadataModel(BaseModel):
 
 class ExtensionMetadata:
     _extension_metadata_model = ExtensionMetadataModel
-    # The set of configuration exceptions raised while validating this extension's metadata.
-    # Defaults to the generic extension framework exceptions; a domain base class overrides
-    # slots with its own subclasses so domain errors are raised directly instead of being
-    # remapped by the base class.
-    _extension_metadata_exceptions = ExtensionMetadataExceptions()
-
     label: str
     name: str | None = None
     description: str = ""
@@ -139,7 +103,7 @@ class ExtensionMetadata:
         # Check all attributes exist
         for attr in expected_attrs_and_types_map.keys():
             if not hasattr(cls, attr):
-                raise cls._extension_metadata_exceptions.missing_configuration_parameter(
+                raise MissingExtensionConfigurationParameterError(
                     extension_str=extension_str,
                     parameter_name=attr,
                 )
@@ -161,7 +125,7 @@ class ExtensionMetadata:
                 parameter_types=expected_attrs_and_types_map,
                 fallback_parameter_name=next(iter(metadata_fields), "label"),
             )
-            raise cls._extension_metadata_exceptions.invalid_configuration_parameter_type(
+            raise InvalidExtensionConfigurationParameterTypeError(
                 extension_str=extension_str,
                 parameter_name=parameter_name,
                 parameter_type=parameter_type,
@@ -169,11 +133,11 @@ class ExtensionMetadata:
 
         # Perform semantic checking of specific attributes and reassign as needed
         if not cls.label:
-            raise cls._extension_metadata_exceptions.empty_label(
+            raise EmptyExtensionLabelError(
                 extension_filepath=resolve_extension_filepath(cls),
             )
         if not is_valid_extension_label(cls.label):
-            raise cls._extension_metadata_exceptions.invalid_label(
+            raise InvalidExtensionLabelError(
                 extension_filepath=resolve_extension_filepath(cls),
                 label=cls.label,
             )
@@ -184,7 +148,7 @@ class ExtensionMetadata:
                 version.Version(declared_version) if declared_version else None
             )
         except version.InvalidVersion:
-            raise cls._extension_metadata_exceptions.invalid_version(
+            raise InvalidExtensionVersionError(
                 extension_str=cls.label,
                 version=declared_version,
             ) from None
@@ -196,7 +160,7 @@ class ExtensionMetadata:
                 else None
             )
         except specifiers.InvalidSpecifier:
-            raise cls._extension_metadata_exceptions.invalid_framework_version_specifier(
+            raise InvalidFrameworkVersionSpecifierError(
                 framework_version_specifier=declared_framework_version,
                 extension_str=cls.label,
             ) from None
@@ -218,7 +182,7 @@ class ExtensionMetadata:
                 or dependency.marker is not None
                 or dependency.url is not None
             ):
-                raise cls._extension_metadata_exceptions.invalid_dependency_version_specifier(
+                raise InvalidExtensionDependencyVersionSpecifierError(
                     extension_str=cls.label,
                     invalid_dependency_entry=entry,
                 ) from None

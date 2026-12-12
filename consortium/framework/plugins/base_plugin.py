@@ -10,18 +10,10 @@ from consortium.framework._core.event_logging.event_log import EventLog
 from consortium.framework._core.event_logging.event_logger import EventLogger
 from consortium.framework._core.extensions import (
     ExtensionMetadata,
-    ExtensionMetadataExceptions,
     ExtensionMetadataModel,
     ExtensionServicesMixin,
 )
 from consortium.framework._core.framework_exceptions.plugins_framework_exceptions import (
-    EmptyPluginLabelError,
-    InvalidFrameworkVersionSpecifierError,
-    InvalidPluginConfigurationParameterTypeError,
-    InvalidPluginDependencyVersionSpecifierError,
-    InvalidPluginLabelError,
-    InvalidPluginVersionError,
-    MissingPluginConfigurationParameterError,
     PluginAlreadyRunningError,
     PluginFatalError,
     PluginNotRunningError,
@@ -85,17 +77,6 @@ class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, RunnableLifeCycle):
     _database_service = None
 
     _extension_metadata_model = _PluginMetadataModel
-    # Raise plugin framework exceptions directly from the shared metadata validation instead
-    # of raising generic extension exceptions and remapping them in __init_subclass__.
-    _extension_metadata_exceptions = ExtensionMetadataExceptions(
-        missing_configuration_parameter=MissingPluginConfigurationParameterError,
-        invalid_configuration_parameter_type=InvalidPluginConfigurationParameterTypeError,
-        empty_label=EmptyPluginLabelError,
-        invalid_label=InvalidPluginLabelError,
-        invalid_version=InvalidPluginVersionError,
-        invalid_framework_version_specifier=InvalidFrameworkVersionSpecifierError,
-        invalid_dependency_version_specifier=InvalidPluginDependencyVersionSpecifierError,
-    )
     # Raise plugin errors directly from the shared lifecycle instead of raising generic
     # runnable errors and remapping them here, which would format the message twice.
     _runnable_life_cycle_exceptions = RunnableLifeCycleExceptions(

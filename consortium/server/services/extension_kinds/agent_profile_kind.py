@@ -10,6 +10,9 @@ from consortium.framework._core.framework_exceptions.agent_generators_framework_
 from consortium.framework._core.framework_exceptions.agent_templates_framework_exceptions import (
     AgentTemplatesFrameworkError,
 )
+from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+    ExtensionConfigurationError,
+)
 from consortium.framework.agents.base_agent_template import BaseAgentTemplate
 from consortium.framework.agents.base_agent_type import BaseAgentType
 from consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions import (
@@ -31,7 +34,10 @@ class AgentProfileKind(ExtensionKind[BaseAgentTemplate, AgentProfile]):
     framework_error = (
         AgentTemplatesFrameworkError,
         AgentGeneratorsFrameworkError,
+        # `ExtensionConfigurationError` is every kind's metadata error (a bad label, version,
+        # ...), which no kind-specific base covers.
         AgentCapabilitiesFrameworkError,
+        ExtensionConfigurationError,
     )
     # What the registry raises when no extension of this kind has the ID asked for.
     not_found = AgentProfileNotFoundError

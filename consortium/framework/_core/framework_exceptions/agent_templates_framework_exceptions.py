@@ -1,15 +1,8 @@
 from typing import Any
 
 from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
-    EmptyExtensionLabelError,
     ExtensionConfigurationError,
     ExtensionsFrameworkError,
-    InvalidExtensionConfigurationParameterTypeError,
-    InvalidExtensionDependencyVersionSpecifierError,
-    InvalidExtensionLabelError,
-    InvalidExtensionVersionError,
-    InvalidFrameworkVersionSpecifierError,
-    MissingExtensionConfigurationParameterError,
 )
 
 
@@ -23,98 +16,9 @@ class AgentTemplatesFrameworkError(
     _EXTENSION_TYPE = "agent template"
 
 
-class AgentTemplateConfigurationError(
-    ExtensionConfigurationError,
-    AgentTemplatesFrameworkError,
+class DuplicateAgentTemplateOptionNameError(
+    ExtensionConfigurationError, AgentTemplatesFrameworkError
 ):
-    """Base exception for all errors that occur during the configuration of a particular
-    agent template.
-    """
-
-    code = "AGENT_TEMPLATE_CONFIGURATION_ERROR"
-
-
-class InvalidAgentTemplateConfigurationParameterTypeError(
-    InvalidExtensionConfigurationParameterTypeError,
-    AgentTemplateConfigurationError,
-):
-    """Raised when an agent template's configuration parameter is not of the expected
-    type during agent template configuration.
-    """
-
-    code = "INVALID_AGENT_TEMPLATE_CONFIGURATION_PARAMETER_TYPE_ERROR"
-
-
-class MissingAgentTemplateConfigurationParameterError(
-    MissingExtensionConfigurationParameterError,
-    AgentTemplateConfigurationError,
-):
-    """Raised when a required parameter is not declared in an agent template's definition
-    during agent template configuration.
-    """
-
-    code = "MISSING_AGENT_TEMPLATE_CONFIGURATION_PARAMETER_ERROR"
-
-
-class EmptyAgentTemplateLabelError(
-    EmptyExtensionLabelError,
-    AgentTemplateConfigurationError,
-):
-    """Raised when an empty label is provided in an agent template's definition during
-    agent template configuration.
-    """
-
-    code = "EMPTY_AGENT_TEMPLATE_LABEL_ERROR"
-
-
-class InvalidAgentTemplateLabelError(
-    InvalidExtensionLabelError,
-    AgentTemplateConfigurationError,
-):
-    """Raised when the label provided in an agent template's definition is not a valid label
-    during agent template configuration.
-    """
-
-    code = "INVALID_AGENT_TEMPLATE_LABEL_ERROR"
-
-
-class InvalidAgentTemplateVersionError(
-    InvalidExtensionVersionError,
-    AgentTemplateConfigurationError,
-):
-    """Raised when the agent template version string provided in an agent template's
-    definition is not a valid version string according to PEP 440 during agent template
-    configuration.
-    """
-
-    code = "INVALID_AGENT_TEMPLATE_VERSION_ERROR"
-
-
-class InvalidFrameworkVersionSpecifierError(
-    InvalidFrameworkVersionSpecifierError,
-    AgentTemplateConfigurationError,
-):
-    """Raised when the framework version specifier string provided in an agent template's
-    definition is not a valid version specifier string as defined in PEP 440 during
-    agent template configuration.
-    """
-
-    code = "INVALID_FRAMEWORK_VERSION_SPECIFIER_ERROR"
-
-
-class InvalidAgentTemplateDependencyVersionSpecifierError(
-    InvalidExtensionDependencyVersionSpecifierError,
-    AgentTemplateConfigurationError,
-):
-    """Raised when an agent template dependency version specifier string provided in an
-    agent template's definition is not a valid version specifier string as defined in
-    PEP 440 during agent template configuration.
-    """
-
-    code = "INVALID_AGENT_TEMPLATE_DEPENDENCY_VERSION_SPECIFIER_ERROR"
-
-
-class DuplicateAgentTemplateOptionNameError(AgentTemplateConfigurationError):
     """Raised when duplicate option names are provided in an agent template's definition
     during agent template configuration.
     """

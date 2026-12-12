@@ -6,6 +6,9 @@ import packaging.requirements as requirements
 import packaging.version as pv
 import pytest
 
+from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+    InvalidExtensionLabelError,
+)
 from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
     ConflictingExtensionLabelError,
     ExtensionDependencyCycleError,
@@ -25,7 +28,13 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     InvalidExtensionPyProjectFileTOMLError,
     ThirdPartyDependencyNotFoundError,
 )
+from consortium.server.services.extension_kinds.agent_profile_kind import (
+    AgentProfileKind,
+)
 from consortium.server.services.extension_kinds.event_hook_kind import EventHookKind
+from consortium.server.services.extension_kinds.listener_profile_kind import (
+    ListenerProfileKind,
+)
 from consortium.server.services.extension_kinds.plugin_kind import PluginKind
 from consortium.server.services.extension_loader_services.extension_loader_service import (
     ExtensionLoaderService,
@@ -164,6 +173,35 @@ def test_disabled_event_hook_returns_none(event_hook_loader):
         _MOCK_EVENT_HOOKS / "mock_event_hook_disabled"
     )
     assert result is None
+
+
+# --- Metadata errors pass through for every kind ---
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [PluginKind, EventHookKind, AgentProfileKind, ListenerProfileKind],
+)
+def test_a_metadata_error_passes_through_the_loader_for_every_kind(kind):
+    # A bad label raised while an extension's class is defined is the extension author's
+    # mistake and must reach them as is, not wrapped as an internal error.
+    assert issubclass(InvalidExtensionLabelError, kind.framework_error)
+
+
+@pytest.mark.parametrize(
+    ("loader_fixture", "directory"),
+    [
+        ("plugin_loader", _MOCK_PLUGINS / "mock_plugin_bad_label"),
+        ("event_hook_loader", _MOCK_EVENT_HOOKS / "mock_event_hook_bad_label"),
+    ],
+    ids=["plugin", "event hook"],
+)
+def test_an_extension_with_an_invalid_label_is_reported_as_such_not_as_internal(
+    request, loader_fixture, directory
+):
+    loader = request.getfixturevalue(loader_fixture)
+    with pytest.raises(InvalidExtensionLabelError):
+        loader.get_extension_from_directory(directory)
 
 
 # --- resolve_extension_load_order ---

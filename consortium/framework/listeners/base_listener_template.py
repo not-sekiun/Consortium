@@ -10,22 +10,17 @@ from pydantic import ConfigDict, JsonValue
 
 from consortium.framework._core.extensions import (
     ExtensionMetadata,
-    ExtensionMetadataExceptions,
     ExtensionMetadataModel,
     ExtensionServicesMixin,
 )
+from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+    InvalidExtensionConfigurationParameterTypeError,
+)
 from consortium.framework._core.framework_exceptions.listener_templates_framework_exceptions import (
     DuplicateListenerTemplateOptionNameError,
-    EmptyListenerTemplateLabelError,
-    InvalidFrameworkVersionSpecifierError,
-    InvalidListenerTemplateConfigurationParameterTypeError,
-    InvalidListenerTemplateDependencyVersionSpecifierError,
-    InvalidListenerTemplateLabelError,
-    InvalidListenerTemplateVersionError,
     ListenerTemplateOptionNotFoundError,
     ListenerTemplateOptionValueValidationError,
     ListenerTemplateValidatingFunctionError,
-    MissingListenerTemplateConfigurationParameterError,
     MissingRequiredListenerTemplateOptionError,
 )
 from consortium.framework._core.framework_exceptions.options_framework_exceptions import (
@@ -92,18 +87,6 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
     """
 
     _extension_metadata_model = _ListenerTemplateMetadataModel
-    # Raise listener template framework exceptions directly from the shared metadata
-    # validation instead of raising generic extension exceptions and remapping them in
-    # __init_subclass__.
-    _extension_metadata_exceptions = ExtensionMetadataExceptions(
-        missing_configuration_parameter=MissingListenerTemplateConfigurationParameterError,
-        invalid_configuration_parameter_type=InvalidListenerTemplateConfigurationParameterTypeError,
-        empty_label=EmptyListenerTemplateLabelError,
-        invalid_label=InvalidListenerTemplateLabelError,
-        invalid_version=InvalidListenerTemplateVersionError,
-        invalid_framework_version_specifier=InvalidFrameworkVersionSpecifierError,
-        invalid_dependency_version_specifier=InvalidListenerTemplateDependencyVersionSpecifierError,
-    )
 
     listener: type[BaseListener]
     listener_type: type[BaseListenerType]
@@ -134,7 +117,7 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
         if cls.validating_function:
             function_signature = signature(cls.validating_function)
             if len(function_signature.parameters) != 1:
-                raise InvalidListenerTemplateConfigurationParameterTypeError(
+                raise InvalidExtensionConfigurationParameterTypeError(
                     extension_str=cls.name,
                     parameter_name="validating_function",
                     parameter_type=get_type_hints(cls)["validating_function"],
