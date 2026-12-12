@@ -5,6 +5,7 @@ import subprocess
 from dataclasses import dataclass
 
 from consortium.cli.operations.installation import (
+    resolve_destination,
     stage_and_place_directory,
     validate_destination_name,
 )
@@ -41,6 +42,8 @@ class ScaffoldResult:
     destination: pathlib.Path
     files: list[str]
     dry_run: bool
+    # The destination is not in the type's category folder.
+    outside_category: bool = False
 
 
 def default_compatible_framework_version(release_json_file: pathlib.Path) -> str:
@@ -96,6 +99,7 @@ def create_extension(
     dependencies: list[str] | None = None,
     autostart: bool = False,
     event_types: list[str] | None = None,
+    destination_override: str | None = None,
     dry_run: bool = False,
 ) -> ScaffoldResult:
     if extension_type not in EXTENSION_DIRECTORIES:
@@ -124,7 +128,12 @@ def create_extension(
             "ASCII letters, digits, '.', '_' and '-', and must start and end with a "
             "letter or digit. Pass --label to choose one."
         )
-    destination = extensions_directory / category / folder
+    destination, outside_category = resolve_destination(
+        extensions_directory=extensions_directory,
+        extension_type=extension_type,
+        folder=folder,
+        destination=destination_override,
+    )
     if not destination.parent.resolve().is_relative_to(extensions_directory.resolve()):
         raise CLIOperationError(
             f"Destination escapes extensions directory: {destination}"
@@ -166,10 +175,11 @@ def create_extension(
             },
         )
     result = ScaffoldResult(
-        identifier=f"{category}/{folder}",
+        identifier=destination.relative_to(extensions_directory).as_posix(),
         destination=destination,
         files=sorted([*files, "manifest.json"]),
         dry_run=dry_run,
+        outside_category=outside_category,
     )
     if dry_run:
         return result

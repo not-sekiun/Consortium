@@ -180,15 +180,11 @@ def test_typed_extension_loads(
     assert extension.label == f"consortium.tests.services.{mock_name}"
 
 
-@pytest.mark.parametrize("typed", [False, True], ids=["legacy", "typed"])
 @pytest.mark.parametrize("enabled", [False, True], ids=["disabled", "enabled"])
-def test_syncer_discovers_compatible_manifests(
-    extension_case, tmp_path, typed, enabled
-):
+def test_syncer_discovers_typed_manifests(extension_case, tmp_path, enabled):
     category, extension_type, _, _ = extension_case
     manifest = {"entry_point": "module:Extension", "enabled": enabled}
-    if typed:
-        manifest["type"] = extension_type
+    manifest["type"] = extension_type
     member = _write_sync_extension(
         tmp_path=tmp_path, category=category, manifest=manifest
     )
@@ -200,19 +196,10 @@ def test_syncer_discovers_compatible_manifests(
     assert failures == []
 
 
-def test_syncer_rejects_conflicting_and_invalid_manifests(extension_case, tmp_path):
+def test_syncer_rejects_invalid_and_typeless_manifests(extension_case, tmp_path):
     category, expected_type, _, _ = extension_case
-    conflicting_type = _PUBLIC_TYPES[(_PUBLIC_TYPES.index(expected_type) + 1) % 4]
 
     for subdir, manifest in (
-        (
-            "conflict",
-            {
-                "entry_point": "module:Extension",
-                "enabled": True,
-                "type": conflicting_type,
-            },
-        ),
         (
             "invalid",
             {
@@ -221,6 +208,10 @@ def test_syncer_rejects_conflicting_and_invalid_manifests(extension_case, tmp_pa
                 "type": expected_type,
             },
         ),
+        # The server will not load an extension without a type, so its dependencies
+        # are not installed either, whether it is enabled or not.
+        ("typeless", {"entry_point": "module:Extension", "enabled": True}),
+        ("typeless_disabled", {"entry_point": "module:Extension", "enabled": False}),
     ):
         root = tmp_path / subdir
         member = _write_sync_extension(
@@ -232,29 +223,33 @@ def test_syncer_rejects_conflicting_and_invalid_manifests(extension_case, tmp_pa
         assert members == {}
         assert len(failures) == 1
         assert failures[0].member == member
+    assert "'type' field is required" in failures[0].detail
 
 
-def test_syncer_handles_unknown_category_valid_and_invalid_manifests(tmp_path):
-    valid_root = tmp_path / "valid"
+@pytest.mark.parametrize("category", ["other", "a/b", "agents", "plugins", ""])
+def test_syncer_finds_extensions_in_any_folder_by_manifest_type(tmp_path, category):
+    # The folder is a convention: a `type` that differs from the category folder is
+    # fine, and an extension outside every category folder is found too.
     member = _write_sync_extension(
-        tmp_path=valid_root,
-        category="other",
+        tmp_path=tmp_path,
+        category=category,
         manifest={"entry_point": "module:Extension", "enabled": True, "type": "plugin"},
     )
     members, failures = syncer._discover_extensions(
-        extensions_path=valid_root / "extensions", consortium_root_path=valid_root
+        extensions_path=tmp_path / "extensions", consortium_root_path=tmp_path
     )
     assert members == {"test-extension": member}
     assert failures == []
 
-    invalid_root = tmp_path / "invalid"
+
+def test_syncer_rejects_an_unknown_type(tmp_path):
     _write_sync_extension(
-        tmp_path=invalid_root,
+        tmp_path=tmp_path,
         category="other",
         manifest={"entry_point": "module:Extension", "enabled": True, "type": "bad"},
     )
     members, failures = syncer._discover_extensions(
-        extensions_path=invalid_root / "extensions", consortium_root_path=invalid_root
+        extensions_path=tmp_path / "extensions", consortium_root_path=tmp_path
     )
     assert members == {}
     assert len(failures) == 1

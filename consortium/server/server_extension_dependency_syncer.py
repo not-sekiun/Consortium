@@ -19,14 +19,8 @@ from rich.panel import Panel
 from rich.text import Text
 from tomlkit.exceptions import ParseError
 
-from consortium.server.extension_discovery import (
-    EXTENSION_DIRECTORIES,
-    find_extension_manifests,
-)
-from consortium.server.models.extension_models import (
-    ExtensionManifestModel,
-    ExtensionType,
-)
+from consortium.server.extension_discovery import find_extension_manifests
+from consortium.server.models.extension_models import ExtensionManifestModel
 from consortium.server.utils import format_validation_error
 
 _console = Console(emoji=False)
@@ -43,11 +37,6 @@ _ATTRIBUTABLE_UV_ERROR_MARKERS = (
     "is missing a `pyproject.toml`",
     "are both named",  # duplicate package name error
 )
-
-_EXTENSION_TYPES_BY_DIRECTORY: dict[str, ExtensionType] = {
-    directory: extension_type
-    for extension_type, directory in EXTENSION_DIRECTORIES.items()
-}
 
 _MAX_FAILURE_DETAIL_CHARS = 1200
 
@@ -135,9 +124,11 @@ def _truncate_detail(detail: str) -> str:
 def _load_extension_manifest(
     manifest_path: pathlib.Path,
     member: str,
-    expected_extension_type: ExtensionType | None = None,
 ) -> ExtensionManifestModel | _ExtensionSyncFailure:
     """Read and validate an extension's manifest.json.
+
+    A manifest without a `type` is a failure, as the server will not load that extension.
+    The folder an extension is in does not matter.
 
     Returns the parsed manifest on success or an `_ExtensionSyncFailure` describing
     what is wrong with it.
@@ -161,17 +152,13 @@ def _load_extension_manifest(
             detail=format_validation_error(exc),
         )
 
-    if (
-        expected_extension_type is not None
-        and manifest.type is not None
-        and manifest.type != expected_extension_type
-    ):
+    if manifest.type is None:
         return _ExtensionSyncFailure(
             member=member,
             reason="Invalid manifest.json",
             detail=(
-                f"Extension type '{manifest.type}' does not match directory "
-                f"type '{expected_extension_type}'"
+                "The 'type' field is required, to tell what kind of extension this "
+                "is, and the server will not load an extension without it"
             ),
         )
 
@@ -248,12 +235,7 @@ def _discover_extensions(
         extension_dir = manifest_path.parent
         member = extension_dir.relative_to(consortium_root_path).as_posix()
 
-        category = manifest_path.relative_to(extensions_path).parts[0]
-        manifest = _load_extension_manifest(
-            manifest_path=manifest_path,
-            member=member,
-            expected_extension_type=_EXTENSION_TYPES_BY_DIRECTORY.get(category),
-        )
+        manifest = _load_extension_manifest(manifest_path=manifest_path, member=member)
         if isinstance(manifest, _ExtensionSyncFailure):
             failures.append(manifest)
             continue

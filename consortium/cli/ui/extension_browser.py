@@ -9,6 +9,7 @@ from consortium.cli.commands import extension as command
 from consortium.cli.commands.common import CLIArgumentParser, json_value
 from consortium.cli.context import CLIContext
 from consortium.cli.operations import extensions
+from consortium.cli.operations.installation import outside_category_note
 from consortium.cli.output import (
     EXIT_CANCELLED,
     EXIT_OK,
@@ -62,6 +63,12 @@ def _wizard(context: CLIContext, action: str) -> None:
         return
     if action == "create":
         print(f"Created {result.identifier} at {result.destination}.")
+        if result.outside_category:
+            print(
+                outside_category_note(
+                    identifier=result.identifier, extension_type=arguments.type
+                )
+            )
         hint = ["create", arguments.type, arguments.name]
         for option in (
             "label",
@@ -80,6 +87,8 @@ def _wizard(context: CLIContext, action: str) -> None:
             hint.append("--autostart")
         for event_type in arguments.event_type:
             hint.extend(["--event-type", event_type])
+        if arguments.destination is not None:
+            hint.extend(["--destination", arguments.destination])
         _tip(arguments=hint)
     else:
         command.render_result(arguments=arguments, result=result)
@@ -91,9 +100,11 @@ def _wizard(context: CLIContext, action: str) -> None:
                 plan.source,
                 "--type",
                 plan.extension_type,
-                "--name",
-                plan.destination.name,
             ]
+            if arguments.destination is not None:
+                hint.extend(["--destination", arguments.destination])
+            else:
+                hint.extend(["--name", plan.destination.name])
             if arguments.ref is not None:
                 hint.extend(["--ref", arguments.ref])
             if arguments.allow_invalid:
@@ -109,7 +120,7 @@ def _open_extension(context: CLIContext, identifier: str) -> None:
     item = details.extension
     lines = [
         f"Identifier: {item.identifier}",
-        f"Type: {item.extension_type}",
+        f"Type: {item.extension_type or 'unknown'}",
         f"Manifest enabled: {item.enabled}",
         f"Entry point: {item.entry_point or 'unavailable'}",
         f"Location: {item.directory}",
@@ -191,11 +202,11 @@ def run_extension_browser(
         items = [
             widgets.BrowserItem(
                 id=item.identifier,
-                label=f"{item.identifier}  {item.extension_type}  manifest: "
+                label=f"{item.identifier}  {item.extension_type or 'unknown'}  manifest: "
                 + extension_status_badge(enabled=bool(item.enabled), valid=item.valid)[
                     1
                 ],
-                category=item.extension_type,
+                category=item.extension_type or "",
             )
             for item in discovered
         ]

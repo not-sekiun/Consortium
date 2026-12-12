@@ -22,11 +22,17 @@ Types are written `plugin`, `event-hook`, `listener` and `agent`.
 
 ## How extensions are discovered
 
-Each type directory (`plugins/`, `event_hooks/`, `listeners/`, `agents/`) is searched
-recursively for `manifest.json` files. A manifest needs `entry_point` and `enabled`, and may
-declare its type with an optional `"type"` field. A manifest without `"type"` takes its type
-from the directory it is in, so older manifests keep working. A manifest whose `"type"`
-contradicts its directory is invalid.
+The whole `consortium/extensions/` directory is searched recursively for `manifest.json`
+files, whatever folders they are in, with the same rules the server uses: a directory that
+holds a manifest is an extension, and manifests nested inside it are not separate extensions;
+hidden directories, `__pycache__` and symlinks are skipped. The extension's type is the
+`"type"` field of its manifest (`plugin`, `event-hook`, `listener` or `agent`), which is
+required: the server will not load an extension without one, so `list` and `show` report a
+manifest with no `"type"`, or an unknown one, as **invalid** and say why.
+
+The folders (`plugins/`, `event_hooks/`, `listeners/`, `agents/`) are a convention that
+`create` and `install` follow by default. They are never enforced: an extension in another
+folder works, and a type that differs from the folder it is in is not an error.
 
 Manifests that cannot be parsed or fail validation are listed with the state **invalid**
 rather than hidden, so you can find and fix or uninstall them.
@@ -66,7 +72,8 @@ uv run consortium.py extension create <type> <name> [options] [--dry-run] [--jso
 uv run consortium.py extension create --interactive
 ```
 
-`create` scaffolds a ready-to-edit project in `consortium/extensions/<type directory>/<folder>/`.
+`create` scaffolds a ready-to-edit project in `consortium/extensions/<type directory>/<folder>/`
+(or at `--destination`).
 The folder name is derived from `<name>`: runs of non-word characters become `_` and the
 result is lowercased. `create` never overwrites an existing directory.
 
@@ -85,6 +92,7 @@ accented ones, pass `--label`.
 | `--dependency`                           |            | A Python dependency to add to `pyproject.toml` with `uv add --no-sync`; repeat for several. |
 | `--event-type`                           |            | Event hooks only: an `EventType` name to subscribe to; repeat for several.  |
 | `--autostart`                            | off        | Plugins only: start the plugin automatically with the server.               |
+| `--destination PATH`                     | `<type directory>/<folder>` | Place the extension at this path instead, relative to `consortium/extensions/` or absolute inside it. Allowed but discouraged. |
 
 Every extension gets an `__init__.py`, a `README.md` and a `manifest.json` with
 `"enabled": true`, its `"type"` and the right entry point. A `pyproject.toml` is added only
@@ -98,6 +106,10 @@ type:
 | `event-hook`| `event_hook.py`                                            | `event_hook:EventHook`               |
 | `listener`  | `listener_type.py`, `listener_template.py`, `listener.py`  | `listener_template:ListenerTemplate` |
 | `agent`     | `agent_type.py`, `agent_generator.py`, `agent_template.py` | `agent_template:AgentTemplate`       |
+
+`--destination` is refused if the path is outside `consortium/extensions/`, if any part of it is
+not a Python package name, or if it is inside another extension. When it is outside the type's
+usual folder, `create` prints a note saying so; that is not an error.
 
 The project is built in a staging directory and moved into place only once it is complete,
 so a failed `create` never leaves a half-written extension behind.
@@ -115,10 +127,11 @@ is any directory containing a `manifest.json`.
 | Option           | Description                                                                                                         |
 |------------------|---------------------------------------------------------------------------------------------------------------------|
 | `--source-kind`  | `local`, `git` or `archive`. Detected when omitted: see below.                                                      |
-| `--type`         | The extension type, for manifests that omit `"type"`. A manifest that declares a different type is rejected.        |
+| `--type`         | The extension type to write into a manifest that omits `"type"`. A manifest that declares a different type is rejected. |
 | `--select`       | When the source contains several projects, install the one at this relative path; repeat for several.               |
 | `--all`          | Install every project in the source.                                                                                |
 | `--name`         | The destination folder name. Defaults to the source folder name.                                                    |
+| `--destination`  | Place the extension at this path instead of `<type directory>/<name>`, relative to `consortium/extensions/` or absolute inside it. Single extension only, not with `--name`. Allowed but discouraged. |
 | `--ref`          | Git sources only: the branch or tag to check out.                                                                   |
 | `--allow-invalid`| Install even if the manifest fails validation.                                                                      |
 
@@ -126,6 +139,11 @@ When `--source-kind` is omitted, a source starting with `git@` or `ssh://`, or e
 `.git`, is cloned with git. An `http://` or `https://` URL ending in `.zip`, `.tar`, `.tgz`,
 `.tar.gz`, `.tar.bz2` or `.tar.xz` is downloaded and extracted. Anything else is treated as a
 local directory.
+
+The installed manifest always has a `"type"`. If the source manifest has none, `install`
+writes the one given with `--type` into the installed copy (the source is not changed), and
+refuses when `--type` is not given. `--destination` follows the same rules as for `create`,
+including the note when the destination is outside the type's usual folder.
 
 `install` is careful about what it writes:
 

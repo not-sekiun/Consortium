@@ -8,10 +8,7 @@ from typing import Any, Literal
 
 from consortium.cli.operations import manifests
 from consortium.cli.output import CLIOperationError, CLIUsageError
-from consortium.server.extension_discovery import (
-    EXTENSION_DIRECTORIES,
-    find_extension_manifests,
-)
+from consortium.server.extension_discovery import find_extension_manifests
 from consortium.server.models.extension_models import ExtensionType
 from consortium.server.utils import rmtree_clearing_readonly
 
@@ -19,12 +16,13 @@ from consortium.server.utils import rmtree_clearing_readonly
 @dataclass
 class DiscoveredExtension:
     identifier: str
-    extension_type: ExtensionType
+    # The `type` the manifest declares. `None` when it declares none the server knows,
+    # which makes the extension invalid.
+    extension_type: ExtensionType | None
     directory: pathlib.Path
     manifest_path: pathlib.Path
     enabled: bool | None
     entry_point: str | None
-    declared_type: ExtensionType | None
     valid: bool
     error: str | None
     dependencies: list[str]
@@ -66,52 +64,53 @@ def discover_extensions(
     extension_type: ExtensionType | None = None,
     state: Literal["enabled", "disabled", "invalid"] | None = None,
 ) -> list[DiscoveredExtension]:
+    """Lists every extension under the extensions directory.
+
+    The whole directory is walked once with the server's own discovery, whatever the
+    folder layout, and each extension's kind is the `type` its manifest declares.
+    """
     extensions = []
-    for kind, category in EXTENSION_DIRECTORIES.items():
+    for manifest_path in find_manifests(directory=extensions_directory):
+        manifest, error = manifests.read_manifest(manifest_path=manifest_path)
+        kind = (
+            manifest.type
+            if manifest
+            else manifests.read_declared_type(manifest_path=manifest_path)
+        )
         if extension_type is not None and extension_type != kind:
             continue
-        category_path = extensions_directory / category
-        if category_path.is_symlink() or category_path.is_junction():
-            continue
-        for manifest_path in find_manifests(directory=category_path):
-            manifest, error = manifests.read_manifest(
-                manifest_path=manifest_path, expected_type=kind
+        dependencies = []
+        try:
+            data = tomllib.loads(
+                (manifest_path.parent / "pyproject.toml").read_text(encoding="utf-8")
             )
-            dependencies = []
-            try:
-                data = tomllib.loads(
-                    (manifest_path.parent / "pyproject.toml").read_text(
-                        encoding="utf-8"
-                    )
-                )
-                values = data.get("project", {}).get("dependencies", [])
-                if isinstance(values, list) and all(
-                    isinstance(value, str) for value in values
-                ):
-                    dependencies = values
-            except OSError, UnicodeError, ValueError, AttributeError:
-                pass
-            extension = DiscoveredExtension(
-                identifier=manifest_path.parent.relative_to(
-                    extensions_directory
-                ).as_posix(),
-                extension_type=kind,
-                directory=manifest_path.parent,
-                manifest_path=manifest_path,
-                enabled=manifest.enabled if manifest else None,
-                entry_point=manifest.entry_point if manifest else None,
-                declared_type=manifest.type if manifest else None,
-                valid=manifest is not None,
-                error=error,
-                dependencies=dependencies,
-            )
-            if state == "invalid" and extension.valid:
-                continue
-            if state in ("enabled", "disabled") and (
-                not extension.valid or extension.enabled != (state == "enabled")
+            values = data.get("project", {}).get("dependencies", [])
+            if isinstance(values, list) and all(
+                isinstance(value, str) for value in values
             ):
-                continue
-            extensions.append(extension)
+                dependencies = values
+        except OSError, UnicodeError, ValueError, AttributeError:
+            pass
+        extension = DiscoveredExtension(
+            identifier=manifest_path.parent.relative_to(
+                extensions_directory
+            ).as_posix(),
+            extension_type=kind,
+            directory=manifest_path.parent,
+            manifest_path=manifest_path,
+            enabled=manifest.enabled if manifest else None,
+            entry_point=manifest.entry_point if manifest else None,
+            valid=manifest is not None,
+            error=error,
+            dependencies=dependencies,
+        )
+        if state == "invalid" and extension.valid:
+            continue
+        if state in ("enabled", "disabled") and (
+            not extension.valid or extension.enabled != (state == "enabled")
+        ):
+            continue
+        extensions.append(extension)
     return sorted(extensions, key=lambda extension: extension.identifier)
 
 

@@ -172,6 +172,35 @@ def test_extension_launch_state_and_fresh_manifests(
     assert len(states) == 2 and states[0] is states[1]
 
 
+def test_extension_browser_lists_extensions_wherever_they_are(
+    extension_environment, ui, monkeypatch
+):
+    directory = extension_environment.directory
+    _project(directory=directory / "mine" / "custom")
+    _project(directory=directory / "agents" / "mismatch")
+    typeless = _project(directory=directory / "mine" / "typeless")
+    data = json.loads(typeless.read_text(encoding="utf-8"))
+    del data["type"]
+    typeless.write_text(json.dumps(data), encoding="utf-8")
+    seen = []
+
+    def browse(message, items, state):
+        seen.extend((item.id, item.category, item.label) for item in items)
+        return "back", None
+
+    monkeypatch.setattr(widgets, "run_list_browser", browse)
+    assert run(argv=["extension"]) == 0
+    labels = {identifier: (category, label) for identifier, category, label in seen}
+    assert set(labels) == {"agents/mismatch", "mine/custom", "mine/typeless"}
+    assert (
+        labels["mine/custom"][0] == "plugin" and "[enabled]" in labels["mine/custom"][1]
+    )
+    assert labels["agents/mismatch"][0] == "plugin"
+    assert (
+        labels["mine/typeless"][0] == "" and "[invalid]" in labels["mine/typeless"][1]
+    )
+
+
 @pytest.mark.parametrize("action", ["enable", "disable", "load", "uninstall"])
 def test_extension_details_real_operations(
     extension_environment, ui, monkeypatch, capsys, action
