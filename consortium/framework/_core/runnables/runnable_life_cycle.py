@@ -154,6 +154,15 @@ class RunnableLifeCycle(abc.ABC):
                 # exception that actually killed the runnable stays reachable as
                 # __cause__ so its traceback survives server side.
                 raise fatal_error from exc
+            except BaseException:
+                # A start that is cancelled (by its caller, or by a timeout) never
+                # reached RUNNING and is not a failure of the runnable's own. Settle it
+                # as a refused start is settled, so the runnable can be started again
+                # and nothing waiting in wait_until_started() is left waiting for a
+                # start that has ended. The cancellation is re-raised unchanged.
+                self.status._transition_to_initialized()
+                self._start_concluded.set()
+                raise
 
             self._runtime_loop_task = asyncio.create_task(self._runtime_loop())
             self._runtime_loop_task.add_done_callback(self._clear_runtime_loop_task)

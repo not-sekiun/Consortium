@@ -1,0 +1,1475 @@
+import asyncio
+import pathlib
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import packaging.requirements as requirements
+import pytest
+from loguru import logger
+
+from consortium.api.models.enums import State
+from consortium.framework.event_hooks import EventType
+from consortium.framework.plugins import BasePlugin
+from consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions import (
+    AgentProfileDependsOnInvalidExtensionDependencyError,
+)
+from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
+    AppServiceError,
+)
+from consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions import (
+    ConflictingEventHookLabelError,
+    EventHookDependencyCycleError,
+    InvalidEventHookManifestFileSchemaError,
+)
+from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+    ExtensionDependencyNotFoundError,
+    ExtensionDiscoveryFileSystemError,
+    ExtensionHasDependentsError,
+    ExtensionLabelNotFoundError,
+    ExtensionsServiceShuttingDownError,
+    ExtensionStillStartingError,
+    ExtensionUnloadInProgressError,
+    InvalidExtensionManifestFileJSONError,
+    InvalidExtensionManifestFileSchemaError,
+)
+from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
+    PluginDependencyCycleError,
+    PluginSetupError,
+    PluginSymbolNotFoundError,
+    PluginTeardownError,
+)
+from consortium.server.services.events_service import EventsService
+from consortium.server.services.extension_kinds.agent_profile_kind import (
+    AgentProfileKind,
+)
+from consortium.server.services.extension_kinds.event_hook_kind import EventHookKind
+from consortium.server.services.extension_kinds.listener_profile_kind import (
+    ListenerProfileKind,
+)
+from consortium.server.services.extension_kinds.plugin_kind import PluginKind
+from consortium.server.services.extension_loader_services import (
+    extension_loader_service,
+)
+from consortium.server.services.extension_loader_services.extension_loader_service import (
+    resolve_extension_load_order,
+)
+from consortium.server.services.extensions_service import ExtensionsService
+from consortium.server.services.release_service import ReleaseService
+from tests.services_tests.conftest import make_app_service
+from tests.services_tests.mocks import extension_recorder as recorder
+from tests.services_tests.mocks.fake_extensions import write_fake_extension
+from tests.services_tests.mocks.paths_service import make_mock_paths_service
+
+pytestmark = pytest.mark.anyio
+
+_CONSORTIUM_ROOT = pathlib.Path(__file__).parents[2]
+
+LISTENER = "fake.listener"
+AGENT = "fake.agent"
+PLUGIN = "fake.plugin"
+HOOK = "fake.hook"
+
+
+@pytest.fixture(autouse=True)
+def reset_recorder():
+    recorder.reset()
+    yield
+    recorder.reset()
+
+
+@pytest.fixture
+def log_messages():
+    messages: list[str] = []
+    handler_id = logger.add(lambda message: messages.append(str(message)), level="INFO")
+    yield messages
+    logger.remove(handler_id)
+
+
+@pytest.fixture
+def env(extension_directory):
+    """An ExtensionsService over the four real kinds, loading from a temporary root."""
+    app_service = make_app_service()
+    events_service = EventsService()
+    kinds = SimpleNamespace(
+        plugin=PluginKind(app_service=app_service, plugin_store_service=MagicMock()),
+        event_hook=EventHookKind(events_service=events_service),
+        listener=ListenerProfileKind(),
+        agent=AgentProfileKind(),
+    )
+    service = ExtensionsService(
+        # In priority order: independent extensions load in it and shut down in the
+        # reverse of it.
+        kinds=[kinds.listener, kinds.agent, kinds.event_hook, kinds.plugin],
+        release_service=ReleaseService(
+            release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
+        ),
+        paths_service=make_mock_paths_service(
+            consortium_root=extension_directory.parent
+        ),
+        get_extension_services=lambda: SimpleNamespace(events_service=events_service),
+        extensions_directory=extension_directory,
+    )
+    return SimpleNamespace(
+        service=service,
+        root=extension_directory,
+        kinds=kinds,
+        events=events_service,
+        app=app_service,
+    )
+
+
+def write(env, directory_name, kind, label, **options) -> pathlib.Path:
+    return write_fake_extension(env.root, directory_name, kind, label, **options)
+
+
+def write_chain(env) -> dict[str, pathlib.Path]:
+    """One extension of each kind, each depending on the one before it.
+
+    The directories are named so that discovery meets them in the reverse of the order
+    they have to load in.
+    """
+    return {
+        HOOK: write(env, "a_hook", "event-hook", HOOK, dependencies={PLUGIN}),
+        PLUGIN: write(
+            env, "b_plugin", "plugin", PLUGIN, dependencies={AGENT}, autostart=True
+        ),
+        AGENT: write(env, "c_agent", "agent", AGENT, dependencies={LISTENER}),
+        LISTENER: write(env, "d_listener", "listener", LISTENER),
+    }
+
+
+async def running(plugin: BasePlugin) -> None:
+    # `start()` returns once the plugin has started; its run loop reaches RUNNING after.
+    async with asyncio.timeout(2):
+        while plugin.status.state != State.RUNNING:
+            await asyncio.sleep(0.001)
+
+
+class Gate:
+    """Holds a hook of a fake extension until the test lets it go."""
+
+    def __init__(self, hook: str, label: str) -> None:
+        self._entered = asyncio.Event()
+        self._open = asyncio.Event()
+        recorder.callbacks[(hook, label)] = self._wait
+
+    async def _wait(self) -> None:
+        self._entered.set()
+        await self._open.wait()
+
+    async def entered(self) -> None:
+        async with asyncio.timeout(2):
+            await self._entered.wait()
+
+    def open(self) -> None:
+        self._open.set()
+
+
+def registry_is_idle(env) -> bool:
+    registry = env.service._registry
+    return not registry._reserved and not registry._unloading
+
+
+def labels(env, kind=None) -> list[str]:
+    return [extension.label for extension in env.service.get_extensions(kind)]
+
+
+async def test_dependent_extensions_of_all_four_kinds_load_in_dependency_order(env):
+    write_chain(env)
+
+    await env.service.load_framework_extensions()
+
+    assert labels(env) == [LISTENER, AGENT, PLUGIN, HOOK]
+    plugin = env.service.get_extension_by_label(PLUGIN)
+    assert isinstance(plugin, BasePlugin)
+    await running(plugin)
+    assert labels(env, env.kinds.listener) == [LISTENER]
+    assert labels(env, env.kinds.agent) == [AGENT]
+    assert labels(env, env.kinds.plugin) == [PLUGIN]
+    assert labels(env, env.kinds.event_hook) == [HOOK]
+    assert [d.label for d in env.service.get_dependents(PLUGIN)] == [HOOK]
+    await env.service.shutdown_framework_extensions()
+
+
+async def test_the_same_extensions_load_one_by_one_in_dependency_order(env):
+    directories = write_chain(env)
+    service = env.service
+
+    # Loading one before what it depends on is refused, and changes nothing.
+    with pytest.raises(ExtensionDependencyNotFoundError):
+        await service.load_extension_from_directory(directories[HOOK])
+    assert labels(env) == []
+
+    listener = await service.load_extension_from_directory(directories[LISTENER])
+    agent = await service.load_extension_from_directory(
+        directories[AGENT], kind=env.kinds.agent
+    )
+    plugin = await service.load_extension_from_directory(directories[PLUGIN])
+    hook = await service.load_extension_from_directory(directories[HOOK])
+
+    assert labels(env) == [LISTENER, AGENT, PLUGIN, HOOK]
+    for label, extension in zip(
+        [LISTENER, AGENT, PLUGIN, HOOK], [listener, agent, plugin, hook], strict=True
+    ):
+        assert service.get_extension_by_label(label) is extension
+    assert service.get_extensions(env.kinds.agent) == [agent]
+    # The plugin has `autostart` set, so loading it on its own starts it.
+    await running(plugin)
+    await service.shutdown_framework_extensions()
+
+
+@pytest.mark.parametrize(
+    ("dependent_kind", "dependency_kind"),
+    [("listener", "plugin"), ("agent", "agent"), ("plugin", "event-hook")],
+)
+async def test_an_extension_loads_after_the_extension_of_another_kind_it_depends_on(
+    env, dependent_kind, dependency_kind
+):
+    # The dependent's directory sorts first, so directory order is the wrong order.
+    extra = {}
+    if dependent_kind == "agent":
+        # The agent type is named, not declared, and resolves to the other agent's.
+        extra["agent_type_reference"] = "type_of_fake.base"
+    write(
+        env,
+        "a_dependent",
+        dependent_kind,
+        "fake.dependent",
+        dependencies={"fake.base"},
+        **extra,
+    )
+    write(env, "b_base", dependency_kind, "fake.base")
+
+    await env.service.load_framework_extensions()
+
+    assert labels(env) == ["fake.base", "fake.dependent"]
+    if dependent_kind == "agent":
+        base = env.service.get_extension_by_label("fake.base")
+        dependent = env.service.get_extension_by_label("fake.dependent")
+        assert dependent.agent_type is base.agent_type
+
+
+async def test_extensions_in_a_cycle_and_their_dependents_are_skipped_and_the_rest_load(
+    env,
+):
+    write(env, "cycle_a", "plugin", "fake.cycle_a", dependencies={"fake.cycle_b"})
+    write(env, "cycle_b", "event-hook", "fake.cycle_b", dependencies={"fake.cycle_a"})
+    write(env, "waits", "agent", "fake.waits", dependencies={"fake.cycle_a"})
+    write(env, "free", "listener", "fake.free")
+    write(env, "after_free", "plugin", "fake.after_free", dependencies={"fake.free"})
+
+    await env.service.load_framework_extensions()
+
+    assert labels(env) == ["fake.free", "fake.after_free"]
+    assert registry_is_idle(env)
+
+    # Each skipped extension is reported with an error of its own kind.
+    discovered = env.service.discover_extensions()
+    kinds = {loaded.label: kind for kind, loaded in discovered.found}
+    _, skipped = resolve_extension_load_order(
+        extensions=[loaded for _, loaded in discovered.found],
+        already_loaded_extensions=[],
+        get_exceptions=lambda loaded: kinds[loaded.label].exceptions,
+    )
+    errors = {extension.label: error for extension, error in skipped}
+    assert type(errors["fake.cycle_a"]) is PluginDependencyCycleError
+    assert type(errors["fake.cycle_b"]) is EventHookDependencyCycleError
+    assert (
+        type(errors["fake.waits"])
+        is AgentProfileDependsOnInvalidExtensionDependencyError
+    )
+
+
+async def test_a_label_cannot_be_used_by_two_extensions_whatever_their_kinds(env):
+    first = write(env, "first", "plugin", "fake.same")
+    second = write(env, "second", "event-hook", "fake.same")
+    await env.service.load_extension_from_directory(first)
+
+    with pytest.raises(Exception) as refused:
+        await env.service.load_extension_from_directory(second)
+
+    assert type(refused.value).__name__ == "DuplicateEventHookLabelError"
+    assert labels(env) == ["fake.same"]
+    assert recorder.labels_of("setup") == ["fake.same"]
+    assert registry_is_idle(env)
+
+
+async def test_extensions_of_different_kinds_sharing_a_label_are_all_skipped(env):
+    write(env, "plugin", "plugin", "fake.same")
+    write(env, "hook", "event-hook", "fake.same")
+    write(env, "other", "listener", "fake.other")
+
+    await env.service.load_framework_extensions()
+
+    assert labels(env) == ["fake.other"]
+
+
+async def test_a_manifest_without_a_type_is_refused_unless_the_kind_is_given(env):
+    directory = write(env, "untyped", "plugin", "fake.untyped", declare_type=False)
+
+    with pytest.raises(InvalidExtensionManifestFileSchemaError) as refused:
+        await env.service.load_extension_from_directory(directory)
+    # The kind is not known, so this is the generic error and not a plugin's.
+    assert type(refused.value) is InvalidExtensionManifestFileSchemaError
+    assert labels(env) == []
+
+    plugin = await env.service.load_extension_from_directory(
+        directory, kind=env.kinds.plugin
+    )
+    assert labels(env) == ["fake.untyped"]
+    assert isinstance(plugin, BasePlugin)
+
+
+async def test_discovery_reports_a_manifest_without_a_type_as_errored(env):
+    write(env, "untyped", "plugin", "fake.untyped", declare_type=False)
+
+    discovered = env.service.discover_extensions()
+
+    assert discovered.found == []
+    assert [(path.name, type(error)) for path, error in discovered.errored] == [
+        ("untyped", InvalidExtensionManifestFileSchemaError)
+    ]
+
+
+async def test_a_kind_that_does_not_match_the_type_of_the_manifest_is_refused(env):
+    directory = write(env, "plugin", "plugin", "fake.plugin")
+
+    with pytest.raises(InvalidEventHookManifestFileSchemaError):
+        await env.service.load_extension_from_directory(
+            directory, kind=env.kinds.event_hook
+        )
+
+    assert labels(env) == []
+    assert registry_is_idle(env)
+
+
+async def test_discovery_sorts_extensions_into_found_disabled_and_errored(env):
+    write(env, "plugin", "plugin", "fake.plugin")
+    write(env, "hook", "event-hook", "fake.hook", enabled=False)
+    broken = write(env, "broken", "listener", "fake.broken")
+    (broken / "manifest.json").write_text("{", encoding="utf-8")
+    symbol = write(env, "symbol", "plugin", "fake.symbol")
+    (symbol / "manifest.json").write_text(
+        '{"entry_point": "plugin:Nope", "enabled": true, "type": "plugin"}',
+        encoding="utf-8",
+    )
+
+    result = env.service.discover_extensions()
+
+    assert [(kind.manifest_type, loaded.label) for kind, loaded in result.found] == [
+        ("plugin", "fake.plugin")
+    ]
+    assert [path.name for path in result.disabled] == ["hook"]
+    errors = {path.name: type(error) for path, error in result.errored}
+    # Generic while the kind is unknown, the kind's own once it is known.
+    assert errors == {
+        "broken": InvalidExtensionManifestFileJSONError,
+        "symbol": PluginSymbolNotFoundError,
+    }
+    # Discovery registers nothing.
+    assert labels(env) == []
+
+    forced = env.service.discover_extensions(ignore_enabled=True)
+    assert sorted(loaded.label for _, loaded in forced.found) == [
+        "fake.hook",
+        "fake.plugin",
+    ]
+
+
+async def test_a_failure_of_the_initial_scan_is_raised(env, monkeypatch):
+    def fail(directory):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(extension_loader_service, "find_extension_manifests", fail)
+
+    with pytest.raises(ExtensionDiscoveryFileSystemError):
+        env.service.discover_extensions()
+    with pytest.raises(ExtensionDiscoveryFileSystemError):
+        await env.service.load_framework_extensions()
+
+
+async def test_loading_a_disabled_extension_returns_nothing(env):
+    directory = write(env, "off", "plugin", "fake.off", enabled=False)
+
+    assert await env.service.load_extension_from_directory(directory) is None
+    assert labels(env) == []
+    assert (
+        await env.service.load_extension_from_directory(directory, ignore_enabled=True)
+        is not None
+    )
+
+
+# --- Concurrency: reserving, committing and releasing a label ---
+
+
+async def test_of_two_concurrent_loads_of_a_label_exactly_one_wins(env):
+    first = write(env, "first", "plugin", "fake.same")
+    second = write(env, "second", "event-hook", "fake.same")
+
+    results = await asyncio.gather(
+        env.service.load_extension_from_directory(first),
+        env.service.load_extension_from_directory(second),
+        return_exceptions=True,
+    )
+
+    assert sum(isinstance(result, Exception) for result in results) == 1
+    assert labels(env) == ["fake.same"]
+    assert registry_is_idle(env)
+
+
+async def test_a_label_is_held_while_its_extension_sets_up(env):
+    first = write(env, "first", "plugin", "fake.same")
+    second = write(env, "second", "event-hook", "fake.same")
+    gate = Gate("setup", "fake.same")
+
+    loading = asyncio.create_task(env.service.load_extension_from_directory(first))
+    await gate.entered()
+    # Not registered yet, so not a duplicate, but the label is taken.
+    assert labels(env) == []
+    with pytest.raises(ConflictingEventHookLabelError):
+        await env.service.load_extension_from_directory(second)
+    gate.open()
+    await loading
+
+    assert labels(env) == ["fake.same"]
+    assert registry_is_idle(env)
+
+
+async def test_a_load_that_fails_gives_its_label_back(env):
+    first = write(env, "first", "plugin", "fake.same")
+    second = write(env, "second", "event-hook", "fake.same")
+    recorder.failures[("setup", "fake.same")] = RuntimeError("boom")
+
+    with pytest.raises(PluginSetupError):
+        await env.service.load_extension_from_directory(first)
+    assert labels(env) == []
+    assert registry_is_idle(env)
+
+    del recorder.failures[("setup", "fake.same")]
+    await env.service.load_extension_from_directory(second)
+    assert labels(env) == ["fake.same"]
+
+
+async def test_a_load_that_is_cancelled_gives_its_label_back(env):
+    first = write(env, "first", "plugin", "fake.same")
+    gate = Gate("setup", "fake.same")
+
+    loading = asyncio.create_task(env.service.load_extension_from_directory(first))
+    await gate.entered()
+    loading.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await loading
+
+    assert labels(env) == []
+    assert registry_is_idle(env)
+    del recorder.callbacks[("setup", "fake.same")]
+    await env.service.load_extension_from_directory(first)
+    assert labels(env) == ["fake.same"]
+
+
+async def test_the_registry_lock_is_never_held_while_extension_code_runs(env):
+    held = []
+
+    async def check():
+        held.append(env.service._registry._lock.locked())
+
+    plugin = write(env, "plugin", "plugin", "fake.plugin", autostart=True)
+    hook = write(env, "hook", "event-hook", "fake.hook")
+    for hook_name in ("setup", "start", "stop", "teardown"):
+        recorder.callbacks[(hook_name, "fake.plugin")] = check
+    for hook_name in ("setup", "teardown"):
+        recorder.callbacks[(hook_name, "fake.hook")] = check
+
+    await running(await env.service.load_extension_from_directory(plugin))
+    await env.service.load_extension_from_directory(hook)
+    await env.service.unload_extension("fake.hook")
+    await env.service.unload_extension("fake.plugin")
+
+    # Setup, start, stop and teardown of the plugin, setup and teardown of the hook.
+    assert held == [False] * 6
+
+
+async def test_an_extension_can_load_another_while_it_sets_up(env):
+    outer = write(env, "outer", "plugin", "fake.outer")
+    inner = write(env, "inner", "event-hook", "fake.inner")
+
+    async def load_inner():
+        await env.service.load_extension_from_directory(inner)
+
+    recorder.callbacks[("setup", "fake.outer")] = load_inner
+
+    async with asyncio.timeout(5):
+        await env.service.load_extension_from_directory(outer)
+
+    assert labels(env) == ["fake.inner", "fake.outer"]
+    assert registry_is_idle(env)
+
+
+# --- Unloading and reloading ---
+
+
+async def test_an_extension_with_dependents_cannot_be_unloaded_or_reloaded(env):
+    base = write(env, "base", "plugin", "fake.base", autostart=True)
+    dependent = write(
+        env, "dependent", "event-hook", "fake.dependent", dependencies={"fake.base"}
+    )
+    plugin = await env.service.load_extension_from_directory(base)
+    await running(plugin)
+    hook = await env.service.load_extension_from_directory(dependent)
+
+    for refused in (env.service.unload_extension, env.service.reload_extension):
+        with pytest.raises(ExtensionHasDependentsError):
+            await refused("fake.base")
+
+    # Nothing changed: still loaded, still running, never torn down.
+    assert env.service.get_extensions() == [plugin, hook]
+    assert plugin.status.state == State.RUNNING
+    assert recorder.labels_of("teardown") == []
+    assert registry_is_idle(env)
+
+    # Once the dependent is unloaded, the base can be too.
+    assert await env.service.unload_extension("fake.dependent") is hook
+    assert await env.service.unload_extension("fake.base") is plugin
+    assert labels(env) == []
+    assert recorder.calls[-3:] == [
+        ("teardown", "fake.dependent"),
+        ("stop", "fake.base"),
+        ("teardown", "fake.base"),
+    ]
+
+
+async def test_an_extension_that_is_still_loading_counts_as_a_dependent(env):
+    base = write(env, "base", "plugin", "fake.base")
+    dependent = write(
+        env, "dependent", "event-hook", "fake.dependent", dependencies={"fake.base"}
+    )
+    await env.service.load_extension_from_directory(base)
+    gate = Gate("setup", "fake.dependent")
+
+    loading = asyncio.create_task(env.service.load_extension_from_directory(dependent))
+    await gate.entered()
+    # It is not loaded yet, so it is not listed, but unloading what it depends on would
+    # leave it loaded without its dependency.
+    assert env.service.get_dependents("fake.base") == []
+    with pytest.raises(ExtensionHasDependentsError):
+        await env.service.unload_extension("fake.base")
+    with pytest.raises(ExtensionHasDependentsError):
+        await env.service.reload_extension("fake.base")
+    gate.open()
+    await loading
+
+    assert labels(env) == ["fake.base", "fake.dependent"]
+    assert [d.label for d in env.service.get_dependents("fake.base")] == [
+        "fake.dependent"
+    ]
+
+
+async def test_an_event_hook_is_unsubscribed_when_it_is_unloaded(env):
+    directory = write(env, "hook", "event-hook", "fake.hook")
+    hook = await env.service.load_extension_from_directory(directory)
+    assert env.events.get_event_types_from_registered_event_handler(hook.on_triggered)
+
+    await env.service.unload_extension("fake.hook")
+
+    assert not env.events.get_event_types_from_registered_event_handler(
+        hook.on_triggered
+    )
+    assert recorder.labels_of("teardown") == ["fake.hook"]
+
+
+async def test_an_extension_is_loaded_again_by_a_reload(env):
+    plugin_directory = write(env, "plugin", "plugin", "fake.plugin", autostart=True)
+    old = await env.service.load_extension_from_directory(plugin_directory)
+    await running(old)
+    hook_directory = write(env, "hook", "event-hook", "fake.hook")
+    await env.service.load_extension_from_directory(hook_directory)
+
+    new = await env.service.reload_extension("fake.plugin")
+
+    assert new is not old
+    assert env.service.get_extension_by_label("fake.plugin") is new
+    assert labels(env) == ["fake.hook", "fake.plugin"]
+    await running(new)
+    assert recorder.labels_of("teardown") == ["fake.plugin"]
+
+    # A manifest that now says disabled leaves the extension unloaded.
+    (plugin_directory / "manifest.json").write_text(
+        '{"entry_point": "plugin:Plugin", "enabled": false, "type": "plugin"}',
+        encoding="utf-8",
+    )
+    assert await env.service.reload_extension("fake.plugin") is None
+    assert labels(env) == ["fake.hook"]
+    await env.service.shutdown_framework_extensions()
+
+
+async def test_an_extension_that_is_not_loaded_cannot_be_unloaded_or_found(env):
+    with pytest.raises(ExtensionLabelNotFoundError):
+        await env.service.unload_extension("fake.nothing")
+    with pytest.raises(ExtensionLabelNotFoundError):
+        await env.service.reload_extension("fake.nothing")
+    with pytest.raises(ExtensionLabelNotFoundError):
+        env.service.get_extension_by_label("fake.nothing")
+    with pytest.raises(ExtensionLabelNotFoundError):
+        env.service.get_dependents("fake.nothing")
+
+
+async def test_an_unload_that_fails_leaves_the_extension_loaded_as_it_was(env):
+    base = write(env, "base", "plugin", "fake.base")
+    dependent = write(
+        env, "dependent", "event-hook", "fake.dependent", dependencies={"fake.base"}
+    )
+    plugin = await env.service.load_extension_from_directory(base)
+    recorder.failures[("teardown", "fake.base")] = RuntimeError("boom")
+
+    with pytest.raises(PluginTeardownError):
+        await env.service.unload_extension("fake.base")
+
+    assert env.service.get_extension_by_label("fake.base") is plugin
+    assert registry_is_idle(env)
+    # It is still a dependency, and can be depended on again.
+    await env.service.load_extension_from_directory(dependent)
+    await env.service.unload_extension("fake.dependent")
+
+    # `force` unloads it whatever its teardown does.
+    assert await env.service.unload_extension("fake.base", force=True) is plugin
+    assert labels(env) == []
+
+
+async def test_an_extension_being_unloaded_cannot_be_unloaded_again_used_or_replaced(
+    env,
+):
+    base = write(env, "base", "plugin", "fake.base")
+    dependent = write(
+        env, "dependent", "event-hook", "fake.dependent", dependencies={"fake.base"}
+    )
+    replacement = write(env, "replacement", "event-hook", "fake.base")
+    await env.service.load_extension_from_directory(base)
+    gate = Gate("teardown", "fake.base")
+
+    unloading = asyncio.create_task(env.service.unload_extension("fake.base"))
+    await gate.entered()
+    with pytest.raises(ExtensionUnloadInProgressError):
+        await env.service.unload_extension("fake.base")
+    # Nothing new can depend on it, and its label is not free yet.
+    with pytest.raises(ExtensionDependencyNotFoundError):
+        await env.service.load_extension_from_directory(dependent)
+    with pytest.raises(ConflictingEventHookLabelError):
+        await env.service.load_extension_from_directory(replacement)
+    gate.open()
+    await unloading
+
+    assert labels(env) == []
+    assert registry_is_idle(env)
+    await env.service.load_extension_from_directory(replacement)
+    assert labels(env) == ["fake.base"]
+
+
+async def test_an_unload_that_is_cancelled_leaves_the_extension_loaded(env):
+    base = write(env, "base", "plugin", "fake.base")
+    plugin = await env.service.load_extension_from_directory(base)
+    gate = Gate("teardown", "fake.base")
+
+    unloading = asyncio.create_task(env.service.unload_extension("fake.base"))
+    await gate.entered()
+    unloading.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await unloading
+
+    assert env.service.get_extension_by_label("fake.base") is plugin
+    assert registry_is_idle(env)
+    del recorder.callbacks[("teardown", "fake.base")]
+    await env.service.unload_extension("fake.base")
+
+
+# --- Starting ---
+
+
+async def test_a_plugin_loaded_on_its_own_is_started_only_if_it_autostarts(env):
+    on = write(env, "on", "plugin", "fake.on", autostart=True)
+    off = write(env, "off", "plugin", "fake.off")
+
+    started = await env.service.load_extension_from_directory(on)
+    stopped = await env.service.load_extension_from_directory(off)
+
+    await running(started)
+    assert stopped.status.state == State.INITIALIZED
+    await env.service.shutdown_framework_extensions()
+
+
+async def test_a_plugin_that_fails_to_start_stays_loaded_and_the_error_is_raised(env):
+    directory = write(env, "plugin", "plugin", "fake.plugin", autostart=True)
+    recorder.failures[("start", "fake.plugin")] = RuntimeError("boom")
+
+    with pytest.raises(Exception, match="boom"):
+        await env.service.load_extension_from_directory(directory)
+
+    plugin = env.service.get_extension_by_label("fake.plugin")
+    assert plugin.status.state in (State.INITIALIZED, State.FATAL)
+    assert recorder.labels_of("teardown") == []
+    assert registry_is_idle(env)
+    # Being loaded, it can be unloaded.
+    del recorder.failures[("start", "fake.plugin")]
+    await env.service.unload_extension("fake.plugin", force=True)
+
+
+async def test_a_plugin_that_fails_to_start_at_startup_stays_loaded_with_its_dependents(
+    env,
+):
+    write(env, "plugin", "plugin", "fake.plugin", autostart=True)
+    write(env, "hook", "event-hook", "fake.hook", dependencies={"fake.plugin"})
+    write(env, "other", "plugin", "fake.other", autostart=True)
+    recorder.failures[("start", "fake.plugin")] = RuntimeError("boom")
+
+    await env.service.load_framework_extensions()
+
+    assert sorted(labels(env)) == ["fake.hook", "fake.other", "fake.plugin"]
+    assert labels(env).index("fake.plugin") < labels(env).index("fake.hook")
+    assert env.service.get_extension_by_label("fake.plugin").status.state in (
+        State.INITIALIZED,
+        State.FATAL,
+    )
+    await running(env.service.get_extension_by_label("fake.other"))
+    await env.service.shutdown_framework_extensions()
+
+
+async def test_an_extension_whose_dependency_failed_to_set_up_is_not_loaded(env):
+    write(env, "plugin", "plugin", "fake.plugin")
+    write(env, "hook", "event-hook", "fake.hook", dependencies={"fake.plugin"})
+    write(env, "other", "listener", "fake.other")
+    recorder.failures[("setup", "fake.plugin")] = RuntimeError("boom")
+
+    await env.service.load_framework_extensions()
+
+    assert labels(env) == ["fake.other"]
+    assert recorder.labels_of("setup") == ["fake.plugin"]
+    assert registry_is_idle(env)
+
+
+# --- Failures that abort startup ---
+
+
+def _http_owner(env, monkeypatch):
+    monkeypatch.setattr(env.app, "has_registered_owner", lambda plugin_id: True)
+
+
+async def test_a_plugin_with_an_http_owner_that_fails_to_set_up_aborts_startup(
+    env, monkeypatch
+):
+    write(env, "plugin", "plugin", "fake.plugin")
+    recorder.failures[("setup", "fake.plugin")] = RuntimeError("boom")
+    _http_owner(env, monkeypatch)
+
+    with pytest.raises(PluginSetupError):
+        await env.service.load_framework_extensions()
+
+    assert labels(env) == []
+    assert registry_is_idle(env)
+
+
+async def test_a_plugin_with_an_http_owner_that_fails_to_start_aborts_startup(
+    env, monkeypatch
+):
+    write(env, "plugin", "plugin", "fake.plugin", autostart=True)
+    recorder.failures[("start", "fake.plugin")] = RuntimeError("boom")
+    _http_owner(env, monkeypatch)
+
+    with pytest.raises(Exception, match="boom"):
+        await env.service.load_framework_extensions()
+
+    # It is registered, as any plugin that fails to start is.
+    assert labels(env) == ["fake.plugin"]
+
+
+async def test_a_failure_caused_by_the_app_service_aborts_startup(env):
+    write(env, "plugin", "plugin", "fake.plugin")
+    error = RuntimeError("could not register routes")
+    error.__cause__ = AppServiceError(message="routes are frozen")
+    recorder.failures[("setup", "fake.plugin")] = error
+
+    with pytest.raises(PluginSetupError):
+        await env.service.load_framework_extensions()
+
+
+async def test_other_failures_do_not_abort_startup(env):
+    write(env, "hook", "event-hook", "fake.hook")
+    write(env, "plugin", "plugin", "fake.plugin")
+    write(env, "other", "listener", "fake.other")
+    recorder.failures[("setup", "fake.hook")] = RuntimeError("boom")
+    recorder.failures[("setup", "fake.plugin")] = RuntimeError("boom")
+
+    await env.service.load_framework_extensions()
+
+    assert labels(env) == ["fake.other"]
+
+
+# --- Shutdown ---
+
+
+async def _load_running_chain(env):
+    write(env, "p1", "plugin", "fake.p1", autostart=True)
+    write(env, "p2", "plugin", "fake.p2", dependencies={"fake.p1"}, autostart=True)
+    write(env, "hook", "event-hook", "fake.hook", dependencies={"fake.p2"})
+    write(env, "listener", "listener", "fake.listener")
+    await env.service.load_framework_extensions()
+    for label in ("fake.p1", "fake.p2"):
+        await running(env.service.get_extension_by_label(label))
+    recorder.calls.clear()
+
+
+# Every runnable stops first, last loaded first. Then each kind in turn, in the reverse of
+# the kinds' priority: `before_teardown`, then its extensions torn down last loaded first.
+# The listener's group has nothing recorded but `before_teardown`.
+_SHUTDOWN_CALLS = [
+    ("stop", "fake.p2"),
+    ("stop", "fake.p1"),
+    ("before_teardown", ""),
+    ("teardown", "fake.p2"),
+    ("teardown", "fake.p1"),
+    ("before_teardown", ""),
+    ("teardown", "fake.hook"),
+    ("before_teardown", ""),
+]
+
+
+async def test_shutdown_stops_everything_before_tearing_down_in_reverse_order(env):
+    await _load_running_chain(env)
+    hook = env.service.get_extension_by_label("fake.hook")
+    subscribed_during_teardown = []
+
+    async def record_subscriptions():
+        subscribed_during_teardown.append(
+            env.events.get_event_types_from_registered_event_handler(hook.on_triggered)
+        )
+
+    async def before_teardown():
+        recorder.calls.append(("before_teardown", ""))
+
+    recorder.callbacks[("teardown", "fake.hook")] = record_subscriptions
+
+    await env.service.shutdown_framework_extensions(before_teardown=before_teardown)
+
+    assert recorder.calls == _SHUTDOWN_CALLS
+    # The hook was unsubscribed before its own teardown ran.
+    assert subscribed_during_teardown == [[]]
+    assert labels(env) == []
+    assert registry_is_idle(env)
+
+
+async def test_errors_during_shutdown_do_not_stop_it(env):
+    await _load_running_chain(env)
+    hook = env.service.get_extension_by_label("fake.hook")
+    recorder.failures[("stop", "fake.p2")] = RuntimeError("boom")
+    recorder.failures[("teardown", "fake.hook")] = RuntimeError("boom")
+    recorder.failures[("teardown", "fake.p1")] = RuntimeError("boom")
+
+    async def failing_before_teardown():
+        recorder.calls.append(("before_teardown", ""))
+        raise RuntimeError("boom")
+
+    await env.service.shutdown_framework_extensions(
+        before_teardown=failing_before_teardown
+    )
+
+    assert recorder.calls == _SHUTDOWN_CALLS
+    assert labels(env) == []
+    # The hook is unsubscribed whatever its teardown does.
+    assert not env.events.get_event_types_from_registered_event_handler(
+        hook.on_triggered
+    )
+    assert registry_is_idle(env)
+
+
+async def test_shutdown_waits_for_a_plugin_that_is_still_starting(env):
+    write(env, "plugin", "plugin", "fake.plugin", autostart=True)
+    gate = Gate("start", "fake.plugin")
+
+    loading = asyncio.create_task(env.service.load_framework_extensions(timeout=None))
+    await gate.entered()
+    shutting_down = asyncio.create_task(env.service.shutdown_framework_extensions())
+    await asyncio.sleep(0.05)
+    assert not shutting_down.done()
+    gate.open()
+    await shutting_down
+    await loading
+
+    assert recorder.labels_of("stop") == ["fake.plugin"]
+    assert labels(env) == []
+
+
+async def test_a_batch_starts_nothing_more_once_shutdown_has_begun(env):
+    write(env, "a", "plugin", "fake.a", autostart=True)
+    write(env, "b", "plugin", "fake.b", autostart=True)
+    gate = Gate("start", "fake.a")
+
+    loading = asyncio.create_task(env.service.load_framework_extensions(timeout=None))
+    await gate.entered()
+    # Shutdown skips `fake.b`, which has not started, and waits for `fake.a`.
+    shutting_down = asyncio.create_task(env.service.shutdown_framework_extensions())
+    while not env.service._registry._closed:
+        await asyncio.sleep(0)
+    gate.open()
+    await shutting_down
+    with pytest.raises(ExtensionsServiceShuttingDownError):
+        await loading
+
+    # `fake.b` was never started, so nothing is left running unstopped.
+    assert recorder.labels_of("start") == ["fake.a"]
+    assert recorder.labels_of("stop") == ["fake.a"]
+    assert labels(env) == []
+
+
+async def test_shutdown_gives_up_on_a_plugin_that_never_finishes_starting(env):
+    write(env, "plugin", "plugin", "fake.plugin", autostart=True)
+    gate = Gate("start", "fake.plugin")
+
+    loading = asyncio.create_task(env.service.load_framework_extensions(timeout=None))
+    await gate.entered()
+    await env.service.shutdown_framework_extensions(timeout=0.05)
+
+    assert recorder.labels_of("stop") == []
+    assert recorder.labels_of("teardown") == ["fake.plugin"]
+    assert labels(env) == []
+    gate.open()
+    await loading
+
+
+async def test_shutdown_with_nothing_loaded_does_nothing(env):
+    await env.service.shutdown_framework_extensions()
+    assert labels(env) == []
+
+
+# --- Reads ---
+
+
+async def test_reads_cover_every_kind_in_load_order(env):
+    write_chain(env)
+    await env.service.load_framework_extensions()
+
+    assert labels(env) == [LISTENER, AGENT, PLUGIN, HOOK]
+    assert [e.label for e in env.service.get_dependents(LISTENER)] == [AGENT]
+    assert env.service.get_dependents(HOOK) == []
+    with pytest.raises(ValueError, match="not one of this service's"):
+        env.service.get_extensions(PluginKind(MagicMock(), MagicMock()))
+    await env.service.shutdown_framework_extensions()
+
+
+# --- Kind priority: the order independent extensions load and shut down in ---
+
+
+async def test_independent_extensions_load_in_the_order_of_the_kinds_not_of_labels(env):
+    # By label the plugin would come first. The kinds are in priority order, so the
+    # event hook is set up (subscribed) first and does not miss what the plugin emits.
+    write(env, "plugin", "plugin", "fake.a_plugin")
+    write(env, "hook", "event-hook", "fake.z_hook")
+    write(env, "agent", "agent", "fake.m_agent")
+    write(env, "listener", "listener", "fake.y_listener")
+
+    await env.service.load_framework_extensions()
+
+    assert labels(env) == [
+        "fake.y_listener",
+        "fake.m_agent",
+        "fake.z_hook",
+        "fake.a_plugin",
+    ]
+    assert recorder.labels_of("setup") == ["fake.z_hook", "fake.a_plugin"]
+
+    # And in reverse on shutdown: the plugin is torn down before the hook.
+    recorder.calls.clear()
+    await env.service.shutdown_framework_extensions()
+    assert recorder.labels_of("teardown") == ["fake.a_plugin", "fake.z_hook"]
+
+
+async def test_the_load_order_of_extensions_of_one_kind_is_still_by_label(env):
+    write(env, "b", "plugin", "fake.b")
+    write(env, "a", "plugin", "fake.a")
+    write(env, "c", "plugin", "fake.c", dependencies={"fake.b"})
+
+    await env.service.load_framework_extensions()
+
+    assert labels(env) == ["fake.a", "fake.b", "fake.c"]
+
+
+def test_without_a_priority_the_load_order_breaks_ties_by_label_alone():
+    def extension(label):
+        return SimpleNamespace(label=label, extension_dependencies=set())
+
+    batch = [extension("b"), extension("a")]
+    unprioritised, _ = resolve_extension_load_order(
+        extensions=batch, already_loaded_extensions=[], get_exceptions=lambda _: None
+    )
+    prioritised, _ = resolve_extension_load_order(
+        extensions=batch,
+        already_loaded_extensions=[],
+        get_exceptions=lambda _: None,
+        get_priority=lambda loaded: {"a": 1, "b": 0}[loaded.label],
+    )
+
+    assert [loaded.label for loaded in unprioritised] == ["a", "b"]
+    assert [loaded.label for loaded in prioritised] == ["b", "a"]
+
+
+# --- Shutdown: every event hook is unsubscribed before any tears down ---
+
+
+async def test_an_event_emitted_by_a_hooks_teardown_does_not_reach_a_hook_torn_down_after(
+    env,
+):
+    write(env, "first", "event-hook", "fake.a_hook")
+    write(env, "second", "event-hook", "fake.b_hook")
+    await env.service.load_framework_extensions()
+    emitted: list[asyncio.Task] = []
+
+    async def emit_and_let_the_handlers_be_queued():
+        # What a hook's teardown that emits an event amounts to: the handlers of the
+        # event are picked and queued, and only run once the teardown has returned.
+        emitted.append(
+            asyncio.create_task(env.events.trigger_event(EventType.AGENT_REGISTERED))
+        )
+        await asyncio.sleep(0)
+
+    # Torn down in reverse load order, so this hook goes first, and the other is
+    # subscribed when its handler is queued.
+    recorder.callbacks[("teardown", "fake.b_hook")] = (
+        emit_and_let_the_handlers_be_queued
+    )
+
+    await env.service.shutdown_framework_extensions()
+    await asyncio.gather(*emitted)
+
+    assert recorder.labels_of("teardown") == ["fake.b_hook", "fake.a_hook"]
+    assert recorder.labels_of("triggered") == []
+
+
+# --- Cancelling a load ---
+
+
+async def test_a_cancelled_event_hook_setup_leaves_no_subscription_behind(env):
+    directory = write(env, "hook", "event-hook", "fake.hook")
+    gate = Gate("setup", "fake.hook")
+
+    def subscribed():
+        return env.events.get_registered_event_handlers_from_event_type(
+            EventType.AGENT_REGISTERED
+        )
+
+    loading = asyncio.create_task(env.service.load_extension_from_directory(directory))
+    await gate.entered()
+    assert len(subscribed()) == 1
+    loading.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await loading
+
+    assert subscribed() == []
+    assert labels(env) == []
+    # Loading it again subscribes it once.
+    del recorder.callbacks[("setup", "fake.hook")]
+    await env.service.load_extension_from_directory(directory)
+    assert len(subscribed()) == 1
+
+
+async def test_a_cancelled_plugin_autostart_tears_the_plugin_down(env):
+    write(env, "plugin", "plugin", "fake.plugin", autostart=True)
+    kind, plugin = env.service.discover_extensions().found[0]
+    gate = Gate("start", "fake.plugin")
+
+    registering = asyncio.create_task(
+        kind.on_register(plugin, {"timeout": None, "logger": logger}, registered=[])
+    )
+    await gate.entered()
+    registering.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await registering
+
+    assert recorder.labels_of("teardown") == ["fake.plugin"]
+
+
+# --- Unloading what is still starting ---
+
+
+async def _hold_a_plugin_while_it_starts(env):
+    directory = write(env, "plugin", "plugin", "fake.plugin", autostart=True)
+    gate = Gate("start", "fake.plugin")
+    loading = asyncio.create_task(
+        env.service.load_extension_from_directory(directory, timeout=None)
+    )
+    await gate.entered()
+    plugin = env.service.get_extension_by_label("fake.plugin")
+    assert plugin.status.state is State.STARTED
+    return gate, loading, plugin
+
+
+async def test_an_unload_waits_for_a_plugin_that_is_still_starting_and_stops_it(
+    env, monkeypatch
+):
+    gate, loading, plugin = await _hold_a_plugin_while_it_starts(env)
+    waiting_for_the_start = asyncio.Event()
+    wait_until_started = plugin.wait_until_started
+
+    async def watched():
+        waiting_for_the_start.set()
+        await wait_until_started()
+
+    monkeypatch.setattr(plugin, "wait_until_started", watched)
+
+    unloading = asyncio.create_task(
+        env.service.unload_extension("fake.plugin", timeout=None)
+    )
+    async with asyncio.timeout(2):
+        await waiting_for_the_start.wait()
+    gate.open()
+    await loading
+    async with asyncio.timeout(2):
+        assert await unloading is plugin
+
+    # Stopped, then torn down: not torn down while starting and left running.
+    assert recorder.calls[-2:] == [("stop", "fake.plugin"), ("teardown", "fake.plugin")]
+    assert plugin.status.state is not State.RUNNING
+    assert labels(env) == []
+    assert registry_is_idle(env)
+
+
+async def test_an_unload_is_refused_if_the_plugin_is_still_starting_after_the_timeout(
+    env,
+):
+    gate, loading, plugin = await _hold_a_plugin_while_it_starts(env)
+
+    with pytest.raises(ExtensionStillStartingError):
+        await env.service.unload_extension("fake.plugin", timeout=0.01)
+
+    # Nothing changed: still loaded, not torn down, and it can be unloaded once started.
+    assert env.service.get_extension_by_label("fake.plugin") is plugin
+    assert recorder.labels_of("teardown") == []
+    assert registry_is_idle(env)
+    gate.open()
+    await loading
+    await env.service.unload_extension("fake.plugin")
+    assert labels(env) == []
+
+
+async def test_a_forced_unload_tears_down_a_plugin_that_is_still_starting(
+    env, log_messages
+):
+    gate, loading, plugin = await _hold_a_plugin_while_it_starts(env)
+
+    assert (
+        await env.service.unload_extension("fake.plugin", force=True, timeout=0.01)
+        is plugin
+    )
+
+    assert labels(env) == []
+    assert recorder.labels_of("teardown") == ["fake.plugin"]
+    assert any(
+        "was still starting after 0.01 seconds and is unloaded regardless" in message
+        for message in log_messages
+    )
+    assert registry_is_idle(env)
+    # The start was not interrupted, so it still finishes. Stop what is left running.
+    gate.open()
+    await loading
+    await running(plugin)
+    await plugin.stop()
+    await plugin.wait_until_stopped()
+
+
+# --- Shutting down while extensions load or unload ---
+
+
+async def test_shutdown_waits_for_a_load_under_way_and_tears_the_extension_down(
+    env, monkeypatch
+):
+    base = write(env, "base", "plugin", "fake.base")
+    dependent = write(
+        env, "dependent", "plugin", "fake.dependent", dependencies={"fake.base"}
+    )
+    late = write(env, "late", "event-hook", "fake.late")
+    await env.service.load_extension_from_directory(base)
+    gate = Gate("setup", "fake.dependent")
+    loading = asyncio.create_task(env.service.load_extension_from_directory(dependent))
+    await gate.entered()
+    registry = env.service._registry
+    waiting_for_loads = asyncio.Event()
+    wait_until_settled = registry.wait_until_settled
+
+    async def watched():
+        waiting_for_loads.set()
+        await wait_until_settled()
+
+    monkeypatch.setattr(registry, "wait_until_settled", watched)
+
+    shutting_down = asyncio.create_task(env.service.shutdown_framework_extensions())
+    async with asyncio.timeout(2):
+        await waiting_for_loads.wait()
+    # Shutdown has begun: nothing else loads, unloads or reloads.
+    with pytest.raises(ExtensionsServiceShuttingDownError):
+        await env.service.load_extension_from_directory(late)
+    with pytest.raises(ExtensionsServiceShuttingDownError):
+        await env.service.unload_extension("fake.base")
+    with pytest.raises(ExtensionsServiceShuttingDownError):
+        await env.service.reload_extension("fake.base")
+    assert recorder.labels_of("teardown") == []
+    gate.open()
+    # The registry is closed, so the load is refused its commit: it tears the extension
+    # down itself, and the refusal reaches its caller.
+    with pytest.raises(ExtensionsServiceShuttingDownError):
+        await loading
+    async with asyncio.timeout(2):
+        await shutting_down
+
+    # It was torn down before what it depends on, and nothing is left behind.
+    assert recorder.labels_of("teardown") == ["fake.dependent", "fake.base"]
+    assert labels(env) == []
+    assert registry_is_idle(env)
+
+
+async def test_shutdown_gives_up_on_a_load_that_does_not_finish_in_time(
+    env, log_messages
+):
+    write(env, "base", "plugin", "fake.base")
+    stuck = write(
+        env, "stuck", "plugin", "fake.stuck", dependencies={"fake.base"}, autostart=True
+    )
+    await env.service.load_extension_from_directory(
+        env.root / "base", kind=env.kinds.plugin
+    )
+    gate = Gate("setup", "fake.stuck")
+    loading = asyncio.create_task(env.service.load_extension_from_directory(stuck))
+    await gate.entered()
+
+    await env.service.shutdown_framework_extensions(timeout=0.01)
+
+    assert recorder.labels_of("teardown") == ["fake.base"]
+    assert any(
+        "Still loading or unloading after 0.01 seconds: fake.stuck" in message
+        for message in log_messages
+    )
+
+    # The load settles after shutdown returned: it is refused, and cleans up itself. It
+    # is not started, it is torn down, and it is not left in the registry.
+    gate.open()
+    with pytest.raises(ExtensionsServiceShuttingDownError):
+        await loading
+    assert recorder.labels_of("start") == []
+    assert recorder.labels_of("teardown") == ["fake.base", "fake.stuck"]
+    assert labels(env) == []
+    assert registry_is_idle(env)
+
+
+async def test_cancelling_a_refused_load_does_not_interrupt_its_cleanup(env):
+    stuck = write(env, "stuck", "plugin", "fake.stuck")
+    setup_gate = Gate("setup", "fake.stuck")
+    loading = asyncio.create_task(env.service.load_extension_from_directory(stuck))
+    await setup_gate.entered()
+    await env.service.shutdown_framework_extensions(timeout=0.01)
+
+    # The commit is refused and the cleanup starts; the load is cancelled while the
+    # cleanup is held in `on_teardown`.
+    teardown_gate = Gate("teardown", "fake.stuck")
+    setup_gate.open()
+    await teardown_gate.entered()
+    loading.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await loading
+
+    # The cleanup goes on without the load: the reservation is held until it finishes.
+    assert not registry_is_idle(env)
+    teardown_gate.open()
+    async with asyncio.timeout(2):
+        while not registry_is_idle(env):
+            await asyncio.sleep(0)
+    assert recorder.labels_of("teardown") == ["fake.stuck"]
+    assert labels(env) == []
+
+
+async def test_a_batch_load_is_refused_when_shutdown_begins_during_it(
+    env, log_messages
+):
+    write(env, "first", "plugin", "fake.first")
+    write(env, "second", "plugin", "fake.second")
+    gate = Gate("setup", "fake.first")
+    loading = asyncio.create_task(env.service.load_framework_extensions())
+    await gate.entered()
+    shutting_down = asyncio.create_task(
+        env.service.shutdown_framework_extensions(timeout=2)
+    )
+    # Let shutdown close the registry and start waiting for the load.
+    while not env.service._registry._closed:
+        await asyncio.sleep(0)
+
+    gate.open()
+    with pytest.raises(ExtensionsServiceShuttingDownError):
+        await loading
+    await shutting_down
+
+    # The batch stopped at the refusal: the second plugin was never set up, and the
+    # refusal was not logged as an extension failing to load.
+    assert recorder.labels_of("setup") == ["fake.first"]
+    assert recorder.labels_of("teardown") == ["fake.first"]
+    assert not any("fake.second" in message for message in log_messages)
+    assert labels(env) == []
+    assert registry_is_idle(env)
+
+
+async def test_nothing_loads_unloads_or_reloads_once_the_server_has_shut_down(env):
+    directory = write(env, "plugin", "plugin", "fake.plugin")
+    await env.service.load_extension_from_directory(directory)
+    await env.service.shutdown_framework_extensions()
+    other = write(env, "other", "event-hook", "fake.other")
+
+    with pytest.raises(ExtensionsServiceShuttingDownError):
+        await env.service.load_extension_from_directory(other)
+    with pytest.raises(ExtensionsServiceShuttingDownError):
+        await env.service.unload_extension("fake.plugin")
+    with pytest.raises(ExtensionsServiceShuttingDownError):
+        await env.service.reload_extension("fake.plugin")
+    assert labels(env) == []
+
+
+async def test_shutdown_leaves_an_extension_whose_unload_is_still_under_way_to_that_unload(
+    env, log_messages
+):
+    directory = write(env, "plugin", "plugin", "fake.plugin")
+    await env.service.load_extension_from_directory(directory)
+    gate = Gate("teardown", "fake.plugin")
+    unloading = asyncio.create_task(env.service.unload_extension("fake.plugin"))
+    await gate.entered()
+
+    # The unload is inside `on_teardown`, and shutdown gives up waiting for it. It must
+    # not tear the plugin down a second time, which here would wait for the gate too.
+    async with asyncio.timeout(2):
+        await env.service.shutdown_framework_extensions(timeout=0.01)
+
+    assert recorder.labels_of("teardown") == ["fake.plugin"]
+    assert any(
+        "fake.plugin is still being unloaded" in message for message in log_messages
+    )
+    gate.open()
+    await unloading
+    assert recorder.labels_of("teardown") == ["fake.plugin"]
+    assert labels(env) == []
+
+
+# --- Shutdown refuses loads before importing anything ---
+
+
+async def test_a_disabled_extension_is_refused_too_after_shutdown(env):
+    directory = write(env, "off", "plugin", "fake.off", enabled=False)
+    await env.service.shutdown_framework_extensions()
+
+    with pytest.raises(ExtensionsServiceShuttingDownError):
+        await env.service.load_extension_from_directory(directory)
+
+
+async def test_a_batch_load_is_refused_as_a_whole_after_shutdown(env, log_messages):
+    write(env, "plugin", "plugin", "fake.plugin")
+    write(env, "hook", "event-hook", "fake.hook")
+    await env.service.shutdown_framework_extensions()
+    log_messages.clear()
+
+    with pytest.raises(ExtensionsServiceShuttingDownError):
+        await env.service.load_framework_extensions()
+
+    assert recorder.labels_of("setup") == []
+    assert not any("Failed to load" in message for message in log_messages)
+
+
+# --- Cancelling or failing the setup of a plugin ---
+
+
+class _Interrupt(BaseException):
+    """A `BaseException` that is not a cancellation."""
+
+
+async def test_a_cancelled_plugin_setup_is_torn_down(env):
+    directory = write(env, "plugin", "plugin", "fake.plugin")
+    gate = Gate("setup", "fake.plugin")
+
+    loading = asyncio.create_task(env.service.load_extension_from_directory(directory))
+    await gate.entered()
+    loading.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await loading
+
+    assert recorder.labels_of("teardown") == ["fake.plugin"]
+    assert labels(env) == []
+    assert registry_is_idle(env)
+
+
+@pytest.mark.parametrize("phase", ["setup", "start"])
+@pytest.mark.parametrize("rollback_error", [asyncio.CancelledError, _Interrupt])
+async def test_a_rollback_that_raises_does_not_replace_the_original_exception(
+    env, phase, rollback_error
+):
+    write(env, "plugin", "plugin", "fake.plugin", autostart=True)
+    kind, plugin = env.service.discover_extensions().found[0]
+    original = _Interrupt("original")
+    recorder.failures[(phase, "fake.plugin")] = original
+    recorder.failures[("teardown", "fake.plugin")] = rollback_error()
+
+    with pytest.raises(BaseException) as raised:
+        await kind.on_register(
+            plugin, {"timeout": None, "logger": logger}, registered=[]
+        )
+
+    assert raised.value is original
+    assert recorder.labels_of("teardown") == ["fake.plugin"]
+
+
+# --- Cancelling a start ---
+
+
+async def test_a_plugin_whose_load_was_cancelled_during_its_start_can_be_unloaded(env):
+    gate, loading, plugin = await _hold_a_plugin_while_it_starts(env)
+
+    loading.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await loading
+
+    # The start ended, so the plugin is not "still starting": an unload does not wait
+    # out its timeout and refuse.
+    assert plugin.status.state is State.INITIALIZED
+    async with asyncio.timeout(2):
+        assert await env.service.unload_extension("fake.plugin", timeout=0.05) is plugin
+    assert recorder.labels_of("teardown") == ["fake.plugin"]
+    assert labels(env) == []
+    assert registry_is_idle(env)
+
+
+# --- Kind priority takes one extension at a time ---
+
+
+def test_an_extension_that_an_earlier_pick_made_ready_comes_before_a_later_kind():
+    def extension(label, *dependencies):
+        return SimpleNamespace(
+            label=label,
+            version=None,
+            extension_dependencies={requirements.Requirement(d) for d in dependencies},
+        )
+
+    listener = extension("z_listener")
+    hook = extension("y_hook", "z_listener")
+    plugin = extension("a_plugin")
+    priorities = {"z_listener": 0, "y_hook": 1, "a_plugin": 2}
+
+    ordered, skipped = resolve_extension_load_order(
+        extensions=[plugin, hook, listener],
+        already_loaded_extensions=[],
+        get_exceptions=lambda _: None,
+        get_priority=lambda loaded: priorities[loaded.label],
+    )
+    unprioritised, _ = resolve_extension_load_order(
+        extensions=[plugin, hook, listener],
+        already_loaded_extensions=[],
+        get_exceptions=lambda _: None,
+    )
+
+    assert skipped == []
+    # The plugin is independent, but the hook is ready as soon as the listener is
+    # loaded, and a hook goes before a plugin.
+    assert [loaded.label for loaded in ordered] == ["z_listener", "y_hook", "a_plugin"]
+    # Without a priority the ready extensions are taken a wave at a time, as before.
+    assert [loaded.label for loaded in unprioritised] == [
+        "a_plugin",
+        "z_listener",
+        "y_hook",
+    ]

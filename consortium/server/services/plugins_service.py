@@ -8,9 +8,6 @@ from consortium.framework._core.framework_exceptions.plugins_framework_exception
     PluginsFrameworkError,
 )
 from consortium.framework.plugins.base_plugin import BasePlugin
-from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
-    AppServiceError,
-)
 from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
     PluginDiscoveryFileSystemError,
     PluginLoadingError,
@@ -20,6 +17,9 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.services.app_service import AppService
+from consortium.server.services.extension_kinds.plugin_kind import (
+    http_startup_failed,
+)
 from consortium.server.services.extension_registry_services.extension_registry_service import (
     ExtensionRegistryService,
 )
@@ -63,15 +63,8 @@ class PluginsService:
             raise PluginRequiresServerRestartError(plugin_str=str(plugin))
 
     def _raise_if_http_startup_failed(self, plugin: BasePlugin, exc: Exception) -> None:
-        if self._app_service.has_registered_owner(plugin_id=plugin.plugin_id):
+        if http_startup_failed(app_service=self._app_service, plugin=plugin, exc=exc):
             raise exc
-        cause = exc
-        seen = set()
-        while cause is not None and id(cause) not in seen:
-            if isinstance(cause, AppServiceError):
-                raise exc
-            seen.add(id(cause))
-            cause = cause.__cause__ or cause.__context__
 
     @log_and_propagate_error_on_service_method
     def get_plugin_from_directory(

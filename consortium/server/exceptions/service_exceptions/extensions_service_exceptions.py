@@ -29,6 +29,11 @@ Exception hierarchy:
             - [`ExtensionDependencyCycleError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionDependencyCycleError]
             - [`ConflictingExtensionLabelError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ConflictingExtensionLabelError]
         - [`ExtensionNotFoundError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionNotFoundError]
+            - [`ExtensionLabelNotFoundError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionLabelNotFoundError]
+        - [`ExtensionHasDependentsError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionHasDependentsError]
+        - [`ExtensionUnloadInProgressError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionUnloadInProgressError]
+        - [`ExtensionStillStartingError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionStillStartingError]
+        - [`ExtensionsServiceShuttingDownError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionsServiceShuttingDownError]
         - [`ExtensionDiscoveryFileSystemError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionDiscoveryFileSystemError]
 """
 
@@ -575,6 +580,91 @@ class ExtensionNotFoundError(ExtensionsServiceError):
 
     def __init__(self, extension_id: str):
         super().__init__(extension_id=extension_id)
+
+
+class ExtensionLabelNotFoundError(ExtensionNotFoundError):
+    """Raised when the requested extension with the provided label was not found in the
+    extensions service.
+
+    Extensions are looked up by label when they are not tied to one kind of extension, so
+    the identifier in the message is the label, not an extension ID.
+    """
+
+    code = "EXTENSION_LABEL_NOT_FOUND_ERROR"
+
+    _MESSAGE_TEMPLATE = (
+        "Failed to find the requested $EXTENSION_TYPE$. No $EXTENSION_TYPE$ was found "
+        "with the provided $EXTENSION_TYPE$ label '{label}'."
+    )
+
+    def __init__(self, label: str):
+        # Skips `ExtensionNotFoundError.__init__`, which takes an extension ID.
+        super(ExtensionNotFoundError, self).__init__(label=label)
+
+
+class ExtensionHasDependentsError(ExtensionsServiceError):
+    """Raised when an extension cannot be unloaded because other extensions that are
+    loaded, or being loaded, depend on it.
+    """
+
+    code = "EXTENSION_HAS_DEPENDENTS_ERROR"
+
+    _MESSAGE_TEMPLATE = (
+        "Failed to unload the $EXTENSION_TYPE$ '{extension_str}'. The following "
+        "extensions depend on it: {dependents}. Unload them first."
+    )
+
+    def __init__(self, extension_str: str, dependents: str):
+        super().__init__(extension_str=extension_str, dependents=dependents)
+
+
+class ExtensionUnloadInProgressError(ExtensionsServiceError):
+    """Raised when an extension cannot be unloaded because it is already being
+    unloaded.
+    """
+
+    code = "EXTENSION_UNLOAD_IN_PROGRESS_ERROR"
+
+    _MESSAGE_TEMPLATE = (
+        "Failed to unload the $EXTENSION_TYPE$ '{extension_str}'. It is already being "
+        "unloaded."
+    )
+
+    def __init__(self, extension_str: str):
+        super().__init__(extension_str=extension_str)
+
+
+class ExtensionStillStartingError(ExtensionsServiceError):
+    """Raised when an extension cannot be unloaded because it is still starting and did
+    not finish within the unload's timeout.
+    """
+
+    code = "EXTENSION_STILL_STARTING_ERROR"
+
+    _MESSAGE_TEMPLATE = (
+        "Failed to unload the $EXTENSION_TYPE$ '{extension_str}'. It was still starting "
+        "after {timeout} second(s), so it cannot be stopped yet. Try again once it has "
+        "started, or force the unload."
+    )
+
+    def __init__(self, extension_str: str, timeout: float | None):
+        super().__init__(extension_str=extension_str, timeout=timeout)
+
+
+class ExtensionsServiceShuttingDownError(ExtensionsServiceError):
+    """Raised when an extension is loaded, unloaded or reloaded after the extensions
+    service began shutting down.
+    """
+
+    code = "EXTENSIONS_SERVICE_SHUTTING_DOWN_ERROR"
+
+    _MESSAGE_TEMPLATE = (
+        "The server is shutting down, so "
+        "$EXTENSION_TYPE$s can no longer be loaded, unloaded or reloaded."
+    )
+
+    def __init__(self):
+        super().__init__()
 
 
 class ExtensionDiscoveryFileSystemError(ExtensionsServiceError):
