@@ -27,11 +27,10 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
     PluginDependencyCycleError,
     PluginDependsOnInvalidExtensionDependencyError,
 )
-from consortium.server.services.extension_loader_services.event_hook_loader_service import (
-    EventHookLoaderService,
-)
-from consortium.server.services.extension_loader_services.plugin_loader_service import (
-    PluginLoaderService,
+from consortium.server.services.extension_kinds.event_hook_kind import EventHookKind
+from consortium.server.services.extension_kinds.plugin_kind import PluginKind
+from consortium.server.services.extension_loader_services.extension_loader_service import (
+    ExtensionLoaderService,
 )
 from tests.services_tests.conftest import make_app_service
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
@@ -51,9 +50,11 @@ def mock_release_service():
 
 @pytest.fixture(scope="module")
 def plugin_loader(mock_release_service):
-    return PluginLoaderService(
-        app_service=make_app_service(),
-        plugin_store_service=MagicMock(),
+    return ExtensionLoaderService(
+        kind=PluginKind(
+            app_service=make_app_service(),
+            plugin_store_service=MagicMock(),
+        ),
         release_service=mock_release_service,
         paths_service=make_mock_paths_service(consortium_root=_CONSORTIUM_ROOT),
         get_extension_services=MagicMock(),
@@ -62,7 +63,8 @@ def plugin_loader(mock_release_service):
 
 @pytest.fixture(scope="module")
 def event_hook_loader(mock_release_service):
-    return EventHookLoaderService(
+    return ExtensionLoaderService(
+        kind=EventHookKind(events_service=MagicMock()),
         release_service=mock_release_service,
         paths_service=make_mock_paths_service(consortium_root=_CONSORTIUM_ROOT),
         get_extension_services=MagicMock(),
@@ -178,9 +180,11 @@ def test_scan_directory_contains_unexpected_error_per_extension(
 ):
     # An unexpected error from one extension is contained to that extension instead of
     # aborting the whole batch scan.
-    loader = PluginLoaderService(
-        app_service=make_app_service(),
-        plugin_store_service=MagicMock(),
+    loader = ExtensionLoaderService(
+        kind=PluginKind(
+            app_service=make_app_service(),
+            plugin_store_service=MagicMock(),
+        ),
         release_service=mock_release_service,
         paths_service=make_mock_paths_service(consortium_root=_CONSORTIUM_ROOT),
         get_extension_services=MagicMock(),

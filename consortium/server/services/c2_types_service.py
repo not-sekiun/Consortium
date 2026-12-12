@@ -1,17 +1,23 @@
 from loguru import logger
 
+from consortium.framework.agents.base_agent_template import BaseAgentTemplate
 from consortium.framework.agents.base_agent_type import BaseAgentType
+from consortium.framework.listeners.base_listener_template import BaseListenerTemplate
 from consortium.framework.listeners.base_listener_type import BaseListenerType
+from consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions import (
+    AgentProfileLoadingError,
+)
 from consortium.server.exceptions.service_exceptions.c2_types_service_exceptions import (
     AgentTypeNotFoundError,
     ListenerTypeNotFoundError,
 )
-from consortium.server.models.logging_models import LoggerType
-from consortium.server.services.extension_registry_services.agent_profile_registry_service import (
-    AgentProfileRegistryService,
+from consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions import (
+    ListenerProfileLoadingError,
 )
-from consortium.server.services.extension_registry_services.listener_profile_registry_service import (
-    ListenerProfileRegistryService,
+from consortium.server.models.logging_models import LoggerType
+from consortium.server.objects.c2_profile_objects import AgentProfile, ListenerProfile
+from consortium.server.services.extension_registry_services.extension_registry_service import (
+    ExtensionRegistryService,
 )
 from consortium.server.utils import log_and_propagate_error_on_service_method
 
@@ -19,8 +25,12 @@ from consortium.server.utils import log_and_propagate_error_on_service_method
 class C2TypesService:
     def __init__(
         self,
-        listener_profile_registry_service: ListenerProfileRegistryService,
-        agent_profile_registry_service: AgentProfileRegistryService,
+        listener_profile_registry_service: ExtensionRegistryService[
+            BaseListenerTemplate, ListenerProfile, ListenerProfileLoadingError
+        ],
+        agent_profile_registry_service: ExtensionRegistryService[
+            BaseAgentTemplate, AgentProfile, AgentProfileLoadingError
+        ],
     ) -> None:
         self._listener_profile_registry_service = listener_profile_registry_service
         self._agent_profile_registry_service = agent_profile_registry_service

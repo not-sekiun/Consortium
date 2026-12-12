@@ -19,11 +19,12 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
     PluginSetupError,
     PluginTeardownError,
 )
-from consortium.server.services.extension_loader_services.plugin_loader_service import (
-    PluginLoaderService,
+from consortium.server.services.extension_kinds.plugin_kind import PluginKind
+from consortium.server.services.extension_loader_services.extension_loader_service import (
+    ExtensionLoaderService,
 )
-from consortium.server.services.extension_registry_services.plugin_registry_service import (
-    PluginRegistryService,
+from consortium.server.services.extension_registry_services.extension_registry_service import (
+    ExtensionRegistryService,
 )
 from consortium.server.services.release_service import ReleaseService
 from tests.services_tests.conftest import make_app_service
@@ -34,7 +35,7 @@ pytestmark = pytest.mark.anyio
 _CONSORTIUM_ROOT = pathlib.Path(__file__).parents[2]
 _UNLOAD = {"timeout": 0.2, "force_unload": False}
 
-# A real PluginRegistryService and PluginLoaderService loading and unloading plugins
+# A real plugin registry and loader loading and unloading plugins
 # defined here through the public registry methods. Each plugin records the hooks it
 # ran; a hook can be made to fail by giving it an exception, or to never return.
 
@@ -84,12 +85,12 @@ class _Plugin(BasePlugin):
 @pytest.fixture
 def registry():
     app_service = make_app_service()
-    return PluginRegistryService(
-        app_service=app_service,
-        plugin_store_service=MagicMock(),
-        extension_loader_service=PluginLoaderService(
-            app_service=app_service,
-            plugin_store_service=MagicMock(),
+    return ExtensionRegistryService(
+        extension_loader_service=ExtensionLoaderService(
+            kind=PluginKind(
+                app_service=app_service,
+                plugin_store_service=MagicMock(),
+            ),
             release_service=ReleaseService(
                 release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
             ),

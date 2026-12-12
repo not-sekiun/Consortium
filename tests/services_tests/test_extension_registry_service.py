@@ -9,7 +9,8 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     ExtensionAlreadyRegisteredError,
     ExtensionNotFoundError,
 )
-from consortium.server.services.extension_loader_services.extension_loader_service import (
+from consortium.server.services.extension_kinds.extension_kind import (
+    ExtensionKind,
     ExtensionLoadingExceptions,
 )
 from consortium.server.services.extension_registry_services.extension_registry_service import (
@@ -18,8 +19,8 @@ from consortium.server.services.extension_registry_services.extension_registry_s
 
 pytestmark = pytest.mark.anyio
 
-# The registry behaviour every extension kind shares, on the base registry with its
-# default load and unload procedures. The loader is a stand-in: these tests decide what
+# The registry behaviour every extension kind shares, on the registry with a kind
+# that has the default register and unregister steps. The loader is a stand-in: these tests decide what
 # it finds in a directory.
 
 _DIRECTORY = pathlib.Path("/extensions/extension")
@@ -33,22 +34,28 @@ class _Extension:
         self.extension_dependencies = set()
 
 
-class _Registry(ExtensionRegistryService):
-    def _get_extension_id(self, extension):
-        return extension.extension_id
+# A kind with the default register and unregister steps: only how to read an ID.
+class _Kind(ExtensionKind):
+    exceptions = ExtensionLoadingExceptions()
+
+    def get_id(self, loaded):
+        return loaded.extension_id
+
+    def assemble(self, entry):
+        return entry
 
 
 @pytest.fixture
 def loader():
     loader = MagicMock()
     loader.validate_extension_extension_dependencies.return_value = True
-    loader._extension_exceptions = ExtensionLoadingExceptions()
+    loader.kind = _Kind()
     return loader
 
 
 @pytest.fixture
 def registry(loader):
-    return _Registry(
+    return ExtensionRegistryService(
         extension_loader_service=loader,
         extension_framework_directory=pathlib.Path("/extensions"),
     )
