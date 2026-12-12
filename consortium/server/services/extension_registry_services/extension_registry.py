@@ -1,4 +1,5 @@
 import asyncio
+import uuid
 from collections.abc import Callable
 from typing import Any, overload
 
@@ -272,6 +273,24 @@ class ExtensionRegistry:
     def get_extensions(self, kind: ExtensionKind | None = None) -> list[Any]:
         """Returns the loaded extensions of a kind, or of every kind, in load order."""
         return [loaded for _, loaded in self.get_entries(kind)]
+
+    def get_extension_by_id[EntryT: ExtensionMetadata, LoadedT](
+        self, kind: ExtensionKind[EntryT, LoadedT], extension_id: str | uuid.UUID
+    ) -> LoadedT:
+        """Returns the loaded extension of a kind with an ID.
+
+        The ID is the one the kind reads off its extensions (`plugin_id`,
+        `event_hook_id`, ...): a per-load instance ID, not the label.
+
+        Raises:
+            Exception: `kind.exceptions.not_found` if no extension of that kind with
+                the ID is loaded.
+        """
+        wanted = str(extension_id)
+        for loaded in self.get_extensions(kind):
+            if str(kind.get_id(loaded)) == wanted:
+                return loaded
+        raise kind.exceptions.not_found(extension_id=wanted)
 
     def get_entries(
         self, kind: ExtensionKind | None = None

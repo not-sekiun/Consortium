@@ -13,6 +13,7 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     ExtensionDependencyNotFoundError,
     ExtensionHasDependentsError,
     ExtensionLabelNotFoundError,
+    ExtensionNotFoundError,
     ExtensionsServiceShuttingDownError,
     ExtensionUnloadInProgressError,
 )
@@ -98,6 +99,22 @@ async def test_a_committed_extension_is_read_by_label_and_kind_in_commit_order(
     assert registry.is_registered(first)
     with pytest.raises(ExtensionLabelNotFoundError):
         registry.get_entry("missing")
+
+
+async def test_an_extension_is_found_by_the_id_of_its_kind_and_by_no_other(
+    registry, kind
+):
+    other = _OtherKind()
+    first = await _load(registry, kind, _extension("first"))
+    second = await _load(registry, other, _extension("second"))
+
+    for extension_id in (first.id, str(first.id)):
+        assert registry.get_extension_by_id(kind, extension_id) is first
+    # An ID is looked up among the extensions of that kind only.
+    with pytest.raises(ExtensionNotFoundError):
+        registry.get_extension_by_id(kind, second.id)
+    with pytest.raises(ExtensionNotFoundError):
+        registry.get_extension_by_id(kind, uuid.uuid4())
 
 
 async def test_a_reserved_extension_is_not_visible_until_it_is_committed(

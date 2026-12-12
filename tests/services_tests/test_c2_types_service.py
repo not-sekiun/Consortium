@@ -47,25 +47,30 @@ def types():
             agent_template=SimpleNamespace(compatible_listener_types=compatible),
         )
 
-    listener_registry = MagicMock(spec=["get_all_extensions"])
     # The same listener type registered by two profiles.
-    listener_registry.get_all_extensions.return_value = [
+    listener_profiles = [
         SimpleNamespace(listener_type=listener_a),
         SimpleNamespace(listener_type=listener_a),
         SimpleNamespace(listener_type=listener_b),
     ]
-    agent_registry = MagicMock(spec=["get_all_extensions"])
     # agent_x is declared by two templates with overlapping compatible listener types.
     # agent_y also declares a listener type no loaded listener profile has.
-    agent_registry.get_all_extensions.return_value = [
+    agent_profiles = [
         _agent(agent_x, {"type_a", "type_b"}),
         _agent(agent_x, {"type_a"}),
         _agent(agent_y, {"type_b", "type_unloaded"}),
     ]
+    listener_kind, agent_kind = MagicMock(), MagicMock()
+    registry = MagicMock(spec=["get_extensions"])
+    registry.get_extensions.side_effect = lambda kind: {
+        listener_kind: listener_profiles,
+        agent_kind: agent_profiles,
+    }[kind]
     return SimpleNamespace(
         service=C2TypesService(
-            listener_profile_registry_service=listener_registry,
-            agent_profile_registry_service=agent_registry,
+            extension_registry=registry,
+            listener_profile_kind=listener_kind,
+            agent_profile_kind=agent_kind,
         ),
         listener_a=listener_a,
         listener_b=listener_b,

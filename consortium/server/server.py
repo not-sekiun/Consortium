@@ -49,8 +49,9 @@ from consortium.server.utils import (
 # How long shutdown waits for the events already emitted to reach their handlers before
 # it tears down the extensions that handle them.
 _PENDING_EVENTS_TIMEOUT_SECONDS = 5.0
-# How long shutdown waits for a listener, agent generator or plugin that is still
-# starting to finish starting, so that it can be stopped.
+# How long shutdown waits for a listener or agent generator that is still starting to
+# finish starting, so that it can be stopped. It is also what the extensions service is
+# given for its plugins and for loads and unloads still under way.
 _PENDING_START_TIMEOUT_SECONDS = 5.0
 
 
@@ -199,74 +200,19 @@ class Server:
                     agent_generator,
                 )
 
-        # Gracefully stop all running plugins.
-        self._logger.info("Stopping all running plugins...")
-        for plugin in self._services.plugins_service.get_all_plugins():
-            await self._wait_for_pending_start(plugin)
-            if plugin.status.state == State.RUNNING:
-                try:
-                    await self._services.plugins_service.stop_plugin_by_plugin_id(
-                        plugin_id=plugin.plugin_id,
-                        blocking=True,
-                    )
-                    self._logger.success(
-                        "  - Stopped plugin: {}.",
-                        plugin,
-                    )
-                except Exception as exc:
-                    self._logger.error(
-                        "  - Failed to stop plugin {} due to error: {}",
-                        plugin,
-                        exc,
-                    )
-            else:
-                self._logger.info(
-                    "  - Plugin {} is not running, skipped stop procedure.",
-                    plugin,
-                )
-
-        # Tear down only after every plugin has stopped, so a running plugin never sees
-        # another one torn down. Event hooks go last, so they still receive any event a
-        # plugin emits while it stops or tears down. Most events are emitted in the
-        # background, so each teardown first waits for the ones already emitted.
+        # Stop and tear down every extension: plugins are stopped first and torn down
+        # after every plugin has stopped, so a running plugin never sees another one
+        # torn down, then event hooks and profiles are torn down in the reverse of the
+        # order they loaded in, so event hooks still receive any event a plugin emits
+        # while it stops or tears down. Most events are emitted in the background, so
+        # before each kind is torn down the events already emitted are waited for.
         abandoned_event_tasks: set[asyncio.Task] = set()
-        await self._wait_for_pending_events(abandoned_event_tasks)
-        self._logger.info("Tearing down all plugins...")
-        for plugin in self._services.plugins_service.get_all_plugins():
-            try:
-                await plugin.on_teardown()
-            except Exception as exc:
-                self._logger.error(
-                    "  - Failed to tear down plugin {} due to error: {}",
-                    plugin,
-                    exc,
-                )
-
-        await self._wait_for_pending_events(abandoned_event_tasks)
-        # Unsubscribe every hook before any of them tears down, so no event, including
-        # one emitted by a hook's own teardown, reaches a hook that is tearing down.
-        events_service = self._services.events_service
-        event_hooks = self._services.event_hooks_service.get_all_event_hooks()
-        for event_hook in event_hooks:
-            for (
-                event_type
-            ) in events_service.get_event_types_from_registered_event_handler(
-                event_handler=event_hook.on_triggered,
-            ):
-                events_service.deregister_event_handler_from_event_type(
-                    event_type=event_type,
-                    event_handler=event_hook.on_triggered,
-                )
-        self._logger.info("Tearing down all event hooks...")
-        for event_hook in event_hooks:
-            try:
-                await event_hook.on_teardown()
-            except Exception as exc:
-                self._logger.error(
-                    "  - Failed to tear down event hook {} due to error: {}",
-                    event_hook,
-                    exc,
-                )
+        await self._services.extensions_service.shutdown_framework_extensions(
+            timeout=_PENDING_START_TIMEOUT_SECONDS,
+            before_teardown=lambda: self._wait_for_pending_events(
+                abandoned_event_tasks
+            ),
+        )
 
         self._logger.info("Server shutdown complete")
         # Flush and complete the logger.
@@ -368,11 +314,6 @@ class Server:
         self._status = ServerStatus.RUNNING
 
         # Setup all services and emit startup event.
-        # Load listener and agent profiles.
-        await (
-            self._services.listener_profiles_service.load_framework_listener_profiles()
-        )
-        await self._services.agent_profiles_service.load_framework_agent_profiles()
         # Payloads, assets and artifacts repository services can load repository metadata
         # in any order as they do not depend on any other service. Payloads are
         # reconstructed lazily from their repository resources (each resource's `data`
@@ -381,10 +322,11 @@ class Server:
         self._services.payloads_service.load_repository_metadata()
         self._services.assets_service.load_repository_metadata()
         self._services.artifacts_service.load_repository_metadata()
-        await self._services.event_hooks_service.load_framework_event_hooks()
-        # Load plugins last so that they can make use of other services during their
-        # startup procedures.
-        await self._services.plugins_service.load_framework_plugins()
+        # Load every extension in one dependency order across all kinds. Independent
+        # extensions load in the order of the kinds (listener profiles, agent profiles,
+        # event hooks, plugins), so plugins load last and can make use of the other
+        # services, and the extensions they use, during their startup procedures.
+        await self._services.extensions_service.load_framework_extensions()
         # Routes can only be changed while plugins set up and start. Freezing before the
         # start event means no start event handler can add a route, and a registration
         # conflict found while freezing aborts startup before the start is announced.

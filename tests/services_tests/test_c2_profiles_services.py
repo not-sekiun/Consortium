@@ -16,6 +16,9 @@ from consortium.server.exceptions.service_exceptions.c2_types_service_exceptions
     ListenerTypeNotFoundError,
     UnresolvableAgentTypeReferenceError,
 )
+from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+    ExtensionHasDependentsError,
+)
 from consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions import (
     ListenerProfileNotFoundError,
 )
@@ -27,12 +30,10 @@ from consortium.server.services.extension_kinds.agent_profile_kind import (
 from consortium.server.services.extension_kinds.listener_profile_kind import (
     ListenerProfileKind,
 )
-from consortium.server.services.extension_loader_services.extension_loader_service import (
-    ExtensionLoaderService,
+from consortium.server.services.extension_registry_services.extension_registry import (
+    ExtensionRegistry,
 )
-from consortium.server.services.extension_registry_services.extension_registry_service import (
-    ExtensionRegistryService,
-)
+from consortium.server.services.extensions_service import ExtensionsService
 from consortium.server.services.listener_profiles_service import ListenerProfilesService
 from consortium.server.services.release_service import ReleaseService
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
@@ -46,9 +47,9 @@ _AGENT_LABEL = "consortium.agents.mock_1"
 _SECOND_AGENT_LABEL = "consortium.agents.mock_2"
 _LISTENER_TYPE = "mock_consortium_1"
 
-# The agent and listener profile services wired as the server wires them: real loaders
-# and registries sharing one C2TypesService, which is also what loaded templates reach
-# through `services`. The profiles are copies of the API suite's mocks written into a
+# The agent and listener profile services wired as the server wires them: views over one
+# registry, loaded by one extensions service, and one C2TypesService, which is also what
+# loaded templates reach through `services`. The profiles are copies of the API suite's mocks written into a
 # temporary root, so each test imports fresh classes, and the agent's template is edited
 # to declare the listener's type compatible.
 
@@ -76,28 +77,23 @@ def c2(extension_directory):
         listeners_directory=extension_directory,
     )
     extension_services = SimpleNamespace()
-    loader_arguments = {
-        "release_service": ReleaseService(
+    agent_kind = AgentProfileKind()
+    listener_kind = ListenerProfileKind()
+    registry = ExtensionRegistry()
+    extensions_service = ExtensionsService(
+        kinds=[listener_kind, agent_kind],
+        registry=registry,
+        release_service=ReleaseService(
             release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
         ),
-        "paths_service": paths_service,
-        "get_extension_services": lambda: extension_services,
-    }
-    agent_registry = ExtensionRegistryService(
-        extension_loader_service=ExtensionLoaderService(
-            kind=AgentProfileKind(), **loader_arguments
-        ),
-        extension_framework_directory=extension_directory,
-    )
-    listener_registry = ExtensionRegistryService(
-        extension_loader_service=ExtensionLoaderService(
-            kind=ListenerProfileKind(), **loader_arguments
-        ),
-        extension_framework_directory=extension_directory,
+        paths_service=paths_service,
+        get_extension_services=lambda: extension_services,
+        extensions_directory=extension_directory,
     )
     c2_types = C2TypesService(
-        listener_profile_registry_service=listener_registry,
-        agent_profile_registry_service=agent_registry,
+        extension_registry=registry,
+        listener_profile_kind=listener_kind,
+        agent_profile_kind=agent_kind,
     )
     extension_services.c2_types_service = c2_types
     # A listener lists its connected agents when serialized; there are none here.
@@ -105,13 +101,16 @@ def c2(extension_directory):
     return SimpleNamespace(
         types=c2_types,
         agents=AgentProfilesService(
-            paths_service=paths_service,
-            agent_profile_registry_service=agent_registry,
+            extension_registry=registry,
+            agent_profile_kind=agent_kind,
+            extensions_service=extensions_service,
         ),
         listeners=ListenerProfilesService(
-            paths_service=paths_service,
-            listener_profile_registry_service=listener_registry,
+            extension_registry=registry,
+            listener_profile_kind=listener_kind,
+            extensions_service=extensions_service,
         ),
+        extensions=extensions_service,
         root=extension_directory,
         agent_directory=agent_directory,
         listener_directory=listener_directory,
@@ -299,6 +298,40 @@ async def test_an_agent_type_named_by_reference_resolves_to_the_shared_instance(
     assert c2.types.get_all_agent_types() == [agent.agent_type]
 
 
+async def test_an_agent_type_is_never_left_stale_by_a_reload_of_the_profile_it_came_from(
+    c2,
+):
+    # A profile that names another's agent type shares that profile's instance of it.
+    # Replacing the defining profile would leave the referencing one holding an agent
+    # type nothing else lists, so it is refused while the reference stands.
+    agent = await _load_agent(c2)
+    directory = _write_second_agent(c2, _AGENT_TYPE, depends_on=_AGENT_LABEL)
+    referencing = await c2.agents.load_agent_profile_from_directory(directory=directory)
+
+    for change in (
+        c2.agents.reload_agent_profile_by_agent_profile_id,
+        c2.agents.unload_agent_profile_by_agent_profile_id,
+    ):
+        with pytest.raises(ExtensionHasDependentsError):
+            await change(agent_profile_id=agent.agent_profile_id)
+        assert c2.agents.get_all_agent_profiles() == [agent, referencing]
+        assert c2.types.get_all_agent_types() == [agent.agent_type]
+        assert referencing.agent_type is agent.agent_type
+
+    # Once nothing refers to it, it reloads, and the types follow the new profile.
+    await c2.agents.unload_agent_profile_by_agent_profile_id(
+        agent_profile_id=referencing.agent_profile_id
+    )
+    reloaded = await c2.agents.reload_agent_profile_by_agent_profile_id(
+        agent_profile_id=agent.agent_profile_id
+    )
+    assert c2.types.get_all_agent_types() == [reloaded.agent_type]
+    assert reloaded.agent_type is not agent.agent_type
+    referencing = await c2.agents.load_agent_profile_from_directory(directory=directory)
+    assert referencing.agent_type is reloaded.agent_type
+    assert c2.types.get_all_agent_types() == [reloaded.agent_type]
+
+
 @pytest.mark.parametrize(
     ("second_agent_type", "depends_on", "error"),
     [
@@ -351,7 +384,7 @@ async def test_the_framework_load_puts_a_reference_after_the_profile_it_names(c2
         directory_name="a_referencing_agent",
     )
 
-    await c2.agents.load_framework_agent_profiles()
+    await c2.extensions.load_framework_extensions()
 
     assert _loaded_labels(c2) == [_AGENT_LABEL, _SECOND_AGENT_LABEL]
     assert len(c2.types.get_all_agent_types()) == 1
@@ -370,7 +403,7 @@ async def test_a_refused_profile_does_not_stop_the_framework_load(
         c2, second_agent_type, depends_on=depends_on, directory_name="a_bad_agent"
     )
 
-    await c2.agents.load_framework_agent_profiles()
+    await c2.extensions.load_framework_extensions()
 
     assert _loaded_labels(c2) == [_AGENT_LABEL]
 
@@ -384,7 +417,7 @@ async def test_the_framework_load_resolves_a_reference_to_an_already_loaded_prof
     shutil.rmtree(c2.agent_directory)
     _write_second_agent(c2, _AGENT_TYPE, depends_on=_AGENT_LABEL)
 
-    await c2.agents.load_framework_agent_profiles()
+    await c2.extensions.load_framework_extensions()
 
     assert _loaded_labels(c2) == [_AGENT_LABEL, _SECOND_AGENT_LABEL]
     assert c2.types.get_all_agent_types() == [agent.agent_type]
@@ -401,7 +434,7 @@ async def test_a_dependency_cycle_skips_only_the_profiles_in_it(c2):
         label=third_label,
     )
 
-    await c2.agents.load_framework_agent_profiles()
+    await c2.extensions.load_framework_extensions()
 
     assert _loaded_labels(c2) == [_AGENT_LABEL]
 
@@ -409,7 +442,7 @@ async def test_a_dependency_cycle_skips_only_the_profiles_in_it(c2):
 async def test_a_profile_that_depends_on_itself_does_not_stop_the_framework_load(c2):
     _write_second_agent(c2, "class:other_type", depends_on=_SECOND_AGENT_LABEL)
 
-    await c2.agents.load_framework_agent_profiles()
+    await c2.extensions.load_framework_extensions()
 
     assert _loaded_labels(c2) == [_AGENT_LABEL]
 
@@ -418,6 +451,6 @@ async def test_profiles_sharing_a_label_are_all_skipped_by_the_framework_load(c2
     _write_second_agent(c2, "class:first_type", directory_name="first_copy")
     _write_second_agent(c2, "class:second_type", directory_name="second_copy")
 
-    await c2.agents.load_framework_agent_profiles()
+    await c2.extensions.load_framework_extensions()
 
     assert _loaded_labels(c2) == [_AGENT_LABEL]

@@ -1,4 +1,5 @@
 {
     "entry_point": "event_logger_hook:EventLoggerHook",
-    "enabled": false
+    "enabled": false,
+    "type": "event-hook"
 }

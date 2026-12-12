@@ -156,18 +156,6 @@ class PluginKind(ExtensionKind[BasePlugin, BasePlugin]):
             await self._roll_back(loaded, "setup was interrupted")
             raise
 
-        timeout = context["timeout"]
-        # A caller that starts plugins itself, after the plugin is registered, opts out
-        # of the autostart and its rollback. The default keeps the per-kind services, which
-        # pass no such key, as they were.
-        if loaded.autostart and context.get("autostart", True):
-            try:
-                await asyncio.wait_for(loaded.start(), timeout=timeout)
-            except BaseException:
-                # Roll back setup if autostart fails or is cancelled, since the plugin
-                # is not added to the registry and will not go through unload later.
-                await self._roll_back(loaded, "autostart failed")
-                raise
         return loaded
 
     async def _roll_back(self, loaded: BasePlugin, reason: str) -> None:

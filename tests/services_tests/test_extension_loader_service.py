@@ -31,6 +31,7 @@ from consortium.server.services.extension_kinds.event_hook_kind import EventHook
 from consortium.server.services.extension_kinds.plugin_kind import PluginKind
 from consortium.server.services.extension_loader_services.extension_loader_service import (
     ExtensionLoaderService,
+    resolve_extension_load_order,
 )
 from tests.services_tests.conftest import make_app_service
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
@@ -149,63 +150,6 @@ def test_non_identifier_entry_point_rejected(plugin_loader, tmp_path, entry_poin
         plugin_loader.get_extension_from_directory(directory=tmp_path)
 
 
-# --- Directory scanning ---
-
-
-def test_scan_directory_classifies_results(plugin_loader):
-    retrieved, skipped, errored = plugin_loader.get_all_extensions_from_directory(
-        _MOCK_PLUGINS
-    )
-    # At minimum the valid plugin should be loaded successfully.
-    labels = [p.label for p in retrieved]
-    assert "consortium.tests.services.mock_plugin_valid" in labels
-    # Disabled plugin should be skipped.
-    assert len(skipped) > 0
-    # Bad manifest/module entries should be errored.
-    assert len(errored) > 0
-
-
-def test_scan_directory_ignore_enabled(plugin_loader):
-    retrieved, skipped, _ = plugin_loader.get_all_extensions_from_directory(
-        _MOCK_PLUGINS,
-        ignore_enabled_extension_flag=True,
-    )
-    labels = [p.label for p in retrieved]
-    assert "consortium.tests.services.mock_plugin_disabled" in labels
-    assert len(skipped) == 0
-
-
-def test_scan_directory_contains_unexpected_error_per_extension(
-    mock_release_service, monkeypatch
-):
-    # An unexpected error from one extension is contained to that extension instead of
-    # aborting the whole batch scan.
-    loader = ExtensionLoaderService(
-        kind=PluginKind(
-            app_service=make_app_service(),
-            plugin_store_service=MagicMock(),
-        ),
-        release_service=mock_release_service,
-        paths_service=make_mock_paths_service(consortium_root=_CONSORTIUM_ROOT),
-        get_extension_services=MagicMock(),
-    )
-    target = _MOCK_PLUGINS / "mock_plugin_valid"
-
-    def flaky(directory, ignore_enabled_extension_flag=False):
-        if directory == target:
-            raise TypeError("unexpected loader failure")
-        return None
-
-    monkeypatch.setattr(loader, "get_extension_from_directory", flaky)
-
-    retrieved, _, errored = loader.get_all_extensions_from_directory(_MOCK_PLUGINS)
-
-    assert retrieved == []
-    errored_dirs = [directory for directory, _ in errored]
-    assert target in errored_dirs
-    assert all(isinstance(exc, InternalExtensionError) for _, exc in errored)
-
-
 # --- Event hook loader ---
 
 
@@ -227,13 +171,23 @@ def test_disabled_event_hook_returns_none(event_hook_loader):
 # --- resolve_extension_load_order ---
 
 
+# The module function the extensions service orders a batch with, raising the errors of
+# the loader's kind.
+def _resolve_order(loader, extensions, already_loaded_extensions):
+    return resolve_extension_load_order(
+        extensions=extensions,
+        already_loaded_extensions=already_loaded_extensions,
+        get_exceptions=lambda extension: loader.kind.exceptions,
+    )
+
+
 def test_resolve_order_no_deps(plugin_loader):
     comp = MagicMock()
     comp.label = "comp_a"
     comp.extension_dependencies = set()
 
-    ordered, skipped = plugin_loader.resolve_extension_load_order(
-        extensions=[comp], already_loaded_extensions=[]
+    ordered, skipped = _resolve_order(
+        plugin_loader, extensions=[comp], already_loaded_extensions=[]
     )
     assert len(ordered) == 1
     assert ordered[0].label == "comp_a"
@@ -250,8 +204,8 @@ def test_resolve_order_deps_ordered_before_dependents(plugin_loader):
     comp_b.label = "comp_b"
     comp_b.extension_dependencies = {requirements.Requirement("comp_a")}
 
-    ordered, skipped = plugin_loader.resolve_extension_load_order(
-        extensions=[comp_b, comp_a], already_loaded_extensions=[]
+    ordered, skipped = _resolve_order(
+        plugin_loader, extensions=[comp_b, comp_a], already_loaded_extensions=[]
     )
     assert len(ordered) == 2
     assert ordered[0].label == "comp_a"
@@ -264,8 +218,8 @@ def test_resolve_order_missing_dep_skipped(plugin_loader):
     comp.label = "comp_a"
     comp.extension_dependencies = {requirements.Requirement("ghost_dep")}
 
-    ordered, skipped = plugin_loader.resolve_extension_load_order(
-        extensions=[comp], already_loaded_extensions=[]
+    ordered, skipped = _resolve_order(
+        plugin_loader, extensions=[comp], already_loaded_extensions=[]
     )
     assert ordered == []
     assert len(skipped) == 1
@@ -283,8 +237,8 @@ def test_resolve_order_incompatible_dep_version_skipped(plugin_loader):
     comp_b.label = "comp_b"
     comp_b.extension_dependencies = {requirements.Requirement("comp_a>=999.0.0")}
 
-    ordered, skipped = plugin_loader.resolve_extension_load_order(
-        extensions=[comp_a, comp_b], already_loaded_extensions=[]
+    ordered, skipped = _resolve_order(
+        plugin_loader, extensions=[comp_a, comp_b], already_loaded_extensions=[]
     )
     ordered_labels = {c.label for c in ordered}
     skipped_labels = {c.label for c, _ in skipped}
@@ -305,8 +259,8 @@ def test_resolve_order_dependent_on_skipped_is_also_skipped(plugin_loader):
     comp_b.label = "comp_b"
     comp_b.extension_dependencies = {requirements.Requirement("comp_a")}
 
-    ordered, skipped = plugin_loader.resolve_extension_load_order(
-        extensions=[comp_a, comp_b], already_loaded_extensions=[]
+    ordered, skipped = _resolve_order(
+        plugin_loader, extensions=[comp_a, comp_b], already_loaded_extensions=[]
     )
     skipped_labels = {c.label for c, _ in skipped}
     assert "comp_a" in skipped_labels
@@ -322,8 +276,8 @@ def test_resolve_order_already_loaded_satisfies_dep(plugin_loader):
     comp_b.label = "comp_b"
     comp_b.extension_dependencies = {requirements.Requirement("comp_a>=1.0.0")}
 
-    ordered, skipped = plugin_loader.resolve_extension_load_order(
-        extensions=[comp_b], already_loaded_extensions=[already]
+    ordered, skipped = _resolve_order(
+        plugin_loader, extensions=[comp_b], already_loaded_extensions=[already]
     )
     assert len(ordered) == 1
     assert ordered[0].label == "comp_b"
@@ -352,7 +306,8 @@ def _skipped_errors(skipped):
 def test_resolve_order_skips_a_cycle_and_its_dependents_and_loads_the_rest(
     plugin_loader,
 ):
-    ordered, skipped = plugin_loader.resolve_extension_load_order(
+    ordered, skipped = _resolve_order(
+        plugin_loader,
         extensions=[
             _extension("cycle_a", "cycle_b"),
             _extension("cycle_b", "cycle_c"),
@@ -393,7 +348,8 @@ def test_resolve_order_skips_a_cycle_and_its_dependents_and_loads_the_rest(
 
 def test_resolve_order_reports_the_shortest_cycle_through_each_member(plugin_loader):
     # "a" is in two cycles; the shorter one is reported for it.
-    _, skipped = plugin_loader.resolve_extension_load_order(
+    _, skipped = _resolve_order(
+        plugin_loader,
         extensions=[
             _extension("a", "b", "c"),
             _extension("b", "a"),
@@ -409,7 +365,8 @@ def test_resolve_order_reports_the_shortest_cycle_through_each_member(plugin_loa
 
 
 def test_resolve_order_skips_an_extension_that_depends_on_itself(plugin_loader):
-    ordered, skipped = plugin_loader.resolve_extension_load_order(
+    ordered, skipped = _resolve_order(
+        plugin_loader,
         extensions=[_extension("selfish", "selfish"), _extension("other")],
         already_loaded_extensions=[],
     )
@@ -425,7 +382,8 @@ def test_resolve_order_skips_every_extension_with_a_repeated_label_and_dependent
 ):
     first = _extension("twin")
     second = _extension("twin")
-    ordered, skipped = plugin_loader.resolve_extension_load_order(
+    ordered, skipped = _resolve_order(
+        plugin_loader,
         extensions=[first, second, _extension("on_twin", "twin"), _extension("solo")],
         already_loaded_extensions=[],
     )
@@ -447,7 +405,8 @@ def test_resolve_order_skips_a_label_already_loaded_and_keeps_its_dependents(
 ):
     loaded = _extension("taken", version="2.0.0")
     newcomer = _extension("taken", version="1.0.0")
-    ordered, skipped = plugin_loader.resolve_extension_load_order(
+    ordered, skipped = _resolve_order(
+        plugin_loader,
         extensions=[newcomer, _extension("on_taken", "taken>=2")],
         already_loaded_extensions=[loaded],
     )
@@ -461,8 +420,8 @@ def test_resolve_order_skips_a_label_already_loaded_and_keeps_its_dependents(
 def test_resolve_order_skips_one_extension_passed_twice(plugin_loader):
     extension = _extension("twice")
 
-    ordered, skipped = plugin_loader.resolve_extension_load_order(
-        extensions=[extension, extension], already_loaded_extensions=[]
+    ordered, skipped = _resolve_order(
+        plugin_loader, extensions=[extension, extension], already_loaded_extensions=[]
     )
 
     assert ordered == []
@@ -479,7 +438,8 @@ def test_resolve_order_checks_a_dependency_the_same_whatever_its_label(
 ):
     # The dependency fails its own check. Whether its label sorts before or after the
     # dependent's, the dependent's version requirement is still checked against it.
-    ordered, skipped = plugin_loader.resolve_extension_load_order(
+    ordered, skipped = _resolve_order(
+        plugin_loader,
         extensions=[
             _extension(failing_label, "missing"),
             _extension("m_dependent", f"{failing_label}>=2"),
@@ -496,7 +456,8 @@ def test_resolve_order_checks_a_dependency_the_same_whatever_its_label(
 
 
 def test_resolve_order_skips_dependents_down_a_chain(plugin_loader):
-    ordered, skipped = plugin_loader.resolve_extension_load_order(
+    ordered, skipped = _resolve_order(
+        plugin_loader,
         extensions=[
             _extension("third", "second"),
             _extension("second", "first"),
@@ -522,8 +483,8 @@ def test_resolve_order_does_not_depend_on_the_input_order(plugin_loader):
     ]
 
     for permutation in (extensions, extensions[::-1], extensions[2:] + extensions[:2]):
-        ordered, skipped = plugin_loader.resolve_extension_load_order(
-            extensions=permutation, already_loaded_extensions=[]
+        ordered, skipped = _resolve_order(
+            plugin_loader, extensions=permutation, already_loaded_extensions=[]
         )
         assert _labels(ordered) == ["a", "e", "b", "c", "d"]
         assert skipped == []
