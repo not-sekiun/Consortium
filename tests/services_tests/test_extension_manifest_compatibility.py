@@ -10,17 +10,8 @@ from pydantic import ValidationError
 from rich.console import Console
 
 from consortium.server import server_extension_dependency_syncer as syncer
-from consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions import (
-    InvalidAgentProfileManifestFileSchemaError,
-)
-from consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions import (
-    InvalidEventHookManifestFileSchemaError,
-)
-from consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions import (
-    InvalidListenerProfileManifestFileSchemaError,
-)
-from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
-    InvalidPluginManifestFileSchemaError,
+from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+    InvalidExtensionManifestFileSchemaError,
 )
 from consortium.server.models.extension_models import ExtensionManifestModel
 from consortium.server.services.extension_kinds.agent_profile_kind import (
@@ -43,7 +34,7 @@ _EXTENSION_CASES = [
             "plugins",
             "plugin",
             PluginKind,
-            InvalidPluginManifestFileSchemaError,
+            InvalidExtensionManifestFileSchemaError,
         ),
         id="plugin",
     ),
@@ -52,7 +43,7 @@ _EXTENSION_CASES = [
             "event_hooks",
             "event-hook",
             EventHookKind,
-            InvalidEventHookManifestFileSchemaError,
+            InvalidExtensionManifestFileSchemaError,
         ),
         id="event-hook",
     ),
@@ -61,7 +52,7 @@ _EXTENSION_CASES = [
             "listeners",
             "listener",
             ListenerProfileKind,
-            InvalidListenerProfileManifestFileSchemaError,
+            InvalidExtensionManifestFileSchemaError,
         ),
         id="listener",
     ),
@@ -70,7 +61,7 @@ _EXTENSION_CASES = [
             "agents",
             "agent",
             AgentProfileKind,
-            InvalidAgentProfileManifestFileSchemaError,
+            InvalidExtensionManifestFileSchemaError,
         ),
         id="agent",
     ),

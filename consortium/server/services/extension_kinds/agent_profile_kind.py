@@ -13,26 +13,7 @@ from consortium.framework._core.framework_exceptions.agent_templates_framework_e
 from consortium.framework.agents.base_agent_template import BaseAgentTemplate
 from consortium.framework.agents.base_agent_type import BaseAgentType
 from consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions import (
-    AgentProfileAlreadyRegisteredError,
-    AgentProfileDependencyCycleError,
-    AgentProfileDependsOnInvalidExtensionDependencyError,
-    AgentProfileEntryPointModuleNotFoundError,
-    AgentProfileInterfaceError,
-    AgentProfileManifestFileNotFoundError,
     AgentProfileNotFoundError,
-    AgentProfileSymbolNotFoundError,
-    ConflictingAgentProfileLabelError,
-    DuplicateAgentProfileLabelError,
-    ExtensionDependencyNotFoundError,
-    IncompatibleAgentProfileFrameworkVersionError,
-    IncompatibleExtensionDependencyVersionError,
-    IncompatibleThirdPartyDependencyVersionError,
-    InternalAgentProfileError,
-    InvalidAgentProfileManifestFileJSONError,
-    InvalidAgentProfileManifestFileSchemaError,
-    InvalidAgentProfilePyProjectFileDependencyError,
-    InvalidAgentProfilePyProjectFileTOMLError,
-    ThirdPartyDependencyNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.c2_types_service_exceptions import (
     DuplicateAgentTypeNameError,
@@ -41,7 +22,6 @@ from consortium.server.exceptions.service_exceptions.c2_types_service_exceptions
 from consortium.server.objects.c2_profile_objects import AgentProfile
 from consortium.server.services.extension_kinds.extension_kind import (
     ExtensionKind,
-    ExtensionLoadingExceptions,
 )
 
 
@@ -53,30 +33,8 @@ class AgentProfileKind(ExtensionKind[BaseAgentTemplate, AgentProfile]):
         AgentGeneratorsFrameworkError,
         AgentCapabilitiesFrameworkError,
     )
-    # Raise agent profile exceptions directly from the shared loader/registry pipeline
-    # instead of raising generic extension exceptions and remapping them downstream.
-    exceptions = ExtensionLoadingExceptions(
-        manifest_file_not_found=AgentProfileManifestFileNotFoundError,
-        invalid_manifest_file_json=InvalidAgentProfileManifestFileJSONError,
-        invalid_manifest_file_schema=InvalidAgentProfileManifestFileSchemaError,
-        invalid_pyproject_file_toml=InvalidAgentProfilePyProjectFileTOMLError,
-        invalid_pyproject_file_dependency=InvalidAgentProfilePyProjectFileDependencyError,
-        third_party_dependency_not_found=ThirdPartyDependencyNotFoundError,
-        incompatible_third_party_dependency_version=IncompatibleThirdPartyDependencyVersionError,
-        entry_point_module_not_found=AgentProfileEntryPointModuleNotFoundError,
-        symbol_not_found=AgentProfileSymbolNotFoundError,
-        interface_error=AgentProfileInterfaceError,
-        internal_error=InternalAgentProfileError,
-        incompatible_framework_version=IncompatibleAgentProfileFrameworkVersionError,
-        extension_dependency_not_found=ExtensionDependencyNotFoundError,
-        incompatible_extension_dependency_version=IncompatibleExtensionDependencyVersionError,
-        depends_on_invalid_extension_dependency=AgentProfileDependsOnInvalidExtensionDependencyError,
-        dependency_cycle=AgentProfileDependencyCycleError,
-        conflicting_label=ConflictingAgentProfileLabelError,
-        not_found=AgentProfileNotFoundError,
-        already_registered=AgentProfileAlreadyRegisteredError,
-        duplicate_label=DuplicateAgentProfileLabelError,
-    )
+    # What the registry raises when no extension of this kind has the ID asked for.
+    not_found = AgentProfileNotFoundError
 
     def get_id(self, loaded: AgentProfile) -> uuid.UUID:
         return loaded.agent_profile_id

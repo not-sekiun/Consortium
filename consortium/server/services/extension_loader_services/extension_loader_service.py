@@ -19,7 +19,24 @@ from consortium.framework._core.extensions import (
     ExtensionMetadata,
 )
 from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+    ConflictingExtensionLabelError,
+    ExtensionDependencyCycleError,
     ExtensionDependencyError,
+    ExtensionDependencyNotFoundError,
+    ExtensionDependsOnInvalidExtensionDependencyError,
+    ExtensionEntryPointModuleNotFoundError,
+    ExtensionInterfaceError,
+    ExtensionManifestFileNotFoundError,
+    ExtensionSymbolNotFoundError,
+    IncompatibleExtensionDependencyVersionError,
+    IncompatibleExtensionFrameworkVersionError,
+    IncompatibleThirdPartyDependencyVersionError,
+    InternalExtensionError,
+    InvalidExtensionManifestFileJSONError,
+    InvalidExtensionManifestFileSchemaError,
+    InvalidExtensionPyProjectFileDependencyError,
+    InvalidExtensionPyProjectFileTOMLError,
+    ThirdPartyDependencyNotFoundError,
 )
 from consortium.server.extension_discovery import (
     MANIFEST_FILE_NAME,
@@ -32,7 +49,6 @@ from consortium.server.models.extension_models import (
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.services.extension_kinds.extension_kind import (
     ExtensionKind,
-    ExtensionLoadingExceptions,
 )
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.release_service import ReleaseService
@@ -44,7 +60,7 @@ if TYPE_CHECKING:
 
 # Default base service that loads extensions from directories. Expects to
 # load a single extension from each directory. What differs per kind of extension
-# (manifest type, entry point base class, exception set, assembly) comes from the
+# (manifest type, entry point base class, not-found error, assembly) comes from the
 # `ExtensionKind` it is built with.
 class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
     @property
@@ -82,11 +98,10 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
         manifest = read_extension_manifest(
             extension_directory=extension_directory,
             manifest_file_path=manifest_file_path,
-            exceptions=self._kind.exceptions,
         )
 
         if manifest.type is not None and manifest.type != self._kind.manifest_type:
-            raise self._kind.exceptions.invalid_manifest_file_schema(
+            raise InvalidExtensionManifestFileSchemaError(
                 extension_directory=str(extension_directory),
                 json_schema_error_message=(
                     f"Extension type '{manifest.type}' does not match expected "
@@ -136,7 +151,7 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
             # reported through the same error rather than leaking a raw
             # `UnicodeDecodeError` out of the loader.
             except tomllib.TOMLDecodeError, UnicodeDecodeError:
-                raise self._kind.exceptions.invalid_pyproject_file_toml(
+                raise InvalidExtensionPyProjectFileTOMLError(
                     extension_directory=str(extension_directory),
                 ) from None
             dependency_entries = pyproject_toml.get("project", {}).get(
@@ -155,7 +170,7 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
                 # the module.
                 dependency_version = importlib.metadata.version(dependency.name)
                 if dependency_version not in dependency.specifier:
-                    raise self._kind.exceptions.incompatible_third_party_dependency_version(
+                    raise IncompatibleThirdPartyDependencyVersionError(
                         extension_directory=str(extension_directory),
                         third_party_dependency_name=dependency.name,
                         required_version=str(dependency.specifier),
@@ -163,12 +178,12 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
                     )
                 dependencies.add(dependency)
             except importlib.metadata.PackageNotFoundError:
-                raise self._kind.exceptions.third_party_dependency_not_found(
+                raise ThirdPartyDependencyNotFoundError(
                     extension_directory=str(extension_directory),
                     third_party_dependency_name=dependency.name,
                 ) from None
             except requirements.InvalidRequirement:
-                raise self._kind.exceptions.invalid_pyproject_file_dependency(
+                raise InvalidExtensionPyProjectFileDependencyError(
                     extension_directory=str(extension_directory),
                     invalid_dependency_entry=entry,
                 ) from None
@@ -201,7 +216,7 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
         # these can be raised by missing third party dependencies instead of a missing
         # extension file.
         if not extension_file.exists():
-            raise self._kind.exceptions.entry_point_module_not_found(
+            raise ExtensionEntryPointModuleNotFoundError(
                 entry_point_module=str(extension_file),
                 extension_directory=str(extension_directory),
             )
@@ -218,7 +233,7 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
                 extension_directory.relative_to(self._consortium_root).parts
             )
         except ValueError:
-            raise self._kind.exceptions.entry_point_module_not_found(
+            raise ExtensionEntryPointModuleNotFoundError(
                 entry_point_module=str(extension_file),
                 extension_directory=str(extension_directory),
             ) from None
@@ -242,7 +257,7 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
             raise exc from None
         # This should only catch errors that are not related to the extension project.
         except Exception as exc:
-            raise self._kind.exceptions.internal_error(
+            raise InternalExtensionError(
                 extension_directory=str(extension_directory),
                 internal_error_message=str(exc),
             ) from None
@@ -255,7 +270,7 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
             )
             return extension_class
         except AttributeError:
-            raise self._kind.exceptions.symbol_not_found(
+            raise ExtensionSymbolNotFoundError(
                 entry_point_symbol=extension_symbol,
                 extension_directory=str(extension_directory),
                 entry_point_module=str(extension_file),
@@ -327,7 +342,7 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
             and version.Version(self._release.version)
             not in extension_framework_version
         ):
-            raise self._kind.exceptions.incompatible_framework_version(
+            raise IncompatibleExtensionFrameworkVersionError(
                 extension_str=str(extension_class),
                 required_version=str(
                     extension_class.compatible_framework_version,
@@ -343,7 +358,7 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
     ) -> EntryT:
         # Check for correct inheritance and instantiation of classes.
         if not issubclass(extension_class, self._kind.entry_point_type):
-            raise self._kind.exceptions.interface_error(
+            raise ExtensionInterfaceError(
                 extension_directory=str(extension_directory),
                 entry_point_symbol=extension_symbol,
             )
@@ -357,7 +372,7 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
         except self._kind.framework_error as exc:
             raise exc from None
         except Exception as exc:
-            raise self._kind.exceptions.internal_error(
+            raise InternalExtensionError(
                 extension_directory=str(extension_directory),
                 internal_error_message=str(exc),
             ) from None
@@ -464,7 +479,6 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
             extension=extension,
             dependency=dependency,
             label_extension_map=label_extension_map,
-            exceptions=self._kind.exceptions,
         )
 
     @staticmethod
@@ -500,7 +514,6 @@ def resolve_extension_load_order[LoadedT](
     #  `Any` for now
     extensions: list[LoadedT],
     already_loaded_extensions: list[Any],
-    get_exceptions: Callable[[Any], ExtensionLoadingExceptions],
     get_priority: Callable[[Any], int] | None = None,
 ) -> tuple[
     list[LoadedT],
@@ -527,10 +540,6 @@ def resolve_extension_load_order[LoadedT](
     Args:
         extensions: The extensions to load.
         already_loaded_extensions: The extensions that are already loaded.
-        get_exceptions: Returns the exception set an extension's errors are raised
-            from. A loader of one kind returns its kind's set for every extension; a
-            batch of several kinds returns each extension's own, so an extension is
-            skipped with an error of its own kind.
         get_priority: Returns a number for an extension, the lower the earlier. When
             extensions of several kinds are ready at the same point, the ones with the
             lowest priority come first, and label order breaks the ties. Without it,
@@ -561,7 +570,7 @@ def resolve_extension_load_order[LoadedT](
                 skipped_extensions.append(
                     (
                         extension,
-                        get_exceptions(extension).conflicting_label(
+                        ConflictingExtensionLabelError(
                             extension_str=str(extension),
                             label=label,
                             conflicting_extension_str=str(
@@ -576,7 +585,7 @@ def resolve_extension_load_order[LoadedT](
                 skipped_extensions.append(
                     (
                         extension,
-                        get_exceptions(extension).conflicting_label(
+                        ConflictingExtensionLabelError(
                             extension_str=str(extension),
                             label=label,
                             conflicting_extension_str=str(conflicting_extension),
@@ -610,7 +619,6 @@ def resolve_extension_load_order[LoadedT](
                     extension=extension,
                     dependency=dependency,
                     label_extension_map=available_label_extension_map,
-                    exceptions=get_exceptions(extension),
                 )
         except ExtensionDependencyError as exc:
             skipped_extensions.append((extension, exc))
@@ -647,9 +655,7 @@ def resolve_extension_load_order[LoadedT](
             skipped_extensions.append(
                 (
                     dependent_extension,
-                    get_exceptions(
-                        dependent_extension
-                    ).depends_on_invalid_extension_dependency(
+                    ExtensionDependsOnInvalidExtensionDependencyError(
                         extension_str=str(dependent_extension),
                         invalid_dependency=invalid_label,
                     ),
@@ -710,7 +716,7 @@ def resolve_extension_load_order[LoadedT](
             skipped_extensions.append(
                 (
                     extension,
-                    get_exceptions(extension).dependency_cycle(
+                    ExtensionDependencyCycleError(
                         extension_str=str(extension),
                         dependency_cycle=" -> ".join(dependency_cycle),
                     ),
@@ -721,7 +727,7 @@ def resolve_extension_load_order[LoadedT](
             skipped_extensions.append(
                 (
                     extension,
-                    get_exceptions(extension).depends_on_invalid_extension_dependency(
+                    ExtensionDependsOnInvalidExtensionDependencyError(
                         extension_str=str(extension),
                         invalid_dependency=min(
                             label_dependency_labels_map[label] & blocked_labels
@@ -739,17 +745,16 @@ def _validate_extension_dependency(
     extension: Any,
     dependency: requirements.Requirement,
     label_extension_map: dict[str, Any],
-    exceptions: ExtensionLoadingExceptions,
 ) -> None:
     # Check dependency exists
     if dependency.name not in label_extension_map:
-        raise exceptions.extension_dependency_not_found(
+        raise ExtensionDependencyNotFoundError(
             extension_str=str(extension),
             missing_dependency=dependency.name,
         ) from None
     dependency_version = label_extension_map[dependency.name].version
     if dependency_version and dependency_version not in dependency.specifier:
-        raise exceptions.incompatible_extension_dependency_version(
+        raise IncompatibleExtensionDependencyVersionError(
             extension_str=str(extension),
             incompatible_dependency=dependency.name,
             required_version=str(dependency.specifier),
@@ -760,18 +765,15 @@ def _validate_extension_dependency(
 def read_extension_manifest(
     extension_directory: pathlib.Path,
     manifest_file_path: pathlib.Path,
-    exceptions: ExtensionLoadingExceptions,
 ) -> ExtensionManifestModel:
     """Reads and validates an extension's manifest file.
 
-    A function of its own, taking the exceptions to raise, so a caller that does not
-    know the extension's kind yet can read the manifest to find it, and report the
-    errors with the generic extension exceptions.
+    A function of its own, so a caller that does not know the extension's kind yet can
+    read the manifest to find it.
 
     Args:
         extension_directory: The extension's root directory, for error messages.
         manifest_file_path: The manifest file.
-        exceptions: The exception set to raise the manifest errors from.
 
     Returns:
         The validated manifest.
@@ -780,22 +782,21 @@ def read_extension_manifest(
         ExtensionManifestFileNotFoundError: If the manifest file does not exist.
         InvalidExtensionManifestFileJSONError: If it is not valid JSON.
         InvalidExtensionManifestFileSchemaError: If it does not follow the schema.
-            Each is the class `exceptions` holds for it.
     """
     try:
         with manifest_file_path.open("r", encoding="utf-8") as manifest_file:
             manifest_json = json.load(manifest_file)
         return ExtensionManifestModel.model_validate(manifest_json)
     except FileNotFoundError:
-        raise exceptions.manifest_file_not_found(
+        raise ExtensionManifestFileNotFoundError(
             extension_directory=str(extension_directory),
         ) from None
     except json.JSONDecodeError:
-        raise exceptions.invalid_manifest_file_json(
+        raise InvalidExtensionManifestFileJSONError(
             extension_directory=str(extension_directory),
         ) from None
     except ValidationError as exc:
-        raise exceptions.invalid_manifest_file_schema(
+        raise InvalidExtensionManifestFileSchemaError(
             extension_directory=str(extension_directory),
             json_schema_error_message=format_validation_error(exc),
         ) from None

@@ -159,8 +159,12 @@ async def test_a_plugin_that_fails_setup_is_not_started_torn_down_or_loaded(
 ):
     plugin = _Plugin(autostart=True, on_setup=error)
 
-    with pytest.raises(PluginSetupError):
+    with pytest.raises(PluginSetupError) as refused:
         await _load(registry, plugin)
+
+    # The message names the failure and carries the cause.
+    assert "while the plugin was setting up" in refused.value.message
+    assert str(error) in refused.value.message
 
     assert plugin.calls == ["on_setup"]
     assert _loaded(registry) == []

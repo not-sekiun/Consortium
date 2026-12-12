@@ -7,7 +7,10 @@ import packaging.version as pv
 import pytest
 
 from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+    ConflictingExtensionLabelError,
+    ExtensionDependencyCycleError,
     ExtensionDependencyNotFoundError,
+    ExtensionDependsOnInvalidExtensionDependencyError,
     ExtensionEntryPointModuleNotFoundError,
     ExtensionInterfaceError,
     ExtensionManifestFileNotFoundError,
@@ -21,11 +24,6 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     InvalidExtensionPyProjectFileDependencyError,
     InvalidExtensionPyProjectFileTOMLError,
     ThirdPartyDependencyNotFoundError,
-)
-from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
-    ConflictingPluginLabelError,
-    PluginDependencyCycleError,
-    PluginDependsOnInvalidExtensionDependencyError,
 )
 from consortium.server.services.extension_kinds.event_hook_kind import EventHookKind
 from consortium.server.services.extension_kinds.plugin_kind import PluginKind
@@ -171,13 +169,11 @@ def test_disabled_event_hook_returns_none(event_hook_loader):
 # --- resolve_extension_load_order ---
 
 
-# The module function the extensions service orders a batch with, raising the errors of
-# the loader's kind.
+# The module function the extensions service orders a batch with.
 def _resolve_order(loader, extensions, already_loaded_extensions):
     return resolve_extension_load_order(
         extensions=extensions,
         already_loaded_extensions=already_loaded_extensions,
-        get_exceptions=lambda extension: loader.kind.exceptions,
     )
 
 
@@ -334,14 +330,14 @@ def test_resolve_order_skips_a_cycle_and_its_dependents_and_loads_the_rest(
         ("cycle_b", "cycle_b -> cycle_c -> cycle_a -> cycle_b"),
         ("cycle_c", "cycle_c -> cycle_a -> cycle_b -> cycle_c"),
     ]:
-        assert isinstance(errors[label], PluginDependencyCycleError)
+        assert isinstance(errors[label], ExtensionDependencyCycleError)
         assert f"'{cycle}'" in str(errors[label])
     assert isinstance(
-        errors["on_cycle"], PluginDependsOnInvalidExtensionDependencyError
+        errors["on_cycle"], ExtensionDependsOnInvalidExtensionDependencyError
     )
     assert "'cycle_b'" in str(errors["on_cycle"])
     assert isinstance(
-        errors["on_dependent"], PluginDependsOnInvalidExtensionDependencyError
+        errors["on_dependent"], ExtensionDependsOnInvalidExtensionDependencyError
     )
     assert "'on_cycle'" in str(errors["on_dependent"])
 
@@ -373,7 +369,7 @@ def test_resolve_order_skips_an_extension_that_depends_on_itself(plugin_loader):
 
     assert _labels(ordered) == ["other"]
     error = _skipped_errors(skipped)["selfish"]
-    assert isinstance(error, PluginDependencyCycleError)
+    assert isinstance(error, ExtensionDependencyCycleError)
     assert "'selfish -> selfish'" in str(error)
 
 
@@ -394,10 +390,10 @@ def test_resolve_order_skips_every_extension_with_a_repeated_label_and_dependent
     assert second in skipped_extensions
     for extension, error in skipped:
         if extension.label == "twin":
-            assert isinstance(error, ConflictingPluginLabelError)
+            assert isinstance(error, ConflictingExtensionLabelError)
     # A dependency on a repeated label is invalid, not missing.
     on_twin_error = _skipped_errors(skipped)["on_twin"]
-    assert isinstance(on_twin_error, PluginDependsOnInvalidExtensionDependencyError)
+    assert isinstance(on_twin_error, ExtensionDependsOnInvalidExtensionDependencyError)
 
 
 def test_resolve_order_skips_a_label_already_loaded_and_keeps_its_dependents(
@@ -414,7 +410,7 @@ def test_resolve_order_skips_a_label_already_loaded_and_keeps_its_dependents(
     # The dependent is checked against the loaded extension, not the skipped one.
     assert _labels(ordered) == ["on_taken"]
     assert skipped == [(newcomer, skipped[0][1])]
-    assert isinstance(skipped[0][1], ConflictingPluginLabelError)
+    assert isinstance(skipped[0][1], ConflictingExtensionLabelError)
 
 
 def test_resolve_order_skips_one_extension_passed_twice(plugin_loader):
@@ -429,7 +425,9 @@ def test_resolve_order_skips_one_extension_passed_twice(plugin_loader):
         extension,
         extension,
     ]
-    assert all(isinstance(error, ConflictingPluginLabelError) for _, error in skipped)
+    assert all(
+        isinstance(error, ConflictingExtensionLabelError) for _, error in skipped
+    )
 
 
 @pytest.mark.parametrize("failing_label", ["a_failing", "z_failing"])

@@ -26,7 +26,6 @@ from consortium.server.models.extension_models import ExtensionManifestModel
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.services.extension_kinds.extension_kind import (
     ExtensionKind,
-    ExtensionLoadingExceptions,
 )
 from consortium.server.services.extension_loader_services.extension_loader_service import (
     ExtensionLoaderService,
@@ -120,11 +119,9 @@ class ExtensionsService:
             ) from None
 
     def _find_kind_of_extension(self, directory: pathlib.Path) -> ExtensionKind:
-        # The kind is not known yet, so the manifest errors are the generic ones.
         manifest = read_extension_manifest(
             extension_directory=directory,
             manifest_file_path=directory / MANIFEST_FILE_NAME,
-            exceptions=ExtensionLoadingExceptions(),
         )
         return self._kind_of_manifest(directory=directory, manifest=manifest)
 
@@ -172,9 +169,7 @@ class ExtensionsService:
         Returns:
             The extensions found with their kinds, the directories of the disabled
             ones, and the directory and error of each one that failed to import. The
-            error is a generic extension error while the kind was not known (a manifest
-            that is missing, not valid JSON, not following the schema or without a
-            `type`), and an error of the extension's own kind after.
+            error is an `Extension*Error`.
 
         Raises:
             ExtensionDiscoveryFileSystemError: If the recursive scan of `directory`
@@ -223,15 +218,10 @@ class ExtensionsService:
                     continue
                 # Any other unexpected error is contained to its own extension so one
                 # bad extension cannot abort loading the rest.
-                internal_error = (
-                    kind.exceptions.internal_error
-                    if kind is not None
-                    else InternalExtensionError
-                )
                 result.errored.append(
                     (
                         extension_directory,
-                        internal_error(
+                        InternalExtensionError(
                             extension_directory=str(extension_directory),
                             internal_error_message=str(exc),
                         ),
@@ -601,8 +591,6 @@ class ExtensionsService:
         ordered, unresolved = resolve_extension_load_order(
             extensions=[loaded for _, loaded in discovered.found],
             already_loaded_extensions=self._registry.get_extensions(),
-            # Each extension is skipped with an error of its own kind.
-            get_exceptions=lambda loaded: kind_by_extension_id[id(loaded)].exceptions,
             # Independent extensions load in the order of the kinds.
             get_priority=lambda loaded: self._kind_priorities[
                 kind_by_extension_id[id(loaded)]

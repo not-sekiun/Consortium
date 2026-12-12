@@ -5,6 +5,9 @@ from typing import Any, overload
 
 from consortium.framework._core.extensions import ExtensionMetadata
 from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+    ConflictingExtensionLabelError,
+    DuplicateExtensionLabelError,
+    ExtensionAlreadyRegisteredError,
     ExtensionHasDependentsError,
     ExtensionLabelNotFoundError,
     ExtensionsServiceShuttingDownError,
@@ -64,14 +67,14 @@ class ExtensionRegistry:
             validate_dependencies: Called with the extension and the extensions it may
                 depend on, which are the committed extensions of every kind that are not
                 being unloaded. It raises the error for a dependency that is missing or
-                of an incompatible version, from the extension's own kind.
+                of an incompatible version.
 
         Raises:
             ExtensionsServiceShuttingDownError: If the registry is closed.
-            Exception: `kind.exceptions.already_registered` if this extension, by ID, is
-                already loaded or being loaded. `kind.exceptions.duplicate_label` if
+            Exception: `ExtensionAlreadyRegisteredError` if this extension, by ID, is
+                already loaded or being loaded. `DuplicateExtensionLabelError` if
                 another loaded extension, of any kind, has the label.
-                `kind.exceptions.conflicting_label` if the label is held by an
+                `ConflictingExtensionLabelError` if the label is held by an
                 extension that is being loaded or unloaded: that extension is not
                 registered, so it is not a duplicate yet, but the label is not free,
                 and the error names who holds it. Whatever `validate_dependencies`
@@ -86,18 +89,18 @@ class ExtensionRegistry:
                 *self._reserved.values(),
             ):
                 if other_kind.get_id(other) == loaded_id:
-                    raise kind.exceptions.already_registered(
+                    raise ExtensionAlreadyRegisteredError(
                         extension_str=str(loaded),
                         extension_id=str(loaded_id),
                     )
             if label in self._committed and label not in self._unloading:
-                raise kind.exceptions.duplicate_label(
+                raise DuplicateExtensionLabelError(
                     extension_str=str(loaded),
                     label=label,
                 )
             holder = self._committed.get(label) or self._reserved.get(label)
             if holder is not None:
-                raise kind.exceptions.conflicting_label(
+                raise ConflictingExtensionLabelError(
                     extension_str=str(loaded),
                     label=label,
                     conflicting_extension_str=str(holder[1]),
@@ -283,14 +286,14 @@ class ExtensionRegistry:
         `event_hook_id`, ...): a per-load instance ID, not the label.
 
         Raises:
-            Exception: `kind.exceptions.not_found` if no extension of that kind with
+            Exception: `kind.not_found` if no extension of that kind with
                 the ID is loaded.
         """
         wanted = str(extension_id)
         for loaded in self.get_extensions(kind):
             if str(kind.get_id(loaded)) == wanted:
                 return loaded
-        raise kind.exceptions.not_found(extension_id=wanted)
+        raise kind.not_found(extension_id=wanted)
 
     def get_entries(
         self, kind: ExtensionKind | None = None

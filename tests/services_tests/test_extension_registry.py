@@ -19,7 +19,6 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
 )
 from consortium.server.services.extension_kinds.extension_kind import (
     ExtensionKind,
-    ExtensionLoadingExceptions,
 )
 from consortium.server.services.extension_registry_services.extension_registry import (
     ExtensionRegistry,
@@ -33,7 +32,7 @@ pytestmark = pytest.mark.anyio
 
 class _Kind(ExtensionKind):
     manifest_type = "plugin"
-    exceptions = ExtensionLoadingExceptions()
+    not_found = ExtensionNotFoundError
 
     def get_id(self, loaded):
         return loaded.id

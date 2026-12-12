@@ -13,11 +13,11 @@ from packaging.requirements import Requirement
 from consortium.api.models.enums import State
 from consortium.framework.event_hooks import BaseEventHook, EventType
 from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+    DuplicateExtensionLabelError,
     ExtensionDependencyNotFoundError,
     IncompatibleExtensionDependencyVersionError,
 )
 from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
-    DuplicatePluginLabelError,
     PluginNotFoundError,
     PluginStopTimeoutError,
 )
@@ -221,7 +221,7 @@ async def test_load_plugin_validates_before_setup(plugins, conflict):
     plugin = Plugin()
     plugin.on_setup = AsyncMock()
     if conflict == "label":
-        expected_error = DuplicatePluginLabelError
+        expected_error = DuplicateExtensionLabelError
     else:
         plugin.label = "tests.dependent_plugin"
         if conflict == "missing_dependency":

@@ -10,33 +10,28 @@ from loguru import logger
 from consortium.api.models.enums import State
 from consortium.framework.event_hooks import EventType
 from consortium.framework.plugins import BasePlugin
-from consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions import (
-    AgentProfileDependsOnInvalidExtensionDependencyError,
-)
 from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
     AppServiceError,
 )
-from consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions import (
-    ConflictingEventHookLabelError,
-    EventHookDependencyCycleError,
-    InvalidEventHookManifestFileSchemaError,
-)
 from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+    ConflictingExtensionLabelError,
+    DuplicateExtensionLabelError,
+    ExtensionDependencyCycleError,
     ExtensionDependencyNotFoundError,
+    ExtensionDependsOnInvalidExtensionDependencyError,
     ExtensionDiscoveryFileSystemError,
     ExtensionHasDependentsError,
     ExtensionLabelNotFoundError,
     ExtensionsServiceShuttingDownError,
     ExtensionStillStartingError,
+    ExtensionSymbolNotFoundError,
     ExtensionUnloadInProgressError,
+    InternalExtensionError,
     InvalidExtensionManifestFileJSONError,
     InvalidExtensionManifestFileSchemaError,
 )
 from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
-    InternalPluginError,
-    PluginDependencyCycleError,
     PluginSetupError,
-    PluginSymbolNotFoundError,
     PluginTeardownError,
 )
 from consortium.server.services.events_service import EventsService
@@ -268,20 +263,17 @@ async def test_extensions_in_a_cycle_and_their_dependents_are_skipped_and_the_re
     assert labels(env) == ["fake.free", "fake.after_free"]
     assert registry_is_idle(env)
 
-    # Each skipped extension is reported with an error of its own kind.
+    # Each skipped extension is reported with the generic error, whatever its kind.
     discovered = env.service.discover_extensions()
-    kinds = {loaded.label: kind for kind, loaded in discovered.found}
     _, skipped = resolve_extension_load_order(
         extensions=[loaded for _, loaded in discovered.found],
         already_loaded_extensions=[],
-        get_exceptions=lambda loaded: kinds[loaded.label].exceptions,
     )
     errors = {extension.label: error for extension, error in skipped}
-    assert type(errors["fake.cycle_a"]) is PluginDependencyCycleError
-    assert type(errors["fake.cycle_b"]) is EventHookDependencyCycleError
+    assert type(errors["fake.cycle_a"]) is ExtensionDependencyCycleError
+    assert type(errors["fake.cycle_b"]) is ExtensionDependencyCycleError
     assert (
-        type(errors["fake.waits"])
-        is AgentProfileDependsOnInvalidExtensionDependencyError
+        type(errors["fake.waits"]) is ExtensionDependsOnInvalidExtensionDependencyError
     )
 
 
@@ -293,7 +285,7 @@ async def test_a_label_cannot_be_used_by_two_extensions_whatever_their_kinds(env
     with pytest.raises(Exception) as refused:
         await env.service.load_extension_from_directory(second)
 
-    assert type(refused.value).__name__ == "DuplicateEventHookLabelError"
+    assert type(refused.value) is DuplicateExtensionLabelError
     assert labels(env) == ["fake.same"]
     assert recorder.labels_of("setup") == ["fake.same"]
     assert registry_is_idle(env)
@@ -339,7 +331,7 @@ async def test_discovery_reports_a_manifest_without_a_type_as_errored(env):
 async def test_a_kind_that_does_not_match_the_type_of_the_manifest_is_refused(env):
     directory = write(env, "plugin", "plugin", "fake.plugin")
 
-    with pytest.raises(InvalidEventHookManifestFileSchemaError):
+    with pytest.raises(InvalidExtensionManifestFileSchemaError):
         await env.service.load_extension_from_directory(
             directory, kind=env.kinds.event_hook
         )
@@ -366,10 +358,9 @@ async def test_discovery_sorts_extensions_into_found_disabled_and_errored(env):
     ]
     assert [path.name for path in result.disabled] == ["hook"]
     errors = {path.name: type(error) for path, error in result.errored}
-    # Generic while the kind is unknown, the kind's own once it is known.
     assert errors == {
         "broken": InvalidExtensionManifestFileJSONError,
-        "symbol": PluginSymbolNotFoundError,
+        "symbol": ExtensionSymbolNotFoundError,
     }
     # Discovery registers nothing.
     assert labels(env) == []
@@ -415,8 +406,7 @@ async def test_an_unexpected_error_from_one_extension_is_contained_to_it(
 
     assert [loaded.label for _, loaded in result.found] == ["fake.good"]
     ((path, error),) = result.errored
-    # The error is the one of the kind the extension declared.
-    assert (path, type(error)) == (bad, InternalPluginError)
+    assert (path, type(error)) == (bad, InternalExtensionError)
 
 
 @pytest.mark.parametrize("path", ["discovery", "batch load"])
@@ -485,7 +475,7 @@ async def test_a_label_is_held_while_its_extension_sets_up(env):
     await gate.entered()
     # Not registered yet, so not a duplicate, but the label is taken.
     assert labels(env) == []
-    with pytest.raises(ConflictingEventHookLabelError):
+    with pytest.raises(ConflictingExtensionLabelError):
         await env.service.load_extension_from_directory(second)
     gate.open()
     await loading
@@ -732,7 +722,7 @@ async def test_an_extension_being_unloaded_cannot_be_unloaded_again_used_or_repl
     # Nothing new can depend on it, and its label is not free yet.
     with pytest.raises(ExtensionDependencyNotFoundError):
         await env.service.load_extension_from_directory(dependent)
-    with pytest.raises(ConflictingEventHookLabelError):
+    with pytest.raises(ConflictingExtensionLabelError):
         await env.service.load_extension_from_directory(replacement)
     gate.open()
     await unloading
@@ -1075,12 +1065,11 @@ def test_without_a_priority_the_load_order_breaks_ties_by_label_alone():
 
     batch = [extension("b"), extension("a")]
     unprioritised, _ = resolve_extension_load_order(
-        extensions=batch, already_loaded_extensions=[], get_exceptions=lambda _: None
+        extensions=batch, already_loaded_extensions=[]
     )
     prioritised, _ = resolve_extension_load_order(
         extensions=batch,
         already_loaded_extensions=[],
-        get_exceptions=lambda _: None,
         get_priority=lambda loaded: {"a": 1, "b": 0}[loaded.label],
     )
 
@@ -1514,13 +1503,11 @@ def test_an_extension_that_an_earlier_pick_made_ready_comes_before_a_later_kind(
     ordered, skipped = resolve_extension_load_order(
         extensions=[plugin, hook, listener],
         already_loaded_extensions=[],
-        get_exceptions=lambda _: None,
         get_priority=lambda loaded: priorities[loaded.label],
     )
     unprioritised, _ = resolve_extension_load_order(
         extensions=[plugin, hook, listener],
         already_loaded_extensions=[],
-        get_exceptions=lambda _: None,
     )
 
     assert skipped == []

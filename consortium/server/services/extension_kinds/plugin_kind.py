@@ -16,35 +16,15 @@ from consortium.server.exceptions.service_exceptions.app_service_exceptions impo
     AppServiceError,
 )
 from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
-    ConflictingPluginLabelError,
-    DuplicatePluginLabelError,
-    ExtensionDependencyNotFoundError,
-    IncompatibleExtensionDependencyVersionError,
-    IncompatiblePluginFrameworkVersionError,
-    IncompatibleThirdPartyDependencyVersionError,
-    InternalPluginError,
-    InvalidPluginManifestFileJSONError,
-    InvalidPluginManifestFileSchemaError,
-    InvalidPluginPyProjectFileDependencyError,
-    InvalidPluginPyProjectFileTOMLError,
-    PluginAlreadyRegisteredError,
-    PluginDependencyCycleError,
-    PluginDependsOnInvalidExtensionDependencyError,
-    PluginEntryPointModuleNotFoundError,
-    PluginInterfaceError,
-    PluginManifestFileNotFoundError,
     PluginNotFoundError,
     PluginRequiresServerRestartError,
     PluginSetupError,
     PluginStopTimeoutError,
-    PluginSymbolNotFoundError,
     PluginTeardownError,
-    ThirdPartyDependencyNotFoundError,
 )
 from consortium.server.services.app_service import AppService
 from consortium.server.services.extension_kinds.extension_kind import (
     ExtensionKind,
-    ExtensionLoadingExceptions,
 )
 from consortium.server.services.plugin_service_binding import bind_plugin_services
 from consortium.server.services.plugin_store_service import PluginStoreService
@@ -75,30 +55,8 @@ class PluginKind(ExtensionKind[BasePlugin, BasePlugin]):
     manifest_type = "plugin"
     entry_point_type = BasePlugin
     framework_error = PluginsFrameworkError
-    # Raise plugin exceptions directly from the shared loader/registry pipeline instead
-    # of raising generic extension exceptions and remapping them downstream.
-    exceptions = ExtensionLoadingExceptions(
-        manifest_file_not_found=PluginManifestFileNotFoundError,
-        invalid_manifest_file_json=InvalidPluginManifestFileJSONError,
-        invalid_manifest_file_schema=InvalidPluginManifestFileSchemaError,
-        invalid_pyproject_file_toml=InvalidPluginPyProjectFileTOMLError,
-        invalid_pyproject_file_dependency=InvalidPluginPyProjectFileDependencyError,
-        third_party_dependency_not_found=ThirdPartyDependencyNotFoundError,
-        incompatible_third_party_dependency_version=IncompatibleThirdPartyDependencyVersionError,
-        entry_point_module_not_found=PluginEntryPointModuleNotFoundError,
-        symbol_not_found=PluginSymbolNotFoundError,
-        interface_error=PluginInterfaceError,
-        internal_error=InternalPluginError,
-        incompatible_framework_version=IncompatiblePluginFrameworkVersionError,
-        extension_dependency_not_found=ExtensionDependencyNotFoundError,
-        incompatible_extension_dependency_version=IncompatibleExtensionDependencyVersionError,
-        depends_on_invalid_extension_dependency=PluginDependsOnInvalidExtensionDependencyError,
-        dependency_cycle=PluginDependencyCycleError,
-        conflicting_label=ConflictingPluginLabelError,
-        not_found=PluginNotFoundError,
-        already_registered=PluginAlreadyRegisteredError,
-        duplicate_label=DuplicatePluginLabelError,
-    )
+    # What the registry raises when no extension of this kind has the ID asked for.
+    not_found = PluginNotFoundError
 
     def __init__(
         self,
