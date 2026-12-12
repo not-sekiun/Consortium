@@ -9,7 +9,6 @@ from consortium.framework._core.framework_exceptions.agent_templates_framework_e
 )
 from consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions import (
     AgentProfileNotFoundError,
-    ExtensionDependencyNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.c2_types_service_exceptions import (
     DuplicateAgentTypeNameError,
@@ -17,6 +16,7 @@ from consortium.server.exceptions.service_exceptions.c2_types_service_exceptions
     UnresolvableAgentTypeReferenceError,
 )
 from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+    ExtensionDependencyNotFoundError,
     ExtensionHasDependentsError,
 )
 from consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions import (
