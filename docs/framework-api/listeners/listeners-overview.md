@@ -68,7 +68,8 @@ is loaded:
 ```json
 {
   "entry_point": "listener_template:ListenerTemplate",
-  "enabled": true
+  "enabled": true,
+  "type": "listener"
 }
 ```
 

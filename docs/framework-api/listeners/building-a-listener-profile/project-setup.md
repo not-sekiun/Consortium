@@ -50,7 +50,8 @@ format is `<module>:<class>`, and by convention it must always be
 ```json
 {
     "entry_point": "listener_template:ListenerTemplate",
-    "enabled": true
+    "enabled": true,
+    "type": "listener"
 }
 ```
 

@@ -32,7 +32,8 @@ is `<module>:<class>`. The class must be named `Plugin` by convention:
 ```json
 {
   "entry_point": "plugin:Plugin",
-  "enabled": true
+  "enabled": true,
+  "type": "plugin"
 }
 ```
 

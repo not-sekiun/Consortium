@@ -98,7 +98,8 @@ consortium/extensions/agents/my_agent/
 ```json
 {
   "entry_point": "agent_template:AgentTemplate",
-  "enabled": true
+  "enabled": true,
+  "type": "agent"
 }
 ```
 

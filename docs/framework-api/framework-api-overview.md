@@ -39,8 +39,9 @@ every extension follows the same discovery and identity rules described below.
 
 ## Extension project structure
 
-Each extension is a directory under its type's folder. Every extension directory contains
-a `manifest.json`, plus the module file(s) that hold the entry point class:
+Each extension is a directory under `consortium/extensions/`, by convention in its type's
+folder. Every extension directory contains a `manifest.json`, plus the module file(s) that
+hold the entry point class:
 
 ```
 consortium/extensions/plugins/my_plugin/
@@ -49,12 +50,14 @@ consortium/extensions/plugins/my_plugin/
 ```
 
 `manifest.json` is what the loader looks for when it walks the extensions tree. It points
-at the entry point class and declares whether the extension should be loaded:
+at the entry point class, declares whether the extension should be loaded, and says what
+type of extension it is:
 
 ```json
 {
   "entry_point": "plugin:Plugin",
-  "enabled": true
+  "enabled": true,
+  "type": "plugin"
 }
 ```
 
@@ -63,10 +66,15 @@ at the entry point class and declares whether the extension should be loaded:
   class name, listed in the table above.
 - `enabled` controls whether the loader picks the extension up. Set it to `false` to
   leave an extension in place but unloaded.
+- `type` is required: `plugin`, `event-hook`, `listener` or `agent`. It, not the folder,
+  decides what kind of extension the loader treats it as. A manifest without a `type`, or
+  with an unknown one, is not loaded.
 
-The loader recursively searches each type directory for `manifest.json` files, so an
-extension folder can sit at any depth (for example
-`extensions/agents/consortium/http/`), not just directly under the type folder.
+The loader recursively searches the whole extensions directory for `manifest.json` files,
+so an extension folder can sit at any depth (for example
+`extensions/agents/consortium/http/`), and outside its type's folder too, although keeping
+it there is the convention. An extension directory nested inside another extension is not
+loaded.
 
 ## Identity: labels, names, and IDs
 
@@ -265,6 +273,47 @@ framework:
 
 An extension that depends on a skipped extension is skipped too, and so on down the
 graph. Each skipped extension is logged with the reason.
+
+An extension can depend on an extension of any type: an event hook on a plugin, a plugin
+on an agent profile, a listener profile on an event hook, and so on. Extensions that do
+not depend on each other load in the order listener profiles, agent profiles, event
+hooks, plugins.
+
+## How the server loads and shuts down extensions
+
+At startup the server discovers every extension once and puts them all in one dependency
+order, then loads them in two stages:
+
+1. **Register.** Each extension is set up (`on_setup()` for plugins and event hooks) and
+   registered, in dependency order. A dependency counts as satisfied as soon as it is
+   registered, so when your `on_setup()` runs, everything you depend on has been set up,
+   but a plugin you depend on may not be running yet.
+2. **Start.** Each plugin with `autostart` set is started, in the same order, so a plugin
+   is always started after the plugins it depends on. A plugin that fails to start stays
+   registered, and so do the extensions that depend on it.
+
+An extension that cannot be discovered, resolved or registered is logged and skipped,
+together with what depends on it; the others still load. One exception: a plugin that
+fails after registering HTTP routes, or fails to register them, aborts the server's
+startup, since the server would otherwise serve a half-configured app.
+
+At shutdown the server first emits `STOP_SERVER` and stops the running listeners and
+agent generators, then shuts the extensions down:
+
+1. Every running plugin is stopped, last loaded first, so a plugin never sees one it
+   depends on stop before it. A plugin that does not stop within the shutdown timeout
+   (5 seconds by default), or refuses to, is cancelled.
+2. Every extension is torn down (`on_teardown()` for plugins and event hooks), one at a time and never before an
+   extension that depends on it, whatever their types. Otherwise plugins go first, then
+   event hooks, agent profiles and listener profiles, last loaded first. So an event
+   hook still receives the events plugins emit while they tear down. See
+   [Event Hook Teardown](event-hooks/building-an-event-hook/event-hook-teardown.md) for
+   what happens to a hook's running handlers.
+
+Extensions are not swapped while the server runs: to pick up a changed, added or removed
+extension, restart the server. Starting it with `--reload` (see
+[Server Usage](../server-usage/server-usage-overview.md)) restarts it for you whenever a
+file under `consortium/extensions/` changes.
 
 ## Where to go next
 

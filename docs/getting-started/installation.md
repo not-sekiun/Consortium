@@ -264,8 +264,9 @@ entry under `depends_on`. Preserve the `postgres` dependency and its
 ### Adding extensions
 
 `consortium/extensions/` is bind mounted, so adding an extension is the same as on a
-manual install: drop its directory into the right extension type folder on the host and
-restart the server, which syncs any dependencies it declares as part of that restart.
+manual install: drop its directory anywhere under `consortium/extensions/` on the host
+(the `type` in its `manifest.json` sets its kind; the per-type folders are a convention)
+and restart the server, which syncs any dependencies it declares as part of that restart.
 
 ```shell
 docker compose restart server
