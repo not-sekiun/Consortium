@@ -108,22 +108,20 @@ class EventHookKind(ExtensionKind[BaseEventHook, BaseEventHook]):
         # down: no event reaches a hook that is tearing down or torn down. If the unload
         # is refused or cancelled, the subscriptions are restored, so the hook is left
         # loaded and receiving events as it was.
-        # Taken before waiting: a cancelled wait returns nothing to restore from.
+        # Filled in as the subscriptions are removed, so a cancelled wait still leaves
+        # what to restore. Starts with what is subscribed now.
         removed = self._events_service.get_event_types_from_registered_event_handler(
             event_handler=loaded.on_triggered,
         )
         try:
             (
-                deregistered,
+                _,
                 drained,
             ) = await self._events_service.deregister_event_handler_from_all_event_types_and_wait(
                 event_handler=loaded.on_triggered,
                 timeout=timeout,
+                deregistered=removed,
             )
-            # Including any its running handler subscribed it to meanwhile.
-            removed += [
-                event_type for event_type in deregistered if event_type not in removed
-            ]
             if not drained:
                 if not force_unload:
                     raise EventHookTeardownError(

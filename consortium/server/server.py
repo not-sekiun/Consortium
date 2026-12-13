@@ -51,7 +51,8 @@ from consortium.server.utils import (
 _PENDING_EVENTS_TIMEOUT_SECONDS = 5.0
 # How long shutdown waits for a listener or agent generator that is still starting to
 # finish starting, so that it can be stopped. It is also what the extensions service is
-# given for its plugins and for loads and unloads still under way.
+# given for its plugins, for loads and unloads still under way, and for an event hook's
+# running handlers to finish before it tears down.
 _PENDING_START_TIMEOUT_SECONDS = 5.0
 
 
@@ -202,11 +203,10 @@ class Server:
 
         # Stop and tear down every extension: every plugin is stopped first, so a
         # running plugin never sees another one torn down, then every extension is torn
-        # down in the reverse of the order it loaded in, whatever its kind, so none is
-        # torn down before one that depends on it, and an event hook still receives the
-        # events emitted by what is torn down before it. Most events are emitted in the
-        # background, so before each extension is torn down the events already emitted
-        # are waited for.
+        # down, never before one that depends on it, whatever their kinds, and otherwise
+        # plugins before event hooks, so an event hook still receives the events plugins
+        # emit while they tear down. Most events are emitted in the background, so
+        # before each extension is torn down the events already emitted are waited for.
         abandoned_event_tasks: set[asyncio.Task] = set()
         await self._services.extensions_service.shutdown_framework_extensions(
             timeout=_PENDING_START_TIMEOUT_SECONDS,
