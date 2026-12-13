@@ -48,6 +48,10 @@ class EventsService:
         # Set, and dropped, whenever an invocation of the handler finishes, to wake its
         # waiters.
         self._in_flight_finished: dict[Callable[..., Any], asyncio.Event] = {}
+        # The invocations `cancel_in_flight_invocations` cancelled. They end quietly
+        # instead of being reported as failed: the event's sender did nothing wrong.
+        # Counted, because a task can be cancelled again before it has finished.
+        self._cancelled_invocations: dict[asyncio.Task[Any], int] = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
@@ -261,6 +265,81 @@ class EventsService:
             return removed, False
         return removed, True
 
+    @log_and_propagate_error_on_service_method
+    async def cancel_in_flight_invocations(
+        self,
+        event_handler: Callable[[Event], Awaitable[None] | None],
+        timeout: float | None = 5,
+        deregistered: list[EventType] | None = None,
+    ) -> bool:
+        """Deregisters an event handler, cancels its invocations that are running,
+        and waits for them to finish.
+
+        What to escalate to once `deregister_event_handler_from_all_event_types_and_wait`
+        has given up, so that the handler's owner is not torn down under it. Each
+        invocation runs in its own task, the one `trigger_event` starts for it, so only
+        those invocations are cancelled. A cancelled invocation ends quietly:
+        `trigger_event` does not report it as a failed handler, since the event's
+        sender did nothing wrong. An invocation that subscribes the handler again while
+        it winds down is undone, and one started meanwhile is cancelled too.
+
+        An invocation running in the task that calls this is left alone. One that
+        awaits a trigger which runs the handler again, where the caller is that inner
+        invocation, is not: cancelling the outer one cancels the caller with it.
+
+        Args:
+            event_handler: The handler whose invocations to cancel.
+            timeout: The seconds to wait for them to finish once cancelled. `None` waits
+                for as long as they take.
+            deregistered: As for
+                `deregister_event_handler_from_all_event_types_and_wait`.
+
+        Returns:
+            Whether none was left running. `False` means one ignored its cancellation
+            for longer than `timeout`.
+        """
+
+        def _deregister() -> None:
+            for event_type in self.deregister_event_handler_from_all_event_types(
+                event_handler=event_handler
+            ):
+                if deregistered is not None and event_type not in deregistered:
+                    deregistered.append(event_type)
+
+        current_task = asyncio.current_task()
+        # Cancelled by this call, so none is cancelled twice by it.
+        cancelled: set[asyncio.Task[Any]] = set()
+
+        def _cancel_new() -> list[asyncio.Task[Any]]:
+            tasks = [
+                task
+                for task in self._in_flight_invocations.get(event_handler, ())
+                if task is not current_task
+            ]
+            for task in tasks:
+                if task not in cancelled:
+                    cancelled.add(task)
+                    if task.cancel():
+                        self._cancelled_invocations[task] = (
+                            self._cancelled_invocations.get(task, 0) + 1
+                        )
+            return tasks
+
+        try:
+            async with asyncio.timeout(timeout):
+                while True:
+                    _deregister()
+                    tasks = _cancel_new()
+                    if not tasks:
+                        return True
+                    # Woken by each that finishes, not only the last: one may have
+                    # subscribed the handler again while another still runs.
+                    await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        except TimeoutError:
+            _deregister()
+            _cancel_new()
+            return False
+
     def _has_other_in_flight_invocations(
         self, event_handler: Callable[..., Any]
     ) -> bool:
@@ -294,7 +373,18 @@ class EventsService:
             result = event_handler(event)
             if inspect.isawaitable(result):
                 await result
+        except asyncio.CancelledError:
+            # Cancelled by `cancel_in_flight_invocations`, and by nothing else (the
+            # caller of `trigger_event` being cancelled too, say): end quietly.
+            ours = self._cancelled_invocations.pop(current_task, 0)
+            remaining = current_task.cancelling()
+            for _ in range(ours):
+                remaining = current_task.uncancel()
+            if ours and remaining == 0:
+                return
+            raise
         finally:
+            self._cancelled_invocations.pop(current_task, None)
             depth = tasks[current_task] - 1
             if depth:
                 tasks[current_task] = depth
@@ -315,7 +405,8 @@ class EventsService:
         """Triggers an event, invoking all handlers registered for the given event type.
 
         Handlers run concurrently. A handler that fails or is cancelled does not affect
-        the others: every failure is collected and re-raised together as an
+        the others (one cancelled by `cancel_in_flight_invocations` is not reported at
+        all): every failure is collected and re-raised together as an
         `ExceptionGroup` once all handlers have finished. Event hooks that raise
         `EventHookTriggerError` (the framework-level signal from
         `consortium.framework.signal_exceptions.event_hooks_signal_exceptions`) from

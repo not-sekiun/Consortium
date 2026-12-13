@@ -132,10 +132,13 @@ class EventHookKind(ExtensionKind[BaseEventHook, BaseEventHook]):
                         ),
                     )
                 logger.warning(
-                    "Event hook {} was still handling an event after {} seconds and "
-                    "is unloaded regardless.",
+                    "Event hook {} was still handling an event after {} seconds: "
+                    "cancelling its handler, and unloading it.",
                     loaded,
                     timeout,
+                )
+                await self._cancel_handler(
+                    loaded=loaded, timeout=timeout, logger=logger, deregistered=removed
                 )
             try:
                 await loaded.on_teardown()
@@ -175,7 +178,8 @@ class EventHookKind(ExtensionKind[BaseEventHook, BaseEventHook]):
         logger = context.get("logger", default_logger)
         timeout = context.get("timeout", 5)
         # As for `on_unregister`, but shutdown has to finish: a handler still running
-        # after `timeout` is logged and the hook is torn down regardless.
+        # after `timeout` is cancelled and waited for, up to `timeout` more, and the hook
+        # is torn down even if it ignores the cancellation.
         try:
             (
                 _,
@@ -186,10 +190,13 @@ class EventHookKind(ExtensionKind[BaseEventHook, BaseEventHook]):
             )
             if not drained:
                 logger.warning(
-                    "  - Event hook {} was still handling an event after {} seconds "
-                    "and is torn down regardless.",
+                    "  - Event hook {} was still handling an event after {} seconds: "
+                    "cancelling its handler, and tearing it down.",
                     loaded,
                     timeout,
+                )
+                await self._cancel_handler(
+                    loaded=loaded, timeout=timeout, logger=logger
                 )
         except Exception as exc:
             logger.error(
@@ -204,6 +211,28 @@ class EventHookKind(ExtensionKind[BaseEventHook, BaseEventHook]):
                 "  - Failed to tear down event hook {} due to error: {}",
                 loaded,
                 exc,
+            )
+
+    # What a forced unload and shutdown escalate to once the handler has outlasted the
+    # wait for it, as a forced plugin unload cancels the plugin: the hook is not torn
+    # down under a handler that is still running, unless it ignores the cancellation.
+    async def _cancel_handler(
+        self,
+        loaded: BaseEventHook,
+        timeout: float | None,
+        logger,
+        deregistered: list[EventType] | None = None,
+    ) -> None:
+        if not await self._events_service.cancel_in_flight_invocations(
+            event_handler=loaded.on_triggered,
+            timeout=timeout,
+            deregistered=deregistered,
+        ):
+            logger.warning(
+                "  - Event hook {} ignored the cancellation of its handler for {} "
+                "seconds and is torn down while it still runs.",
+                loaded,
+                timeout,
             )
 
     # Rolls back a failed or cancelled setup. Synchronous on purpose: it runs in the

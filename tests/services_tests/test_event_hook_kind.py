@@ -199,7 +199,11 @@ class _SlowHook(_Hook):
 
     async def on_triggered(self, event):
         self.calls.append("triggered")
-        await self.gate.wait()
+        try:
+            await self.gate.wait()
+        except asyncio.CancelledError:
+            self.calls.append("cancelled")
+            raise
         self.calls.append("handled")
 
     async def on_teardown(self):
@@ -269,7 +273,7 @@ async def test_an_unload_is_refused_when_the_handler_runs_past_the_timeout(
     await trigger
 
 
-async def test_a_forced_unload_goes_ahead_when_the_handler_runs_past_the_timeout(
+async def test_a_forced_unload_cancels_the_handler_running_past_the_timeout_then_tears_down(
     registry, events_service, slow_hook
 ):
     await _load(registry, slow_hook)
@@ -279,7 +283,7 @@ async def test_a_forced_unload_goes_ahead_when_the_handler_runs_past_the_timeout
         label=slow_hook.label, force=True, timeout=0.01
     )
 
-    assert slow_hook.calls == ["triggered", "teardown"]
+    assert slow_hook.calls == ["triggered", "cancelled", "teardown"]
     assert _loaded(registry) == []
     assert _subscriptions(events_service, slow_hook) == set()
     slow_hook.gate.set()
@@ -413,7 +417,7 @@ async def test_shutdown_waits_for_a_running_handler_before_tearing_the_hook_down
     assert _subscriptions(events_service, slow_hook) == set()
 
 
-async def test_shutdown_tears_the_hook_down_when_its_handler_runs_past_the_timeout(
+async def test_shutdown_cancels_a_handler_running_past_the_timeout_then_tears_down(
     registry, events_service, slow_hook
 ):
     await _load(registry, slow_hook)
@@ -422,7 +426,7 @@ async def test_shutdown_tears_the_hook_down_when_its_handler_runs_past_the_timeo
     async with asyncio.timeout(1):
         await registry.service.shutdown_framework_extensions(timeout=0.01)
 
-    assert slow_hook.calls == ["triggered", "teardown"]
+    assert slow_hook.calls == ["triggered", "cancelled", "teardown"]
     assert _subscriptions(events_service, slow_hook) == set()
     slow_hook.gate.set()
     await trigger
@@ -451,7 +455,7 @@ async def test_a_load_refused_by_shutdown_waits_only_for_the_shutdown_timeout(
         async with asyncio.timeout(1):
             await load
 
-    assert slow_hook.calls == ["triggered", "teardown"]
+    assert slow_hook.calls == ["triggered", "cancelled", "teardown"]
     slow_hook.gate.set()
     await trigger
 
@@ -479,8 +483,72 @@ async def test_shutdown_waits_for_a_refused_load_to_finish_tearing_down(
 
     async with asyncio.timeout(2):
         await shutdown
-    assert slow_hook.calls == ["triggered", "teardown"]
+    assert slow_hook.calls == ["triggered", "cancelled", "teardown"]
     with pytest.raises(ExtensionsServiceShuttingDownError):
         await load
     slow_hook.gate.set()
     await trigger
+
+
+class _StubbornHook(_SlowHook):
+    """Its `on_triggered` ignores the first cancellation, and waits on `gate`.
+
+    Only the first, so the event loop can still cancel it when a test fails.
+    """
+
+    async def on_triggered(self, event):
+        self.calls.append("triggered")
+        try:
+            await self.gate.wait()
+        except asyncio.CancelledError:
+            self.calls.append("ignored cancel")
+            await self.gate.wait()
+        self.calls.append("handled")
+
+
+async def test_a_forced_unload_tears_down_regardless_of_a_handler_ignoring_cancellation(
+    registry, events_service
+):
+    hook = _StubbornHook()
+    hook._services = SimpleNamespace(events_service=events_service)
+    await _load(registry, hook)
+    trigger = await _hold_in_on_triggered(events_service, hook)
+    try:
+        async with asyncio.timeout(1):
+            await registry.service.unload_extension(
+                label=hook.label, force=True, timeout=0.01
+            )
+    finally:
+        hook.gate.set()
+        await trigger
+
+    # Cancelled, waited for once more, then torn down while it still ran.
+    assert hook.calls[:3] == ["triggered", "ignored cancel", "teardown"]
+    assert _loaded(registry) == []
+
+
+class _ResubscribeOnCancelHook(_SlowHook):
+    """Subscribes itself to another type while its cancelled handler winds down."""
+
+    async def on_triggered(self, event):
+        self.calls.append("triggered")
+        try:
+            await self.gate.wait()
+        except asyncio.CancelledError:
+            self.subscribe_to_event_type(EventType.PAYLOAD_CREATED)
+            raise
+
+
+async def test_a_forced_unload_undoes_a_subscription_made_while_the_handler_is_cancelled(
+    registry, events_service
+):
+    hook = _ResubscribeOnCancelHook()
+    hook._services = SimpleNamespace(events_service=events_service)
+    await _load(registry, hook)
+    trigger = await _hold_in_on_triggered(events_service, hook)
+
+    await registry.service.unload_extension(label=hook.label, force=True, timeout=0.01)
+    await trigger
+
+    assert _loaded(registry) == []
+    assert _subscriptions(events_service, hook) == set()
