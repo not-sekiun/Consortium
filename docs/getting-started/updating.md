@@ -40,7 +40,8 @@ the plugin configuration file at
 ```json hl_lines="3" title="manifest.json"
 {
   "entry_point": "plugin:Plugin",
-  "enabled": true
+  "enabled": true,
+  "type": "plugin"
 }
 ```
 

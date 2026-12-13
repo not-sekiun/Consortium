@@ -509,9 +509,6 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
 
 
 def resolve_extension_load_order[LoadedT](
-    # TODO: abstract load order across plugins listeners event hooks and generators.
-    #  ie an event hook depends on a listener and a plugin to be installed. Keep as
-    #  `Any` for now
     extensions: list[LoadedT],
     already_loaded_extensions: list[Any],
     get_priority: Callable[[Any], int] | None = None,

@@ -34,7 +34,7 @@ stop for a timeout (5 seconds by default). If `on_stopped()` is still running th
 stop is cancelled (`asyncio.CancelledError` is raised in it) and the plugin is `RUNNING`
 again, as after a refusal. A plain unload is then refused; a forced unload, and shutdown,
 cancel the plugin instead (`on_cancelled()` runs) before tearing it down. The same
-happens at shutdown to a plugin that refuses to stop.
+happens to a plugin that refuses to stop.
 
 ## on_completed
 
