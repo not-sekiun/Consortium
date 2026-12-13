@@ -29,6 +29,13 @@ async def on_stopped(self) -> None:
         ) from exc
 ```
 
+Keep `on_stopped()` short. An unload, and the server's shutdown, wait for a plugin to
+stop for a timeout (5 seconds by default). If `on_stopped()` is still running then, the
+stop is cancelled (`asyncio.CancelledError` is raised in it) and the plugin is `RUNNING`
+again, as after a refusal. A plain unload is then refused; a forced unload, and shutdown,
+cancel the plugin instead (`on_cancelled()` runs) before tearing it down. The same
+happens at shutdown to a plugin that refuses to stop.
+
 ## on_completed
 
 `on_completed()` fires when `on_running()` returns normally without `stop()` having been

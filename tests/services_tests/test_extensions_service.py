@@ -13,6 +13,9 @@ from consortium.framework.plugins import BasePlugin
 from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
     AppServiceError,
 )
+from consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions import (
+    EventHookTeardownError,
+)
 from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
     ConflictingExtensionLabelError,
     DuplicateExtensionLabelError,
@@ -32,6 +35,7 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
 )
 from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
     PluginSetupError,
+    PluginStopTimeoutError,
     PluginTeardownError,
 )
 from consortium.server.services.events_service import EventsService
@@ -1448,6 +1452,247 @@ async def test_shutdown_leaves_an_extension_whose_unload_is_still_under_way_to_t
     await unloading
     assert recorder.labels_of("teardown") == ["fake.plugin"]
     assert labels(env) == []
+
+
+# REGRESSION: an unload shutdown left alone that was then refused used to restore its
+# extension on the closed registry, where nothing tore it down: it stayed loaded for
+# good. It is now torn down as shutdown would have done, and the refusal still reaches
+# the caller.
+async def test_an_unload_left_to_itself_by_shutdown_that_is_refused_shuts_its_extension_down(
+    env, log_messages
+):
+    directory = write(env, "plugin", "plugin", "fake.plugin")
+    await env.service.load_extension_from_directory(directory)
+    gate = Gate("teardown", "fake.plugin")
+    recorder.failures[("teardown", "fake.plugin")] = RuntimeError("boom")
+    unloading = asyncio.create_task(env.service.unload_extension("fake.plugin"))
+    try:
+        await gate.entered()
+        async with asyncio.timeout(2):
+            await env.service.shutdown_framework_extensions(timeout=0.01)
+        assert labels(env) == ["fake.plugin"]
+    finally:
+        gate.open()
+    with pytest.raises(PluginTeardownError):
+        async with asyncio.timeout(2):
+            await unloading
+
+    # Torn down once by the refused unload, then once more as shutdown would, as a
+    # refused unload is when shutdown comes after it.
+    assert recorder.labels_of("teardown") == ["fake.plugin", "fake.plugin"]
+    assert labels(env) == []
+    assert registry_is_idle(env)
+    assert any(
+        "after shutdown left it to its unload" in message for message in log_messages
+    )
+
+
+# A cancelled one is shut down too, and a runnable it left running is stopped first:
+# cancelling the unload's stop leaves the plugin running, not stuck stopping.
+async def test_an_unload_left_to_itself_by_shutdown_that_is_cancelled_shuts_its_extension_down(
+    env,
+):
+    directory = write(env, "plugin", "plugin", "fake.plugin", autostart=True)
+    plugin = await env.service.load_extension_from_directory(directory)
+    await running(plugin)
+    gate = Gate("stop", "fake.plugin")
+    unloading = asyncio.create_task(
+        env.service.unload_extension("fake.plugin", timeout=None)
+    )
+    try:
+        await gate.entered()
+        async with asyncio.timeout(2):
+            await env.service.shutdown_framework_extensions(timeout=1)
+        assert labels(env) == ["fake.plugin"]
+
+        # The cleanup stops the plugin again, which waits on the closed gate: the
+        # cancelled unload must not wait for it.
+        unloading.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            async with asyncio.timeout(0.5):
+                await unloading
+        assert env.service._shutdown_cleanups
+    finally:
+        gate.open()
+    async with asyncio.timeout(2):
+        while env.service._shutdown_cleanups:
+            await asyncio.sleep(0.001)
+
+    assert plugin.status.state == State.STOPPED
+    assert recorder.labels_of("teardown") == ["fake.plugin"]
+    assert labels(env) == []
+    assert registry_is_idle(env)
+
+
+# Shutdown waits for such a cleanup when the unload fails while shutdown is still
+# going, so the server does not move on under it.
+async def test_shutdown_waits_for_an_unload_left_to_itself_that_fails_meanwhile(env):
+    plugin_directory = write(env, "plugin", "plugin", "fake.plugin")
+    hook_directory = write(env, "hook", "event-hook", "fake.hook")
+    await env.service.load_extension_from_directory(plugin_directory)
+    await env.service.load_extension_from_directory(hook_directory)
+    unload_gate = Gate("teardown", "fake.plugin")
+    recorder.failures[("teardown", "fake.plugin")] = RuntimeError("boom")
+    unloading = asyncio.create_task(env.service.unload_extension("fake.plugin"))
+    shutdown_gate = Gate("teardown", "fake.hook")
+    cleanup_gate = asyncio.Event()
+    shutting_down = None
+    try:
+        await unload_gate.entered()
+        # Hold shutdown in the hook's teardown, then let the unload fail meanwhile.
+        shutting_down = asyncio.create_task(
+            env.service.shutdown_framework_extensions(timeout=0.5)
+        )
+        await shutdown_gate.entered()
+
+        async def _second_teardown() -> None:
+            await cleanup_gate.wait()
+
+        recorder.callbacks[("teardown", "fake.plugin")] = _second_teardown
+        unload_gate.open()
+        async with asyncio.timeout(2):
+            while not env.service._shutdown_cleanups:
+                await asyncio.sleep(0.001)
+        shutdown_gate.open()
+        await asyncio.sleep(0.05)
+        # Shutdown is waiting for the cleanup, which is held in its teardown.
+        assert not shutting_down.done()
+        cleanup_gate.set()
+        async with asyncio.timeout(2):
+            await shutting_down
+            with pytest.raises(PluginTeardownError):
+                await unloading
+    finally:
+        cleanup_gate.set()
+        shutdown_gate.open()
+        unload_gate.open()
+    assert labels(env) == []
+    assert registry_is_idle(env)
+
+
+# A left unload whose stop hangs (it times out, so the unload is refused) is cleaned up
+# with a bounded stop: the plugin is cancelled, not stopped forever, then torn down.
+async def test_an_unload_left_to_itself_whose_stop_hangs_has_its_plugin_cancelled(env):
+    directory = write(env, "plugin", "plugin", "fake.plugin", autostart=True)
+    plugin = await env.service.load_extension_from_directory(directory)
+    await running(plugin)
+    gate = Gate("stop", "fake.plugin")
+    unloading = asyncio.create_task(
+        env.service.unload_extension("fake.plugin", timeout=0.5)
+    )
+    try:
+        await gate.entered()
+        async with asyncio.timeout(2):
+            await env.service.shutdown_framework_extensions(timeout=0.05)
+        # Left to the unload, which has not given up yet.
+        assert labels(env) == ["fake.plugin"]
+        with pytest.raises(PluginStopTimeoutError):
+            async with asyncio.timeout(2):
+                await unloading
+    finally:
+        gate.open()
+    assert plugin.status.state == State.CANCELLED
+    assert recorder.labels_of("teardown") == ["fake.plugin"]
+    assert labels(env) == []
+    assert registry_is_idle(env)
+
+
+# A left event hook unload refused because its handler is still running is cleaned up
+# too: the handler is cancelled, the hook torn down and unsubscribed.
+async def test_an_event_hook_unload_left_to_itself_that_is_refused_shuts_the_hook_down(
+    env,
+):
+    directory = write(env, "hook", "event-hook", "fake.hook")
+    hook = await env.service.load_extension_from_directory(directory)
+    handler_gate = Gate("triggered", "fake.hook")
+    trigger = asyncio.create_task(env.events.trigger_event(EventType.AGENT_REGISTERED))
+    try:
+        await handler_gate.entered()
+        unloading = asyncio.create_task(
+            env.service.unload_extension("fake.hook", timeout=0.5)
+        )
+        await asyncio.sleep(0.01)
+        async with asyncio.timeout(2):
+            await env.service.shutdown_framework_extensions(timeout=0.05)
+        # Left to the unload, which has not given up yet.
+        assert labels(env) == ["fake.hook"]
+        with pytest.raises(EventHookTeardownError):
+            async with asyncio.timeout(2):
+                await unloading
+    finally:
+        handler_gate.open()
+        async with asyncio.timeout(2):
+            await asyncio.gather(trigger, return_exceptions=True)
+    assert recorder.labels_of("teardown") == ["fake.hook"]
+    assert (
+        env.events.get_event_types_from_registered_event_handler(hook.on_triggered)
+        == []
+    )
+    assert labels(env) == []
+    assert registry_is_idle(env)
+
+
+# Shutdown's wait for cleanups also covers one that starts while it waits, after the
+# ones it started waiting for have finished.
+async def test_the_wait_for_shutdown_cleanups_sees_one_that_starts_late(env):
+    first_done = asyncio.Event()
+    release_first = asyncio.Event()
+    release_late = asyncio.Event()
+
+    async def _first() -> None:
+        await release_first.wait()
+        first_done.set()
+
+    async def _late() -> None:
+        await release_late.wait()
+
+    await env.service._run_shutdown_cleanup(_first(), name="first", wait=False)
+    waiting = asyncio.create_task(
+        env.service._wait_for_shutdown_cleanups(cleanup_timeout=2)
+    )
+    try:
+        await asyncio.sleep(0.01)
+        await env.service._run_shutdown_cleanup(_late(), name="late", wait=False)
+        release_first.set()
+        async with asyncio.timeout(2):
+            await first_done.wait()
+        await asyncio.sleep(0.05)
+        assert not waiting.done()
+    finally:
+        release_first.set()
+        release_late.set()
+    async with asyncio.timeout(2):
+        await waiting
+    assert not env.service._shutdown_cleanups
+
+
+# Each cleanup gets its own time: a late one does not extend the wait for one that
+# already had its time.
+async def test_a_late_cleanup_does_not_extend_the_wait_for_a_stuck_one(env):
+    stuck = asyncio.Event()
+
+    async def _stuck() -> None:
+        await stuck.wait()
+
+    async def _quick() -> None:
+        await asyncio.sleep(0.05)
+
+    await env.service._run_shutdown_cleanup(_stuck(), name="stuck", wait=False)
+    try:
+        waiting = asyncio.create_task(
+            env.service._wait_for_shutdown_cleanups(cleanup_timeout=0.3)
+        )
+        await asyncio.sleep(0.2)
+        await env.service._run_shutdown_cleanup(_quick(), name="quick", wait=False)
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        async with asyncio.timeout(2):
+            await waiting
+        # Gives up once the quick one is done and the stuck one's time has run out
+        # (about 0.1 seconds later), not 0.3 seconds after the quick one appeared.
+        assert loop.time() - started < 0.2
+    finally:
+        stuck.set()
 
 
 # --- Shutdown refuses loads before importing anything ---

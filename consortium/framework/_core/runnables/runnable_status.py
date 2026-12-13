@@ -39,8 +39,9 @@ class Status:
         State.STOPPING: {
             State.STOPPED,
             State.FATAL,
-            # A stop that is refused by a signalling `on_stopped()` rolls back to
-            # RUNNING, mirroring how a refused `start()` rolls back to INITIALIZED.
+            # A stop that is refused by a signalling `on_stopped()`, or cancelled while
+            # it runs, rolls back to RUNNING, mirroring how a refused or cancelled
+            # `start()` rolls back to INITIALIZED.
             State.RUNNING,
         },
         State.STOPPED: {

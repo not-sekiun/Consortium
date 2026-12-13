@@ -170,12 +170,11 @@ class PluginKind(ExtensionKind[BasePlugin, BasePlugin]):
             # forced cancellation must never be able to abort the unload it is meant to
             # guarantee. Two things can go wrong here and both used to escape:
             #
-            # `cancel()` only accepts a RUNNING plugin, and by the time a stop has failed the
-            # plugin usually is not one. A stop that timed out inside `on_stopped` leaves it
-            # STOPPING and a stop that raised an unhandled exception leaves it FATAL; only a
-            # signalled refusal rolls back to RUNNING. In the other two cases the plugin is
-            # already off its runtime path, so there is nothing left to cancel and the guard
-            # skips it rather than raising PluginNotRunningError.
+            # `cancel()` only accepts a RUNNING plugin. A signalled refusal and a stop that
+            # timed out inside `on_stopped` (the timeout cancels it, so it is never
+            # committed) roll back to RUNNING; a stop that raised an unhandled exception
+            # leaves it FATAL, already off its runtime path, so there is nothing left to
+            # cancel and the guard skips it rather than raising PluginNotRunningError.
             #
             # A cancellation that is attempted can still fail on its own terms, since a
             # plugin's `on_cancelled` hook can raise and take the plugin fatal. That is logged
