@@ -34,6 +34,7 @@ dev = [
     "pytest-cov>=7.1.0",
     "ruff>=0.17.6",
     "schemathesis>=4.33.4",
+    "ty>=1.2.0",
     { include-group = "harness" },
 ]
 docs = [
