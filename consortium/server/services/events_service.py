@@ -48,7 +48,7 @@ class EventsService:
         # Set, and dropped, whenever an invocation of the handler finishes, to wake its
         # waiters.
         self._in_flight_finished: dict[Callable[..., Any], asyncio.Event] = {}
-        # The invocations `cancel_in_flight_invocations` cancelled. They end quietly
+        # The invocations `_cancel_in_flight_invocations` cancelled. They end quietly
         # instead of being reported as failed: the event's sender did nothing wrong.
         # Counted, because a task can be cancelled again before it has finished.
         self._cancelled_invocations: dict[asyncio.Task[Any], int] = {}
@@ -266,7 +266,7 @@ class EventsService:
         return removed, True
 
     @log_and_propagate_error_on_service_method
-    async def cancel_in_flight_invocations(
+    async def _cancel_in_flight_invocations(
         self,
         event_handler: Callable[[Event], Awaitable[None] | None],
         timeout: float | None = 5,
@@ -274,6 +274,10 @@ class EventsService:
     ) -> bool:
         """Deregisters an event handler, cancels its invocations that are running,
         and waits for them to finish.
+
+        Internal to the server, not part of the API extensions use: it is for the
+        extension kinds, to escalate a forced unload or a shutdown. An extension that
+        could call it could quietly cancel any other extension's handlers.
 
         What to escalate to once `deregister_event_handler_from_all_event_types_and_wait`
         has given up, so that the handler's owner is not torn down under it. Each
@@ -374,7 +378,7 @@ class EventsService:
             if inspect.isawaitable(result):
                 await result
         except asyncio.CancelledError:
-            # Cancelled by `cancel_in_flight_invocations`, and by nothing else (the
+            # Cancelled by `_cancel_in_flight_invocations`, and by nothing else (the
             # caller of `trigger_event` being cancelled too, say): end quietly.
             ours = self._cancelled_invocations.pop(current_task, 0)
             remaining = current_task.cancelling()
@@ -405,8 +409,8 @@ class EventsService:
         """Triggers an event, invoking all handlers registered for the given event type.
 
         Handlers run concurrently. A handler that fails or is cancelled does not affect
-        the others (one cancelled by `cancel_in_flight_invocations` is not reported at
-        all): every failure is collected and re-raised together as an
+        the others (one the server cancelled to tear its event hook down is not
+        reported at all): every failure is collected and re-raised together as an
         `ExceptionGroup` once all handlers have finished. Event hooks that raise
         `EventHookTriggerError` (the framework-level signal from
         `consortium.framework.signal_exceptions.event_hooks_signal_exceptions`) from

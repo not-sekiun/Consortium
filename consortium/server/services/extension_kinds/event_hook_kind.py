@@ -223,7 +223,7 @@ class EventHookKind(ExtensionKind[BaseEventHook, BaseEventHook]):
         logger,
         deregistered: list[EventType] | None = None,
     ) -> None:
-        if not await self._events_service.cancel_in_flight_invocations(
+        if not await self._events_service._cancel_in_flight_invocations(
             event_handler=loaded.on_triggered,
             timeout=timeout,
             deregistered=deregistered,
