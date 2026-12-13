@@ -58,6 +58,7 @@ from tests.services_tests.conftest import make_app_service
 from tests.services_tests.mocks import extension_recorder as recorder
 from tests.services_tests.mocks.fake_extensions import write_fake_extension
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
+from tests.services_tests.mocks.plugins.mock_plugin_valid.plugin import Plugin
 
 pytestmark = pytest.mark.anyio
 
@@ -446,6 +447,52 @@ async def test_loading_a_disabled_extension_returns_nothing(env):
         await env.service.load_extension_from_directory(directory, ignore_enabled=True)
         is not None
     )
+
+
+# --- Loading an extension that is already instantiated ---
+
+
+async def test_loading_an_instance_binds_the_server_services(env):
+    plugin = Plugin()
+    assert plugin._services is None
+
+    await env.service.load_extension(loaded=plugin, kind=env.kinds.plugin)
+
+    assert plugin.services.events_service is env.events
+    # Bound on the instance only, as the loader binds it.
+    assert Plugin._services is None
+
+
+# A profile is a wrapper: the services go to the template inside it, which the
+# listeners and agent generators it creates take theirs from.
+@pytest.mark.parametrize(
+    "kind,label,template",
+    [
+        ("listener", LISTENER, "listener_template"),
+        ("agent", AGENT, "agent_template"),
+    ],
+)
+async def test_loading_a_profile_binds_the_services_to_its_template(
+    env, kind, label, template
+):
+    path = write(env, kind, kind, label)
+    profile = await env.service.load_extension_from_directory(path)
+    await env.service.unload_extension(label)
+    getattr(profile, template)._services = None
+
+    await env.service.load_extension(loaded=profile, kind=getattr(env.kinds, kind))
+
+    assert getattr(profile, template).services.events_service is env.events
+
+
+async def test_loading_an_instance_keeps_services_already_bound(env):
+    plugin = Plugin()
+    bound = SimpleNamespace()
+    plugin._services = bound
+
+    await env.service.load_extension(loaded=plugin, kind=env.kinds.plugin)
+
+    assert plugin.services is bound
 
 
 # --- Concurrency: reserving, committing and releasing a label ---

@@ -7,7 +7,10 @@ from typing import Any, overload
 from loguru import logger
 
 from consortium.api.models.enums import State
-from consortium.framework._core.extensions import ExtensionMetadata
+from consortium.framework._core.extensions import (
+    ExtensionMetadata,
+    ExtensionServicesMixin,
+)
 from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
     ExtensionConfigurationError,
 )
@@ -79,6 +82,7 @@ class ExtensionsService:
         extensions_directory: pathlib.Path,
     ) -> None:
         self._extensions_directory = extensions_directory
+        self._get_extension_services = get_extension_services
         self._kinds = list(kinds)
         # The position of a kind in `kinds`: the lower, the earlier it loads.
         self._kind_priorities = {kind: index for index, kind in enumerate(kinds)}
@@ -312,9 +316,11 @@ class ExtensionsService:
     ) -> LoadedT:
         """Loads an extension that is already instantiated, as `load_extension_from_directory` does.
 
-        The extension is registered (its label reserved, its kind's `on_register` run,
-        then committed) and, if it is a runnable with `autostart` set (a plugin),
-        started. A failed start does not undo the registration.
+        The extension is bound to the server's services, as one loaded from its
+        directory is, unless services are already bound to it. It is then registered
+        (its label reserved, its kind's `on_register` run, then committed) and, if it
+        is a runnable with `autostart` set (a plugin), started. A failed start does not
+        undo the registration.
 
         Args:
             loaded: The extension, as the kind keeps it (a plugin, an event hook, a
@@ -335,6 +341,12 @@ class ExtensionsService:
         """
         self._registry.ensure_open()
         self._get_loader(kind)
+        # Bound to the object the author wrote (a profile's template), on the instance
+        # as the loader does, so other instances of the class are left alone. Services
+        # a caller bound already (a test's fakes) are kept.
+        entry = kind.get_entry(loaded)
+        if isinstance(entry, ExtensionServicesMixin) and entry._services is None:
+            entry._services = self._get_extension_services()
         return await self._register_and_start(kind=kind, loaded=loaded, timeout=timeout)
 
     async def _register_and_start(
