@@ -103,7 +103,11 @@ class EventHooksService:
         Raises:
             ExceptionGroup: If one or more registered handlers raise exceptions. Event
                 hooks that raise `EventHookTriggerError` from `on_triggered()` are
-                represented in the group as the consortium-level `EventHookTriggerError`.
+                represented in the group as the consortium-level `EventHookTriggerError`,
+                and a handler that ends with `asyncio.CancelledError` as an
+                `EventHandlerCancelledError`.
+            asyncio.CancelledError: If the caller awaiting this method is itself
+                cancelled.
         """
         self._logger.debug("Triggered event: {}", event)
         await self._events_service.trigger_event(
