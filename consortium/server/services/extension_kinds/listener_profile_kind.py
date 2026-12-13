@@ -35,6 +35,9 @@ class ListenerProfileKind(ExtensionKind[BaseListenerTemplate, ListenerProfile]):
     def get_id(self, loaded: ListenerProfile) -> uuid.UUID:
         return loaded.listener_profile_id
 
+    def get_entry(self, loaded: ListenerProfile) -> BaseListenerTemplate:
+        return loaded.listener_template
+
     def assemble(self, entry: BaseListenerTemplate) -> ListenerProfile:
         # Framework user passes in the listener type class, instantiate the listener
         # type. The listener derives its listener type from its creating template, so

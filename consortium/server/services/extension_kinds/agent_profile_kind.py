@@ -45,6 +45,9 @@ class AgentProfileKind(ExtensionKind[BaseAgentTemplate, AgentProfile]):
     def get_id(self, loaded: AgentProfile) -> uuid.UUID:
         return loaded.agent_profile_id
 
+    def get_entry(self, loaded: AgentProfile) -> BaseAgentTemplate:
+        return loaded.agent_template
+
     def assemble(self, entry: BaseAgentTemplate) -> AgentProfile:
         # Framework user passes in the agent type class, instantiate the agent type. A
         # `str` is an agent type reference to another profile's agent type and is left

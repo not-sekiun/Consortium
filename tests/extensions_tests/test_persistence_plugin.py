@@ -121,7 +121,6 @@ def _make_server(data_directory):
 
 async def _load(services):
     plugin = persistence.Plugin()
-    plugin._services = services.to_extension_services()
     plugin.event_logger = MagicMock()
     await services.extensions_service.load_extension(
         loaded=plugin, kind=services.plugin_kind

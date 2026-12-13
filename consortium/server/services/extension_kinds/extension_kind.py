@@ -1,6 +1,7 @@
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
+from typing import cast
 
 from consortium.framework._core.extensions import (
     ExtensionMetadata,
@@ -46,6 +47,12 @@ class ExtensionKind[EntryT: ExtensionMetadata, LoadedT](ABC):
     # it, plugins bind their services. This does not validate.
     @abstractmethod
     def assemble(self, entry: EntryT) -> LoadedT: ...
+
+    # The object the author wrote, inside what the server keeps: the template a profile
+    # wraps, or the extension itself. Services are bound to it.
+    def get_entry(self, loaded: LoadedT) -> EntryT:
+        # Plugins and event hooks keep the object as it was written.
+        return cast(EntryT, loaded)
 
     # Runs after the registration checks and before the extension is committed to the
     # registry, so an extension it raises for is never left registered. `registered` is
