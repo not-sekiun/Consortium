@@ -257,3 +257,33 @@ async def test_a_handler_deregistering_itself_waits_only_for_its_other_invocatio
 
     assert results == [([EventType.START_SERVER], True)]
     assert _no_leftovers(service)
+
+
+@pytest.mark.anyio
+async def test_deregister_and_wait_waits_for_every_running_invocation():
+    service = EventsService()
+    gates = {"first": asyncio.Event(), "second": asyncio.Event()}
+    entered = []
+
+    async def handler(event: Event) -> None:
+        entered.append(event.message)
+        await gates[event.message].wait()
+
+    service.register_event_handler_to_event_type(EventType.START_SERVER, handler)
+    triggers = [
+        asyncio.create_task(service.trigger_event(EventType.START_SERVER, message=name))
+        for name in gates
+    ]
+    await _until(lambda: len(entered) == 2)
+    wait = asyncio.create_task(
+        service.deregister_event_handler_from_all_event_types_and_wait(handler)
+    )
+
+    gates["first"].set()
+    await asyncio.sleep(0.01)
+    assert not wait.done()  # Woken by the first, still waiting for the second.
+    gates["second"].set()
+
+    assert await wait == ([EventType.START_SERVER], True)
+    await asyncio.gather(*triggers)
+    assert _no_leftovers(service)

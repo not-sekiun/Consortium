@@ -208,6 +208,7 @@ class EventsService:
         self,
         event_handler: Callable[[Event], Awaitable[None] | None],
         timeout: float | None = 5,
+        deregistered: list[EventType] | None = None,
     ) -> tuple[list[EventType], bool]:
         """Removes an event handler from every event type, then waits for the
         invocations of it that are running to finish.
@@ -224,13 +225,17 @@ class EventsService:
             timeout: The seconds to wait for the running invocations. `None` waits for
                 as long as they run. Keep it finite where an invocation could, through
                 another task, be waiting on the caller.
+            deregistered: If given, every event type removed is also appended to it
+                as it is removed, so a caller that is cancelled while this waits still
+                knows what to restore, including types a running invocation subscribed
+                the handler to meanwhile.
 
         Returns:
             The event types it was removed from (to restore them if the caller gives
             up), and whether nothing of it was left running. `False` means `timeout`
             ran out first: it is removed, but still running.
         """
-        removed: list[EventType] = []
+        removed: list[EventType] = [] if deregistered is None else deregistered
 
         def _deregister() -> None:
             for event_type in self.deregister_event_handler_from_all_event_types(

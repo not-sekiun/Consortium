@@ -195,7 +195,7 @@ class ExtensionRegistry:
     async def discard(self, label: str) -> None:
         """Removes a loaded extension whether or not anything depends on it.
 
-        For shutdown, which tears every extension down in reverse load order and cannot
+        For shutdown, which tears every extension down after what depends on it and cannot
         stop at a refusal. Does nothing if it is already gone.
         """
         async with self._lock:
