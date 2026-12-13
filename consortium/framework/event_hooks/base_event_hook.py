@@ -162,10 +162,15 @@ class BaseEventHook(ExtensionServicesMixin, ExtensionMetadata):
         """
 
     async def on_teardown(self) -> None:
-        """Called when the event hook is being shut down.
+        """Called when the event hook is being unloaded or shut down.
 
-        Override to release resources or perform cleanup operations before the
-        hook stops receiving events.
+        Override to release resources or perform cleanup operations. By the time it is
+        called the hook has been unsubscribed from every event type and its
+        `on_triggered` calls that were running have finished, so `on_triggered` does
+        not run during or after it. The one exception: a call still running after the
+        unload's timeout, when the unload is forced or the server is shutting down,
+        is left running and the hook torn down regardless. If the unload is refused (this raises, for
+        example), the hook is subscribed again and keeps receiving events.
         """
 
     def subscribe_to_event_type(self, event_type: EventType) -> None:

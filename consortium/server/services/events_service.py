@@ -37,6 +37,17 @@ class EventsService:
         # reference to every hook and websocket connection that ever registered, for as
         # long as the service lives.
         self._handler_event_types = {}
+        # The invocations of each handler that are running, `handler -> {task: depth}`,
+        # so a handler can be deregistered and its running invocations waited for
+        # (`deregister_event_handler_from_all_event_types_and_wait`). Keyed by task so
+        # the wait can leave out the task that asks for it. A handler's key is deleted
+        # once nothing of it runs, for the same reason as above.
+        self._in_flight_invocations: dict[
+            Callable[..., Any], dict[asyncio.Task[Any], int]
+        ] = {}
+        # Set, and dropped, whenever an invocation of the handler finishes, to wake its
+        # waiters.
+        self._in_flight_finished: dict[Callable[..., Any], asyncio.Event] = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
@@ -166,17 +177,129 @@ class EventsService:
         """
         return list(EventType)
 
-    @staticmethod
+    @log_and_propagate_error_on_service_method
+    def deregister_event_handler_from_all_event_types(
+        self,
+        event_handler: Callable[[Event], Awaitable[None] | None],
+    ) -> list[EventType]:
+        """Removes an event handler from every event type it is registered for.
+
+        Driven by what is registered here, not by what the handler's owner declared, so
+        subscriptions added or removed at runtime are accounted for.
+
+        Args:
+            event_handler: The handler to remove.
+
+        Returns:
+            The event types it was removed from. Empty if it was not registered.
+        """
+        event_types = self.get_event_types_from_registered_event_handler(
+            event_handler=event_handler
+        )
+        for event_type in event_types:
+            self.deregister_event_handler_from_event_type(
+                event_type=event_type,
+                event_handler=event_handler,
+            )
+        return event_types
+
+    @log_and_propagate_error_on_service_method
+    async def deregister_event_handler_from_all_event_types_and_wait(
+        self,
+        event_handler: Callable[[Event], Awaitable[None] | None],
+        timeout: float | None = 5,
+    ) -> tuple[list[EventType], bool]:
+        """Removes an event handler from every event type, then waits for the
+        invocations of it that are running to finish.
+
+        Once it returns with nothing left running, the handler is not running and will
+        not be invoked again, including for an event triggered before it was removed
+        that has not reached it yet. That is what lets its owner be torn down safely.
+        An invocation running in the task that calls this is not waited for: that would
+        wait for itself. A running invocation that subscribes the handler again is
+        undone once it finishes.
+
+        Args:
+            event_handler: The handler to remove.
+            timeout: The seconds to wait for the running invocations. `None` waits for
+                as long as they run. Keep it finite where an invocation could, through
+                another task, be waiting on the caller.
+
+        Returns:
+            The event types it was removed from (to restore them if the caller gives
+            up), and whether nothing of it was left running. `False` means `timeout`
+            ran out first: it is removed, but still running.
+        """
+        removed: list[EventType] = []
+
+        def _deregister() -> None:
+            for event_type in self.deregister_event_handler_from_all_event_types(
+                event_handler=event_handler
+            ):
+                if event_type not in removed:
+                    removed.append(event_type)
+
+        _deregister()
+        try:
+            async with asyncio.timeout(timeout):
+                while self._has_other_in_flight_invocations(event_handler):
+                    finished = self._in_flight_finished.setdefault(
+                        event_handler, asyncio.Event()
+                    )
+                    await finished.wait()
+                    # A finished invocation may have subscribed the handler again.
+                    _deregister()
+        except TimeoutError:
+            _deregister()
+            return removed, False
+        return removed, True
+
+    def _has_other_in_flight_invocations(
+        self, event_handler: Callable[..., Any]
+    ) -> bool:
+        tasks = self._in_flight_invocations.get(event_handler)
+        if not tasks:
+            return False
+        current_task = asyncio.current_task()
+        return any(task is not current_task for task in tasks)
+
     async def _invoke_event_handler(
+        self,
+        event_type: EventType,
         event_handler: Callable[[Event], Awaitable[None] | None],
         event: Event,
     ) -> None:
         # Call the handler inside a coroutine so both sync and async handlers can be
         # gathered uniformly: a sync handler's return (or raise) is captured by the
         # gather rather than escaping while the argument tuple is being built.
-        result = event_handler(event)
-        if inspect.isawaitable(result):
-            await result
+        #
+        # `trigger_event` snapshots the handlers before `gather` starts this a tick
+        # later, so a handler deregistered in between must not run: check again here.
+        # Nothing is awaited between the check and recording the invocation as running,
+        # so a deregister-and-wait either stops it here or waits for it to finish.
+        if str(event_type) not in self._handler_event_types.get(event_handler, ()):
+            return
+        current_task = asyncio.current_task()
+        assert current_task is not None
+        tasks = self._in_flight_invocations.setdefault(event_handler, {})
+        tasks[current_task] = tasks.get(current_task, 0) + 1
+        try:
+            result = event_handler(event)
+            if inspect.isawaitable(result):
+                await result
+        finally:
+            depth = tasks[current_task] - 1
+            if depth:
+                tasks[current_task] = depth
+            else:
+                del tasks[current_task]
+                if not tasks:
+                    del self._in_flight_invocations[event_handler]
+                # Woken whenever any invocation finishes, not only the last: a waiter
+                # that is itself an invocation of the handler waits only for the others.
+                finished = self._in_flight_finished.pop(event_handler, None)
+                if finished is not None:
+                    finished.set()
 
     @log_and_propagate_error_on_service_method
     async def trigger_event(
@@ -234,7 +357,7 @@ class EventsService:
         # tears down the siblings on the first failure.
         results = await asyncio.gather(
             *(
-                self._invoke_event_handler(event_handler, event)
+                self._invoke_event_handler(event.event_type, event_handler, event)
                 for event_handler in event_handlers
             ),
             return_exceptions=True,
