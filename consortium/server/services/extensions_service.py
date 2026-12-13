@@ -722,6 +722,9 @@ class ExtensionsService:
            waited for, before it tears down, so no event reaches it once its teardown
            has begun, including one emitted by an extension torn down before it.
 
+        4. The extensions of loads that were refused their commit (step 1) and are
+           still tearing down are waited for, up to `timeout` seconds.
+
         Args:
             timeout: The seconds to wait for a load or unload under way to finish, for
                 a runnable that is still starting to finish starting, so that it can be
@@ -771,6 +774,21 @@ class ExtensionsService:
                 kind.on_shutdown, kind=kind, loaded=loaded, timeout=timeout
             )
             await self._registry.discard(loaded.label)
+        # A load refused its commit tears its extension down in its own task, which can
+        # outlast the wait for loads above. Wait for the ones running now, so the
+        # server does not move on (stopping the database, say) under them. One refused
+        # later than that, by a load that outlasted the wait, is still left to finish
+        # alone.
+        if self._refused_load_cleanups:
+            _, pending = await asyncio.wait(
+                set(self._refused_load_cleanups), timeout=timeout
+            )
+            if pending:
+                self._logger.warning(
+                    "  - {} refused load(s) still tearing down after {} seconds.",
+                    len(pending),
+                    timeout,
+                )
         self._logger.info("Framework extensions shut down")
 
     def _teardown_order(
