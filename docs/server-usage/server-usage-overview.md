@@ -37,7 +37,7 @@ fields can be overridden at startup with command line flags:
 | `-s`, `--server-config`    | Path to a custom server configuration file.                                                |
 | `-l`, `--logging-config`   | Path to a custom logging configuration file.                                               |
 | `-d`, `--debug`            | Raise the log level to `DEBUG` for this run.                                               |
-| `-r`, `--reload`           | Restart the server automatically when files in the framework extension directories change. |
+| `-r`, `--reload`           | Restart the server automatically when files under `consortium/extensions` change.          |
 
 ### Server configuration overrides
 

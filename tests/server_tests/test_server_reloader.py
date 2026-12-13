@@ -1,9 +1,12 @@
 import pytest
 
 # Private, but the reloader's only other entry is `main`, which starts a watchdog
-# observer and a real server subprocess. This pure function is the part that decides
-# what the restarted server is run with.
-from consortium.server.server_reloader import _build_server_subprocess_arguments
+# observer and a real server subprocess. These pure functions are the parts that
+# decide what is watched and what the restarted server is run with.
+from consortium.server.server_reloader import (
+    _build_server_subprocess_arguments,
+    _observed_directories,
+)
 
 
 @pytest.mark.parametrize(
@@ -36,4 +39,12 @@ def test_restarted_server_keeps_every_argument_but_the_reload_flags(
         "-l",
         "logging.json",
         "-d",
+    ]
+
+
+def test_the_whole_extensions_directory_is_watched(tmp_path):
+    # Extensions can live anywhere under the extensions directory, not only in the
+    # category folders, so a change to one outside them still restarts the server.
+    assert _observed_directories(consortium_root=tmp_path) == [
+        str((tmp_path / "consortium" / "extensions").resolve())
     ]

@@ -60,6 +60,12 @@ def _print_delimiter_text(text) -> None:
     print_formatted_text(HTML(f"<b><ansigreen>{output}</ansigreen></b>"))
 
 
+def _observed_directories(consortium_root: pathlib.Path) -> list[str]:
+    # The whole extensions directory: the server finds extensions anywhere under it,
+    # not only in the category folders.
+    return [str((consortium_root / "consortium" / "extensions").resolve())]
+
+
 def _build_server_subprocess_arguments(executable: str, argv: list[str]) -> list[str]:
     filtered_arguments = [
         argument for argument in argv[1:] if argument not in ("-r", "--reload")
@@ -83,14 +89,8 @@ def main(consortium_root: pathlib.Path) -> None:
         server_subprocess_manager=server_subprocess_manager,
     )
 
-    observed_directories = [
-        str((consortium_root / "consortium" / "extensions" / "listeners").resolve()),
-        str((consortium_root / "consortium" / "extensions" / "agents").resolve()),
-        str((consortium_root / "consortium" / "extensions" / "event_hooks").resolve()),
-        str((consortium_root / "consortium" / "extensions" / "plugins").resolve()),
-    ]
     observer = Observer()
-    for directory in observed_directories:
+    for directory in _observed_directories(consortium_root=consortium_root):
         observer.schedule(event_handler, directory, recursive=True)
     observer.start()
 

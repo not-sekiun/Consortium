@@ -143,11 +143,11 @@ class EventsService:
             event_type: The event type whose handlers to retrieve.
 
         Returns:
-            A list of registered handlers. Empty if no handlers are registered for the
-            event type.
+            A copy of the list of registered handlers, so changing it changes nothing
+            here. Empty if no handlers are registered for the event type.
         """
         try:
-            return self._event_handlers[str(event_type)]
+            return list(self._event_handlers[str(event_type)])
         except KeyError:
             # KeyError being raised implies that no event handlers was registered, so
             # we return an empty list.
@@ -217,6 +217,10 @@ class EventsService:
         """Removes an event handler from every event type, then waits for the
         invocations of it that are running to finish.
 
+        Meant for a caller's own handlers: called on another extension's handler, it
+        unsubscribes that extension without telling it, and nothing subscribes it
+        again.
+
         Once it returns with nothing left running, the handler is not running and will
         not be invoked again, including for an event triggered before it was removed
         that has not reached it yet. That is what lets its owner be torn down safely.
@@ -226,13 +230,13 @@ class EventsService:
 
         Args:
             event_handler: The handler to remove.
-            timeout: The seconds to wait for the running invocations. `None` waits for
-                as long as they run. Keep it finite where an invocation could, through
-                another task, be waiting on the caller.
+            timeout: The seconds to wait for the running invocations. Keep it finite:
+                `None` waits for as long as they run, forever for a handler that is
+                stuck, or that waits, through another task, on the caller.
             deregistered: If given, every event type removed that it does not hold yet
-                is also appended to it as it is removed, so a caller that is cancelled while this waits still
-                knows what to restore, including types a running invocation subscribed
-                the handler to meanwhile.
+                is also appended to it as it is removed, so a caller that is cancelled
+                while this waits still knows what to restore, including types a running
+                invocation subscribed the handler to meanwhile.
 
         Returns:
             The event types it was removed from (to restore them if the caller gives

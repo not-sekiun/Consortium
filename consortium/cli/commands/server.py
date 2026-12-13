@@ -59,9 +59,8 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
         "--reload",
         help=(
             "Start the server with framework reloading enabled. This will reload the "
-            "server on file changes made to the listener, agents, plugins, and event "
-            "hooks framework extension directories (consortium/extensions/*) where "
-            "custom framework extensions are loaded from."
+            "server on file changes made anywhere under the extensions directory "
+            "(consortium/extensions), where framework extensions are loaded from."
         ),
         action="store_true",
     )

@@ -95,6 +95,32 @@ def test_registering_the_same_handler_twice_is_rejected():
     ) == [handler]
 
 
+def test_changing_the_returned_handler_list_changes_no_registration():
+    service = EventsService()
+
+    async def handler(event: Event) -> None:
+        pass
+
+    service.register_event_handler_to_event_type(EventType.START_SERVER, handler)
+    service.get_registered_event_handlers_from_event_type(
+        EventType.START_SERVER
+    ).clear()
+
+    assert service.get_registered_event_handlers_from_event_type(
+        EventType.START_SERVER
+    ) == [handler]
+    assert service.get_event_types_from_registered_event_handler(handler) == [
+        EventType.START_SERVER
+    ]
+    assert service.deregister_event_handler_from_all_event_types(handler) == [
+        EventType.START_SERVER
+    ]
+    assert (
+        service.get_registered_event_handlers_from_event_type(EventType.START_SERVER)
+        == []
+    )
+
+
 # Deregistering a handler, and waiting for what of it is running. This is what lets an
 # event hook be torn down with no handler of it running during or after its teardown.
 
