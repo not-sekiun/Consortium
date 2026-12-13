@@ -225,8 +225,8 @@ class EventsService:
             timeout: The seconds to wait for the running invocations. `None` waits for
                 as long as they run. Keep it finite where an invocation could, through
                 another task, be waiting on the caller.
-            deregistered: If given, every event type removed is also appended to it
-                as it is removed, so a caller that is cancelled while this waits still
+            deregistered: If given, every event type removed that it does not hold yet
+                is also appended to it as it is removed, so a caller that is cancelled while this waits still
                 knows what to restore, including types a running invocation subscribed
                 the handler to meanwhile.
 
@@ -235,7 +235,7 @@ class EventsService:
             up), and whether nothing of it was left running. `False` means `timeout`
             ran out first: it is removed, but still running.
         """
-        removed: list[EventType] = [] if deregistered is None else deregistered
+        removed: list[EventType] = []
 
         def _deregister() -> None:
             for event_type in self.deregister_event_handler_from_all_event_types(
@@ -243,6 +243,8 @@ class EventsService:
             ):
                 if event_type not in removed:
                     removed.append(event_type)
+                if deregistered is not None and event_type not in deregistered:
+                    deregistered.append(event_type)
 
         _deregister()
         try:

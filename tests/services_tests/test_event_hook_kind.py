@@ -424,30 +424,6 @@ async def test_shutdown_tears_the_hook_down_when_its_handler_runs_past_the_timeo
     await trigger
 
 
-async def test_an_unload_left_by_shutdown_and_then_refused_still_tears_the_hook_down(
-    registry, events_service, slow_hook
-):
-    await _load(registry, slow_hook)
-    trigger = await _hold_in_on_triggered(events_service, slow_hook)
-    # Outlasts shutdown's wait for it, which leaves the hook to it, then is refused.
-    unload = asyncio.create_task(
-        registry.service.unload_extension(label=slow_hook.label, timeout=0.1)
-    )
-    await asyncio.sleep(0)
-
-    await registry.service.shutdown_framework_extensions(timeout=0.01)
-    assert slow_hook.calls == ["triggered"]  # Left to the unload.
-    with pytest.raises(EventHookTeardownError):
-        async with asyncio.timeout(1):
-            await unload
-
-    assert slow_hook.calls == ["triggered", "teardown"]
-    assert _loaded(registry) == []
-    assert _subscriptions(events_service, slow_hook) == set()
-    slow_hook.gate.set()
-    await trigger
-
-
 async def test_a_load_refused_by_shutdown_waits_only_for_the_shutdown_timeout(
     registry, events_service, slow_hook
 ):

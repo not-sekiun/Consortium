@@ -287,3 +287,24 @@ async def test_deregister_and_wait_waits_for_every_running_invocation():
     assert await wait == ([EventType.START_SERVER], True)
     await asyncio.gather(*triggers)
     assert _no_leftovers(service)
+
+
+@pytest.mark.anyio
+async def test_the_deregistered_list_is_filled_in_without_changing_what_is_returned():
+    service = EventsService()
+
+    async def handler(event: Event) -> None:
+        pass
+
+    service.register_event_handler_to_event_type(EventType.STOP_SERVER, handler)
+    deregistered = [EventType.START_SERVER]
+
+    (
+        removed,
+        drained,
+    ) = await service.deregister_event_handler_from_all_event_types_and_wait(
+        handler, timeout=None, deregistered=deregistered
+    )
+
+    assert (removed, drained) == ([EventType.STOP_SERVER], True)
+    assert deregistered == [EventType.START_SERVER, EventType.STOP_SERVER]

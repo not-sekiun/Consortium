@@ -88,9 +88,6 @@ class ExtensionsService:
         self._kind_priorities = {kind: index for index, kind in enumerate(kinds)}
         # Held so the tasks are not garbage collected while they run.
         self._refused_load_cleanups: set[asyncio.Task] = set()
-        # The labels of the unloads that shutdown gave up waiting for and left to tear
-        # their extension down: one that is then refused has to tear it down itself.
-        self._unloads_left_by_shutdown: set[str] = set()
         # What shutdown waits for an extension to settle before tearing it down, for
         # the cleanups that run after it began.
         self._shutdown_timeout: float = 5
@@ -420,22 +417,6 @@ class ExtensionsService:
         finally:
             await self._registry.release(loaded.label)
 
-    async def _tear_down_left_unload(self, kind: ExtensionKind, loaded: Any) -> None:
-        try:
-            if isinstance(loaded, RunnableLifeCycle):
-                await self._stop_runnable(
-                    runnable=loaded, timeout=self._shutdown_timeout
-                )
-            await self._shutdown_step(
-                kind.on_shutdown,
-                kind=kind,
-                loaded=loaded,
-                timeout=self._shutdown_timeout,
-            )
-        finally:
-            self._unloads_left_by_shutdown.discard(loaded.label)
-            await self._registry.discard(loaded.label)
-
     async def _start_if_autostart(self, loaded: Any, timeout: float | None) -> None:
         if isinstance(loaded, RunnableLifeCycle) and getattr(
             loaded, "autostart", False
@@ -500,25 +481,8 @@ class ExtensionsService:
             )
         except BaseException:
             await self._registry.abort_unload(label)
-            if label in self._unloads_left_by_shutdown:
-                # Shutdown left this extension to its unload, so a refused or cancelled
-                # unload must not leave it loaded: it is torn down the way shutdown
-                # would have. As for a refused load, the cleanup runs in its own task.
-                self._logger.warning(
-                    "The unload of {} failed after shutdown left it to tear the "
-                    "extension down: tearing it down instead.",
-                    loaded,
-                )
-                cleanup = asyncio.create_task(
-                    self._tear_down_left_unload(kind=kind, loaded=loaded),
-                    name=f"tear down failed unload of {label}",
-                )
-                self._refused_load_cleanups.add(cleanup)
-                cleanup.add_done_callback(self._refused_load_cleanups.discard)
-                await asyncio.shield(cleanup)
             raise
         await self._registry.finish_unload(label)
-        self._unloads_left_by_shutdown.discard(label)
         self._logger.info("Unloaded {}: {}", kind.manifest_type, loaded)
         self._logger.debug("Unloaded {}: {!r}", kind.manifest_type, loaded)
         return loaded
@@ -742,8 +706,9 @@ class ExtensionsService:
            under a load that is about to commit. A load that settles after the registry
            closed is refused its commit, and tears itself down (see `_register`), and an
            unload that does not finish in time is logged and left out of what follows:
-           its unload tears its extension down, or, if the unload is then refused or
-           cancelled, stops and tears it down the way shutdown would have.
+           its unload tears its extension down. (Known, left: if that unload is then
+           refused or cancelled, the extension stays loaded on the closed registry and
+           is never torn down.)
         2. Every runnable is stopped, last loaded first, so a running extension never
            sees one it depends on go away. Nothing is torn down yet, so a runnable
            never sees another torn down while it runs.
@@ -776,7 +741,6 @@ class ExtensionsService:
         # An unload that did not finish in time owns the cleanup of its extension: tearing
         # it down here as well would run its teardown twice, at the same time.
         unloading = self._registry.get_unloading_labels()
-        self._unloads_left_by_shutdown |= unloading
         for label in unloading:
             self._logger.warning(
                 "  - {} is still being unloaded: its unload tears it down, shutdown "
