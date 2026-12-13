@@ -318,7 +318,7 @@ async def test_cancelled_invocations_end_quietly_and_the_caller_is_left_alone():
 
     async def handler(event: Event) -> None:
         if event.message == "caller":
-            calls.append(await service.cancel_in_flight_invocations(handler))
+            calls.append(await service._cancel_in_flight_invocations(handler))
             calls.append("caller finished")
             return
         calls.append("entered")
@@ -363,7 +363,7 @@ async def test_cancel_in_flight_invocations_reports_one_that_ignores_cancellatio
     trigger = asyncio.create_task(service.trigger_event(EventType.START_SERVER))
     await _until(lambda: calls)
     try:
-        finished = await service.cancel_in_flight_invocations(handler, timeout=0.01)
+        finished = await service._cancel_in_flight_invocations(handler, timeout=0.01)
     finally:
         gate.set()
         await trigger
@@ -391,8 +391,8 @@ async def test_an_invocation_cancelled_twice_still_ends_quietly():
     service.register_event_handler_to_event_type(EventType.START_SERVER, handler)
     trigger = asyncio.create_task(service.trigger_event(EventType.START_SERVER))
     await _until(lambda: calls)
-    first = await service.cancel_in_flight_invocations(handler, timeout=0.01)
-    second = await service.cancel_in_flight_invocations(handler, timeout=1)
+    first = await service._cancel_in_flight_invocations(handler, timeout=0.01)
+    second = await service._cancel_in_flight_invocations(handler, timeout=1)
 
     # Not reported as a failed handler (nor as a TypeError, as nesting a
     # CancelledError in the ExceptionGroup would raise).
@@ -429,7 +429,7 @@ async def test_cancelling_undoes_a_resubscription_at_once_while_another_invocati
     ]
     await _until(lambda: len(calls) == 2)
     cancel = asyncio.create_task(
-        service.cancel_in_flight_invocations(handler, timeout=0.2)
+        service._cancel_in_flight_invocations(handler, timeout=0.2)
     )
     try:
         await _until(lambda: "resubscriber subscribed again" in calls)
