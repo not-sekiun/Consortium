@@ -448,7 +448,9 @@ class ExtensionsService:
             force: When `True`, a plugin is unloaded even if it does not stop or tear
                 down cleanly, or is still starting when `timeout` runs out, and an
                 event hook even if it does not tear down cleanly, or is still handling
-                an event when `timeout` runs out. Profiles ignore it.
+                an event when `timeout` runs out. Either is cancelled first: a plugin's
+                run, a hook's running handler (waited for up to `timeout` more, so a
+                forced hook unload can take twice `timeout`). Profiles ignore it.
             timeout: The seconds to wait for a plugin to finish starting, if it is
                 starting, and then to stop, or for an event hook's handlers that are
                 running to finish (it is unsubscribed first). `None` waits for as long
@@ -730,7 +732,9 @@ class ExtensionsService:
                 a runnable that is still starting to finish starting, so that it can be
                 stopped, and for an event hook's running handlers to finish before it
                 tears down. A runnable still starting after that is left as it is, and
-                an event hook is torn down regardless.
+                an event hook's handler still running is cancelled and waited for up
+                to `timeout` more, then the hook is torn down regardless. So a hook,
+                and a refused load's cleanup, can take twice `timeout`.
             before_teardown: Awaited before each extension is torn down, if given, for
                 what must happen once the extensions torn down before it have gone
                 (waiting for the events that tearing them down emitted, so it still

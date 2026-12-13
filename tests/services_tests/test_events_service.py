@@ -308,3 +308,139 @@ async def test_the_deregistered_list_is_filled_in_without_changing_what_is_retur
 
     assert (removed, drained) == ([EventType.STOP_SERVER], True)
     assert deregistered == [EventType.START_SERVER, EventType.STOP_SERVER]
+
+
+@pytest.mark.anyio
+async def test_cancelled_invocations_end_quietly_and_the_caller_is_left_alone():
+    service = EventsService()
+    gate = asyncio.Event()
+    calls = []
+
+    async def handler(event: Event) -> None:
+        if event.message == "caller":
+            calls.append(await service.cancel_in_flight_invocations(handler))
+            calls.append("caller finished")
+            return
+        calls.append("entered")
+        try:
+            await gate.wait()
+        except asyncio.CancelledError:
+            calls.append("cancelled")
+            raise
+
+    service.register_event_handler_to_event_type(EventType.START_SERVER, handler)
+    other = asyncio.create_task(
+        service.trigger_event(EventType.START_SERVER, message="other")
+    )
+    await _until(lambda: calls == ["entered"])
+
+    # Run from an invocation of the handler itself: it cancels only the other one.
+    await service.trigger_event(EventType.START_SERVER, message="caller")
+    # The cancelled invocation is not reported as a failed handler.
+    await other
+
+    assert calls == ["entered", "cancelled", True, "caller finished"]
+    assert _no_leftovers(service)
+    assert not service._cancelled_invocations
+
+
+@pytest.mark.anyio
+async def test_cancel_in_flight_invocations_reports_one_that_ignores_cancellation():
+    service = EventsService()
+    gate = asyncio.Event()
+    calls = []
+
+    async def handler(event: Event) -> None:
+        calls.append("entered")
+        try:
+            await gate.wait()
+        except asyncio.CancelledError:
+            # Ignores the first cancellation only, so a failing test cannot hang.
+            calls.append("ignored cancel")
+            await gate.wait()
+
+    service.register_event_handler_to_event_type(EventType.START_SERVER, handler)
+    trigger = asyncio.create_task(service.trigger_event(EventType.START_SERVER))
+    await _until(lambda: calls)
+    try:
+        finished = await service.cancel_in_flight_invocations(handler, timeout=0.01)
+    finally:
+        gate.set()
+        await trigger
+
+    assert finished is False
+    assert calls == ["entered", "ignored cancel"]
+    assert _no_leftovers(service)
+    assert not service._cancelled_invocations
+
+
+@pytest.mark.anyio
+async def test_an_invocation_cancelled_twice_still_ends_quietly():
+    service = EventsService()
+    calls = []
+
+    async def handler(event: Event) -> None:
+        calls.append("entered")
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            # Winds down slowly, so it is cancelled again before it has finished.
+            calls.append("winding down")
+            await asyncio.Event().wait()
+
+    service.register_event_handler_to_event_type(EventType.START_SERVER, handler)
+    trigger = asyncio.create_task(service.trigger_event(EventType.START_SERVER))
+    await _until(lambda: calls)
+    first = await service.cancel_in_flight_invocations(handler, timeout=0.01)
+    second = await service.cancel_in_flight_invocations(handler, timeout=1)
+
+    # Not reported as a failed handler (nor as a TypeError, as nesting a
+    # CancelledError in the ExceptionGroup would raise).
+    async with asyncio.timeout(1):
+        await trigger
+    assert (first, second) == (False, True)
+    assert not service._cancelled_invocations
+
+
+@pytest.mark.anyio
+async def test_cancelling_undoes_a_resubscription_at_once_while_another_invocation_runs():
+    service = EventsService()
+    release = asyncio.Event()
+    calls = []
+
+    async def handler(event: Event) -> None:
+        name = event.message
+        calls.append(f"{name} entered")
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            if name == "stubborn":
+                calls.append("stubborn ignored cancel")
+                await release.wait()
+                return
+            service.register_event_handler_to_event_type(EventType.STOP_SERVER, handler)
+            calls.append("resubscriber subscribed again")
+            raise
+
+    service.register_event_handler_to_event_type(EventType.START_SERVER, handler)
+    triggers = [
+        asyncio.create_task(service.trigger_event(EventType.START_SERVER, message=name))
+        for name in ("stubborn", "resubscriber")
+    ]
+    await _until(lambda: len(calls) == 2)
+    cancel = asyncio.create_task(
+        service.cancel_in_flight_invocations(handler, timeout=0.2)
+    )
+    try:
+        await _until(lambda: "resubscriber subscribed again" in calls)
+        await asyncio.sleep(0.01)
+        # The stubborn invocation still runs, yet the new subscription is gone already.
+        assert not cancel.done()
+        assert service.get_event_types_from_registered_event_handler(handler) == []
+        await service.trigger_event(EventType.STOP_SERVER, message="late")
+        assert "late entered" not in calls
+        assert await cancel is False
+    finally:
+        release.set()
+        await asyncio.gather(*triggers, return_exceptions=True)
+    assert not service._cancelled_invocations
