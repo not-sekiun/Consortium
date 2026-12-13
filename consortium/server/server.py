@@ -200,12 +200,13 @@ class Server:
                     agent_generator,
                 )
 
-        # Stop and tear down every extension: plugins are stopped first and torn down
-        # after every plugin has stopped, so a running plugin never sees another one
-        # torn down, then event hooks and profiles are torn down in the reverse of the
-        # order they loaded in, so event hooks still receive any event a plugin emits
-        # while it stops or tears down. Most events are emitted in the background, so
-        # before each kind is torn down the events already emitted are waited for.
+        # Stop and tear down every extension: every plugin is stopped first, so a
+        # running plugin never sees another one torn down, then every extension is torn
+        # down in the reverse of the order it loaded in, whatever its kind, so none is
+        # torn down before one that depends on it, and an event hook still receives the
+        # events emitted by what is torn down before it. Most events are emitted in the
+        # background, so before each extension is torn down the events already emitted
+        # are waited for.
         abandoned_event_tasks: set[asyncio.Task] = set()
         await self._services.extensions_service.shutdown_framework_extensions(
             timeout=_PENDING_START_TIMEOUT_SECONDS,

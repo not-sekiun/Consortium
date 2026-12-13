@@ -292,7 +292,7 @@ async def test_shutdown_stops_listeners_and_generators_then_the_extensions_then_
         "stop database",
     ]
     # The extensions are given the wait for the events already emitted, to run before
-    # each kind of extension is torn down.
+    # each extension is torn down.
     shutdown_extensions.assert_awaited_once()
     await_args = shutdown_extensions.await_args
     assert await_args is not None

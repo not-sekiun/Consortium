@@ -932,17 +932,19 @@ async def _load_running_chain(env):
     recorder.calls.clear()
 
 
-# Every runnable stops first, last loaded first. Then each kind in turn, in the reverse of
-# the kinds' priority: `before_teardown`, then its extensions torn down last loaded first.
-# The listener's group has nothing recorded but `before_teardown`.
+# Every runnable stops first, last loaded first. Then every extension is torn down, each
+# after `before_teardown`, never before one that depends on it: the hook depends on p2, so
+# it goes before the plugins although plugins otherwise go first. The listener comes last
+# and has nothing recorded but its `before_teardown`.
 _SHUTDOWN_CALLS = [
     ("stop", "fake.p2"),
     ("stop", "fake.p1"),
     ("before_teardown", ""),
-    ("teardown", "fake.p2"),
-    ("teardown", "fake.p1"),
-    ("before_teardown", ""),
     ("teardown", "fake.hook"),
+    ("before_teardown", ""),
+    ("teardown", "fake.p2"),
+    ("before_teardown", ""),
+    ("teardown", "fake.p1"),
     ("before_teardown", ""),
 ]
 
@@ -1566,4 +1568,28 @@ def test_an_extension_that_an_earlier_pick_made_ready_comes_before_a_later_kind(
         "a_plugin",
         "z_listener",
         "y_hook",
+    ]
+
+
+async def test_shutdown_never_tears_an_extension_down_before_one_that_depends_on_it(
+    env,
+):
+    # Plugins otherwise go before event hooks, so that the hooks still receive what the
+    # plugins emit while they tear down. A hook that depends on a plugin goes before it.
+    write(env, "provider", "plugin", "fake.provider")
+    write(env, "lone_plugin", "plugin", "fake.lone_plugin")
+    write(
+        env, "dependent", "event-hook", "fake.dependent", dependencies={"fake.provider"}
+    )
+    write(env, "lone_hook", "event-hook", "fake.lone_hook")
+    await env.service.load_framework_extensions()
+    recorder.calls.clear()
+
+    await env.service.shutdown_framework_extensions(timeout=1)
+
+    assert [label for step, label in recorder.calls if step == "teardown"] == [
+        "fake.lone_plugin",
+        "fake.dependent",
+        "fake.provider",
+        "fake.lone_hook",
     ]

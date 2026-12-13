@@ -405,9 +405,6 @@ class ExtensionsService:
 
     async def _tear_down_refused_load(self, kind: ExtensionKind, loaded: Any) -> None:
         try:
-            await self._shutdown_step(
-                kind.on_shutdown_prepare, kind=kind, loaded=loaded
-            )
             await self._shutdown_step(kind.on_shutdown, kind=kind, loaded=loaded)
         finally:
             await self._registry.release(loaded.label)
@@ -440,12 +437,14 @@ class ExtensionsService:
 
         Args:
             label: The label of the extension.
-            force: Only runnables (plugins) use it: when `True`, a plugin is unloaded
-                even if it does not stop or tear down cleanly, or is still starting
-                when `timeout` runs out. Other kinds ignore it.
-            timeout: Only runnables (plugins) use it: the seconds to wait for the plugin
-                to finish starting, if it is starting, and then to stop. Other kinds
-                ignore it.
+            force: When `True`, a plugin is unloaded even if it does not stop or tear
+                down cleanly, or is still starting when `timeout` runs out, and an
+                event hook even if it does not tear down cleanly, or is still handling
+                an event when `timeout` runs out. Profiles ignore it.
+            timeout: The seconds to wait for a plugin to finish starting, if it is
+                starting, and then to stop, or for an event hook's handlers that are
+                running to finish (it is unsubscribed first). `None` waits for as long
+                as it takes. Profiles ignore it.
 
         Returns:
             The unloaded extension.
@@ -460,7 +459,8 @@ class ExtensionsService:
                 after `timeout` seconds and `force` is not set. Nothing is changed.
             ExtensionUnloadingError: Whatever its kind refuses the unload with (a
                 plugin that holds HTTP routes, that does not stop in time, that fails
-                to tear down, ...). The extension stays loaded.
+                to tear down, an event hook still handling an event after `timeout`,
+                ...). The extension stays loaded, and an event hook subscribed.
         """
         kind, loaded = await self._registry.begin_unload(label)
         try:
@@ -702,23 +702,27 @@ class ExtensionsService:
         2. Every runnable is stopped, last loaded first, so a running extension never
            sees one it depends on go away. Nothing is torn down yet, so a runnable
            never sees another torn down while it runs.
-        3. The kinds are torn down one at a time, in the reverse of their priority
-           (plugins, event hooks, agent profiles, listener profiles). For each kind:
-           `before_teardown` runs, then `ExtensionKind.on_shutdown_prepare` for every
-           extension of the kind, then `ExtensionKind.on_shutdown` for each, and the
-           extension is removed, last loaded first. An event hook is thus unsubscribed
-           before any event hook tears down, and after the plugins, which emit the
-           events it listens to, have gone.
+        3. Every extension is torn down, never before one that depends on it,
+           whatever their kinds. Otherwise the kinds go in the reverse of their
+           priority (plugins, event hooks, agent profiles, listener profiles), so an
+           event hook still receives the events plugins emit while they tear down,
+           and within a kind the last loaded goes first. Before each,
+           `before_teardown` runs, then `ExtensionKind.on_shutdown`, and the extension
+           is removed. An event hook is unsubscribed, and its handlers that are running
+           waited for, before it tears down, so no event reaches it once its teardown
+           has begun, including one emitted by an extension torn down before it.
 
         Args:
-            timeout: The seconds to wait for a load or unload under way to finish, and
-                for a runnable that is still starting to finish starting, so that it
-                can be stopped. A runnable still starting after that is left as it is.
-            before_teardown: Awaited before each kind is torn down, if given, for what
-                must happen once the extensions that emit events have gone and before
-                the extensions that receive them tear down (waiting for the events
-                that tearing down emitted, for example). It is not awaited for a kind
-                with nothing loaded.
+            timeout: The seconds to wait for a load or unload under way to finish, for
+                a runnable that is still starting to finish starting, so that it can be
+                stopped, and for an event hook's running handlers to finish before it
+                tears down. A runnable still starting after that is left as it is, and
+                an event hook is torn down regardless.
+            before_teardown: Awaited before each extension is torn down, if given, for
+                what must happen once the extensions torn down before it have gone
+                (waiting for the events that tearing them down emitted, so it still
+                receives them, for example). It should return at once when there is
+                nothing to wait for.
         """
         self._logger.info("Shutting down framework extensions...")
         await self._registry.close()
@@ -744,10 +748,7 @@ class ExtensionsService:
                 await self._stop_runnable(runnable=loaded, timeout=timeout)
 
         self._logger.info("Tearing down all extensions...")
-        for kind in reversed(self._kinds):
-            group = [(k, loaded) for k, loaded in entries if k is kind]
-            if not group:
-                continue
+        for kind, loaded in self._teardown_order(entries):
             if before_teardown is not None:
                 try:
                     await before_teardown()
@@ -755,23 +756,54 @@ class ExtensionsService:
                     self._logger.opt(exception=exc).error(
                         "Failed to complete the work before tearing down extensions."
                     )
-            for _, loaded in group:
-                await self._shutdown_step(
-                    kind.on_shutdown_prepare, kind=kind, loaded=loaded
-                )
-            for _, loaded in group:
-                await self._shutdown_step(kind.on_shutdown, kind=kind, loaded=loaded)
-                await self._registry.discard(loaded.label)
+            await self._shutdown_step(
+                kind.on_shutdown, kind=kind, loaded=loaded, timeout=timeout
+            )
+            await self._registry.discard(loaded.label)
         self._logger.info("Framework extensions shut down")
+
+    def _teardown_order(
+        self, entries: list[tuple[ExtensionKind, Any]]
+    ) -> list[tuple[ExtensionKind, Any]]:
+        # An extension is torn down only once nothing left to tear down depends on it.
+        # Among those that are free, the kinds go in the reverse of their priority
+        # (plugins, event hooks, agent profiles, listener profiles), so an event hook
+        # still receives the events that plugins emit while they tear down, as when
+        # they are loaded at startup; within a kind, last loaded first. `entries` is in
+        # reverse load order.
+        remaining = list(entries)
+        ordered: list[tuple[ExtensionKind, Any]] = []
+        while remaining:
+            labels = {loaded.label for _, loaded in remaining}
+            depended_on = {
+                dependency.name
+                for _, loaded in remaining
+                for dependency in loaded.extension_dependencies
+                if dependency.name in labels
+            }
+            free = [
+                entry for entry in remaining if entry[1].label not in depended_on
+            ] or remaining  # Not possible for committed extensions; never loop forever.
+            entry = max(
+                free,
+                key=lambda entry: (
+                    self._kinds.index(entry[0]),
+                    -remaining.index(entry),
+                ),
+            )
+            remaining.remove(entry)
+            ordered.append(entry)
+        return ordered
 
     async def _shutdown_step(
         self,
         step: Callable[[Any, dict], Awaitable[None]],
         kind: ExtensionKind,
         loaded: Any,
+        timeout: float = 5,
     ) -> None:
         try:
-            await step(loaded, {"logger": self._logger})
+            await step(loaded, {"logger": self._logger, "timeout": timeout})
         except Exception as exc:
             # The steps are not meant to raise. A kind that does must not stop the
             # others from being torn down.

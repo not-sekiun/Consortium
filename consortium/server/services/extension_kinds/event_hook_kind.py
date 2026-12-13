@@ -3,6 +3,7 @@ from collections.abc import Sequence
 
 from loguru import logger as default_logger
 
+from consortium.api.models.enums import EventType
 from consortium.framework._core.framework_exceptions.event_hooks_framework_exceptions import (
     EventHooksFrameworkError,
 )
@@ -17,6 +18,9 @@ from consortium.server.exceptions.service_exceptions.event_hooks_service_excepti
     EventHookNotFoundError,
     EventHookSetupError,
     EventHookTeardownError,
+)
+from consortium.server.exceptions.service_exceptions.events_service_exceptions import (
+    EventHandlerAlreadyRegisteredError,
 )
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.extension_kinds.extension_kind import (
@@ -97,42 +101,104 @@ class EventHookKind(ExtensionKind[BaseEventHook, BaseEventHook]):
         loaded: BaseEventHook,
         context: dict,
     ) -> BaseEventHook:
+        timeout = context.get("timeout", 5)
+        force_unload = context.get("force_unload", False)
+        logger = context.get("logger", default_logger)
+        # Unsubscribed, and the handlers already running waited for, before it tears
+        # down: no event reaches a hook that is tearing down or torn down. If the unload
+        # is refused or cancelled, the subscriptions are restored, so the hook is left
+        # loaded and receiving events as it was.
+        # Taken before waiting: a cancelled wait returns nothing to restore from.
+        removed = self._events_service.get_event_types_from_registered_event_handler(
+            event_handler=loaded.on_triggered,
+        )
         try:
-            await loaded.on_teardown()
-        except event_hook_framework_excs.EventHookTeardownError as exc:
-            raise EventHookTeardownError(
-                event_hook_str=str(loaded),
-                error_message=exc.message,
-                detail=exc.detail,
-            ) from None
-        except Exception as exc:
-            raise EventHookTeardownError(
-                event_hook_str=str(loaded),
-                error_message=(
-                    f"An unhandled exception was raised while tearing down. "
-                    f"{type(exc).__name__}: {exc}"
-                ),
-                detail={"type": type(exc).__name__, "message": str(exc)},
-            ) from None
-        self._deregister_all_event_types(loaded)
+            (
+                deregistered,
+                drained,
+            ) = await self._events_service.deregister_event_handler_from_all_event_types_and_wait(
+                event_handler=loaded.on_triggered,
+                timeout=timeout,
+            )
+            # Including any its running handler subscribed it to meanwhile.
+            removed += [
+                event_type for event_type in deregistered if event_type not in removed
+            ]
+            if not drained:
+                if not force_unload:
+                    raise EventHookTeardownError(
+                        event_hook_str=str(loaded),
+                        error_message=(
+                            f"Its event handler was still running after {timeout} "
+                            f"seconds."
+                        ),
+                    )
+                logger.warning(
+                    "Event hook {} was still handling an event after {} seconds and "
+                    "is unloaded regardless.",
+                    loaded,
+                    timeout,
+                )
+            try:
+                await loaded.on_teardown()
+            except event_hook_framework_excs.EventHookTeardownError as exc:
+                if not force_unload:
+                    raise EventHookTeardownError(
+                        event_hook_str=str(loaded),
+                        error_message=exc.message,
+                        detail=exc.detail,
+                    ) from None
+                logger.opt(exception=exc).error(
+                    "Failed to tear down event hook {} while forcing its unload. "
+                    "Unloading it regardless.",
+                    loaded,
+                )
+            except Exception as exc:
+                if not force_unload:
+                    raise EventHookTeardownError(
+                        event_hook_str=str(loaded),
+                        error_message=(
+                            f"An unhandled exception was raised while tearing down. "
+                            f"{type(exc).__name__}: {exc}"
+                        ),
+                        detail={"type": type(exc).__name__, "message": str(exc)},
+                    ) from None
+                logger.opt(exception=exc).error(
+                    "Failed to tear down event hook {} while forcing its unload. "
+                    "Unloading it regardless.",
+                    loaded,
+                )
+        except BaseException:
+            self._restore_event_types(loaded=loaded, event_types=removed)
+            raise
         return loaded
 
-    async def on_shutdown_prepare(self, loaded: BaseEventHook, context: dict) -> None:
+    async def on_shutdown(self, loaded: BaseEventHook, context: dict) -> None:
         logger = context.get("logger", default_logger)
-        # Run for every event hook before any of them tears down, so no event reaches a
-        # hook that is tearing down or already torn down, including one that an earlier
-        # hook's teardown emitted and that is still queued.
+        timeout = context.get("timeout", 5)
+        # As for `on_unregister`, but shutdown has to finish: a handler still running
+        # after `timeout` is logged and the hook is torn down regardless.
         try:
-            self._deregister_all_event_types(loaded)
+            (
+                _,
+                drained,
+            ) = await self._events_service.deregister_event_handler_from_all_event_types_and_wait(
+                event_handler=loaded.on_triggered,
+                timeout=timeout,
+            )
+            if not drained:
+                logger.warning(
+                    "  - Event hook {} was still handling an event after {} seconds "
+                    "and is torn down regardless.",
+                    loaded,
+                    timeout,
+                )
         except Exception as exc:
             logger.error(
                 "  - Failed to unsubscribe event hook {} due to error: {}",
                 loaded,
                 exc,
             )
-
-    async def on_shutdown(self, loaded: BaseEventHook, context: dict) -> None:
-        logger = context.get("logger", default_logger)
         try:
             await loaded.on_teardown()
         except Exception as exc:
@@ -142,20 +208,22 @@ class EventHookKind(ExtensionKind[BaseEventHook, BaseEventHook]):
                 exc,
             )
 
-    # Deregistration is driven by what is actually registered with the events service,
-    # rather than by the hook's declared or (formerly) locally-tracked subscriptions,
-    # which may have changed after (or during) loading. Using the declared set would try
-    # to remove subscriptions that were never registered and leave behind ones added at
-    # runtime. Shared by the `on_register` except blocks (rolling back a failed or
-    # cancelled setup), `on_unregister` and `on_shutdown_prepare`.
+    # Rolls back a failed or cancelled setup. Synchronous on purpose: it runs in the
+    # `except BaseException` of a cancelled setup, where awaiting is not possible.
     def _deregister_all_event_types(self, loaded: BaseEventHook) -> None:
-        registered_event_types = (
-            self._events_service.get_event_types_from_registered_event_handler(
-                event_handler=loaded.on_triggered,
-            )
+        self._events_service.deregister_event_handler_from_all_event_types(
+            event_handler=loaded.on_triggered,
         )
-        for event_type in registered_event_types:
-            self._events_service.deregister_event_handler_from_event_type(
-                event_type=event_type,
-                event_handler=loaded.on_triggered,
-            )
+
+    def _restore_event_types(
+        self, loaded: BaseEventHook, event_types: Sequence[EventType]
+    ) -> None:
+        for event_type in event_types:
+            try:
+                self._events_service.register_event_handler_to_event_type(
+                    event_type=event_type,
+                    event_handler=loaded.on_triggered,
+                )
+            except EventHandlerAlreadyRegisteredError:
+                # Subscribed again meanwhile (by its own teardown, for example).
+                pass

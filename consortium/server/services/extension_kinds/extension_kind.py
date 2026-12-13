@@ -73,21 +73,11 @@ class ExtensionKind[EntryT: ExtensionMetadata, LoadedT](ABC):
     ) -> LoadedT:
         return loaded
 
-    # Runs for every extension of a kind before any of that kind is torn down by
-    # `on_shutdown`, so it can cut the extension off from whatever would still reach it
-    # while its neighbours tear down. Never raises: it logs what fails and goes on.
-    # Stopgap (2026-12-12): only event hooks use this hook, to restore the old shutdown
-    # phase "unsubscribe every hook before any hook tears down". A generic hook on every
-    # kind for one kind's ordering need is a smell, and a single event hook unload at
-    # runtime likely has the same race, which this does not cover. Alternatives are
-    # being investigated (reviews: agy-shutdown-prepare-alternatives-*); expect this to
-    # be replaced.
-    async def on_shutdown_prepare(self, loaded: LoadedT, context: dict) -> None:
-        return None
-
     # Tears the extension down when the server shuts down. Unlike `on_unregister` it
     # has no refusals (a plugin's server restart requirement, a teardown error) because
-    # shutdown has to finish: it never raises, it logs what fails and goes on.
+    # shutdown has to finish: it never raises, it logs what fails and goes on. The
+    # context carries `timeout`, the seconds it may wait for the extension to settle
+    # (an event hook's running handlers) before tearing it down regardless.
     async def on_shutdown(self, loaded: LoadedT, context: dict) -> None:
         return None
 
