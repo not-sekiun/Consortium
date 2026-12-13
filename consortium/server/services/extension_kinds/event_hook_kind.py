@@ -172,6 +172,10 @@ class EventHookKind(ExtensionKind[BaseEventHook, BaseEventHook]):
         except BaseException:
             self._restore_event_types(loaded=loaded, event_types=removed)
             raise
+        # `on_teardown`, or a handler that ignored cancellation and kept running during
+        # it, can have subscribed the hook again. Drop anything added while tearing
+        # down so an unloaded hook never stays registered.
+        self._deregister_all_event_types(loaded)
         return loaded
 
     async def on_shutdown(self, loaded: BaseEventHook, context: dict) -> None:
@@ -212,6 +216,15 @@ class EventHookKind(ExtensionKind[BaseEventHook, BaseEventHook]):
                 loaded,
                 exc,
             )
+        finally:
+            try:
+                self._deregister_all_event_types(loaded)
+            except Exception as exc:
+                logger.error(
+                    "  - Failed to unsubscribe event hook {} due to error: {}",
+                    loaded,
+                    exc,
+                )
 
     # What a forced unload and shutdown escalate to once the handler has outlasted the
     # wait for it, as a forced plugin unload cancels the plugin: the hook is not torn
@@ -235,8 +248,9 @@ class EventHookKind(ExtensionKind[BaseEventHook, BaseEventHook]):
                 timeout,
             )
 
-    # Rolls back a failed or cancelled setup. Synchronous on purpose: it runs in the
-    # `except BaseException` of a cancelled setup, where awaiting is not possible.
+    # Synchronous on purpose: it runs on setup rollback (including `except BaseException`
+    # of a cancelled setup) and after `on_teardown`, where awaiting is not possible or
+    # not needed.
     def _deregister_all_event_types(self, loaded: BaseEventHook) -> None:
         self._events_service.deregister_event_handler_from_all_event_types(
             event_handler=loaded.on_triggered,

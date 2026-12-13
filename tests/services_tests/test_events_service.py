@@ -149,15 +149,21 @@ async def test_deregister_and_wait_waits_for_the_running_invocation():
     wait = asyncio.create_task(
         service.deregister_event_handler_from_all_event_types_and_wait(handler)
     )
-    await asyncio.sleep(0.01)
-    assert not wait.done()
-    # Deregistered already: a trigger while it waits does not reach the handler.
-    await service.trigger_event(EventType.STOP_SERVER)
-    assert entered == [EventType.START_SERVER]
+    try:
+        await asyncio.sleep(0.01)
+        assert not wait.done()
+        # Deregistered already: a trigger while it waits does not reach the handler.
+        await service.trigger_event(EventType.STOP_SERVER)
+        assert entered == [EventType.START_SERVER]
 
-    gate.set()
-    removed, drained = await wait
-    await trigger
+        gate.set()
+        async with asyncio.timeout(2):
+            removed, drained = await wait
+            await trigger
+    finally:
+        gate.set()
+        async with asyncio.timeout(2):
+            await asyncio.gather(wait, trigger, return_exceptions=True)
 
     assert drained is True
     assert set(removed) == {EventType.START_SERVER, EventType.STOP_SERVER}
@@ -179,19 +185,22 @@ async def test_deregister_and_wait_gives_up_after_its_timeout():
     service.register_event_handler_to_event_type(EventType.START_SERVER, handler)
     trigger = asyncio.create_task(service.trigger_event(EventType.START_SERVER))
     await _until(lambda: entered)
+    try:
+        async with asyncio.timeout(2):
+            (
+                removed,
+                drained,
+            ) = await service.deregister_event_handler_from_all_event_types_and_wait(
+                handler, timeout=0.01
+            )
 
-    (
-        removed,
-        drained,
-    ) = await service.deregister_event_handler_from_all_event_types_and_wait(
-        handler, timeout=0.01
-    )
-
-    # Returned, not raised: nothing is logged as an unhandled error.
-    assert (removed, drained) == ([EventType.START_SERVER], False)
-    assert service.get_event_types_from_registered_event_handler(handler) == []
-    gate.set()
-    await trigger
+        # Returned, not raised: nothing is logged as an unhandled error.
+        assert (removed, drained) == ([EventType.START_SERVER], False)
+        assert service.get_event_types_from_registered_event_handler(handler) == []
+    finally:
+        gate.set()
+        async with asyncio.timeout(2):
+            await trigger
     assert _no_leftovers(service)
 
 
@@ -213,10 +222,16 @@ async def test_a_running_invocation_that_subscribes_again_is_undone():
     wait = asyncio.create_task(
         service.deregister_event_handler_from_all_event_types_and_wait(handler)
     )
-    await asyncio.sleep(0)
-    gate.set()
-    removed, drained = await wait
-    await trigger
+    try:
+        await asyncio.sleep(0)
+        gate.set()
+        async with asyncio.timeout(2):
+            removed, drained = await wait
+            await trigger
+    finally:
+        gate.set()
+        async with asyncio.timeout(2):
+            await asyncio.gather(wait, trigger, return_exceptions=True)
 
     assert drained is True
     assert set(removed) == {EventType.START_SERVER, EventType.STOP_SERVER}
@@ -248,12 +263,17 @@ async def test_a_handler_deregistering_itself_waits_only_for_its_other_invocatio
     own = asyncio.create_task(
         service.trigger_event(EventType.START_SERVER, message="own")
     )
-    await asyncio.sleep(0.01)
-    assert not own.done()  # Waiting for the other invocation...
+    try:
+        await asyncio.sleep(0.01)
+        assert not own.done()  # Waiting for the other invocation...
 
-    other_gate.set()
-    async with asyncio.timeout(1):  # ... and woken as soon as it finishes.
-        await asyncio.gather(own, other)
+        other_gate.set()
+        async with asyncio.timeout(1):  # ... and woken as soon as it finishes.
+            await asyncio.gather(own, other)
+    finally:
+        other_gate.set()
+        async with asyncio.timeout(2):
+            await asyncio.gather(own, other, return_exceptions=True)
 
     assert results == [([EventType.START_SERVER], True)]
     assert _no_leftovers(service)
@@ -278,14 +298,20 @@ async def test_deregister_and_wait_waits_for_every_running_invocation():
     wait = asyncio.create_task(
         service.deregister_event_handler_from_all_event_types_and_wait(handler)
     )
+    try:
+        gates["first"].set()
+        await asyncio.sleep(0.01)
+        assert not wait.done()  # Woken by the first, still waiting for the second.
+        gates["second"].set()
 
-    gates["first"].set()
-    await asyncio.sleep(0.01)
-    assert not wait.done()  # Woken by the first, still waiting for the second.
-    gates["second"].set()
-
-    assert await wait == ([EventType.START_SERVER], True)
-    await asyncio.gather(*triggers)
+        async with asyncio.timeout(2):
+            assert await wait == ([EventType.START_SERVER], True)
+            await asyncio.gather(*triggers)
+    finally:
+        for gate in gates.values():
+            gate.set()
+        async with asyncio.timeout(2):
+            await asyncio.gather(wait, *triggers, return_exceptions=True)
     assert _no_leftovers(service)
 
 
@@ -333,11 +359,16 @@ async def test_cancelled_invocations_end_quietly_and_the_caller_is_left_alone():
         service.trigger_event(EventType.START_SERVER, message="other")
     )
     await _until(lambda: calls == ["entered"])
-
-    # Run from an invocation of the handler itself: it cancels only the other one.
-    await service.trigger_event(EventType.START_SERVER, message="caller")
-    # The cancelled invocation is not reported as a failed handler.
-    await other
+    try:
+        async with asyncio.timeout(2):
+            # Run from an invocation of the handler itself: it cancels only the other one.
+            await service.trigger_event(EventType.START_SERVER, message="caller")
+            # The cancelled invocation is not reported as a failed handler.
+            await other
+    finally:
+        gate.set()
+        async with asyncio.timeout(2):
+            await asyncio.gather(other, return_exceptions=True)
 
     assert calls == ["entered", "cancelled", True, "caller finished"]
     assert _no_leftovers(service)
@@ -363,10 +394,14 @@ async def test_cancel_in_flight_invocations_reports_one_that_ignores_cancellatio
     trigger = asyncio.create_task(service.trigger_event(EventType.START_SERVER))
     await _until(lambda: calls)
     try:
-        finished = await service._cancel_in_flight_invocations(handler, timeout=0.01)
+        async with asyncio.timeout(2):
+            finished = await service._cancel_in_flight_invocations(
+                handler, timeout=0.01
+            )
     finally:
         gate.set()
-        await trigger
+        async with asyncio.timeout(2):
+            await trigger
 
     assert finished is False
     assert calls == ["entered", "ignored cancel"]
@@ -377,27 +412,33 @@ async def test_cancel_in_flight_invocations_reports_one_that_ignores_cancellatio
 @pytest.mark.anyio
 async def test_an_invocation_cancelled_twice_still_ends_quietly():
     service = EventsService()
+    gate = asyncio.Event()
     calls = []
 
     async def handler(event: Event) -> None:
         calls.append("entered")
         try:
-            await asyncio.Event().wait()
+            await gate.wait()
         except asyncio.CancelledError:
             # Winds down slowly, so it is cancelled again before it has finished.
             calls.append("winding down")
-            await asyncio.Event().wait()
+            await gate.wait()
 
     service.register_event_handler_to_event_type(EventType.START_SERVER, handler)
     trigger = asyncio.create_task(service.trigger_event(EventType.START_SERVER))
     await _until(lambda: calls)
-    first = await service._cancel_in_flight_invocations(handler, timeout=0.01)
-    second = await service._cancel_in_flight_invocations(handler, timeout=1)
-
-    # Not reported as a failed handler (nor as a TypeError, as nesting a
-    # CancelledError in the ExceptionGroup would raise).
-    async with asyncio.timeout(1):
-        await trigger
+    try:
+        async with asyncio.timeout(2):
+            first = await service._cancel_in_flight_invocations(handler, timeout=0.01)
+            second = await service._cancel_in_flight_invocations(handler, timeout=1)
+        # Not reported as a failed handler (nor as a TypeError, as nesting a
+        # CancelledError in the ExceptionGroup would raise).
+        async with asyncio.timeout(1):
+            await trigger
+    finally:
+        gate.set()
+        async with asyncio.timeout(2):
+            await asyncio.gather(trigger, return_exceptions=True)
     assert (first, second) == (False, True)
     assert not service._cancelled_invocations
 
@@ -439,8 +480,11 @@ async def test_cancelling_undoes_a_resubscription_at_once_while_another_invocati
         assert service.get_event_types_from_registered_event_handler(handler) == []
         await service.trigger_event(EventType.STOP_SERVER, message="late")
         assert "late entered" not in calls
-        assert await cancel is False
+        async with asyncio.timeout(2):
+            assert await cancel is False
     finally:
         release.set()
-        await asyncio.gather(*triggers, return_exceptions=True)
+        cancel.cancel()
+        async with asyncio.timeout(2):
+            await asyncio.gather(cancel, *triggers, return_exceptions=True)
     assert not service._cancelled_invocations
