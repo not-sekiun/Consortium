@@ -676,6 +676,308 @@ async def test_a_cancelled_start_settles_like_a_refused_one(
     assert blocking_runnable.status.state is State.RUNNING
 
 
+# REGRESSION: a stop cancelled while on_stopped() ran (an unload's timeout cancels it)
+# used to leave the runnable in STOPPING with on_running() still parked: no later stop()
+# or cancel() would take it, so its loop ran on through its teardown. The stop is not
+# committed, so it settles back on RUNNING, as a refused stop does.
+async def test_a_cancelled_stop_settles_back_to_running(
+    blocking_runnable: _RecordingRunnable,
+):
+    await _bring_to_running(blocking_runnable)
+    release = asyncio.Event()
+    blocking_runnable.behaviours["on_stopped"] = release.wait
+    stop = asyncio.create_task(blocking_runnable.stop())
+    await _settle()
+    assert blocking_runnable.status.state is State.STOPPING
+
+    stop.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await stop
+
+    assert blocking_runnable.status.state is State.RUNNING
+    assert not blocking_runnable.stop_event.is_set()
+    waiter = asyncio.create_task(blocking_runnable.wait_until_stopped())
+    await _settle()
+    assert not waiter.done()
+
+    blocking_runnable.behaviours.pop("on_stopped")
+    await asyncio.wait_for(blocking_runnable.stop(), timeout=_TIMEOUT)
+    await asyncio.wait_for(waiter, timeout=_TIMEOUT)
+    assert blocking_runnable.status.state is State.STOPPED
+
+
+async def test_a_stop_timed_out_in_on_stopped_can_be_cancelled_after(
+    blocking_runnable: _RecordingRunnable,
+):
+    await _bring_to_running(blocking_runnable)
+    blocking_runnable.behaviours["on_stopped"] = asyncio.Event().wait
+
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(blocking_runnable.stop(), timeout=0.05)
+
+    assert blocking_runnable.status.state is State.RUNNING
+    await asyncio.wait_for(blocking_runnable.cancel(), timeout=_TIMEOUT)
+    assert blocking_runnable.status.state is State.CANCELLED
+    assert "on_cancelled" in blocking_runnable.calls
+    await asyncio.wait_for(blocking_runnable.wait_until_stopped(), timeout=_TIMEOUT)
+
+
+# A stop that is not committed rolls back to RUNNING only if the run is still going.
+# The run can end while on_stopped() decides: on_running() raising takes it FATAL, which
+# is left as it is (rolling back from it used to raise AssertionError instead of the
+# stop's own outcome); on_running() returning ends it, so it settles on STOPPED rather
+# than on a RUNNING nothing runs.
+@pytest.mark.parametrize("outcome", ["refused", "cancelled"])
+@pytest.mark.parametrize(
+    ("run_ends_with", "expected_state"),
+    [(ValueError("run failed"), State.FATAL), (None, State.STOPPED)],
+    ids=["run-goes-fatal", "run-completes"],
+)
+async def test_an_uncommitted_stop_respects_a_run_that_ended_meanwhile(
+    runnable: _RecordingRunnable, outcome, run_ends_with, expected_state
+):
+    end_run = asyncio.Event()
+    decide = asyncio.Event()
+
+    async def _run() -> None:
+        await end_run.wait()
+        if run_ends_with is not None:
+            raise run_ends_with
+
+    async def _on_stopped() -> None:
+        await decide.wait()
+        if outcome == "refused":
+            raise sig_excs.RunnableStopError(message="no")
+
+    runnable.behaviours["on_running"] = _run
+    runnable.behaviours["on_stopped"] = _on_stopped
+    await _bring_to_running(runnable)
+    stop = asyncio.create_task(runnable.stop())
+    await _settle()
+    assert runnable.status.state is State.STOPPING
+
+    end_run.set()
+    await asyncio.wait_for(runnable.wait_until_stopped(), timeout=_TIMEOUT)
+    if outcome == "refused":
+        decide.set()
+        with pytest.raises(frmwrk_excs.RunnableStopError):
+            await asyncio.wait_for(stop, timeout=_TIMEOUT)
+    else:
+        stop.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await stop
+    assert runnable.status.state is expected_state
+
+
+# A cancel() that is itself cancelled (a timeout around it) returns at once, even from a
+# run that ignores its cancellation, and does not run on_cancelled. The run, cancelled
+# all the same, settles on CANCELLED when it ends.
+async def test_a_cancel_that_times_out_does_not_wait_for_a_stubborn_run(
+    runnable: _RecordingRunnable,
+):
+    release = asyncio.Event()
+
+    async def _stubborn() -> None:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await release.wait()
+            raise
+
+    runnable.behaviours["on_running"] = _stubborn
+    await _bring_to_running(runnable)
+    try:
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(runnable.cancel(), timeout=0.05)
+        assert runnable.status.state is State.RUNNING
+    finally:
+        release.set()
+    await asyncio.wait_for(runnable.wait_until_stopped(), timeout=_TIMEOUT)
+    await _settle()
+    assert runnable.status.state is State.CANCELLED
+    assert "on_cancelled" not in runnable.calls
+
+
+# A run that goes on after its stop was committed (it ignores stop_event) is cancelled
+# by _cancel_run_still_draining, which leaves the state as it is.
+async def test_a_run_still_draining_after_its_stop_can_be_cancelled(
+    runnable: _RecordingRunnable,
+):
+    runnable.behaviours["on_running"] = asyncio.Event().wait
+    await _bring_to_running(runnable)
+    await asyncio.wait_for(runnable.stop(), timeout=_TIMEOUT)
+    assert runnable.status.state is State.STOPPED
+    waiter = asyncio.create_task(runnable.wait_until_stopped())
+    await _settle()
+    assert not waiter.done()
+
+    assert await asyncio.wait_for(runnable._cancel_run_still_draining(), _TIMEOUT)
+    await asyncio.wait_for(waiter, timeout=_TIMEOUT)
+    assert runnable.status.state is State.STOPPED
+    # Nothing left to cancel, and a RUNNING runnable is cancel()'s, not this.
+    assert not await runnable._cancel_run_still_draining()
+
+
+# A cancel() called from a task that is itself being cancelled (from its `except
+# CancelledError` block, as an agent generator cancels its build step) is not mistaken
+# for a cancel() that was cancelled: it waits for the run and runs on_cancelled.
+async def test_a_cancel_from_a_cancelled_task_still_runs_on_cancelled(
+    blocking_runnable: _RecordingRunnable,
+):
+    await _bring_to_running(blocking_runnable)
+    entered = asyncio.Event()
+
+    async def _owner() -> None:
+        try:
+            entered.set()
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await blocking_runnable.cancel()
+            raise
+
+    owner = asyncio.create_task(_owner())
+    await entered.wait()
+    owner.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(owner, timeout=_TIMEOUT)
+    assert blocking_runnable.status.state is State.CANCELLED
+    assert "on_cancelled" in blocking_runnable.calls
+
+
+# A second cancel() after one that gave up runs on_cancelled: the run is its to settle.
+async def test_a_cancel_after_one_that_timed_out_runs_on_cancelled(
+    runnable: _RecordingRunnable,
+):
+    release = asyncio.Event()
+
+    async def _slow_to_wind_down() -> None:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await release.wait()
+            raise
+
+    runnable.behaviours["on_running"] = _slow_to_wind_down
+    await _bring_to_running(runnable)
+    try:
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(runnable.cancel(), timeout=0.05)
+        second = asyncio.create_task(runnable.cancel())
+        await _settle()
+        release.set()
+        await asyncio.wait_for(second, timeout=_TIMEOUT)
+    finally:
+        release.set()
+    assert runnable.status.state is State.CANCELLED
+    assert "on_cancelled" in runnable.calls
+
+
+# _cancel_run_still_draining leaves alone a run that is not let go of: one whose stop
+# is still undecided (STOPPING) is live, and not its to cancel.
+async def test_a_run_whose_stop_is_undecided_is_not_cancelled_as_draining(
+    blocking_runnable: _RecordingRunnable,
+):
+    await _bring_to_running(blocking_runnable)
+    decide = asyncio.Event()
+    blocking_runnable.behaviours["on_stopped"] = decide.wait
+    stop = asyncio.create_task(blocking_runnable.stop())
+    try:
+        await _settle()
+        assert blocking_runnable.status.state is State.STOPPING
+        assert not await blocking_runnable._cancel_run_still_draining()
+        assert not blocking_runnable._runtime_loop_task.done()
+    finally:
+        decide.set()
+    await asyncio.wait_for(stop, timeout=_TIMEOUT)
+    assert blocking_runnable.status.state is State.STOPPED
+
+
+# A cancel() whose caller already has a cancellation pending gives up on the run at
+# once; the run still settles on CANCELLED when it ends, rather than staying RUNNING.
+async def test_a_cancel_from_a_caller_with_a_pending_cancellation_settles_the_run(
+    runnable: _RecordingRunnable,
+):
+    release = asyncio.Event()
+
+    async def _slow_to_wind_down() -> None:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await release.wait()
+            raise
+
+    runnable.behaviours["on_running"] = _slow_to_wind_down
+    await _bring_to_running(runnable)
+
+    async def _caller() -> None:
+        asyncio.current_task().cancel()
+        await runnable.cancel()
+
+    caller = asyncio.create_task(_caller())
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(caller, timeout=_TIMEOUT)
+    release.set()
+    await asyncio.wait_for(runnable.wait_until_stopped(), timeout=_TIMEOUT)
+    await _settle()
+    assert runnable.status.state is State.CANCELLED
+    assert "on_cancelled" not in runnable.calls
+
+
+# A waiter cancelled in the same loop turn as the run it waits for ends cancelled is
+# itself cancelled: its cancellation is not taken for the run's.
+async def test_wait_until_stopped_keeps_a_cancellation_that_lands_as_the_run_ends(
+    blocking_runnable: _RecordingRunnable,
+):
+    await _bring_to_running(blocking_runnable)
+    task = blocking_runnable._runtime_loop_task
+    waiter = asyncio.create_task(blocking_runnable.wait_until_stopped())
+    await _settle()
+
+    def _cancel_waiter(_: asyncio.Task) -> None:
+        waiter.cancel()
+
+    task.add_done_callback(_cancel_waiter)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(waiter, timeout=_TIMEOUT)
+
+
+# A cancel() whose caller is cancelled in the same loop turn as the run ends leaves the
+# runnable CANCELLED by the time the caller sees its cancellation, not RUNNING with no
+# run.
+async def test_a_cancel_cancelled_as_the_run_ends_settles_at_once(
+    runnable: _RecordingRunnable,
+):
+    release = asyncio.Event()
+
+    async def _slow_to_wind_down() -> None:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await release.wait()
+            raise
+
+    runnable.behaviours["on_running"] = _slow_to_wind_down
+    await _bring_to_running(runnable)
+    task = runnable._runtime_loop_task
+    seen: list[State] = []
+
+    async def _caller() -> None:
+        try:
+            await runnable.cancel()
+        except asyncio.CancelledError:
+            seen.append(runnable.status.state)
+            raise
+
+    caller = asyncio.create_task(_caller())
+    await _settle()
+    task.add_done_callback(lambda _: caller.cancel())
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(caller, timeout=_TIMEOUT)
+    assert seen == [State.CANCELLED]
+
+
 async def test_a_start_timed_out_in_on_started_settles_as_well(
     runnable: _RecordingRunnable,
 ):

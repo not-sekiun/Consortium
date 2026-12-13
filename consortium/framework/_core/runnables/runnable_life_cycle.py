@@ -64,6 +64,19 @@ _PHASE_TO_OPERATION_MAP = {
 }
 
 
+async def _wait_for_task(task: asyncio.Task) -> None:
+    # Waits for a task to end, without passing a cancellation of the caller on to it.
+    # `asyncio.wait` neither cancels the task nor raises the task's own cancellation,
+    # so a CancelledError from here is always the caller's: one pending when this is
+    # called, one that lands while it waits, or one that lands as the task ends. A
+    # caller already cancelled before (a cancel() called from an `except
+    # CancelledError` block, as a generator cancelling its build step does) waits as
+    # usual. The task's own cancellation ends the wait quietly; its error is raised.
+    await asyncio.wait((task,))
+    if not task.cancelled():
+        task.result()
+
+
 # Life cycles are abstractions of entities that can run separately from the event loop.
 # They handle starting, stopping, cancelling and manage status transitions based on
 # signalling errors raised from hook methods.
@@ -215,7 +228,7 @@ class RunnableLifeCycle(abc.ABC):
                 # Refused: the event was never set, so on_running() is still parked and its
                 # runtime task is still live. Restoring RUNNING leaves the runnable
                 # exactly as it was, ready to be stopped again later.
-                self.status._transition_to_running()
+                self._roll_back_uncommitted_stop()
                 raise self._runnable_life_cycle_exceptions.stop(
                     runnable_str=str(self),
                     error_message=exc.message,
@@ -240,6 +253,15 @@ class RunnableLifeCycle(abc.ABC):
                         f"Winding down the stopped run also failed: {hook_exc!r}"
                     )
                 raise fatal_error from exc
+            except BaseException:
+                # Cancelled (by its caller, or by a timeout such as an unload's) before
+                # on_stopped() decided: the stop is not committed. The event was never
+                # set, so on_running() is still parked and its runtime task live, as
+                # after a refusal: restore RUNNING, so the runnable can be stopped or
+                # cancelled again, instead of leaving it STOPPING with its loop running.
+                # The cancellation is re-raised unchanged.
+                self._roll_back_uncommitted_stop()
+                raise
 
             # Accepted: commit the stop. Only now release the parked on_running() so its
             # runtime loop can drain, then settle on STOPPED. The loop reads STOPPING (or
@@ -247,6 +269,19 @@ class RunnableLifeCycle(abc.ABC):
             self.stop_event.set()
             self.status._transition_to_stopped()
             await self._on_stop_committed()
+
+    def _roll_back_uncommitted_stop(self) -> None:
+        # A stop refused or cancelled in on_stopped() was never committed. The run may
+        # have ended on its own meanwhile: on_running() raising takes it FATAL, which is
+        # left as it is; on_running() returning ends the run with no live task, so it
+        # settles on STOPPED, not on a RUNNING nothing runs.
+        if self.status.state is not State.STOPPING:
+            return
+        task = self._runtime_loop_task
+        if task is not None and not task.done():
+            self.status._transition_to_running()
+        else:
+            self.status._transition_to_stopped()
 
     async def _on_stop_committed(self) -> None:
         """Framework hook: runs once a stop is committed, accepted or gone FATAL.
@@ -273,11 +308,24 @@ class RunnableLifeCycle(abc.ABC):
                 self.status._transition_to_cancelled()
                 return
 
+            # This call settles the run now, not an earlier cancel() that gave up on it.
+            task.remove_done_callback(self._settle_abandoned_cancel)
             task.cancel()
             try:
-                await task
+                # Shielded, so a cancellation of this call (a timeout around it, say)
+                # ends the wait at once instead of waiting for a run that ignores its
+                # cancellation, and is told apart from the run's own.
+                await _wait_for_task(task)
             except asyncio.CancelledError:
-                pass
+                # This call was cancelled while the run winds down: neither wait for it
+                # nor run on_cancelled. The run is cancelled all the same, and settles
+                # on CANCELLED when it ends (now, if it already has: a callback added
+                # to a done task would only run in a later loop turn).
+                if task.done():
+                    self._settle_abandoned_cancel(task)
+                else:
+                    task.add_done_callback(self._settle_abandoned_cancel)
+                raise
 
             # The task may have reached its own terminal state before the cancellation
             # landed (a natural completion racing the cancel). Accept whatever terminal
@@ -296,6 +344,37 @@ class RunnableLifeCycle(abc.ABC):
                 )
                 raise fatal_error from exc
 
+    def _settle_abandoned_cancel(self, task: asyncio.Task) -> None:
+        # The run a cancel() stopped waiting for has ended. Unless it settled on its own
+        # (or a new run began), it is CANCELLED, without on_cancelled.
+        if self.status.state is State.RUNNING and self._runtime_loop_task in (
+            None,
+            task,
+        ):
+            self.status._transition_to_cancelled()
+
+    async def _cancel_run_still_draining(self) -> bool:
+        """Framework hook: cancels a run that goes on after it was stopped.
+
+        A committed stop (STOPPED) or a stop gone FATAL releases on_running(), which is
+        then meant to return; one that does not (it ignores stop_event, or is stuck in
+        I/O) runs on. This cancels it and waits for it, shielded, so the caller bounds
+        the wait. The state is left as it is. Returns whether there was such a run;
+        does nothing to a RUNNING runnable, which `cancel()` is for.
+        """
+        task = self._runtime_loop_task
+        # Only a run already let go of: in any other state the task is a live run (or
+        # one a concurrent start() is beginning) that is not this method's to cancel.
+        if (
+            task is None
+            or task.done()
+            or self.status.state not in (State.STOPPED, State.FATAL)
+        ):
+            return False
+        task.cancel()
+        await _wait_for_task(task)
+        return True
+
     async def wait_until_started(self) -> None:
         # RUNNING or any state past it (STOPPING, terminal) means there is nothing left
         # to wait on. INITIALIZED and STARTED are the only pending-start states.
@@ -313,17 +392,10 @@ class RunnableLifeCycle(abc.ABC):
         # nothing to join on.
         if task is None:
             return
-        try:
-            # Shield so a cancellation aimed at the caller of this coroutine does not
-            # cascade into the runtime task: `await task` would otherwise cancel the
-            # very task we are joining on.
-            await asyncio.shield(task)
-        except asyncio.CancelledError:
-            # Absorb only the runtime task's own cancellation. If the task itself is not
-            # cancelled the CancelledError targets the caller and must propagate.
-            if task.cancelled():
-                return
-            raise
+        # A cancellation aimed at the caller of this coroutine does not cascade into
+        # the runtime task, and the runtime task's own cancellation is absorbed. One of
+        # the caller always propagates, even when it lands as the task ends.
+        await _wait_for_task(task)
 
     def reset(self) -> None:
         # reset() is legal only from INITIALIZED or a terminal state. A live runnable

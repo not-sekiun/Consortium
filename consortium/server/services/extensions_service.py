@@ -86,8 +86,15 @@ class ExtensionsService:
         self._kinds = list(kinds)
         # The position of a kind in `kinds`: the lower, the earlier it loads.
         self._kind_priorities = {kind: index for index, kind in enumerate(kinds)}
-        # Held so the tasks are not garbage collected while they run.
-        self._refused_load_cleanups: set[asyncio.Task] = set()
+        # The cleanups shutdown is not doing itself: of a load refused its commit, and
+        # of an unload shutdown left alone that then failed. Shutdown waits for them;
+        # holding them also keeps them from being garbage collected while they run.
+        self._shutdown_cleanups: set[asyncio.Task] = set()
+        # Set when a cleanup is added, so shutdown's wait for them sees a late one.
+        self._shutdown_cleanup_added = asyncio.Event()
+        # The labels shutdown left to the unloads under way when it gave up waiting:
+        # the unload owns the extension's cleanup, even if it then fails.
+        self._left_to_unload: set[str] = set()
         # What shutdown waits for an extension to settle before tearing it down, for
         # the cleanups that run after it began.
         self._shutdown_timeout: float = 5
@@ -397,14 +404,26 @@ class ExtensionsService:
             # Nothing else will clean it up, so a cancelled load must not interrupt the
             # cleanup: it runs in its own task, and the reservation is released only
             # once it has finished. Cancelling the load cancels only the wait for it.
-            cleanup = asyncio.create_task(
+            await self._run_shutdown_cleanup(
                 self._tear_down_refused_load(kind=kind, loaded=loaded),
                 name=f"tear down refused load of {loaded.label}",
             )
-            self._refused_load_cleanups.add(cleanup)
-            cleanup.add_done_callback(self._refused_load_cleanups.discard)
-            await asyncio.shield(cleanup)
             raise
+
+    async def _run_shutdown_cleanup(
+        self, cleanup: Awaitable[None], name: str, wait: bool = True
+    ) -> None:
+        # A cleanup only its caller will do, so cancelling the caller must not interrupt
+        # it: it runs in its own task, which shutdown waits for. Cancelling the caller
+        # cancels only its wait for it, and a caller already cancelled (`wait=False`)
+        # does not wait at all.
+        task = asyncio.ensure_future(cleanup)
+        task.set_name(name)
+        self._shutdown_cleanups.add(task)
+        task.add_done_callback(self._shutdown_cleanups.discard)
+        self._shutdown_cleanup_added.set()
+        if wait:
+            await asyncio.shield(task)
 
     async def _tear_down_refused_load(self, kind: ExtensionKind, loaded: Any) -> None:
         try:
@@ -481,13 +500,46 @@ class ExtensionsService:
                 loaded,
                 {"timeout": timeout, "force_unload": force, "logger": self._logger},
             )
-        except BaseException:
-            await self._registry.abort_unload(label)
+        except BaseException as exc:
+            if label not in self._left_to_unload:
+                await self._registry.abort_unload(label)
+                raise
+            # Shutdown gave up waiting for this unload and left the extension to it, so
+            # nothing else will clean it up, and restoring it on a closed registry
+            # would leave it loaded for good. It is stopped (a refused or cancelled
+            # unload leaves it as it was) and torn down as shutdown would have done,
+            # then removed. A refusal still goes back to the caller once it is done; a
+            # cancellation at once.
+            self._logger.warning(
+                "Unloading {} failed after shutdown left it to its unload: shutting it "
+                "down instead.",
+                loaded,
+            )
+            await self._run_shutdown_cleanup(
+                self._shut_down_left_unload(kind=kind, loaded=loaded),
+                name=f"shut down failed unload of {label}",
+                wait=isinstance(exc, Exception),
+            )
             raise
         await self._registry.finish_unload(label)
         self._logger.info("Unloaded {}: {}", kind.manifest_type, loaded)
         self._logger.debug("Unloaded {}: {!r}", kind.manifest_type, loaded)
         return loaded
+
+    async def _shut_down_left_unload(self, kind: ExtensionKind, loaded: Any) -> None:
+        try:
+            if isinstance(loaded, RunnableLifeCycle):
+                await self._stop_runnable(
+                    runnable=loaded, timeout=self._shutdown_timeout
+                )
+            await self._shutdown_step(
+                kind.on_shutdown,
+                kind=kind,
+                loaded=loaded,
+                timeout=self._shutdown_timeout,
+            )
+        finally:
+            await self._registry.discard(loaded.label)
 
     async def _wait_for_start_before_unload(
         self, loaded: Any, force: bool, timeout: float | None
@@ -708,12 +760,14 @@ class ExtensionsService:
            under a load that is about to commit. A load that settles after the registry
            closed is refused its commit, and tears itself down (see `_register`), and an
            unload that does not finish in time is logged and left out of what follows:
-           its unload tears its extension down. (Known, left: if that unload is then
-           refused or cancelled, the extension stays loaded on the closed registry and
-           is never torn down.)
+           its unload tears its extension down, and if that unload is then refused or
+           cancelled, it stops the extension and tears it down as shutdown would have
+           (see `unload_extension`). Shutdown does not wait for such an unload before
+           tearing down what its extension depends on: it already outlasted `timeout`.
         2. Every runnable is stopped, last loaded first, so a running extension never
-           sees one it depends on go away. Nothing is torn down yet, so a runnable
-           never sees another torn down while it runs.
+           sees one it depends on go away. One that does not stop within `timeout`,
+           or refuses to, is cancelled. Nothing is torn down yet, so a runnable never
+           sees another torn down while it runs.
         3. Every extension is torn down, never before one that depends on it,
            whatever their kinds. Otherwise the kinds go in the reverse of their
            priority (plugins, event hooks, agent profiles, listener profiles), so an
@@ -724,8 +778,9 @@ class ExtensionsService:
            waited for, before it tears down, so no event reaches it once its teardown
            has begun, including one emitted by an extension torn down before it.
 
-        4. The extensions of loads that were refused their commit (step 1) and are
-           still tearing down are waited for, up to twice `timeout` seconds.
+        4. The extensions of loads that were refused their commit, and of unloads left
+           alone that then failed (step 1), that are still being torn down are waited
+           for, up to twice `timeout` seconds.
 
         Args:
             timeout: The seconds to wait for a load or unload under way to finish, for
@@ -733,8 +788,11 @@ class ExtensionsService:
                 stopped, and for an event hook's running handlers to finish before it
                 tears down. A runnable still starting after that is left as it is, and
                 an event hook's handler still running is cancelled and waited for up
-                to `timeout` more, then the hook is torn down regardless. So a hook,
-                and a refused load's cleanup, can take twice `timeout`.
+                to `timeout` more, then the hook is torn down regardless. A runnable
+                that does not stop within `timeout`, or refuses to, is cancelled and
+                waited for up to `timeout` more. So a hook or a runnable, and the
+                cleanup of a refused load or of a failed unload left to itself, can
+                take twice `timeout`.
             before_teardown: Awaited before each extension is torn down, if given, for
                 what must happen once the extensions torn down before it have gone
                 (waiting for the events that tearing them down emitted, so it still
@@ -747,7 +805,11 @@ class ExtensionsService:
         await self._wait_for_loads_and_unloads(timeout=timeout)
         # An unload that did not finish in time owns the cleanup of its extension: tearing
         # it down here as well would run its teardown twice, at the same time.
+        # Read right after the wait, with nothing awaited in between, so an unload is
+        # either settled here (and torn down below if it was refused) or left to its
+        # unload, which then knows it.
         unloading = self._registry.get_unloading_labels()
+        self._left_to_unload = unloading
         for label in unloading:
             self._logger.warning(
                 "  - {} is still being unloaded: its unload tears it down, shutdown "
@@ -778,25 +840,47 @@ class ExtensionsService:
                 kind.on_shutdown, kind=kind, loaded=loaded, timeout=timeout
             )
             await self._registry.discard(loaded.label)
-        # A load refused its commit tears its extension down in its own task, which can
-        # outlast the wait for loads above. Wait for the ones running now, so the
-        # server does not move on (stopping the database, say) under them. A refused
-        # event hook's cleanup can wait `timeout` for its handler and `timeout` more
-        # after cancelling it, so wait up to twice `timeout` from here to cover a
-        # cleanup that started late. One refused later than that, by a load that
-        # outlasted the wait, is still left to finish alone.
-        if self._refused_load_cleanups:
-            cleanup_timeout = timeout * 2
-            _, pending = await asyncio.wait(
-                set(self._refused_load_cleanups), timeout=cleanup_timeout
-            )
-            if pending:
+        # A load refused its commit, and an unload left alone that then failed, tear
+        # their extension down in their own task, which can outlast the waits above.
+        # Wait for the ones running now, so the server does not move on (stopping the
+        # database, say) under them. An event hook's cleanup can wait `timeout` for its
+        # handler and `timeout` more after cancelling it, so wait up to twice `timeout`
+        # from here to cover a cleanup that started late. One that starts later than
+        # that, by a load or unload that outlasted the waits, is still left to finish
+        # alone.
+        # A cleanup that starts during the wait is waited for too, for the same time
+        # from when it started.
+        await self._wait_for_shutdown_cleanups(cleanup_timeout=timeout * 2)
+        self._logger.info("Framework extensions shut down")
+
+    async def _wait_for_shutdown_cleanups(self, cleanup_timeout: float) -> None:
+        # Each cleanup gets `cleanup_timeout` from when this wait first sees it, so a
+        # late one does not extend the wait for those that already had theirs.
+        loop = asyncio.get_running_loop()
+        deadlines: dict[asyncio.Task, float] = {}
+        while self._shutdown_cleanups:
+            current = set(self._shutdown_cleanups)
+            for task in current:
+                deadlines.setdefault(task, loop.time() + cleanup_timeout)
+            remaining = max(deadlines[task] for task in current) - loop.time()
+            if remaining <= 0:
                 self._logger.warning(
-                    "  - {} refused load(s) still tearing down after {} seconds.",
-                    len(pending),
+                    "  - {} refused load(s) or failed unload(s) still tearing down after "
+                    "{} seconds.",
+                    len(current),
                     cleanup_timeout,
                 )
-        self._logger.info("Framework extensions shut down")
+                return
+            self._shutdown_cleanup_added.clear()
+            added = asyncio.ensure_future(self._shutdown_cleanup_added.wait())
+            try:
+                await asyncio.wait(
+                    {*current, added},
+                    timeout=remaining,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+            finally:
+                added.cancel()
 
     def _teardown_order(
         self, entries: list[tuple[ExtensionKind, Any]]
@@ -877,13 +961,48 @@ class ExtensionsService:
                 runnable,
             )
             return
+        # Bounded, and a runnable that refuses to stop or does not stop in time is
+        # cancelled, so it is never torn down while it still runs: shutdown kills the
+        # work before reclaiming what it uses, as a forced unload does.
         try:
-            await runnable.stop()
-            await runnable.wait_until_stopped()
+            async with asyncio.timeout(timeout):
+                await runnable.stop()
+                await runnable.wait_until_stopped()
             self._logger.success("  - Stopped: {}.", runnable)
+            return
+        except TimeoutError:
+            self._logger.warning(
+                "  - {} did not stop within {} seconds.", runnable, timeout
+            )
         except Exception as exc:
             self._logger.error(
                 "  - Failed to stop {} due to error: {}",
+                runnable,
+                exc,
+            )
+        try:
+            async with asyncio.timeout(timeout):
+                if runnable.status.state == State.RUNNING:
+                    # Its stop timed out in, or was refused by, `on_stopped`.
+                    self._logger.warning("  - Cancelling {}.", runnable)
+                    await runnable.cancel()
+                    self._logger.warning("  - Cancelled: {}.", runnable)
+                elif await runnable._cancel_run_still_draining():
+                    # Its stop was committed, or went FATAL, but its run goes on.
+                    self._logger.warning(
+                        "  - Cancelled the run of {}, which went on after it was "
+                        "stopped.",
+                        runnable,
+                    )
+        except TimeoutError:
+            self._logger.error(
+                "  - {} was still running {} seconds after it was cancelled.",
+                runnable,
+                timeout,
+            )
+        except Exception as exc:
+            self._logger.error(
+                "  - Failed to cancel {} due to error: {}",
                 runnable,
                 exc,
             )

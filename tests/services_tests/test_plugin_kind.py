@@ -7,6 +7,10 @@ from unittest.mock import MagicMock
 import pytest
 
 from consortium.api.models.enums import State
+from consortium.framework._core.framework_exceptions.plugins_framework_exceptions import (
+    PluginFatalError,
+    PluginStopError,
+)
 from consortium.framework.plugins import BasePlugin
 from consortium.framework.signal_exceptions.plugins_signal_exceptions import (
     PluginSetupError as PluginSetupSignalError,
@@ -18,6 +22,7 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
 )
 from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
     PluginSetupError,
+    PluginStopTimeoutError,
     PluginTeardownError,
 )
 from consortium.server.services.extension_kinds.plugin_kind import PluginKind
@@ -220,37 +225,71 @@ async def test_a_teardown_failure_keeps_the_plugin_unless_forced(registry, error
     assert _loaded(registry) == []
 
 
-# A failed stop leaves the plugin RUNNING (a signalled refusal), STOPPING (on_stopped
-# hung past the timeout) or FATAL (on_stopped raised). Unforced, the plugin stays loaded;
-# forced, it is cancelled when it is still RUNNING and unloaded in every case, even when
-# cancelling it fails too.
+# A failed stop leaves the plugin RUNNING (a signalled refusal, or on_stopped hung past
+# the timeout, which cancels the stop) or FATAL (on_stopped raised). Unforced, the plugin
+# stays loaded and, unless FATAL, running; forced, it is cancelled when it is still
+# RUNNING and unloaded in every case, even when cancelling it fails too.
 @pytest.mark.parametrize(
-    ("on_stopped", "on_cancelled", "cancelled"),
+    ("on_stopped", "on_cancelled", "cancelled", "refusal"),
     [
-        (PluginStopSignalError(message="refused"), None, True),
-        (PluginStopSignalError(message="refused"), RuntimeError("cancel failed"), True),
-        ("hang", None, False),
-        (RuntimeError("stop failed"), None, False),
+        (PluginStopSignalError(message="refused"), None, True, PluginStopError),
+        (
+            PluginStopSignalError(message="refused"),
+            RuntimeError("cancel failed"),
+            True,
+            PluginStopError,
+        ),
+        ("hang", None, True, PluginStopTimeoutError),
+        (RuntimeError("stop failed"), None, False, PluginFatalError),
     ],
     ids=["refused", "refused, cancel fails", "hangs", "raises"],
 )
 async def test_a_plugin_that_fails_to_stop_is_only_unloaded_when_forced(
-    registry, on_stopped, on_cancelled, cancelled
+    registry, on_stopped, on_cancelled, cancelled, refusal
 ):
     failures = {"on_stopped": on_stopped}
     if on_cancelled is not None:
         failures["on_cancelled"] = on_cancelled
     plugin = await _running(registry, _Plugin(autostart=True, **failures))
 
-    if on_stopped != "hang":
-        # The hang case is the timeout bug pinned in test_plugins_service.py: the
-        # unforced unload succeeds instead of raising.
-        with pytest.raises(Exception):  # noqa: B017
-            await _unload(registry, plugin)
-        assert _loaded(registry) == [plugin]
+    with pytest.raises(refusal):
+        await _unload(registry, plugin, timeout=0.05)
+    assert _loaded(registry) == [plugin]
+    if not isinstance(on_stopped, RuntimeError):
+        # A refused or timed-out stop is not committed: the plugin is still running,
+        # not stranded in STOPPING, and can be stopped or cancelled again.
+        assert plugin.status.state == State.RUNNING
 
     plugin.calls.clear()
     await _unload(registry, plugin, force=True, timeout=0.05)
 
     assert ("on_cancelled" in plugin.calls) is cancelled
+    assert _loaded(registry) == []
+
+
+# Shutdown never tears a plugin down while it still runs: one that refuses to stop, or
+# whose on_stopped hangs, is cancelled; one whose run goes on after its stop was
+# committed (this plugin's on_running ignores stop_event) has that run cancelled.
+@pytest.mark.parametrize(
+    ("on_stopped", "expected_state"),
+    [
+        (PluginStopSignalError(message="refused"), State.CANCELLED),
+        ("hang", State.CANCELLED),
+        (None, State.STOPPED),
+    ],
+    ids=["refused", "hangs", "run-goes-on"],
+)
+async def test_shutdown_cancels_a_plugin_that_does_not_stop(
+    registry, on_stopped, expected_state
+):
+    failures = {} if on_stopped is None else {"on_stopped": on_stopped}
+    plugin = await _running(registry, _Plugin(autostart=True, **failures))
+
+    async with asyncio.timeout(2):
+        await registry.service.shutdown_framework_extensions(timeout=0.05)
+
+    assert plugin.status.state == expected_state
+    # Its run is over before it is torn down.
+    assert plugin._runtime_loop_task is None
+    assert "on_teardown" in plugin.calls
     assert _loaded(registry) == []
