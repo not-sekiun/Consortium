@@ -1,4 +1,5 @@
 import asyncio
+import traceback
 
 import pytest
 
@@ -6,6 +7,7 @@ from consortium.api.models.enums import EventType
 from consortium.framework.event_hooks._event import Event
 from consortium.server.exceptions.service_exceptions.events_service_exceptions import (
     EventHandlerAlreadyRegisteredError,
+    EventHandlerCancelledError,
 )
 from consortium.server.services.events_service import EventsService
 
@@ -54,6 +56,185 @@ async def test_sync_handler_raise_does_not_stop_sibling_handlers():
     # The sibling still ran despite the other handler raising.
     assert len(received) == 1
     assert any(isinstance(error, ValueError) for error in exc_info.value.exceptions)
+
+
+# A handler can end with `CancelledError` without the server cancelling it, by
+# awaiting something cancelled under it. It is reported like any other failure, as an
+# `Exception` (an `ExceptionGroup` cannot hold a `CancelledError`), and the other
+# handlers' failures are reported with it.
+@pytest.mark.anyio
+async def test_a_handler_cancelled_under_it_is_reported_with_the_other_failures():
+    service = EventsService()
+    received = []
+
+    async def cancelled_handler(event: Event) -> None:
+        future = asyncio.get_running_loop().create_future()
+        future.cancel()
+        await future
+
+    def failing_handler(event: Event) -> None:
+        raise ValueError("boom")
+
+    def sibling_handler(event: Event) -> None:
+        received.append(event)
+
+    for handler in (cancelled_handler, failing_handler, sibling_handler):
+        service.register_event_handler_to_event_type(EventType.START_SERVER, handler)
+
+    with pytest.raises(ExceptionGroup) as exc_info:
+        async with asyncio.timeout(2):
+            await service.trigger_event(EventType.START_SERVER)
+
+    assert len(received) == 1
+    errors = exc_info.value.exceptions
+    assert len(errors) == 2
+    cancelled = next(e for e in errors if isinstance(e, EventHandlerCancelledError))
+    assert isinstance(cancelled.__cause__, asyncio.CancelledError)
+    assert cancelled.detail == {
+        "event_type": str(EventType.START_SERVER),
+        "event_handler": str(cancelled_handler),
+    }
+    assert any(isinstance(error, ValueError) for error in errors)
+
+
+# What a sender does with a failed trigger (log it and go on, as the server's shutdown
+# does for `STOP_SERVER`) must still work when a handler was cancelled.
+@pytest.mark.anyio
+async def test_a_cancelled_handler_is_caught_as_an_ordinary_exception():
+    service = EventsService()
+
+    async def cancelled_handler(event: Event) -> None:
+        raise asyncio.CancelledError
+
+    service.register_event_handler_to_event_type(
+        EventType.START_SERVER, cancelled_handler
+    )
+
+    caught = None
+    try:
+        async with asyncio.timeout(2):
+            await service.trigger_event(EventType.START_SERVER)
+    except Exception as exc:
+        caught = exc
+    assert isinstance(caught, ExceptionGroup)
+    assert [type(error) for error in caught.exceptions] == [EventHandlerCancelledError]
+    # The sender's task is not left looking cancelled.
+    assert asyncio.current_task().cancelling() == 0
+
+
+# The report keeps where in the handler it was cancelled, and the cancellation's
+# message, and names an event hook by the hook its handler belongs to.
+@pytest.mark.anyio
+async def test_a_cancelled_handler_keeps_its_traceback_and_message():
+    service = EventsService()
+
+    class _Hook:
+        def __str__(self) -> str:
+            return "the-hook"
+
+        async def _inner_helper(self) -> None:
+            future = asyncio.get_running_loop().create_future()
+            future.cancel("upstream cancelled")
+            await future
+
+        async def on_triggered(self, event: Event) -> None:
+            await self._inner_helper()
+
+    hook = _Hook()
+    service.register_event_handler_to_event_type(
+        EventType.START_SERVER, hook.on_triggered
+    )
+
+    with pytest.raises(ExceptionGroup) as exc_info:
+        async with asyncio.timeout(2):
+            await service.trigger_event(EventType.START_SERVER)
+
+    [cancelled] = exc_info.value.exceptions
+    assert isinstance(cancelled, EventHandlerCancelledError)
+    assert cancelled.detail["event_handler"] == "the-hook"
+    cause = cancelled.__cause__
+    assert isinstance(cause, asyncio.CancelledError)
+    assert cause.args == ("upstream cancelled",)
+    frames = traceback.extract_tb(cause.__traceback__)
+    assert any(frame.name == "_inner_helper" for frame in frames)
+
+
+# A handler's task cancelled on its own (not with the trigger) is reported too.
+@pytest.mark.anyio
+async def test_a_handler_task_cancelled_on_its_own_is_reported():
+    service = EventsService()
+    entered = asyncio.Event()
+
+    async def handler(event: Event) -> None:
+        entered.set()
+        await asyncio.Event().wait()
+
+    service.register_event_handler_to_event_type(EventType.START_SERVER, handler)
+    trigger = asyncio.create_task(service.trigger_event(EventType.START_SERVER))
+    try:
+        async with asyncio.timeout(2):
+            await entered.wait()
+        [handler_task] = service._in_flight_invocations[handler]
+        handler_task.cancel()
+        with pytest.raises(ExceptionGroup) as exc_info:
+            async with asyncio.timeout(2):
+                await trigger
+    finally:
+        trigger.cancel()
+        await asyncio.gather(trigger, return_exceptions=True)
+    [cancelled] = exc_info.value.exceptions
+    assert isinstance(cancelled, EventHandlerCancelledError)
+    assert isinstance(cancelled.__cause__, asyncio.CancelledError)
+
+
+# Any other `BaseException` cannot be grouped, and is not meant to be caught: it is
+# let through as is, not turned into a TypeError.
+@pytest.mark.anyio
+async def test_another_base_exception_from_a_handler_is_raised_as_is():
+    class _CustomBase(BaseException):
+        pass
+
+    service = EventsService()
+
+    async def handler(event: Event) -> None:
+        raise _CustomBase("fatal")
+
+    service.register_event_handler_to_event_type(EventType.START_SERVER, handler)
+    with pytest.raises(_CustomBase, match="fatal"):
+        async with asyncio.timeout(2):
+            await service.trigger_event(EventType.START_SERVER)
+
+
+# The sender's own cancellation reaches it as a cancellation, whatever the handlers
+# ended with: it is never wrapped or grouped.
+@pytest.mark.anyio
+async def test_a_cancelled_sender_gets_a_cancelled_error_not_a_group():
+    service = EventsService()
+    entered = asyncio.Event()
+    gate = asyncio.Event()
+
+    async def cancelled_handler(event: Event) -> None:
+        raise asyncio.CancelledError
+
+    async def slow_handler(event: Event) -> None:
+        entered.set()
+        await gate.wait()
+
+    service.register_event_handler_to_event_type(
+        EventType.START_SERVER, cancelled_handler
+    )
+    service.register_event_handler_to_event_type(EventType.START_SERVER, slow_handler)
+    trigger = asyncio.create_task(service.trigger_event(EventType.START_SERVER))
+    try:
+        async with asyncio.timeout(2):
+            await entered.wait()
+        trigger.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            async with asyncio.timeout(2):
+                await trigger
+    finally:
+        gate.set()
+        await asyncio.gather(trigger, return_exceptions=True)
 
 
 def test_unhashable_handler_leaves_both_indices_untouched():
@@ -457,8 +638,7 @@ async def test_an_invocation_cancelled_twice_still_ends_quietly():
         async with asyncio.timeout(2):
             first = await service._cancel_in_flight_invocations(handler, timeout=0.01)
             second = await service._cancel_in_flight_invocations(handler, timeout=1)
-        # Not reported as a failed handler (nor as a TypeError, as nesting a
-        # CancelledError in the ExceptionGroup would raise).
+        # Not reported as a failed handler: the server cancelled it.
         async with asyncio.timeout(1):
             await trigger
     finally:

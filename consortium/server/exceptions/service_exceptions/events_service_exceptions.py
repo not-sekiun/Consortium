@@ -3,6 +3,7 @@ Exception hierarchy:
 
 - [`BaseServiceError`][consortium.server.exceptions.service_exceptions.base_service_exception.BaseServiceError]
     - [`EventsServiceError`][consortium.server.exceptions.service_exceptions.events_service_exceptions.EventsServiceError]
+        - [`EventHandlerCancelledError`][consortium.server.exceptions.service_exceptions.events_service_exceptions.EventHandlerCancelledError]
         - [`EventHandlerAlreadyRegisteredError`][consortium.server.exceptions.service_exceptions.events_service_exceptions.EventHandlerAlreadyRegisteredError]
         - [`EventHandlerNotRegisteredError`][consortium.server.exceptions.service_exceptions.events_service_exceptions.EventHandlerNotRegisteredError]
         - [`InvalidEventTypeError`][consortium.server.exceptions.service_exceptions.events_service_exceptions.InvalidEventTypeError]
@@ -26,6 +27,31 @@ class EventsServiceError(BaseServiceError):
     """
 
     code = "EVENTS_SERVICE_ERROR"
+
+
+class EventHandlerCancelledError(EventsServiceError):
+    """Reported in the `ExceptionGroup` raised by `trigger_event` for a handler that
+    ended with `asyncio.CancelledError` before it finished, usually because it awaited
+    something that was cancelled under it.
+
+    It stands in for the `CancelledError`, which is its `__cause__`: an
+    `ExceptionGroup` cannot hold a `BaseException`, and the handler's cancellation is
+    not the sender's, so it must not reach the sender as one.
+    """
+
+    code = "EVENT_HANDLER_CANCELLED_ERROR"
+
+    def __init__(self, event_type: EventType, event_handler_str: str):
+        super().__init__(
+            message=(
+                f"Event handler {event_handler_str} was cancelled before it finished "
+                f"handling event {event_type}."
+            ),
+            detail={
+                "event_type": str(event_type),
+                "event_handler": event_handler_str,
+            },
+        )
 
 
 class EventHandlerAlreadyRegisteredError(EventsServiceError):

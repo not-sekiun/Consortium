@@ -16,6 +16,7 @@ from consortium.server.exceptions.service_exceptions.event_hooks_service_excepti
 )
 from consortium.server.exceptions.service_exceptions.events_service_exceptions import (
     EventHandlerAlreadyRegisteredError,
+    EventHandlerCancelledError,
     EventHandlerNotRegisteredError,
     InvalidEventTypeError,
 )
@@ -381,7 +382,7 @@ class EventsService:
             result = event_handler(event)
             if inspect.isawaitable(result):
                 await result
-        except asyncio.CancelledError:
+        except asyncio.CancelledError as exc:
             # Cancelled by `_cancel_in_flight_invocations`, and by nothing else (the
             # caller of `trigger_event` being cancelled too, say): end quietly.
             ours = self._cancelled_invocations.pop(current_task, 0)
@@ -390,6 +391,18 @@ class EventsService:
                 remaining = current_task.uncancel()
             if ours and remaining == 0:
                 return
+            if remaining == 0:
+                # Nothing cancelled this task: the handler ended with a
+                # `CancelledError` of its own (it awaited something cancelled under
+                # it, say). Reported as an ordinary error, raised here so that it keeps
+                # the handler's traceback and the cancellation's message: let out of
+                # the task, the `CancelledError` would cancel it, and `gather` would
+                # hand back a bare new one.
+                raise EventHandlerCancelledError(
+                    event_type=event_type,
+                    event_handler_str=_event_handler_str(event_handler),
+                ) from exc
+            # This task was cancelled (with the sender, or on its own): let it be.
             raise
         finally:
             self._cancelled_invocations.pop(current_task, None)
@@ -415,7 +428,11 @@ class EventsService:
         Handlers run concurrently. A handler that fails or is cancelled does not affect
         the others (one the server cancelled to tear its event hook down is not
         reported at all): every failure is collected and re-raised together as an
-        `ExceptionGroup` once all handlers have finished. Event hooks that raise
+        `ExceptionGroup` once all handlers have finished. A handler that ends with
+        `asyncio.CancelledError` is reported as an `EventHandlerCancelledError` (the
+        `CancelledError` is its `__cause__`), not as a `CancelledError`, which an
+        `ExceptionGroup` cannot hold and which would read as the sender's own
+        cancellation. Event hooks that raise
         `EventHookTriggerError` (the framework-level signal from
         `consortium.framework.signal_exceptions.event_hooks_signal_exceptions`) from
         `on_triggered()` have that error remapped to the consortium-level
@@ -436,8 +453,8 @@ class EventsService:
             ExceptionGroup: If one or more handlers fail. May contain the
                 consortium-level `EventHookTriggerError` (remapped from the
                 framework-level signal raised by a handler's `on_triggered()`),
-                `asyncio.CancelledError` for a handler that was cancelled, and any other
-                exception a handler raised.
+                `EventHandlerCancelledError` for a handler that was cancelled, and any
+                other exception a handler raised.
             asyncio.CancelledError: If the caller awaiting this method is itself
                 cancelled, in which case the pending handlers are cancelled too.
         """
@@ -477,12 +494,26 @@ class EventsService:
                 continue
             if isinstance(result, (KeyboardInterrupt, SystemExit)):
                 raise result
+            if isinstance(result, asyncio.CancelledError):
+                # A handler's task cancelled on its own, not with this trigger (which
+                # would have raised from the `gather`). The handler's own
+                # `CancelledError` was already reported from inside its task, with its
+                # traceback; this one is all `gather` keeps of the task.
+                cancelled = EventHandlerCancelledError(
+                    event_type=event.event_type,
+                    event_handler_str=_event_handler_str(event_handler),
+                )
+                cancelled.__cause__ = result
+                errors.append(cancelled)
+                continue
+            if not isinstance(result, Exception):
+                # Any other `BaseException` cannot be grouped either, and is not
+                # meant to be caught: let it through as is.
+                raise result
             if isinstance(result, event_hook_framework_excs.EventHookTriggerError):
                 errors.append(
                     EventHookTriggerError(
-                        event_hook_str=str(
-                            getattr(event_handler, "__self__", event_handler)
-                        ),
+                        event_hook_str=_event_handler_str(event_handler),
                         error_message=result.message,
                         detail=result.detail,
                     )
@@ -495,3 +526,9 @@ class EventsService:
                 f"{len(errors)} event handler(s) failed for {event.event_type!r}",
                 errors,
             )
+
+
+# What a handler is called in errors: the event hook (or other object) a bound method
+# belongs to, or the function itself.
+def _event_handler_str(event_handler: Callable[..., Any]) -> str:
+    return str(getattr(event_handler, "__self__", event_handler))
