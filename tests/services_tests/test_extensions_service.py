@@ -1129,7 +1129,7 @@ def test_without_a_priority_the_load_order_breaks_ties_by_label_alone():
 # --- Shutdown: no event reaches an event hook once its teardown has begun ---
 
 
-async def test_an_event_emitted_by_a_hooks_teardown_does_not_reach_a_hook_torn_down_after(
+async def test_a_queued_event_emitted_by_a_hooks_teardown_does_not_reach_a_hook_once_its_teardown_begins(
     env,
 ):
     write(env, "first", "event-hook", "fake.a_hook")
