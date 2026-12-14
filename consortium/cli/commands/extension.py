@@ -18,12 +18,14 @@ from consortium.cli.output import (
     EXIT_ERROR,
     EXIT_OK,
     CLIError,
+    CLIOperationError,
     CLIUsageError,
     emit_json,
     print_error,
 )
+from consortium.server.extension_discovery import EXTENSION_DIRECTORIES
 
-TYPES = ("plugin", "event-hook", "listener", "agent")
+TYPES = tuple(EXTENSION_DIRECTORIES)
 DESTINATION_HELP = (
     "Place the extension at this path instead of the default category folder, "
     "relative to the extensions directory or absolute inside it. Allowed but "
@@ -111,11 +113,6 @@ def _register_install_parser(commands: argparse._SubParsersAction) -> None:
     )
     parser.add_argument("source", nargs="?")
     parser.add_argument("--source-kind", choices=("local", "git", "archive"))
-    parser.add_argument(
-        "--type",
-        choices=TYPES,
-        help="The type to write into a manifest that has none",
-    )
     parser.add_argument("--select", action="append", default=[])
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--name")
@@ -254,7 +251,6 @@ def execute(arguments: argparse.Namespace, context: CLIContext) -> Any:
         extensions_directory=directory,
         source=arguments.source,
         source_kind=arguments.source_kind,
-        extension_type=arguments.type,
         selections=arguments.select,
         install_all=arguments.all,
         name=arguments.name,
@@ -375,7 +371,7 @@ def create(
 
 def interactive_install(arguments: argparse.Namespace, directory: pathlib.Path) -> Any:
     from consortium.cli.operations import installation
-    from consortium.cli.operations.manifests import read_manifest
+    from consortium.cli.operations.manifests import read_declared_type, read_manifest
     from consortium.cli.ui import widgets
 
     widgets.require_interactive_tty(
@@ -414,18 +410,18 @@ def interactive_install(arguments: argparse.Namespace, directory: pathlib.Path) 
             normalized = selection.replace("\\", "/").rstrip("/") or "."
             if normalized not in projects:
                 raise CLIUsageError("Unknown --select path: " + selection)
-            kind = arguments.type
-            manifest, _error = read_manifest(
-                manifest_path=projects[normalized] / "manifest.json",
-                require_type=False,
-            )
-            if kind is None and (manifest is None or manifest.type is None):
-                kind = widgets.select_one(
-                    message=f"Destination type for {selection}",
-                    options=[(value, value) for value in TYPES],
+            manifest_path = projects[normalized] / "manifest.json"
+            manifest, error = read_manifest(manifest_path=manifest_path)
+            if manifest is None and not arguments.allow_invalid:
+                raise CLIOperationError(f"{normalized}: invalid manifest: {error}")
+            if (
+                manifest is None
+                and read_declared_type(manifest_path=manifest_path) is None
+            ):
+                raise CLIOperationError(
+                    f"{normalized}: manifest must declare a valid 'type' even with "
+                    f"--allow-invalid: {error}"
                 )
-                if kind is None:
-                    return None
             name = arguments.name
             if name is None and arguments.destination is None:
                 name = widgets.prompt_text(
@@ -438,7 +434,6 @@ def interactive_install(arguments: argparse.Namespace, directory: pathlib.Path) 
                 installation.plan_installations(
                     extensions_directory=directory,
                     source_directory=source,
-                    extension_type=kind,
                     selections=[normalized],
                     install_all=False,
                     name=name,

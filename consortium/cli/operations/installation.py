@@ -1,5 +1,4 @@
 import contextlib
-import json
 import keyword
 import pathlib
 import re
@@ -21,8 +20,8 @@ from consortium.cli.operations.extensions import (
     find_manifests,
 )
 from consortium.cli.operations.manifests import (
+    read_declared_type,
     read_manifest,
-    set_manifest_type,
 )
 from consortium.cli.output import CLIOperationError, CLIUsageError
 from consortium.server.extension_discovery import (
@@ -50,8 +49,6 @@ class InstallationPlan:
     extension_type: ExtensionType
     valid: bool
     error: str | None
-    # The source manifest has no `type`, so the installed copy gets `extension_type`.
-    write_type: bool = False
     # The destination is not in `extension_type`'s category folder.
     outside_category: bool = False
 
@@ -335,7 +332,6 @@ def discover_projects(source_directory: pathlib.Path) -> dict[str, pathlib.Path]
 def plan_installations(
     extensions_directory: pathlib.Path,
     source_directory: pathlib.Path,
-    extension_type: ExtensionType | None = None,
     selections: list[str] | None = None,
     install_all: bool = False,
     name: str | None = None,
@@ -376,41 +372,18 @@ def plan_installations(
     for relative in selected:
         project = projects[relative]
         manifest_path = project / "manifest.json"
-        manifest, error = read_manifest(manifest_path=manifest_path, require_type=False)
-        try:
-            raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except OSError, UnicodeError, ValueError:
-            raw = None
-        declared = raw.get("type") if isinstance(raw, dict) else None
-        if (
-            isinstance(raw, dict)
-            and "type" in raw
-            and (not isinstance(declared, str) or declared not in EXTENSION_DIRECTORIES)
-        ):
-            raise CLIUsageError(
-                f"{relative}: manifest declares an unsupported type {declared!r}."
-            )
-        if (
-            declared is not None
-            and extension_type is not None
-            and declared != extension_type
-        ):
-            raise CLIUsageError(
-                f"{relative}: manifest type {declared!r} conflicts with --type {extension_type!r}."
-            )
-        kind = declared or extension_type
-        if kind is None:
-            raise CLIUsageError(
-                f"{relative}: manifest omits type, which the server requires; "
-                "pass --type to write it into the installed manifest."
-            )
+        manifest, error = read_manifest(manifest_path=manifest_path)
         if manifest is None and not allow_invalid:
             raise CLIOperationError(f"{relative}: invalid manifest: {error}")
-        write_type = declared is None
-        if write_type and not isinstance(raw, dict):
+        kind = (
+            manifest.type
+            if manifest is not None
+            else read_declared_type(manifest_path=manifest_path)
+        )
+        if kind is None:
             raise CLIOperationError(
-                f"{relative}: cannot write the type into a manifest that is not a "
-                "JSON object."
+                f"{relative}: manifest must declare a valid 'type' even with "
+                f"--allow-invalid: {error}"
             )
         # The folder name is used only for the default destination; an override names
         # its own (and is refused with --name).
@@ -457,7 +430,6 @@ def plan_installations(
                 extension_type=kind,
                 valid=manifest is not None,
                 error=error,
-                write_type=write_type,
                 outside_category=outside_category,
             )
         )
@@ -475,9 +447,6 @@ def place_installations(
                 def populate(
                     staged: pathlib.Path,
                     source: pathlib.Path = source_directory / plan.source,
-                    write_type: ExtensionType | None = plan.extension_type
-                    if plan.write_type
-                    else None,
                 ) -> None:
                     shutil.copytree(
                         src=source,
@@ -485,11 +454,6 @@ def place_installations(
                         ignore=shutil.ignore_patterns(*INSTALL_IGNORE),
                         dirs_exist_ok=True,
                     )
-                    if write_type is not None:
-                        set_manifest_type(
-                            manifest_path=staged / "manifest.json",
-                            extension_type=write_type,
-                        )
 
                 stage_and_place_directory(
                     staging_parent=plan.destination.parent,
@@ -510,7 +474,6 @@ def install_extensions(
     extensions_directory: pathlib.Path,
     source: str,
     source_kind: str | None = None,
-    extension_type: ExtensionType | None = None,
     selections: list[str] | None = None,
     install_all: bool = False,
     name: str | None = None,
@@ -525,7 +488,6 @@ def install_extensions(
         plans = plan_installations(
             extensions_directory=extensions_directory,
             source_directory=source_directory,
-            extension_type=extension_type,
             selections=selections,
             install_all=install_all,
             name=name,

@@ -117,7 +117,8 @@ class Plugin(BasePlugin):
 {hooks}'''
     (directory / "plugin.py").write_text(source, encoding="utf-8")
     (directory / "manifest.json").write_text(
-        json.dumps({"entry_point": "plugin:Plugin", "enabled": True}), encoding="utf-8"
+        json.dumps({"entry_point": "plugin:Plugin", "enabled": True, "type": "plugin"}),
+        encoding="utf-8",
     )
     return directory
 

@@ -71,7 +71,13 @@ class EventHook(BaseEventHook):
         encoding="utf-8",
     )
     (directory / "manifest.json").write_text(
-        json.dumps({"entry_point": "event_hook:EventHook", "enabled": True}),
+        json.dumps(
+            {
+                "entry_point": "event_hook:EventHook",
+                "enabled": True,
+                "type": "event-hook",
+            }
+        ),
         encoding="utf-8",
     )
     wired = _event_hooks_service(

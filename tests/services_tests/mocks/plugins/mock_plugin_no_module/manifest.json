@@ -1,4 +1,5 @@
 {
     "entry_point": "nonexistent_module:Plugin",
-    "enabled": true
+    "enabled": true,
+    "type": "plugin"
 }

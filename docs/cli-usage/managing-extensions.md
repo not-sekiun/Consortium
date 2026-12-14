@@ -127,23 +127,21 @@ is any directory containing a `manifest.json`.
 | Option           | Description                                                                                                         |
 |------------------|---------------------------------------------------------------------------------------------------------------------|
 | `--source-kind`  | `local`, `git` or `archive`. Detected when omitted: see below.                                                      |
-| `--type`         | The extension type to write into a manifest that omits `"type"`. A manifest that declares a different type is rejected. |
 | `--select`       | When the source contains several projects, install the one at this relative path; repeat for several.               |
 | `--all`          | Install every project in the source.                                                                                |
 | `--name`         | The destination folder name. Defaults to the source folder name.                                                    |
 | `--destination`  | Place the extension at this path instead of `<type directory>/<name>`, relative to `consortium/extensions/` or absolute inside it. Single extension only, not with `--name`. Allowed but discouraged. |
 | `--ref`          | Git sources only: the branch or tag to check out.                                                                   |
-| `--allow-invalid`| Install even if the manifest fails validation.                                                                      |
+| `--allow-invalid`| Install even if the manifest fails validation (a valid `"type"` is still required).                                |
 
 When `--source-kind` is omitted, a source starting with `git@` or `ssh://`, or ending in
 `.git`, is cloned with git. An `http://` or `https://` URL ending in `.zip`, `.tar`, `.tgz`,
 `.tar.gz`, `.tar.bz2` or `.tar.xz` is downloaded and extracted. Anything else is treated as a
 local directory.
 
-The installed manifest always has a `"type"`. If the source manifest has none, `install`
-writes the one given with `--type` into the installed copy (the source is not changed), and
-refuses when `--type` is not given. `--destination` follows the same rules as for `create`,
-including the note when the destination is outside the type's usual folder.
+Each source manifest must declare a valid `"type"`, which determines its default category
+folder. `--destination` follows the same rules as for `create`, including the note when the
+destination is outside the type's usual folder.
 
 `install` is careful about what it writes:
 

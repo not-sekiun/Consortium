@@ -237,8 +237,7 @@ def test_a_manifest_without_a_known_type_is_invalid_because_the_server_will_not_
     by_identifier = {value["identifier"]: value for value in envelope["result"]}
     assert set(by_identifier) == {"other/typeless", "other/unknown", "plugins/extra"}
     assert by_identifier["other/typeless"]["extension_type"] is None
-    assert "'type' field is required" in by_identifier["other/typeless"]["error"]
-    assert "server will not load" in by_identifier["other/typeless"]["error"]
+    assert "type: Field required" in by_identifier["other/typeless"]["error"]
     assert by_identifier["other/unknown"]["extension_type"] is None
     assert by_identifier["other/unknown"]["valid"] is False
     assert by_identifier["plugins/extra"]["extension_type"] == "plugin"
@@ -790,35 +789,27 @@ _OMIT = "<omit>"
 
 
 @pytest.mark.parametrize(
-    ("declared", "supplied", "invalid", "allow", "exit_code"),
+    ("declared", "invalid", "allow", "exit_code"),
     [
-        ("plugin", None, False, False, 0),
-        (_OMIT, "agent", False, False, 0),
-        (_OMIT, None, False, False, 2),
-        ("plugin", "plugin", False, False, 0),
-        ("plugin", "agent", False, False, 2),
-        ("plugin", "agent", True, True, 2),
-        ("plugin", None, True, True, 0),
-        (_OMIT, "listener", True, True, 0),
-        (_OMIT, None, True, True, 2),
-        ("plugin", None, True, False, 1),
-        # A declared type that is not a type is never overridden.
-        (None, "plugin", False, True, 2),
-        ([], "plugin", False, True, 2),
-        ({}, "plugin", False, True, 2),
-        ("unknown", "plugin", False, True, 2),
+        ("plugin", False, False, 0),
+        ("plugin", True, False, 1),
+        ("plugin", True, True, 0),
+        (_OMIT, False, False, 1),
+        (_OMIT, False, True, 1),
+        (None, False, True, 1),
+        ([], False, True, 1),
+        ({}, False, True, 1),
+        ("unknown", False, True, 1),
     ],
 )
-def test_install_type_resolution_matrix(
-    extension_root, tmp_path, capsys, declared, supplied, invalid, allow, exit_code
+def test_install_manifest_type_validation(
+    extension_root, tmp_path, capsys, declared, invalid, allow, exit_code
 ):
     extra = {} if declared is _OMIT else {"type": declared}
     if invalid:
         extra["unexpected"] = 1
     source = project(directory=tmp_path / "source", kind=None, extra=extra)
-    flags = ["--type", supplied] if supplied else []
-    if allow:
-        flags.append("--allow-invalid")
+    flags = ["--allow-invalid"] if allow else []
     code, result = invoke(capsys=capsys, arguments=["install", str(source), *flags])
     assert code == exit_code
     assert result["ok"] is (exit_code == 0)
@@ -826,70 +817,16 @@ def test_install_type_resolution_matrix(
         assert not extension_root.exists()
 
 
-def test_install_without_a_type_writes_the_type_it_is_given(
+def test_install_rejects_unreadable_manifest_even_when_allowing_invalid(
     extension_root, tmp_path, capsys
 ):
-    source = project(directory=tmp_path / "source", kind=None)
-    original = manifest(source)
-    assert "type" not in original
-    # Neither the manifest nor `--type` says the kind: the server needs one.
-    code, result = invoke(capsys=capsys, arguments=["install", str(source)])
-    assert code == 2 and not result["ok"] and "--type" in result["errors"][0]["message"]
-    assert not extension_root.exists()
-
-    code, result = invoke(
-        capsys=capsys, arguments=["install", str(source), "--type", "listener"]
-    )
-    assert code == 0 and result["ok"]
-    installed = extension_root / "listeners" / "source"
-    assert manifest(installed) == {**original, "type": "listener"}
-    assert (installed / "manifest.json").read_bytes().endswith(b"\n")
-    # The source is left as it was, and the copy is a valid extension of that kind.
-    assert manifest(source) == original
-    code, listed = invoke(capsys=capsys, arguments=["list"])
-    assert [
-        (v["identifier"], v["extension_type"], v["valid"]) for v in listed["result"]
-    ] == [("listeners/source", "listener", True)]
-
-
-def test_install_dry_run_reports_that_it_would_write_the_type(
-    extension_root, tmp_path, capsys
-):
-    typed = project(directory=tmp_path / "typed")
-    untyped = project(directory=tmp_path / "untyped", kind=None)
-    original = manifest(untyped)
-    for source, writes in ((typed, False), (untyped, True)):
-        code, result = invoke(
-            capsys=capsys,
-            arguments=["install", str(source), "--type", "plugin", "--dry-run"],
-        )
-        assert code == 0
-        assert result["result"]["plan"][0]["write_type"] is writes
-    assert manifest(untyped) == original and not extension_root.exists()
-
-
-def test_install_writes_the_type_into_an_invalid_manifest_only_when_allowed(
-    extension_root, tmp_path, capsys
-):
-    source = project(directory=tmp_path / "source", kind=None, extra={"unexpected": 1})
-    code, _result = invoke(
-        capsys=capsys, arguments=["install", str(source), "--type", "agent"]
-    )
-    assert code == 1 and not extension_root.exists()
-    code, _result = invoke(
-        capsys=capsys,
-        arguments=["install", str(source), "--type", "agent", "--allow-invalid"],
-    )
-    assert code == 0
-    assert manifest(extension_root / "agents" / "source")["type"] == "agent"
-    # A manifest that cannot be read cannot be given a type.
-    broken = project(directory=tmp_path / "broken", kind=None)
+    broken = project(directory=tmp_path / "broken")
     (broken / "manifest.json").write_text("not json", encoding="utf-8")
-    code, _result = invoke(
-        capsys=capsys,
-        arguments=["install", str(broken), "--type", "agent", "--allow-invalid"],
+    code, result = invoke(
+        capsys=capsys, arguments=["install", str(broken), "--allow-invalid"]
     )
-    assert code == 1 and not (extension_root / "agents" / "broken").exists()
+    assert code == 1 and not result["ok"]
+    assert not extension_root.exists()
 
 
 def test_install_goes_to_the_category_folder_by_default(
@@ -904,15 +841,13 @@ def test_install_goes_to_the_category_folder_by_default(
 
 
 def test_install_destination_override(extension_root, tmp_path, capsys):
-    source = project(directory=tmp_path / "source", kind=None)
+    source = project(directory=tmp_path / "source", kind="plugin")
     assert (
         run(
             argv=[
                 "extension",
                 "install",
                 str(source),
-                "--type",
-                "plugin",
                 "--destination",
                 "mine/installed",
             ]
@@ -1243,18 +1178,17 @@ def test_interactive_create_confirms_before_writing(
     assert (extension_root / "plugins" / "interactive" / "manifest.json").exists()
 
 
-def test_interactive_install_plan_confirmation_and_missing_type(
+def test_interactive_install_plan_and_confirmation(
     extension_root, tmp_path, capsys, monkeypatch
 ):
     source = tmp_path / "source"
-    project(directory=source / "one", kind=None)
+    project(directory=source / "one", kind="listener")
     project(directory=source / "two", kind="agent")
     monkeypatch.setattr(widgets, "is_interactive_tty", lambda: True)
     monkeypatch.setattr(
         widgets, "prompt_text", Mock(side_effect=[str(source), "renamed"])
     )
     monkeypatch.setattr(widgets, "select_many", Mock(return_value=["one"]))
-    monkeypatch.setattr(widgets, "select_one", Mock(return_value="listener"))
     confirmation = Mock(return_value=False)
     monkeypatch.setattr(widgets, "confirm", confirmation)
     code, result = invoke(capsys=capsys, arguments=["install", "--interactive"])

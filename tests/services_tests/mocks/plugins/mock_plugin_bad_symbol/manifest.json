@@ -1,4 +1,5 @@
 {
     "entry_point": "plugin:NonExistentClass",
-    "enabled": true
+    "enabled": true,
+    "type": "plugin"
 }

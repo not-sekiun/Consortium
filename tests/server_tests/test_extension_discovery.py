@@ -14,7 +14,8 @@ def _extension(directory: pathlib.Path) -> pathlib.Path:
     directory.mkdir(parents=True, exist_ok=True)
     manifest = directory / MANIFEST_FILE_NAME
     manifest.write_text(
-        '{"entry_point": "plugin:Plugin", "enabled": true}', encoding="utf-8"
+        '{"entry_point": "plugin:Plugin", "enabled": true, "type": "plugin"}',
+        encoding="utf-8",
     )
     return manifest
 

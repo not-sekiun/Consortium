@@ -48,7 +48,8 @@ Enable it in `manifest.json`:
 ```json
 {
     "entry_point": "plugin:Plugin",
-    "enabled": true
+    "enabled": true,
+    "type": "plugin"
 }
 ```
 
