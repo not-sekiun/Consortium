@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 
 import pytest
@@ -25,11 +24,12 @@ def test_tls_config_paths_resolve_before_file_validation(
     server_config_data, tmp_path, monkeypatch, field, relative
 ):
     project_root = Path(__file__).parents[2]
-    tls_file = tmp_path / "server.pem"
-    tls_file.touch()
-    input_path = (
-        os.path.relpath(path=tls_file, start=project_root) if relative else tls_file
-    )
+    if relative:
+        input_path = str(Path(__file__).relative_to(project_root))
+    else:
+        tls_file = tmp_path / "server.pem"
+        tls_file.touch()
+        input_path = tls_file
     working_directory = tmp_path / "other"
     working_directory.mkdir()
     monkeypatch.chdir(path=working_directory)
@@ -58,15 +58,16 @@ def test_tls_config_paths_reject_missing_files_and_directories(
 
 def test_log_config_path_allows_new_parents_and_time_template(tmp_path, monkeypatch):
     project_root = Path(__file__).parents[2]
-    log_file = tmp_path / "new" / "logs" / "{time:YYYY-MM-DDTHH-mm-ss}.log"
-    relative_path = os.path.relpath(path=log_file, start=project_root)
+    relative_path = str(
+        Path("nonexistent_test_dir") / "new" / "logs" / "{time:YYYY-MM-DDTHH-mm-ss}.log"
+    )
     monkeypatch.chdir(path=tmp_path)
 
     config = LoggingConfigModel(log_file=relative_path)
 
     expected_path = project_root / relative_path
     assert config.log_file == expected_path
-    assert not log_file.parent.exists()
+    assert not expected_path.parent.exists()
     assert config.model_dump(mode="json")["log_file"] == str(expected_path)
 
 
