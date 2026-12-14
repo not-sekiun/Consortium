@@ -33,6 +33,7 @@ from consortium.api.exceptions import (
     WebsocketsAPITicketRejectedError,
 )
 from consortium.api.models.websocket_ticket_models import WebsocketTicketModel
+from tests.client_tests.conftest import FakeControlSocket
 
 pytestmark = pytest.mark.anyio
 
@@ -41,7 +42,14 @@ class _FakeRestAPI:
     # Stands in for the client's REST API. Every call hands back a ticket that has never
     # been handed out before, so a reused one is trivially visible in what the handshake
     # was driven with.
-    def __init__(self, error_to_raise: Exception | None = None):
+    def __init__(
+        self,
+        error_to_raise: Exception | None = None,
+        remote_host: str = "127.0.0.1",
+        remote_port: int = 9999,
+    ):
+        self.remote_host = remote_host
+        self.remote_port = remote_port
         self.issued_tickets: list[str] = []
         self._error_to_raise = error_to_raise
 
@@ -644,3 +652,178 @@ async def test_a_handler_that_reconnects_leaves_only_the_new_dispatcher(connecti
     assert api.connected
     assert api._dispatcher_task is not stale_dispatcher
     assert not api._dispatcher_task.done()
+
+
+# ---------------------------------------------------------------------------
+# Async context manager lifecycle
+# ---------------------------------------------------------------------------
+
+
+def test_events_api_inherits_host_and_port_from_rest_api_and_allows_overrides():
+    rest_api = _FakeRestAPI(remote_host="10.0.0.5", remote_port=8443)
+
+    inherited = WebsocketsEventsAPI(rest_api=rest_api)
+    assert (inherited.remote_host, inherited.remote_port) == ("10.0.0.5", 8443)
+
+    overridden = WebsocketsEventsAPI(
+        remote_host="127.0.0.1", remote_port=9999, rest_api=rest_api
+    )
+    assert (overridden.remote_host, overridden.remote_port) == ("127.0.0.1", 9999)
+
+    with pytest.raises(TypeError):
+        WebsocketsEventsAPI()
+
+    with pytest.raises(TypeError):
+        WebsocketsEventsAPI(remote_host="127.0.0.1")
+
+
+async def test_events_api_async_context_manager_requires_rest_api():
+    events_api = WebsocketsEventsAPI(remote_host="127.0.0.1", remote_port=9999)
+
+    with pytest.raises(ValueError, match="RestAPI"):
+        async with events_api:
+            raise AssertionError("unreachable")
+
+    assert not events_api.connected
+    assert not events_api.running
+
+
+async def test_events_api_async_context_manager_connects_and_disconnects(monkeypatch):
+    socket = FakeControlSocket()
+    connect_urls: list[str] = []
+
+    async def fake_ws_connect(url: str, **_kwargs):
+        connect_urls.append(url)
+        return socket
+
+    monkeypatch.setattr(
+        websockets_events_api_module.websockets, "connect", fake_ws_connect
+    )
+    rest_api = _FakeRestAPI(remote_host="10.0.0.5", remote_port=8443)
+
+    async with WebsocketsEventsAPI(rest_api=rest_api) as events_api:
+        assert events_api.connected
+        assert events_api.running
+        assert connect_urls == ["ws://10.0.0.5:8443/api/ws/events?ticket=ticket-1"]
+        request = asyncio.create_task(events_api.get_all_events())
+        assert await socket.sent.get() == {"action": "get_all_events"}
+        socket.reply(["AGENT_UPDATED"])
+        assert await asyncio.wait_for(request, 1) == ["AGENT_UPDATED"]
+
+    assert not events_api.connected
+    assert not events_api.running
+    assert socket.closed
+
+
+@pytest.mark.parametrize("error_type", [RuntimeError, asyncio.CancelledError])
+async def test_events_api_async_context_manager_disconnects_on_body_error(
+    monkeypatch, error_type
+):
+    socket = FakeControlSocket()
+    monkeypatch.setattr(
+        websockets_events_api_module.websockets,
+        "connect",
+        AsyncMock(return_value=socket),
+    )
+    cause = error_type("boom")
+
+    with pytest.raises(error_type) as raised:
+        async with WebsocketsEventsAPI(rest_api=_FakeRestAPI()) as events_api:
+            raise cause
+
+    assert raised.value is cause
+    assert not events_api.connected
+    assert not events_api.running
+    assert socket.closed
+
+
+@pytest.mark.parametrize("error_type", [RuntimeError, asyncio.CancelledError])
+async def test_events_api_async_context_manager_preserves_body_error_if_close_fails(
+    monkeypatch, error_type
+):
+    socket = FakeControlSocket()
+    socket.close = AsyncMock(side_effect=OSError("close failed"))
+    monkeypatch.setattr(
+        websockets_events_api_module.websockets,
+        "connect",
+        AsyncMock(return_value=socket),
+    )
+    cause = error_type("boom")
+
+    with pytest.raises(error_type) as raised:
+        async with WebsocketsEventsAPI(rest_api=_FakeRestAPI()) as events_api:
+            raise cause
+
+    assert raised.value is cause
+    assert any(
+        "close failed" in note for note in getattr(raised.value, "__notes__", ())
+    )
+    assert not events_api.connected
+    assert not events_api.running
+
+
+async def test_events_api_async_context_manager_raises_close_error_on_normal_exit(
+    monkeypatch,
+):
+    socket = FakeControlSocket()
+    socket.close = AsyncMock(side_effect=OSError("close failed"))
+    monkeypatch.setattr(
+        websockets_events_api_module.websockets,
+        "connect",
+        AsyncMock(return_value=socket),
+    )
+
+    with pytest.raises(OSError, match="close failed"):
+        async with WebsocketsEventsAPI(rest_api=_FakeRestAPI()) as events_api:
+            assert events_api.connected
+
+    assert not events_api.connected
+    assert not events_api.running
+
+
+async def test_events_api_async_context_manager_can_be_reentered_with_fresh_tickets(
+    monkeypatch,
+):
+    sockets: list[FakeControlSocket] = []
+    connect_urls: list[str] = []
+
+    async def fake_ws_connect(url: str, **_kwargs):
+        connect_urls.append(url)
+        socket = FakeControlSocket()
+        sockets.append(socket)
+        return socket
+
+    monkeypatch.setattr(
+        websockets_events_api_module.websockets, "connect", fake_ws_connect
+    )
+    rest_api = _FakeRestAPI()
+    events_api = WebsocketsEventsAPI(rest_api=rest_api)
+
+    async with events_api as first:
+        assert first is events_api
+        assert events_api.connected
+
+    async with events_api as second:
+        assert second is events_api
+        assert events_api.connected
+
+    assert not events_api.connected
+    assert rest_api.issued_tickets == ["ticket-1", "ticket-2"]
+    assert [_ticket_in(url) for url in connect_urls] == ["ticket-1", "ticket-2"]
+    assert len(sockets) == 2
+    assert all(socket.closed for socket in sockets)
+
+
+async def test_events_api_async_context_manager_propagates_connect_failure(
+    fake_connect,
+):
+    fake_connect()
+    rest_api = _FakeRestAPI(error_to_raise=ClientConnectionError("connection refused"))
+    events_api = WebsocketsEventsAPI(rest_api=rest_api)
+
+    with pytest.raises(WebsocketsAPIFailedToObtainTicketError):
+        async with events_api:
+            raise AssertionError("unreachable")
+
+    assert not events_api.connected
+    assert not events_api.running
