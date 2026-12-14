@@ -43,15 +43,9 @@ def disable_rate_limiters() -> Iterator[None]:
 
 
 @pytest.fixture(scope="session")
-def logging_config() -> LoggingConfigModel:
-    consortium_root = pathlib.Path(__file__).parents[2]
-    log_file = str(
-        consortium_root
-        / "data"
-        / "server"
-        / "logs"
-        / "{time:YYYY-MM-DDTHH-mm-ss}.test.log"
-    )
+def logging_config(tmp_path_factory: pytest.TempPathFactory) -> LoggingConfigModel:
+    log_directory = tmp_path_factory.mktemp("api_server_logs")
+    log_file = str(log_directory / "{time:YYYY-MM-DDTHH-mm-ss}.test.log")
     return LoggingConfigModel(
         level="WARNING",
         log_file=log_file,
