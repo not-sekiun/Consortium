@@ -1596,3 +1596,102 @@ async def test_partial_exception_set_falls_back_to_the_generic_errors():
         await instance.start()
 
     assert not isinstance(fatal_exc_info.value, _WidgetsFrameworkError)
+
+
+# ---------------------------------------------------------------------------
+# Runtime error observer callbacks
+# ---------------------------------------------------------------------------
+
+
+async def test_runtime_errored_callback_runs_after_on_errored_with_errored_status(
+    runnable: _RecordingRunnable,
+):
+    observed: list[tuple[State, frmwrk_excs.RunnableRuntimeError, list[str]]] = []
+
+    def _callback(error: frmwrk_excs.RunnableRuntimeError) -> None:
+        observed.append((runnable.status.state, error, list(runnable.calls)))
+
+    runnable._add_on_runtime_errored_callback(_callback)
+    runnable.behaviours["on_running"] = _raises(
+        sig_excs.RunnableRuntimeError(message="lost connection", detail={"code": 7}),
+    )
+
+    await runnable.start()
+    await asyncio.wait_for(runnable.wait_until_stopped(), timeout=_TIMEOUT)
+
+    assert len(observed) == 1
+    state, error, calls_seen = observed[0]
+    assert state is State.ERRORED
+    assert error is runnable.status.error
+    assert calls_seen == ["on_started", "on_running", "on_errored"]
+
+
+async def test_runtime_errored_callback_runs_before_fatal_when_on_errored_raises(
+    runnable: _RecordingRunnable,
+):
+    observed: list[tuple[State, frmwrk_excs.RunnableRuntimeError]] = []
+
+    def _callback(error: frmwrk_excs.RunnableRuntimeError) -> None:
+        observed.append((runnable.status.state, error))
+
+    runnable._add_on_runtime_errored_callback(_callback)
+    runnable.behaviours["on_running"] = _raises(
+        sig_excs.RunnableRuntimeError(message="lost connection"),
+    )
+    runnable.behaviours["on_errored"] = _raises(RuntimeError("hook exploded"))
+
+    await runnable.start()
+    await asyncio.wait_for(runnable.wait_until_stopped(), timeout=_TIMEOUT)
+
+    assert len(observed) == 1
+    state, error = observed[0]
+    assert state is State.ERRORED
+    assert isinstance(error, frmwrk_excs.RunnableRuntimeError)
+    assert "lost connection" in error.message
+    assert runnable.status.state is State.FATAL
+
+
+async def test_runtime_errored_callback_failure_is_isolated(
+    runnable: _RecordingRunnable,
+):
+    received: list[frmwrk_excs.RunnableRuntimeError] = []
+
+    def _bad_callback(_error: frmwrk_excs.RunnableRuntimeError) -> None:
+        raise RuntimeError("observer exploded")
+
+    runnable._add_on_runtime_errored_callback(_bad_callback)
+    runnable._add_on_runtime_errored_callback(received.append)
+    runnable.behaviours["on_running"] = _raises(
+        sig_excs.RunnableRuntimeError(message="lost connection"),
+    )
+
+    await runnable.start()
+    await asyncio.wait_for(runnable.wait_until_stopped(), timeout=_TIMEOUT)
+
+    assert runnable.status.state is State.ERRORED
+    assert runnable.fatal_calls == []
+    assert received == [runnable.status.error]
+
+
+async def test_removed_and_fatal_runnables_do_not_invoke_runtime_errored_callbacks(
+    runnable: _RecordingRunnable,
+):
+    received: list[frmwrk_excs.RunnableRuntimeError] = []
+    runnable._add_on_runtime_errored_callback(received.append)
+    runnable._remove_on_runtime_errored_callback(received.append)
+    runnable.behaviours["on_running"] = _raises(
+        sig_excs.RunnableRuntimeError(message="lost connection"),
+    )
+
+    await runnable.start()
+    await asyncio.wait_for(runnable.wait_until_stopped(), timeout=_TIMEOUT)
+    assert received == []
+
+    # Re-registering and raising an unhandled exception goes FATAL, not ERRORED.
+    runnable._add_on_runtime_errored_callback(received.append)
+    runnable.behaviours["on_running"] = _raises(ValueError("unhandled"))
+
+    await runnable.start()
+    await asyncio.wait_for(runnable.wait_until_stopped(), timeout=_TIMEOUT)
+    assert runnable.status.state is State.FATAL
+    assert received == []

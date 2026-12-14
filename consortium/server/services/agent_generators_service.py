@@ -1,5 +1,7 @@
 import copy
+import functools
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from loguru import logger
@@ -8,9 +10,13 @@ from consortium.api.models.enums import EventType, State
 from consortium.framework._core.framework_exceptions.agent_generators_framework_exceptions import (
     AgentGeneratorAlreadyRunningError,
 )
+from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+    RunnableRuntimeError,
+)
 from consortium.framework._core.framework_exceptions.options_framework_exceptions import (
     OptionValueValidationError,
 )
+from consortium.framework._core.runnables import RunnableLifeCycle
 from consortium.framework.agents.base_agent_generator import BaseAgentGenerator
 from consortium.server.exceptions.service_exceptions.agent_generators_service_exceptions import (
     AgentGeneratorAlreadyExistsError,
@@ -37,6 +43,9 @@ class AgentGeneratorsService:
         self._agent_templates_service = agent_templates_service
         self._events_service = events_service
         self._agent_generators = {}
+        self._runtime_error_callbacks: dict[
+            str, Callable[[RunnableRuntimeError], None]
+        ] = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
@@ -51,6 +60,47 @@ class AgentGeneratorsService:
             f"agent_templates_service={self._agent_templates_service!r}"
             f")"
         )
+
+    def _handle_agent_generator_runtime_error(
+        self,
+        agent_generator: BaseAgentGenerator,
+        error: RunnableRuntimeError,
+    ) -> None:
+        run_async_background_task(
+            coroutine=self._events_service.trigger_event(
+                event_type=EventType.AGENT_GENERATOR_RUNTIME_ERRORED,
+                message=str(error),
+                data=agent_generator.to_json(),
+            )
+        )
+        self._logger.error("{}", error)
+        self._logger.debug("- {!r}", agent_generator)
+
+    def _attach_runtime_error_handler(
+        self,
+        agent_generator: BaseAgentGenerator,
+    ) -> None:
+        if not isinstance(agent_generator, RunnableLifeCycle):
+            return
+        callback = functools.partial(
+            self._handle_agent_generator_runtime_error,
+            agent_generator,
+        )
+        self._runtime_error_callbacks[str(agent_generator.agent_generator_id)] = (
+            callback
+        )
+        agent_generator._add_on_runtime_errored_callback(callback)
+
+    def _detach_runtime_error_handler(
+        self,
+        agent_generator: BaseAgentGenerator,
+    ) -> None:
+        callback = self._runtime_error_callbacks.pop(
+            str(agent_generator.agent_generator_id),
+            None,
+        )
+        if callback is not None and isinstance(agent_generator, RunnableLifeCycle):
+            agent_generator._remove_on_runtime_errored_callback(callback)
 
     @log_and_propagate_error_on_service_method
     def get_agent_generator_by_agent_generator_id(
@@ -163,6 +213,7 @@ class AgentGeneratorsService:
         self._agent_generators[str(agent_generator.agent_generator_id)] = (
             agent_generator
         )
+        self._attach_runtime_error_handler(agent_generator)
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
@@ -204,6 +255,7 @@ class AgentGeneratorsService:
         self._agent_generators[str(agent_generator.agent_generator_id)] = (
             agent_generator
         )
+        self._attach_runtime_error_handler(agent_generator)
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
@@ -251,6 +303,7 @@ class AgentGeneratorsService:
         removed_agent_generator = self._agent_generators.pop(
             str(agent_generator.agent_generator_id)
         )
+        self._detach_runtime_error_handler(removed_agent_generator)
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
@@ -457,7 +510,9 @@ class AgentGeneratorsService:
     ) -> None:
         """Starts an agent generator by its ID.
 
-        Emits an `AGENT_GENERATOR_STARTED` event after starting.
+        Emits an `AGENT_GENERATOR_STARTED` event after starting. If the agent generator
+        subsequently encounters a runtime error while running, an
+        `AGENT_GENERATOR_RUNTIME_ERRORED` event is emitted.
 
         Args:
             agent_generator_id: The ID of the agent generator to

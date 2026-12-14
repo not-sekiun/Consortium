@@ -7,9 +7,26 @@ import uuid
 import httpx2
 import pytest
 
-from consortium.api.models.enums import EventType
+from consortium.api.models.agent_generator_models import AgentGeneratorModel
+from consortium.api.models.enums import EventType, State
+from consortium.api.models.listener_models import ListenerModel
 from consortium.api.models.user_models import UserModel
 from consortium.api.models.websocket_ticket_models import WebsocketTicketModel
+from consortium.framework.agents import (
+    BaseAgentGenerator,
+    BaseAgentGeneratorBuildStep,
+    BaseAgentTemplate,
+    BaseAgentType,
+)
+from consortium.framework.listeners import (
+    BaseListener,
+    BaseListenerTemplate,
+    BaseListenerType,
+)
+from consortium.framework.signal_exceptions import (
+    AgentGeneratorBuildStepRuntimeError as SignalBuildStepRuntimeError,
+    ListenerRuntimeError as SignalListenerRuntimeError,
+)
 from consortium.server.services.websocket_tickets_service import (
     TICKET_TIME_TO_LIVE_SECONDS,
 )
@@ -477,3 +494,116 @@ async def test_disconnect_deregisters_event_handlers(ws, admin_client, services)
         message="post-disconnect trigger",
         data={},
     )
+
+
+async def test_listener_runtime_error_is_delivered_over_events_websocket(
+    ws, admin_client, services
+):
+    class _ErrListenerType(BaseListenerType):
+        name = f"ws_err_listener_type_{uuid.uuid4().hex[:8]}"
+
+    class _ErrListener(BaseListener):
+        async def on_running(self) -> None:
+            raise SignalListenerRuntimeError("listener boom", detail={"reason": "test"})
+
+    class _ErrListenerTemplate(BaseListenerTemplate):
+        label = f"consortium.listeners.ws_err_{uuid.uuid4().hex[:8]}"
+        name = "WS Error Listener"
+        description = "Test listener that errors at runtime."
+        version = "0.1.0"
+        compatible_framework_version = ">=0.1.0a1"
+        authors = {"test"}
+        listener = _ErrListener
+        listener_type = _ErrListenerType
+        options = set()
+
+        def resolve_listener_endpoint(self, parameters: dict) -> str:
+            return "http://127.0.0.1:9999"
+
+    template = _ErrListenerTemplate()
+    extension_services = services.to_extension_services()
+    template.listener_type = template.listener_type()
+    template.listener_type._services = extension_services
+    template._services = extension_services
+    listener = template.create_listener(name="ws-err-listener", parameters={})
+    services.listeners_service.add_listener(listener)
+
+    try:
+        await _open_with_ticket(ws, admin_client)
+        await _subscribe(ws, EventType.LISTENER_RUNTIME_ERRORED)
+
+        await services.listeners_service.start_listener_by_listener_id(
+            listener.listener_id
+        )
+        await asyncio.wait_for(listener.wait_until_stopped(), 5)
+        event_message = await asyncio.wait_for(ws.receive_json(), 5)
+    finally:
+        services.listeners_service.remove_listener_by_listener_id(listener.listener_id)
+
+    assert event_message["type"] == "event"
+    assert event_message["event_type"] == str(EventType.LISTENER_RUNTIME_ERRORED)
+    assert "listener boom" in event_message["message"]
+    model = ListenerModel.model_validate(event_message["data"])
+    assert str(model.listener_id) == str(listener.listener_id)
+    assert model.status.state is State.ERRORED
+    assert model.status.error is not None
+    assert model.status.error.code == "LISTENER_RUNTIME_ERROR"
+
+
+async def test_agent_generator_runtime_error_is_delivered_over_events_websocket(
+    ws, admin_client, services
+):
+    class _ErrBuildStep(BaseAgentGeneratorBuildStep):
+        name = "Failing Step"
+        description = "Fails at runtime."
+
+        async def build(self, parameters: dict) -> None:
+            raise SignalBuildStepRuntimeError("build step boom")
+
+    class _ErrAgentType(BaseAgentType):
+        name = f"ws_err_agent_type_{uuid.uuid4().hex[:8]}"
+        agent_capabilities = set()
+
+    class _ErrAgentGenerator(BaseAgentGenerator):
+        agent_generator_build_steps = [_ErrBuildStep]
+
+    class _ErrAgentTemplate(BaseAgentTemplate):
+        label = f"consortium.agents.ws_err_{uuid.uuid4().hex[:8]}"
+        name = "WS Error Agent"
+        description = "Test generator that errors at runtime."
+        version = "0.1.0"
+        compatible_framework_version = ">=0.1.0a1"
+        authors = {"test"}
+        agent_generator = _ErrAgentGenerator
+        agent_type = _ErrAgentType
+        compatible_listener_types = set()
+        options = set()
+
+    template = _ErrAgentTemplate()
+    template.agent_type = template.agent_type()
+    template._services = services.to_extension_services()
+    generator = template.create_agent_generator(name="ws-err-generator", parameters={})
+    services.agent_generators_service.add_agent_generator(generator)
+
+    try:
+        await _open_with_ticket(ws, admin_client)
+        await _subscribe(ws, EventType.AGENT_GENERATOR_RUNTIME_ERRORED)
+
+        await services.agent_generators_service.start_agent_generator_by_agent_generator_id(
+            generator.agent_generator_id
+        )
+        await asyncio.wait_for(generator.wait_until_stopped(), 5)
+        event_message = await asyncio.wait_for(ws.receive_json(), 5)
+    finally:
+        services.agent_generators_service.remove_agent_generator_by_agent_generator_id(
+            generator.agent_generator_id
+        )
+
+    assert event_message["type"] == "event"
+    assert event_message["event_type"] == str(EventType.AGENT_GENERATOR_RUNTIME_ERRORED)
+    assert "Failing Step" in event_message["message"]
+    model = AgentGeneratorModel.model_validate(event_message["data"])
+    assert str(model.agent_generator_id) == str(generator.agent_generator_id)
+    assert model.status.state is State.ERRORED
+    assert model.status.error is not None
+    assert model.status.error.code == "AGENT_GENERATOR_RUNTIME_ERROR"
