@@ -271,7 +271,7 @@ async def test_a_plugin_that_has_not_reached_running_yet_still_restores(
     # event while the plugin is still STARTED. Call the handler directly, since
     # emitting the event yields long enough for the plugin to reach RUNNING.
     assert plugin.status.state == State.STARTED
-    await plugin.restore()
+    await plugin._restore()
 
     create_item.assert_called_once()
 
@@ -577,7 +577,7 @@ async def test_a_restore_cut_short_keeps_the_file(tmp_path, file, monkeypatch):
     )
 
     with pytest.raises(asyncio.CancelledError):
-        await plugin.restore()
+        await plugin._restore()
     await _stop(services)
 
     # Only the first listener was restored; saving it alone would lose the second.
