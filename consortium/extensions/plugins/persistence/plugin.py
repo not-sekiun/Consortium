@@ -148,21 +148,21 @@ class Plugin(BasePlugin):
         self._kept_sections: dict[str, dict[str, list]] = {}
         events_service = self.services.events_service
         events_service.register_event_handler_to_event_type(
-            event_type=EventType.START_SERVER, event_handler=self.restore
+            event_type=EventType.START_SERVER, event_handler=self._restore
         )
         # The server emits this before it stops anything, so whether each listener is
         # running is still known.
         events_service.register_event_handler_to_event_type(
-            event_type=EventType.STOP_SERVER, event_handler=self.save
+            event_type=EventType.STOP_SERVER, event_handler=self._save
         )
 
     async def on_teardown(self) -> None:
         events_service = self.services.events_service
         events_service.deregister_event_handler_from_event_type(
-            event_type=EventType.START_SERVER, event_handler=self.restore
+            event_type=EventType.START_SERVER, event_handler=self._restore
         )
         events_service.deregister_event_handler_from_event_type(
-            event_type=EventType.STOP_SERVER, event_handler=self.save
+            event_type=EventType.STOP_SERVER, event_handler=self._save
         )
 
     async def on_running(self) -> None:
@@ -174,12 +174,7 @@ class Plugin(BasePlugin):
         # STARTED when the server emits an event right after loading it.
         return self.status.state in (State.STARTED, State.RUNNING)
 
-    async def restore(self, event: object = None) -> None:
-        """Creates the saved listeners and agent generators again.
-
-        Listeners that were running are started again. Every failure is logged rather
-        than raised, so the server always starts.
-        """
+    async def _restore(self, event: object = None) -> None:
         if not self._is_running():
             self.event_logger.info(
                 "The plugin is not running, so nothing was restored."
@@ -202,11 +197,7 @@ class Plugin(BasePlugin):
         self._kept_sections = kept_sections
         self._restore_finished = True
 
-    async def save(self, event: object = None) -> None:
-        """Writes every listener, whether it is running, and every agent generator.
-
-        A failure is logged rather than raised, and leaves the file as it was.
-        """
+    async def _save(self, event: object = None) -> None:
         if not self._is_running():
             self.event_logger.info(
                 "The plugin is not running, so nothing is saved. The file keeps what "
