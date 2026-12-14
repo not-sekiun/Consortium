@@ -9,6 +9,8 @@ import asyncio
 import json
 import urllib.parse
 from collections.abc import Awaitable, Callable
+from types import TracebackType
+from typing import Self, overload
 
 import websockets
 from aiohttp import ClientError
@@ -80,9 +82,43 @@ def _handshake_was_rejected(exception: InvalidHandshake | ConnectionClosed) -> b
 
 
 class WebsocketsEventsAPI:
-    def __init__(self, remote_host: str, remote_port: int):
+    @overload
+    def __init__(
+        self,
+        remote_host: str,
+        remote_port: int,
+        rest_api: RestAPI | None = None,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self,
+        remote_host: str | None = None,
+        remote_port: int | None = None,
+        *,
+        rest_api: RestAPI,
+    ) -> None: ...
+
+    def __init__(
+        self,
+        remote_host: str | None = None,
+        remote_port: int | None = None,
+        rest_api: RestAPI | None = None,
+    ) -> None:
+        if rest_api is not None:
+            if remote_host is None:
+                remote_host = rest_api.remote_host
+            if remote_port is None:
+                remote_port = rest_api.remote_port
+        if remote_host is None or remote_port is None:
+            raise TypeError(
+                "WebsocketsEventsAPI requires either (remote_host, remote_port) "
+                "or rest_api."
+            )
+
         self.remote_host = remote_host
         self.remote_port = remote_port
+        self._rest_api = rest_api
 
         self.connected = False
         self.running = False
@@ -107,6 +143,26 @@ class WebsocketsEventsAPI:
     def __str__(self):
         return f"Client Websockets Events API ({self.remote_host}:{self.remote_port})"
 
+    async def __aenter__(self) -> Self:
+        await self.connect()
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
+        try:
+            await self.disconnect()
+        except Exception as cleanup_error:
+            if exc_val is not None:
+                exc_val.add_note(
+                    f"Websockets events API disconnect also failed: {cleanup_error}"
+                )
+                return
+            raise
+
     # The REST API object is taken rather than a credential because the handshake's
     # credential is a ticket, and a ticket is single use: it authenticates exactly one
     # handshake and is spent the moment the server redeems it. Minting it here, from the
@@ -116,9 +172,15 @@ class WebsocketsEventsAPI:
     # the server restarts) that reused it would be refused by the server, which presents as
     # an intermittent server side fault rather than as the client error it is. The ticket
     # below is therefore a local and never an attribute: there is nothing to reuse.
-    async def connect(self, rest_api: RestAPI) -> None:
+    async def connect(self, rest_api: RestAPI | None = None) -> None:
         if self.connected:
             raise WebsocketsAPIAlreadyConnectedError
+        resolved_rest_api = rest_api if rest_api is not None else self._rest_api
+        if resolved_rest_api is None:
+            raise ValueError(
+                "A RestAPI instance must be provided to WebsocketsEventsAPI(...) "
+                "or passed to connect(rest_api=...)."
+            )
         # A connection that failed is marked disconnected but keeps its socket, tasks
         # and handlers until close(). Dispose of them first: the old dispatcher would
         # race the new one for the queue, and the old handlers would keep their event
@@ -131,7 +193,7 @@ class WebsocketsEventsAPI:
             except OSError:
                 pass
 
-        ticket = await self._issue_ticket(rest_api=rest_api)
+        ticket = await self._issue_ticket(rest_api=resolved_rest_api)
         query_string = urllib.parse.urlencode({_TICKET_QUERY_PARAMETER: ticket})
 
         try:

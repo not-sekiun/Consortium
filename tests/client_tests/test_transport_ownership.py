@@ -132,6 +132,101 @@ async def test_a_closed_rest_api_reconnects_on_a_fresh_http_session(fake_server)
     assert second.headers == {"Authorization": f"Bearer {api.json_web_token}"}
 
 
+async def test_rest_api_async_context_manager_connects_and_disconnects(fake_server):
+    async with _rest_api() as api:
+        assert api.logged_in
+        await api.get_all_assets()
+        assert fake_server.calls("GET", "/assets/all", user="operator") == 1
+
+    assert not api.logged_in
+    assert api.json_web_token is None
+    assert fake_server.calls("POST", "/logout", user="operator") == 1
+    (http_session,) = fake_server.http_sessions
+    assert http_session.closed
+    assert http_session.headers == {}
+
+
+@pytest.mark.parametrize("error_type", [RuntimeError, asyncio.CancelledError])
+async def test_rest_api_async_context_manager_disconnects_on_body_error(
+    fake_server, error_type
+):
+    cause = error_type("boom")
+    with pytest.raises(error_type) as raised:
+        async with _rest_api() as api:
+            raise cause
+
+    assert raised.value is cause
+    assert not api.logged_in
+    assert fake_server.calls("POST", "/logout", user="operator") == 1
+    (http_session,) = fake_server.http_sessions
+    assert http_session.closed
+
+
+@pytest.mark.parametrize("error_type", [RuntimeError, asyncio.CancelledError])
+async def test_rest_api_async_context_manager_preserves_body_error_if_logout_fails(
+    fake_server, error_type
+):
+    fake_server.fail("POST", "/logout", 503, "UNAVAILABLE", "Try later")
+    cause = error_type("boom")
+
+    with pytest.raises(error_type) as raised:
+        async with _rest_api() as api:
+            raise cause
+
+    assert raised.value is cause
+    assert any("Try later" in note for note in getattr(raised.value, "__notes__", ()))
+    assert not api.logged_in
+    (http_session,) = fake_server.http_sessions
+    assert http_session.closed
+
+
+async def test_rest_api_async_context_manager_raises_logout_error_on_normal_exit(
+    fake_server,
+):
+    fake_server.fail("POST", "/logout", 503, "UNAVAILABLE", "Try later")
+
+    with pytest.raises(RestAPIOperationError) as raised:
+        async with _rest_api() as api:
+            assert api.logged_in
+
+    assert raised.value.status_code == 503
+    assert not api.logged_in
+    (http_session,) = fake_server.http_sessions
+    assert http_session.closed
+
+
+async def test_rest_api_async_context_manager_cleans_up_on_failed_login(fake_server):
+    fake_server.respond("POST", "/login", 401)
+    api = _rest_api()
+
+    with pytest.raises(InvalidRestAPICredentialsError):
+        async with api:
+            raise AssertionError("unreachable")
+
+    assert not api.logged_in
+    assert fake_server.calls("POST", "/logout") == 0
+    (http_session,) = fake_server.http_sessions
+    assert http_session.closed
+
+
+async def test_rest_api_async_context_manager_can_be_reentered(fake_server):
+    api = _rest_api()
+
+    async with api as first:
+        assert first is api
+        assert api.logged_in
+
+    async with api as second:
+        assert second is api
+        assert api.logged_in
+
+    assert not api.logged_in
+    assert fake_server.calls("POST", "/login") == 2
+    assert fake_server.calls("POST", "/logout") == 2
+    assert len(fake_server.http_sessions) == 2
+    assert all(session.closed for session in fake_server.http_sessions)
+
+
 @pytest.mark.parametrize(
     ("kind", "path"),
     [

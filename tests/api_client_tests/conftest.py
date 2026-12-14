@@ -43,17 +43,13 @@ async def server_port(app) -> AsyncIterator[int]:  # noqa: F811
 
 @contextlib.asynccontextmanager
 async def rest_api_as(port: int, username: str) -> AsyncIterator[RestAPI]:
-    rest_api = RestAPI(
+    async with RestAPI(
         username=username,
         password=SecretStr(username),
         remote_host="127.0.0.1",
         remote_port=port,
-    )
-    await rest_api.connect()
-    try:
+    ) as rest_api:
         yield rest_api
-    finally:
-        await rest_api.disconnect()
 
 
 @pytest.fixture

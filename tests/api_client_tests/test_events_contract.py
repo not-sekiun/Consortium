@@ -2,6 +2,7 @@ import asyncio
 import io
 
 import pytest
+from pydantic import SecretStr
 
 from consortium.api.events import WebsocketsEventsAPI
 from consortium.api.exceptions import ServerWebsocketsAPIErrorResponseError
@@ -13,13 +14,9 @@ pytestmark = pytest.mark.anyio
 
 
 @pytest.fixture
-async def events_api(admin_api: RestAPI, server_port):
-    api = WebsocketsEventsAPI(remote_host="127.0.0.1", remote_port=server_port)
-    await api.connect(rest_api=admin_api)
-    try:
+async def events_api(admin_api: RestAPI):
+    async with WebsocketsEventsAPI(rest_api=admin_api) as api:
         yield api
-    finally:
-        await api.close()
 
 
 async def test_event_listings_are_event_types(events_api: WebsocketsEventsAPI):
@@ -56,3 +53,40 @@ async def test_subscribed_handlers_receive_event_models(
 async def test_an_error_response_raises(events_api: WebsocketsEventsAPI):
     with pytest.raises(ServerWebsocketsAPIErrorResponseError, match="INVALID_EVENT"):
         await events_api.subscribe_to_event("NOT_AN_EVENT", lambda message: None)
+
+
+async def test_combined_async_context_managers_connect_and_disconnect(server_port):
+    async with (
+        RestAPI(
+            username="admin",
+            password=SecretStr("admin"),
+            remote_host="127.0.0.1",
+            remote_port=server_port,
+        ) as rest_api,
+        WebsocketsEventsAPI(rest_api=rest_api) as events_api,
+    ):
+        assert rest_api.logged_in
+        assert events_api.connected
+        assert set(await events_api.get_all_events()) == set(EventType)
+
+    assert not events_api.connected
+    assert not rest_api.logged_in
+
+
+async def test_combined_async_context_managers_disconnect_on_error(server_port):
+    with pytest.raises(RuntimeError, match="boom"):
+        async with (
+            RestAPI(
+                username="admin",
+                password=SecretStr("admin"),
+                remote_host="127.0.0.1",
+                remote_port=server_port,
+            ) as rest_api,
+            WebsocketsEventsAPI(rest_api=rest_api) as events_api,
+        ):
+            assert rest_api.logged_in
+            assert events_api.connected
+            raise RuntimeError("boom")
+
+    assert not events_api.connected
+    assert not rest_api.logged_in

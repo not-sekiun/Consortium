@@ -9,7 +9,8 @@ import functools
 import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import IO, Any, Literal, NoReturn
+from types import TracebackType
+from typing import IO, Any, Literal, NoReturn, Self
 
 import aiohttp
 from loguru import logger
@@ -116,6 +117,24 @@ class RestAPI:
             f"remote_port={self.remote_port!r}"
             f")"
         )
+
+    async def __aenter__(self) -> Self:
+        await self.connect()
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
+        try:
+            await self.disconnect()
+        except Exception as cleanup_error:
+            if exc_val is not None:
+                exc_val.add_note(f"REST API disconnect also failed: {cleanup_error}")
+                return
+            raise
 
     async def connect(self) -> None:
         if self.logged_in:
