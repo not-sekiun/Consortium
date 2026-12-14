@@ -79,8 +79,7 @@ def c2(extension_directory):
 
     paths_service = make_mock_paths_service(
         consortium_root=extension_directory.parent,
-        agents_directory=extension_directory,
-        listeners_directory=extension_directory,
+        extensions_directory=extension_directory,
     )
     extension_services = SimpleNamespace()
     agent_kind = AgentProfileKind()

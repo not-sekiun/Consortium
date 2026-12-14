@@ -71,10 +71,10 @@ def make_app_service() -> AppService:
 
 
 # A per-kind service wired the way `build_server_services` wires it: one registry, an
-# extensions service over it that loads from `extensions_directory` (the plugins or event
-# hooks directory of `paths_service` when it is not given), and the per-kind service as a
-# view over the registry. The per-kind service does not load anything, so a test loads
-# through `extensions` with the `kind`.
+# extensions service over it that loads from `extensions_directory` (that of
+# `paths_service` when it is not given), and the per-kind service as a view over the
+# registry. The per-kind service does not load anything, so a test loads through
+# `extensions` with the `kind`.
 @dataclass
 class KindServices[ServiceT]:
     service: ServiceT
@@ -101,7 +101,7 @@ def build_plugins_service(
         release_service=release_service,
         paths_service=paths_service,
         get_extension_services=extension_services,
-        extensions_directory=extensions_directory or paths_service.plugins_directory,
+        extensions_directory=extensions_directory or paths_service.extensions_directory,
     )
     return KindServices(
         service=PluginsService(extension_registry=registry, plugin_kind=kind),
@@ -126,7 +126,7 @@ def build_event_hooks_service(
         paths_service=paths_service,
         get_extension_services=extension_services,
         extensions_directory=(
-            extensions_directory or paths_service.event_hooks_directory
+            extensions_directory or paths_service.extensions_directory
         ),
     )
     return KindServices(

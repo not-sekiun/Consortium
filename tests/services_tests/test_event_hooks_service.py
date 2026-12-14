@@ -37,7 +37,7 @@ def _event_hooks_service(
         events_service=EventsService(),
         release_service=release_service,
         paths_service=make_mock_paths_service(
-            event_hooks_directory=event_hooks_directory,
+            extensions_directory=event_hooks_directory,
             consortium_root=consortium_root,
         ),
         extension_services=MagicMock(),
