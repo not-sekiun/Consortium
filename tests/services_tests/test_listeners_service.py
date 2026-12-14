@@ -1,0 +1,228 @@
+import asyncio
+import uuid
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+from consortium.api.models.enums import EventType, State
+from consortium.api.models.listener_models import ListenerModel
+from consortium.framework.listeners import (
+    BaseListener,
+    BaseListenerTemplate,
+    BaseListenerType,
+)
+from consortium.framework.signal_exceptions import (
+    ListenerRuntimeError as SignalListenerRuntimeError,
+)
+from consortium.server.services.listeners_service import ListenersService
+from tests.services_tests.conftest import (
+    RecordingEventsService,
+    flush_background_tasks,
+)
+
+pytestmark = pytest.mark.anyio
+
+
+class _ListenerType(BaseListenerType):
+    name = "runtime_error_listener_type"
+
+
+class _RuntimeErrorListener(BaseListener):
+    async def on_running(self) -> None:
+        raise SignalListenerRuntimeError(
+            message="Socket bind failed.",
+            detail={"port": 8080},
+        )
+
+
+class _CustomOnErroredListener(_RuntimeErrorListener):
+    """Overrides `on_errored` without calling `super().on_errored(error)`."""
+
+    async def on_errored(self, error) -> None:
+        self.environment.custom_on_errored_called = True
+
+
+class _FailingOnErroredListener(_RuntimeErrorListener):
+    """Raises an unhandled exception from `on_errored`."""
+
+    async def on_errored(self, error) -> None:
+        raise RuntimeError("on_errored crashed")
+
+
+class _FatalListener(BaseListener):
+    async def on_running(self) -> None:
+        raise ValueError("unhandled crash")
+
+
+class _ListenerTemplate(BaseListenerTemplate):
+    label = "consortium.listeners.runtime_error_test"
+    name = "Runtime Error Test Listener"
+    description = "Template for testing LISTENER_RUNTIME_ERRORED events."
+    version = "0.1.0"
+    compatible_framework_version = ">=0.1.0a1"
+    authors = {"test"}
+    listener = _RuntimeErrorListener
+    listener_type = _ListenerType
+    options = set()
+
+    def resolve_listener_endpoint(self, parameters: dict) -> str:
+        return "http://127.0.0.1:8080"
+
+
+class _CustomOnErroredTemplate(_ListenerTemplate):
+    label = "consortium.listeners.custom_on_errored_test"
+    listener = _CustomOnErroredListener
+
+
+class _FailingOnErroredTemplate(_ListenerTemplate):
+    label = "consortium.listeners.failing_on_errored_test"
+    listener = _FailingOnErroredListener
+
+
+class _FatalTemplate(_ListenerTemplate):
+    label = "consortium.listeners.fatal_test"
+    listener = _FatalListener
+
+
+def _make_template(template_cls: type[BaseListenerTemplate]) -> BaseListenerTemplate:
+    template = template_cls()
+    template.listener_type = template.listener_type()
+    agents_service = MagicMock()
+    agents_service.get_all_agents.return_value = []
+    c2_types_service = MagicMock()
+    c2_types_service.get_compatible_agent_type_names.return_value = set()
+    services = SimpleNamespace(
+        agents_service=agents_service,
+        c2_types_service=c2_types_service,
+    )
+    template._services = services
+    template.listener_type._services = services
+    return template
+
+
+def _make_service(
+    template: BaseListenerTemplate,
+) -> tuple[ListenersService, RecordingEventsService]:
+    templates_service = MagicMock(
+        spec=["get_listener_template_by_listener_template_id"]
+    )
+    templates_service.get_listener_template_by_listener_template_id.return_value = (
+        template
+    )
+    events_service = RecordingEventsService()
+    return (
+        ListenersService(
+            listener_templates_service=templates_service,
+            events_service=events_service,
+        ),
+        events_service,
+    )
+
+
+async def test_listener_runtime_error_emits_event_with_errored_payload():
+    template = _make_template(_ListenerTemplate)
+    service, events_service = _make_service(template)
+
+    listener = service.create_listener_from_listener_template_by_listener_template_id(
+        listener_template_id=uuid.uuid4(),
+        parameters={},
+        name="err-listener",
+    )
+    await service.start_listener_by_listener_id(listener.listener_id)
+    await asyncio.wait_for(listener.wait_until_stopped(), timeout=5)
+    await flush_background_tasks()
+
+    assert listener.status.state is State.ERRORED
+    errored_events = events_service.events_of_type(EventType.LISTENER_RUNTIME_ERRORED)
+    assert len(errored_events) == 1
+    event = errored_events[0]
+    assert "Socket bind failed." in event.message
+    model = ListenerModel.model_validate(event.data)
+    assert str(model.listener_id) == str(listener.listener_id)
+    assert model.status.state is State.ERRORED
+    assert model.status.error is not None
+    assert model.status.error.code == "LISTENER_RUNTIME_ERROR"
+    assert model.status.error.detail == {"port": 8080}
+    assert any(
+        entry.event_type == "FAILURE" and "Socket bind failed." in entry.message
+        for entry in model.event_log.entries
+    )
+
+
+async def test_listener_runtime_error_event_fires_when_on_errored_is_overridden():
+    template = _make_template(_CustomOnErroredTemplate)
+    service, events_service = _make_service(template)
+
+    listener = service.create_listener_from_listener_template_by_listener_template_id(
+        listener_template_id=uuid.uuid4(),
+        parameters={},
+    )
+    await service.start_listener_by_listener_id(listener.listener_id)
+    await asyncio.wait_for(listener.wait_until_stopped(), timeout=5)
+    await flush_background_tasks()
+
+    assert listener.environment.custom_on_errored_called is True
+    errored_events = events_service.events_of_type(EventType.LISTENER_RUNTIME_ERRORED)
+    assert len(errored_events) == 1
+    model = ListenerModel.model_validate(errored_events[0].data)
+    assert model.status.state is State.ERRORED
+
+
+async def test_listener_runtime_error_event_fires_with_errored_state_even_if_on_errored_crashes():
+    template = _make_template(_FailingOnErroredTemplate)
+    service, events_service = _make_service(template)
+
+    listener = service.create_listener_from_listener_template_by_listener_template_id(
+        listener_template_id=uuid.uuid4(),
+        parameters={},
+    )
+    await service.start_listener_by_listener_id(listener.listener_id)
+    await asyncio.wait_for(listener.wait_until_stopped(), timeout=5)
+    await flush_background_tasks()
+
+    assert listener.status.state is State.FATAL
+    errored_events = events_service.events_of_type(EventType.LISTENER_RUNTIME_ERRORED)
+    assert len(errored_events) == 1
+    model = ListenerModel.model_validate(errored_events[0].data)
+    assert model.status.state is State.ERRORED
+    assert model.status.error is not None
+    assert model.status.error.code == "LISTENER_RUNTIME_ERROR"
+
+
+async def test_added_listener_emits_runtime_error_on_repeated_runs_until_removed():
+    template = _make_template(_ListenerTemplate)
+    service, events_service = _make_service(template)
+    listener = template.create_listener(parameters={})
+    service.add_listener(listener)
+
+    for expected_count in (1, 2):
+        await service.start_listener_by_listener_id(listener.listener_id)
+        await asyncio.wait_for(listener.wait_until_stopped(), timeout=5)
+        await flush_background_tasks()
+        assert (
+            len(events_service.events_of_type(EventType.LISTENER_RUNTIME_ERRORED))
+            == expected_count
+        )
+
+    service.remove_listener_by_listener_id(listener.listener_id)
+    await listener.start()
+    await asyncio.wait_for(listener.wait_until_stopped(), timeout=5)
+    await flush_background_tasks()
+    assert len(events_service.events_of_type(EventType.LISTENER_RUNTIME_ERRORED)) == 2
+
+
+async def test_unhandled_listener_exception_does_not_emit_runtime_errored_event():
+    template = _make_template(_FatalTemplate)
+    service, events_service = _make_service(template)
+
+    listener = service.create_listener_from_listener_template_by_listener_template_id(
+        listener_template_id=uuid.uuid4(),
+        parameters={},
+    )
+    await service.start_listener_by_listener_id(listener.listener_id)
+    await asyncio.wait_for(listener.wait_until_stopped(), timeout=5)
+    await flush_background_tasks()
+
+    assert listener.status.state is State.FATAL
+    assert events_service.events_of_type(EventType.LISTENER_RUNTIME_ERRORED) == []

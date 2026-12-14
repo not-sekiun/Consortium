@@ -1,7 +1,10 @@
 import abc
 import asyncio
 import enum
+from collections.abc import Callable
 from dataclasses import dataclass
+
+from loguru import logger
 
 from consortium.api.models.enums import State
 from consortium.framework._core.framework_exceptions import (
@@ -99,6 +102,13 @@ class RunnableLifeCycle(abc.ABC):
         # and rolled back. wait_until_started() blocks on this so a failed start cannot
         # leave a waiter spinning on the ambiguous INITIALIZED state.
         self._start_concluded = asyncio.Event()
+        # Internal framework observers notified when a runtime error transitions this
+        # runnable to ERRORED. Registered by owning services (e.g. ListenersService,
+        # AgentGeneratorsService) so server events fire even when a subclass overrides
+        # `on_errored()` without calling `super()`.
+        self._on_runtime_errored_callbacks: list[
+            Callable[[frmwrk_excs.RunnableRuntimeError], None]
+        ] = []
 
     @abc.abstractmethod
     async def on_started(self) -> None: ...
@@ -414,6 +424,42 @@ class RunnableLifeCycle(abc.ABC):
         self.stop_event.clear()
         self._runtime_loop_task = None
 
+    def _add_on_runtime_errored_callback(
+        self,
+        callback: Callable[[frmwrk_excs.RunnableRuntimeError], None],
+    ) -> None:
+        """Framework hook: register a callback invoked when the runnable errors at runtime."""
+        if callback not in self._on_runtime_errored_callbacks:
+            self._on_runtime_errored_callbacks.append(callback)
+
+    def _remove_on_runtime_errored_callback(
+        self,
+        callback: Callable[[frmwrk_excs.RunnableRuntimeError], None],
+    ) -> None:
+        """Framework hook: unregister a previously registered runtime-error callback."""
+        try:
+            self._on_runtime_errored_callbacks.remove(callback)
+        except ValueError:
+            pass
+
+    def _notify_runtime_errored(
+        self,
+        error: frmwrk_excs.RunnableRuntimeError,
+    ) -> None:
+        # Snapshot the list so a callback that removes itself cannot shift iteration.
+        # Isolate callback failures so a broken observer never corrupts the runnable's
+        # ERRORED state or escapes the runtime loop task.
+        for callback in tuple(self._on_runtime_errored_callbacks):
+            try:
+                callback(error)
+            except Exception as exc:
+                getattr(self, "logger", logger).opt(exception=exc).error(
+                    "Runtime error callback failed for {}: {}: {}",
+                    self,
+                    type(exc).__name__,
+                    exc,
+                )
+
     def _construct_runnable_runtime_error_from_framework_runtime_error(
         self,
         error: sig_excs.RunnableRuntimeError,
@@ -504,12 +550,18 @@ class RunnableLifeCycle(abc.ABC):
             try:
                 await self.on_errored(error=runnable_runtime_error)
             except asyncio.CancelledError:
+                self._notify_runtime_errored(error=runnable_runtime_error)
                 raise
             except Exception as hook_exc:
+                # Notify before transitioning to FATAL so observers capture the ERRORED
+                # status and runtime error that originally occurred.
+                self._notify_runtime_errored(error=runnable_runtime_error)
                 await self._transition_to_fatal_and_notify(
                     exc=hook_exc,
                     phase=RunnableLifeCyclePhase.ERROR,
                 )
+            else:
+                self._notify_runtime_errored(error=runnable_runtime_error)
         except Exception as unhandled_exc:
             await self._transition_to_fatal_and_notify(
                 exc=unhandled_exc,

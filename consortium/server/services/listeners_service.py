@@ -1,16 +1,22 @@
 import copy
+import functools
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from loguru import logger
 
 from consortium.api.models.enums import EventType, State
+from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+    RunnableRuntimeError,
+)
 from consortium.framework._core.framework_exceptions.listeners_framework_exceptions import (
     ListenerAlreadyRunningError,
 )
 from consortium.framework._core.framework_exceptions.options_framework_exceptions import (
     OptionValueValidationError,
 )
+from consortium.framework._core.runnables import RunnableLifeCycle
 from consortium.framework.listeners.base_listener import BaseListener
 from consortium.server.exceptions.service_exceptions.listeners_service_exceptions import (
     InvalidListenerParameterNameError,
@@ -39,6 +45,9 @@ class ListenersService:
         self._listener_templates_service = listener_templates_service
         self._events_service = events_service
         self._listeners = {}
+        self._runtime_error_callbacks: dict[
+            str, Callable[[RunnableRuntimeError], None]
+        ] = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
@@ -53,6 +62,33 @@ class ListenersService:
             f"listener_templates_service={self._listener_templates_service!r}"
             f")"
         )
+
+    def _handle_listener_runtime_error(
+        self,
+        listener: BaseListener,
+        error: RunnableRuntimeError,
+    ) -> None:
+        run_async_background_task(
+            coroutine=self._events_service.trigger_event(
+                event_type=EventType.LISTENER_RUNTIME_ERRORED,
+                message=str(error),
+                data=listener.to_json(),
+            )
+        )
+        self._logger.error("{}", error)
+        self._logger.debug("- {!r}", listener)
+
+    def _attach_runtime_error_handler(self, listener: BaseListener) -> None:
+        if not isinstance(listener, RunnableLifeCycle):
+            return
+        callback = functools.partial(self._handle_listener_runtime_error, listener)
+        self._runtime_error_callbacks[str(listener.listener_id)] = callback
+        listener._add_on_runtime_errored_callback(callback)
+
+    def _detach_runtime_error_handler(self, listener: BaseListener) -> None:
+        callback = self._runtime_error_callbacks.pop(str(listener.listener_id), None)
+        if callback is not None and isinstance(listener, RunnableLifeCycle):
+            listener._remove_on_runtime_errored_callback(callback)
 
     @log_and_propagate_error_on_service_method
     def get_listener_by_listener_id(self, listener_id: str | uuid.UUID) -> BaseListener:
@@ -139,6 +175,7 @@ class ListenersService:
             parameters=parameters,
         )
         self._listeners[str(listener.listener_id)] = listener
+        self._attach_runtime_error_handler(listener)
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
                 event_type=EventType.LISTENER_CREATED,
@@ -178,6 +215,7 @@ class ListenersService:
             )
         )
         self._listeners[str(listener.listener_id)] = listener
+        self._attach_runtime_error_handler(listener)
 
     @log_and_propagate_error_on_service_method
     def remove_listener_by_listener_id(self, listener_id: str | uuid.UUID) -> None:
@@ -199,6 +237,7 @@ class ListenersService:
             )
 
         removed_listener = self._listeners.pop(str(listener.listener_id))
+        self._detach_runtime_error_handler(removed_listener)
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
                 event_type=EventType.LISTENER_REMOVED,
@@ -388,7 +427,9 @@ class ListenersService:
     ) -> BaseListener:
         """Starts a registered listener by its ID.
 
-        Emits a `LISTENER_STARTED` event after starting.
+        Emits a `LISTENER_STARTED` event after starting. If the listener subsequently
+        encounters a runtime error while running, a `LISTENER_RUNTIME_ERRORED` event is
+        emitted.
 
         Args:
             listener_id: The ID of the listener to start.

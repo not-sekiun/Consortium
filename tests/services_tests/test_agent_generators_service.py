@@ -1,14 +1,29 @@
+import asyncio
 import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
+from consortium.api.models.agent_generator_models import AgentGeneratorModel
+from consortium.api.models.enums import EventType, State
+from consortium.framework.agents import (
+    BaseAgentGenerator,
+    BaseAgentGeneratorBuildStep,
+    BaseAgentTemplate,
+    BaseAgentType,
+)
+from consortium.framework.signal_exceptions import (
+    AgentGeneratorBuildStepRuntimeError as SignalBuildStepRuntimeError,
+)
 from consortium.server.exceptions.service_exceptions.agent_generators_service_exceptions import (
     AgentGeneratorAlreadyExistsError,
 )
 from consortium.server.services.agent_generators_service import AgentGeneratorsService
-from tests.services_tests.conftest import RecordingEventsService
+from tests.services_tests.conftest import (
+    RecordingEventsService,
+    flush_background_tasks,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -71,3 +86,219 @@ async def test_creating_a_generator_with_a_live_id_is_refused(service, templates
         _create(service)
 
     assert service.get_all_agent_generators() == [existing]
+
+
+class _RuntimeErrorBuildStep(BaseAgentGeneratorBuildStep):
+    name = "Compile"
+    description = "Fails with a build-step runtime signal error."
+
+    async def build(self, parameters: dict) -> None:
+        raise SignalBuildStepRuntimeError(
+            message="Compiler exited with status 1.",
+            detail={"exit_code": 1},
+        )
+
+
+class _FatalBuildStep(BaseAgentGeneratorBuildStep):
+    name = "Package"
+    description = "Fails with an unhandled exception."
+
+    async def build(self, parameters: dict) -> None:
+        raise ValueError("unexpected packaging failure")
+
+
+class _AgentType(BaseAgentType):
+    name = "runtime_error_agent_type"
+    agent_capabilities = set()
+
+
+class _ErroredGenerator(BaseAgentGenerator):
+    agent_generator_build_steps = [_RuntimeErrorBuildStep]
+
+
+class _FatalBuildStepGenerator(BaseAgentGenerator):
+    agent_generator_build_steps = [_FatalBuildStep]
+
+
+class _CustomOnErroredGenerator(_ErroredGenerator):
+    """Overrides `on_errored` without calling `super().on_errored(error)`."""
+
+    async def on_errored(self, error) -> None:
+        self.environment.custom_on_errored_called = True
+
+
+class _FailingOnErroredGenerator(_ErroredGenerator):
+    """Raises an unhandled exception from `on_errored`."""
+
+    async def on_errored(self, error) -> None:
+        raise RuntimeError("on_errored crashed")
+
+
+class _AgentTemplate(BaseAgentTemplate):
+    label = "consortium.agents.runtime_error_test"
+    name = "Runtime Error Test Agent"
+    description = "Template for testing AGENT_GENERATOR_RUNTIME_ERRORED events."
+    version = "0.1.0"
+    compatible_framework_version = ">=0.1.0a1"
+    authors = {"test"}
+    agent_generator = _ErroredGenerator
+    agent_type = _AgentType
+    compatible_listener_types = set()
+    options = set()
+
+
+class _FatalBuildStepAgentTemplate(_AgentTemplate):
+    label = "consortium.agents.fatal_step_runtime_error_test"
+    agent_generator = _FatalBuildStepGenerator
+
+
+class _CustomOnErroredAgentTemplate(_AgentTemplate):
+    label = "consortium.agents.custom_on_errored_test"
+    agent_generator = _CustomOnErroredGenerator
+
+
+class _FailingOnErroredAgentTemplate(_AgentTemplate):
+    label = "consortium.agents.failing_on_errored_test"
+    agent_generator = _FailingOnErroredGenerator
+
+
+def _make_agent_template(
+    template_cls: type[BaseAgentTemplate],
+) -> BaseAgentTemplate:
+    template = template_cls()
+    template.agent_type = template.agent_type()
+    template._services = SimpleNamespace(payloads_service=MagicMock())
+    return template
+
+
+def _make_generator_service(
+    template: BaseAgentTemplate,
+) -> tuple[AgentGeneratorsService, RecordingEventsService]:
+    templates_service = MagicMock(spec=["get_agent_template_by_agent_template_id"])
+    templates_service.get_agent_template_by_agent_template_id.return_value = template
+    events_service = RecordingEventsService()
+    return (
+        AgentGeneratorsService(
+            agent_templates_service=templates_service,
+            events_service=events_service,
+        ),
+        events_service,
+    )
+
+
+@pytest.mark.parametrize(
+    ("template_cls", "expected_step_name"),
+    [
+        (_AgentTemplate, "Compile"),
+        (_FatalBuildStepAgentTemplate, "Package"),
+    ],
+)
+async def test_agent_generator_runtime_error_emits_event_once_with_errored_payload(
+    template_cls, expected_step_name
+):
+    template = _make_agent_template(template_cls)
+    service, events_service = _make_generator_service(template)
+
+    generator = service.create_agent_generator_from_agent_template_by_agent_template_id(
+        agent_template_id=uuid.uuid4(),
+        parameters={},
+        name="err-generator",
+    )
+    await service.start_agent_generator_by_agent_generator_id(
+        generator.agent_generator_id
+    )
+    await asyncio.wait_for(generator.wait_until_stopped(), timeout=5)
+    await flush_background_tasks()
+
+    assert generator.status.state is State.ERRORED
+    errored_events = events_service.events_of_type(
+        EventType.AGENT_GENERATOR_RUNTIME_ERRORED
+    )
+    assert len(errored_events) == 1
+    event = errored_events[0]
+    assert expected_step_name in event.message
+    model = AgentGeneratorModel.model_validate(event.data)
+    assert str(model.agent_generator_id) == str(generator.agent_generator_id)
+    assert model.status.state is State.ERRORED
+    assert model.status.error is not None
+    assert model.status.error.code == "AGENT_GENERATOR_RUNTIME_ERROR"
+    assert model.status.error.detail == {
+        "errored_agent_generator_build_steps": [expected_step_name]
+    }
+
+
+async def test_agent_generator_runtime_error_event_fires_when_on_errored_is_overridden():
+    template = _make_agent_template(_CustomOnErroredAgentTemplate)
+    service, events_service = _make_generator_service(template)
+
+    generator = service.create_agent_generator_from_agent_template_by_agent_template_id(
+        agent_template_id=uuid.uuid4(),
+        parameters={},
+    )
+    await service.start_agent_generator_by_agent_generator_id(
+        generator.agent_generator_id
+    )
+    await asyncio.wait_for(generator.wait_until_stopped(), timeout=5)
+    await flush_background_tasks()
+
+    assert generator.environment.custom_on_errored_called is True
+    errored_events = events_service.events_of_type(
+        EventType.AGENT_GENERATOR_RUNTIME_ERRORED
+    )
+    assert len(errored_events) == 1
+    model = AgentGeneratorModel.model_validate(errored_events[0].data)
+    assert model.status.state is State.ERRORED
+
+
+async def test_agent_generator_runtime_error_event_fires_even_if_on_errored_crashes():
+    template = _make_agent_template(_FailingOnErroredAgentTemplate)
+    service, events_service = _make_generator_service(template)
+
+    generator = service.create_agent_generator_from_agent_template_by_agent_template_id(
+        agent_template_id=uuid.uuid4(),
+        parameters={},
+    )
+    await service.start_agent_generator_by_agent_generator_id(
+        generator.agent_generator_id
+    )
+    await asyncio.wait_for(generator.wait_until_stopped(), timeout=5)
+    await flush_background_tasks()
+
+    assert generator.status.state is State.FATAL
+    errored_events = events_service.events_of_type(
+        EventType.AGENT_GENERATOR_RUNTIME_ERRORED
+    )
+    assert len(errored_events) == 1
+    model = AgentGeneratorModel.model_validate(errored_events[0].data)
+    assert model.status.state is State.ERRORED
+    assert model.status.error is not None
+    assert model.status.error.code == "AGENT_GENERATOR_RUNTIME_ERROR"
+
+
+async def test_added_agent_generator_emits_runtime_error_on_repeated_runs_until_removed():
+    template = _make_agent_template(_AgentTemplate)
+    service, events_service = _make_generator_service(template)
+    generator = template.create_agent_generator(parameters={})
+    service.add_agent_generator(generator)
+
+    for expected_count in (1, 2):
+        await service.start_agent_generator_by_agent_generator_id(
+            generator.agent_generator_id
+        )
+        await asyncio.wait_for(generator.wait_until_stopped(), timeout=5)
+        await flush_background_tasks()
+        assert (
+            len(
+                events_service.events_of_type(EventType.AGENT_GENERATOR_RUNTIME_ERRORED)
+            )
+            == expected_count
+        )
+
+    service.remove_agent_generator_by_agent_generator_id(generator.agent_generator_id)
+    await generator.start()
+    await asyncio.wait_for(generator.wait_until_stopped(), timeout=5)
+    await flush_background_tasks()
+    assert (
+        len(events_service.events_of_type(EventType.AGENT_GENERATOR_RUNTIME_ERRORED))
+        == 2
+    )
