@@ -1,8 +1,8 @@
 """Shared type aliases used across the framework.
 
 These aliases describe the small set of scalar and JSON-compatible value types that
-framework components (options, capabilities, messages, and serialized output) accept
-and produce. Import them from this module wherever a component needs to annotate a
+framework interfaces (options, capabilities, messages, and serialized output) accept
+and produce. Import them from this module wherever an extension needs to annotate a
 value that must remain JSON-serializable.
 """
 
