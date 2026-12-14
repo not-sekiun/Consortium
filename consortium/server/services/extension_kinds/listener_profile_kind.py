@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Sequence
 
 from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
     ExtensionConfigurationError,
@@ -40,11 +41,27 @@ class ListenerProfileKind(ExtensionKind[BaseListenerTemplate, ListenerProfile]):
 
     def assemble(self, entry: BaseListenerTemplate) -> ListenerProfile:
         # Framework user passes in the listener type class, instantiate the listener
-        # type. The listener derives its listener type from its creating template, so
-        # no class writes here.
-        entry.listener_type = entry.listener_type()
+        # type and bind the template's services so it can query live compatibility.
+        # The listener derives its listener type from its creating template, so no
+        # class writes here.
+        listener_type = entry.listener_type()
+        listener_type._services = entry._services
+        entry.listener_type = listener_type
         return ListenerProfile(
             listener=entry.listener,
             listener_template=entry,
-            listener_type=entry.listener_type,
+            listener_type=listener_type,
         )
+
+    async def on_register(
+        self,
+        loaded: ListenerProfile,
+        context: dict,
+        registered: Sequence[ListenerProfile],
+    ) -> ListenerProfile:
+        # Profiles loaded directly via `ExtensionsService.load_extension()` skip
+        # `assemble()`, so bind the template's services onto the listener type here
+        # when not already bound.
+        if loaded.listener_type._services is None:
+            loaded.listener_type._services = loaded.listener_template._services
+        return loaded
