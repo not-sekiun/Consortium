@@ -40,7 +40,7 @@ def _sanitize_image_tag_fragment(fragment: str) -> str:
 
 def _default_image_tag(context_directory: Path) -> str:
     # Derived from the absolute context path rather than just its name so that two
-    # components with identically named source directories cannot collide on one
+    # extensions with identically named source directories cannot collide on one
     # shared engine. It is stable across builds, which keeps the image layer cache
     # warm instead of leaving a trail of dangling tags.
     digest = hashlib.sha256(str(context_directory).encode()).hexdigest()[:8]
@@ -105,7 +105,7 @@ async def build_container_image(
             the build context.
         image_tag: Tag to apply. Defaults to a stable tag derived from the context
             directory, which keeps the layer cache warm across builds and cannot
-            collide with another component's image.
+            collide with another extension's image.
 
     Returns:
         The tag the image was built under, to be passed to

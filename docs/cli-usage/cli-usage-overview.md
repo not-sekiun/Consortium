@@ -1,8 +1,7 @@
 # CLI Usage Overview
 
-`consortium` is a single command line entry point for running Consortium and managing
-its local state. It replaces the standalone `manage_components.py` and
-`manage_repository.py` scripts.
+`consortium` is the single command line entry point for running Consortium and
+managing its local state.
 
 Run it from the project root in either of two equivalent ways:
 

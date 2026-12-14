@@ -10,7 +10,7 @@ from consortium.framework._core.event_logging.event_log_records import (
 
 
 class EventLogger:
-    """Public interface for recording structured events against a component's event log.
+    """Public interface for recording structured events against a subject's event log.
 
     An event logger wraps an internal event log and exposes typed methods (success,
     failure, info, warning, error, artifact) for recording client-facing events, along
@@ -18,10 +18,11 @@ class EventLogger:
     optionally mirrored to a system logger (loguru), so events surface both in the
     client-facing event log and in the server's log stream.
 
-    Framework components (agent tasks, listeners, agent generators, plugins, and event
-    hooks) each expose an event logger as `self.event_logger` for reporting their
-    activity. Related sub-components can share a single underlying event log through
-    create_child_logger so their events appear together in one consolidated log.
+    Agent tasks, listeners, agent generators, plugins, and event hooks each expose an
+    event logger as `self.event_logger` for reporting their activity. Related child
+    units (such as an agent generator's build steps) can share a single underlying
+    event log through create_child_logger so their events appear together in one
+    consolidated log.
     """
 
     # loguru has no native FAILURE or ARTIFACT level, so they're mapped to the
@@ -224,7 +225,7 @@ class EventLogger:
         The returned logger writes into the same event log as this one, so entries
         recorded through either logger appear together in a single consolidated log.
         The child mirrors its entries to its own provided system logger, allowing
-        sub-components (such as an agent generator's build steps) to report into one
+        child units (such as an agent generator's build steps) to report into one
         shared event log while still attributing their mirrored log lines to their own
         system logger.
 
