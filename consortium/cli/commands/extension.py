@@ -1,7 +1,7 @@
 import argparse
 import pathlib
 import sys
-from typing import Any
+from typing import Any, get_args
 
 from consortium.cli.commands.common import (
     CLIArgumentParser,
@@ -23,9 +23,9 @@ from consortium.cli.output import (
     emit_json,
     print_error,
 )
-from consortium.server.extension_discovery import EXTENSION_DIRECTORIES
+from consortium.server.models.extension_models import ExtensionType
 
-TYPES = tuple(EXTENSION_DIRECTORIES)
+TYPES = get_args(ExtensionType)
 DESTINATION_HELP = (
     "Place the extension at this path instead of the default category folder, "
     "relative to the extensions directory or absolute inside it. Allowed but "

@@ -3,6 +3,7 @@ import pathlib
 import re
 import subprocess
 from dataclasses import dataclass
+from typing import get_args
 
 from consortium.cli.operations.installation import (
     resolve_destination,
@@ -102,7 +103,7 @@ def create_extension(
     destination_override: str | None = None,
     dry_run: bool = False,
 ) -> ScaffoldResult:
-    if extension_type not in EXTENSION_DIRECTORIES:
+    if extension_type not in get_args(ExtensionType):
         raise CLIUsageError(f"Unsupported extension type: {extension_type}")
     if autostart and extension_type != "plugin":
         raise CLIUsageError("--autostart is only supported for plugins.")
