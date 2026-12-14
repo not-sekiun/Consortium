@@ -7,6 +7,11 @@ import pytest
 from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
     InvalidExtensionConfigurationParameterTypeError,
 )
+from consortium.framework.listeners import (
+    BaseListener,
+    BaseListenerTemplate,
+    BaseListenerType,
+)
 from consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions import (
     AgentProfileNotFoundError,
 )
@@ -22,6 +27,7 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
 from consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions import (
     ListenerProfileNotFoundError,
 )
+from consortium.server.objects.c2_profile_objects import ListenerProfile
 from consortium.server.services.agent_profiles_service import AgentProfilesService
 from consortium.server.services.c2_types_service import C2TypesService
 from consortium.server.services.extension_kinds.agent_profile_kind import (
@@ -179,23 +185,68 @@ async def test_compatible_agent_types_on_the_wire_follow_agent_profile_loads(c2)
 
     def wire_listener_types() -> list:
         return [
+            listener_profile.listener_type.to_json(),
             template.to_json()["listener_type"],
             listener.to_json()["listener_type"],
             listener.to_json_reference()["listener_type"],
         ]
 
     def expected(compatible: list[str]) -> list:
-        return 3 * [
+        return 4 * [
             {"name": _LISTENER_TYPE, "registered_compatible_agent_types": compatible}
         ]
 
+    assert listener_profile.listener_type.registered_compatible_agent_types == []
     assert wire_listener_types() == expected([])
 
     agent = await _load_agent(c2)
+    assert listener_profile.listener_type.registered_compatible_agent_types == [
+        _AGENT_TYPE
+    ]
     assert wire_listener_types() == expected([_AGENT_TYPE])
 
     await c2.extensions.unload_extension(label=agent.label)
+    assert listener_profile.listener_type.registered_compatible_agent_types == []
     assert wire_listener_types() == expected([])
+
+
+async def test_pre_instantiated_listener_profile_binds_services_to_its_listener_type(
+    c2,
+):
+    class _DirectListener(BaseListener):
+        pass
+
+    class _DirectListenerType(BaseListenerType):
+        name = _LISTENER_TYPE
+
+    class _DirectListenerTemplate(BaseListenerTemplate):
+        label = "consortium.listeners.direct"
+        name = "Direct Listener"
+        listener = _DirectListener
+        listener_type = _DirectListenerType
+        options = set()
+
+        def resolve_listener_endpoint(self, parameters) -> str:
+            return ""
+
+    template = _DirectListenerTemplate()
+    listener_type = _DirectListenerType()
+    template.listener_type = listener_type
+    profile = ListenerProfile(
+        listener=_DirectListener,
+        listener_template=template,
+        listener_type=listener_type,
+    )
+
+    await c2.extensions.load_extension(loaded=profile, kind=c2.listener_kind)
+    assert listener_type.registered_compatible_agent_types == []
+
+    await _load_agent(c2)
+    assert listener_type.registered_compatible_agent_types == [_AGENT_TYPE]
+    assert listener_type.to_json() == {
+        "name": _LISTENER_TYPE,
+        "registered_compatible_agent_types": [_AGENT_TYPE],
+    }
 
 
 async def test_unloaded_profiles_and_their_types_are_gone(c2):

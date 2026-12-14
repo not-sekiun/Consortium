@@ -355,7 +355,7 @@ class BaseListener(ExtensionServicesMixin, RunnableLifeCycle):
             "name": self.name,
             "description": self.description,
             "endpoint": self.endpoint,
-            "listener_type": self.creating_listener_template.listener_type_to_json(),
+            "listener_type": self.listener_type.to_json(),
             "parameters": self.parameters,
             "status": self.status.to_json(),
             "event_log": self.event_logger.to_json(
@@ -383,5 +383,5 @@ class BaseListener(ExtensionServicesMixin, RunnableLifeCycle):
         return {
             "listener_id": str(self.listener_id),
             "name": self.name,
-            "listener_type": self.creating_listener_template.listener_type_to_json(),
+            "listener_type": self.listener_type.to_json(),
         }

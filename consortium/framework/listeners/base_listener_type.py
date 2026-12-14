@@ -2,6 +2,7 @@ from typing import get_type_hints
 
 from pydantic import BaseModel, JsonValue, ValidationError
 
+from consortium.framework._core.extensions import ExtensionServicesMixin
 from consortium.framework._core.framework_exceptions.c2_types_framework_exceptions import (
     EmptyListenerTypeNameError,
     ListenerTypeConfigurationParameterTypeError,
@@ -16,7 +17,7 @@ class _BaseListenerTypeModel(BaseModel):
     name: str
 
 
-class BaseListenerType:
+class BaseListenerType(ExtensionServicesMixin):
     """Defines the category of agents compatible with a specific listener implementation.
 
     A listener type groups listeners under a shared name, allowing the framework to
@@ -25,6 +26,8 @@ class BaseListenerType:
 
     Attributes:
         name: Unique identifier for this listener type. Required and must be non-empty.
+        registered_compatible_agent_types: Live list of loaded agent type names whose
+            templates declare this listener type as compatible.
     """
 
     name: str
@@ -55,21 +58,51 @@ class BaseListenerType:
             raise EmptyListenerTypeNameError(
                 listener_type_filepath=resolve_extension_filepath(cls),
             )
+        super().__init_subclass__(**kwargs)
 
     def __str__(self) -> str:
         return f"'{self.name}'"
 
     def __repr__(self) -> str:
-        return f"ListenerType(name={self.name!r})"
+        # A repr must not raise: a listener type with no services bound has no C2 types
+        # service to read its compatible agent types from.
+        registered_compatible_agent_types = (
+            self.registered_compatible_agent_types
+            if self._services is not None
+            else "unbound"
+        )
+        return (
+            f"ListenerType("
+            f"name={self.name!r}, "
+            f"registered_compatible_agent_types={registered_compatible_agent_types!r}"
+            f")"
+        )
+
+    @property
+    def registered_compatible_agent_types(self) -> list[str]:
+        """The names of the loaded agent types compatible with this listener type.
+
+        Worked out live from the agent profiles currently loaded in the server, so it
+        follows agent profiles as they are loaded and unloaded.
+
+        Returns:
+            A deduplicated list of compatible agent type names, in agent profile load
+            order.
+        """
+        return self.services.c2_types_service.get_compatible_agent_type_names(
+            listener_type_name=self.name,
+        )
 
     def to_json(self) -> dict[str, JsonValue]:
         """Serialize the listener type to a JSON-compatible dictionary.
 
-        The compatible agent types depend on which agent profiles are loaded, so they
-        are not part of the listener type; `BaseListenerTemplate.listener_type_to_json`
-        adds them.
-
         Returns:
-            A dictionary containing the listener type name.
+            A dictionary containing the listener type name and the names of the loaded
+            agent types compatible with it.
         """
-        return {"name": self.name}
+        return {
+            "name": self.name,
+            "registered_compatible_agent_types": [
+                *self.registered_compatible_agent_types
+            ],
+        }

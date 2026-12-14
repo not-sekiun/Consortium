@@ -120,6 +120,7 @@ async def test_updating_a_listener_leaves_the_caller_parameters_alone():
     template = _ListenerTemplate()
     template._services = MagicMock()
     template.listener_type = _ListenerType()
+    template.listener_type._services = template._services
     listener = template.create_listener(parameters={"host": "127.0.0.1"})
 
     service = ListenersService(
