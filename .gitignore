@@ -13,6 +13,9 @@ data/server/payloads/**
 !data/server/payloads/.gitkeep
 data/server/logs/**
 !data/server/logs/.gitkeep
+
+data/server/consortium.db
+data/server/consortium.db-*
 data/client/logs/**
 !data/client/logs/.gitkeep
 data/harness/logs/**
