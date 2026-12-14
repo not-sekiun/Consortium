@@ -135,12 +135,42 @@ async def connection(monkeypatch):
         await api.close()
 
 
+def _rebind_client_console(target: Console, replacement: Console) -> None:
+    for module in list(sys.modules.values()):
+        if (getattr(module, "__name__", None) or "").startswith(
+            "consortium.client"
+        ) and getattr(module, "console", None) is target:
+            module.console = replacement
+
+
+# `printer_utils.console` detects TTY and color support once at import time during
+# pytest collection, before `capsys` redirects stdout. In an interactive terminal that
+# caches a color system and injects ANSI escape codes into captured output, breaking
+# plain substring assertions. Point client modules at a plain console by default; tests
+# that assert on rendered styles request the `terminal` fixture instead.
+@pytest.fixture(autouse=True, scope="package")
+def plain_client_console():
+    original = printer_utils.console
+    plain = Console(
+        emoji=False,
+        force_terminal=False,
+        color_system=None,
+        no_color=True,
+        legacy_windows=False,
+    )
+    _rebind_client_console(original, plain)
+    try:
+        yield plain
+    finally:
+        _rebind_client_console(plain, original)
+
+
 # The terminal the client prints to. Every client module imports the one shared console
 # by name, so each of those names is pointed at a recording console that renders styles
 # as a real terminal would: `.export_text()` gives what the user reads,
 # `.export_text(styles=True)` what the terminal received.
 @pytest.fixture
-def terminal(monkeypatch):
+def terminal():
     recording = Console(
         file=io.StringIO(),
         record=True,
@@ -152,12 +182,11 @@ def terminal(monkeypatch):
         legacy_windows=False,
     )
     shared = printer_utils.console
-    for module in list(sys.modules.values()):
-        if (module.__name__ or "").startswith("consortium.client") and (
-            getattr(module, "console", None) is shared
-        ):
-            monkeypatch.setattr(module, "console", recording)
-    return recording
+    _rebind_client_console(shared, recording)
+    try:
+        yield recording
+    finally:
+        _rebind_client_console(recording, shared)
 
 
 # Whether `text` is rendered with a style applied (any style) in the styled output.

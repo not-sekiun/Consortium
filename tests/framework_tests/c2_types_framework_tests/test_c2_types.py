@@ -72,10 +72,8 @@ def test_listener_type_computes_compatible_agent_types_from_bound_services():
         name = "http"
 
     listener_type = _HttpListenerType()
-    # Unbound repr never raises; accessing live compatibility requires bound services.
-    assert repr(listener_type) == (
-        "ListenerType(name='http', registered_compatible_agent_types='unbound')"
-    )
+    # Accessing live compatibility requires bound services; repr stays pure.
+    assert repr(listener_type) == "ListenerType(name='http')"
     with pytest.raises(RuntimeError):
         _ = listener_type.registered_compatible_agent_types
     with pytest.raises(RuntimeError):
@@ -95,9 +93,7 @@ def test_listener_type_computes_compatible_agent_types_from_bound_services():
         "name": "http",
         "registered_compatible_agent_types": ["agent_a"],
     }
-    assert repr(listener_type) == (
-        "ListenerType(name='http', registered_compatible_agent_types=['agent_a'])"
-    )
+    assert repr(listener_type) == "ListenerType(name='http')"
 
     compatible.append("agent_b")
     assert listener_type.registered_compatible_agent_types == ["agent_a", "agent_b"]

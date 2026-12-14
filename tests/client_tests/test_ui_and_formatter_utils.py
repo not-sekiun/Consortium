@@ -162,16 +162,20 @@ def test_printer_utils_disable_markup_by_default_and_allow_opt_in(terminal):
 
 
 def test_ansi_formatters_disable_emoji_substitution():
-    highlighted = formatter_utils.format_object_as_rich_ansi_highlight_str(
-        "secret:smile:value [/] C:\\Temp\\"
-    )
+    highlighted = Text.from_ansi(
+        formatter_utils.format_object_as_rich_ansi_highlight_str(
+            "secret:smile:value [/] C:\\Temp\\"
+        )
+    ).plain
     assert "secret:smile:value" in highlighted
     assert "[/]" in highlighted
     assert "C:\\Temp\\" in highlighted
     assert "C:\\Temp\\\\" not in highlighted
     assert "😄" not in highlighted
 
-    styled = formatter_utils.format_rich_text_as_ansi("[yellow]:smile:[/]")
+    styled = Text.from_ansi(
+        formatter_utils.format_rich_text_as_ansi("[yellow]:smile:[/]")
+    ).plain
     assert ":smile:" in styled
     assert "😄" not in styled
 
