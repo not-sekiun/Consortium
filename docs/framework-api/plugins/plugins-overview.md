@@ -55,7 +55,7 @@ and can be stopped like any other plugin.
 class Plugin(BasePlugin):
     ...
     autostart = True  # started with the server (default)
-    autostart = False  # loaded and registered, started programmatically via PluginsService
+    autostart = False  # loaded only; start via PluginsService
 ```
 
 ## Project structure
