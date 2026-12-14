@@ -1,5 +1,3 @@
-import json
-
 from aiohttp import MultipartWriter, web
 
 from consortium.framework.agents import Payload, PayloadTooLargeError
@@ -49,14 +47,13 @@ class Listener(BaseListener):
 
         async def handle_agent_registration(request):
             # `RegistrationMessageModel` is the shared wire contract for registration,
-            # so validation is just parsing into it. `ValueError` covers both the JSON
-            # decode failure and pydantic's `ValidationError`, which subclasses it,
+            # so validation is just parsing into it, done once from the raw body rather
+            # than decoding to a dict first. Malformed JSON, bad UTF-8 and schema
+            # violations all surface as pydantic's `ValidationError`, a `ValueError`,
             # while an oversized body arrives as `HTTPRequestEntityTooLarge` from
             # `client_max_size`.
             try:
-                registration = RegistrationMessageModel.model_validate(
-                    await request.json()
-                )
+                registration = RegistrationMessageModel.from_json(await request.read())
             except ValueError, web.HTTPRequestEntityTooLarge:
                 return reject(request, "sent a malformed or oversized registration.")
 
@@ -149,13 +146,14 @@ class Listener(BaseListener):
 
             # Decoding the body and validating it against the shared wire contract are one
             # step: `from_json` keeps the binary payload out of band so an agent cannot
-            # inject one through the JSON. A single `ValueError` covers the JSON decode
-            # failure, a bad UTF-8 part, and pydantic's `ValidationError`, all of which
-            # subclass it.
+            # inject one through the JSON. The JSON is kept as the raw bytes it arrived
+            # as and parsed once, by `from_json`, rather than decoded to a dict here and
+            # walked again by the model. Malformed JSON, bad UTF-8 and schema violations
+            # all surface as pydantic's `ValidationError`, a `ValueError`.
             try:
                 # Handle results that do not include multipart payloads and only have JSON
                 if request.content_type == "application/json":
-                    task_output_message_json = await request.json()
+                    task_output_message_json = await request.read()
                     payload = None
                 # Handle results that include multipart payloads
                 elif request.content_type == "multipart/form-data":
@@ -167,10 +165,7 @@ class Listener(BaseListener):
                     # "payload"
                     async for part in reader:
                         if part.name == "json":
-                            json_bytes = await part.read()
-                            task_output_message_json = json.loads(
-                                json_bytes.decode("utf-8")
-                            )
+                            task_output_message_json = await part.read()
                         elif part.name == "payload":
                             try:
                                 payload = await Payload.from_async_iterable(
