@@ -64,19 +64,7 @@ class BaseListenerType(ExtensionServicesMixin):
         return f"'{self.name}'"
 
     def __repr__(self) -> str:
-        # A repr must not raise: a listener type with no services bound has no C2 types
-        # service to read its compatible agent types from.
-        registered_compatible_agent_types = (
-            self.registered_compatible_agent_types
-            if self._services is not None
-            else "unbound"
-        )
-        return (
-            f"ListenerType("
-            f"name={self.name!r}, "
-            f"registered_compatible_agent_types={registered_compatible_agent_types!r}"
-            f")"
-        )
+        return f"ListenerType(name={self.name!r})"
 
     @property
     def registered_compatible_agent_types(self) -> list[str]:
