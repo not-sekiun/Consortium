@@ -227,8 +227,10 @@ uv run consortium.py harness -c data/harness/harness_config.yaml -p "Say hello w
 | `--dangerously-skip-permissions` | Run every tool call without asking, forbidden ones included. Only for a sandbox you can throw away. The status bar warns while it is on. |
 
 In one-shot mode (`--prompt`), configuration, backend, or model errors are printed to
-stderr and exit with code `2`. Interrupting the interactive UI with `Ctrl+C` while a
-request is running exits with code `130`.
+stderr and exit with code `2`. In the interactive UI, pressing `Ctrl+C` at the prompt
+clears the input line, and pressing `Ctrl+C` while a request is running cancels only the
+current line's handling, prints `Interrupted.`, and returns to the prompt; interrupting
+the harness during startup or shutdown exits with code `130`.
 
 ## Interactive UI and slash commands
 

@@ -152,18 +152,42 @@ refresh.
 
 Other core commands available across interpreters:
 
-| Command     | Description                                                  |
-|-------------|--------------------------------------------------------------|
-| `session`   | Manage client sessions from any interpreter                  |
-| `clear`     | Clear the terminal screen                                    |
-| `banner`    | Reprint the startup banner                                   |
-| `alias`     | Create and manage command aliases                            |
-| `rc <file>` | Run commands from a resource file in the current interpreter |
-| `exec <command>` | Execute a command in the system shell                   |
-| `exit`      | Exit the current interpreter or the client                   |
+| Command          | Description                                                  |
+|------------------|--------------------------------------------------------------|
+| `session`        | Manage client sessions from any interpreter                  |
+| `clear`          | Clear the terminal screen                                    |
+| `banner`         | Reprint the startup banner                                   |
+| `alias`          | Create and manage command aliases                            |
+| `rc <file>`      | Run commands from a resource file in the current interpreter |
+| `exec <command>` | Execute a command in the system shell                        |
+| `exit`           | Exit the current interpreter or the client                   |
 
-See [Aliases and Resource Files](aliases-and-resource-files.md) for automating repeated
-command sequences.
+Connected interpreters also expose server, user, account, and role management commands
+(subject to your role's permissions):
+
+| Command        | Description                                                                        |
+|----------------|------------------------------------------------------------------------------------|
+| `server`       | Inspect server runtime configuration (`server config`) and release info (`server release`) |
+| `user`         | Inspect (`list`, `info`), `rename`, or force `logout` currently logged-in users    |
+| `user_account` | Manage user accounts (`list`, `info`, `create`, `update`, `delete`, `logout`)      |
+| `role`         | Manage roles and their permissions (`list`, `info`, `create`, `update`, `delete`)  |
+
+```text
+server release
+user list
+user rename "Operator One"
+user_account list
+user_account create alice secretpass OPERATOR
+user_account update -o oldpass -p newpass
+role list
+role info OPERATOR
+```
+
+Use `<command> --help` or `<command> <sub-command> --help` for full syntax and examples.
+See [User Accounts](../server-usage/user-accounts.md) and
+[Roles and Permissions](../server-usage/roles-and-permissions.md) for account and role
+management details, and [Aliases and Resource Files](aliases-and-resource-files.md) for
+automating repeated command sequences.
 
 ## Resource management commands
 

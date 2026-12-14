@@ -23,7 +23,7 @@ An agent's runtime loop has three phases that repeat for its entire lifetime:
 
 2. Check-in / task poll (repeated at a configured interval)
    Agent -> Listener: agent_id
-   Listener -> Agent: list of pending TaskLaunchMessageModel objects
+   Listener -> Agent: next pending task message (TaskLaunchMessageModel or TaskInputMessageModel), or 204 No Content when idle
 
 3. Result submission (once per completed task)
    Agent -> Listener: agent_id + task_id + output
@@ -39,33 +39,38 @@ associates the agent with a listener and creates its record in the framework.
 
 ### HTTP listener
 
-**Request**
+**Request** (`RegistrationMessageModel`)
 
 ```
 POST /register   (URL path is configurable via the listener's registration_url_paths option)
 Content-Type: application/json
 
 {
-    "payload_id":          "<uuid>",      # preferred: ID of the generated payload
-    "agent_type":          "<string>",    # fallback: agent type name (e.g. "recon_agent")
-    "user":                "<string>",    # OS username running the agent
-    "is_admin":            <bool>,        # elevated privileges
-    "os":                  "<string>",    # operating system string
-    "version":             "<string>",    # OS version
-    "arch":                "<string>",    # CPU architecture (e.g. "x86_64")
-    "pid":                 <int>,         # process ID
-    "locale":              "<string>",    # system locale (e.g. "en-US")
-    "local_ip":  "<string>",   # agent's local IP
-    "hostname":            "<string>"    # agent's hostname
+    "payload_id": "<uuid>",      # preferred: ID of the generated payload
+    "agent_type": "<string>",    # fallback: agent type name (e.g. "recon_agent")
+    "user":       "<string>",    # OS username running the agent
+    "is_admin":   <bool>,        # elevated privileges
+    "os":         "<string>",    # operating system string
+    "version":    "<string>",    # OS version
+    "arch":       "<string>",    # CPU architecture (e.g. "x86_64")
+    "pid":        <int>,         # process ID
+    "locale":     "<string>",    # system locale (e.g. "en-US")
+    "local_ip":   "<string>",    # agent's local IP
+    "hostname":   "<string>",    # agent's hostname
+    "endpoint":   "<string>",    # optional: network endpoint string
+    "remote_ip":  "<string>",    # optional: reachable IP address
+    "agent_data": { ... }        # optional: additional structured agent metadata
 }
 ```
 
-Exactly one of `payload_id` or `agent_type` must be present. Using `payload_id` is
-strongly preferred: it links the agent back to the generated payload and allows the
-framework to resolve the agent type automatically. All other fields are optional but
-improve the agent's detail view.
+The HTTP listener validates the JSON body against `RegistrationMessageModel`. Exactly
+one of `payload_id` or `agent_type` must be present. Using `payload_id` is strongly
+preferred: it links the agent back to the generated payload and allows the framework to
+resolve the agent type automatically. All other fields are optional; if `endpoint` or
+`remote_ip` are omitted, the HTTP listener populates them from the observed client
+address.
 
-**Response (200 OK)**
+**Response (200 OK)** (`RegistrationResponseMessageModel`)
 
 ```json
 {
@@ -99,36 +104,75 @@ Cookie: <agent_id>
 
 The `Cookie` header carries the `agent_id` returned during registration.
 
-**Response (200 OK)**
+Each `GET` request returns **at most one** pending task message (pulled sequentially via
+`get_next_task_message_sequential(agent_id=agent_id, timeout=0)`). The response status
+and `Content-Type` depend on whether a message is ready and whether it carries a binary
+payload:
 
-```json
-[
-    {
-        "task_id":   "<uuid>",
-        "command":   "<capability name>",
-        "arguments": { "<option_name>": <value>, ... },
-        "data":      {}
-    },
-    ...
-]
-```
+**Response when idle (204 No Content)**
 
-An empty array `[]` means no tasks are pending. The agent should sleep for its
+Empty body. No task message is currently available; the agent should sleep for its
 configured delay and poll again.
 
-Each task object in the array is a `TaskLaunchMessageModel` serialized via
-`to_json()`. The agent executes each task independently:
+**Response with JSON-only message (200 OK, `Content-Type: application/json`)**
+
+Returned when the next pending message has no binary payload (`payload is None`). The
+body is a single JSON object serialized via `to_json()`:
+
+- **Task launch (`TaskLaunchMessageModel`)** — starts a new task:
+
+  ```json
+  {
+      "task_id":   "<uuid>",
+      "command":   "<capability name>",
+      "arguments": { "<option_name>": "<value>" },
+      "data":      {}
+  }
+  ```
+
+- **Task input (`TaskInputMessageModel`)** — delivers follow-up input to an already
+  running multi-message task (note there is no `command` or `arguments` field):
+
+  ```json
+  {
+      "task_id": "<uuid>",
+      "data":    { ... }
+  }
+  ```
 
 `to_json()` is the server-side serialization method. Agent implementations should depend
-on the JSON object shape shown above, rather than on that Python method name.
+on the JSON object shapes shown above rather than on that Python method name:
 
-- `command`: the capability name to execute (e.g. `"shell"`, `"info"`, `"download"`)
-- `arguments`: the validated option values provided by the operator
-- `data`: additional structured data; may be empty
-- `task_id`: must be echoed back in all result messages for this task
+- `task_id`: identifies the task; must be echoed back in all result messages for this task
+- `command` (launch messages only): the capability name to execute (e.g. `"shell"`,
+  `"info"`, `"download"`)
+- `arguments` (launch messages only): the validated option values provided by the operator
+- `data`: additional structured data; may be empty `{}`
 
-Binary payloads (`payload`) are excluded from `to_json()`. If a listener transmits
-binary payloads it does so via an additional channel (multipart, base64 encoding, etc.).
+**Response with binary payload (200 OK, `Content-Type: multipart/mixed; boundary=<boundary>`)**
+
+Returned when a `TaskLaunchMessageModel` or `TaskInputMessageModel` carries a binary
+payload (for example, a file chunk during an upload):
+
+```
+HTTP/1.1 200 OK
+Content-Type: multipart/mixed; boundary=<boundary>
+
+--<boundary>
+Content-Disposition: form-data; name="json"
+Content-Type: application/json
+
+{"task_id": "<uuid>", "data": {"type": "chunk"}}
+--<boundary>
+Content-Disposition: form-data; name="payload"
+Content-Type: application/octet-stream
+
+<binary data>
+--<boundary>--
+```
+
+Binary payloads (`payload`) are excluded from `to_json()` and transmitted in the
+`payload` part alongside the `json` metadata part.
 
 **Response on failure (401 Unauthorized)**
 
@@ -255,16 +299,35 @@ agent_id = response["agent_id"]
 
 # Main loop
 while True:
-  # Poll for tasks
-  tasks = get("/tasks", headers={"Cookie": agent_id})
-  for task in tasks:
-    result = execute(task["command"], task["arguments"])
-    post("/results", {
-      "task_id": task["task_id"],
-      "success": result.success,
-      "message": result.message,
-      "data": result.data,
-    }, headers={"Cookie": agent_id})
+    # Poll for the next pending task message
+    status, content_type, body = get("/tasks", headers={"Cookie": agent_id})
+    if status == 204:
+        sleep(SLEEP_TIME + random_jitter(SLEEP_TIME_JITTER))
+        continue
+    if status == 401:
+        # De-registered or invalid agent ID: re-register or exit
+        break
 
-  sleep(SLEEP_TIME + random_jitter(SLEEP_TIME_JITTER))
+    # Decode either a plain JSON message or a multipart/mixed message with a binary payload
+    if content_type.startswith("multipart/mixed"):
+        message, payload = parse_multipart(content_type, body)
+    else:
+        message, payload = json.loads(body), None
+
+    # A launch message carries "command"; follow-up TaskInputMessageModel messages carry
+    # only "task_id" and "data" (plus optional binary payload) for an active task.
+    if "command" in message:
+        result = execute(message["command"], message.get("arguments", {}), payload)
+        post(
+            "/results",
+            {
+                "task_id": message["task_id"],
+                "success": result.success,
+                "message": result.message,
+                "data": result.data,
+            },
+            headers={"Cookie": agent_id},
+        )
+    else:
+        deliver_input_to_running_task(message["task_id"], message.get("data", {}), payload)
 ```

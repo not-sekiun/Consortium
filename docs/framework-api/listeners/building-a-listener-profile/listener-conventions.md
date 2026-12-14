@@ -45,7 +45,7 @@ The three [protocol obligations](listener-protocol.md) are fulfilled through
 | Method                                                                          | Sync/Async | Description                                                              |
 |---------------------------------------------------------------------------------|------------|--------------------------------------------------------------------------|
 | `register_agent(payload_id=..., agent_type=..., ...)`                           | sync       | Create an agent record; supply either `payload_id` or `agent_type`       |
-| `get_next_task_message_by_task_id(agent_id, task_id, timeout)`                  | async      | Read the next message for one task's outbox                              |
+| `get_next_task_message_by_task_id(agent_id, task_id, timeout)`                  | async      | Read the next message for one task's outbox (`None` on timeout; `END_OF_STREAM` sentinel once finished and drained) |
 | `get_next_task_message_sequential(agent_id, timeout)`                           | async      | Drain one outbox completely before moving to the next                    |
 | `get_next_task_message_any(agent_id, timeout)`                                  | async      | Mux the next available message from any task outbox                      |
 | `drain_task_messages_by_task_id(agent_id, task_id)`                             | async gen  | Yield every remaining message for one task                               |

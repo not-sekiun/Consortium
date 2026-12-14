@@ -6,8 +6,9 @@ default, the server binds at `http://localhost:9999`.
 | `http://localhost:9999/docs`  | Swagger UI: interactive reference. |
 | `http://localhost:9999/redoc` | ReDoc: readable reference.         |
 
-To prevent server fingerprinting or information leakage, the documentation pages are
-**only accessible via `localhost`** external clients cannot access them.
+`GET` requests to `/docs`, `/redoc`, and `/openapi.json` from `127.0.0.1` are permitted
+without authentication. Requests from remote clients must pass standard Bearer token
+authentication (unauthenticated remote requests receive `401 Unauthorized`).
 
 !!! note
     The websocket events API is **not** covered here. See the

@@ -16,9 +16,12 @@ class ListenerType(BaseListenerType):
     name = "tcp_json"
 ```
 
-`name` is the only required attribute. It must be a non-empty string that is unique
-across all listener types in your installation. The framework validates `name` at class
-definition time, so a missing or duplicate name fails at import rather than at runtime.
+`name` is the only required attribute. It must be a non-empty string, and should be
+unique across all listener types in your installation so `C2TypesService` lookups by
+name resolve unambiguously. At class-definition time, `BaseListenerType` validates that
+`name` is present, is a `str`, and is non-empty (raising
+`ListenerTypeConfigurationParameterTypeError` or `EmptyListenerTypeNameError` at
+import); it does not check for duplicate names across profiles.
 
 ## Linking agents to this listener
 

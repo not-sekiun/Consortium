@@ -1,9 +1,11 @@
 # User Accounts
 
-User accounts are persisted in the configured SQL database, PostgreSQL by default. Set
-the connection URL in `data/server/server_config.json` or override it with
-`CONSORTIUM_DATABASE_URL` (see [Server Configuration](server-configuration.md)). Accounts
-hold the credentials and roles used to connect over the REST API and Events WebSockets API.
+User accounts are persisted in the configured SQL database: persistent SQLite at
+`data/server/consortium.db` by default (or PostgreSQL under Docker Compose). Set the
+connection URL in `data/server/server_config.json` or override it with
+`CONSORTIUM_DATABASE_URL` or `-db`/`--database` (see
+[Server Configuration](server-configuration.md)). Accounts hold the credentials and roles
+used to connect over the REST API and Events WebSockets API.
 
 ## Creating the first account
 
@@ -23,8 +25,23 @@ With the Docker install, run it inside the server container:
 docker compose exec server python /consortium/consortium.py account create admin --role ADMIN
 ```
 
-The command prompts for the password. Once an administrator exists, further accounts can
-also be created from the client with `user_account create`.
+The command prompts for the password. Once an administrator exists, you can also manage
+accounts from the client with `user_account`:
+
+```plaintext
+user_account list
+user_account info [user_account_id]
+user_account create <username> <password> <role>
+user_account update [user_account_id] [-u <username>] [-p <password>] [-o <old_password>] [-r <role>]
+user_account delete <user_account_id>
+user_account logout <user_account_id>
+```
+
+For example, `user_account create alice secretpass OPERATOR` creates an `OPERATOR` account
+(roles are accepted by name or ID). When updating your own account without specifying a
+`user_account_id`, `--old-password` (`-o`) is required alongside `--password` (`-p`), and
+`--role` (`-r`) cannot be changed. Run `user_account <sub-command> --help` in the client
+for full details.
 
 !!! note
     An in-memory database (whether selected with `-db`/`--database` or entered by fallback;

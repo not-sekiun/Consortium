@@ -18,7 +18,7 @@ running, use `subscribed_event_types`, `subscribe_to_event_type()` and
 
 | EventType      | Fires when                                                             |
 |----------------|------------------------------------------------------------------------|
-| `START_SERVER` | The server has finished starting up and is ready to accept connections |
+| `START_SERVER` | Server services and extensions have initialized and routes are frozen, immediately before HTTP serving begins (does not guarantee the listening socket is already accepting connections) |
 | `STOP_SERVER`  | The server has received a shutdown signal and is beginning to stop     |
 
 ## Listener events
@@ -57,7 +57,7 @@ running, use `subscribed_event_types`, `subscribe_to_event_type()` and
 | `AGENT_DEREGISTERED`   | An agent is removed from the framework registry                    |
 | `AGENT_DELETED`        | An agent is deleted from the framework registry                    |
 | `AGENT_TASKED`         | A task is dispatched to an agent                                   |
-| `AGENT_TASK_COMPLETED` | An agent submits the result of a completed task                    |
+| `AGENT_TASK_COMPLETED` | An agent task finishes and reaches a terminal state (whether from an agent result submission or server-side/errored completion without one) |
 | `TASK_DELETED`         | A retained task record is deleted                                  |
 
 ## User events
