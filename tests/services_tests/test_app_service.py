@@ -766,7 +766,7 @@ def make_plugins_service(app_service, tmp_path):
         app_service=app_service,
         plugin_store_service=MagicMock(),
         release_service=MagicMock(),
-        paths_service=make_mock_paths_service(plugins_directory=tmp_path),
+        paths_service=make_mock_paths_service(extensions_directory=tmp_path),
         extension_services=MagicMock(),
     )
     return wired

@@ -62,7 +62,7 @@ def _plugins_service(
         plugin_store_service=MagicMock(),
         release_service=release_service,
         paths_service=make_mock_paths_service(
-            plugins_directory=plugins_directory, consortium_root=consortium_root
+            extensions_directory=plugins_directory, consortium_root=consortium_root
         ),
         extension_services=MagicMock(),
     )
@@ -178,7 +178,7 @@ async def test_the_label_of_an_extension_of_another_kind_is_not_found(release_se
         kinds=[hook_kind, plugin_kind],
         registry=registry,
         release_service=release_service,
-        paths_service=make_mock_paths_service(plugins_directory=_MOCK_PLUGINS),
+        paths_service=make_mock_paths_service(extensions_directory=_MOCK_PLUGINS),
         get_extension_services=MagicMock(),
         extensions_directory=_MOCK_PLUGINS,
     )

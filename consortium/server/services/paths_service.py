@@ -71,10 +71,6 @@ class PathsService:
             resources are stored.
         extensions_directory: The `consortium/extensions` directory holding user-created
             extensions that extend the framework.
-        listeners_directory: The listeners subdirectory of the extensions directory.
-        agents_directory: The agents subdirectory of the extensions directory.
-        plugins_directory: The plugins subdirectory of the extensions directory.
-        event_hooks_directory: The event hooks subdirectory of the extensions directory.
 
     Raises:
         ConsortiumReleaseFileSystemError: If, when `_run_preflight_path_validations` is
@@ -131,15 +127,9 @@ class PathsService:
         )
         self.payloads_directory: pathlib.Path = self.server_data_directory / "payloads"
 
-        # Extension directory paths
+        # Extension directory path
         self.extensions_directory: pathlib.Path = (
             self.consortium_root / "consortium" / "extensions"
-        )
-        self.listeners_directory: pathlib.Path = self.extensions_directory / "listeners"
-        self.agents_directory: pathlib.Path = self.extensions_directory / "agents"
-        self.plugins_directory: pathlib.Path = self.extensions_directory / "plugins"
-        self.event_hooks_directory: pathlib.Path = (
-            self.extensions_directory / "event_hooks"
         )
 
         # Construction is deliberately side-effect free beyond resolving paths.
@@ -199,10 +189,6 @@ class PathsService:
         expected_directories = [
             self.server_logs_directory,
             self.extensions_directory,
-            self.listeners_directory,
-            self.agents_directory,
-            self.plugins_directory,
-            self.event_hooks_directory,
             self.assets_directory,
             self.artifacts_directory,
             self.payloads_directory,
