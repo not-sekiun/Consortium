@@ -254,7 +254,7 @@ def test_harness_without_its_dependencies_is_a_clean_error(
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
 
     assert run(argv=argv) == output.EXIT_ERROR
-    error = capsys.readouterr().err
+    error = " ".join(capsys.readouterr().err.split())
     assert missing in error
     assert "--group harness" in error
 
