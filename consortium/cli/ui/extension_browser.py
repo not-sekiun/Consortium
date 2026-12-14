@@ -98,8 +98,6 @@ def _wizard(context: CLIContext, action: str) -> None:
                 arguments.source,
                 "--select",
                 plan.source,
-                "--type",
-                plan.extension_type,
             ]
             if arguments.destination is not None:
                 hint.extend(["--destination", arguments.destination])

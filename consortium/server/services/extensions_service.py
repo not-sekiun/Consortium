@@ -142,14 +142,6 @@ class ExtensionsService:
     def _kind_of_manifest(
         self, directory: pathlib.Path, manifest: ExtensionManifestModel
     ) -> ExtensionKind:
-        if manifest.type is None:
-            raise InvalidExtensionManifestFileSchemaError(
-                extension_directory=str(directory),
-                json_schema_error_message=(
-                    "The 'type' field is required, to tell what kind of extension "
-                    f"this is. It is one of: {', '.join(sorted(self._kinds_by_type))}."
-                ),
-            )
         try:
             return self._kinds_by_type[manifest.type]
         except KeyError:
@@ -279,8 +271,8 @@ class ExtensionsService:
         Args:
             directory: The extension's root directory, with its `manifest.json`.
             kind: The kind the extension must be. When `None`, it is the `type` in the
-                manifest, which is then required. When given, a `type` in the manifest
-                must match it, and the result is typed as that kind's.
+                manifest. When given, the manifest's `type` must match it, and the
+                result is typed as that kind's.
             ignore_enabled: When `True`, bypasses the `enabled` check of the manifest.
             timeout: The seconds to wait for the extension to start. `None` waits
                 indefinitely.

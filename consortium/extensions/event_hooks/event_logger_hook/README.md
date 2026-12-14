@@ -89,7 +89,8 @@ on in `manifest.json`:
 ```json
 {
     "entry_point": "event_logger_hook:EventLoggerHook",
-    "enabled": true
+    "enabled": true,
+    "type": "event-hook"
 }
 ```
 

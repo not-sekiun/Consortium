@@ -126,13 +126,22 @@ def test_manifest_model_rejects_invalid_fields(fields):
         ExtensionManifestModel.model_validate(manifest)
 
 
-@pytest.mark.parametrize("extension_type", [None, *_PUBLIC_TYPES])
-def test_manifest_model_accepts_legacy_and_typed_manifests(extension_type):
-    manifest = {"entry_point": "module:Extension", "enabled": True}
-    if extension_type is not None:
-        manifest["type"] = extension_type
+@pytest.mark.parametrize("extension_type", _PUBLIC_TYPES)
+def test_manifest_model_accepts_typed_manifests(extension_type):
+    manifest = {
+        "entry_point": "module:Extension",
+        "enabled": True,
+        "type": extension_type,
+    }
     model = ExtensionManifestModel.model_validate(manifest)
     assert model.type == extension_type
+
+
+def test_manifest_model_rejects_missing_type():
+    with pytest.raises(ValidationError):
+        ExtensionManifestModel.model_validate(
+            {"entry_point": "module:Extension", "enabled": True}
+        )
 
 
 def test_loader_rejects_conflicting_and_invalid_manifest(extension_case, tmp_path):
@@ -141,6 +150,7 @@ def test_loader_rejects_conflicting_and_invalid_manifest(extension_case, tmp_pat
     conflicting_type = _PUBLIC_TYPES[(_PUBLIC_TYPES.index(expected_type) + 1) % 4]
 
     for manifest in (
+        {"entry_point": "module:Extension", "enabled": True},
         {"entry_point": "module:Extension", "enabled": True, "type": conflicting_type},
         {"entry_point": "module:Extension", "enabled": "true", "type": expected_type},
     ):
@@ -150,27 +160,16 @@ def test_loader_rejects_conflicting_and_invalid_manifest(extension_case, tmp_pat
 
 
 @pytest.mark.parametrize(
-    ("category", "extension_type", "kind_class", "mock_name"),
+    ("category", "kind_class", "mock_name"),
     [
-        ("plugins", "plugin", PluginKind, "mock_plugin_valid"),
-        (
-            "event_hooks",
-            "event-hook",
-            EventHookKind,
-            "mock_event_hook_valid",
-        ),
+        ("plugins", PluginKind, "mock_plugin_valid"),
+        ("event_hooks", EventHookKind, "mock_event_hook_valid"),
     ],
 )
-def test_typed_extension_loads(
-    tmp_path, monkeypatch, category, extension_type, kind_class, mock_name
-):
+def test_valid_extension_loads(tmp_path, monkeypatch, category, kind_class, mock_name):
     source = pathlib.Path(__file__).parent / "mocks" / category / mock_name
-    extension_dir = tmp_path / f"typed_{mock_name}"
+    extension_dir = tmp_path / f"loaded_{mock_name}"
     shutil.copytree(src=source, dst=extension_dir)
-    manifest_path = extension_dir / "manifest.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    manifest["type"] = extension_type
-    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     monkeypatch.syspath_prepend(str(tmp_path))
     loader = _make_loader(kind_class=kind_class, tmp_path=tmp_path)
 
@@ -181,10 +180,13 @@ def test_typed_extension_loads(
 
 
 @pytest.mark.parametrize("enabled", [False, True], ids=["disabled", "enabled"])
-def test_syncer_discovers_typed_manifests(extension_case, tmp_path, enabled):
+def test_syncer_discovers_manifests(extension_case, tmp_path, enabled):
     category, extension_type, _, _ = extension_case
-    manifest = {"entry_point": "module:Extension", "enabled": enabled}
-    manifest["type"] = extension_type
+    manifest = {
+        "entry_point": "module:Extension",
+        "enabled": enabled,
+        "type": extension_type,
+    }
     member = _write_sync_extension(
         tmp_path=tmp_path, category=category, manifest=manifest
     )
@@ -223,7 +225,7 @@ def test_syncer_rejects_invalid_and_typeless_manifests(extension_case, tmp_path)
         assert members == {}
         assert len(failures) == 1
         assert failures[0].member == member
-    assert "'type' field is required" in failures[0].detail
+    assert "type: Field required" in failures[0].detail
 
 
 @pytest.mark.parametrize("category", ["other", "a/b", "agents", "plugins", ""])

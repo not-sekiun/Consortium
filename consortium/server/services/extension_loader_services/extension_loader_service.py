@@ -100,7 +100,7 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
             manifest_file_path=manifest_file_path,
         )
 
-        if manifest.type is not None and manifest.type != self._kind.manifest_type:
+        if manifest.type != self._kind.manifest_type:
             raise InvalidExtensionManifestFileSchemaError(
                 extension_directory=str(extension_directory),
                 json_schema_error_message=(

@@ -101,7 +101,8 @@ Enable or disable it in `manifest.json`:
 ```json
 {
     "entry_point": "event_hook:EventHook",
-    "enabled": true
+    "enabled": true,
+    "type": "event-hook"
 }
 ```
 

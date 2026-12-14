@@ -1,4 +1,4 @@
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
@@ -10,7 +10,7 @@ class ExtensionManifestModel(BaseModel):
 
     entry_point: str
     enabled: bool
-    type: ExtensionType | None = None
+    type: ExtensionType
 
     @field_validator("entry_point")
     @classmethod
@@ -30,12 +30,4 @@ class ExtensionManifestModel(BaseModel):
                 "The 'entry_point' module path and symbol must be valid Python "
                 "identifiers in the format 'module_path:SymbolName'"
             )
-        return value
-
-    @field_validator("type", mode="before")
-    @classmethod
-    def _reject_null_type(cls, value: Any) -> Any:
-        # `type` may be omitted in legacy manifests, but an explicit JSON `null` is invalid.
-        if value is None:
-            raise ValueError("The 'type' field cannot be null")
         return value

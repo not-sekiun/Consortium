@@ -152,16 +152,6 @@ def _load_extension_manifest(
             detail=format_validation_error(exc),
         )
 
-    if manifest.type is None:
-        return _ExtensionSyncFailure(
-            member=member,
-            reason="Invalid manifest.json",
-            detail=(
-                "The 'type' field is required, to tell what kind of extension this "
-                "is, and the server will not load an extension without it"
-            ),
-        )
-
     return manifest
 
 

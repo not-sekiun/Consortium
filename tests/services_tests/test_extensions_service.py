@@ -306,20 +306,14 @@ async def test_extensions_of_different_kinds_sharing_a_label_are_all_skipped(env
     assert labels(env) == ["fake.other"]
 
 
-async def test_a_manifest_without_a_type_is_refused_unless_the_kind_is_given(env):
+async def test_a_manifest_without_a_type_is_always_refused(env):
     directory = write(env, "untyped", "plugin", "fake.untyped", declare_type=False)
 
-    with pytest.raises(InvalidExtensionManifestFileSchemaError) as refused:
-        await env.service.load_extension_from_directory(directory)
-    # The kind is not known, so this is the generic error and not a plugin's.
-    assert type(refused.value) is InvalidExtensionManifestFileSchemaError
+    for kind in (None, env.kinds.plugin):
+        with pytest.raises(InvalidExtensionManifestFileSchemaError) as refused:
+            await env.service.load_extension_from_directory(directory, kind=kind)
+        assert type(refused.value) is InvalidExtensionManifestFileSchemaError
     assert labels(env) == []
-
-    plugin = await env.service.load_extension_from_directory(
-        directory, kind=env.kinds.plugin
-    )
-    assert labels(env) == ["fake.untyped"]
-    assert isinstance(plugin, BasePlugin)
 
 
 async def test_discovery_reports_a_manifest_without_a_type_as_errored(env):

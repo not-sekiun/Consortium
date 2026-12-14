@@ -1,4 +1,5 @@
 {
     "entry_point": "event_hook:EventHook",
-    "enabled": false
+    "enabled": false,
+    "type": "event-hook"
 }
