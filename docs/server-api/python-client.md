@@ -55,11 +55,29 @@ if __name__ == "__main__":
     asyncio.run(main())
 ```
 
-Every `RestAPI` method returns the matching wire model (for example `ReleaseModel`,
+Most `RestAPI` methods return the matching wire model (for example `ReleaseModel`,
 `list[AgentModel]`, `ListenerModel`, `TaskModel`, `UserAccountModel`, `RoleModel`,
-`AssetModel`, `ArtifactModel`, `PayloadModel`). Calling `disconnect()` logs out and closes
-the underlying HTTP session; call `close()` if you only want to tear down the local HTTP
-session without issuing a logout request.
+`AssetModel`, `ArtifactModel`, `PayloadModel`). There are two exceptions:
+
+- **Delete and action methods** that have no response payload (for example
+  `delete_asset_by_resource_id`, `delete_artifact_by_resource_id`,
+  `delete_payload_by_resource_id`) return `None`.
+- **Download methods** (`download_asset_by_resource_id`,
+  `download_artifact_by_resource_id`, `download_payload_by_resource_id`) are synchronous
+  methods that return an `AsyncGenerator[bytes]` streaming chunks from the server rather
+  than buffering the whole file in memory:
+
+```python
+with open("downloaded.bin", "wb") as output_file:
+    async for chunk in rest_api.download_artifact_by_resource_id(
+        resource_id=artifact_id,
+        maximum_chunk_size=65536,
+    ):
+        output_file.write(chunk)
+```
+
+Calling `disconnect()` logs out and closes the underlying HTTP session; call `close()`
+if you only want to tear down the local HTTP session without issuing a logout request.
 
 ## Using `WebsocketsEventsAPI`
 

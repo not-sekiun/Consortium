@@ -1,9 +1,9 @@
 # Agents Overview
 
 An agent profile defines everything the framework needs to generate an agent payload and
-handle its commands once deployed. A profile is made up of four cooperating classes that
-cover two distinct concerns: how to **build** the agent (the generator and its build
-steps), and what the agent can **do** once running (the agent type and its
+handle its commands once deployed. A profile is made up of five cooperating classes that
+cover two distinct concerns: how to **build** the agent (the template, generator, and
+build steps), and what the agent can **do** once running (the agent type and its
 capabilities).
 
 ## Agent profile components
@@ -56,10 +56,14 @@ uses that type's capabilities to dispatch tasks.
 ## How agent and listener profiles are linked
 
 `compatible_listener_types` on the agent template is a set of listener type `name`
-strings. The framework uses this set to:
+strings. `C2TypesService` reads this set across loaded agent profiles to resolve
+compatibility between listener types and agent types—for example, powering
+`ListenerType.registered_compatible_agent_types` on listeners and listener templates
+returned by the server.
 
-1. Validate that an agent generator can be registered against a given listener type.
-2. Resolve which agent types a particular listener type can serve.
+Creating an agent generator from an `AgentTemplate` does not select a listener or
+validate listener-type compatibility; the operator supplies the template's configuration
+options (such as remote host, port, and transport paths) directly.
 
 ```python
 # Listener type (from listener profile)
@@ -165,14 +169,15 @@ run; persist that state through the appropriate service instead.
 
 ## Real-world examples
 
-`consortium/extensions/agents/consortium/http/` is the canonical reference
-implementation. It demonstrates:
+The bundled Eula agent profiles under `consortium/extensions/agents/consortium/eula/`
+(`python/` and `golang/`, sharing `eula/agent_type.py` and `eula/agent_capabilities/`)
+are the canonical reference implementations. Together they demonstrate:
 
-- Multiple `BaseAgentCapability` subclasses, including custom `on_execute()` handlers
-- Custom `BaseAgentCapability` subclasses with multi-message `on_execute()` for
-  streaming (file download/upload)
-- A single-step generator that reads a Python source template, performs string
-  replacements for configuration, and outputs a script, oneliner, or PyInstaller
-  executable
+- Multiple `BaseAgentCapability` subclasses, from simple default request-response
+  capabilities to custom `on_launch()` validation/argument stripping and multi-message
+  `on_execute()` handlers for streaming file downloads and uploads
+- A single-step Python generator (`eula/python/agent_generator.py`) that renders a
+  source template and outputs a script, base64-encoded `exec(...)` oneliner, or
+  PyInstaller executable
 - `on_started()` on the generator to pre-validate that required tools are present
 - `AgentGeneratorStartError` to abort a build before steps execute

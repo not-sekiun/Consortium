@@ -14,7 +14,7 @@
   <a href="https://not-sekiun.github.io/Consortium/">
     <img src="https://img.shields.io/badge/docs-online-green?logo=readthedocs&logoColor=white">
   </a>
-  <im src="https://img.shields.io/github/commit-activity/m/not-sekiun/Consortium">
+  <img src="https://img.shields.io/github/commit-activity/m/not-sekiun/Consortium">
   <a href="https://discord.com/users/395192115996655627">
     <img src="https://img.shields.io/badge/Contact%20me-5865F2?logo=discord&logoColor=white">
   </a>
@@ -151,13 +151,28 @@ uv sync --all-packages
 The Consortium C2 framework runs on a client-server model. Start the server _first_
 before starting any compatible client to connect to the server.
 
-Start the Consortium server. By default, it binds to `0.0.0.0:9999`.
+Start the Consortium server. By default, it binds to `0.0.0.0:9999` and uses a persistent
+SQLite database at `data/server/consortium.db`.
 
 ```bash
 uv run consortium.py server
 ```
 
-Afterwards, start the Consortium client. By default, it connects to `127.0.0.1:9999`
+A new persistent database starts with no user accounts, so create the first administrator
+account from a separate terminal (the command prompts for a password):
+
+```bash
+uv run consortium.py account create admin --role ADMIN
+```
+
+Set the same password in `data/client/client_config.json`, which the client uses to log in.
+
+> [!NOTE]
+> You can skip account creation if you used an install script and accepted its account
+> creation prompt, or if the server is running against an in-memory database (the only mode
+> where the server automatically creates an `admin` account at startup).
+
+Afterwards, start the Consortium client. By default, it connects to `127.0.0.1:9999`.
 
 ```bash
 uv run consortium.py client
@@ -176,7 +191,7 @@ Requires [Docker](https://docs.docker.com/get-started/get-docker/) (Docker Engin
 Linux, or Docker Desktop on Windows and macOS) and Git. Python and uv are not needed on
 the host.
 
-Clone the repository, then build the image and start the server. The API is published on
+Clone the repository, then build the image and start the stack. The API is published on
 port `9999`.
 
 ```bash
@@ -185,7 +200,16 @@ cd Consortium
 docker compose up -d --build
 ```
 
-Once the server reports `healthy` under `docker compose ps`, connect with the client,
+Once the server reports `healthy` under `docker compose ps`, create the first administrator
+account in the stack's PostgreSQL database (a new persistent database has no accounts;
+auto-seeded `admin` accounts only apply to in-memory databases). The command prompts for a
+password:
+
+```bash
+docker compose exec server python /consortium/consortium.py account create admin --role ADMIN
+```
+
+Set the same password in `data/client/client_config.json`, then connect with the client,
 which runs from the same image.
 
 ```bash
@@ -193,13 +217,18 @@ docker compose run --rm client
 ```
 
 > [!NOTE]
-> `docker compose up` starts the server only. The client is declared under a Compose
-> profile because it needs an interactive terminal, which `docker compose run` provides.
+> `docker compose up` starts the server, a PostgreSQL 18 database (`postgres`), and the
+> Docker-in-Docker builder (`dind`) used by containerized agent generators—not the client.
+> The client is declared under a Compose profile because it needs an interactive terminal,
+> which `docker compose run` provides.
 
-The `data/` directory is mounted from the host, so configuration, payloads, agents, and
-logs are shared with a manual install and survive `docker compose down`. Listeners bind
-their ports after the container has started, so publish the range you intend to use by
-uncommenting the port range in `docker-compose.yml`.
+The `data/` directory is mounted from the host, so configuration files, payloads, agents,
+and logs are shared with a manual install and survive `docker compose down`. Account
+databases are separate by default: Docker Compose overrides `CONSORTIUM_DATABASE_URL` to
+connect to the `postgres` service (persisted in the `postgres-data` volume), whereas a
+manual install uses the SQLite database configured in `data/server/server_config.json`.
+Listeners bind their ports after the container has started, so publish the range you intend
+to use by uncommenting the port range in `docker-compose.yml`.
 
 To update, pull the latest changes and rebuild.
 
@@ -228,10 +257,12 @@ uv run zensical serve
 
 ### Server REST API Documentation
 
-> [!Note]
-> The REST API documentation is only accessible to the local host.
+> [!NOTE]
+> `GET` requests from `127.0.0.1` bypass authentication for `/docs`, `/redoc`, and
+> `/openapi.json`. Remote clients can still access these endpoints, but must authenticate
+> with a valid bearer token.
 
-Automatically generated REST API endpoint documentation is available at `/doc` and
+Automatically generated REST API endpoint documentation is available at `/docs` and
 `/redoc` from the server's root URL.
 
 Start the server first.

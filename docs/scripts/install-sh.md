@@ -4,9 +4,9 @@
 [manual install](../getting-started/installation.md#manual-install) of Consortium on
 Debian based Linux and on macOS. It checks what is already present, reports what is
 missing, prints the exact commands it intends to run, asks for permission, installs the
-missing pieces with the platform's package manager, and then offers to set up the default
-PostgreSQL database, install dependencies with `uv sync --all-packages`, and create an
-initial administrator account.
+missing pieces with the platform's package manager, and then offers to set up a local
+PostgreSQL database (`consortium`), install dependencies with `uv sync --all-packages`,
+and create an initial administrator account.
 
 The script only ever adds tools. It does not upgrade, reconfigure, or remove anything that
 is already installed.
@@ -151,26 +151,34 @@ in. The script prints this rather than running it, because adding a user to the 
 group grants that user control of the Docker engine, which is equivalent to root on the
 host.
 
-When PostgreSQL is running, the script offers to create the default `consortium` role
-(password `consortium`) and `consortium` database if they do not already exist, matching
-the default connection string in `data/server/server_config.json`.
+When PostgreSQL is running, the script offers to create a `consortium` role (password
+`consortium`) and `consortium` database if they do not already exist. The shipped
+`data/server/server_config.json` uses a persistent SQLite database at
+`data/server/consortium.db` by default; to use this PostgreSQL database instead, set
+`database` in `data/server/server_config.json` (or `CONSORTIUM_DATABASE_URL`) to
+`postgresql+asyncpg://consortium:consortium@127.0.0.1:5432/consortium`.
 
 The script then offers to run `uv sync --all-packages` in the repository root, which
 installs the framework dependencies along with the dependencies of every bundled
 extension. Declining leaves you to run it yourself before starting the server. See
 [Installing Extension Dependencies](../getting-started/installation.md#installing-extension-dependencies).
 
-Once the database is set up, the script offers to create an administrator account: an
-account `admin` with the `ADMIN` role and a generated password, in the database that
-`data/server/server_config.json` names. It saves the username and password in
-`data/client/client_config.json`, so `uv run consortium.py client` logs in without further
-setup. If the account already exists, nothing is changed. Without this step, create an
-account yourself (see [Creating the first
+When the PostgreSQL setup step succeeds, the script also offers to create an administrator
+account: an account `admin` with the `ADMIN` role and a generated password, written to the
+database that `data/server/server_config.json` (or `CONSORTIUM_DATABASE_URL`) names—by
+default the shipped SQLite file at `data/server/consortium.db`. It saves the username and
+password in `data/client/client_config.json`, so `uv run consortium.py client` logs in
+without further setup. If the account already exists, nothing is changed. Without this
+step, create an account yourself (see [Creating the first
 account](../server-usage/user-accounts.md#creating-the-first-account)).
 
-When PostgreSQL is not running, the server falls back to an in-memory database holding the
-account `admin` with password `admin`, which the shipped client configuration already uses.
-Run the script again once PostgreSQL is running to set up its database and account.
+When PostgreSQL is not running, the script skips PostgreSQL provisioning and the
+account-creation prompt. With the shipped SQLite configuration, the server still runs
+persistently without PostgreSQL (you just need to create the first account yourself). If
+you configure the server to use PostgreSQL (or another database) and that database is not
+reachable on startup—or if `database` is unset—the server falls back to an ephemeral
+in-memory SQLite database holding `admin` with password `admin` (see
+[Database](../server-usage/server-configuration.md#database)).
 
 ## Exit codes
 
@@ -186,6 +194,8 @@ Run the script again once PostgreSQL is running to set up its database and accou
 During normal execution, a PostgreSQL service or Docker engine that remains unavailable
 after the prerequisite steps is a warning rather than a failure. Database setup failures
 and account creation failures are reported but do not change the exit status. Without
-PostgreSQL reachable, the server falls back to an in-memory SQLite database; without
-Docker, everything except containerized agent generators still runs. In `--check-only`
-mode, either unavailable service causes exit `1`.
+PostgreSQL reachable, the server still runs persistently against the shipped SQLite
+database (falling back to an in-memory SQLite database only if `database` is unset or the
+configured database cannot be reached); without Docker, everything except containerized
+agent generators still runs. In `--check-only` mode, either unavailable service causes
+exit `1`.

@@ -23,7 +23,7 @@ class Plugin(BasePlugin):
         "at a configurable interval."
     )
     version = "0.1.0"
-    compatible_framework_version = ">=0.1.0"
+    compatible_framework_version = ">=0.1.0a1"
     authors = {"Your Name"}
     autostart = True
 

@@ -15,10 +15,11 @@ command.
 
 ## The agents interpreter
 
-On entry, the Agents interpreter lists all agents. It subscribes to `AGENT_REGISTERED`
-and
-`AGENT_TASKED` events, so new check ins are announced live and tab completion updates
-automatically.
+On entry, the Agents interpreter prints all agents. It subscribes to `AGENT_REGISTERED`
+events so new check-ins are announced live in the terminal. Separately, the session's
+completion store subscribes to agent and task events in the background and lazily
+refetches completion data so tab completion stays current. Run `list` or `task list`
+whenever you want to print an updated table.
 
 | Command                               | Description                          |
 |---------------------------------------|--------------------------------------|

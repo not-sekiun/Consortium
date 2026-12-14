@@ -22,7 +22,7 @@ class Plugin(BasePlugin):
         "at a configurable interval."
     )
     version = "0.1.0"
-    compatible_framework_version = ">=0.1.0"
+    compatible_framework_version = ">=0.1.0a1"
     authors = {"Your Name"}
     autostart = True
 
@@ -114,7 +114,8 @@ patterns:
   interactive prompt loop in `on_running`. Demonstrates blocking with a prompt rather
   than a timer, and shows how `self.services` can be passed into user-facing tools.
 
-- `auto_updater/plugin.py` - performs a one-shot network check in `on_running` and
-  returns, hitting `on_completed`. Demonstrates plugins with no persistent loop and
-  shows how to intentionally block the event loop when sequencing is critical (the
-  comment in that file explains the tradeoff explicitly).
+- `auto_updater/plugin.py` - performs a one-shot async release check in `on_running`
+  (using awaited `aiohttp` requests, `prompt_toolkit`'s `prompt_async`, and
+  `asyncio.create_subprocess_exec`) and returns naturally, hitting `on_completed`. It
+  races its check task against `self.stop_event.wait()` so stopping the plugin or server
+  cancels any active prompt or subprocess cleanly.

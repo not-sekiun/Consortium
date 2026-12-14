@@ -18,7 +18,7 @@ class ListenerTemplate(BaseListenerTemplate):
     name = "TCP JSON Listener"  # human-readable display name
     description = "..."
     version = "0.1.0"
-    compatible_framework_version = ">=0.1.0"
+    compatible_framework_version = ">=0.1.0a1"
     authors = {"Your Name"}
 
     listener = Listener  # class to instantiate -- not an instance
@@ -63,9 +63,12 @@ options = {
 }
 ```
 
-The framework converts the set into a name-keyed dict at class definition time. Options
-with `required=True` and no `default_value` must always be supplied by the caller.
-Options with a `default_value` are filled in automatically when missing.
+The framework converts the set into a name-keyed dict at class definition time.
+Required-option presence is checked **before** defaults are filled in: any option with
+`required=True` must always be supplied in `parameters`, even if it also declares a
+`default_value` (which serves as a suggested/pre-filled value for callers). Only options
+with `required=False` are automatically populated with their `default_value` (or `None`
+when no default is declared) when omitted.
 
 Options configure the listener. They do **not** supply its display name or description:
 those are separate metadata arguments to `create_listener()`, described in

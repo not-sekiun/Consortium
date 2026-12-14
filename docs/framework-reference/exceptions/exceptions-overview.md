@@ -21,6 +21,20 @@ base error:
   located at `consortium/server/exceptions/service_exceptions`. Raised by the services
   that orchestrate the framework primitives and objects on behalf of the REST API.
 
+Alongside those four internal error families, two boundary exception hierarchies are also
+documented in this section:
+
+- **Signal exceptions** ([`BaseSignalException`][consortium.framework.signal_exceptions.base_signal_exception.BaseSignalException]),
+  located at `consortium/framework/signal_exceptions`. Raised by extension authors from
+  lifecycle and validation hooks (such as `on_setup`, `on_start`, `on_launch`, or option
+  validators) to signal recoverable failures back to the framework. Signal exceptions
+  carry `message` and `detail` (without a wire `code`) and provide `from_exception` /
+  `from_exceptions` constructors.
+- **API exceptions** ([`BaseAPIError`][consortium.server.exceptions.api_exceptions.base_api_exception.BaseAPIError]),
+  located at `consortium/server/exceptions/api_exceptions`. HTTP exception wrappers raised
+  at the REST API boundary. Each subclass carries an HTTP `status_code` and error `code`
+  alongside per-instance `message`, `detail`, and optional `headers`.
+
 ## The shared contract: `code`, `message`, `detail`
 
 Every exception in all four families, whichever base it derives from, carries the same
@@ -41,10 +55,13 @@ three public attributes:
 The reference pages below are generated directly from the exception classes. Because
 `message` and `detail` are instance attributes that are only populated when an exception
 is actually raised (inside each exception's `__init__`), they have no meaningful value at
-the class level and would render as empty fields. To keep the documentation focused, each
-page filters `message` and `detail` out, so only the stable `code` is shown for each
-exception. The `code` is therefore the canonical, documented identifier for every error;
-the accompanying `message` and `detail` are constructed at raise time.
+the class level and would render as empty fields. To keep the documentation focused, the internal exception pages filter `message` and
+`detail` out, so only the stable `code` is shown for each exception. The `code` is
+therefore the canonical, documented identifier for every internal error; the accompanying
+`message` and `detail` are constructed at raise time. Similarly, API exception subclass
+pages show `status_code` and `code` (filtering out per-instance fields and inherited
+base serialization helpers), and signal exception subclass pages omit repeated base
+methods documented on `BaseSignalException`.
 
 ## How the families relate to each other
 
@@ -72,5 +89,6 @@ roots; they are related by role rather than by inheritance:
 - Account and authentication endpoints translate `UserAccountsDatabaseError` into a
   generic HTTP `500` response rather than exposing database error details.
 
-For the individual errors in each family, see the Framework Exceptions, Object Exceptions,
-Infrastructure Exceptions, and Service Exceptions sections.
+For the individual errors in each group, see the Infrastructure Exceptions, Object
+Exceptions, Service Exceptions, Framework Exceptions, Signal Exceptions, and API
+Exceptions sections.

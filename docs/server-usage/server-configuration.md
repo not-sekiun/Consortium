@@ -9,8 +9,9 @@ Change the `local_host` and `local_port` fields to specify the socket address th
 should bind to.
 
 !!! warning
-    The `local_port` field must be an **integer**. Passing a **string** (e.g. `"9999"`)
-    will result in an error.
+    `server_config.json` is validated with Pydantic on startup. The `local_port` field
+    expects an integer: numeric strings such as `"9999"` are coerced to `int`, while
+    non-integer values such as `"http"` or `9999.5` fail validation with an error.
 
 ```json hl_lines="2 3" title="server_config.json"
 {
@@ -21,7 +22,7 @@ should bind to.
     "server_header": null,
     "ssl_keyfile": null,
     "ssl_certfile": null,
-    "database": "postgresql+asyncpg://consortium:consortium@127.0.0.1:5432/consortium"
+    "database": "sqlite+aiosqlite:///data/server/consortium.db"
 }
 ```
 
@@ -34,12 +35,13 @@ should bind to.
 | `server_header`         | The value sent in the HTTP header `Server` whenever the server responds to a request. | `null`        |
 | `ssl_keyfile`           | Path to the TLS private key file.                                                     | `null`        |
 | `ssl_certfile`          | Path to the TLS certificate file.                                                     | `null`        |
-| `database`              | SQLAlchemy async database URL, overridden by `CONSORTIUM_DATABASE_URL` or `-db`/`--database`. | `null` when omitted; the shipped file uses the PostgreSQL URL above. |
+| `database`              | SQLAlchemy async database URL, overridden by `CONSORTIUM_DATABASE_URL` or `-db`/`--database`. | `null` when omitted; the shipped file uses the SQLite URL above. |
 
 ## Database
 
-The shipped configuration connects to PostgreSQL at `127.0.0.1:5432`, using `consortium`
-as the role, password, and database name. A non-empty `CONSORTIUM_DATABASE_URL`
+The shipped configuration uses a persistent SQLite database at
+`data/server/consortium.db` for local development, with no separate database server
+required. The path is relative to the working directory. A non-empty `CONSORTIUM_DATABASE_URL`
 environment variable takes precedence over the `database` field, including when a custom
 configuration file is selected with `--server-config`. Passing `-db`/`--database` on the
 command line takes precedence over both; passing it with no URL selects an in-memory
@@ -59,10 +61,12 @@ SQLite database.
     with `IncompatibleDatabaseSchemaError` rather than silently starting on an empty
     in-memory database. See [Password storage](user-accounts.md#password-storage).
 
-When the server starts against a persistent database it adds the default roles if they are
-missing (see [Roles and Permissions](roles-and-permissions.md#default-roles)) and no user
-accounts. See [User Accounts](user-accounts.md#creating-the-first-account) to create the
-first one.
+When the server initializes a new persistent database (one that does not yet have a `roles`
+table), it seeds the default roles (see
+[Roles and Permissions](roles-and-permissions.md#default-roles)) and creates no user
+accounts. Default roles are only seeded during this initial setup: individually deleted or
+renamed roles are not recreated on subsequent startups. See
+[User Accounts](user-accounts.md#creating-the-first-account) to create the first one.
 
 ## HTTPS
 

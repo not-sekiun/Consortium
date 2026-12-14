@@ -21,7 +21,7 @@ class AgentTemplate(BaseAgentTemplate):
     name = "Recon Agent"
     description = "..."
     version = "0.1.0"
-    compatible_framework_version = ">=0.1.0"
+    compatible_framework_version = ">=0.1.0a1"
     authors = {"Your Name"}
 
     agent_generator = AgentGenerator  # class that builds the payload -- not an instance
@@ -58,12 +58,14 @@ and not loaded.
 ## compatible_listener_types
 
 `compatible_listener_types` is a set of `ListenerType.name` strings. It declares which
-listener families the generated agent can connect through. The framework uses this at
-load time to:
+listener families the generated agent can connect through. `C2TypesService` inspects
+this set across all loaded agent profiles to answer compatibility lookups—for example,
+computing `ListenerType.registered_compatible_agent_types` on listeners and listener
+templates returned by the server.
 
-1. Register the agent type as compatible with those listener types.
-2. Make the agent selectable in the REST API when creating generator runs against a
-   listener of that type.
+Creating an agent generator via `create_agent_generator()` or the agent-templates REST
+API takes only the template ID, options, and optional name/description; it does not bind
+to a listener or validate `compatible_listener_types`.
 
 ```python
 compatible_listener_types = {"tcp_json"}
@@ -74,8 +76,11 @@ implementations, list all listener type names the agent can connect through.
 
 ## Options
 
-Options follow exactly the same pattern as `ListenerTemplate`. They declare the
-parameters an operator supplies when creating an agent generator:
+Options follow exactly the same pattern as `ListenerTemplate` (including that options
+with `required=True` must always be passed in `parameters`, even when they declare a
+`default_value`; only `required=False` options fall back to `default_value` when
+omitted). They declare the parameters an operator supplies when creating an agent
+generator:
 
 ```python
 options = {
@@ -152,7 +157,7 @@ class AgentTemplate(BaseAgentTemplate):
         "and file download over a raw TCP JSON protocol."
     )
     version = "0.1.0"
-    compatible_framework_version = ">=0.1.0"
+    compatible_framework_version = ">=0.1.0a1"
     authors = {"Your Name"}
 
     agent_generator = AgentGenerator

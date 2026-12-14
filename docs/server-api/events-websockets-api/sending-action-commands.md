@@ -42,10 +42,10 @@ Key behaviors:
 }
 ```
 
-| Key      | Description                                                                                         |
-|----------|-----------------------------------------------------------------------------------------------------|
-| `action` | The action to perform. **Required**.                                                                |
-| `events` | List of event type strings. Required for `subscribe`/`unsubscribe`, must be omitted for all others. |
+| Key      | Description                                                                                                |
+|----------|------------------------------------------------------------------------------------------------------------|
+| `action` | The action to perform. **Required**.                                                                       |
+| `events` | List of unique event type strings. Required for `subscribe`/`unsubscribe`, must be omitted for all others. |
 
 !!! note
     When `events` is not required, **omit the field entirely** — do not pass an empty list.
@@ -100,15 +100,16 @@ succeeded.
 
 ## Error Codes
 
-| Code                           | When it occurs                                                   |
-|--------------------------------|------------------------------------------------------------------|
-| `INVALID_MESSAGE_FORMAT_ERROR` | The action command JSON is malformed or missing required fields. |
-| `INVALID_EVENT_TYPE_ERROR`     | An event string does not match any known event type.             |
+| Code                           | When it occurs                                                                                               |
+|--------------------------------|--------------------------------------------------------------------------------------------------------------|
+| `INVALID_MESSAGE_FORMAT_ERROR` | The action command JSON is malformed, missing required fields, includes unexpected fields, or contains duplicate entries in `events`. |
+| `INVALID_EVENT_TYPE_ERROR`     | An event string does not match any known event type.                                                         |
 
 !!! note
-    `subscribe` and `unsubscribe` are idempotent: subscribing to an event you are
-    already subscribed to, or unsubscribing from an event you are not subscribed to,
-    succeeds as a no-op.
+    Repeated `subscribe` and `unsubscribe` commands are idempotent: subscribing to an event
+    you are already subscribed to, or unsubscribing from an event you are not subscribed to,
+    succeeds as a no-op. However, repeating the same event type within a single command's
+    `events` list is rejected with `INVALID_MESSAGE_FORMAT_ERROR`.
 
 !!! warning
     `subscribe` and `unsubscribe` validate **all** events in the list before applying

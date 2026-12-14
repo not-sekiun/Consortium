@@ -120,6 +120,10 @@ sequenceDiagram
 Use it when the agent produces output over time and you only listen: downloading a rendered file, tailing simulation progress, streaming log output.
 
 ```python
+import pathlib
+import tempfile
+
+
 class DownloadFile(BaseAgentCapability):
     name = "download_file"
     description = "Download a single file from the agent."
@@ -129,36 +133,53 @@ class DownloadFile(BaseAgentCapability):
         if not header.success:
             return Failure(task_output_message=header)
 
-        file_path = pathlib.Path(header.data["path"])
+        file_name = pathlib.Path(header.data["path"]).name
         file_size = header.data.get("size", 0)
         downloaded = 0
 
-        while True:
-            response = await self.recv_from_agent(timeout=60)
-            if not response.success:
-                return Failure(task_output_message=response)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            dest = pathlib.Path(temp_dir) / file_name
+            dest.touch()
 
-            match response.data.get("type"):
-                case "chunk":
-                    if response.payload is None:
-                        return Failure(message="Chunk message has no payload.")
-                    downloaded += response.payload.size
-                    self.event_logger.update_progress(
-                        message=f"Downloading {file_path.name}",
-                        percent_complete=downloaded / file_size * 100
-                        if file_size
-                        else 0,
-                    )
-                case "end_of_file":
-                    self.event_logger.artifact(message=f"Downloaded '{file_path.name}'")
-                    return Success(message=f"Downloaded '{file_path.name}'")
-                case unknown:
-                    return Failure(message=f"Unknown message type: {unknown}")
+            while True:
+                response = await self.recv_from_agent(timeout=60)
+                if not response.success:
+                    return Failure(task_output_message=response)
+
+                match response.data.get("type"):
+                    case "chunk":
+                        if response.payload is None:
+                            return Failure(message="Chunk message has no payload.")
+                        chunk = await response.payload.read()
+                        with dest.open("ab") as file:
+                            file.write(chunk)
+                        downloaded += len(chunk)
+                        self.event_logger.update_progress(
+                            message=f"Downloading {file_name}",
+                            percent_complete=downloaded / file_size * 100
+                            if file_size
+                            else 0,
+                        )
+                    case "end_of_file":
+                        await self.agent_file_manager_service.add_artifact_file(
+                            path=dest,
+                            name=file_name,
+                        )
+                        self.event_logger.artifact(message=f"Downloaded '{file_name}'")
+                        return Success(message=f"Downloaded '{file_name}'")
+                    case unknown:
+                        return Failure(message=f"Unknown message type: {unknown}")
 ```
 
 The shape to copy: consume the header before the loop, then `recv` at the top of the loop and `match` on the message type. Sequence lives in code order, state lives in locals, and every way out of the exchange is a visible `return`.
 
-!!! tip "Ephemeral versus recorded events"
+!!! tip "Persisting artifacts versus logging artifact events"
+    `self.event_logger.artifact(...)` only records an `ARTIFACT` entry in the task's
+    event log—it does not save a file into the artifacts repository. Call
+    `self.agent_file_manager_service.add_artifact_file(...)`,
+    `create_artifact_file(...)`, or `add_artifact_directory(...)` to persist the
+    downloaded content as an artifact attributed to the agent.
+
     `update_progress` overwrites the task status and is safe to call per chunk. The
     `success`, `info`, `warning`, `failure`, `error`, and `artifact` methods append to
     the task's event log, so save them for things worth keeping, like a finished

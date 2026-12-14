@@ -25,9 +25,11 @@ template" context, covered in [Using Listener Templates](using-listener-template
 
 ## The listeners interpreter
 
-On entry, the Listeners interpreter lists all current listeners and all available
-listener templates. It also subscribes to `LISTENER_CREATED` and `LISTENER_REMOVED`
-events so its listings and tab completion stay current as listeners come and go.
+On entry, the Listeners interpreter prints all current listeners and all available
+listener templates. The session's completion store subscribes to listener events in the
+background and lazily refetches completion data when listeners change, so tab completion
+stays current without a manual refresh. Run `list` whenever you want to print an updated
+table of listeners.
 
 Commands available here:
 

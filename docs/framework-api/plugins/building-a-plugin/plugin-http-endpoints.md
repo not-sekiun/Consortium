@@ -34,7 +34,7 @@ class Plugin(BasePlugin):
     name = "Status Page Plugin"
     description = "Serves a small status endpoint."
     version = "0.1.0"
-    compatible_framework_version = ">=0.1.0"
+    compatible_framework_version = ">=0.1.0a1"
     authors = {"Your Name"}
     autostart = True
 

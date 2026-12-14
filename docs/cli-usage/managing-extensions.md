@@ -5,9 +5,13 @@ plugins, event hooks, listener profiles and agent profiles. It scaffolds new ext
 installs existing ones, enables and disables them, shows their details and uninstalls them.
 
 ```shell
-uv run consortium.py extension                 # interactive browser
-uv run consortium.py extension list --json     # direct command
+uv run consortium.py extension                      # interactive browser
+uv run consortium.py extension browse --type plugin # browser filtered to one type
+uv run consortium.py extension list --json          # direct command
 ```
+
+Pass `--type <type>` (`plugin`, `event-hook`, `listener` or `agent`) to `extension browse`
+to open the browser pre-filtered to a single extension type.
 
 Extension commands work on files only. They never open the database, and apart from
 `show --load` they never import extension code.
@@ -160,8 +164,9 @@ uv run consortium.py extension uninstall <extension> [<extension> ...] [--yes] [
 ```
 
 `uninstall` permanently deletes each extension's whole directory, including invalid ones. It
-asks for confirmation first, defaulting to **No**. Pass `--yes` to skip the prompt; without
-a terminal, `--yes` is required.
+asks for confirmation first, defaulting to **No**. Pass `--yes` to skip the prompt (or
+`--dry-run` to preview without deleting); without a terminal, `--yes` or `--dry-run` is
+required.
 
 ## Related guides
 

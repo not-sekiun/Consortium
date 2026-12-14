@@ -27,12 +27,12 @@ agent template" context, covered in [Using Agent Templates](using-agent-template
 
 ## The generators interpreter
 
-On entry, the Generators interpreter lists all current agent generators and all
-available agent templates. It subscribes to `AGENT_GENERATOR_CREATED` and
-`AGENT_GENERATOR_REMOVED`
-events so its listings and completions stay current. Payload completions are kept
-current for every connected interpreter (see
-[Managing Payloads](../resource-management/managing-payloads.md)).
+On entry, the Generators interpreter prints all current agent generators and all
+available agent templates. The session's completion store subscribes to generator and
+payload events in the background and lazily refetches completion data as resources
+change, so tab completion stays current across connected interpreters (see
+[Managing Payloads](../resource-management/managing-payloads.md)). Run `list` whenever
+you want to print an updated table of generators.
 
 Commands available here:
 

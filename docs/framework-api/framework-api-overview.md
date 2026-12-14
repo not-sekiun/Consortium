@@ -72,7 +72,7 @@ type of extension it is:
 
 The loader recursively searches the whole extensions directory for `manifest.json` files,
 so an extension folder can sit at any depth (for example
-`extensions/agents/consortium/http/`), and outside its type's folder too, although keeping
+`extensions/agents/consortium/eula/python/`), and outside its type's folder too, although keeping
 it there is the convention. An extension directory nested inside another extension is not
 loaded.
 
@@ -184,10 +184,13 @@ import rather than surfacing later at runtime.
 against when they depend on this one.
 
 `compatible_framework_version` is a
-[PEP 440 version specifier](https://peps.python.org/pep-0440/) (for example `">=0.1.0"`).
+[PEP 440 version specifier](https://peps.python.org/pep-0440/) (for example `">=0.1.0a1"`).
 At load time the framework compares the running framework version against this specifier
-and refuses to load an extension that does not cover it. Leave it unset for no constraint,
-or pin it when the extension relies on a specific framework API.
+and refuses to load an extension that does not cover it. Note that under PEP 440,
+prerelease versions such as `0.1.0a1` do not satisfy `">=0.1.0"`, so include the
+prerelease lower bound (for example `">=0.1.0a1"`) while targeting prerelease builds.
+Leave it unset for no constraint, or pin it when the extension relies on a specific
+framework API.
 
 ## Dependency management
 
@@ -206,35 +209,41 @@ next to `manifest.json`:
 ```toml
 [project]
 name = "consortium.my-plugin"
+version = "0.1.0"
 dependencies = [
     "aiohttp",
     "some-package>=1.0",
 ]
 ```
 
-At load time the framework reads `[project].dependencies` and, for each entry, checks
-that the package is **already importable in the server's environment** and that its
-installed version satisfies the specifier. If a dependency is missing or the wrong
-version, the extension is not loaded and the framework reports why.
+Every extension `pyproject.toml` that participates in the workspace must declare a
+`[project]` table with a non-empty `name` and a literal, non-empty `version` (as
+required by `uv` and enforced by the startup dependency syncer).
 
-!!! warning "The framework does not install packages for you"
+Third-party extension dependencies are handled in two distinct layers:
 
-    Declaring a dependency in `pyproject.toml` is a **check**, not an install step. The
-    framework verifies the package is present; it never fetches anything. You must install
-    third-party dependencies into the same environment the server runs in yourself. For
-    the standard `uv`-managed setup, where each extension is a workspace package, that
-     means `uv add <package>` from within the extension's package (then
-     `uv sync --all-packages`), which matches how the rest of the project manages
-     dependencies.
+1. **Server startup dependency preflight:** Before booting the server, Consortium runs
+   its startup dependency syncer (`consortium/server/server_extension_dependency_syncer.py`),
+   which scans enabled extensions for `pyproject.toml` files, validates their `[project]`
+   metadata (`name` and literal `version`), reconciles `tool.uv.workspace.members` in the
+   root `pyproject.toml`, locks the workspace with `uv`, and runs
+   `uv sync --all-packages --inexact` whenever `uv.lock` changes (restarting the server
+   once new packages are installed). Disabled extensions are skipped and excluded from the
+   workspace.
+2. **Extension load-time validation:** When the extension loader loads an extension, it
+   reads `[project].dependencies` and verifies that each declared package is already
+   importable in the server's environment and that its installed version satisfies the
+   specifier. The loader itself only validates; it does not install packages. If a
+   dependency is missing or incompatible (for example, if the extension failed startup
+   preflight or was added without syncing), that extension is skipped and the framework
+   logs the reason.
 
-For an extension that is a `uv` workspace package, the usual workflow is:
+When developing an extension manually inside the `uv` workspace, you can also manage its
+dependencies ahead of a server restart:
 
 1. From the extension project's root directory, run `uv add <package>`.
 2. Let `uv` update that extension's `pyproject.toml` and the workspace lockfile.
 3. Run `uv sync --all-packages` so the server environment contains the dependency.
-
-The framework's load-time check then verifies the installed package and its version; it
-does not replace either of the installation steps above.
 
 ### Extension dependencies (on other extensions)
 

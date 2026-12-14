@@ -30,16 +30,23 @@ guides above). The rest of this page covers the management commands: `extension`
 
 ## Interactive browsers and direct commands
 
-Each management command works in two modes:
+`extension`, `repo`, and `account` work in two modes, while `role` is direct-commands-only
+(running `consortium role` with no subcommand prints its help and exits with a usage
+error; see [Managing Roles](managing-roles.md)):
 
-- **Interactive browser.** Running the command on its own (`consortium extension`) or with
-  `browse` (`consortium extension browse`) opens a full-screen browser for that domain.
-  After an action in the browser succeeds, the browser prints the equivalent direct
-  command so you can reuse it in scripts. Passwords are never included in it.
-- **Direct commands.** A complete subcommand (`consortium extension list`) runs once and
-  exits, which suits scripts and automation. An incomplete one exits with a usage error;
-  it never falls back to interactive prompts. `extension create`, `extension install` and
-  `account create` accept `--interactive` to prompt for their inputs instead.
+- **Interactive browser (`extension`, `repo`, `account`).** Running the command on its own
+  (`consortium extension`) or with `browse` (`consortium extension browse`) opens a
+  full-screen browser for that domain. `consortium extension browse --type <type>` opens
+  the extension browser filtered to one type (`plugin`, `event-hook`, `listener`, or
+  `agent`), and `consortium repo browse <repository>` opens the repository browser directly
+  on `assets`, `artifacts`, or `payloads`. After an action in the browser succeeds, the
+  browser prints the equivalent direct command so you can reuse it in scripts. Passwords
+  are never included in it.
+- **Direct commands.** A complete subcommand (`consortium extension list`,
+  `consortium role list`) runs once and exits, which suits scripts and automation. An
+  incomplete one exits with a usage error; it never falls back to interactive prompts.
+  `extension create`, `extension install` and `account create` accept `--interactive` to
+  prompt for their inputs instead.
 
 The browsers and `--interactive` need a terminal. Without one they exit with a usage error
 that points to the direct commands.

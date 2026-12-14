@@ -7,8 +7,12 @@ tracked in git.
 
 ```shell
 uv run consortium.py repo                      # interactive browser
+uv run consortium.py repo browse assets        # browser opened on one repository
 uv run consortium.py repo list assets --json   # direct command
 ```
+
+Pass an optional repository name (`assets`, `artifacts` or `payloads`) to `repo browse` to
+open the browser directly on that repository.
 
 !!! warning
     `repo` edits the repository files directly. A running server does not see the changes in

@@ -14,9 +14,21 @@ that matches the ordering your wire protocol needs.
 | `get_next_task_message_any(agent_id, timeout)` | A polling or long-polling endpoint serves concurrent task streams | Returns the next available message across all capability outboxes |
 | `get_next_task_message_by_task_id(agent_id, task_id, timeout)` | The agent is continuing a specific task stream | Returns only that task's messages, in order |
 
-All three methods return a message or `None`. `timeout=None` waits indefinitely;
-`timeout=0` returns immediately when no message is ready. A `None` from the task-specific
-reader can also mean that task's outbox has reached end of stream and has been drained.
+`get_next_task_message_sequential` and `get_next_task_message_any` return a task message
+or `None` when `timeout` elapses with nothing ready. `timeout=None` waits indefinitely;
+`timeout=0` returns immediately when no message is ready.
+
+`get_next_task_message_by_task_id` distinguishes a transient miss from an exhausted
+stream:
+
+- **Task message**: the next message in that task's outbox.
+- **`None`**: `timeout` elapsed before a message was available (transient absence; poll
+  again).
+- **`END_OF_STREAM` sentinel** (defined in
+  `consortium.framework.agents._task_messages_queue`, compared by identity with
+  `result is END_OF_STREAM`): the capability has finished and its outbox is fully
+  drained (or never produced / already torn down). Subsequent reads for that task also
+  return `END_OF_STREAM`.
 
 ## Sequential task-by-task delivery
 
@@ -79,10 +91,11 @@ async for task_message in self.connected_agents_service.drain_task_messages_by_t
     await send_message(task_message)
 ```
 
-The generator ends only after the capability has finished and its buffered outbox messages
-have been delivered. A capability can finish before the listener consumes every message;
-the outbox remains available until the listener drains it. Do not read the same task from
-multiple handlers unless your protocol deliberately coordinates those consumers.
+The generator handles `END_OF_STREAM` internally and ends only after the capability has
+finished and its buffered outbox messages have been delivered. A capability can finish
+before the listener consumes every message; the outbox remains available until the
+listener drains it. Do not read the same task from multiple handlers unless your
+protocol deliberately coordinates those consumers.
 
 ## Route results back to the matching inbox
 

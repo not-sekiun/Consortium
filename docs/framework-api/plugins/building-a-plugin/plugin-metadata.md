@@ -17,7 +17,7 @@ class Plugin(BasePlugin):
         "at a configurable interval."
     )
     version = "0.1.0"
-    compatible_framework_version = ">=0.1.0"
+    compatible_framework_version = ">=0.1.0a1"
     authors = {"Your Name"}
     autostart = True
 ```
@@ -31,8 +31,8 @@ reverse-DNS style string that is unique across your entire Consortium installati
 `compatible_framework_version` is a
 [PEP 440 version specifier](https://peps.python.org/pep-0440/). The framework checks
 this at load time and refuses to load a plugin whose specifier does not cover the
-running
-framework version. Use `">=0.1.0"` for broad compatibility or pin tightly when your
-plugin depends on a specific framework API.
+running framework version. Under PEP 440, prerelease builds such as `0.1.0a1` do not
+satisfy `">=0.1.0"`, so use `">=0.1.0a1"` for broad compatibility while targeting
+prerelease builds, or pin tightly when your plugin depends on a specific framework API.
 
 Continue to [Plugin Startup](plugin-startup.md) to add one-time setup logic.

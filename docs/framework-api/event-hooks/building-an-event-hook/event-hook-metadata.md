@@ -16,7 +16,7 @@ class EventHook(BaseEventHook):
         "to a JSON file on teardown."
     )
     version = "0.1.0"
-    compatible_framework_version = ">=0.1.0"
+    compatible_framework_version = ">=0.1.0a1"
     authors = {"Your Name"}
     event_types = {
         EventType.AGENT_REGISTERED,

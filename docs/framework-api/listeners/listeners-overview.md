@@ -43,8 +43,11 @@ class ListenerType(BaseListenerType):
     name = "my_tcp_json"
 ```
 
-When the framework builds an agent generator it checks that the listener type name
-appears in the agent template's `compatible_listener_types`. Agent registration via
+`C2TypesService` inspects `compatible_listener_types` across all loaded agent profiles
+to resolve compatibility between listener types and agent types—for example, exposing
+compatible agent type names on each listener and listener template as
+`listener_type.registered_compatible_agent_types`. Creating an agent generator does not
+select a listener or check `compatible_listener_types`. Agent registration via
 `connected_agents_service.register_agent()` resolves the agent type from either a
 `payload_id` (the ID of a generated payload stored in the framework) or a raw
 `agent_type` name.

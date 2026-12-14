@@ -42,8 +42,11 @@ concurrently with all other server activity. It must not block the event loop.
 ## autostart
 
 `autostart = True` (the default) causes the framework to start the plugin automatically
-when the server starts. `autostart = False` leaves the plugin registered but idle; it
-must be started manually through the REST API. A plugin that only reacts to events it
+when the server starts. `autostart = False` leaves the plugin loaded and registered in
+the `INITIALIZED` state until started programmatically through the internal
+`PluginsService` (for example via `services.plugins_service.start_plugin_by_plugin_id(...)`
+from another plugin or the debug console); Consortium does not currently expose a REST
+API endpoint for plugin lifecycle management. A plugin that only reacts to events it
 subscribes to in `on_setup()` can still autostart and wait on `stop_event` in
 `on_running()`, acting on those events only while it is running, so it shows as running
 and can be stopped like any other plugin.
@@ -52,7 +55,7 @@ and can be stopped like any other plugin.
 class Plugin(BasePlugin):
     ...
     autostart = True  # started with the server (default)
-    autostart = False  # must be started manually via the API
+    autostart = False  # loaded and registered, started programmatically via PluginsService
 ```
 
 ## Project structure
@@ -78,14 +81,16 @@ it:
 ```
 
 If your plugin has third-party Python dependencies, declare them in a `pyproject.toml`
-alongside the manifest:
+alongside the manifest (a literal, non-empty `version` field is required by `uv` and
+enforced by the server's startup dependency syncer):
 
 ```toml
 [project]
 name = "consortium.my-plugin"
+version = "0.1.0"
 dependencies = [
     "aiohttp",
-    "some-package>=1.0"
+    "some-package>=1.0",
 ]
 ```
 
@@ -111,7 +116,7 @@ loop; a couple of transitions are omitted from the diagram for clarity:
 - Any state can transition to `FATAL` if an unhandled exception escapes a lifecycle
   hook.
 - `COMPLETED`, `STOPPED`, `CANCELLED`, `ERRORED`, and `FATAL` are all terminal states
-  that a listener can be restarted from, back to `INITIALIZED` or `STARTED`.
+  that a plugin can be restarted from, back to `INITIALIZED` or `STARTED`.
 
 ## Real-world examples
 

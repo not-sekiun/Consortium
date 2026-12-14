@@ -6,6 +6,8 @@ minimal but complete agent profile.
 ## agent_type.py
 
 ```python
+import pathlib
+
 from consortium.framework.agents import (
     BaseAgentCapability,
     BaseAgentType,
@@ -52,6 +54,7 @@ class DownloadCapability(BaseAgentCapability):
         header = await self.recv_from_agent()
         if not header.success:
             return Failure(task_output_message=header)
+        filename = pathlib.Path(header.data["path"]).name
         chunks = []
         while True:
             msg = await self.recv_from_agent()
@@ -63,7 +66,11 @@ class DownloadCapability(BaseAgentCapability):
                 chunks.append(await msg.payload.read())
             elif msg.data.get("type") == "end_of_transfer":
                 break
-        self.event_logger.artifact(message=f"Downloaded '{header.data['path']}'")
+        await self.agent_file_manager_service.create_artifact_file(
+            content=b"".join(chunks),
+            name=filename,
+        )
+        self.event_logger.artifact(message=f"Downloaded '{filename}'")
         return Success(message="Download complete.")
 
 
@@ -125,7 +132,7 @@ class AgentTemplate(BaseAgentTemplate):
         "and file download over a raw TCP JSON protocol."
     )
     version = "0.1.0"
-    compatible_framework_version = ">=0.1.0"
+    compatible_framework_version = ">=0.1.0a1"
     authors = {"Your Name"}
 
     agent_generator = AgentGenerator
@@ -154,15 +161,20 @@ class AgentTemplate(BaseAgentTemplate):
 
 ## Further examples
 
-`consortium/extensions/agents/consortium/http/` is the most complete reference
-implementation. Beyond the basic pattern above, it demonstrates:
+The bundled Eula agent profiles under `consortium/extensions/agents/consortium/eula/`
+(`python/` and `golang/`, sharing `eula/agent_type.py` and `eula/agent_capabilities/`)
+are the most complete reference implementations. Beyond the basic pattern above, they
+demonstrate:
 
-- Multiple factory-generated capabilities with custom `task_handler`, `result_handler`,
-  and `timeout_handler` functions
-- `DownloadCapability` and `UploadCapability` as custom `BaseAgentCapability` subclasses
-  with multi-message `on_execute()` and streaming binary payloads
-- Using `asyncio.create_subprocess_exec` inside a build step to invoke PyInstaller for
-  compiling an executable, with proper error handling
+- A full suite of `BaseAgentCapability` subclasses in `eula/agent_capabilities/`, from
+  simple request-response capabilities using the default `on_execute()` to capabilities
+  with custom `on_launch()` and `on_execute()` hooks
+- `DownloadCapability` and `UploadCapability` streaming compressed binary payloads and
+  persisting downloaded files/directories through `self.agent_file_manager_service`
+- Using `asyncio.create_subprocess_exec` inside a build step
+  (`eula/python/agent_generator.py`) to invoke PyInstaller for compiling an executable,
+  with proper error handling
 - `on_started()` in the generator to check for required external tools before the
   pipeline begins
-- `on_launch()` stripping server-side arguments before they reach the agent
+- `on_launch()` validating assets and stripping server-side arguments before they reach
+  the agent (for example in `eula/agent_capabilities/upload.py`)

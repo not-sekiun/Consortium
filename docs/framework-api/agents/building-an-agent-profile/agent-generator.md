@@ -12,6 +12,8 @@ All lifecycle hooks (`on_started`, `on_running`, etc.) are `@final` on build ste
 cannot be overridden. `build()` is the only customisation point.
 
 ```python
+import base64
+
 from consortium.framework.agents import BaseAgentGeneratorBuildStep
 from consortium.framework.signal_exceptions import AgentGeneratorBuildStepRuntimeError
 
@@ -40,9 +42,14 @@ class BuildScript(BaseAgentGeneratorBuildStep):
                 name="agent.py",
             )
         elif parameters["format"] == "oneliner":
+            encoded = base64.b64encode(source.encode()).decode()
             await self.agent_templates_payload_service.create_payload_file(
                 build_parameters=parameters,
-                content='python -c "' + repr(source) + '"',
+                content=(
+                    'python -c "import base64; exec(base64.b64decode('
+                    + repr(encoded)
+                    + '))"'
+                ),
                 name="agent.txt",
             )
         else:

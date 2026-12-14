@@ -41,7 +41,7 @@ class ListenerTemplate(BaseListenerTemplate):
         "with connected agents."
     )
     version = "0.1.0"
-    compatible_framework_version = ">=0.1.0"
+    compatible_framework_version = ">=0.1.0a1"
     authors = {"Your Name"}
 
     listener = Listener
