@@ -20,6 +20,8 @@ from consortium.server.objects.role_objects import RoleReference
 from consortium.server.objects.user_account_objects import UserAccount
 from tests.database_helpers import create_in_memory_test_engine
 
+_MISSING_UUID = uuid.UUID("00000000-0000-4000-8000-000000000001")
+
 
 @pytest.fixture
 def anyio_backend() -> str:
@@ -110,7 +112,7 @@ async def test_create_user_account_rejects_duplicate_username(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("role_id", [uuid.uuid4(), "not-a-uuid"])
+@pytest.mark.parametrize("role_id", [_MISSING_UUID, "not-a-uuid"])
 async def test_create_user_account_rejects_unknown_role(
     database: UserAccountsDatabase,
     roles: dict[str, RoleReference],
@@ -162,7 +164,7 @@ async def test_get_user_account_by_id(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    "user_account_id", [uuid.uuid4(), str(uuid.uuid4()), "not-a-uuid"]
+    "user_account_id", [_MISSING_UUID, str(_MISSING_UUID), "not-a-uuid"]
 )
 async def test_get_user_account_by_id_returns_none_when_missing_or_invalid(
     database: UserAccountsDatabase, user_account_id: str | uuid.UUID
@@ -229,7 +231,7 @@ async def test_update_user_account_updates_only_provided_fields(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    "user_account_id", [uuid.uuid4(), str(uuid.uuid4()), "not-a-uuid"]
+    "user_account_id", [_MISSING_UUID, str(_MISSING_UUID), "not-a-uuid"]
 )
 async def test_update_user_account_returns_none_when_missing_or_invalid(
     database: UserAccountsDatabase, user_account_id: str | uuid.UUID
@@ -243,7 +245,7 @@ async def test_update_user_account_returns_none_when_missing_or_invalid(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("role_id", [uuid.uuid4(), "not-a-uuid"])
+@pytest.mark.parametrize("role_id", [_MISSING_UUID, "not-a-uuid"])
 async def test_update_user_account_rejects_unknown_role_and_changes_nothing(
     database: UserAccountsDatabase,
     stored_account: UserAccount,
@@ -315,7 +317,7 @@ async def test_delete_user_account_removes_account(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    "user_account_id", [uuid.uuid4(), str(uuid.uuid4()), "not-a-uuid"]
+    "user_account_id", [_MISSING_UUID, str(_MISSING_UUID), "not-a-uuid"]
 )
 async def test_delete_user_account_returns_false_when_missing_or_invalid(
     database: UserAccountsDatabase, user_account_id: str | uuid.UUID

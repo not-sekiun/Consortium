@@ -347,7 +347,7 @@ async def test_admin_credential_changes_end_every_session_of_the_account(
 @pytest.mark.usefixtures("restore_default_user_accounts_after_test")
 @pytest.mark.parametrize(
     ("new_password", "other_sessions_survive"),
-    [(uuid.uuid4().hex, False), ("operator", True)],
+    [("new-operator-password", False), ("operator", True)],
 )
 async def test_own_password_change_keeps_this_session_and_ends_the_others(
     app, services, operator_client, new_password, other_sessions_survive
