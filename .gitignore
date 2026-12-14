@@ -1,29 +1,42 @@
+# Python caches
 .venv/
 __pycache__/
 *.pyc
 
+# Workspace for docker deploys
 workspace/*
 !workspace/.gitkeep
 
+# Server repository files and gitkeeps for git tracking
 data/server/artifacts/**
 !data/server/artifacts/.gitkeep
 data/server/assets/**
 !data/server/assets/.gitkeep
 data/server/payloads/**
 !data/server/payloads/.gitkeep
+# Server logs and gitkeeps for git tracking
 data/server/logs/**
 !data/server/logs/.gitkeep
-
+# SQLite can create companion files such as consortium.db-wal, 
+# consortium.db-shm, and consortium.db-journal for 
+# transaction handling
 data/server/consortium.db
 data/server/consortium.db-*
+
+# Client logs and gitkeeps for git tracking
 data/client/logs/**
 !data/client/logs/.gitkeep
+
+# Harness logs and gitkeeps for git tracking
 data/harness/logs/**
 !data/harness/logs/.gitkeep
 
+# Config and resources used by default plugins in the 
+# development repo
 consortium/extensions/plugins/persistence/persistence.json
 consortium/extensions/event_hooks/webhook_sender/config.json
 
+# Testing and tooling
 .pytest_cache/
 .uv-cache/
 .ruff_cache/
@@ -31,6 +44,7 @@ tools/defaults.txt
 .coverage
 .hypothesis/
 
+# SWE specific folders and files
 .idea/
 .vscode/
 .claude/
@@ -42,6 +56,7 @@ AGENTS.md
 .env
 .agents/
 
+# Deployed Zensical site local files
 site/
 .cache/
 
