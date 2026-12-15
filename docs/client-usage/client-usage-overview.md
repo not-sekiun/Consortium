@@ -144,6 +144,8 @@ help <command>    # show a command's summary and usage
 <command> --help  # show full argument help and any built-in examples
 ```
 
+![Client help demo](../assets/help_demo.gif)
+
 The client provides tab completion for command names and for their arguments (session
 IDs, listener IDs, template IDs, option names, and so on). Completions update live as
 the

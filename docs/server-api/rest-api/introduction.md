@@ -6,6 +6,14 @@ default, the server binds at `http://localhost:9999`.
 | `http://localhost:9999/docs`  | Swagger UI: interactive reference. |
 | `http://localhost:9999/redoc` | ReDoc: readable reference.         |
 
+=== "Swagger UI (`/docs`)"
+
+    ![Swagger UI REST API documentation](../../assets/rest_api_documentation_doc_endpoint.png)
+
+=== "ReDoc (`/redoc`)"
+
+    ![ReDoc REST API documentation](../../assets/rest_api_documentation_redoc_endpoint.png)
+
 `GET` requests to `/docs`, `/redoc`, and `/openapi.json` from `127.0.0.1` are permitted
 without authentication. Requests from remote clients must pass standard Bearer token
 authentication (unauthenticated remote requests receive `401 Unauthorized`).
