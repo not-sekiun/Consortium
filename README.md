@@ -63,28 +63,19 @@ custom ones.
 
 ## Getting Started
 
-The **automatic install script** is the recommended way to install Consortium for most
-users unless you specifically need **Docker containerization**.
-
-### Automatic Install (Recommended)
-
-Installs missing prerequisites, prompts to clone Consortium into `./Consortium`, syncs
-dependencies, and offers to create an initial `admin` account backed by the default
-local SQLite database (`data/server/consortium.db`).
-
-**Linux (Debian-based) and macOS** (run as your normal user, not with `sudo`):
+Run the automatic install script (recommended unless you need Docker containerization):
 
 ```bash
+# Linux (Debian-based) and macOS
 curl -fsSL https://not-sekiun.github.io/Consortium/install.sh | bash
 ```
 
-**Windows (PowerShell):**
-
 ```powershell
+# Windows (PowerShell)
 irm https://not-sekiun.github.io/Consortium/install.ps1 | iex
 ```
 
-Start the server, then connect with the client from a second terminal:
+Then start the server and connect with the client in a second terminal:
 
 ```bash
 cd Consortium
@@ -96,44 +87,19 @@ cd Consortium
 uv run consortium.py client
 ```
 
-> [!TIP]
-> Pass `--with-postgres` (`-WithPostgres` on Windows) to install and configure a local
-> PostgreSQL database instead of SQLite, `--skip-docker` (`-SkipDocker`) to skip Docker,
-> or `--help` (`-Help`) to list all options.
->
-> Prefer to install dependencies by hand? Follow the
-> [Manual Installation guide](https://not-sekiun.github.io/Consortium/getting-started/installation/#manual-install).
-
-### Docker Install
-
-Use Docker if you need containerization—it runs the server with a PostgreSQL 18 database
-and a Docker-in-Docker agent builder (requires only Docker and Git on the host):
-
-```bash
-git clone https://github.com/not-sekiun/Consortium.git
-cd Consortium
-docker compose up -d --build
-```
-
-Once `docker compose ps` reports `server` as `healthy`, create the first administrator
-account (prompts for a password), save the same password in
-`data/client/client_config.json`, and connect with the client:
-
-```bash
-docker compose exec server python /consortium/consortium.py account create admin --role ADMIN
-docker compose run --rm client
-```
-
-See the [Docker Installation guide](https://not-sekiun.github.io/Consortium/getting-started/installation/#docker-install)
-for publishing listener ports, updating, and container details.
+For installer options, [Docker installation](https://not-sekiun.github.io/Consortium/getting-started/installation/#docker-install),
+[manual installation](https://not-sekiun.github.io/Consortium/getting-started/installation/#manual-install),
+updating, and walkthroughs, see the
+[Getting Started documentation](https://not-sekiun.github.io/Consortium/getting-started/installation/).
 
 ## Documentation
 
-- **Full documentation**: [not-sekiun.github.io/Consortium](https://not-sekiun.github.io/Consortium/)
-  (installation, quick start, usage guides, APIs, and reference).
-- **REST API**: Interactive Swagger UI (`/docs`) and ReDoc (`/redoc`) are available at
-  `http://localhost:9999` while the server is running.
-- **In-client help**: Type `help`, `help <command>`, or `<command> -h` inside the client.
+Full documentation lives at **[not-sekiun.github.io/Consortium](https://not-sekiun.github.io/Consortium/)**:
+
+- **[Getting Started](https://not-sekiun.github.io/Consortium/getting-started/installation/)**: Installation, quick start, and updating.
+- **[Usage Guides](https://not-sekiun.github.io/Consortium/server-usage/server-usage-overview/)**: Server, client, CLI, agentic harness, and scripts.
+- **[Server API](https://not-sekiun.github.io/Consortium/server-api/server-api-overview/)**: REST API (also served live at `/docs` and `/redoc`), WebSocket events API, and `consortium.api` Python client.
+- **[Framework API & Reference](https://not-sekiun.github.io/Consortium/framework-api/framework-api-overview/)**: Building custom listeners, agents, plugins, and event hooks, plus the full [API reference](https://not-sekiun.github.io/Consortium/reference/reference-overview/).
 
 ## Contributing
 
