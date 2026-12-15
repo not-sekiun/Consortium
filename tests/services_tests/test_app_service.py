@@ -2,17 +2,18 @@ import asyncio
 import uuid
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
+from typing import Annotated
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx2
 import jwt
 import pytest
-from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import SecretStr, ValidationError
 from starlette.staticfiles import StaticFiles
 
-from consortium.api.models.enums import State
+from consortium.api.models.enums import State, UserPermissions
 from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
     AppConfigurationFrozenError,
     AppInvalidPathError,
@@ -24,13 +25,19 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
     PluginRequiresServerRestartError,
     PluginSetupError,
 )
+from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
+    UserAccessTokenNotFoundError,
+)
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
 from consortium.server.services.app_service import AppService
 from consortium.server.services.extensions_service import DiscoveryResult
-from consortium.server.services.plugin_app_service import PluginAppService
+from consortium.server.services.plugin_app_service import (
+    PluginAppService,
+    PluginHttpAuth,
+)
 from consortium.server.services.server_config_service import ServerConfigService
 from consortium.server.utils import (
     JSON_WEB_TOKEN_ALGORITHMS,
@@ -1180,3 +1187,112 @@ def _discover_plugin(server_services, directory):
         directory=directory
     ).found
     return plugin
+
+
+@pytest.mark.anyio
+async def test_plugin_app_service_auth_helpers_on_mounted_app_and_router(
+    app_service, owner
+):
+    services = app_service.get_app().state.services
+    role_id = uuid.uuid4()
+    fake_user = SimpleNamespace(
+        username="operator",
+        role=SimpleNamespace(role_id=role_id, name="OPERATOR"),
+    )
+    allowed_permissions = {UserPermissions.READ_ALL_ASSETS}
+
+    def lookup_user(access_token: str):
+        if access_token == "test-access-token":
+            return fake_user
+        raise UserAccessTokenNotFoundError(access_token=access_token)
+
+    services.users_service.get_user_by_access_token.side_effect = lookup_user
+    services.authorization_service = MagicMock()
+    services.authorization_service.has_permission.side_effect = (
+        lambda *, role_id, permission: permission in allowed_permissions
+    )
+
+    owner._app_service = PluginAppService(plugin=owner, app_service=app_service)
+    auth = owner.app_service.auth
+    assert isinstance(auth, PluginHttpAuth)
+
+    # Mounted FastAPI sub-app (auth="application" lets us verify 401 handling inside
+    # the helper directly, alongside RBAC checks).
+    sub_app = FastAPI()
+
+    @sub_app.get("/me")
+    async def sub_me(user: Annotated[object, Depends(auth.get_current_user)]):
+        return {
+            "username": user.username,
+            "can_read": auth.has_permission(user, UserPermissions.READ_ALL_ASSETS),
+            "can_upload": auth.has_permission(user, UserPermissions.UPLOAD_ASSETS),
+        }
+
+    @sub_app.get(
+        "/assets",
+        dependencies=[auth.requires(UserPermissions.READ_ALL_ASSETS)],
+    )
+    async def sub_assets():
+        return {"ok": True}
+
+    @sub_app.post(
+        "/upload",
+        dependencies=[auth.requires(UserPermissions.UPLOAD_ASSETS)],
+    )
+    async def sub_upload():
+        return {"uploaded": True}
+
+    owner.app_service.mount(path="/sub", app=sub_app, auth="application")
+
+    # Router included directly on the parent app.
+    router = APIRouter()
+
+    @router.get(
+        "/secret",
+        dependencies=[auth.requires(UserPermissions.UPLOAD_ASSETS)],
+    )
+    async def router_secret():
+        return {"secret": True}
+
+    owner.app_service.include_router(router=router, prefix="/plugin-auth")
+    app_service.freeze()
+
+    bad_token = jwt.encode(
+        {"sub": "revoked-token"},
+        JSON_WEB_TOKEN_SECRET_KEY,
+        algorithm=JSON_WEB_TOKEN_ALGORITHMS[0],
+    )
+
+    async with make_client(app=app_service.get_app()) as client:
+        # Missing, malformed, or revoked Bearer tokens return 401.
+        assert (await client.get("/sub/me")).status_code == 401
+        assert (
+            await client.get("/sub/me", headers={"Authorization": "Bearer not-a-jwt"})
+        ).status_code == 401
+        assert (
+            await client.get(
+                "/sub/me", headers={"Authorization": f"Bearer {bad_token}"}
+            )
+        ).status_code == 401
+
+        # Valid token resolves user and reflects role permissions.
+        me_resp = await client.get("/sub/me", headers=auth_headers())
+        assert me_resp.status_code == 200
+        assert me_resp.json() == {
+            "username": "operator",
+            "can_read": True,
+            "can_upload": False,
+        }
+
+        # Granted permission succeeds; missing permission returns 403.
+        assert (
+            await client.get("/sub/assets", headers=auth_headers())
+        ).status_code == 200
+        assert (
+            await client.post("/sub/upload", headers=auth_headers())
+        ).status_code == 403
+
+        # On include_router(), the parent exception handler formats 403 as FORBIDDEN_ERROR.
+        router_resp = await client.get("/plugin-auth/secret", headers=auth_headers())
+        assert router_resp.status_code == 403
+        assert router_resp.json()["error"]["code"] == "FORBIDDEN_ERROR"

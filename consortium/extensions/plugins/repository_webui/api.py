@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
-import jwt
 from fastapi import (
     Depends,
     FastAPI,
@@ -17,7 +16,6 @@ from fastapi import (
     Form,
     HTTPException,
     Query,
-    Request,
     Response,
     UploadFile,
     status,
@@ -42,15 +40,9 @@ from consortium.extensions.plugins.repository_webui.previews import (
 from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
     ResourceNotFoundError,
 )
-from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
-    UserAccessTokenNotFoundError,
-)
 from consortium.server.objects.user_objects import User
-from consortium.server.server_jwt_config import (
-    JSON_WEB_TOKEN_ALGORITHMS,
-    JSON_WEB_TOKEN_SECRET_KEY,
-)
 from consortium.server.server_services import ServerServices
+from consortium.server.services.plugin_app_service import PluginHttpAuth
 
 RepositoryKind = Literal["assets", "artifacts", "payloads"]
 
@@ -257,7 +249,7 @@ def _deduplicate_name(name: str, used_names: set[str], *, is_directory: bool) ->
         index += 1
 
 
-def build_api_app(services: ServerServices) -> FastAPI:
+def build_api_app(services: ServerServices, auth: PluginHttpAuth) -> FastAPI:
     """Construct the authenticated FastAPI sub-application for the Repository Web UI."""
     app = FastAPI(
         title="Consortium Repository Web UI API",
@@ -266,42 +258,7 @@ def build_api_app(services: ServerServices) -> FastAPI:
         openapi_url=None,
     )
 
-    def get_current_user(request: Request) -> User:
-        auth_header = request.headers.get("authorization", "")
-        scheme, _, token = auth_header.partition(" ")
-        if scheme.lower() != "bearer" or not token:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Authentication required.",
-            )
-        try:
-            decoded = jwt.decode(
-                jwt=token,
-                key=JSON_WEB_TOKEN_SECRET_KEY,
-                algorithms=JSON_WEB_TOKEN_ALGORITHMS,
-            )
-            access_token = decoded["sub"]
-            return services.users_service.get_user_by_access_token(access_token)
-        except jwt.PyJWTError, KeyError, UserAccessTokenNotFoundError:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or expired session token.",
-            ) from None
-
-    CurrentUser = Annotated[User, Depends(get_current_user)]
-
-    def has_permission(user: User, permission: UserPermissions) -> bool:
-        return services.authorization_service.has_permission(
-            role_id=user.role.role_id,
-            permission=permission,
-        )
-
-    def require_permission(user: User, permission: UserPermissions) -> None:
-        if not has_permission(user, permission):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Missing required permission: {permission.value}",
-            )
+    CurrentUser = Annotated[User, Depends(auth.get_current_user)]
 
     def get_resource(repo: RepositoryKind, resource_id: UUID4) -> Any:
         spec = _REPO_SPECS[repo]
@@ -320,13 +277,13 @@ def build_api_app(services: ServerServices) -> FastAPI:
         repo_permissions: dict[str, dict[str, bool]] = {}
         for kind, spec in _REPO_SPECS.items():
             repo_permissions[kind] = {
-                "read_all": has_permission(user, spec.read_all_permission),
-                "read_one": has_permission(user, spec.read_one_permission),
-                "download": has_permission(user, spec.download_permission),
-                "update": has_permission(user, spec.update_permission),
-                "delete": has_permission(user, spec.delete_permission),
+                "read_all": auth.has_permission(user, spec.read_all_permission),
+                "read_one": auth.has_permission(user, spec.read_one_permission),
+                "download": auth.has_permission(user, spec.download_permission),
+                "update": auth.has_permission(user, spec.update_permission),
+                "delete": auth.has_permission(user, spec.delete_permission),
                 "upload": (
-                    has_permission(user, spec.upload_permission)
+                    auth.has_permission(user, spec.upload_permission)
                     if spec.upload_permission is not None
                     else False
                 ),
@@ -346,7 +303,7 @@ def build_api_app(services: ServerServices) -> FastAPI:
             },
             "permissions": {
                 "repositories": repo_permissions,
-                "use_events_websocket": has_permission(
+                "use_events_websocket": auth.has_permission(
                     user, UserPermissions.USE_EVENTS_WEBSOCKET
                 ),
             },
@@ -358,7 +315,7 @@ def build_api_app(services: ServerServices) -> FastAPI:
         user: CurrentUser,
     ) -> list[dict[str, Any]]:
         spec = _REPO_SPECS[repo]
-        require_permission(user, spec.read_all_permission)
+        auth.require_permission(user, spec.read_all_permission)
         service = getattr(services, spec.service_attr)
         resources = getattr(service, spec.get_all_method)()
         return [await _serialize_resource(resource) for resource in resources]
@@ -373,7 +330,7 @@ def build_api_app(services: ServerServices) -> FastAPI:
         force_checksum_refresh: bool = False,
     ) -> dict[str, Any]:
         spec = _REPO_SPECS[repo]
-        require_permission(user, spec.read_one_permission)
+        auth.require_permission(user, spec.read_one_permission)
         resource = get_resource(repo, resource_id)
 
         if not subpath:
@@ -426,7 +383,7 @@ def build_api_app(services: ServerServices) -> FastAPI:
         subpath: str = "",
     ) -> dict[str, Any]:
         spec = _REPO_SPECS[repo]
-        require_permission(user, spec.read_one_permission)
+        auth.require_permission(user, spec.read_one_permission)
         resource = get_resource(repo, resource_id)
         if not resource.is_directory:
             raise HTTPException(
@@ -467,7 +424,7 @@ def build_api_app(services: ServerServices) -> FastAPI:
         subpath: str = "",
     ) -> dict[str, Any]:
         spec = _REPO_SPECS[repo]
-        require_permission(user, spec.download_permission)
+        auth.require_permission(user, spec.download_permission)
         resource = get_resource(repo, resource_id)
         target, display_name = _resolve_target_file(resource, subpath, expect_file=True)
         preview = await asyncio.to_thread(read_text_preview, target)
@@ -489,7 +446,7 @@ def build_api_app(services: ServerServices) -> FastAPI:
         include_strings: bool = False,
     ) -> dict[str, Any]:
         spec = _REPO_SPECS[repo]
-        require_permission(user, spec.download_permission)
+        auth.require_permission(user, spec.download_permission)
         resource = get_resource(repo, resource_id)
         target, display_name = _resolve_target_file(resource, subpath, expect_file=True)
         preview = await asyncio.to_thread(
@@ -514,7 +471,7 @@ def build_api_app(services: ServerServices) -> FastAPI:
         subpath: str = "",
     ) -> dict[str, Any]:
         spec = _REPO_SPECS[repo]
-        require_permission(user, spec.download_permission)
+        auth.require_permission(user, spec.download_permission)
         resource = get_resource(repo, resource_id)
         target, display_name = _resolve_target_file(resource, subpath, expect_file=True)
         try:
@@ -541,7 +498,7 @@ def build_api_app(services: ServerServices) -> FastAPI:
         download: bool = False,
     ) -> Response:
         spec = _REPO_SPECS[repo]
-        require_permission(user, spec.download_permission)
+        auth.require_permission(user, spec.download_permission)
         resource = get_resource(repo, resource_id)
         target, display_name = _resolve_target_file(resource, subpath, expect_file=True)
         try:
@@ -578,7 +535,7 @@ def build_api_app(services: ServerServices) -> FastAPI:
         download: bool = False,
     ) -> FileResponse:
         spec = _REPO_SPECS[repo]
-        require_permission(user, spec.download_permission)
+        auth.require_permission(user, spec.download_permission)
         resource = get_resource(repo, resource_id)
         target, display_name = _resolve_target_file(resource, subpath, expect_file=True)
         file_info = await asyncio.to_thread(detect_file_info, target, display_name)
@@ -593,7 +550,10 @@ def build_api_app(services: ServerServices) -> FastAPI:
             headers=headers,
         )
 
-    @app.post("/assets/upload-folder")
+    @app.post(
+        "/assets/upload-folder",
+        dependencies=[auth.requires(UserPermissions.UPLOAD_ASSETS)],
+    )
     async def upload_asset_folder(
         user: CurrentUser,
         files: Annotated[list[UploadFile], File()],
@@ -601,7 +561,6 @@ def build_api_app(services: ServerServices) -> FastAPI:
         name: Annotated[str, Form()] = "",
         description: Annotated[str, Form()] = "",
     ) -> dict[str, Any]:
-        require_permission(user, UserPermissions.UPLOAD_ASSETS)
         if not files or len(files) != len(relative_paths):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -657,7 +616,7 @@ def build_api_app(services: ServerServices) -> FastAPI:
         user: CurrentUser,
     ) -> FileResponse:
         spec = _REPO_SPECS[repo]
-        require_permission(user, spec.download_permission)
+        auth.require_permission(user, spec.download_permission)
 
         resources = [
             get_resource(repo, resource_id) for resource_id in body.resource_ids
