@@ -60,7 +60,7 @@ generators = self.services.agent_generators_service.get_all_agent_generators()
 ```
 
 Other operations, including lifecycle changes and event dispatch, are async. Follow each method's signature in the
-[service reference](../../../framework-reference/services/listeners-service-reference.md)
+[service reference](../../../reference/services/listeners-service-reference.md)
 and await async methods. For example, to start a listener you have selected:
 
 ```python

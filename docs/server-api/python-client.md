@@ -12,10 +12,10 @@ interactive client and the agentic harness.
 
 | Module                      | Contents                                                                                      |
 |-----------------------------|-----------------------------------------------------------------------------------------------|
-| `consortium.api.rest`       | `RestAPI`: typed async client for the `/api` REST endpoints.                                  |
-| `consortium.api.events`     | `WebsocketsEventsAPI` and `EventHandler`: typed async client for `/api/ws/events`.            |
-| `consortium.api.models`     | Shared Pydantic wire models (`AgentModel`, `ListenerModel`, `TaskModel`, `UserAccountModel`, `EventMessageModel`, etc.) and enums (`EventType`, `State`, `OptionType`, `UserPermissions`, `TaskState`, `AgentStatus`, `EventLogEntryType`). |
-| `consortium.api.exceptions` | Typed exception hierarchy rooted at `ConsortiumAPIError`.                                     |
+| [`consortium.api.rest`](../reference/api/rest-api-reference.md) | `RestAPI`: typed async client for the `/api` REST endpoints. |
+| [`consortium.api.events`](../reference/api/events-api-reference.md) | `WebsocketsEventsAPI` and `EventHandler`: typed async client for `/api/ws/events`. |
+| [`consortium.api.models`](../reference/api/models/enums-reference.md) | Shared Pydantic wire models (`AgentModel`, `ListenerModel`, `TaskModel`, `UserAccountModel`, `EventMessageModel`, etc.) and enums (`EventType`, `State`, `OptionType`, `UserPermissions`, `TaskState`, `AgentStatus`, `EventLogEntryType`). |
+| [`consortium.api.exceptions`](../reference/api/exceptions-reference.md) | Typed exception hierarchy rooted at `ConsortiumAPIError`. |
 
 ## Using `RestAPI`
 

@@ -23,19 +23,15 @@
 <p align="center">
   <a href="https://not-sekiun.github.io/Consortium/">Home</a>
   &nbsp;·&nbsp;
-  <a href="https://not-sekiun.github.io/Consortium/getting-started/installation">Getting Started</a>
+  <a href="https://not-sekiun.github.io/Consortium/getting-started/installation/">Getting Started</a>
   &nbsp;·&nbsp;
-  <a href="https://not-sekiun.github.io/Consortium/server-usage/server-usage-overview/">Server Usage</a>
+  <a href="https://not-sekiun.github.io/Consortium/server-usage/server-usage-overview/">Usage</a>
   &nbsp;·&nbsp;
-  <a href="https://not-sekiun.github.io/Consortium/client-usage/client-usage-overview/">Client Usage</a>
-  <br>
   <a href="https://not-sekiun.github.io/Consortium/server-api/server-api-overview/">Server API</a>
   &nbsp;·&nbsp;
   <a href="https://not-sekiun.github.io/Consortium/framework-api/framework-api-overview/">Framework API</a>
   &nbsp;·&nbsp;
-  <a href="https://not-sekiun.github.io/Consortium/framework-reference/framework-reference-overview/">Framework Reference</a>
-  &nbsp;·&nbsp;
-  <a href="https://not-sekiun.github.io/Consortium/scripts/scripts-overview/">Scripts</a>
+  <a href="https://not-sekiun.github.io/Consortium/reference/reference-overview/">Reference</a>
 </p>
 
 ---
@@ -285,7 +281,7 @@ Then open a web browser to either URL.
 
 The Consortium server provides a WebSocket Events API for server-initiated push events.
 Complete documentation is located at the
-[official Consortium documentation site](https://not-sekiun.github.io/Consortium/)
+[Events WebSocket API documentation](https://not-sekiun.github.io/Consortium/server-api/events-websockets-api/introduction/).
 
 ![WebSocket API documentation for zensical](.github/assets/websockets_api_zensical.png)
 

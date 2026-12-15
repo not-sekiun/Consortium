@@ -38,7 +38,7 @@ active_listener_count = sum(1 for l in listeners if l.status.state == "RUNNING")
 The getter above is synchronous. Other service methods, including lifecycle changes
 and event dispatch, are async and must be awaited from `on_triggered()`. Follow the
 method's signature in the
-[service reference](../../../framework-reference/services/listeners-service-reference.md).
+[service reference](../../../reference/services/listeners-service-reference.md).
 For example, to start a listener you have selected:
 
 ```python
