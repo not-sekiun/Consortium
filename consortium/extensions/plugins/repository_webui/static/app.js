@@ -171,6 +171,18 @@
   // SVG Icon Library
   // ---------------------------------------------------------------------------
 
+  const UI_ICONS = {
+    preview: `<svg viewBox="0 0 16 16" fill="none"><path d="M1.8 8s2.4-4.2 6.2-4.2S14.2 8 14.2 8s-2.4 4.2-6.2 4.2S1.8 8 1.8 8z" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="1.8" stroke="currentColor" stroke-width="1.4"/></svg>`,
+    download: `<svg viewBox="0 0 16 16" fill="none"><path d="M8 2.5v7.5m0 0L5.2 7.2M8 10l2.8-2.8M2.5 11.5v1a1.2 1.2 0 001.2 1.2h8.6a1.2 1.2 0 001.2-1.2v-1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+    trash: `<svg viewBox="0 0 16 16" fill="none"><path d="M3 4.5h10M6 4.5V3.2A1 1 0 017 2.2h2a1 1 0 011 1v1.3M4.5 4.5l.6 8.2a1.2 1.2 0 001.2 1.1h3.4a1.2 1.2 0 001.2-1.1l.6-8.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+    copy: `<svg viewBox="0 0 16 16" fill="none"><rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.2" stroke="currentColor" stroke-width="1.35"/><path d="M10.5 5.5V4a1.2 1.2 0 00-1.2-1.2H4A1.2 1.2 0 002.8 4v5.3A1.2 1.2 0 004 10.5h1.5" stroke="currentColor" stroke-width="1.35"/></svg>`,
+    close: `<svg viewBox="0 0 14 14" fill="none"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
+    folder: `<svg viewBox="0 0 16 16" fill="none"><path d="M2.2 4.8A1.3 1.3 0 013.5 3.5h3l1.2 1.3h4.8a1.3 1.3 0 011.3 1.3v5.4a1.3 1.3 0 01-1.3 1.3h-9a1.3 1.3 0 01-1.3-1.3V4.8z" stroke="currentColor" stroke-width="1.3"/></svg>`,
+    file: `<svg viewBox="0 0 16 16" fill="none"><path d="M4.2 2.2h5l3.1 3.1v7.5a1 1 0 01-1 1H4.2a1 1 0 01-1-1V3.2a1 1 0 011-1z" stroke="currentColor" stroke-width="1.3"/><path d="M9.2 2.2v3.1h3.1" stroke="currentColor" stroke-width="1.3"/></svg>`,
+    sortAsc: `<svg viewBox="0 0 16 16" fill="none"><path d="M8 12.5v-9m0 0L4.8 6.7M8 3.5l3.2 3.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+    sortDesc: `<svg viewBox="0 0 16 16" fill="none"><path d="M8 3.5v9m0 0l-3.2-3.2M8 12.5l3.2-3.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  };
+
   function categoryIconSvg(category, previewKind) {
     if (category === "directory" || previewKind === "directory") {
       return `<svg viewBox="0 0 24 24" fill="none"><path d="M3.5 7.5A2.5 2.5 0 016 5h4.2l2 2.2H18A2.5 2.5 0 0120.5 9.7v7.8A2.5 2.5 0 0118 20H6a2.5 2.5 0 01-2.5-2.5v-10z" fill="currentColor" opacity="0.18" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
@@ -314,12 +326,12 @@
       }
       state.ws = null;
     }
-    setWsBadge(false, "Offline");
+    setWsBadge(false, "Sync: Offline");
   }
 
   async function connectWebSocket() {
     if (!state.token || !state.session?.permissions?.use_events_websocket) {
-      setWsBadge(false, "Manual Sync");
+      setWsBadge(false, "Sync: Manual");
       return;
     }
     disconnectWebSocket();
@@ -331,7 +343,7 @@
       state.ws = ws;
 
       ws.onopen = () => {
-        setWsBadge(true, "Live");
+        setWsBadge(true, "Sync: Live");
       };
       ws.onmessage = (event) => {
         try {
@@ -351,7 +363,7 @@
       ws.onclose = () => {
         if (state.ws === ws) {
           state.ws = null;
-          setWsBadge(false, "Reconnecting…");
+          setWsBadge(false, "Sync: Reconnecting");
           state.wsReconnectTimer = setTimeout(connectWebSocket, 5000);
         }
       };
@@ -359,7 +371,7 @@
         // onclose handles reconnect
       };
     } catch {
-      setWsBadge(false, "Manual Sync");
+      setWsBadge(false, "Sync: Manual");
     }
   }
 
@@ -399,7 +411,6 @@
       const displayName = session.user.display_name || session.user.username;
       $("user-name").textContent = displayName;
       $("user-role").textContent = session.user.role;
-      $("user-avatar").textContent = (displayName[0] || "?").toUpperCase();
 
       if (session.server?.version) {
         const pill = $("server-version-pill");
@@ -407,9 +418,6 @@
         pill.classList.remove("hidden");
       }
 
-      const canUpload = canRepo("assets", "upload");
-      $("upload-open-btn").classList.toggle("hidden", !canUpload);
-      $("sidebar-dropzone").classList.toggle("hidden", !canUpload);
       $("instant-drop-checkbox").checked = state.instantDrop;
 
       // Pick first readable repo
@@ -631,7 +639,7 @@
           <span>${escapeHtml(meta.label)}</span>
         </span>
         <span class="nav-item-meta">
-          <span class="nav-badge">${allowed ? items.length : "—"}</span>
+          <span>${allowed ? items.length : "—"}</span>
           <span class="nav-size">${allowed ? formatBytes(totalBytes) : "Locked"}</span>
         </span>
       `;
@@ -664,7 +672,7 @@
         <span class="nav-item-left">
           <span>${escapeHtml(cat.label)}</span>
         </span>
-        <span class="nav-badge">${counts[cat.id] || 0}</span>
+        <span class="nav-item-meta">${counts[cat.id] || 0}</span>
       `;
       btn.addEventListener("click", () => {
         state.category = cat.id;
@@ -733,7 +741,7 @@
     $("view-list-btn").classList.toggle("active", state.viewMode === "list");
     $("view-grid-btn").classList.toggle("active", state.viewMode === "grid");
     $("sort-field").value = state.sortField;
-    $("sort-dir-btn").textContent = state.sortAsc ? "↑" : "↓";
+    $("sort-dir-btn").innerHTML = state.sortAsc ? UI_ICONS.sortAsc : UI_ICONS.sortDesc;
     $("inspector").classList.toggle("hidden", !state.inspectorOpen);
     $("inspector-toggle-btn").classList.toggle("active", state.inspectorOpen);
 
@@ -741,6 +749,9 @@
     const bulk = $("bulk-actions");
     const isSubDir = Boolean(state.dirContext);
     const repo = isSubDir ? state.dirContext.repo : state.activeRepo;
+
+    const showUpload = !isSubDir && repo === "assets" && canRepo("assets", "upload");
+    $("upload-open-btn").classList.toggle("hidden", !showUpload);
 
     if (selected.length > 0 && !isSubDir) {
       bulk.classList.remove("hidden");
@@ -776,12 +787,8 @@
       $("empty-subtitle").textContent = hasSearchOrFilter
         ? "Try clearing your search or selecting another file category."
         : repo === "assets" && !state.dirContext && canRepo("assets", "upload")
-          ? "Drag and drop files or folders anywhere on this window to upload them."
+          ? "Drag and drop files or folders onto this window, or click Upload."
           : REPO_META[repo].desc;
-      $("empty-upload-btn").classList.toggle(
-        "hidden",
-        hasSearchOrFilter || state.dirContext || repo !== "assets" || !canRepo("assets", "upload")
-      );
       return;
     }
 
@@ -853,7 +860,7 @@
           </div>
         </td>
         <td class="col-type">
-          <span class="type-tag${!item.exists_on_disk ? " tag-missing" : ""}" title="${escapeHtml(item.file_info?.signature || "")}">
+          <span class="type-text${!item.exists_on_disk ? " missing" : ""}" title="${escapeHtml(item.file_info?.signature || "")}">
             ${escapeHtml(item.file_info?.signature || (item.is_directory ? "Directory" : "File"))}
           </span>
         </td>
@@ -862,9 +869,9 @@
         <td class="col-modified muted" title="${escapeHtml(formatExactTime(item.datetime_modified))}">${formatRelativeTime(item.datetime_modified)}</td>
         <td class="col-actions">
           <div class="row-actions">
-            ${!item.is_directory && item.exists_on_disk && canDownload ? `<button class="icon-btn-tiny act-preview" title="Preview">👁</button>` : ""}
-            ${item.exists_on_disk && canDownload && !(item._isSubEntry && item.is_directory) ? `<button class="icon-btn-tiny act-download" title="Download">⬇</button>` : ""}
-            ${canDelete ? `<button class="icon-btn-tiny act-delete" title="Delete">🗑</button>` : ""}
+            ${!item.is_directory && item.exists_on_disk && canDownload ? `<button class="icon-btn-tiny act-preview" title="Preview" aria-label="Preview">${UI_ICONS.preview}</button>` : ""}
+            ${item.exists_on_disk && canDownload && !(item._isSubEntry && item.is_directory) ? `<button class="icon-btn-tiny act-download" title="Download" aria-label="Download">${UI_ICONS.download}</button>` : ""}
+            ${canDelete ? `<button class="icon-btn-tiny act-delete" title="Delete" aria-label="Delete">${UI_ICONS.trash}</button>` : ""}
           </div>
         </td>
       `;
@@ -910,9 +917,9 @@
       card.innerHTML = `
         <input type="checkbox" class="row-cb card-check" ${selected ? "checked" : ""} aria-label="Select ${escapeHtml(item.name)}">
         <div class="card-quick-actions">
-          ${!item.is_directory && item.exists_on_disk && canDownload ? `<button class="icon-btn-tiny act-preview" title="Preview">👁</button>` : ""}
-          ${item.exists_on_disk && canDownload && !(item._isSubEntry && item.is_directory) ? `<button class="icon-btn-tiny act-download" title="Download">⬇</button>` : ""}
-          ${canDelete ? `<button class="icon-btn-tiny act-delete" title="Delete">🗑</button>` : ""}
+          ${!item.is_directory && item.exists_on_disk && canDownload ? `<button class="icon-btn-tiny act-preview" title="Preview" aria-label="Preview">${UI_ICONS.preview}</button>` : ""}
+          ${item.exists_on_disk && canDownload && !(item._isSubEntry && item.is_directory) ? `<button class="icon-btn-tiny act-download" title="Download" aria-label="Download">${UI_ICONS.download}</button>` : ""}
+          ${canDelete ? `<button class="icon-btn-tiny act-delete" title="Delete" aria-label="Delete">${UI_ICONS.trash}</button>` : ""}
         </div>
         <div class="card-thumb cat-${escapeHtml(cat)}">
           ${categoryIconSvg(cat, previewKind)}
@@ -958,6 +965,7 @@
     }
     if (!container.isConnected) return;
     container.innerHTML = "";
+    container.classList.add("has-image");
     const img = document.createElement("img");
     img.src = url;
     img.alt = item.name;
@@ -1093,8 +1101,7 @@
       const repo = state.dirContext ? state.dirContext.repo : state.activeRepo;
       const totalSize = selected.reduce((acc, it) => acc + (it.size || 0), 0);
       panel.innerHTML = `
-        <div class="inspector-hero">
-          <div class="inspector-thumb cat-directory">${categoryIconSvg("directory", "directory")}</div>
+        <div class="inspector-header-block">
           <h3 class="inspector-name">${selected.length} items selected</h3>
           <p class="inspector-desc">Combined size: ${formatBytes(totalSize)}</p>
         </div>
@@ -1129,7 +1136,7 @@
     const md5 = state.md5Cache.get(key) || item.md5_checksum || null;
 
     panel.innerHTML = `
-      <div class="inspector-hero">
+      <div class="inspector-header-block">
         <div id="insp-thumb" class="inspector-thumb cat-${escapeHtml(cat)}">
           ${categoryIconSvg(cat, previewKind)}
         </div>
@@ -1184,7 +1191,7 @@
             <dd>
               <span class="copy-inline">
                 <code>${escapeHtml(item.resource_id)}</code>
-                <button id="copy-id-btn" class="icon-btn-tiny" title="Copy Resource ID">⧉</button>
+                <button id="copy-id-btn" class="icon-btn-tiny" title="Copy Resource ID" aria-label="Copy Resource ID">${UI_ICONS.copy}</button>
               </span>
             </dd>
             <dt>Created</dt>
@@ -1199,7 +1206,7 @@
             <dt>MD5</dt>
             <dd id="insp-md5-cell">
               ${md5
-                ? `<span class="copy-inline"><code>${escapeHtml(md5)}</code><button id="copy-md5-btn" class="icon-btn-tiny" title="Copy MD5">⧉</button></span>`
+                ? `<span class="copy-inline"><code>${escapeHtml(md5)}</code><button id="copy-md5-btn" class="icon-btn-tiny" title="Copy MD5" aria-label="Copy MD5">${UI_ICONS.copy}</button></span>`
                 : `<button id="compute-md5-btn" class="btn btn-sm btn-secondary" ${!item.exists_on_disk ? "disabled" : ""}>Compute MD5</button>`
               }
             </dd>
@@ -1373,8 +1380,7 @@
     }
 
     panel.innerHTML = `
-      <div class="inspector-hero">
-        <div class="inspector-thumb cat-directory">${repoIconSvg(repo)}</div>
+      <div class="inspector-header-block">
         <h3 class="inspector-name">${escapeHtml(state.dirContext ? state.dirContext.resource.name : REPO_META[repo].label)}</h3>
         <p class="inspector-desc">${escapeHtml(state.dirContext ? "Inside directory resource" : REPO_META[repo].desc)}</p>
       </div>
@@ -1703,11 +1709,12 @@
       row.className = "queue-item";
       row.innerHTML = `
         <div class="queue-item-head">
-          <div>
-            <strong>${entry.kind === "folder" ? "📁 " : "📄 "}${escapeHtml(entry.name)}</strong>
+          <div class="queue-item-title">
+            ${entry.kind === "folder" ? UI_ICONS.folder : UI_ICONS.file}
+            <strong>${escapeHtml(entry.name)}</strong>
             <span class="muted"> · ${formatBytes(entry.totalSize)}${entry.kind === "folder" ? ` (${entry.files.length} files)` : ""}</span>
           </div>
-          <button type="button" class="icon-btn-tiny remove-q" title="Remove">✕</button>
+          <button type="button" class="icon-btn-tiny remove-q" title="Remove" aria-label="Remove">${UI_ICONS.close}</button>
         </div>
         <div class="queue-item-inputs">
           <input type="text" class="q-name" value="${escapeHtml(entry.name)}" placeholder="Display name">
@@ -2578,13 +2585,13 @@
                 .map(
                   (e, i) => `
                 <tr>
-                  <td class="mono">${e.is_directory ? "📁 " : "📄 "}${escapeHtml(e.name)}</td>
+                  <td class="mono"><span class="name-cell"><span class="file-icon-box muted">${e.is_directory ? UI_ICONS.folder : UI_ICONS.file}</span><span>${escapeHtml(e.name)}</span></span></td>
                   <td class="mono">${e.is_directory ? "—" : formatBytes(e.size)}</td>
                   <td class="mono">${e.compressed_size != null ? formatBytes(e.compressed_size) : "—"}</td>
                   <td>
                     ${!e.is_directory ? `
                       <button class="btn btn-sm btn-secondary arch-view" data-idx="${i}">Inspect</button>
-                      <button class="btn btn-sm btn-ghost arch-dl" data-idx="${i}">⬇</button>
+                      <button class="icon-btn-tiny arch-dl" data-idx="${i}" title="Download entry" aria-label="Download entry">${UI_ICONS.download}</button>
                     ` : ""}
                   </td>
                 </tr>
@@ -2625,7 +2632,7 @@
         const entry = data.entries[Number(btn.dataset.idx)];
         const pane = body.querySelector("#archive-member-pane");
         pane.classList.remove("hidden");
-        pane.innerHTML = `<div class="archive-member-bar"><span class="mono">${escapeHtml(entry.name)}</span><button id="close-arch-pane" class="icon-btn-tiny">✕</button></div><div class="archive-member-body muted">Loading entry…</div>`;
+        pane.innerHTML = `<div class="archive-member-bar"><span class="mono">${escapeHtml(entry.name)}</span><button id="close-arch-pane" class="icon-btn-tiny" aria-label="Close entry preview">${UI_ICONS.close}</button></div><div class="archive-member-body muted">Loading entry…</div>`;
         pane.querySelector("#close-arch-pane").addEventListener("click", () => {
           pane.classList.add("hidden");
         });
@@ -2905,8 +2912,6 @@
 
     // Upload modal controls
     $("upload-open-btn").addEventListener("click", openUploadModal);
-    $("empty-upload-btn").addEventListener("click", openUploadModal);
-    $("sidebar-dropzone").addEventListener("click", openUploadModal);
     $("upload-close-btn").addEventListener("click", closeUploadModal);
     $("upload-clear-btn").addEventListener("click", () => {
       state.uploadQueue = [];
