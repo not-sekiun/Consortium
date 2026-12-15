@@ -416,3 +416,43 @@ async def test_server_only_operations_and_for_plugin_validation(
 async def test_get_all_rejects_non_string_key_prefix(store_service: PluginStoreService):
     with pytest.raises(PluginStoreInvalidIdentifierError):
         await store_service.get_all("ns", "col", 123)  # type: ignore[arg-type]
+
+
+@pytest.mark.anyio
+async def test_file_backed_sqlite_enables_wal_busy_timeout_and_foreign_keys(tmp_path):
+    db_path = tmp_path / "consortium.db"
+    service = _make_database_service(
+        database_url=f"sqlite+aiosqlite:///{db_path.as_posix()}"
+    )
+    await service.start()
+    try:
+        async with service.engine.connect() as conn:
+            foreign_keys = (
+                await conn.execute(text("PRAGMA foreign_keys"))
+            ).scalar_one()
+            busy_timeout = (
+                await conn.execute(text("PRAGMA busy_timeout"))
+            ).scalar_one()
+            journal_mode = (
+                await conn.execute(text("PRAGMA journal_mode"))
+            ).scalar_one()
+
+        assert foreign_keys == 1
+        assert busy_timeout == 5000
+        assert journal_mode.lower() == "wal"
+    finally:
+        await service.stop()
+
+
+@pytest.mark.anyio
+async def test_in_memory_sqlite_enables_busy_timeout_and_foreign_keys(
+    database_service: DatabaseService,
+):
+    async with database_service.engine.connect() as conn:
+        foreign_keys = (await conn.execute(text("PRAGMA foreign_keys"))).scalar_one()
+        busy_timeout = (await conn.execute(text("PRAGMA busy_timeout"))).scalar_one()
+        journal_mode = (await conn.execute(text("PRAGMA journal_mode"))).scalar_one()
+
+    assert foreign_keys == 1
+    assert busy_timeout == 5000
+    assert journal_mode.lower() == "memory"

@@ -47,17 +47,42 @@ def _format_sanitized_error(exc: Exception) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
-def _enable_sqlite_foreign_keys(dbapi_connection: Any, connection_record: Any) -> None:
-    # SQLite only enforces foreign keys on connections that turn them on.
+_SQLITE_BUSY_TIMEOUT_MS = 5000
+
+
+def _configure_sqlite_connection(
+    dbapi_connection: Any,
+    connection_record: Any,
+    *,
+    enable_wal: bool,
+) -> None:
+    # SQLite only enforces foreign keys and busy timeouts on connections that turn them
+    # on. File-backed databases also use WAL mode so concurrent readers and writers
+    # (for example, CLI commands alongside a running server) do not collide with
+    # "database is locked".
     cursor = dbapi_connection.cursor()
-    cursor.execute("PRAGMA foreign_keys=ON")
-    cursor.close()
+    try:
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute(f"PRAGMA busy_timeout={_SQLITE_BUSY_TIMEOUT_MS}")
+        if enable_wal:
+            cursor.execute("PRAGMA journal_mode=WAL")
+    finally:
+        cursor.close()
 
 
 def create_engine(connection_string: str, **kwargs: Any) -> AsyncEngine:
     engine = create_async_engine(connection_string, **kwargs)
     if engine.dialect.name == "sqlite":
-        event.listen(engine.sync_engine, "connect", _enable_sqlite_foreign_keys)
+        enable_wal = not is_in_memory_sqlite_url(url=engine.url)
+        event.listen(
+            engine.sync_engine,
+            "connect",
+            lambda dbapi_connection, connection_record: _configure_sqlite_connection(
+                dbapi_connection=dbapi_connection,
+                connection_record=connection_record,
+                enable_wal=enable_wal,
+            ),
+        )
     return engine
 
 
