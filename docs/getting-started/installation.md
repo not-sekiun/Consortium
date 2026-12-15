@@ -1,80 +1,122 @@
 # Installation
 
-Consortium can be installed in one of two ways.
+Consortium can be installed locally on the host—either **automatically** with the
+platform install script or **manually**—or run in **Docker**.
 
-|                            | [Manual install](#manual-install)    | [Docker install](#docker-install)                             |
-|----------------------------|--------------------------------------|---------------------------------------------------------------|
-| Runs                       | Directly on the host                 | Server in a container, client on demand                       |
-| Requires                   | Python 3.14+, uv, Git, Docker        | Docker, Git                                                   |
-| Extension dependencies     | Installed into the local environment | Bundled ones built into the image, added ones synced on start |
-| Framework reloading (`-r`) | Supported                            | Not supported                                                 |
-| Listener ports             | Bound directly on the host           | Published from the container                                  |
+The **[automatic install](#automatic-install-recommended)** is the recommended path for
+most users unless you specifically need **[Docker containerization](#docker-install)**.
 
-The manual install is the better fit for developing the framework itself, because source
-changes take effect immediately and framework reloading works. The Docker install is the
-better fit for running a server without provisioning Python on the host. Writing
-extensions suits either.
+|                            | [Automatic install](#automatic-install-recommended) *(Recommended)* | [Manual install](#manual-install)              | [Docker install](#docker-install)                             |
+|----------------------------|---------------------------------------------------------------------|------------------------------------------------|---------------------------------------------------------------|
+| Runs                       | Directly on the host                                                | Directly on the host                           | Server in a container, client on demand                       |
+| Setup                      | Automated by platform install script                                | Prerequisites and setup done by hand           | Built and orchestrated via Docker Compose                     |
+| Requires                   | `winget` (Windows), `apt` (Debian-based Linux), or macOS            | Python 3.14+, `uv`, Git, Docker *(optional)*   | Docker, Git                                                   |
+| Database                   | Persistent SQLite by default (`--with-postgres` for PostgreSQL)     | Persistent SQLite by default (PostgreSQL optional) | PostgreSQL 18 (`postgres` service)                        |
+| Extension dependencies     | Synced into the local environment                                   | Synced into the local environment              | Bundled ones built into the image, added ones synced on start |
+| Framework reloading (`-r`) | Supported                                                           | Supported                                      | Not supported                                                 |
+| Listener ports             | Bound directly on the host                                          | Bound directly on the host                     | Published from the container                                  |
 
-Both installs read configuration files from the same `data/` directory, but their account
-databases are separate by default. A manual install uses the persistent SQLite database at
-`data/server/consortium.db` configured in `data/server/server_config.json`, while Docker
-Compose overrides `CONSORTIUM_DATABASE_URL` to connect to the `postgres` sidecar, whose
-data lives in the `postgres-data` volume. To share accounts between installs, point both
-at the same database. A manual install can also be
-[done for you by a script](#automatic-install).
+- **[Automatic install](#automatic-install-recommended)** is the recommended way to run
+  Consortium for both daily use and development: source changes take effect immediately,
+  framework reloading (`-r`) works, listener ports bind directly on the host, and the
+  script handles prerequisites, cloning, dependency syncing, and initial account setup.
+- **[Manual install](#manual-install)** produces the same local host installation if your
+  platform is not supported by the install scripts (such as a non-Debian Linux
+  distribution) or you prefer to install prerequisites and configure everything by hand.
+- **[Docker install](#docker-install)** is the right fit when you need containerization—for
+  example, running a server without provisioning Python on the host, or wanting a
+  self-contained stack with PostgreSQL and a Docker-in-Docker agent builder. Writing
+  extensions works with either a local or Docker install.
 
-## Automatic install
+Local installs (automatic and manual) and Docker installs both read configuration files
+from the same `data/` directory, but their account databases are separate by default. A
+local install uses the persistent SQLite database at `data/server/consortium.db`
+configured in `data/server/server_config.json` (unless configured to use PostgreSQL),
+while Docker Compose overrides `CONSORTIUM_DATABASE_URL` to connect to the `postgres`
+sidecar, whose data lives in the `postgres-data` volume. To share accounts between
+installs, point both at the same database.
 
-The install scripts in `scripts/` carry out a [manual install](#manual-install) for you:
-they install its prerequisites, offer to provision a local PostgreSQL database
-(`consortium`), install Consortium's dependencies, and (when that database step succeeds)
-offer to create an initial `admin` account with its credentials saved in
-`data/client/client_config.json`. Each script reports what is already
-present and what is missing, shows the commands it intends to run, and installs nothing
-until you agree. Only missing tools are installed, using **winget** on Windows, **apt** on
-Debian based Linux, and **Homebrew** on macOS, which is installed first because macOS does
-not ship with it.
+## Automatic install (Recommended)
 
-1. Clone the repository and change into it.
-    ```shell
-    git clone https://github.com/not-sekiun/Consortium
-    cd Consortium
-    ```
-    Without Git, download the repository as a ZIP archive from
-    [GitHub](https://github.com/not-sekiun/Consortium) and run the script from the
-    extracted directory instead: it installs Git along with everything else.
-2. Run the script for your platform from the repository root.
+The install scripts carry out a local install for you: they check which prerequisites are
+present and which are missing, show the commands they intend to run, ask before installing
+missing tools (using **winget** on Windows, **apt** on Debian based Linux, and **Homebrew**
+on macOS), prompt to clone Consortium into `./Consortium` when run outside a checkout,
+offer to install dependencies with `uv sync --all-packages`, and offer to create an initial
+`admin` account with its credentials saved in `data/client/client_config.json`.
 
-    === "Windows"
+Local installs use the shipped SQLite database (`data/server/consortium.db`) by default.
+Pass `--with-postgres` (`-WithPostgres` on Windows) to also install PostgreSQL, provision
+the `consortium` role and database, and configure `data/server/server_config.json` to use
+it.
 
-        ```powershell
-        powershell -ExecutionPolicy Bypass -File scripts\install.ps1
-        ```
+1. Run the installer for your platform:
 
     === "Linux and macOS"
 
         ```shell
-        bash scripts/install.sh
+        curl -fsSL https://not-sekiun.github.io/Consortium/install.sh | bash
         ```
 
         Run it as your normal user rather than with `sudo`. On Linux it calls `sudo`
         itself for the `apt` steps, and Homebrew refuses to run as root.
 
-3. Start the server, then connect to it with the client from a second terminal.
+    === "Windows"
+
+        ```powershell
+        irm https://not-sekiun.github.io/Consortium/install.ps1 | iex
+        ```
+
+    If you already cloned the repository, you can run `bash scripts/install.sh` or
+    `powershell -ExecutionPolicy Bypass -File scripts\install.ps1` directly from the
+    repository root and the script will detect the existing checkout without cloning.
+
+2. Start the server, then connect to it with the client from a second terminal:
+
     ```shell
+    cd Consortium
     uv run consortium.py server
     ```
+
     ```shell
+    cd Consortium
     uv run consortium.py client
     ```
+
     If you declined or skipped the script's account-creation prompt, create the first
     administrator account and set its password in `data/client/client_config.json` before
     connecting (see [Manual install](#manual-install)).
 
-Both scripts take `--check-only` (`-CheckOnly` on Windows) to report what is present
-without installing anything, and `--yes` (`-Yes`) for an unattended run. See
-[`install.ps1`](../scripts/install-ps1.md) and [`install.sh`](../scripts/install-sh.md)
-for what each one installs.
+### Passing flags to the remote installer
+
+=== "Linux and macOS"
+
+    ```shell
+    # Show all available options
+    curl -fsSL https://not-sekiun.github.io/Consortium/install.sh | bash -s -- --help
+
+    # Install with local PostgreSQL instead of SQLite
+    curl -fsSL https://not-sekiun.github.io/Consortium/install.sh | bash -s -- --with-postgres
+
+    # Unattended install without Docker into a custom directory
+    curl -fsSL https://not-sekiun.github.io/Consortium/install.sh | bash -s -- --yes --skip-docker --dir ~/consortium
+    ```
+
+=== "Windows"
+
+    ```powershell
+    # Show all available options
+    & ([scriptblock]::Create((irm https://not-sekiun.github.io/Consortium/install.ps1))) -Help
+
+    # Install with local PostgreSQL instead of SQLite
+    & ([scriptblock]::Create((irm https://not-sekiun.github.io/Consortium/install.ps1))) -WithPostgres
+
+    # Unattended install without Docker into a custom directory
+    & ([scriptblock]::Create((irm https://not-sekiun.github.io/Consortium/install.ps1))) -Yes -SkipDocker -InstallDir C:\consortium
+    ```
+
+See [`install.sh`](../scripts/install-sh.md) and [`install.ps1`](../scripts/install-ps1.md)
+for the full list of options, environment overrides, and what each script installs.
 
 !!! note
     A tool installed just now often only appears on the PATH of a **new** terminal. If the
@@ -82,6 +124,10 @@ for what each one installs.
     before installing it by hand.
 
 ## Manual install
+
+Follow these steps if you are on a platform not covered by the
+[automatic install scripts](#automatic-install-recommended) (such as a non-Debian Linux
+distribution) or prefer to install prerequisites and configure Consortium by hand.
 
 ### Prerequisites
 
@@ -131,8 +177,8 @@ for what each one installs.
     `CREATE DATABASE consortium OWNER consortium;`) and set its SQLAlchemy async URL
     (`postgresql+asyncpg://consortium:consortium@127.0.0.1:5432/consortium`) in
     `data/server/server_config.json`'s `database` field or in `CONSORTIUM_DATABASE_URL`.
-    The [install scripts](#automatic-install) offer to provision that PostgreSQL role and
-    database automatically.
+    The [install scripts](#automatic-install-recommended) can automate that PostgreSQL
+    setup when run with `--with-postgres` (`-WithPostgres` on Windows).
 3. Create the first administrator account. A new persistent database has no user accounts,
    so create one in a separate terminal (the command prompts for a password):
     ```shell
@@ -142,7 +188,7 @@ for what each one installs.
     to log in.
 
     !!! note
-        You can skip this step if you used an [install script](#automatic-install) and
+        You can skip this step if you used an [install script](#automatic-install-recommended) and
         accepted its account-creation prompt, or if the server is running against an
         in-memory database (the only mode where the server automatically creates an `admin`
         account at startup).
@@ -158,6 +204,9 @@ configuring the server and client see
 [Client Usage](../client-usage/client-usage-overview.md).
 
 ## Docker install
+
+Use the Docker install when you need containerization—for example, running the server
+without provisioning Python or `uv` on the host.
 
 ### Prerequisites
 
@@ -219,7 +268,7 @@ docker compose down             # stop the stack, leaving data/ intact
 
 - **Configuration, state, and extensions live on the host.** `data/` and
   `consortium/extensions/` are bind mounted, so the server reads the same configuration
-  files a manual install uses, everything it writes survives `docker compose down`, and
+  files a local install uses, everything it writes survives `docker compose down`, and
   extensions you add or edit take effect on the next server start. See
   [Adding extensions](#adding-extensions).
 - **Database state persists in the `postgres-data` volume.** The `postgres` service
@@ -256,7 +305,7 @@ and adjusting the range in `docker-compose.yml`, then recreate the server.
       - "8080-8090:8080-8090"
 ```
 
-This constraint does not apply to a manual install, where listeners bind host ports
+This constraint does not apply to a local install, where listeners bind host ports
 directly.
 
 ### Building agents that compile in containers
@@ -293,7 +342,7 @@ entry under `depends_on`. Preserve the `postgres` dependency and its
 ### Adding extensions
 
 `consortium/extensions/` is bind mounted, so adding an extension is the same as on a
-manual install: drop its directory anywhere under `consortium/extensions/` on the host
+local install: drop its directory anywhere under `consortium/extensions/` on the host
 (the `type` in its `manifest.json` sets its kind; the per-type folders are a convention)
 and restart the server, which syncs any dependencies it declares as part of that restart.
 
@@ -309,9 +358,9 @@ docker compose restart server
 ## Installing Extension Dependencies
 
 !!! note
-    This section applies to the manual install. In a Docker install, every bundled
-    extension's dependencies are already built into the image, and extensions you add
-    later are synced automatically when the server starts.
+    This section applies to local installs (automatic or manual). In a Docker install,
+    every bundled extension's dependencies are already built into the image, and
+    extensions you add later are synced automatically when the server starts.
 
 Consortium ships with a set of default extensions that extend the framework. They live in
 `consortium/extensions` and come in four types: **listeners**, **agents**, **plugins**,
@@ -361,8 +410,9 @@ and usage details.
 If you want to contribute to the development of Consortium, you need to additionally
 install the development group dependencies and the pre-commit hooks.
 
-1. Follow the steps in the [Manual install](#manual-install) section above to install the
-   base dependencies
+1. Complete a local install using the
+   [Automatic install](#automatic-install-recommended) or
+   [Manual install](#manual-install) steps above.
 2. Install the development dependencies using `uv`.
     ```shell
     uv sync --all-packages --group dev
@@ -377,8 +427,9 @@ install the development group dependencies and the pre-commit hooks.
 If you want to host the documentation locally using Zensical, you need to additionally
 install the documentation group dependencies.
 
-1. Follow the steps in the [Manual install](#manual-install) section above to install the
-   base
+1. Complete a local install using the
+   [Automatic install](#automatic-install-recommended) or
+   [Manual install](#manual-install) steps above.
 2. Install the documentation dependencies using `uv`.
     ```shell
     uv sync --all-packages --group docs

@@ -17,8 +17,8 @@ data/server/payloads/**
 # Server logs and gitkeeps for git tracking
 data/server/logs/**
 !data/server/logs/.gitkeep
-# SQLite can create companion files such as consortium.db-wal, 
-# consortium.db-shm, and consortium.db-journal for 
+# SQLite can create companion files such as consortium.db-wal,
+# consortium.db-shm, and consortium.db-journal for
 # transaction handling
 data/server/consortium.db
 data/server/consortium.db-*
@@ -31,7 +31,7 @@ data/client/logs/**
 data/harness/logs/**
 !data/harness/logs/.gitkeep
 
-# Config and resources used by default plugins in the 
+# Config and resources used by default plugins in the
 # development repo
 consortium/extensions/plugins/persistence/persistence.json
 consortium/extensions/event_hooks/webhook_sender/config.json
