@@ -474,6 +474,15 @@ textarea {
   overflow: hidden;
 }
 
+body.is-resizing {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+body.is-resizing iframe {
+  pointer-events: none;
+}
+
 /* Sidebar */
 .sidebar {
   width: 216px;
@@ -483,8 +492,49 @@ textarea {
   gap: 18px;
   padding: 12px 8px;
   background: var(--bg-elevated);
-  border-right: 1px solid var(--border);
   overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.sidebar.collapsed {
+  width: 0 !important;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* Draggable Split-Pane Resizer */
+.resizer {
+  width: 5px;
+  flex-shrink: 0;
+  position: relative;
+  cursor: col-resize;
+  background: transparent;
+  z-index: 5;
+}
+
+.resizer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
+  background: var(--border);
+}
+
+.resizer:hover::before,
+.resizer.dragging::before {
+  left: 1px;
+  width: 3px;
+  background: var(--accent);
+}
+
+.resizer.snapped::before {
+  background: var(--text-muted);
+}
+
+.resizer.will-hide::before {
+  background: var(--warning);
 }
 
 .sidebar-heading {
@@ -573,23 +623,32 @@ textarea {
 }
 
 .explorer-toolbar {
-  min-height: 42px;
+  height: 42px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 6px 12px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-elevated);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
-.toolbar-left,
-.toolbar-right {
+.toolbar-left {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .toolbar-divider {
@@ -597,14 +656,18 @@ textarea {
   height: 18px;
   background: var(--border);
   margin: 0 2px;
+  flex-shrink: 0;
 }
 
 .breadcrumbs {
   display: flex;
   align-items: center;
   gap: 2px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   font-size: 13px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
 .crumb-btn {
@@ -615,6 +678,9 @@ textarea {
   color: var(--text-muted);
   cursor: pointer;
   font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .crumb-btn:hover {
@@ -629,23 +695,22 @@ textarea {
 
 .crumb-sep {
   color: var(--text-faint);
+  flex-shrink: 0;
 }
 
 .bulk-actions {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 0 4px 0 8px;
-  height: 28px;
-  border-radius: var(--radius);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
+  flex-shrink: 0;
 }
 
 .bulk-count {
   font-size: 12px;
   font-weight: 500;
-  color: var(--text);
+  color: var(--text-muted);
+  white-space: nowrap;
+  margin-right: 2px;
 }
 
 .sort-group {
@@ -1062,8 +1127,13 @@ textarea {
   width: 312px;
   flex-shrink: 0;
   background: var(--bg-elevated);
-  border-left: 1px solid var(--border);
   overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.inspector.collapsed {
+  width: 0 !important;
+  overflow: hidden;
 }
 
 .inspector-content {
@@ -1881,22 +1951,12 @@ textarea {
 .toast.info { border-left: 2px solid var(--accent); }
 
 @media (max-width: 1024px) {
-  .inspector {
-    position: fixed;
-    top: 44px;
-    right: 0;
-    bottom: 0;
-    z-index: 30;
-  }
   .hint-text {
     display: none;
   }
 }
 
 @media (max-width: 720px) {
-  .sidebar {
-    width: 180px;
-  }
   .col-origin,
   .col-modified {
     display: none;

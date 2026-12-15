@@ -38,6 +38,40 @@
     { id: "missing", label: "Missing on Disk" },
   ];
 
+  const SIDEBAR_DEFAULTS = {
+    sidebar: {
+      defaultWidth: 216,
+      minWidth: 160,
+      maxWidth: 400,
+      snapThreshold: 10,
+      hideThreshold: 90,
+      widthKey: "consortium_repo_sidebar_w",
+      openKey: "consortium_repo_sidebar_open",
+    },
+    inspector: {
+      defaultWidth: 312,
+      minWidth: 240,
+      maxWidth: 540,
+      snapThreshold: 10,
+      hideThreshold: 130,
+      widthKey: "consortium_repo_inspector_w",
+      openKey: "consortium_repo_inspector_open",
+    },
+  };
+
+  function loadStoredWidth(cfg) {
+    const raw = Number(localStorage.getItem(cfg.widthKey));
+    if (!Number.isFinite(raw) || raw < cfg.minWidth || raw > cfg.maxWidth) {
+      return cfg.defaultWidth;
+    }
+    return Math.round(raw);
+  }
+
+  function loadStoredOpen(cfg) {
+    const raw = localStorage.getItem(cfg.openKey);
+    return raw === null ? true : raw === "true";
+  }
+
   const state = {
     token: null,
     remember: false,
@@ -52,7 +86,10 @@
     sortField: "name",
     sortAsc: true,
     viewMode: localStorage.getItem("consortium_repo_view") || "list",
-    inspectorOpen: true,
+    sidebarOpen: loadStoredOpen(SIDEBAR_DEFAULTS.sidebar),
+    sidebarWidth: loadStoredWidth(SIDEBAR_DEFAULTS.sidebar),
+    inspectorOpen: loadStoredOpen(SIDEBAR_DEFAULTS.inspector),
+    inspectorWidth: loadStoredWidth(SIDEBAR_DEFAULTS.inspector),
     selectedKeys: new Set(),
     lastSelectedKey: null,
     editingResourceId: null,
@@ -737,26 +774,139 @@
     }
   }
 
+  function applyPaneLayout() {
+    const sidebar = $("sidebar");
+    const inspector = $("inspector");
+
+    sidebar.classList.toggle("collapsed", !state.sidebarOpen);
+    if (state.sidebarOpen) {
+      sidebar.style.width = `${state.sidebarWidth}px`;
+    }
+    $("sidebar-toggle-btn").classList.toggle("active", state.sidebarOpen);
+
+    inspector.classList.toggle("collapsed", !state.inspectorOpen);
+    if (state.inspectorOpen) {
+      inspector.style.width = `${state.inspectorWidth}px`;
+    }
+    $("inspector-toggle-btn").classList.toggle("active", state.inspectorOpen);
+  }
+
+  function initPaneResizer(side) {
+    const isLeft = side === "sidebar";
+    const cfg = SIDEBAR_DEFAULTS[side];
+    const handle = $(isLeft ? "sidebar-resizer" : "inspector-resizer");
+
+    const persist = () => {
+      localStorage.setItem(cfg.widthKey, String(isLeft ? state.sidebarWidth : state.inspectorWidth));
+      localStorage.setItem(cfg.openKey, String(isLeft ? state.sidebarOpen : state.inspectorOpen));
+    };
+
+    handle.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      handle.setPointerCapture(e.pointerId);
+      handle.classList.add("dragging");
+      document.body.classList.add("is-resizing");
+
+      const workspaceRect = $("workspace").getBoundingClientRect();
+
+      const onMove = (ev) => {
+        const raw = isLeft
+          ? ev.clientX - workspaceRect.left
+          : workspaceRect.right - ev.clientX;
+
+        handle.classList.remove("snapped", "will-hide");
+
+        if (raw < cfg.hideThreshold) {
+          if (isLeft) state.sidebarOpen = false;
+          else state.inspectorOpen = false;
+          handle.classList.add("will-hide");
+          applyPaneLayout();
+          return;
+        }
+
+        if (isLeft) state.sidebarOpen = true;
+        else state.inspectorOpen = true;
+
+        // Leave at least 360px for the center explorer pane.
+        const otherWidth = isLeft
+          ? state.inspectorOpen
+            ? state.inspectorWidth
+            : 0
+          : state.sidebarOpen
+            ? state.sidebarWidth
+            : 0;
+        const dynamicMax = Math.max(
+          cfg.minWidth,
+          Math.min(cfg.maxWidth, workspaceRect.width - otherWidth - 360)
+        );
+
+        let nextWidth = Math.round(Math.max(cfg.minWidth, Math.min(dynamicMax, raw)));
+        if (Math.abs(nextWidth - cfg.defaultWidth) <= cfg.snapThreshold && cfg.defaultWidth <= dynamicMax) {
+          nextWidth = cfg.defaultWidth;
+          handle.classList.add("snapped");
+        } else if (raw < cfg.minWidth) {
+          handle.classList.add("will-hide");
+        }
+
+        if (isLeft) state.sidebarWidth = nextWidth;
+        else state.inspectorWidth = nextWidth;
+        applyPaneLayout();
+      };
+
+      const onUp = (ev) => {
+        if (handle.hasPointerCapture(ev.pointerId)) {
+          handle.releasePointerCapture(ev.pointerId);
+        }
+        handle.classList.remove("dragging", "snapped", "will-hide");
+        document.body.classList.remove("is-resizing");
+        handle.removeEventListener("pointermove", onMove);
+        handle.removeEventListener("pointerup", onUp);
+        handle.removeEventListener("pointercancel", onUp);
+        persist();
+      };
+
+      handle.addEventListener("pointermove", onMove);
+      handle.addEventListener("pointerup", onUp);
+      handle.addEventListener("pointercancel", onUp);
+    });
+
+    handle.addEventListener("dblclick", () => {
+      if (isLeft) {
+        state.sidebarOpen = true;
+        state.sidebarWidth = cfg.defaultWidth;
+      } else {
+        state.inspectorOpen = true;
+        state.inspectorWidth = cfg.defaultWidth;
+      }
+      persist();
+      applyPaneLayout();
+    });
+  }
+
   function renderToolbar() {
     $("view-list-btn").classList.toggle("active", state.viewMode === "list");
     $("view-grid-btn").classList.toggle("active", state.viewMode === "grid");
     $("sort-field").value = state.sortField;
     $("sort-dir-btn").innerHTML = state.sortAsc ? UI_ICONS.sortAsc : UI_ICONS.sortDesc;
-    $("inspector").classList.toggle("hidden", !state.inspectorOpen);
-    $("inspector-toggle-btn").classList.toggle("active", state.inspectorOpen);
+    applyPaneLayout();
 
     const selected = getSelectedItems();
     const bulk = $("bulk-actions");
     const isSubDir = Boolean(state.dirContext);
     const repo = isSubDir ? state.dirContext.repo : state.activeRepo;
+    const hasBulkSelection = selected.length > 0 && !isSubDir;
 
-    const showUpload = !isSubDir && repo === "assets" && canRepo("assets", "upload");
+    const showUpload =
+      !hasBulkSelection && !isSubDir && repo === "assets" && canRepo("assets", "upload");
     $("upload-open-btn").classList.toggle("hidden", !showUpload);
 
-    if (selected.length > 0 && !isSubDir) {
+    if (hasBulkSelection) {
       bulk.classList.remove("hidden");
       $("bulk-count").textContent = `${selected.length} selected`;
-      $("bulk-download-btn").classList.toggle("hidden", !canRepo(repo, "download"));
+      const dlBtn = $("bulk-download-btn");
+      dlBtn.textContent = selected.length === 1 ? "Download" : "Download ZIP";
+      dlBtn.classList.toggle("hidden", !canRepo(repo, "download"));
       $("bulk-delete-btn").classList.toggle("hidden", !canRepo(repo, "delete"));
     } else {
       bulk.classList.add("hidden");
@@ -2892,10 +3042,18 @@
       }
       toast("Refreshed", "info");
     });
+    $("sidebar-toggle-btn").addEventListener("click", () => {
+      state.sidebarOpen = !state.sidebarOpen;
+      localStorage.setItem(SIDEBAR_DEFAULTS.sidebar.openKey, String(state.sidebarOpen));
+      applyPaneLayout();
+    });
     $("inspector-toggle-btn").addEventListener("click", () => {
       state.inspectorOpen = !state.inspectorOpen;
-      renderToolbar();
+      localStorage.setItem(SIDEBAR_DEFAULTS.inspector.openKey, String(state.inspectorOpen));
+      applyPaneLayout();
     });
+    initPaneResizer("sidebar");
+    initPaneResizer("inspector");
 
     // Directory Up button
     $("dir-up-btn").addEventListener("click", navigateUpDirectory);
