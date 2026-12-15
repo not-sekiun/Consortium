@@ -62,7 +62,7 @@ listeners and agents.
     - Extend the framework further through writing
       [plugins](framework-api/plugins/plugins-overview.md)
       or [event hooks](framework-api/event-hooks/event-hooks-overview.md)
-    - Look through the [API reference](framework-reference/framework-reference-overview.md) for more
-      information on working with framework extensions.
+    - Look through the [API reference](reference/reference-overview.md) for full details on
+      `consortium.api`, framework primitives, services, and exceptions.
 
 </div>
