@@ -1,4 +1,6 @@
+import hashlib
 import io
+import os
 import pathlib
 import tarfile
 import uuid
@@ -330,3 +332,66 @@ def test_a_record_of_the_other_kind_is_rejected(kind, tmp_path):
 
     with pytest.raises(ValueError, match="is not a"):
         other_class.from_record(record=_record_for(kind), path=tmp_path / "stored")
+
+
+# ---------------------------------------------------------------------------
+# RepositoryFile.compute_md5_checksum caching and invalidation
+# ---------------------------------------------------------------------------
+
+
+def test_file_compute_md5_checksum_computes_on_first_call_and_caches(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+):
+    payload = b"consortium payload bytes"
+    expected = hashlib.md5(payload).hexdigest()
+    repo_file = RepositoryFile.create(path=tmp_path / "sample", content=payload)
+
+    assert repo_file.compute_md5_checksum() == expected
+    assert repo_file.to_json(include_checksum=True)["md5_checksum"] == expected
+
+    # Subsequent calls with an unchanged fingerprint must return the cached digest
+    # without re-opening the file on disk.
+    def fail_open(*args, **kwargs):
+        raise AssertionError("cached checksum should not re-open the file")
+
+    monkeypatch.setattr(pathlib.Path, "open", fail_open)
+    assert repo_file.compute_md5_checksum() == expected
+
+
+def test_file_compute_md5_checksum_refreshes_on_change_and_force_refresh(
+    tmp_path: pathlib.Path,
+):
+    file_path = tmp_path / "mutable"
+    repo_file = RepositoryFile.create(path=file_path, content=b"aaaa")
+    assert repo_file.compute_md5_checksum() == hashlib.md5(b"aaaa").hexdigest()
+
+    # Modifying content with a different size invalidates the fingerprint cache.
+    repo_file.write(b"changed content", binary=True)
+    assert (
+        repo_file.compute_md5_checksum() == hashlib.md5(b"changed content").hexdigest()
+    )
+
+    # Same size and pinned mtime keeps the fingerprint identical; force refresh
+    # must still re-hash the updated bytes.
+    original_stat = file_path.stat()
+    file_path.write_bytes(b"DIFFERENT BYTES")
+    os.utime(file_path, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+    assert (
+        repo_file.compute_md5_checksum(force_checksum_refresh=True)
+        == hashlib.md5(b"DIFFERENT BYTES").hexdigest()
+    )
+
+
+def test_file_compute_md5_checksum_handles_missing_then_created_and_deleted(
+    tmp_path: pathlib.Path,
+):
+    file_path = tmp_path / "transient"
+    repo_file = RepositoryFile(path=file_path)
+
+    assert repo_file.compute_md5_checksum() is None
+
+    file_path.write_bytes(b"appeared")
+    assert repo_file.compute_md5_checksum() == hashlib.md5(b"appeared").hexdigest()
+
+    file_path.unlink()
+    assert repo_file.compute_md5_checksum() is None

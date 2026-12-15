@@ -82,7 +82,7 @@ class Artifact:
         except AgentNotFoundError:
             return None
 
-    def to_json(
+    async def to_json(
         self, include_checksum: bool = False, force_checksum_refresh: bool = False
     ) -> dict[str, JsonValue]:
         """Serializes the artifact, augmenting `data` with the resolved producing agent.
