@@ -110,7 +110,7 @@ To work against a host directory other than `./workspace` without editing
     ```
 
 Downloads without `-o` and relative upload paths then resolve against whatever directory
-you launched from, which is the closest equivalent to how the client behaves on a manual
+you launched from, which is the closest equivalent to how the client behaves on a local
 install.
 
 ## Paths in client output are container paths
@@ -183,7 +183,7 @@ Reaching servers elsewhere on the network works normally. See
 | Aliases (`data/client/aliases.json`) | Yes                                               |
 | Client logs (`data/client/logs/`)    | Yes                                               |
 | Files written anywhere else          | No                                                |
-| Command history                      | No, and it is per session on a manual install too |
+| Command history                      | No, and it is per session on a local install too  |
 
 ## Where to go next
 

@@ -38,8 +38,11 @@ listeners and agents.
 
     ---
 
-    - [Install Consortium](getting-started/installation.md) and get the framework
-      [up and running](getting-started/quick-start.md) as quickly as possible.
+    - [Install Consortium](getting-started/installation.md) (recommended via the
+      [automatic install script](getting-started/installation.md#automatic-install-recommended),
+      or with [Docker](getting-started/installation.md#docker-install) if you need
+      containerization) and get the framework
+      [up and running](getting-started/quick-start.md).
     - Explore the high level usage of the framework through the
       [Consortium client](client-usage/client-usage-overview.md) or the experimental
       [agentic harness](harness-usage/harness-usage-overview.md).

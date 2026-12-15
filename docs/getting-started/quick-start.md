@@ -1,13 +1,17 @@
 # Quick Start
 
 This guide gets a Consortium server and client running with their default configuration.
-For anything beyond the defaults, follow the links to the relevant sections.
+If you have not installed Consortium yet, follow the
+[Installation](installation.md) guide first—the
+[automatic install](installation.md#automatic-install-recommended) is recommended unless
+you need [Docker containerization](installation.md#docker-install). For anything beyond
+the defaults, follow the links to the relevant sections.
 
 ## Start the server
 
 From the project root, start the server:
 
-=== "Manual install"
+=== "Local install"
 
     ```shell
     uv run consortium.py server
@@ -29,7 +33,7 @@ This binds the server to the default socket address `0.0.0.0:9999`.
 A new persistent database has no user accounts. With the server running, create an
 administrator in a separate terminal. The command prompts for a password:
 
-=== "Manual install"
+=== "Local install"
 
     ```shell
     uv run consortium.py account create admin --role ADMIN
@@ -45,7 +49,7 @@ Then set the same password in `data/client/client_config.json`, which the client
 in. See [User Accounts](../server-usage/user-accounts.md) for more.
 
 !!! note
-    You can skip this step if you used the [install script](installation.md#automatic-install)
+    You can skip this step if you used the [install script](installation.md#automatic-install-recommended)
     and accepted its account creation prompt (which already created `admin` and saved its
     password in `data/client/client_config.json`), or if the server is running against an
     in-memory database (which creates `admin`/`admin` at startup).
@@ -57,7 +61,7 @@ To change the bind address, user accounts, roles, or logging, see the
 
 With the server running, start the client from the project root in a separate terminal:
 
-=== "Manual install"
+=== "Local install"
 
     ```shell
     uv run consortium.py client

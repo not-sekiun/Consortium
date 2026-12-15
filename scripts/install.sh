@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Installs the prerequisites for a manual Consortium install on Debian based Linux
-# (apt) and macOS (Homebrew). Checks what is already present, reports what is missing,
-# asks for permission, then installs the missing pieces with the system package manager.
+# Installs the prerequisites for a local Consortium install on Debian based Linux (apt)
+# and macOS (Homebrew). Can be run directly from a repository checkout or piped over
+# HTTPS (curl -fsSL https://not-sekiun.github.io/Consortium/install.sh | bash).
 # See docs/scripts/install-sh.md for the full description.
 
 set -u
@@ -11,15 +11,29 @@ set -u
 MIN_PYTHON_MAJOR=3
 MIN_PYTHON_MINOR=14
 
+DEFAULT_REPO_URL="https://github.com/not-sekiun/Consortium.git"
+POSTGRES_DATABASE_URL="postgresql+asyncpg://consortium:consortium@127.0.0.1:5432/consortium"
+
 ASSUME_YES=0
 CHECK_ONLY=0
+WITH_POSTGRES=0
+SKIP_DOCKER=0
 SKIP_SYNC=0
+INSTALL_DIR=""
+REPO_URL="${CONSORTIUM_REPO_URL:-$DEFAULT_REPO_URL}"
+REPO_BRANCH="${CONSORTIUM_BRANCH:-}"
 
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-REPO_ROOT=$(dirname -- "$SCRIPT_DIR")
+REPO_ROOT=""
+NEEDS_CLONE=0
+CLONED_REPO=0
+SYNC_DONE=0
+PLATFORM=""
+PACKAGE_MANAGER=""
+SUDO=""
+SUDO_AVAILABLE=1
 
 # the ordered list of things this script knows how to check for, filled in by
-# detect_platform since Homebrew only applies to macOS
+# detect_platform since Homebrew only applies to macOS and PostgreSQL/Docker are optional
 REQUIREMENTS=""
 
 # apt package names collected while planning, installed in a single apt-get call
@@ -71,18 +85,35 @@ die() {
     exit 1
 }
 
+is_truthy() {
+    case "${1:-}" in
+        1 | true | TRUE | True | yes | YES | Yes) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 confirm() {
     if [ "$ASSUME_YES" -eq 1 ]; then
         printf '%s [Y/n] y (assumed)\n' "$1"
         return 0
     fi
-    if [ ! -t 0 ]; then
+    if [ -t 0 ]; then
+        prompt_source="stdin"
+    elif ( : < /dev/tty ) 2>/dev/null; then
+        # When invoked via `curl ... | bash`, stdin is the script stream rather than
+        # the terminal; read interactive responses from the controlling tty instead.
+        prompt_source="tty"
+    else
         printf '%s [Y/n] n (not interactive, re-run with --yes to proceed)\n' "$1"
         return 1
     fi
     while true; do
         printf '%s [Y/n] ' "$1"
-        read -r reply || return 1
+        if [ "$prompt_source" = "stdin" ]; then
+            read -r reply || return 1
+        else
+            read -r reply < /dev/tty || return 1
+        fi
         case "$reply" in
             '' | y | Y | yes | Yes | YES) return 0 ;;
             n | N | no | No | NO) return 1 ;;
@@ -93,19 +124,108 @@ confirm() {
 
 usage() {
     cat <<'EOF'
-Usage: install.sh [options]
+Usage:
+  curl -fsSL https://not-sekiun.github.io/Consortium/install.sh | bash
+  curl -fsSL https://not-sekiun.github.io/Consortium/install.sh | bash -s -- [options]
+  bash scripts/install.sh [options]
 
-Installs the prerequisites for a manual Consortium install: Python 3.14+, Git, uv,
-PostgreSQL and Docker. Uses apt on Debian based Linux and Homebrew on macOS, installing
-Homebrew first when it is not present. Once PostgreSQL is set up it offers to create an
-ADMIN account 'admin' with a generated password and save it in the client configuration.
+Installs the prerequisites for a local Consortium install on Debian based Linux (apt)
+and macOS (Homebrew, installed first when missing). When run outside a Consortium
+checkout, prompts to clone the repository into ./Consortium (or --dir).
+
+Local installs use the shipped SQLite database (data/server/consortium.db) by default.
+Pass --with-postgres to install and configure a local PostgreSQL database instead.
 
 Options:
-  -y, --yes         Answer yes to every prompt (unattended run).
-  -c, --check-only  Only report what is found and missing, then exit.
-      --skip-sync   Do not offer to run 'uv sync --all-packages' afterwards.
-  -h, --help        Show this help and exit.
+  -y, --yes           Answer yes to every prompt (unattended run).
+  -c, --check-only    Only report what is found and missing, then exit.
+      --with-postgres Also install PostgreSQL, create the 'consortium' role/database,
+                      and configure data/server/server_config.json to use it.
+      --skip-docker   Skip checking and installing Docker (only needed for agent
+                      generators that compile payloads in containers).
+      --skip-sync     Do not offer to run 'uv sync --all-packages' afterwards.
+      --dir <path>    Directory to clone Consortium into when run outside a checkout
+                      (default: ./Consortium).
+  -h, --help          Show this help and exit.
+
+Environment overrides:
+  CONSORTIUM_YES=1           Same as --yes
+  CONSORTIUM_CHECK_ONLY=1    Same as --check-only
+  CONSORTIUM_WITH_POSTGRES=1 Same as --with-postgres
+  CONSORTIUM_SKIP_DOCKER=1   Same as --skip-docker
+  CONSORTIUM_SKIP_SYNC=1     Same as --skip-sync
+  CONSORTIUM_INSTALL_DIR     Same as --dir
+  CONSORTIUM_REPO_URL        Override the Git clone URL
+  CONSORTIUM_BRANCH          Clone a specific Git branch or tag
 EOF
+}
+
+# ---------------------------------------------------------------------------
+# repository location helpers
+# ---------------------------------------------------------------------------
+
+is_consortium_repo() {
+    [ -n "${1:-}" ] && [ -f "$1/consortium.py" ] && [ -f "$1/pyproject.toml" ]
+}
+
+resolve_abs_path() {
+    target="$1"
+    case "$target" in
+        /*) abs_target="$target" ;;
+        *) abs_target="$PWD/$target" ;;
+    esac
+    if [ -d "$abs_target" ]; then
+        (CDPATH= cd -- "$abs_target" && pwd)
+    else
+        parent=$(dirname -- "$abs_target")
+        base=$(basename -- "$abs_target")
+        if [ -d "$parent" ]; then
+            printf '%s/%s' "$(CDPATH= cd -- "$parent" && pwd)" "$base"
+        else
+            printf '%s' "$abs_target"
+        fi
+    fi
+}
+
+resolve_repo_root() {
+    if [ -n "$INSTALL_DIR" ]; then
+        REPO_ROOT=$(resolve_abs_path "$INSTALL_DIR")
+        if is_consortium_repo "$REPO_ROOT"; then
+            NEEDS_CLONE=0
+        else
+            NEEDS_CLONE=1
+        fi
+        return 0
+    fi
+
+    # 1. Running as a file inside an existing checkout (e.g. `bash scripts/install.sh`)
+    if [ -n "${0:-}" ] && [ -f "$0" ]; then
+        script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+        candidate=$(dirname -- "$script_dir")
+        if is_consortium_repo "$candidate"; then
+            REPO_ROOT="$candidate"
+            NEEDS_CLONE=0
+            return 0
+        fi
+    fi
+
+    # 2. Current working directory is already a checkout
+    if is_consortium_repo "$PWD"; then
+        REPO_ROOT="$PWD"
+        NEEDS_CLONE=0
+        return 0
+    fi
+
+    # 3. ./Consortium already exists as a checkout
+    if is_consortium_repo "$PWD/Consortium"; then
+        REPO_ROOT="$PWD/Consortium"
+        NEEDS_CLONE=0
+        return 0
+    fi
+
+    # 4. Outside a checkout: default to cloning into ./Consortium (with confirmation)
+    REPO_ROOT="$PWD/Consortium"
+    NEEDS_CLONE=1
 }
 
 # ---------------------------------------------------------------------------
@@ -157,19 +277,26 @@ detect_platform() {
         Linux)
             PLATFORM=linux
             command -v apt-get >/dev/null 2>&1 ||
-                die "No apt-get found. This script only supports Debian based distributions; install Python 3.14+, Git, uv, PostgreSQL and Docker with your distribution's package manager instead."
+                die "No apt-get found. This script only supports Debian based distributions; install Python 3.14+, Git, uv, and (optionally) Docker with your distribution's package manager instead."
             PACKAGE_MANAGER="apt"
-            REQUIREMENTS="git python uv postgres postgresd docker dockerd"
+            REQUIREMENTS="git python uv"
             ;;
         Darwin)
             PLATFORM=macos
             PACKAGE_MANAGER="brew"
-            REQUIREMENTS="brew git python uv postgres postgresd docker dockerd"
+            REQUIREMENTS="brew git python uv"
             ;;
         *)
-            die "Unsupported operating system '$(uname -s)'. This script supports Debian based Linux and macOS; on Windows use scripts/install.ps1."
+            die "Unsupported operating system '$(uname -s)'. This script supports Debian based Linux and macOS; on Windows use install.ps1."
             ;;
     esac
+
+    if [ "$WITH_POSTGRES" -eq 1 ]; then
+        REQUIREMENTS="$REQUIREMENTS postgres postgresd"
+    fi
+    if [ "$SKIP_DOCKER" -eq 0 ]; then
+        REQUIREMENTS="$REQUIREMENTS docker dockerd"
+    fi
 }
 
 # root is not needed for Homebrew, which refuses to run under sudo anyway. a missing sudo
@@ -402,8 +529,12 @@ apt_has_python314() {
 
 plan_linux() {
     [ "$(status_of git)" = "ok" ] || APT_PACKAGES="$APT_PACKAGES git"
-    [ "$(status_of postgres)" = "ok" ] || APT_PACKAGES="$APT_PACKAGES postgresql"
-    [ "$(status_of docker)" = "ok" ] || APT_PACKAGES="$APT_PACKAGES docker.io"
+    if [ "$WITH_POSTGRES" -eq 1 ]; then
+        [ "$(status_of postgres)" = "ok" ] || APT_PACKAGES="$APT_PACKAGES postgresql"
+    fi
+    if [ "$SKIP_DOCKER" -eq 0 ]; then
+        [ "$(status_of docker)" = "ok" ] || APT_PACKAGES="$APT_PACKAGES docker.io"
+    fi
 
     python_from_uv=0
     if [ "$(status_of python)" != "ok" ]; then
@@ -432,12 +563,15 @@ plan_linux() {
     if [ "$python_from_uv" -eq 1 ]; then
         add_plan uv-python "uv python install 3.14"
     fi
-    if [ "$(status_of postgresd)" != "ok" ] && command -v systemctl >/dev/null 2>&1 &&
-        [ "$SUDO_AVAILABLE" -eq 1 ]; then
-        add_plan postgres-service "${SUDO:+$SUDO }systemctl enable --now postgresql"
+    if [ "$WITH_POSTGRES" -eq 1 ] && [ "$(status_of postgresd)" != "ok" ] && [ "$SUDO_AVAILABLE" -eq 1 ]; then
+        if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+            add_plan postgres-service "${SUDO:+$SUDO }systemctl enable --now postgresql"
+        elif command -v service >/dev/null 2>&1; then
+            add_plan postgres-service "${SUDO:+$SUDO }service postgresql start"
+        fi
     fi
-    if [ "$(status_of dockerd)" != "ok" ] && command -v systemctl >/dev/null 2>&1 &&
-        [ "$SUDO_AVAILABLE" -eq 1 ]; then
+    if [ "$SKIP_DOCKER" -eq 0 ] && [ "$(status_of dockerd)" != "ok" ] &&
+        command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] && [ "$SUDO_AVAILABLE" -eq 1 ]; then
         add_plan docker-service "${SUDO:+$SUDO }systemctl enable --now docker"
     fi
 }
@@ -450,20 +584,24 @@ plan_macos() {
     [ "$(status_of git)" = "ok" ] || BREW_FORMULAE="$BREW_FORMULAE git"
     [ "$(status_of python)" = "ok" ] || BREW_FORMULAE="$BREW_FORMULAE python@3.14"
     [ "$(status_of uv)" = "ok" ] || BREW_FORMULAE="$BREW_FORMULAE uv"
-    [ "$(status_of postgres)" = "ok" ] || BREW_FORMULAE="$BREW_FORMULAE postgresql@18"
+    if [ "$WITH_POSTGRES" -eq 1 ]; then
+        [ "$(status_of postgres)" = "ok" ] || BREW_FORMULAE="$BREW_FORMULAE postgresql@18"
+    fi
 
     BREW_FORMULAE=${BREW_FORMULAE# }
     [ -z "$BREW_FORMULAE" ] || add_plan brew-formulae "brew install $BREW_FORMULAE"
 
-    if [ "$(status_of postgresd)" != "ok" ]; then
+    if [ "$WITH_POSTGRES" -eq 1 ] && [ "$(status_of postgresd)" != "ok" ]; then
         add_plan postgres-service "brew services start postgresql@18"
     fi
 
-    if [ "$(status_of docker)" != "ok" ]; then
-        add_plan brew-docker "brew install --cask docker-desktop"
-    fi
-    if [ "$(status_of dockerd)" != "ok" ]; then
-        add_plan docker-start "open -a Docker"
+    if [ "$SKIP_DOCKER" -eq 0 ]; then
+        if [ "$(status_of docker)" != "ok" ]; then
+            add_plan brew-docker "brew install --cask docker-desktop"
+        fi
+        if [ "$(status_of dockerd)" != "ok" ]; then
+            add_plan docker-start "open -a Docker"
+        fi
     fi
 }
 
@@ -477,7 +615,7 @@ run_action() {
             $SUDO apt-get update
             ;;
         apt-install)
-            $SUDO apt-get install -y $APT_PACKAGES
+            DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y $APT_PACKAGES
             ;;
         uv-install)
             curl -LsSf https://astral.sh/uv/install.sh | sh && load_uv_path
@@ -488,7 +626,11 @@ run_action() {
             ;;
         postgres-service)
             if [ "$PLATFORM" = "linux" ]; then
-                $SUDO systemctl enable --now postgresql || return 1
+                if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+                    $SUDO systemctl enable --now postgresql || return 1
+                else
+                    $SUDO service postgresql start || return 1
+                fi
             else
                 load_brew || return 1
                 brew services start postgresql@18 || brew services start postgresql || return 1
@@ -544,6 +686,37 @@ run_plan() {
     return "$failed"
 }
 
+clone_repository() {
+    heading 'Cloning Consortium repository'
+    if [ -e "$REPO_ROOT" ]; then
+        if [ -d "$REPO_ROOT" ] && [ -z "$(ls -A "$REPO_ROOT" 2>/dev/null)" ]; then
+            : # empty directory is fine for git clone
+        else
+            fail "target path '$REPO_ROOT' already exists and is not a Consortium checkout"
+            note "Re-run with --dir <path> or from a different directory."
+            return 1
+        fi
+    fi
+
+    if [ -n "$REPO_BRANCH" ]; then
+        run_echo "git clone --branch $REPO_BRANCH $REPO_URL $REPO_ROOT"
+        if git clone --branch "$REPO_BRANCH" "$REPO_URL" "$REPO_ROOT"; then
+            ok "cloned into $REPO_ROOT"
+            CLONED_REPO=1
+            return 0
+        fi
+    else
+        run_echo "git clone $REPO_URL $REPO_ROOT"
+        if git clone "$REPO_URL" "$REPO_ROOT"; then
+            ok "cloned into $REPO_ROOT"
+            CLONED_REPO=1
+            return 0
+        fi
+    fi
+    fail 'git clone failed'
+    return 1
+}
+
 wait_for_postgres() {
     load_postgres_path >/dev/null 2>&1 || true
     command -v pg_isready >/dev/null 2>&1 || return 0
@@ -574,8 +747,26 @@ run_psql_admin() {
     fi
 }
 
+configure_server_postgres() {
+    load_uv_path
+    run_echo "set database in data/server/server_config.json to $POSTGRES_DATABASE_URL"
+    if (cd "$REPO_ROOT" && CONSORTIUM_DB_URL="$POSTGRES_DATABASE_URL" uv run --no-project python -c '
+import json, os, pathlib
+path = pathlib.Path("data/server/server_config.json")
+config = json.loads(path.read_text(encoding="utf-8"))
+config["database"] = os.environ["CONSORTIUM_DB_URL"]
+path.write_text(json.dumps(config, indent=4) + "\n", encoding="utf-8")
+'); then
+        ok "configured data/server/server_config.json to use PostgreSQL"
+        return 0
+    fi
+    fail "could not update data/server/server_config.json"
+    note "Set \"database\" to \"$POSTGRES_DATABASE_URL\" in data/server/server_config.json manually."
+    return 1
+}
+
 setup_postgres_database() {
-    heading 'Setting up default PostgreSQL database'
+    heading 'Setting up PostgreSQL database'
     load_postgres_path >/dev/null 2>&1 || true
     if ! command -v psql >/dev/null 2>&1; then
         fail 'psql is not available on PATH, skipping database setup'
@@ -605,6 +796,8 @@ setup_postgres_database() {
     else
         ok "PostgreSQL database 'consortium' already exists"
     fi
+
+    configure_server_postgres || return 1
     return 0
 }
 
@@ -655,6 +848,7 @@ sync_dependencies() {
     run_echo "uv sync --all-packages"
     if (cd "$REPO_ROOT" && uv sync --all-packages); then
         ok 'dependencies installed'
+        SYNC_DONE=1
         return 0
     fi
     fail 'uv sync failed'
@@ -662,164 +856,211 @@ sync_dependencies() {
 }
 
 # ---------------------------------------------------------------------------
-# entry point
+# entry point (wrapped in main so piped `curl | bash` buffers the full script)
 # ---------------------------------------------------------------------------
 
-while [ "$#" -gt 0 ]; do
-    case "$1" in
-        -y | --yes) ASSUME_YES=1 ;;
-        -c | --check-only) CHECK_ONLY=1 ;;
-        --skip-sync) SKIP_SYNC=1 ;;
-        -h | --help)
-            usage
-            exit 0
-            ;;
-        *)
-            usage >&2
-            die "Unknown option '$1'."
-            ;;
-    esac
-    shift
-done
+main() {
+    is_truthy "${CONSORTIUM_YES:-}" && ASSUME_YES=1
+    is_truthy "${CONSORTIUM_CHECK_ONLY:-}" && CHECK_ONLY=1
+    is_truthy "${CONSORTIUM_WITH_POSTGRES:-}" && WITH_POSTGRES=1
+    is_truthy "${CONSORTIUM_SKIP_DOCKER:-}" && SKIP_DOCKER=1
+    is_truthy "${CONSORTIUM_SKIP_SYNC:-}" && SKIP_SYNC=1
+    [ -n "${CONSORTIUM_INSTALL_DIR:-}" ] && INSTALL_DIR="$CONSORTIUM_INSTALL_DIR"
 
-printf '\n%sConsortium install (%s)%s\n' "$C_RESET" "$(uname -s)" "$C_RESET"
-detect_platform
-setup_sudo
-note "repository root: $REPO_ROOT"
-note "package manager: $PACKAGE_MANAGER"
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            -y | --yes) ASSUME_YES=1 ;;
+            -c | --check-only) CHECK_ONLY=1 ;;
+            --with-postgres) WITH_POSTGRES=1 ;;
+            --skip-docker) SKIP_DOCKER=1 ;;
+            --skip-sync) SKIP_SYNC=1 ;;
+            --dir)
+                [ "$#" -ge 2 ] || die "Option '--dir' requires a path argument."
+                INSTALL_DIR="$2"
+                shift
+                ;;
+            --dir=*)
+                INSTALL_DIR="${1#--dir=}"
+                [ -n "$INSTALL_DIR" ] || die "Option '--dir' requires a non-empty path."
+                ;;
+            -h | --help)
+                usage
+                exit 0
+                ;;
+            *)
+                usage >&2
+                die "Unknown option '$1'."
+                ;;
+        esac
+        shift
+    done
 
-detect_all
-if [ "$PLATFORM" = "macos" ] && [ "$(status_of brew)" != "ok" ]; then
-    note 'Homebrew is not bundled with macOS, so it is installed first'
-fi
-report
+    printf '\n%sConsortium install (%s)%s\n' "$C_RESET" "$(uname -s)" "$C_RESET"
+    detect_platform
+    setup_sudo
+    resolve_repo_root
 
-if [ "$CHECK_ONLY" -eq 1 ]; then
-    printf '\n'
-    if [ "$(missing_count)" -eq 0 ]; then
-        printf '%sAll prerequisites are present.%s\n' "$C_GREEN" "$C_RESET"
-        exit 0
-    fi
-    printf '%sPrerequisites are missing, re-run without --check-only to install them.%s\n' "$C_YELLOW" "$C_RESET"
-    exit 1
-fi
-
-if [ "$(missing_count)" -gt 0 ]; then
-    if [ "$PLATFORM" = "linux" ]; then
-        plan_linux
+    if [ "$NEEDS_CLONE" -eq 1 ]; then
+        note "install target:  $REPO_ROOT (will prompt to clone)"
     else
-        plan_macos
+        note "repository root: $REPO_ROOT"
     fi
-
-    heading 'Planned actions'
-    if [ "$PLAN_COUNT" -eq 0 ]; then
-        note 'nothing to do'
+    note "package manager: $PACKAGE_MANAGER"
+    if [ "$WITH_POSTGRES" -eq 1 ]; then
+        note "database mode:   PostgreSQL (--with-postgres)"
     else
-        for command_line in "${PLAN_CMDS[@]}"; do
-            note "$command_line"
-        done
-    fi
-
-    if [ "$PLAN_COUNT" -gt 0 ]; then
-        printf '\n'
-        if ! confirm 'Install the missing prerequisites?'; then
-            printf '\n%sNothing was installed.%s\n' "$C_YELLOW" "$C_RESET"
-            exit 1
-        fi
-        run_plan
+        note "database mode:   SQLite (default; pass --with-postgres for PostgreSQL)"
     fi
 
     load_uv_path
-    load_postgres_path >/dev/null 2>&1 || true
     detect_all
-    heading 'Re-checking'
+    if [ "$PLATFORM" = "macos" ] && [ "$(status_of brew)" != "ok" ]; then
+        note 'Homebrew is not bundled with macOS, so it is installed first'
+    fi
+    report
+
+    if [ "$CHECK_ONLY" -eq 1 ]; then
+        printf '\n'
+        if [ "$(missing_count)" -eq 0 ]; then
+            printf '%sAll prerequisites are present.%s\n' "$C_GREEN" "$C_RESET"
+            exit 0
+        fi
+        printf '%sPrerequisites are missing, re-run without --check-only to install them.%s\n' "$C_YELLOW" "$C_RESET"
+        exit 1
+    fi
+
+    if [ "$(missing_count)" -gt 0 ]; then
+        if [ "$PLATFORM" = "linux" ]; then
+            plan_linux
+        else
+            plan_macos
+        fi
+
+        heading 'Planned actions'
+        if [ "$PLAN_COUNT" -eq 0 ]; then
+            note 'nothing to do'
+        else
+            for command_line in "${PLAN_CMDS[@]}"; do
+                note "$command_line"
+            done
+        fi
+
+        if [ "$PLAN_COUNT" -gt 0 ]; then
+            printf '\n'
+            if ! confirm 'Install the missing prerequisites?'; then
+                printf '\n%sNothing was installed.%s\n' "$C_YELLOW" "$C_RESET"
+                exit 1
+            fi
+            run_plan
+        fi
+
+        load_uv_path
+        load_postgres_path >/dev/null 2>&1 || true
+        detect_all
+        heading 'Re-checking'
+        for key in $REQUIREMENTS; do
+            if [ "$(status_of "$key")" = "ok" ]; then
+                printf '  %s[ ok ]%s %-16s %s\n' "$C_GREEN" "$C_RESET" "$(label_of "$key")" "$(detail_of "$key")"
+            else
+                printf '  %s[miss]%s %-16s %s\n' "$C_YELLOW" "$C_RESET" "$(label_of "$key")" "$(detail_of "$key")"
+            fi
+        done
+    fi
+
+    still_missing=""
     for key in $REQUIREMENTS; do
-        if [ "$(status_of "$key")" = "ok" ]; then
-            printf '  %s[ ok ]%s %-16s %s\n' "$C_GREEN" "$C_RESET" "$(label_of "$key")" "$(detail_of "$key")"
-        else
-            printf '  %s[miss]%s %-16s %s\n' "$C_YELLOW" "$C_RESET" "$(label_of "$key")" "$(detail_of "$key")"
-        fi
+        [ "$key" = "dockerd" ] && continue
+        [ "$key" = "postgresd" ] && continue
+        [ "$(status_of "$key")" = "ok" ] || still_missing="$still_missing $key"
     done
-fi
+    still_missing=${still_missing# }
 
-still_missing=""
-for key in $REQUIREMENTS; do
-    [ "$key" = "dockerd" ] && continue
-    [ "$key" = "postgresd" ] && continue
-    [ "$(status_of "$key")" = "ok" ] || still_missing="$still_missing $key"
-done
-still_missing=${still_missing# }
+    if [ -n "$still_missing" ]; then
+        heading 'Result'
+        fail 'some prerequisites are still missing:'
+        for key in $still_missing; do
+            note "- $(label_of "$key"): $(detail_of "$key")"
+        done
+        note 'A tool installed just now may only appear on PATH in a new shell. Open a new'
+        note 'shell and run this script again to confirm before installing by hand.'
+        exit 1
+    fi
 
-if [ -n "$still_missing" ]; then
+    if [ "$NEEDS_CLONE" -eq 1 ]; then
+        printf '\n'
+        if ! confirm "Clone Consortium from $REPO_URL into $REPO_ROOT?"; then
+            printf '\n%sRepository clone declined.%s\n' "$C_YELLOW" "$C_RESET"
+            exit 1
+        fi
+        clone_repository || exit 1
+    fi
+
+    if [ "$SKIP_SYNC" -eq 0 ]; then
+        printf '\n'
+        if confirm "Run 'uv sync --all-packages' in $REPO_ROOT now?"; then
+            sync_dependencies || exit 1
+        else
+            note "skipped, run 'uv sync --all-packages' before starting the server"
+        fi
+    fi
+
+    DATABASE_READY=0
+    if [ "$WITH_POSTGRES" -eq 1 ]; then
+        if [ "$(status_of postgresd)" = "ok" ]; then
+            printf '\n'
+            if confirm "Create PostgreSQL role/database 'consortium' and configure data/server/server_config.json?"; then
+                if setup_postgres_database; then
+                    DATABASE_READY=1
+                else
+                    note "skipped PostgreSQL setup; create role/database 'consortium' manually or update data/server/server_config.json"
+                fi
+            else
+                note "skipped, create PostgreSQL role/database 'consortium' and update data/server/server_config.json before starting the server"
+            fi
+        fi
+    else
+        DATABASE_READY=1
+    fi
+
+    if [ "$DATABASE_READY" -eq 1 ] && { [ "$SYNC_DONE" -eq 1 ] || [ -d "$REPO_ROOT/.venv" ]; }; then
+        printf '\n'
+        if confirm "Create an ADMIN account 'admin' and save its credentials in data/client/client_config.json?"; then
+            setup_admin_account || true
+        else
+            note "skipped, create an account with: uv run consortium.py account create <username> --role ADMIN"
+        fi
+    fi
+
     heading 'Result'
-    fail 'some prerequisites are still missing:'
-    for key in $still_missing; do
-        note "- $(label_of "$key"): $(detail_of "$key")"
-    done
-    note 'A tool installed just now may only appear on PATH in a new shell. Open a new'
-    note 'shell and run this script again to confirm before installing by hand.'
-    exit 1
-fi
-
-DATABASE_READY=0
-if [ "$(status_of postgresd)" = "ok" ]; then
-    printf '\n'
-    if confirm "Create default PostgreSQL role and database ('consortium') if missing?"; then
-        if setup_postgres_database; then
-            DATABASE_READY=1
+    ok 'all prerequisites are present'
+    if [ "$WITH_POSTGRES" -eq 1 ] && [ "$(status_of postgresd)" != "ok" ]; then
+        miss "the PostgreSQL service is $(detail_of postgresd)"
+        if [ "$PLATFORM" = "macos" ]; then
+            note 'Start it with: brew services start postgresql@18'
         else
-            note "skipped database setup; create role and database 'consortium' manually or update data/server/server_config.json"
+            note 'Start it with: sudo systemctl start postgresql'
         fi
-    else
-        note "skipped, create PostgreSQL role/database 'consortium' or update data/server/server_config.json before starting the server"
+        note 'Re-run this script with --with-postgres once PostgreSQL is running to provision'
+        note 'the database, configure data/server/server_config.json, and create an admin account.'
     fi
-fi
+    if [ "$SKIP_DOCKER" -eq 0 ] && [ "$(status_of dockerd)" != "ok" ]; then
+        miss "the Docker engine is $(detail_of dockerd)"
+        if [ "$PLATFORM" = "macos" ]; then
+            note 'Start Docker Desktop (open -a Docker) before using an agent generator that'
+            note 'compiles its payload in a container. Everything else runs without it.'
+        else
+            note 'Start it with: sudo systemctl start docker'
+            note "To use Docker without sudo: sudo usermod -aG docker ${USER:-$(id -un)}, then log out and"
+            note 'back in. Only agent generators that compile their payload in a container need'
+            note 'the engine, everything else runs without it.'
+        fi
+    fi
+    if [ "$REPO_ROOT" != "$PWD" ]; then
+        note "Enter the repository with: cd \"$REPO_ROOT\""
+    fi
+    note 'Start the server with: uv run consortium.py server'
+    note 'Connect the client with: uv run consortium.py client'
+    exit 0
+}
 
-if [ "$SKIP_SYNC" -eq 0 ]; then
-    printf '\n'
-    if confirm "Run 'uv sync --all-packages' in $REPO_ROOT now?"; then
-        sync_dependencies || exit 1
-    else
-        note "skipped, run 'uv sync --all-packages' before starting the server"
-    fi
-fi
-
-if [ "$DATABASE_READY" -eq 1 ]; then
-    printf '\n'
-    if confirm "Create an ADMIN account 'admin' and save its credentials in data/client/client_config.json?"; then
-        setup_admin_account || true
-    else
-        note "skipped, create an account with: uv run consortium.py account create <username> --role ADMIN"
-    fi
-fi
-
-heading 'Result'
-ok 'all prerequisites are present'
-if [ "$(status_of postgresd)" != "ok" ]; then
-    miss "the PostgreSQL service is $(detail_of postgresd)"
-    if [ "$PLATFORM" = "macos" ]; then
-        note 'Start it with: brew services start postgresql@18'
-    else
-        note 'Start it with: sudo systemctl start postgresql'
-    fi
-    note 'Until PostgreSQL is running and reachable, the server will fall back to an'
-    note 'in-memory SQLite database whose data is not persisted across restarts. It holds'
-    note "the account admin/admin, which the shipped client configuration logs in with."
-    note 'Run this script again once PostgreSQL is running to set up its database and an'
-    note 'administrator account.'
-fi
-if [ "$(status_of dockerd)" != "ok" ]; then
-    miss "the Docker engine is $(detail_of dockerd)"
-    if [ "$PLATFORM" = "macos" ]; then
-        note 'Start Docker Desktop (open -a Docker) before using an agent generator that'
-        note 'compiles its payload in a container. Everything else runs without it.'
-    else
-        note 'Start it with: sudo systemctl start docker'
-        note "To use Docker without sudo: sudo usermod -aG docker ${USER:-$(id -un)}, then log out and"
-        note 'back in. Only agent generators that compile their payload in a container need'
-        note 'the engine, everything else runs without it.'
-    fi
-fi
-note 'Start the server with: uv run consortium.py server'
-note 'Connect the client with: uv run consortium.py client'
-exit 0
+main "$@"

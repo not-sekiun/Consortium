@@ -31,6 +31,11 @@ jobs:
       - name: Build site
         run: uv run zensical build
 
+      - name: Publish raw install scripts
+        run: |
+          tr -d '\r' < scripts/install.sh > site/install.sh
+          cp scripts/install.ps1 site/install.ps1
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:
