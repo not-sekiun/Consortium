@@ -153,10 +153,25 @@ class AppService:
             return list(staged.routes)
         return [Mount(registration.prefix, app=registration.asgi_app)]
 
-    def _validate_routes(self, registrations: list[tuple[BaseRoute, str]]) -> None:
-        methods = {}
-        operation_ids = {}
-        mounts = {}
+    def _validate_routes(
+        self,
+        registrations: list[tuple[BaseRoute, str]],
+        *,
+        existing: list[tuple[BaseRoute, str]] | tuple[tuple[BaseRoute, str], ...] = (),
+    ) -> None:
+        methods: dict[tuple[str, str], str] = {}
+        operation_ids: dict[str, str] = {}
+        mounts: dict[str, str] = {}
+        for top_route, owner_name in existing:
+            for route in iter_route_contexts([top_route]):
+                path = route.path
+                if isinstance(route.original_route, Mount):
+                    mounts.setdefault(path, owner_name)
+                for method in route.methods or ():
+                    methods.setdefault((method, path), owner_name)
+                if isinstance(route.original_route, APIRoute):
+                    operation_id = route.operation_id or route.unique_id
+                    operation_ids.setdefault(operation_id, owner_name)
         for top_route, owner_name in registrations:
             for route in iter_route_contexts([top_route]):
                 path = route.path
@@ -184,15 +199,33 @@ class AppService:
                         )
                     operation_ids[operation_id] = owner_name
 
-    def _validate_registrations(
+    def _collect_route_entries(
         self, app: FastAPI, registrations: list[_HttpRegistration]
-    ) -> None:
+    ) -> list[tuple[BaseRoute, str]]:
         entries: list[tuple[BaseRoute, str]] = [
             (route, "framework/application") for route in app.routes
         ]
         for registration in registrations:
             for route in self._routes_for_registration(registration=registration):
                 entries.append((route, registration.owner_name))
+        return entries
+
+    def _validate_new_registration(
+        self, app: FastAPI, registration: _HttpRegistration
+    ) -> None:
+        existing = self._collect_route_entries(
+            app=app, registrations=self._registrations
+        )
+        new_entries = [
+            (route, registration.owner_name)
+            for route in self._routes_for_registration(registration=registration)
+        ]
+        self._validate_routes(registrations=new_entries, existing=existing)
+
+    def _validate_registrations(
+        self, app: FastAPI, registrations: list[_HttpRegistration]
+    ) -> None:
+        entries = self._collect_route_entries(app=app, registrations=registrations)
         self._validate_routes(registrations=entries)
 
     @log_and_propagate_error_on_service_method
@@ -224,9 +257,7 @@ class AppService:
         app = self._get_configurable_app()
         prefix = self._normalize_path(path=prefix)
         registration = _HttpRegistration(owner=owner, prefix=prefix, router=router)
-        self._validate_registrations(
-            app=app, registrations=[*self._registrations, registration]
-        )
+        self._validate_new_registration(app=app, registration=registration)
         self._validate_namespace(registration=registration)
         self._registrations.append(registration)
         self._logger.debug("Registered router at {!r} for plugin {}", prefix, owner)
@@ -279,9 +310,7 @@ class AppService:
             auth=auth,
             lifespan=lifespan,
         )
-        self._validate_registrations(
-            app=parent, registrations=[*self._registrations, registration]
-        )
+        self._validate_new_registration(app=parent, registration=registration)
         self._validate_namespace(registration=registration)
         self._registrations.append(registration)
         self._logger.debug(
