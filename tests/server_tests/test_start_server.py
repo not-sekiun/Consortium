@@ -42,9 +42,6 @@ def test_start_server_loads_config_and_handles_load_errors(
     builder = Mock()
     server = Mock(start_server=AsyncMock())
     server_factory = Mock(return_value=server)
-    monkeypatch.setattr(
-        start_server.server_extension_dependency_syncer, "main", AsyncMock()
-    )
     monkeypatch.setattr(start_server, "load_server_config", load_server)
     monkeypatch.setattr(start_server, "load_logging_config", load_logging)
     monkeypatch.setattr(start_server, "build_server_services", builder)
@@ -79,9 +76,6 @@ def test_start_server_loads_config_and_handles_load_errors(
 def test_start_server_uses_default_config_paths(monkeypatch, tmp_path):
     arguments = _server_arguments([])
     load_server = Mock(side_effect=ServerConfigLoadError(message="stop here"))
-    monkeypatch.setattr(
-        start_server.server_extension_dependency_syncer, "main", AsyncMock()
-    )
     monkeypatch.setattr(start_server, "default_server_data_directory", lambda: tmp_path)
     monkeypatch.setattr(start_server, "load_server_config", load_server)
 
@@ -114,9 +108,6 @@ def test_start_server_passes_command_line_overrides(monkeypatch, tmp_path):
         ]
     )
     load_server = Mock(side_effect=ServerConfigLoadError(message="stop here"))
-    monkeypatch.setattr(
-        start_server.server_extension_dependency_syncer, "main", AsyncMock()
-    )
     monkeypatch.setattr(start_server, "load_server_config", load_server)
 
     asyncio.run(start_server._start_server(arguments=arguments))
@@ -153,9 +144,6 @@ def test_start_server_passes_in_memory_admin_options(
     server_config = Mock(database=database)
     server = Mock(start_server=AsyncMock())
     server_factory = Mock(return_value=server)
-    monkeypatch.setattr(
-        start_server.server_extension_dependency_syncer, "main", AsyncMock()
-    )
     monkeypatch.setattr(start_server, "default_server_data_directory", lambda: tmp_path)
     monkeypatch.setattr(
         start_server, "load_server_config", Mock(return_value=server_config)
@@ -180,12 +168,19 @@ def test_start_server_passes_in_memory_admin_options(
 def test_server_command_reads_a_bare_admin_password_from_stdin(reload, monkeypatch):
     from consortium.cli.main import run
 
+    stdin = io.StringIO("piped-secret\n")
+    # The sync can restart the server with the same arguments, so it has to run
+    # before the password is read from standard input.
+    stdin_positions_at_sync = []
+    sync = Mock(side_effect=lambda: stdin_positions_at_sync.append(stdin.tell()))
     started = Mock()
+    monkeypatch.setattr(start_server, "sync_extension_dependencies", sync)
     monkeypatch.setattr(start_server, "main", started)
-    monkeypatch.setattr("sys.stdin", io.StringIO("piped-secret\n"))
+    monkeypatch.setattr("sys.stdin", stdin)
 
     run(argv=["server", "--admin-password", *(["--reload"] if reload else [])])
 
+    assert stdin_positions_at_sync == [0]
     # With --reload the server subprocess reads the password itself.
     expected = PASSWORD_FROM_INPUT if reload else "piped-secret"
     assert started.call_args.kwargs["arguments"].admin_password == expected
@@ -194,11 +189,15 @@ def test_server_command_reads_a_bare_admin_password_from_stdin(reload, monkeypat
 def test_server_command_refuses_an_overlong_admin_password(monkeypatch, capsys):
     from consortium.cli.main import run
 
+    sync = Mock()
     started = Mock()
+    monkeypatch.setattr(start_server, "sync_extension_dependencies", sync)
     monkeypatch.setattr(start_server, "main", started)
     too_long = "x" * (MAX_PASSWORD_LENGTH + 1)
 
     assert run(argv=["server", "--admin-password", too_long]) == EXIT_USAGE
 
+    # Refused before the dependency sync, which could restart the server.
+    sync.assert_not_called()
     started.assert_not_called()
     assert too_long not in capsys.readouterr().err

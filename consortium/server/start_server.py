@@ -51,9 +51,14 @@ def _server_config_overrides(arguments: argparse.Namespace) -> dict[str, Any]:
     return {field: value for field, value in overrides.items() if value is not None}
 
 
-async def _start_server(arguments: argparse.Namespace) -> None:
-    await server_extension_dependency_syncer.main()
+def sync_extension_dependencies() -> None:
+    # Runs before the command line reads anything from standard input (the admin
+    # password): a sync that installs packages restarts the server with the same
+    # arguments, and the restarted server has to be the one that reads it.
+    asyncio.run(server_extension_dependency_syncer.main())
 
+
+async def _start_server(arguments: argparse.Namespace) -> None:
     # The reloader re-runs the entry point script, so it needs the project root.
     consortium_root = pathlib.Path(__file__).parents[2]
 
