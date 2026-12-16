@@ -43,12 +43,12 @@ def disable_rate_limiters() -> Iterator[None]:
 
 
 @pytest.fixture(scope="session")
-def logging_config(tmp_path_factory: pytest.TempPathFactory) -> LoggingConfigModel:
-    log_directory = tmp_path_factory.mktemp("api_server_logs")
-    log_file = str(log_directory / "{time:YYYY-MM-DDTHH-mm-ss}.test.log")
+def logging_config() -> LoggingConfigModel:
+    # No file sink: no test reads the server's log file, and a shared path would make
+    # parallel workers race on it. Warnings still reach stdout, which pytest captures.
     return LoggingConfigModel(
         level="WARNING",
-        log_file=log_file,
+        log_file=None,
         rotation=None,
         retention=1,
         colorize=True,
