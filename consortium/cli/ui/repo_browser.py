@@ -22,6 +22,7 @@ from consortium.cli.output import (
 )
 from consortium.cli.ui import widgets
 from consortium.cli.ui.theme import repository_status_badge
+from consortium.server.models.repository_models import RepositoryName
 
 type ContextFactory = Callable[[], CLIContext]
 
@@ -86,7 +87,7 @@ def _batch_summary(
 
 def _delete(
     context_factory: ContextFactory,
-    repository: str,
+    repository: RepositoryName,
     targets: list[str],
     server_config: str | None,
 ) -> None:
@@ -128,7 +129,7 @@ def _delete(
 
 def _open(
     context_factory: ContextFactory,
-    repository: str,
+    repository: RepositoryName,
     key: str,
     server_config: str | None,
 ) -> None:
@@ -147,7 +148,7 @@ def _open(
 
 def _export(
     context_factory: ContextFactory,
-    repository: str,
+    repository: RepositoryName,
     key: str,
     server_config: str | None,
 ) -> None:
@@ -200,7 +201,7 @@ def _export(
 
 def _clear(
     context_factory: ContextFactory,
-    repository: str,
+    repository: RepositoryName,
     include_untracked: bool,
     server_config: str | None,
 ) -> None:
@@ -254,7 +255,7 @@ def _entry_options(
 
 def _details(
     context_factory: ContextFactory,
-    repository: str,
+    repository: RepositoryName,
     key: str,
     server_config: str | None,
 ) -> None:
@@ -307,7 +308,7 @@ def _details(
 
 def _actions(
     context_factory: ContextFactory,
-    repository: str,
+    repository: RepositoryName,
     targets: list[str],
     server_config: str | None,
 ) -> None:
@@ -365,7 +366,7 @@ def _actions(
 
 def _resources(
     context_factory: ContextFactory,
-    repository: str,
+    repository: RepositoryName,
     server_config: str | None,
 ) -> int:
     state = widgets.BrowserState()
@@ -424,7 +425,7 @@ def _resources(
 
 def run_repo_browser(
     context_factory: ContextFactory,
-    repository: str | None = None,
+    repository: RepositoryName | None = None,
     server_config: str | None = None,
 ) -> int:
     widgets.require_interactive_tty(
@@ -438,7 +439,7 @@ def run_repo_browser(
         )
     while True:
         options = []
-        for name in repositories.REPOSITORY_NAMES:
+        for name in RepositoryName:
             try:
                 entries = _run(
                     context_factory,

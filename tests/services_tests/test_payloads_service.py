@@ -13,6 +13,7 @@ from consortium.server.exceptions.service_exceptions.agent_templates_service_exc
 from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
     ResourceNotFoundError,
 )
+from consortium.server.models.repository_models import RepositoryName
 from consortium.server.objects.payload_objects import Payload
 from consortium.server.services.agent_templates_service import AgentTemplatesService
 from consortium.server.services.payloads_service import PayloadsService
@@ -39,6 +40,7 @@ def repo_service(
     return RepositoryService(
         repository_directory_path=repo_dir,
         repository_database=repository_database,
+        repository_name=RepositoryName.PAYLOADS,
     )
 
 

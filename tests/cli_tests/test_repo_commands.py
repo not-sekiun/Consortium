@@ -21,6 +21,7 @@ from consortium.cli.output import CLIOperationError, CLIUsageError
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
 )
+from consortium.server.models.repository_models import RepositoryName
 from consortium.server.objects.repository_objects import (
     RepositoryDirectory,
     RepositoryFile,
@@ -609,7 +610,9 @@ def test_clear_plan_dry_run_and_execution(seeded, environment, capsys, include):
     async def _plan():
         async with environment.make_context() as context:
             return await repositories.plan_clear_repository(
-                context=context, repository="assets", include_untracked=include
+                context=context,
+                repository=RepositoryName.ASSETS,
+                include_untracked=include,
             )
 
     plan = asyncio.run(_plan())

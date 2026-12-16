@@ -22,8 +22,8 @@ from consortium.cli.output import (
     emit_json,
     print_error,
 )
+from consortium.server.models.repository_models import RepositoryName
 
-REPOSITORY_NAMES = ("assets", "artifacts", "payloads")
 SERVER_CONFIG_HELP = (
     "Server configuration file naming the database to use. Defaults to "
     "data/server/server_config.json."
@@ -52,7 +52,7 @@ def _add_repository_arg(
     parser.add_argument(
         "repository",
         nargs="?" if optional else None,
-        choices=REPOSITORY_NAMES,
+        choices=[name.value for name in RepositoryName],
     )
 
 
@@ -155,6 +155,9 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
 
 def handle(arguments: argparse.Namespace) -> int:
     server_config = getattr(arguments, "server_config", None)
+    # argparse has already checked the value against `choices`.
+    if getattr(arguments, "repository", None) is not None:
+        arguments.repository = RepositoryName(arguments.repository)
     if arguments.repo_command in (None, "browse"):
         from consortium.cli.ui import repo_browser
 

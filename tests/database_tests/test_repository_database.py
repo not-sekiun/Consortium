@@ -17,6 +17,7 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
     BaseDatabaseError,
     DatabaseIntegrityError,
 )
+from consortium.server.models.repository_models import RepositoryName
 from tests.database_helpers import create_in_memory_test_engine
 
 pytestmark = pytest.mark.anyio
@@ -68,8 +69,8 @@ async def test_create_get_list_update_and_delete_round_trip(
     first = _record(name="wörker.txt", datetime_created=first_time, data={"k": [1, 2]})
     second = _record(name="folder", datetime_created=second_time, is_directory=True)
 
-    created_first = await database.create_resource("assets", first)
-    created_second = await database.create_resource("assets", second)
+    created_first = await database.create_resource(RepositoryName.ASSETS, first)
+    created_second = await database.create_resource(RepositoryName.ASSETS, second)
 
     assert created_first.resource_id == first.resource_id
     assert created_first.name == "wörker.txt"
@@ -79,14 +80,20 @@ async def test_create_get_list_update_and_delete_round_trip(
     # Returned data is decoupled from input dicts.
     assert created_first.data is not first.data
 
-    assert await database.get_resource_by_resource_id("assets", first.resource_id) == (
-        created_first
+    assert await database.get_resource_by_resource_id(
+        RepositoryName.ASSETS, first.resource_id
+    ) == (created_first)
+    assert (
+        await database.get_resource_by_resource_id(RepositoryName.ASSETS, uuid.uuid4())
+        is None
     )
-    assert await database.get_resource_by_resource_id("assets", uuid.uuid4()) is None
-    assert await database.get_all_resources("assets") == [created_first, created_second]
+    assert await database.get_all_resources(RepositoryName.ASSETS) == [
+        created_first,
+        created_second,
+    ]
 
     updated = await database.update_resource_by_resource_id(
-        "assets",
+        RepositoryName.ASSETS,
         first.resource_id,
         name="renamed.txt",
         description="updated",
@@ -98,15 +105,17 @@ async def test_create_get_list_update_and_delete_round_trip(
         "updated",
         {"k": [3]},
     )
-    assert await database.get_resource_by_resource_id("assets", first.resource_id) == (
-        updated
-    )
+    assert await database.get_resource_by_resource_id(
+        RepositoryName.ASSETS, first.resource_id
+    ) == (updated)
 
-    assert await database.delete_resource_by_resource_id("assets", first.resource_id)
-    assert not await database.delete_resource_by_resource_id(
-        "assets", first.resource_id
+    assert await database.delete_resource_by_resource_id(
+        RepositoryName.ASSETS, first.resource_id
     )
-    assert await database.get_all_resources("assets") == [created_second]
+    assert not await database.delete_resource_by_resource_id(
+        RepositoryName.ASSETS, first.resource_id
+    )
+    assert await database.get_all_resources(RepositoryName.ASSETS) == [created_second]
 
 
 async def test_repositories_are_isolated_by_name(database: RepositoryDatabase):
@@ -114,70 +123,78 @@ async def test_repositories_are_isolated_by_name(database: RepositoryDatabase):
     asset = _record(resource_id=shared_id, name="asset.bin")
     artifact = _record(resource_id=shared_id, name="artifact.bin")
 
-    await database.create_resource("assets", asset)
-    await database.create_resource("artifacts", artifact)
+    await database.create_resource(RepositoryName.ASSETS, asset)
+    await database.create_resource(RepositoryName.ARTIFACTS, artifact)
 
-    assert [r.name for r in await database.get_all_resources("assets")] == ["asset.bin"]
-    assert [r.name for r in await database.get_all_resources("artifacts")] == [
-        "artifact.bin"
-    ]
-    assert await database.get_all_resources("payloads") == []
+    assert [
+        r.name for r in await database.get_all_resources(RepositoryName.ASSETS)
+    ] == ["asset.bin"]
+    assert [
+        r.name for r in await database.get_all_resources(RepositoryName.ARTIFACTS)
+    ] == ["artifact.bin"]
+    assert await database.get_all_resources(RepositoryName.PAYLOADS) == []
 
-    await database.delete_resource_by_resource_id("assets", shared_id)
-    assert await database.get_all_resources("assets") == []
-    assert [r.name for r in await database.get_all_resources("artifacts")] == [
-        "artifact.bin"
-    ]
+    await database.delete_resource_by_resource_id(RepositoryName.ASSETS, shared_id)
+    assert await database.get_all_resources(RepositoryName.ASSETS) == []
+    assert [
+        r.name for r in await database.get_all_resources(RepositoryName.ARTIFACTS)
+    ] == ["artifact.bin"]
 
 
 async def test_duplicate_resource_id_in_same_repository_raises_integrity_error(
     database: RepositoryDatabase,
 ):
     record = _record()
-    await database.create_resource("assets", record)
+    await database.create_resource(RepositoryName.ASSETS, record)
 
     with pytest.raises(DatabaseIntegrityError) as error:
-        await database.create_resource("assets", record)
+        await database.create_resource(RepositoryName.ASSETS, record)
     assert isinstance(error.value.__cause__, IntegrityError)
 
 
 async def test_batch_delete_removes_only_named_ids_in_repository(
     database: RepositoryDatabase,
 ):
-    one = await database.create_resource("assets", _record(name="one"))
-    two = await database.create_resource("assets", _record(name="two"))
-    three = await database.create_resource("assets", _record(name="three"))
-    other = await database.create_resource("artifacts", _record(name="other"))
+    one = await database.create_resource(RepositoryName.ASSETS, _record(name="one"))
+    two = await database.create_resource(RepositoryName.ASSETS, _record(name="two"))
+    three = await database.create_resource(RepositoryName.ASSETS, _record(name="three"))
+    other = await database.create_resource(
+        RepositoryName.ARTIFACTS, _record(name="other")
+    )
 
-    assert await database.delete_resources_by_resource_ids("assets", []) == 0
+    assert (
+        await database.delete_resources_by_resource_ids(RepositoryName.ASSETS, []) == 0
+    )
     deleted = await database.delete_resources_by_resource_ids(
-        "assets", [one.resource_id, three.resource_id, other.resource_id]
+        RepositoryName.ASSETS, [one.resource_id, three.resource_id, other.resource_id]
     )
     assert deleted == 2
-    assert await database.get_all_resources("assets") == [two]
-    assert await database.get_all_resources("artifacts") == [other]
+    assert await database.get_all_resources(RepositoryName.ASSETS) == [two]
+    assert await database.get_all_resources(RepositoryName.ARTIFACTS) == [other]
 
 
 async def test_non_json_serializable_data_raises_type_error(
     database: RepositoryDatabase,
 ):
     with pytest.raises(TypeError):
-        await database.create_resource("assets", _record(data={"bad": object()}))
+        await database.create_resource(
+            RepositoryName.ASSETS, _record(data={"bad": object()})
+        )
 
-    stored = await database.create_resource("assets", _record())
+    stored = await database.create_resource(RepositoryName.ASSETS, _record())
     with pytest.raises(TypeError):
         await database.update_resource_by_resource_id(
-            "assets", stored.resource_id, data={"bad": object()}
+            RepositoryName.ASSETS, stored.resource_id, data={"bad": object()}
         )
-    assert await database.get_resource_by_resource_id("assets", stored.resource_id) == (
-        stored
-    )
+    assert await database.get_resource_by_resource_id(
+        RepositoryName.ASSETS, stored.resource_id
+    ) == (stored)
 
 
 async def test_update_returns_none_when_missing_or_stale(database: RepositoryDatabase):
     assert (
         await database.update_resource_by_resource_id(
-            "assets", uuid.uuid4(), name="nope"
+            RepositoryName.ASSETS, uuid.uuid4(), name="nope"
         )
         is None
     )
@@ -194,7 +211,7 @@ async def test_update_returns_none_when_missing_or_stale(database: RepositoryDat
     stale_db = RepositoryDatabase(session_factory=factory)
     assert (
         await stale_db.update_resource_by_resource_id(
-            "assets", uuid.uuid4(), name="nope"
+            RepositoryName.ASSETS, uuid.uuid4(), name="nope"
         )
         is None
     )
@@ -215,12 +232,21 @@ async def test_sqlalchemy_errors_wrap_as_base_database_error():
 
     db = RepositoryDatabase(session_factory=factory)
     with pytest.raises(BaseDatabaseError):
-        await db.get_all_resources("assets")
+        await db.get_all_resources(RepositoryName.ASSETS)
     with pytest.raises(BaseDatabaseError):
-        await db.get_resource_by_resource_id("assets", uuid.uuid4())
+        await db.get_resource_by_resource_id(RepositoryName.ASSETS, uuid.uuid4())
     with pytest.raises(BaseDatabaseError):
-        await db.create_resource("assets", _record())
+        await db.create_resource(RepositoryName.ASSETS, _record())
     with pytest.raises(BaseDatabaseError):
-        await db.delete_resource_by_resource_id("assets", uuid.uuid4())
+        await db.delete_resource_by_resource_id(RepositoryName.ASSETS, uuid.uuid4())
     with pytest.raises(BaseDatabaseError):
-        await db.delete_resources_by_resource_ids("assets", [uuid.uuid4()])
+        await db.delete_resources_by_resource_ids(RepositoryName.ASSETS, [uuid.uuid4()])
+
+
+async def test_unknown_repository_name_is_rejected_before_reaching_sql(
+    database: RepositoryDatabase,
+):
+    with pytest.raises(BaseDatabaseError):
+        await database.create_resource("bogus", _record())  # ty: ignore[invalid-argument-type]
+    for repository in RepositoryName:
+        assert await database.get_all_resources(repository) == []

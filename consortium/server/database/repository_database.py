@@ -14,6 +14,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from consortium.server.database.database_models import RepositoryResourceDBModel
 from consortium.server.database.sessions import read_only_session, transaction_session
+from consortium.server.models.repository_models import RepositoryName
 
 
 @dataclass(frozen=True)
@@ -71,7 +72,7 @@ class RepositoryDatabase:
         return transaction_session(session_factory=self._session_factory, action=action)
 
     async def get_all_resources(
-        self, repository: str
+        self, repository: RepositoryName
     ) -> list[RepositoryResourceRecord]:
         statement = (
             select(RepositoryResourceDBModel)
@@ -88,7 +89,7 @@ class RepositoryDatabase:
             return [_to_record(row) for row in result.all()]
 
     async def get_resource_by_resource_id(
-        self, repository: str, resource_id: uuid.UUID
+        self, repository: RepositoryName, resource_id: uuid.UUID
     ) -> RepositoryResourceRecord | None:
         async with self._read_only_session(
             action="get the repository resource by ID"
@@ -99,7 +100,7 @@ class RepositoryDatabase:
             return _to_record(row) if row is not None else None
 
     async def create_resource(
-        self, repository: str, record: RepositoryResourceRecord
+        self, repository: RepositoryName, record: RepositoryResourceRecord
     ) -> RepositoryResourceRecord:
         serialized_data = _ensure_json_serializable(record.data)
         async with self._transaction_session(
@@ -125,7 +126,7 @@ class RepositoryDatabase:
 
     async def update_resource_by_resource_id(
         self,
-        repository: str,
+        repository: RepositoryName,
         resource_id: uuid.UUID,
         *,
         name: str | None = None,
@@ -154,7 +155,7 @@ class RepositoryDatabase:
             return None
 
     async def delete_resource_by_resource_id(
-        self, repository: str, resource_id: uuid.UUID
+        self, repository: RepositoryName, resource_id: uuid.UUID
     ) -> bool:
         async with self._transaction_session(
             action="delete the repository resource"
@@ -171,7 +172,7 @@ class RepositoryDatabase:
             return bool(result.rowcount)
 
     async def delete_resources_by_resource_ids(
-        self, repository: str, resource_ids: Iterable[uuid.UUID]
+        self, repository: RepositoryName, resource_ids: Iterable[uuid.UUID]
     ) -> int:
         ids = list(resource_ids)
         if not ids:

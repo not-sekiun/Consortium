@@ -25,6 +25,7 @@ from consortium.server.exceptions.service_exceptions.repository_service_exceptio
     ResourceNotFoundError,
 )
 from consortium.server.models.logging_models import LoggerType
+from consortium.server.models.repository_models import RepositoryName
 from consortium.server.objects.repository_objects import (
     RepositoryDirectory,
     RepositoryFile,
@@ -83,15 +84,11 @@ class RepositoryService:
         self,
         repository_directory_path: pathlib.Path,
         repository_database: RepositoryDatabase,
-        repository_name: str | None = None,
+        repository_name: RepositoryName,
         data_model: type[BaseModel] | None = None,
     ):
         self.repository_directory_path = repository_directory_path
-        self.repository_name = (
-            repository_name
-            if repository_name is not None
-            else repository_directory_path.name
-        )
+        self.repository_name = repository_name
         self._repository_database = repository_database
         self._data_model = data_model
         self._lock = asyncio.Lock()

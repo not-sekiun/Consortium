@@ -20,6 +20,7 @@ from consortium.server.exceptions.service_exceptions.repository_service_exceptio
     ResourceNotFoundError,
 )
 from consortium.server.models.logging_models import LoggingConfigModel
+from consortium.server.models.repository_models import RepositoryName
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server_services import ExtensionServices, build_server_services
 from consortium.server.services.repository_service import RepositoryService
@@ -60,6 +61,7 @@ def service(
     return RepositoryService(
         repository_directory_path=repo_dir,
         repository_database=repository_database,
+        repository_name=RepositoryName.ASSETS,
     )
 
 
@@ -107,6 +109,7 @@ async def test_load_repository_metadata_loads_file_resource(
     svc2 = RepositoryService(
         repository_directory_path=repo_dir,
         repository_database=repository_database,
+        repository_name=RepositoryName.ASSETS,
     )
     await svc2.load_repository_metadata()
     resources = svc2.get_all_resources()
@@ -125,6 +128,7 @@ async def test_load_repository_metadata_loads_directory_resource(
     svc2 = RepositoryService(
         repository_directory_path=repo_dir,
         repository_database=repository_database,
+        repository_name=RepositoryName.ASSETS,
     )
     await svc2.load_repository_metadata()
     resources = svc2.get_all_resources()
@@ -321,6 +325,7 @@ async def test_saved_metadata_reloads_after_a_round_trip(
     reloaded = RepositoryService(
         repository_directory_path=repo_dir,
         repository_database=repository_database,
+        repository_name=RepositoryName.ASSETS,
     )
     await reloaded.load_repository_metadata()
 
@@ -358,6 +363,7 @@ async def test_metadata_round_trips_non_ascii_names(
     reloaded = RepositoryService(
         repository_directory_path=repo_dir,
         repository_database=repository_database,
+        repository_name=RepositoryName.ASSETS,
     )
     await reloaded.load_repository_metadata()
 
@@ -408,6 +414,7 @@ async def test_load_repository_metadata_non_reconciling_retains_missing_records(
     inspector = RepositoryService(
         repository_directory_path=repo_dir,
         repository_database=repository_database,
+        repository_name=RepositoryName.ASSETS,
     )
     await inspector.load_repository_metadata(reconcile=False)
 
@@ -436,6 +443,7 @@ async def test_delete_after_non_reconciling_load_preserves_unrelated_missing_rec
     inspector = RepositoryService(
         repository_directory_path=repo_dir,
         repository_database=repository_database,
+        repository_name=RepositoryName.ASSETS,
     )
     await inspector.load_repository_metadata(reconcile=False)
     await inspector.delete_resource_by_resource_id(resource_id=target.resource_id)

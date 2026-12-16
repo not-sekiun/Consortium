@@ -2,11 +2,12 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, Dialect, ForeignKey, String
+from sqlalchemy import JSON, DateTime, Dialect, Enum, ForeignKey, String
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
 
 from consortium.api.models.enums import UserPermissions
+from consortium.server.models.repository_models import RepositoryName
 from consortium.server.objects.role_objects import Role, RoleReference
 from consortium.server.objects.user_account_objects import UserAccount
 
@@ -38,9 +39,6 @@ class Base(DeclarativeBase):
     type_annotation_map = {datetime: UTCDateTime}
 
 
-REPOSITORY_NAME_MAX_LENGTH = 64
-
-
 class RepositoryResourceDBModel(Base):
     """Persisted metadata for a single resource stored in a repository directory.
 
@@ -50,8 +48,16 @@ class RepositoryResourceDBModel(Base):
 
     __tablename__ = "repository_resources"
 
-    repository: Mapped[str] = mapped_column(
-        String(REPOSITORY_NAME_MAX_LENGTH), primary_key=True
+    # Stored as the member's value ("assets"), not its name, in a VARCHAR sized to the
+    # longest value. A string that is not a member is rejected before it is sent.
+    repository: Mapped[RepositoryName] = mapped_column(
+        Enum(
+            RepositoryName,
+            native_enum=False,
+            validate_strings=True,
+            values_callable=lambda members: [member.value for member in members],
+        ),
+        primary_key=True,
     )
     resource_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     name: Mapped[str]

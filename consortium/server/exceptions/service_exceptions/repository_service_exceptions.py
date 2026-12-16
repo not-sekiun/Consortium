@@ -12,6 +12,7 @@ Exception hierarchy:
 from consortium.server.exceptions.service_exceptions.base_service_exception import (
     BaseServiceError,
 )
+from consortium.server.models.repository_models import RepositoryName
 
 
 class RepositoryServiceError(BaseServiceError):
@@ -90,7 +91,7 @@ class RepositoryResourceDataSchemaError(RepositoryServiceError):
 
     def __init__(
         self,
-        repository: str,
+        repository: RepositoryName,
         resource_id: str,
         validation_error_message: str,
     ):

@@ -1,3 +1,5 @@
+from enum import StrEnum
+
 from pydantic import BaseModel, JsonValue
 
 from consortium.server.models.agent_template_models import (
@@ -9,6 +11,16 @@ from consortium.server.models.listener_and_agent_reference_models import (
 from consortium.server.models.user_account_models import (
     PersistentUserAccountReferenceModel,
 )
+
+
+class RepositoryName(StrEnum):
+    """The server's repositories, each a directory of resources whose metadata shares
+    the `repository_resources` table, partitioned by this name.
+    """
+
+    ASSETS = "assets"
+    ARTIFACTS = "artifacts"
+    PAYLOADS = "payloads"
 
 
 # Persisted `data` payload stored in the `repository_resources` table for assets.

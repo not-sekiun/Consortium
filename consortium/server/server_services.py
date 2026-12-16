@@ -9,6 +9,7 @@ from consortium.server.models.repository_models import (
     PersistentArtifactDataModel,
     PersistentAssetDataModel,
     PersistentPayloadDataModel,
+    RepositoryName,
 )
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.services.agent_generators_service import AgentGeneratorsService
@@ -290,7 +291,7 @@ def build_server_services(
     payloads_repository_service = RepositoryService(
         repository_directory_path=paths_service.payloads_directory,
         repository_database=repository_database,
-        repository_name="payloads",
+        repository_name=RepositoryName.PAYLOADS,
         data_model=PersistentPayloadDataModel,
     )
     payloads_service = PayloadsService(
@@ -310,7 +311,7 @@ def build_server_services(
     assets_repository_service = RepositoryService(
         repository_directory_path=paths_service.assets_directory,
         repository_database=repository_database,
-        repository_name="assets",
+        repository_name=RepositoryName.ASSETS,
         data_model=PersistentAssetDataModel,
     )
     assets_service = AssetsService(
@@ -321,7 +322,7 @@ def build_server_services(
     artifacts_repository_service = RepositoryService(
         repository_directory_path=paths_service.artifacts_directory,
         repository_database=repository_database,
-        repository_name="artifacts",
+        repository_name=RepositoryName.ARTIFACTS,
         data_model=PersistentArtifactDataModel,
     )
     artifacts_service = ArtifactsService(
