@@ -1,6 +1,7 @@
+import copy
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Self
 
 from sqlalchemy import JSON, DateTime, Dialect, Enum, ForeignKey, String
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -8,6 +9,7 @@ from sqlalchemy.types import TypeDecorator
 
 from consortium.api.models.enums import UserPermissions
 from consortium.server.models.repository_models import RepositoryName
+from consortium.server.objects.repository_objects import RepositoryResourceRecord
 from consortium.server.objects.role_objects import Role, RoleReference
 from consortium.server.objects.user_account_objects import UserAccount
 
@@ -65,6 +67,38 @@ class RepositoryResourceDBModel(Base):
     datetime_created: Mapped[datetime]
     is_directory: Mapped[bool]
     data: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+    @classmethod
+    def from_record(
+        cls, repository: RepositoryName, record: RepositoryResourceRecord
+    ) -> Self:
+        """Builds the row that stores `record` in `repository`."""
+        return cls(
+            repository=repository,
+            resource_id=record.resource_id,
+            name=record.name,
+            description=record.description,
+            # Normalized so the record read back from the new row is in UTC too; a
+            # naive value is left for `UTCDateTime` to reject.
+            datetime_created=(
+                record.datetime_created.astimezone(UTC)
+                if record.datetime_created.tzinfo is not None
+                else record.datetime_created
+            ),
+            is_directory=record.is_directory,
+            data=copy.deepcopy(record.data),
+        )
+
+    def to_record(self) -> RepositoryResourceRecord:
+        """Returns a detached copy of this row's metadata."""
+        return RepositoryResourceRecord(
+            resource_id=self.resource_id,
+            name=self.name,
+            description=self.description,
+            datetime_created=self.datetime_created,
+            is_directory=self.is_directory,
+            data=copy.deepcopy(self.data),
+        )
 
 
 PLUGIN_STORE_IDENTIFIER_MAX_LENGTH = 255
