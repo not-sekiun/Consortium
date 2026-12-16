@@ -32,6 +32,7 @@ dev = [
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
+    "pytest-xdist>=3.8.0",
     "ruff>=0.17.6",
     "schemathesis>=4.33.4",
     "ty>=1.2.0",
@@ -92,6 +93,10 @@ ignore = ["E501", "COM812"]
 combine-as-imports = true
 force-wrap-aliases = true
 known-first-party = ["consortium"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-n", "auto", "--maxprocesses=8", "--dist", "worksteal"]
 
 [tool.coverage.report]
 sort = "Cover"

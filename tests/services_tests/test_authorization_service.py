@@ -82,7 +82,9 @@ async def test_get_all_roles_is_ordered_by_name(service: AuthorizationService):
     ]
 
 
-@pytest.mark.parametrize("role_id", ["not-a-uuid", str(uuid.uuid4())])
+@pytest.mark.parametrize(
+    "role_id", ["not-a-uuid", "00000000-0000-4000-8000-000000000001"]
+)
 async def test_get_role_by_unknown_id_raises(
     service: AuthorizationService, role_id: str
 ):

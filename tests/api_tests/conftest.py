@@ -44,17 +44,11 @@ def disable_rate_limiters() -> Iterator[None]:
 
 @pytest.fixture(scope="session")
 def logging_config() -> LoggingConfigModel:
-    consortium_root = pathlib.Path(__file__).parents[2]
-    log_file = str(
-        consortium_root
-        / "data"
-        / "server"
-        / "logs"
-        / "{time:YYYY-MM-DDTHH-mm-ss}.test.log"
-    )
+    # No file sink: no test reads the server's log file, and a shared path would make
+    # parallel workers race on it. Warnings still reach stdout, which pytest captures.
     return LoggingConfigModel(
         level="WARNING",
-        log_file=log_file,
+        log_file=None,
         rotation=None,
         retention=1,
         colorize=True,
