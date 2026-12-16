@@ -102,7 +102,7 @@ class PayloadsService:
             coroutine=self._events_service.trigger_event(
                 event_type=EventType.PAYLOAD_CREATED,
                 message=f"Created payload: {resource.resource_id}",
-                data=payload.to_json(),
+                data=await payload.to_json(),
             )
         )
         self._logger.debug("{} with resource ID '{}'", message, resource.resource_id)
@@ -499,7 +499,7 @@ class PayloadsService:
             coroutine=self._events_service.trigger_event(
                 event_type=EventType.PAYLOAD_UPDATED,
                 message=f"Updated payload: {resource.resource_id}",
-                data=payload.to_json(),
+                data=await payload.to_json(),
             )
         )
         self._logger.debug("Updated payload: {}", str(resource_id))
@@ -538,7 +538,7 @@ class PayloadsService:
             resource=resource,
             agent_templates_service=self._agent_templates_service,
         )
-        payload_json = payload.to_json()
+        payload_json = await payload.to_json()
 
         await self._repository_service.delete_resource_by_resource_id(
             resource_id=resource_id,

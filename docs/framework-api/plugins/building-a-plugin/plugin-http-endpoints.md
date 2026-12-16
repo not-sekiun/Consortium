@@ -10,6 +10,15 @@ API. It does this through `self.app_service`, which offers two ways to register 
 
 Every registration is attributed to the plugin that made it.
 
+### `include_router()` vs. `mount()` and OpenAPI
+
+- `include_router()` adds routes directly to the server's parent FastAPI application. Those
+  routes are included in `/openapi.json` and `/docs`, which also exposes them to OpenAPI
+  schema consumers such as `consortium_mcp`.
+- `mount()` isolates the child ASGI application from the parent OpenAPI schema. Prefer
+  `mount()` for static assets, standalone ASGI servers, or a Web UI's internal API that
+  should not appear in the framework's REST API schema.
+
 ## Register in `on_setup()`
 
 Register endpoints in `on_setup()`, which runs once when the server loads the plugin at
@@ -68,6 +77,33 @@ path), duplicate mounts and duplicate OpenAPI operation IDs are refused too. All
 raise `AppRegistrationConflictError`. Give each route a distinct function name, or an
 explicit `operation_id`, so the operation IDs stay unique.
 
+### Registration order and nested paths
+
+A single plugin may register multiple nested or overlapping routes and mounts under its own
+namespace (for example `/my-plugin/api` alongside `/my-plugin`). Just like in FastAPI and
+Starlette, routes and mounts are matched in **registration order**, and mount `auth`
+policies follow the same dispatch order.
+
+Always register more specific routes and protected mounts **before** broader mounts:
+
+```python
+async def on_setup(self) -> None:
+    # Register the narrower protected API mount first so `/my-plugin/api/*`
+    # matches before the broader public UI mount.
+    self.app_service.mount("/my-plugin/api", api_app, auth="required")
+    self.app_service.mount(
+        "/my-plugin",
+        StaticFiles(directory=self.root_directory / "static", html=True),
+        auth="public",
+    )
+```
+
+!!! warning
+    Registering a broad mount such as `/my-plugin` before `/my-plugin/api` causes the broad
+    mount to shadow the narrower one. Requests under `/my-plugin/api` will dispatch to the
+    broad mount and inherit its `auth` policy (including `"public"`), rather than reaching
+    the protected mount.
+
 ## Authentication
 
 Routes added with `include_router()` always require a logged-in Consortium user, exactly like
@@ -87,6 +123,56 @@ policy.
 !!! warning
     `"public"` exposes the mount to every client that can reach the server. Use it only for
     content that is safe for anyone to read.
+
+### Resolving users and checking permissions with `self.app_service.auth`
+
+`self.app_service.auth` provides Consortium JWT authentication and RBAC helpers that work
+on both `include_router()` routes and mounted FastAPI sub-applications. Because it resolves
+framework services through the server's parent app, mounted child apps do not need to
+import internal JWT configuration or rely on `request.app.state.services`.
+
+| Helper                                         | Behaviour                                                                                                  |
+|------------------------------------------------|------------------------------------------------------------------------------------------------------------|
+| `auth.get_current_user`                        | FastAPI dependency returning the authenticated Consortium `User`, or raising HTTP `401`.                   |
+| `auth.requires(permission)`                    | FastAPI dependency enforcing a `UserPermissions` value, raising HTTP `401` or `403`.                       |
+| `auth.has_permission(user, permission)`        | Returns `True` if `user`'s role grants `permission`, otherwise `False`.                                    |
+| `auth.require_permission(user, permission)`    | Raises HTTP `403` if `user`'s role does not grant `permission`.                                            |
+
+```python
+from typing import Annotated
+
+from fastapi import Depends, FastAPI
+
+from consortium.api.models.enums import UserPermissions
+from consortium.server.objects.user_objects import User
+
+
+def build_api_app(auth) -> FastAPI:
+    api = FastAPI()
+
+    @api.get("/me")
+    async def current_user(
+        user: Annotated[User, Depends(auth.get_current_user)],
+    ) -> dict[str, object]:
+        return {
+            "username": user.username,
+            "can_read_users": auth.has_permission(
+                user=user, permission=UserPermissions.READ_ALL_USERS
+            ),
+        }
+
+    @api.get(
+        "/users",
+        dependencies=[auth.requires(UserPermissions.READ_ALL_USERS)],
+    )
+    async def list_users() -> dict[str, str]:
+        return {"status": "authorized"}
+
+    return api
+```
+
+For conditional checks inside a route handler, call `auth.require_permission(user, permission)`
+directly after resolving `user` with `Depends(auth.get_current_user)`.
 
 ## Mounting an ASGI application
 

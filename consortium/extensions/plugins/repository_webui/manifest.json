@@ -1,0 +1,5 @@
+{
+    "entry_point": "plugin:Plugin",
+    "enabled": true,
+    "type": "plugin"
+}
