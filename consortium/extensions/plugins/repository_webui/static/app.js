@@ -9,19 +9,16 @@
     assets: {
       label: "Assets",
       singular: "Asset",
-      icon: "upload-box",
       desc: "Operator-uploaded files and tool directories",
     },
     artifacts: {
       label: "Artifacts",
       singular: "Artifact",
-      icon: "cube",
       desc: "Files and outputs collected from agents",
     },
     payloads: {
       label: "Payloads",
       singular: "Payload",
-      icon: "rocket",
       desc: "Generated agent payloads and build metadata",
     },
   };
@@ -255,7 +252,7 @@
     if (repo === "artifacts") {
       return `<svg viewBox="0 0 18 18" fill="none"><path d="M9 2.3l6 3.3v6.8L9 15.7l-6-3.3V5.6L9 2.3z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M9 9v6.7M9 9l6-3.4M9 9L3 5.6" stroke="currentColor" stroke-width="1.3"/></svg>`;
     }
-    return `<svg viewBox="0 0 18 18" fill="none"><path d="M9 2.5c2.8 1.5 4.2 4.3 4.2 7.5l-4.2 3.2L4.8 10C4.8 6.8 6.2 4 9 2.5z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="9" cy="8.2" r="1.4" fill="currentColor"/></svg>`;
+    return `<svg viewBox="0 0 18 18" fill="none"><path d="M10.2 2.2L4.2 10h4.4l-1 5.8 6.2-8h-4.4l.8-5.6z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>`;
   }
 
   // ---------------------------------------------------------------------------
