@@ -66,11 +66,16 @@ def _observed_directories(consortium_root: pathlib.Path) -> list[str]:
     return [str((consortium_root / "consortium" / "extensions").resolve())]
 
 
-def _build_server_subprocess_arguments(executable: str, argv: list[str]) -> list[str]:
+def _build_server_subprocess_arguments(
+    executable: str, consortium_root: pathlib.Path, argv: list[str]
+) -> list[str]:
+    # The entry point script is run by its absolute path rather than with
+    # `-m consortium`: the project is not installed into the environment, so `-m`
+    # only finds the package when the working directory is the project root.
     filtered_arguments = [
         argument for argument in argv[1:] if argument not in ("-r", "--reload")
     ]
-    return [executable, "-m", "consortium", *filtered_arguments]
+    return [executable, str(consortium_root / "consortium.py"), *filtered_arguments]
 
 
 def main(consortium_root: pathlib.Path) -> None:
@@ -80,6 +85,7 @@ def main(consortium_root: pathlib.Path) -> None:
     )
     server_subprocess_arguments = _build_server_subprocess_arguments(
         executable=sys.executable,
+        consortium_root=consortium_root,
         argv=sys.argv,
     )
     server_subprocess_manager = _ServerSubprocessManager(

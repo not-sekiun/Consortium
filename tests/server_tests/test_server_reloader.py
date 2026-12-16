@@ -1,3 +1,5 @@
+import pathlib
+
 import pytest
 
 # Private, but the reloader's only other entry is `main`, which starts a watchdog
@@ -17,8 +19,10 @@ def test_restarted_server_keeps_every_argument_but_the_reload_flags(
     entry_point, reload_flags
 ):
     executable = r"C:\Program Files\Python 3.14\python.exe"
+    consortium_root = pathlib.Path(r"C:\Project With Spaces")
     assert _build_server_subprocess_arguments(
         executable=executable,
+        consortium_root=consortium_root,
         argv=[
             entry_point,
             "server",
@@ -31,8 +35,7 @@ def test_restarted_server_keeps_every_argument_but_the_reload_flags(
         ],
     ) == [
         executable,
-        "-m",
-        "consortium",
+        str(consortium_root / "consortium.py"),
         "server",
         "-s",
         "config with spaces.json",
