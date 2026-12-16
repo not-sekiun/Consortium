@@ -236,9 +236,9 @@ async def webui_env(tmp_path):
         await services.database_service.start()
         await services.authorization_service.load_roles()
         await server._prepare_user_accounts()
-        services.assets_service.load_repository_metadata()
-        services.artifacts_service.load_repository_metadata()
-        services.payloads_service.load_repository_metadata()
+        await services.assets_service.load_repository_metadata()
+        await services.artifacts_service.load_repository_metadata()
+        await services.payloads_service.load_repository_metadata()
 
         await services.extensions_service.load_extension(
             loaded=plugin, kind=services.plugin_kind
@@ -431,6 +431,18 @@ async def test_folder_upload_tree_browsing_and_batch_download(webui_env):
     assert folder_asset["data"]["user_account"]["username"] == "admin"
 
     res_id = folder_asset["resource_id"]
+
+    # Verify folder metadata is persisted in SQL (not `.repository.json`) and survives reload
+    assert not (
+        webui_env.services.assets_service.repository_directory_path / ".repository.json"
+    ).exists()
+    await webui_env.services.assets_service.load_repository_metadata()
+    reloaded_resp = await client.get(
+        f"{API_MOUNT_PATH}/resources/assets/{res_id}/inspect", headers=headers
+    )
+    assert reloaded_resp.status_code == 200
+    assert reloaded_resp.json()["name"] == "toolkit"
+    assert reloaded_resp.json()["data"]["user_account"]["username"] == "admin"
 
     # Browse root tree of uploaded directory asset
     tree_resp = await client.get(
