@@ -105,6 +105,7 @@ class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, RunnableLifeCycle):
 
     @property
     def app_service(self) -> PluginAppService:
+        """This plugin's facade for registering HTTP routers, mounts, and auth helpers."""
         if self._app_service is None:
             raise RuntimeError(
                 f"App service has not been bound to {self!r}. Plugins must be loaded "
