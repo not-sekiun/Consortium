@@ -572,6 +572,24 @@ def test_freeze_revalidates_native_app_modifications(app_service, owner, duplica
     assert "framework/application" in str(raised.value)
 
 
+def test_unrelated_registration_is_not_blamed_for_earlier_native_app_conflict(
+    app_service, owner, other_owner
+):
+    app_service.include_router(
+        router=make_router(operation_id="plugin_operation"), owner=owner, prefix="/ui"
+    )
+    app_service.get_app().add_api_route(
+        "/ui/hello", lambda: None, operation_id="native"
+    )
+    # An unrelated plugin registering on its own namespace should not fail on
+    # `owner`'s pre-existing native-app conflict; `freeze()` catches that conflict.
+    app_service.mount(path="/other", app=FastAPI(), owner=other_owner)
+    with pytest.raises(AppRegistrationConflictError) as raised:
+        app_service.freeze()
+    assert str(owner) in str(raised.value)
+    assert "framework/application" in str(raised.value)
+
+
 def test_openapi_regeneration_and_mounted_schema_independence(app_service, owner):
     app = app_service.get_app()
     initial = app.openapi()
