@@ -9,10 +9,7 @@ from typing import Any, BinaryIO, Literal, TextIO
 from loguru import logger
 from pydantic import BaseModel, JsonValue, ValidationError
 
-from consortium.server.database.repository_database import (
-    RepositoryDatabase,
-    RepositoryResourceRecord,
-)
+from consortium.server.database.repository_database import RepositoryDatabase
 from consortium.server.exceptions.object_exceptions.repository_object_exceptions import (
     RepositoryDirectoryDoesNotExistError,
     RepositoryFileDoesNotExistError,
@@ -168,25 +165,12 @@ class RepositoryService:
                     )
                     continue
 
-                if record.is_directory:
-                    resource: RepositoryFile | RepositoryDirectory = (
-                        RepositoryDirectory(
-                            path=resource_path,
-                        )
-                    )
-                else:
-                    resource = RepositoryFile(
-                        path=resource_path,
-                    )
-
-                resource.resource_id = record.resource_id
-                resource.name = record.name if record.name else resource_id_str
-                resource.description = record.description
-                resource.datetime_created = record.datetime_created
-                resource.is_directory = record.is_directory
-                resource.data = record.data
-
-                hydrated[resource_id_str] = resource
+                resource_type = (
+                    RepositoryDirectory if record.is_directory else RepositoryFile
+                )
+                hydrated[resource_id_str] = resource_type.from_record(
+                    record=record, path=resource_path
+                )
 
             self._resources = hydrated
             if unsynced_resource_ids:
@@ -255,18 +239,10 @@ class RepositoryService:
                     raise cancelled
 
                 resource.resource_id = unique_resource_id
-                record = RepositoryResourceRecord(
-                    resource_id=unique_resource_id,
-                    name=resource.name,
-                    description=resource.description,
-                    datetime_created=resource.datetime_created,
-                    is_directory=resource.is_directory,
-                    data=resource.data,
-                )
                 persisted, cancelled = await _await_uninterruptible(
                     self._repository_database.create_resource(
                         repository=self.repository_name,
-                        record=record,
+                        record=resource.to_record(),
                     )
                 )
                 persisted_in_db = True

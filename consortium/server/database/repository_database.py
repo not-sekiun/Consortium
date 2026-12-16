@@ -3,8 +3,7 @@ import json
 import uuid
 from collections.abc import Iterable
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC
 from typing import Any, cast
 
 from pydantic import JsonValue
@@ -15,22 +14,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from consortium.server.database.database_models import RepositoryResourceDBModel
 from consortium.server.database.sessions import read_only_session, transaction_session
 from consortium.server.models.repository_models import RepositoryName
-
-
-@dataclass(frozen=True)
-class RepositoryResourceRecord:
-    """Durable metadata record for a repository resource stored in SQL.
-
-    Resource bytes live on disk; this record carries only the metadata that survives
-    restart and hydrates a live `RepositoryFile` or `RepositoryDirectory`.
-    """
-
-    resource_id: uuid.UUID
-    name: str
-    description: str
-    datetime_created: datetime
-    is_directory: bool
-    data: dict[str, JsonValue]
+from consortium.server.objects.repository_objects import RepositoryResourceRecord
 
 
 def _to_record(row: RepositoryResourceDBModel) -> RepositoryResourceRecord:

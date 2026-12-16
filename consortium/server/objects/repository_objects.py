@@ -7,8 +7,9 @@ import tempfile
 import uuid
 from collections import deque
 from collections.abc import Generator
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import BinaryIO, Literal, TextIO
+from typing import BinaryIO, Literal, Self, TextIO
 
 from pydantic import JsonValue
 
@@ -26,6 +27,23 @@ from consortium.server.utils import (
     unlink_clearing_readonly,
     wrap_filesystem_errors,
 )
+
+
+@dataclass(frozen=True)
+class RepositoryResourceRecord:
+    """Durable metadata record for a repository resource stored in SQL.
+
+    Resource bytes live on disk; this record carries only the metadata that survives
+    restart and hydrates a live `RepositoryFile` or `RepositoryDirectory`.
+    """
+
+    resource_id: uuid.UUID
+    name: str
+    description: str
+    datetime_created: datetime
+    is_directory: bool
+    data: dict[str, JsonValue]
+
 
 _DEFAULT_CHUNK_SIZE = 64000  # 64 KB, mimics shutil.copyfileobj default chunk size
 
@@ -89,15 +107,20 @@ class RepositoryFile:
         name: str | None = None,
         description: str = "",
         data: dict[str, JsonValue] | None = None,
+        *,
+        resource_id: uuid.UUID | None = None,
+        datetime_created: datetime | None = None,
     ):
         if isinstance(path, str):
             path = pathlib.Path(path)
 
-        self.resource_id = uuid.uuid4()
+        self.resource_id = resource_id if resource_id is not None else uuid.uuid4()
         self.name = name if name else str(self.resource_id)
         self.description = description
         self.path = path
-        self.datetime_created = utc_now()
+        self.datetime_created = (
+            datetime_created if datetime_created is not None else utc_now()
+        )
         self.is_directory = False
         self.data = data if data is not None else {}
 
@@ -173,6 +196,37 @@ class RepositoryFile:
         self._cached_md5_checksum = md5_hash.hexdigest()
         self._cached_modified_fingerprint = current_fingerprint
         return self._cached_md5_checksum
+
+    @classmethod
+    def from_record(cls, record: RepositoryResourceRecord, path: pathlib.Path) -> Self:
+        """Rebuilds the file resource that `record` describes, stored at `path`.
+
+        Raises:
+            ValueError: If `record` does not describe a file.
+        """
+        if record.is_directory:
+            raise ValueError(
+                f"Repository resource '{record.resource_id}' is not a file."
+            )
+        return cls(
+            path=path,
+            name=record.name,
+            description=record.description,
+            data=record.data,
+            resource_id=record.resource_id,
+            datetime_created=record.datetime_created,
+        )
+
+    def to_record(self) -> RepositoryResourceRecord:
+        """Returns the metadata to persist for this resource."""
+        return RepositoryResourceRecord(
+            resource_id=self.resource_id,
+            name=self.name,
+            description=self.description,
+            datetime_created=self.datetime_created,
+            is_directory=self.is_directory,
+            data=self.data,
+        )
 
     @classmethod
     def create(
@@ -382,15 +436,20 @@ class RepositoryDirectory:
         name: str | None = None,
         description: str = "",
         data: dict[str, JsonValue] | None = None,
+        *,
+        resource_id: uuid.UUID | None = None,
+        datetime_created: datetime | None = None,
     ):
         if isinstance(path, str):
             path = pathlib.Path(path)
 
-        self.resource_id = uuid.uuid4()
+        self.resource_id = resource_id if resource_id is not None else uuid.uuid4()
         self.name = name if name else str(self.resource_id)
         self.description = description
         self.path = path
-        self.datetime_created = utc_now()
+        self.datetime_created = (
+            datetime_created if datetime_created is not None else utc_now()
+        )
         self.is_directory = True
         self.data = data if data is not None else {}
 
@@ -555,6 +614,37 @@ class RepositoryDirectory:
 
         self._cached_md5_checksum = overall_hash.hexdigest()
         return self._cached_md5_checksum
+
+    @classmethod
+    def from_record(cls, record: RepositoryResourceRecord, path: pathlib.Path) -> Self:
+        """Rebuilds the directory resource that `record` describes, stored at `path`.
+
+        Raises:
+            ValueError: If `record` does not describe a directory.
+        """
+        if not record.is_directory:
+            raise ValueError(
+                f"Repository resource '{record.resource_id}' is not a directory."
+            )
+        return cls(
+            path=path,
+            name=record.name,
+            description=record.description,
+            data=record.data,
+            resource_id=record.resource_id,
+            datetime_created=record.datetime_created,
+        )
+
+    def to_record(self) -> RepositoryResourceRecord:
+        """Returns the metadata to persist for this resource."""
+        return RepositoryResourceRecord(
+            resource_id=self.resource_id,
+            name=self.name,
+            description=self.description,
+            datetime_created=self.datetime_created,
+            is_directory=self.is_directory,
+            data=self.data,
+        )
 
     @classmethod
     def create(

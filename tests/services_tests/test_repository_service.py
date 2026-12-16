@@ -5,10 +5,7 @@ import uuid
 
 import pytest
 
-from consortium.server.database.repository_database import (
-    RepositoryDatabase,
-    RepositoryResourceRecord,
-)
+from consortium.server.database.repository_database import RepositoryDatabase
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
 )
@@ -22,6 +19,7 @@ from consortium.server.exceptions.service_exceptions.repository_service_exceptio
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.repository_models import RepositoryName
 from consortium.server.models.server_models import ServerConfigModel
+from consortium.server.objects.repository_objects import RepositoryResourceRecord
 from consortium.server.server_services import ExtensionServices, build_server_services
 from consortium.server.services.repository_service import RepositoryService
 
