@@ -51,3 +51,32 @@ def unique_path(path: str | os.PathLike[str]) -> Path:
         if not candidate.exists():
             return candidate
         index += 1
+
+
+def atomic_write_bytes(path: str | os.PathLike[str], data: bytes) -> int:
+    """Replace the contents of a file in one step, so it is never left half written.
+
+    The data is written to a sibling `<name>.tmp` file, flushed to disk, and then moved
+    over `path`. A reader sees either the old file or the complete new one, even if the
+    process is killed or the machine loses power mid-write. A leftover `.tmp` file after
+    such a crash is harmless and is overwritten by the next write.
+
+    Args:
+        path: The file to write. Its directory must exist and be on the same
+            filesystem as the temporary file, which it always is.
+        data: The new contents.
+
+    Returns:
+        The number of bytes written.
+
+    Raises:
+        OSError: If the file cannot be written or replaced.
+    """
+    path = Path(path)
+    temp_path = path.with_name(path.name + ".tmp")
+    with temp_path.open("wb") as temp_file:
+        temp_file.write(data)
+        temp_file.flush()
+        os.fsync(temp_file.fileno())
+    os.replace(temp_path, path)
+    return len(data)

@@ -10,6 +10,7 @@ Exception hierarchy:
             - [`InvalidListenerParameterValueError`][consortium.server.exceptions.service_exceptions.listeners_service_exceptions.InvalidListenerParameterValueError]
 """
 
+from consortium.framework.services.errors import NotFoundError
 from consortium.server.exceptions.service_exceptions.base_service_exception import (
     BaseServiceError,
 )
@@ -29,7 +30,7 @@ class ListenersServiceError(BaseServiceError):
     code = "LISTENERS_SERVICE_ERROR"
 
 
-class ListenerNotFoundError(ListenersServiceError):
+class ListenerNotFoundError(ListenersServiceError, NotFoundError):
     """Raised when the requested listener with the provided listener ID was not found in
     the listeners service.
     """

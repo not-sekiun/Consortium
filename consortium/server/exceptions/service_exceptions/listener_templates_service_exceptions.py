@@ -8,6 +8,7 @@ Exception hierarchy:
             - [`ListenerTemplateLabelNotFoundError`][consortium.server.exceptions.service_exceptions.listener_templates_service_exceptions.ListenerTemplateLabelNotFoundError]
 """
 
+from consortium.framework.services.errors import NotFoundError
 from consortium.server.exceptions.service_exceptions.base_service_exception import (
     BaseServiceError,
 )
@@ -27,7 +28,7 @@ class ListenerTemplatesServiceError(BaseServiceError):
     code = "LISTENER_TEMPLATES_SERVICE_ERROR"
 
 
-class ListenerTemplateNotFoundError(ListenerTemplatesServiceError):
+class ListenerTemplateNotFoundError(ListenerTemplatesServiceError, NotFoundError):
     """Raised when the requested listener template was not found in the listener templates
     service.
     """

@@ -5,11 +5,12 @@ from typing import cast, get_args
 from pydantic import ValidationError
 
 from consortium.cli.output import CLIOperationError
+from consortium.framework.utils import atomic_write_bytes
 from consortium.server.models.extension_models import (
     ExtensionManifestModel,
     ExtensionType,
 )
-from consortium.server.utils import atomic_write_bytes, format_validation_error
+from consortium.server.utils import format_validation_error
 
 
 def read_manifest(

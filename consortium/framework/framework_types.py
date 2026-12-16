@@ -6,6 +6,17 @@ and produce. Import them from this module wherever an extension needs to annotat
 value that must remain JSON-serializable.
 """
 
+from consortium.api.models.enums import State
+
+__all__ = [
+    "JSON",
+    "JSONObject",
+    "Primitive",
+    "PrimitiveCollection",
+    "PrimitiveType",
+    "State",
+]
+
 Primitive = str | int | float | bool
 """A single scalar value: `str`, `int`, `float`, or `bool`."""
 

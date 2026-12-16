@@ -9,6 +9,7 @@ Exception hierarchy:
 """
 # TODO: The docstring generator tool for some reason missed out on InvalidFrameworkVersionSpecifierError agent template, listener template, event hooks and plugins exceptions
 
+from consortium.framework.services.errors import NotFoundError
 from consortium.server.exceptions.service_exceptions.base_service_exception import (
     BaseServiceError,
 )
@@ -28,7 +29,7 @@ class AgentTemplatesServiceError(BaseServiceError):
     code = "AGENT_TEMPLATES_SERVICE_ERROR"
 
 
-class AgentTemplateNotFoundError(AgentTemplatesServiceError):
+class AgentTemplateNotFoundError(AgentTemplatesServiceError, NotFoundError):
     """Raised when the requested agent template was not found in the agent templates
     service.
     """

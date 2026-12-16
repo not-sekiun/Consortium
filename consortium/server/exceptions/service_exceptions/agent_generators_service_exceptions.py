@@ -10,6 +10,7 @@ Exception hierarchy:
             - [`InvalidAgentGeneratorParameterValueError`][consortium.server.exceptions.service_exceptions.agent_generators_service_exceptions.InvalidAgentGeneratorParameterValueError]
 """
 
+from consortium.framework.services.errors import NotFoundError
 from consortium.server.exceptions.service_exceptions.base_service_exception import (
     BaseServiceError,
 )
@@ -29,7 +30,7 @@ class AgentGeneratorsServiceError(BaseServiceError):
     code = "AGENT_GENERATORS_SERVICE_ERROR"
 
 
-class AgentGeneratorNotFoundError(AgentGeneratorsServiceError):
+class AgentGeneratorNotFoundError(AgentGeneratorsServiceError, NotFoundError):
     """Raised when the requested agent generator was not found in the agent generators
     service.
     """

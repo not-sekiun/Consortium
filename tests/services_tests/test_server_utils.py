@@ -3,9 +3,9 @@ import os
 
 import pytest
 
+from consortium.framework.utils import atomic_write_bytes
 from consortium.server.utils import (
     _background_tasks,
-    atomic_write_bytes,
     run_async_background_task,
     wait_for_background_tasks,
 )

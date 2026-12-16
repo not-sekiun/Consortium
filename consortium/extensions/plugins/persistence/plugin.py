@@ -4,9 +4,10 @@ import pathlib
 from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
-from consortium.api.models.enums import EventType, State
+from consortium.framework.framework_types import State
 from consortium.framework.plugins import BasePlugin
-from consortium.server.utils import atomic_write_bytes
+from consortium.framework.services import EventType, ServerAPI
+from consortium.framework.utils import atomic_write_bytes
 
 PERSISTENCE_FILE_NAME = "persistence.json"
 
@@ -20,8 +21,8 @@ class _Kind:
     template_noun: str
     profile_noun: str
     entry_keys: frozenset[str]
-    get_templates: Callable[[Any], Iterable[Any]]
-    get_items: Callable[[Any], Iterable[Any]]
+    get_templates: Callable[[ServerAPI], Iterable[Any]]
+    get_items: Callable[[ServerAPI], Iterable[Any]]
     template_label_of: Callable[[Any], object]
     to_entry: Callable[[Any], dict[str, Any]]
     # Creates the object from a checked entry, and starts it if it needs to.
@@ -34,9 +35,9 @@ async def _restore_listener(
     # Checked before anything is created, so a bad entry leaves no listener behind.
     if not isinstance(entry["previously_running"], bool):
         raise ValueError("previously_running must be true or false")
-    listeners_service = plugin.services.listeners_service
-    listener = listeners_service.create_listener_from_listener_template_by_listener_template_id(
-        listener_template_id=str(listener_template.listener_template_id),
+    listeners = plugin.server.listeners
+    listener = listeners.create_from_template(
+        str(listener_template.listener_template_id),
         parameters=entry["parameters"],
         name=entry["name"],
         description=entry["description"],
@@ -45,9 +46,7 @@ async def _restore_listener(
         plugin.event_logger.success(f"Created listener '{listener.name}'.")
         return
     try:
-        await listeners_service.start_listener_by_listener_id(
-            listener_id=str(listener.listener_id),
-        )
+        await listeners.start(str(listener.listener_id))
     except Exception as exc:
         # The listener stays created, so it can be started by hand.
         plugin.event_logger.error(
@@ -61,8 +60,8 @@ async def _restore_listener(
 async def _restore_agent_generator(
     plugin: Plugin, agent_template: Any, entry: dict[str, Any]
 ) -> None:
-    agent_generator = plugin.services.agent_generators_service.create_agent_generator_from_agent_template_by_agent_template_id(
-        agent_template_id=str(agent_template.agent_template_id),
+    agent_generator = plugin.server.agent_generators.create_from_template(
+        str(agent_template.agent_template_id),
         parameters=entry["parameters"],
         name=entry["name"],
         description=entry["description"],
@@ -80,10 +79,8 @@ _KINDS = (
         entry_keys=frozenset(
             {"previously_running", "name", "description", "parameters"}
         ),
-        get_templates=lambda services: (
-            services.listener_templates_service.get_all_listener_templates()
-        ),
-        get_items=lambda services: services.listeners_service.get_all_listeners(),
+        get_templates=lambda server: server.listeners.get_all_templates(),
+        get_items=lambda server: server.listeners.get_all(),
         template_label_of=lambda listener: listener.creating_listener_template.label,
         to_entry=lambda listener: {
             "previously_running": listener.status.state == State.RUNNING,
@@ -99,12 +96,8 @@ _KINDS = (
         template_noun="agent template",
         profile_noun="agent profile",
         entry_keys=frozenset({"name", "description", "parameters"}),
-        get_templates=lambda services: (
-            services.agent_templates_service.get_all_agent_templates()
-        ),
-        get_items=lambda services: (
-            services.agent_generators_service.get_all_agent_generators()
-        ),
+        get_templates=lambda server: server.agent_generators.get_all_templates(),
+        get_items=lambda server: server.agent_generators.get_all(),
         template_label_of=lambda agent_generator: (
             agent_generator.creating_agent_template.label
         ),
@@ -146,24 +139,14 @@ class Plugin(BasePlugin):
         self._restore_finished = False
         # The sections that could not be restored, written back as they were on save.
         self._kept_sections: dict[str, dict[str, list]] = {}
-        events_service = self.services.events_service
-        events_service.register_event_handler_to_event_type(
-            event_type=EventType.START_SERVER, event_handler=self._restore
-        )
+        self.server.events.subscribe(EventType.START_SERVER, self._restore)
         # The server emits this before it stops anything, so whether each listener is
         # running is still known.
-        events_service.register_event_handler_to_event_type(
-            event_type=EventType.STOP_SERVER, event_handler=self._save
-        )
+        self.server.events.subscribe(EventType.STOP_SERVER, self._save)
 
     async def on_teardown(self) -> None:
-        events_service = self.services.events_service
-        events_service.deregister_event_handler_from_event_type(
-            event_type=EventType.START_SERVER, event_handler=self._restore
-        )
-        events_service.deregister_event_handler_from_event_type(
-            event_type=EventType.STOP_SERVER, event_handler=self._save
-        )
+        self.server.events.unsubscribe(EventType.START_SERVER, self._restore)
+        self.server.events.unsubscribe(EventType.STOP_SERVER, self._save)
 
     async def on_running(self) -> None:
         # The work happens in the event handlers, so wait here until stopped.
@@ -217,7 +200,7 @@ class Plugin(BasePlugin):
                     saved[kind.key] = self._kept_sections[kind.key]
                     continue
                 section: dict[str, list] = {}
-                for item in kind.get_items(self.services):
+                for item in kind.get_items(self.server):
                     section.setdefault(str(kind.template_label_of(item)), []).append(
                         kind.to_entry(item)
                     )
@@ -243,8 +226,7 @@ class Plugin(BasePlugin):
             return True
         try:
             templates = {
-                template.label: template
-                for template in kind.get_templates(self.services)
+                template.label: template for template in kind.get_templates(self.server)
             }
         except Exception as exc:
             self.event_logger.error(

@@ -165,6 +165,7 @@ nav = [
             "reference/framework/listeners-reference.md",
             "reference/framework/options-reference.md",
             "reference/framework/plugins-reference.md",
+            "reference/framework/server-api-reference.md",
             "reference/framework/utilities-reference.md",
         ] },
         { "Services" = [

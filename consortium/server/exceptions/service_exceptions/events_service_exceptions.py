@@ -10,6 +10,10 @@ Exception hierarchy:
 """
 
 from consortium.framework.event_hooks import EventType
+from consortium.framework.services.errors import (
+    AlreadySubscribedError,
+    NotSubscribedError,
+)
 from consortium.server.exceptions.service_exceptions.base_service_exception import (
     BaseServiceError,
 )
@@ -54,7 +58,7 @@ class EventHandlerCancelledError(EventsServiceError):
         )
 
 
-class EventHandlerAlreadyRegisteredError(EventsServiceError):
+class EventHandlerAlreadyRegisteredError(EventsServiceError, AlreadySubscribedError):
     """Raised when the provided event handler is already registered for the specified
     event type in the events service.
     """
@@ -71,7 +75,7 @@ class EventHandlerAlreadyRegisteredError(EventsServiceError):
         )
 
 
-class EventHandlerNotRegisteredError(EventsServiceError):
+class EventHandlerNotRegisteredError(EventsServiceError, NotSubscribedError):
     """Raised when the requested event handler is not registered for the specified event
     type in the events service.
     """

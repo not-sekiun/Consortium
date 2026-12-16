@@ -8,7 +8,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 from consortium.extensions.plugins.auto_updater import plugin as auto_updater
-from consortium.server.models.server_models import ReleaseFileModel
+from consortium.framework.services import ReleaseInfo
 
 pytestmark = pytest.mark.anyio
 
@@ -23,8 +23,8 @@ def anyio_backend():
     return "asyncio"
 
 
-def _release(version: str) -> ReleaseFileModel:
-    return ReleaseFileModel(version=version, codename="Test", datetime_released=None)
+def _release(version: str) -> ReleaseInfo:
+    return ReleaseInfo(version=version, codename="Test", datetime_released=None)
 
 
 def _failures(plugin) -> str:
@@ -193,9 +193,11 @@ def _plugin(
     tmp_path, monkeypatch, latest="0.1.0", answers=(), tty=True, runs=None, tools=True
 ):
     plugin = _new_plugin()
+    # The plugin only uses the server API, so only that small surface is faked.
     plugin._services = SimpleNamespace(
-        paths_service=SimpleNamespace(consortium_root=tmp_path),
-        release_service=SimpleNamespace(release=_release("0.1.0a1")),
+        server_api=SimpleNamespace(
+            consortium_root=tmp_path, release=_release("0.1.0a1")
+        ),
     )
     monkeypatch.setattr(
         plugin, "_get_latest_release", AsyncMock(return_value=_release(latest))

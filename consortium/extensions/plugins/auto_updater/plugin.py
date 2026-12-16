@@ -11,7 +11,7 @@ from packaging.version import InvalidVersion, Version
 from pydantic import ValidationError
 
 from consortium.framework.plugins import BasePlugin
-from consortium.server.models.server_models import ReleaseFileModel
+from consortium.framework.services import ReleaseInfo
 
 # `HEAD` makes GitHub serve the file from the repository's default branch, so the check
 # follows whichever branch the project publishes releases on.
@@ -28,16 +28,16 @@ PULL_COMMAND = ["git", "pull", "--ff-only"]
 INSTALL_COMMAND = ["uv", "sync", "--all-packages", "--inexact"]
 
 
-def parse_release(raw: str | bytes) -> ReleaseFileModel:
+def parse_release(raw: str | bytes) -> ReleaseInfo:
     """Parses a `release.json` document.
 
     Raises:
         ValueError: If `raw` is not valid UTF-8 JSON or not a valid release.
     """
-    return ReleaseFileModel.model_validate_json(raw)
+    return ReleaseInfo.model_validate_json(raw)
 
 
-def is_newer_release(latest: ReleaseFileModel, current: ReleaseFileModel) -> bool:
+def is_newer_release(latest: ReleaseInfo, current: ReleaseInfo) -> bool:
     """Whether `latest` is a later release than `current`.
 
     Releases are ordered by version (PEP 440, so `0.1.0a1` comes before `0.1.0`), not by
@@ -78,7 +78,7 @@ def _is_interactive() -> bool:
     return True
 
 
-def _describe(release: ReleaseFileModel) -> str:
+def _describe(release: ReleaseInfo) -> str:
     released = (
         release.datetime_released.isoformat()
         if release.datetime_released
@@ -100,7 +100,7 @@ class Plugin(BasePlugin):
     authors = {"Sekiun (github.com/not-sekiun)"}
     autostart = True
 
-    async def _get_latest_release(self) -> ReleaseFileModel | None:
+    async def _get_latest_release(self) -> ReleaseInfo | None:
         try:
             async with (
                 aiohttp.ClientSession(
@@ -196,7 +196,7 @@ class Plugin(BasePlugin):
         latest_release = await self._get_latest_release()
         if latest_release is None:
             return
-        current_release = self.services.release_service.release
+        current_release = self.server.release
         try:
             newer = is_newer_release(latest=latest_release, current=current_release)
         except InvalidVersion as exc:
@@ -225,7 +225,7 @@ class Plugin(BasePlugin):
             return
         if not await self._ask_to_update():
             return
-        project_root = self.services.paths_service.consortium_root
+        project_root = self.server.consortium_root
         if not await self._run(PULL_COMMAND, cwd=project_root):
             return
         if not await self._run(INSTALL_COMMAND, cwd=project_root):

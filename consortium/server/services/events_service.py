@@ -105,13 +105,13 @@ class EventsService:
     def deregister_event_handler_from_event_type(
         self,
         event_type: EventType,
-        event_handler: Callable[[Event], Coroutine[None, None, None]],
+        event_handler: Callable[[Event], Awaitable[None] | None],
     ) -> None:
         """Removes a previously registered event handler from the specified event type.
 
         Args:
             event_type: The event type to unsubscribe the handler from.
-            event_handler: The async callable to remove.
+            event_handler: The callable to remove.
 
         Raises:
             EventHandlerNotRegisteredError: If the handler is not currently registered

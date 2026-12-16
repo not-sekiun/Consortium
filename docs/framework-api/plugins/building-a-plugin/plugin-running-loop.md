@@ -48,32 +48,47 @@ async def on_running(self) -> None:
     await self.stop_event.wait()
 ```
 
-## Accessing services
+## Using the server
 
-`self.services` is a namespace that exposes every framework service as an attribute.
-The getters below are synchronous:
-
-```python
-agents = self.services.agents_service.get_all_agents()
-listeners = self.services.listeners_service.get_all_listeners()
-generators = self.services.agent_generators_service.get_all_agent_generators()
-```
-
-Other operations, including lifecycle changes and event dispatch, are async. Follow each method's signature in the
-[service reference](../../../reference/services/listeners-service-reference.md)
-and await async methods. For example, to start a listener you have selected:
+`self.server` is the [server API](../../../reference/framework/server-api-reference.md):
+the stable interface every extension uses to reach the server. It is grouped by area,
+and every method is typed and documented, so your editor completes and explains it:
 
 ```python
-await self.services.listeners_service.start_listener_by_listener_id(
-    listener_id=listener.listener_id,
-)
+listeners = self.server.listeners.get_all()
+generators = self.server.agent_generators.get_all()
+templates = self.server.listeners.get_all_templates()
 ```
 
-Browse the available services in `consortium/server/services/`. Most files there
-correspond to one service on the namespace (e.g. `agents_service.py` becomes
-`self.services.agents_service`). The extensions service is not on it: an extension does
-not load or unload other extensions. The debug console plugin
-(`consortium/extensions/plugins/debug_console/`) gives you live tab-completed access to
-every service at runtime.
+Operations that change a listener's state are async. For example, to start a listener
+you have selected:
+
+```python
+await self.server.listeners.start(listener.listener_id)
+```
+
+Subscribe to events in `on_setup()` and unsubscribe in `on_teardown()`:
+
+```python
+from consortium.framework.services import EventType
+
+async def on_setup(self) -> None:
+    self.server.events.subscribe(EventType.STOP_SERVER, self._save)
+
+async def on_teardown(self) -> None:
+    self.server.events.unsubscribe(EventType.STOP_SERVER, self._save)
+```
+
+Catch errors from
+[`consortium.framework.services.errors`](../../../reference/framework/server-api-reference.md#errors),
+for example `NotFoundError` when an ID no longer exists. Never import from
+`consortium.server`: those are the server's internals and can change in any release.
+
+!!! note "`self.services`"
+    `self.services` exposes the server's raw internal services. It still works for
+    anything the server API does not cover yet, but it is not a stable API: names and
+    signatures change without notice. The debug console plugin
+    (`consortium/extensions/plugins/debug_console/`) gives you live, tab-completed
+    access to it at runtime.
 
 Continue to [Plugin Shutdown](plugin-shutdown.md) to handle the end of the loop.

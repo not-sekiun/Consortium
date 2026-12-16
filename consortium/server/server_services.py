@@ -1,9 +1,11 @@
 import pathlib
 from dataclasses import dataclass
 
+from consortium.framework.services import ServerAPI
 from consortium.server.database.repository_database import RepositoryDatabase
 from consortium.server.database.roles_database import RolesDatabase
 from consortium.server.database.user_accounts_database import UserAccountsDatabase
+from consortium.server.extension_server_api import ExtensionServerAPI
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.repository_models import (
     PersistentArtifactDataModel,
@@ -83,6 +85,9 @@ class ExtensionServices:
     user_accounts_service: UserAccountsService
     users_service: UsersService
     plugins_service: PluginsService
+    # The stable, extension-facing API that `self.server` returns. Everything above is
+    # internal; it is carried here so it travels wherever `_services` is bound.
+    server_api: ServerAPI
 
 
 @dataclass(frozen=True)
@@ -151,6 +156,15 @@ class ServerServices:
             user_accounts_service=self.user_accounts_service,
             users_service=self.users_service,
             plugins_service=self.plugins_service,
+            server_api=ExtensionServerAPI(
+                events_service=self.events_service,
+                listeners_service=self.listeners_service,
+                listener_templates_service=self.listener_templates_service,
+                agent_generators_service=self.agent_generators_service,
+                agent_templates_service=self.agent_templates_service,
+                release_service=self.release_service,
+                paths_service=self.paths_service,
+            ),
         )
 
 

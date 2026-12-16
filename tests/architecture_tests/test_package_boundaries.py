@@ -418,3 +418,136 @@ def test_api_transports_import_isolation():
     assert result.returncode == 0, (
         f"Import isolation check failed:\nstdout: {result.stdout}\nstderr: {result.stderr}"
     )
+
+
+# Existing extension -> non-framework edges, tracked like the framework allowlist above:
+# this set may only shrink. Each entry is (source_rel_path, target_module).
+EXTENSIONS_OUTSIDE_FRAMEWORK_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
+    {
+        (
+            "extensions/agents/consortium/eula/agent_capabilities/upload.py",
+            "consortium.server.exceptions.service_exceptions.repository_service_exceptions",
+        ),
+        (
+            "extensions/listeners/consortium/http/listener.py",
+            "consortium.server.exceptions.object_exceptions.agent_object_exceptions",
+        ),
+        (
+            "extensions/listeners/consortium/http/listener.py",
+            "consortium.server.exceptions.service_exceptions.agents_service_exceptions",
+        ),
+        (
+            "extensions/plugins/consortium_mcp/plugin.py",
+            "consortium.server.services.plugin_app_service",
+        ),
+        (
+            "extensions/plugins/repository_webui/api.py",
+            "consortium.api.models.enums",
+        ),
+        (
+            "extensions/plugins/repository_webui/api.py",
+            "consortium.server.exceptions.service_exceptions.repository_service_exceptions",
+        ),
+        (
+            "extensions/plugins/repository_webui/api.py",
+            "consortium.server.objects.user_objects",
+        ),
+        (
+            "extensions/plugins/repository_webui/api.py",
+            "consortium.server.server_services",
+        ),
+        (
+            "extensions/plugins/repository_webui/api.py",
+            "consortium.server.services.plugin_app_service",
+        ),
+    }
+)
+
+
+def test_extensions_boundary():
+    """Extensions may import consortium.framework.* and other extensions only.
+
+    They are written against the same API a third-party extension gets, so the server's
+    internals can change without breaking them. Existing exceptions are allowlisted and
+    may only be removed.
+    """
+    extensions_dir = CONSORTIUM_ROOT / "extensions"
+    observed: set[tuple[str, str]] = set()
+
+    for src, target, _ in _collect_imports(extensions_dir):
+        if not target.startswith("consortium."):
+            continue
+        if _is_module_or_submodule(
+            target, "consortium.framework"
+        ) or _is_module_or_submodule(target, "consortium.extensions"):
+            continue
+        observed.add((src, target))
+
+    unexpected = sorted(observed - EXTENSIONS_OUTSIDE_FRAMEWORK_ALLOWLIST)
+    stale = sorted(EXTENSIONS_OUTSIDE_FRAMEWORK_ALLOWLIST - observed)
+    assert not unexpected, (
+        "Extensions must import only consortium.framework. Use `self.server` "
+        "(consortium.framework.services) instead of server internals:\n"
+        + "\n".join(f"{src} -> {target}" for src, target in unexpected)
+    )
+    assert not stale, (
+        "Stale entries in EXTENSIONS_OUTSIDE_FRAMEWORK_ALLOWLIST must be removed:\n"
+        + "\n".join(f"{src} -> {target}" for src, target in stale)
+    )
+
+
+def test_server_api_boundary():
+    """consortium.framework.services, the extension-facing server API, never names the
+    server, not even for type checking.
+
+    It is the contract the server implements, so it may depend only on the rest of the
+    framework, consortium.api.models, pydantic and the standard library. This keeps it
+    extractable into a standalone SDK package.
+    """
+    services_dir = CONSORTIUM_ROOT / "framework" / "services"
+    allowed_top_level = set(sys.stdlib_module_names) | {"pydantic", "pydantic_core"}
+    violations: list[str] = []
+
+    for edge in _collect_imports(services_dir):
+        _, target, _ = edge
+        top_level = target.split(".")[0]
+        if top_level == "consortium":
+            if not (
+                _is_module_or_submodule(target, "consortium.framework")
+                or _is_module_or_submodule(target, "consortium.api.models")
+            ):
+                violations.append(_format_edge(edge))
+        elif top_level not in allowed_top_level:
+            violations.append(_format_edge(edge))
+
+    assert not violations, (
+        "Disallowed imports in consortium.framework.services:\n" + "\n".join(violations)
+    )
+
+
+def test_server_api_import_isolation():
+    """Importing the server API at runtime loads no server code, so it works in an
+    environment that has the SDK but not the server."""
+    script = (
+        "import sys\n"
+        "import consortium.framework.services, consortium.framework.services.errors\n"
+        "forbidden = ('fastapi', 'starlette', 'consortium.server', 'consortium.client',\n"
+        "             'consortium.harness', 'consortium.cli')\n"
+        "leaked = sorted(\n"
+        "    mod for mod in sys.modules\n"
+        "    if any(mod == prefix or mod.startswith(prefix + '.') for prefix in forbidden)\n"
+        ")\n"
+        "if leaked:\n"
+        "    print('LEAKED:' + ','.join(leaked))\n"
+        "    sys.exit(1)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, (
+        f"Import isolation check failed:\nstdout: {result.stdout}\nstderr: {result.stderr}"
+    )
