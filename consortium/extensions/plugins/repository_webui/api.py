@@ -5,6 +5,7 @@ import pathlib
 import shutil
 import tempfile
 import zipfile
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
@@ -41,7 +42,7 @@ from consortium.server.exceptions.service_exceptions.repository_service_exceptio
     ResourceNotFoundError,
 )
 from consortium.server.objects.user_objects import User
-from consortium.server.server_services import ServerServices
+from consortium.server.server_services import ExtensionServices
 from consortium.server.services.plugin_app_service import PluginHttpAuth
 
 RepositoryKind = Literal["assets", "artifacts", "payloads"]
@@ -59,9 +60,8 @@ _PREVIEW_SECURITY_HEADERS = {
 @dataclass(frozen=True)
 class _RepoSpec:
     kind: RepositoryKind
-    service_attr: str
-    get_all_method: str
-    get_one_method: str
+    get_all: Callable[[ExtensionServices], Sequence[Any]]
+    get_one: Callable[[ExtensionServices, str], Any]
     read_all_permission: UserPermissions
     read_one_permission: UserPermissions
     download_permission: UserPermissions
@@ -73,9 +73,10 @@ class _RepoSpec:
 _REPO_SPECS: dict[RepositoryKind, _RepoSpec] = {
     "assets": _RepoSpec(
         kind="assets",
-        service_attr="assets_service",
-        get_all_method="get_all_assets",
-        get_one_method="get_asset_by_resource_id",
+        get_all=lambda services: services.assets_service.get_all_assets(),
+        get_one=lambda services, resource_id: (
+            services.assets_service.get_asset_by_resource_id(resource_id)
+        ),
         read_all_permission=UserPermissions.READ_ALL_ASSETS,
         read_one_permission=UserPermissions.READ_ASSET_BY_ASSET_ID,
         download_permission=UserPermissions.DOWNLOAD_ASSETS,
@@ -85,9 +86,10 @@ _REPO_SPECS: dict[RepositoryKind, _RepoSpec] = {
     ),
     "artifacts": _RepoSpec(
         kind="artifacts",
-        service_attr="artifacts_service",
-        get_all_method="get_all_artifacts",
-        get_one_method="get_artifact_by_resource_id",
+        get_all=lambda services: services.artifacts_service.get_all_artifacts(),
+        get_one=lambda services, resource_id: (
+            services.artifacts_service.get_artifact_by_resource_id(resource_id)
+        ),
         read_all_permission=UserPermissions.READ_ALL_ARTIFACTS,
         read_one_permission=UserPermissions.READ_ARTIFACT_BY_ARTIFACT_ID,
         download_permission=UserPermissions.DOWNLOAD_ARTIFACTS,
@@ -96,9 +98,10 @@ _REPO_SPECS: dict[RepositoryKind, _RepoSpec] = {
     ),
     "payloads": _RepoSpec(
         kind="payloads",
-        service_attr="payloads_service",
-        get_all_method="get_all_payloads",
-        get_one_method="get_payload_by_resource_id",
+        get_all=lambda services: services.payloads_service.get_all_payloads(),
+        get_one=lambda services, resource_id: (
+            services.payloads_service.get_payload_by_resource_id(resource_id)
+        ),
         read_all_permission=UserPermissions.READ_ALL_PAYLOADS,
         read_one_permission=UserPermissions.READ_PAYLOAD_BY_PAYLOAD_ID,
         download_permission=UserPermissions.DOWNLOAD_PAYLOADS,
@@ -249,7 +252,7 @@ def _deduplicate_name(name: str, used_names: set[str], *, is_directory: bool) ->
         index += 1
 
 
-def build_api_app(services: ServerServices, auth: PluginHttpAuth) -> FastAPI:
+def build_api_app(services: ExtensionServices, auth: PluginHttpAuth) -> FastAPI:
     """Construct the authenticated FastAPI sub-application for the Repository Web UI."""
     app = FastAPI(
         title="Consortium Repository Web UI API",
@@ -262,10 +265,8 @@ def build_api_app(services: ServerServices, auth: PluginHttpAuth) -> FastAPI:
 
     def get_resource(repo: RepositoryKind, resource_id: UUID4) -> Any:
         spec = _REPO_SPECS[repo]
-        service = getattr(services, spec.service_attr)
-        getter = getattr(service, spec.get_one_method)
         try:
-            return getter(str(resource_id))
+            return spec.get_one(services, str(resource_id))
         except ResourceNotFoundError:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -316,8 +317,7 @@ def build_api_app(services: ServerServices, auth: PluginHttpAuth) -> FastAPI:
     ) -> list[dict[str, Any]]:
         spec = _REPO_SPECS[repo]
         auth.require_permission(user, spec.read_all_permission)
-        service = getattr(services, spec.service_attr)
-        resources = getattr(service, spec.get_all_method)()
+        resources = spec.get_all(services)
         return [await _serialize_resource(resource) for resource in resources]
 
     @app.get("/resources/{repo}/{resource_id}/inspect")
