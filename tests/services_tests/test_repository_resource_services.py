@@ -16,6 +16,7 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
 from consortium.server.exceptions.service_exceptions.agent_templates_service_exceptions import (
     AgentTemplateLabelNotFoundError,
 )
+from consortium.server.models.repository_models import RepositoryName
 from consortium.server.services.agent_templates_service import AgentTemplatesService
 from consortium.server.services.artifacts_service import ArtifactsService
 from consortium.server.services.assets_service import AssetsService
@@ -116,6 +117,7 @@ def resources(
         RepositoryService(
             repository_directory_path=repo_dir,
             repository_database=repository_database,
+            repository_name=RepositoryName(request.param.__name__[1:]),
         ),
         RecordingEventsService(),
     )

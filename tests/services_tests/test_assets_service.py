@@ -18,6 +18,7 @@ from consortium.server.exceptions.service_exceptions.repository_service_exceptio
 from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
     UserAccountUsernameNotFoundError,
 )
+from consortium.server.models.repository_models import RepositoryName
 from consortium.server.objects.role_objects import RoleReference
 from consortium.server.objects.user_account_objects import UserAccount
 from consortium.server.services.assets_service import AssetsService
@@ -44,6 +45,7 @@ def repo_service(
     return RepositoryService(
         repository_directory_path=repo_dir,
         repository_database=repository_database,
+        repository_name=RepositoryName.ASSETS,
     )
 
 

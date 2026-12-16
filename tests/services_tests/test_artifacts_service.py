@@ -15,6 +15,7 @@ from consortium.server.exceptions.object_exceptions.repository_object_exceptions
 from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
     ResourceNotFoundError,
 )
+from consortium.server.models.repository_models import RepositoryName
 from consortium.server.services.artifacts_service import ArtifactsService
 from consortium.server.services.repository_service import RepositoryService
 from tests.services_tests.conftest import (
@@ -39,6 +40,7 @@ def repo_service(
     return RepositoryService(
         repository_directory_path=repo_dir,
         repository_database=repository_database,
+        repository_name=RepositoryName.ARTIFACTS,
     )
 
 

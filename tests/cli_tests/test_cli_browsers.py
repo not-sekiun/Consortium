@@ -20,6 +20,7 @@ from consortium.cli.ui import extension_browser, repo_browser, widgets
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
 )
+from consortium.server.models.repository_models import RepositoryName
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.repository_service import RepositoryService
 from tests.cli_tests.conftest import write_server_config
@@ -500,7 +501,7 @@ def test_repo_browser_actions_skips_checksum(seeded_repository, ui, monkeypatch)
     monkeypatch.setattr(widgets, "select_one", Mock(return_value="back"))
     repo_browser._actions(
         context_factory=seeded_repository.context_factory,
-        repository="assets",
+        repository=RepositoryName.ASSETS,
         targets=[seeded_repository.key],
         server_config=None,
     )
@@ -580,7 +581,7 @@ def test_repository_refresh_reads_metadata_and_preserves_state(
     ) as load:
         assert (
             repo_browser.run_repo_browser(
-                context_factory=seeded.context_factory, repository="assets"
+                context_factory=seeded.context_factory, repository=RepositoryName.ASSETS
             )
             == 0
         )
@@ -600,7 +601,8 @@ def test_repository_uninitialized_refresh_does_not_create_metadata(
     )
     assert (
         repo_browser.run_repo_browser(
-            context_factory=repository_environment.context_factory, repository="assets"
+            context_factory=repository_environment.context_factory,
+            repository=RepositoryName.ASSETS,
         )
         == 0
     )
@@ -682,7 +684,7 @@ def test_repository_details_real_operations(
     ) as load:
         assert (
             repo_browser.run_repo_browser(
-                context_factory=seeded.context_factory, repository="assets"
+                context_factory=seeded.context_factory, repository=RepositoryName.ASSETS
             )
             == 0
         )
@@ -745,7 +747,7 @@ def test_repository_mixed_batch_delete(seeded_repository, ui, monkeypatch, capsy
     monkeypatch.setattr(widgets, "select_one", Mock(return_value="delete"))
     assert (
         repo_browser.run_repo_browser(
-            context_factory=seeded.context_factory, repository="assets"
+            context_factory=seeded.context_factory, repository=RepositoryName.ASSETS
         )
         == 0
     )
@@ -775,7 +777,7 @@ def test_repository_clear_actions(
     )
     assert (
         repo_browser.run_repo_browser(
-            context_factory=seeded.context_factory, repository="assets"
+            context_factory=seeded.context_factory, repository=RepositoryName.ASSETS
         )
         == 0
     )
@@ -813,7 +815,7 @@ def test_repository_disappearing_target(
     monkeypatch.setattr(widgets, "run_list_browser", browse)
     assert (
         repo_browser.run_repo_browser(
-            context_factory=seeded.context_factory, repository="assets"
+            context_factory=seeded.context_factory, repository=RepositoryName.ASSETS
         )
         == 0
     )
@@ -825,7 +827,8 @@ def test_repository_exit(repository_environment, ui, monkeypatch, event, expecte
     _menus(monkeypatch=monkeypatch, events=[(event, None)], choices=[])
     assert (
         repo_browser.run_repo_browser(
-            context_factory=repository_environment.context_factory, repository="assets"
+            context_factory=repository_environment.context_factory,
+            repository=RepositoryName.ASSETS,
         )
         == expected
     )
@@ -882,7 +885,7 @@ def test_repository_danger_actions_require_explicit_confirmation(
     metadata_before = _repository_records(seeded.context_factory)
     assert (
         repo_browser.run_repo_browser(
-            context_factory=seeded.context_factory, repository="assets"
+            context_factory=seeded.context_factory, repository=RepositoryName.ASSETS
         )
         == 0
     )
@@ -908,7 +911,7 @@ def test_repository_missing_entry_has_only_delete_and_back(
     )
     assert (
         repo_browser.run_repo_browser(
-            context_factory=seeded.context_factory, repository="assets"
+            context_factory=seeded.context_factory, repository=RepositoryName.ASSETS
         )
         == 0
     )
@@ -958,7 +961,7 @@ def test_repository_direct_browse_handles_new_corruption(
     monkeypatch.setattr(widgets, "run_list_browser", browser)
     assert (
         repo_browser.run_repo_browser(
-            context_factory=seeded.context_factory, repository="assets"
+            context_factory=seeded.context_factory, repository=RepositoryName.ASSETS
         )
         == 1
     )
@@ -987,7 +990,8 @@ def test_browser_exit_keys_with_pipe_input(
             pipe.send_text(keys)
             assert (
                 repo_browser.run_repo_browser(
-                    context_factory=lambda: CLIContext(), repository="assets"
+                    context_factory=lambda: CLIContext(),
+                    repository=RepositoryName.ASSETS,
                 )
                 == expected
             )

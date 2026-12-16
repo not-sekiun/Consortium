@@ -27,6 +27,7 @@ from consortium.server.exceptions.service_exceptions.database_service_exceptions
 from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
     RepositoryServiceError,
 )
+from consortium.server.models.repository_models import RepositoryName
 from consortium.server.objects.repository_objects import (
     RepositoryDirectory,
     RepositoryFile,
@@ -34,7 +35,6 @@ from consortium.server.objects.repository_objects import (
 from consortium.server.services.repository_service import RepositoryService
 from consortium.server.utils import rmtree_clearing_readonly, unlink_clearing_readonly
 
-REPOSITORY_NAMES = ("assets", "artifacts", "payloads")
 PROTECTED_NAMES = {".gitkeep"}
 type Resource = RepositoryFile | RepositoryDirectory
 type Status = Literal["tracked", "missing", "untracked"]
@@ -42,7 +42,7 @@ type Status = Literal["tracked", "missing", "untracked"]
 
 @dataclass
 class RepositoryResourceEntry:
-    repository: str
+    repository: RepositoryName
     status: Status
     resource_id: str | None
     relative_path: str | None
@@ -59,7 +59,7 @@ class RepositoryResourceEntry:
 
 @dataclass
 class RepositorySummary:
-    repository: str
+    repository: RepositoryName
     tracked_count: int
     missing_count: int
     untracked_count: int
@@ -68,7 +68,7 @@ class RepositorySummary:
 
 @dataclass
 class RepositoryExportResult:
-    repository: str
+    repository: RepositoryName
     source: str
     destination: pathlib.Path
     is_directory: bool
@@ -77,7 +77,7 @@ class RepositoryExportResult:
 
 @dataclass
 class RepositoryOpenResult:
-    repository: str
+    repository: RepositoryName
     source: str
     exported_path: pathlib.Path
     is_directory: bool
@@ -85,7 +85,7 @@ class RepositoryOpenResult:
 
 @dataclass
 class RepositoryClearPlan:
-    repository: str
+    repository: RepositoryName
     tracked_ids: list[str]
     missing_ids: list[str]
     untracked_paths: list[str]
@@ -101,13 +101,17 @@ class RepositoryClearResult(RepositoryClearPlan):
 
 @asynccontextmanager
 async def _loaded_repository(
-    context: CLIContext, repository: str
+    context: CLIContext, repository: RepositoryName
 ) -> AsyncGenerator[RepositoryService]:
-    if repository not in REPOSITORY_NAMES:
+    if repository not in RepositoryName:
         raise CLIUsageError(f"Unknown repository: {repository}")
     try:
         services = await context.open_database()
-        service = getattr(services, repository + "_repository_service")
+        service = {
+            RepositoryName.ASSETS: services.assets_repository_service,
+            RepositoryName.ARTIFACTS: services.artifacts_repository_service,
+            RepositoryName.PAYLOADS: services.payloads_repository_service,
+        }[RepositoryName(repository)]
         await service.load_repository_metadata(reconcile=False)
         yield service
     except (
@@ -122,7 +126,7 @@ async def _loaded_repository(
 
 
 def _entry(
-    repository: str,
+    repository: RepositoryName,
     resource: Resource,
     relative_path: str | None,
     checksum: bool = False,
@@ -178,7 +182,7 @@ def _untracked_resource(path: pathlib.Path) -> Resource:
 
 async def summarize_repositories(context: CLIContext) -> list[RepositorySummary]:
     summaries = []
-    for repository in REPOSITORY_NAMES:
+    for repository in RepositoryName:
         entries = await list_repository_entries(context=context, repository=repository)
         summaries.append(
             RepositorySummary(
@@ -193,7 +197,7 @@ async def summarize_repositories(context: CLIContext) -> list[RepositorySummary]
 
 
 async def list_repository_entries(
-    context: CLIContext, repository: str, status: Status | None = None
+    context: CLIContext, repository: RepositoryName, status: Status | None = None
 ) -> list[RepositoryResourceEntry]:
     if status is not None and status not in ("tracked", "missing", "untracked"):
         raise CLIUsageError(f"Unknown status: {status}")
@@ -364,7 +368,7 @@ def _select(
 
 async def show_repository_entry(
     context: CLIContext,
-    repository: str,
+    repository: RepositoryName,
     resource_id: str | None = None,
     untracked_path: str | None = None,
     include_checksum: bool = True,
@@ -399,7 +403,7 @@ def safe_export_filename(name: str, resource_id: str) -> str:
 
 async def export_repository_entry(
     context: CLIContext,
-    repository: str,
+    repository: RepositoryName,
     destination_directory: pathlib.Path,
     resource_id: str | None = None,
     untracked_path: str | None = None,
@@ -465,7 +469,7 @@ def open_path_in_viewer(path: pathlib.Path) -> None:
 
 async def open_repository_entry(
     context: CLIContext,
-    repository: str,
+    repository: RepositoryName,
     resource_id: str | None = None,
     untracked_path: str | None = None,
 ) -> RepositoryOpenResult:
@@ -540,7 +544,7 @@ async def _delete_targets(
 
 async def delete_repository_entries(
     context: CLIContext,
-    repository: str,
+    repository: RepositoryName,
     resource_ids: list[str] | None = None,
     untracked_paths: list[str] | None = None,
     dry_run: bool = False,
@@ -573,7 +577,9 @@ async def delete_repository_entries(
 
 
 def _clear_plan(
-    repository_service: RepositoryService, repository: str, include_untracked: bool
+    repository_service: RepositoryService,
+    repository: RepositoryName,
+    include_untracked: bool,
 ) -> RepositoryClearPlan:
     resources = repository_service.get_all_resources()
     tracked, missing = [], []
@@ -596,7 +602,7 @@ def _clear_plan(
 
 
 async def plan_clear_repository(
-    context: CLIContext, repository: str, include_untracked: bool = False
+    context: CLIContext, repository: RepositoryName, include_untracked: bool = False
 ) -> RepositoryClearPlan:
     async with _loaded_repository(context=context, repository=repository) as service:
         return _clear_plan(
@@ -608,7 +614,7 @@ async def plan_clear_repository(
 
 async def clear_repository(
     context: CLIContext,
-    repository: str,
+    repository: RepositoryName,
     include_untracked: bool = False,
     dry_run: bool = False,
 ) -> RepositoryClearResult:

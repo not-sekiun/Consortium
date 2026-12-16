@@ -20,6 +20,7 @@ from consortium.server.exceptions.service_exceptions.repository_service_exceptio
     ResourceIDReservationNotFoundError,
     ResourceNotFoundError,
 )
+from consortium.server.models.repository_models import RepositoryName
 from consortium.server.objects.repository_objects import (
     RepositoryDirectory,
     RepositoryFile,
@@ -36,6 +37,7 @@ def service(tmp_path: pathlib.Path, repository_database: RepositoryDatabase):
     return RepositoryService(
         repository_directory_path=directory,
         repository_database=repository_database,
+        repository_name=RepositoryName.ASSETS,
     )
 
 
@@ -189,6 +191,7 @@ async def test_failed_cleanup_keeps_orphan_out_of_index_and_survivors_loadable(
     reloaded = RepositoryService(
         repository_directory_path=service.repository_directory_path,
         repository_database=repository_database,
+        repository_name=service.repository_name,
     )
     await reloaded.load_repository_metadata()
     assert len(reloaded.get_all_resources()) == 1
@@ -340,6 +343,7 @@ async def test_failed_delete_persisted_row_is_reconciled_on_next_load(
     reloaded = RepositoryService(
         repository_directory_path=service.repository_directory_path,
         repository_database=repository_database,
+        repository_name=service.repository_name,
     )
     await reloaded.load_repository_metadata()
     assert set(await _read_metadata(reloaded)) == {str(survivor.resource_id)}
@@ -356,6 +360,7 @@ async def test_reconcile_delete_failure_keeps_survivors_and_retries(
     reloaded = RepositoryService(
         repository_directory_path=service.repository_directory_path,
         repository_database=repository_database,
+        repository_name=service.repository_name,
     )
     with monkeypatch.context() as patch:
         patch.setattr(repository_database, "delete_resources_by_resource_ids", _fail_db)
@@ -402,6 +407,7 @@ async def test_missing_record_with_invalid_data_still_fails_validation(
     typed = RepositoryService(
         repository_directory_path=service.repository_directory_path,
         repository_database=repository_database,
+        repository_name=service.repository_name,
         data_model=DataModel,
     )
     with pytest.raises(RepositoryResourceDataSchemaError):
