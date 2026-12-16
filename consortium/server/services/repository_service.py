@@ -1,72 +1,107 @@
+import asyncio
 import functools
-import json
 import pathlib
 import shutil
-import threading
 import uuid
-from collections.abc import Callable
-from typing import BinaryIO, Literal, TextIO
+from collections.abc import Callable, Coroutine
+from typing import Any, BinaryIO, Literal, TextIO
 
 from loguru import logger
 from pydantic import BaseModel, JsonValue, ValidationError
 
+from consortium.server.database.repository_database import (
+    RepositoryDatabase,
+    RepositoryResourceRecord,
+)
 from consortium.server.exceptions.object_exceptions.repository_object_exceptions import (
     RepositoryDirectoryDoesNotExistError,
     RepositoryFileDoesNotExistError,
+    RepositoryResourceFileSystemError,
 )
 from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
-    RepositoryMetadataFileEncodingError,
-    RepositoryMetadataFileJSONError,
-    RepositoryMetadataFileResourceDataSchemaError,
-    RepositoryMetadataFileSchemaError,
-    RepositoryMetadataFileSystemError,
+    RepositoryResourceDataSchemaError,
     ResourceAlreadyExistsError,
     ResourceIDReservationNotFoundError,
     ResourceNotFoundError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.models.repository_models import (
-    PersistentRepositoryMetadataModel,
-    PersistentRepositoryResourceModel,
-)
 from consortium.server.objects.repository_objects import (
     RepositoryDirectory,
     RepositoryFile,
 )
 from consortium.server.utils import (
-    atomic_write_bytes,
     format_validation_error,
     normalize_uuid,
     wrap_filesystem_errors,
 )
 
-# Resource objects report placement failures separately from metadata I/O failures.
-# Rollback preserves the original failure and logs any secondary recovery failure.
-_wrap_metadata_filesystem_errors = functools.partial(
+# Resource path inspection failures during metadata load share the object-layer
+# filesystem error so callers handle every resource filesystem fault through one type.
+_wrap_resource_filesystem_errors = functools.partial(
     wrap_filesystem_errors,
-    RepositoryMetadataFileSystemError,
+    RepositoryResourceFileSystemError,
 )
+
+
+def _stat_exists(path: pathlib.Path) -> bool:
+    with _wrap_resource_filesystem_errors(
+        operation="inspect the repository resource", path=path
+    ):
+        try:
+            path.stat()
+            return True
+        except FileNotFoundError:
+            return False
+
+
+def _path_exists_or_is_symlink(path: pathlib.Path) -> bool:
+    return path.exists() or path.is_symlink()
+
+
+async def _await_uninterruptible[T](
+    coro: Coroutine[Any, Any, T],
+) -> tuple[T, asyncio.CancelledError | None]:
+    """Awaits `coro` to completion even if the current task is cancelled.
+
+    Returns `(result, cancelled)` where `cancelled` is the last intercepted
+    `asyncio.CancelledError`, or `None` if no cancellation arrived. Any non-cancel
+    exception raised by `coro` propagates once `coro` completes.
+    """
+    task = asyncio.create_task(coro)
+    cancelled: asyncio.CancelledError | None = None
+    while True:
+        try:
+            return await asyncio.shield(task), cancelled
+        except asyncio.CancelledError as exc:
+            if task.cancelled():
+                raise
+            cancelled = exc
 
 
 class RepositoryService:
     def __init__(
         self,
         repository_directory_path: pathlib.Path,
+        repository_database: RepositoryDatabase,
+        repository_name: str | None = None,
         data_model: type[BaseModel] | None = None,
     ):
         self.repository_directory_path = repository_directory_path
-        self._data_model = data_model
-        self._lock = threading.Lock()
-        self._resources = {}
-        self._reserved_resource_ids = set()
-        self._repository_metadata_file_path = (
-            repository_directory_path / ".repository.json"
+        self.repository_name = (
+            repository_name
+            if repository_name is not None
+            else repository_directory_path.name
         )
+        self._repository_database = repository_database
+        self._data_model = data_model
+        self._lock = asyncio.Lock()
+        self._resources: dict[str, RepositoryFile | RepositoryDirectory] = {}
+        self._reserved_resource_ids: set[str] = set()
         # Several repository services run at once (one each for artifacts, assets and
-        # payloads), so the logger is named for the directory it manages rather than for
+        # payloads), so the logger is named for the repository it manages rather than for
         # the class, which would make all of them indistinguishable in the log.
         self._logger = logger.bind(
-            logger_name=f"{self} ({repository_directory_path.name})",
+            logger_name=f"{self} ({self.repository_name})",
             logger_type=LoggerType.SERVICE_LOGGER,
         )
 
@@ -74,194 +109,101 @@ class RepositoryService:
         return "Repository Service"
 
     def __repr__(self) -> str:
-        return f"RepositoryService(repository_directory_path={self.repository_directory_path!r})"
+        return (
+            f"RepositoryService("
+            f"repository_directory_path={self.repository_directory_path!r}, "
+            f"repository_name={self.repository_name!r})"
+        )
 
-    def load_repository_metadata(self, reconcile: bool = True) -> None:
-        """Loads repository resource metadata from the repository metadata JSON file on disk.
+    async def load_repository_metadata(self, reconcile: bool = True) -> None:
+        """Loads repository resource metadata from the SQL database.
 
-        Replaces the current index with the validated metadata. When `reconcile` is
-        `True` (default), a missing metadata file is initialized as empty and
-        missing-on-disk records are warned about, dropped, and persisted. When
-        `reconcile` is `False`, no files are created or rewritten and missing-on-disk
-        records remain in the loaded index with `exists_on_disk == False`. Corrupt
-        metadata always leaves the previous index untouched.
+        Replaces the current in-memory index with the validated records. When
+        `reconcile` is `True` (default), records whose files or directories are missing
+        from disk are warned about, dropped from the index, and deleted from SQL. When
+        `reconcile` is `False`, the database is left untouched and missing-on-disk
+        records remain in the loaded index with `exists_on_disk == False`. Validation
+        or database failures leave the previous in-memory index untouched.
 
         Args:
-            reconcile: Whether to initialize a missing metadata file and drop
-                missing-on-disk records.
+            reconcile: Whether to drop and delete missing-on-disk records from SQL.
 
         Raises:
-            RepositoryMetadataFileEncodingError: If the metadata file's bytes are
-                not valid UTF-8.
-            RepositoryMetadataFileJSONError: If the metadata file contains
-                invalid JSON.
-            RepositoryMetadataFileSchemaError: If the metadata file does not
-                follow the expected schema.
-            RepositoryMetadataFileResourceDataSchemaError: If a `data` field in the
-                metadata file fails validation against the repository's `data_model`.
-                Only raised when the repository was constructed with a `data_model`.
-            RepositoryMetadataFileSystemError: If the metadata file cannot be read or
-                initialized, or a recorded resource path cannot be inspected.
+            RepositoryResourceDataSchemaError: If a persisted `data` field fails
+                validation against the repository's `data_model`. Only raised when the
+                repository was constructed with a `data_model`.
+            RepositoryResourceFileSystemError: If a recorded resource path on disk
+                cannot be inspected.
+            BaseDatabaseError: If the database cannot be read.
         """
-        with self._lock:
-            if not self._repository_metadata_file_path.exists():
-                if not reconcile:
-                    self._resources = {}
-                    return
-                previous_resources = self._resources
-                self._resources = {}
-                try:
-                    self._save_repository_metadata_locked()
-                except Exception:
-                    self._resources = previous_resources
-                    raise
-                return
-
-            # Decode separately so invalid UTF-8 remains distinct from invalid JSON.
-            with _wrap_metadata_filesystem_errors(
-                operation="read the repository metadata file",
-                path=self._repository_metadata_file_path,
-            ):
-                try:
-                    with self._repository_metadata_file_path.open(
-                        mode="r", encoding="utf-8"
-                    ) as file:
-                        repository_metadata_file_content = file.read()
-                except UnicodeDecodeError as exc:
-                    raise RepositoryMetadataFileEncodingError(
-                        path=str(self.repository_directory_path),
-                        underlying_error=f"{type(exc).__name__}: {exc}",
-                    ) from None
-
-            try:
-                repository_metadata_json = json.loads(repository_metadata_file_content)
-            except json.JSONDecodeError:
-                raise RepositoryMetadataFileJSONError(
-                    path=str(self.repository_directory_path),
-                ) from None
-
-            # Validate IDs, entry shapes and timestamps before reconstructing resources.
-            try:
-                repository_metadata = PersistentRepositoryMetadataModel.model_validate(
-                    repository_metadata_json,
-                ).root
-            except ValidationError as exc:
-                raise RepositoryMetadataFileSchemaError(
-                    path=str(self.repository_directory_path),
-                    validation_error_message=format_validation_error(exc),
-                ) from None
+        async with self._lock:
+            records = await self._repository_database.get_all_resources(
+                repository=self.repository_name
+            )
 
             # Attribute data-model failures to their resource, even if its bytes are gone.
             if self._data_model is not None:
-                for resource_id, resource_metadata in repository_metadata.items():
+                for record in records:
                     try:
-                        self._data_model.model_validate(resource_metadata.data)
+                        self._data_model.model_validate(record.data)
                     except ValidationError as exc:
-                        raise RepositoryMetadataFileResourceDataSchemaError(
-                            path=str(self.repository_directory_path),
-                            resource_id=str(resource_id),
+                        raise RepositoryResourceDataSchemaError(
+                            repository=self.repository_name,
+                            resource_id=str(record.resource_id),
                             validation_error_message=format_validation_error(exc),
                         ) from None
 
-            # Stage the replacement so validation failures preserve the live index.
-            unsynced_resource_ids = []
-            resource_id_to_path_and_metadata_map: dict[
-                str, tuple[pathlib.Path, PersistentRepositoryResourceModel]
-            ] = {}
-            for resource_metadata in repository_metadata.values():
-                resource_id = str(resource_metadata.resource_id)
+            # Stage the replacement so validation or inspection failures preserve the
+            # live index.
+            unsynced_resource_ids: list[uuid.UUID] = []
+            hydrated: dict[str, RepositoryFile | RepositoryDirectory] = {}
+            for record in records:
+                resource_id_str = str(record.resource_id)
                 # Storage paths use the resource ID, never the display name.
-                resource_path = self.repository_directory_path / resource_id
-                with _wrap_metadata_filesystem_errors(
-                    operation="inspect the repository resource", path=resource_path
-                ):
-                    try:
-                        resource_path.stat()
-                    except FileNotFoundError:
-                        if reconcile:
-                            unsynced_resource_ids.append(resource_id)
-                            self._logger.warning(
-                                "Dropping missing repository resource '{}' at '{}'",
-                                resource_id,
-                                resource_path,
-                            )
-                            continue
-                resource_id_to_path_and_metadata_map[resource_id] = (
-                    resource_path,
-                    resource_metadata,
-                )
+                resource_path = self.repository_directory_path / resource_id_str
+                exists = await asyncio.to_thread(_stat_exists, resource_path)
+                if not exists and reconcile:
+                    unsynced_resource_ids.append(record.resource_id)
+                    self._logger.warning(
+                        "Dropping missing repository resource '{}' at '{}'",
+                        resource_id_str,
+                        resource_path,
+                    )
+                    continue
 
-            resources = {}
-            for resource_id, (
-                resource_path,
-                resource_metadata,
-            ) in resource_id_to_path_and_metadata_map.items():
-                if resource_metadata.is_directory:
-                    resource = RepositoryDirectory(
-                        path=resource_path,
+                if record.is_directory:
+                    resource: RepositoryFile | RepositoryDirectory = (
+                        RepositoryDirectory(
+                            path=resource_path,
+                        )
                     )
                 else:
                     resource = RepositoryFile(
                         path=resource_path,
                     )
 
-                # Override the ID generated by the constructor with the persisted ID.
-                resource.resource_id = resource_id
-                # The unnamed fallback must use the persisted ID too.
-                resource.name = (
-                    resource_metadata.name if resource_metadata.name else resource_id
-                )
-                resource.description = resource_metadata.description
-                resource.datetime_created = resource_metadata.datetime_created
-                resource.is_directory = resource_metadata.is_directory
-                resource.data = resource_metadata.data
+                resource.resource_id = record.resource_id
+                resource.name = record.name if record.name else resource_id_str
+                resource.description = record.description
+                resource.datetime_created = record.datetime_created
+                resource.is_directory = record.is_directory
+                resource.data = record.data
 
-                resources[resource.resource_id] = resource
+                hydrated[resource_id_str] = resource
 
-            self._resources = resources
+            self._resources = hydrated
             if unsynced_resource_ids:
                 try:
-                    self._save_repository_metadata_locked()
+                    await self._repository_database.delete_resources_by_resource_ids(
+                        repository=self.repository_name,
+                        resource_ids=unsynced_resource_ids,
+                    )
                 except Exception:
                     self._logger.exception(
-                        "Failed to persist reconciled repository metadata at '{}'; "
+                        "Failed to delete reconciled repository metadata for '{}'; "
                         "surviving resources remain available in memory",
-                        self._repository_metadata_file_path,
+                        self.repository_name,
                     )
-
-    def save_repository_metadata(self) -> None:
-        """Writes the current in-memory repository resource metadata to disk as JSON.
-
-        Raises:
-            RepositoryResourceFileSystemError: If a tracked resource's `size` or
-                `datetime_modified` cannot be read from disk while its metadata
-                representation is being built.
-            RepositoryMetadataFileSystemError: If the metadata file cannot be written to
-                disk.
-            TypeError: If a tracked resource's `data` is not JSON serializable. This is
-                deliberately left unwrapped: it means a caller associated data with a
-                resource that cannot be persisted, which is a defect in that caller
-                rather than a condition the repository can report on and continue past.
-        """
-        with self._lock:
-            self._save_repository_metadata_locked()
-
-    def _save_repository_metadata_locked(self) -> None:
-        # The caller holds _lock through serialization, including directory traversal.
-        repository_metadata_json = {
-            resource_id: resource.to_json()
-            for resource_id, resource in self._resources.items()
-        }
-        with _wrap_metadata_filesystem_errors(
-            operation="write the repository metadata file",
-            path=self._repository_metadata_file_path,
-        ):
-            # ASCII JSON encodes losslessly; atomic replacement preserves the old index
-            # if the write fails before publication.
-            data = json.dumps(repository_metadata_json, indent=4)
-            atomic_write_bytes(
-                self._repository_metadata_file_path, data.encode("utf-8")
-            )
 
     def reserve_resource_id(self) -> uuid.UUID:
         """Generates and reserves a resource ID to be claimed during resource creation.
@@ -273,18 +215,17 @@ class RepositoryService:
         Returns:
             The reserved resource ID.
         """
-        with self._lock:
-            resource_id = uuid.uuid4()
-            self._reserved_resource_ids.add(str(resource_id))
-            return resource_id
+        resource_id = uuid.uuid4()
+        self._reserved_resource_ids.add(str(resource_id))
+        return resource_id
 
-    def _create_resource[Resource: RepositoryFile | RepositoryDirectory](
+    async def _create_resource[Resource: RepositoryFile | RepositoryDirectory](
         self,
         factory: Callable[[pathlib.Path], Resource],
         resource_id: str | uuid.UUID | None,
         move_source: pathlib.Path | None = None,
     ) -> Resource:
-        with self._lock:
+        async with self._lock:
             if resource_id is not None:
                 resource_id_str = normalize_uuid(resource_id)
                 if resource_id_str not in self._reserved_resource_ids:
@@ -298,28 +239,100 @@ class RepositoryService:
 
             destination = self.repository_directory_path / resource_id_str
             # A previous failed rollback may have retained the only copy here.
-            if destination.exists() or destination.is_symlink():
+            # Reject collisions before claiming the reservation or entering rollback so
+            # we never move or delete a pre-existing destination this call did not place.
+            if await asyncio.to_thread(_path_exists_or_is_symlink, destination):
                 raise ResourceAlreadyExistsError(resource_id=resource_id_str)
-            if move_source is not None:
-                move_source = move_source.absolute()
+
+            resolved_move_source = (
+                move_source.absolute() if move_source is not None else None
+            )
             self._reserved_resource_ids.discard(resource_id_str)
-            resource = None
+            resource: Resource | None = None
+            persisted_in_db = False
             try:
-                resource = factory(destination)
+                resource, cancelled = await _await_uninterruptible(
+                    asyncio.to_thread(factory, destination)
+                )
+                if cancelled is not None:
+                    raise cancelled
+
                 resource.resource_id = unique_resource_id
+                record = RepositoryResourceRecord(
+                    resource_id=unique_resource_id,
+                    name=resource.name,
+                    description=resource.description,
+                    datetime_created=resource.datetime_created,
+                    is_directory=resource.is_directory,
+                    data=resource.data,
+                )
+                persisted, cancelled = await _await_uninterruptible(
+                    self._repository_database.create_resource(
+                        repository=self.repository_name,
+                        record=record,
+                    )
+                )
+                persisted_in_db = True
+                resource.data = persisted.data
+                if cancelled is not None:
+                    raise cancelled
+
                 self._resources[resource_id_str] = resource
-                self._save_repository_metadata_locked()
-            except Exception:
+            except BaseException as exc:
+                if persisted_in_db:
+                    # Cancellation arrived during SQL persistence; undo the row before
+                    # rolling back disk. If SQL undo fails, keep the resource registered
+                    # so memory, SQL, and disk remain consistent.
+                    try:
+                        await _await_uninterruptible(
+                            self._repository_database.delete_resource_by_resource_id(
+                                repository=self.repository_name,
+                                resource_id=unique_resource_id,
+                            )
+                        )
+                    except Exception:
+                        self._logger.exception(
+                            "Failed to undo SQL metadata for cancelled resource '{}' "
+                            "in '{}'; retaining the created resource",
+                            resource_id_str,
+                            self.repository_name,
+                        )
+                        if resource is not None:
+                            self._resources[resource_id_str] = resource
+                        raise exc from None
                 self._resources.pop(resource_id_str, None)
                 if resource_id is not None:
                     self._reserved_resource_ids.add(resource_id_str)
-                self._rollback_created_resource_locked(
-                    resource, destination, move_source
+                await self._rollback_after_create_failure(
+                    resource=resource,
+                    destination=destination,
+                    move_source=resolved_move_source,
                 )
                 raise
             return resource
 
-    def _rollback_created_resource_locked(
+    async def _rollback_after_create_failure(
+        self,
+        resource: RepositoryFile | RepositoryDirectory | None,
+        destination: pathlib.Path,
+        move_source: pathlib.Path | None,
+    ) -> None:
+        if resource is not None or move_source is not None:
+            await _await_uninterruptible(
+                asyncio.to_thread(
+                    self._rollback_created_resource,
+                    resource,
+                    destination,
+                    move_source,
+                )
+            )
+        else:
+            self._logger.warning(
+                "Resource placement failed at '{}'; partial unindexed bytes may remain",
+                destination,
+            )
+
+    def _rollback_created_resource(
         self,
         resource: RepositoryFile | RepositoryDirectory | None,
         destination: pathlib.Path,
@@ -358,7 +371,7 @@ class RepositoryService:
                 destination,
             )
 
-    def create_file(
+    async def create_file(
         self,
         content: str | bytes | TextIO | BinaryIO,
         resource_id: str | uuid.UUID | None = None,
@@ -369,7 +382,7 @@ class RepositoryService:
         """Creates and persists a new file resource in the repository.
 
         The file is stored on disk under its resource ID alone, with no extension.
-        Metadata is persisted after creation. A failure removes the new record,
+        Metadata is persisted to SQL after creation. A failure removes the new record,
         restores an explicit reservation and attempts to delete the new bytes.
         Failed cleanup can leave unindexed bytes; crashes are not reconciled atomically.
 
@@ -393,13 +406,13 @@ class RepositoryService:
             ResourceAlreadyExistsError: If the destination is already occupied, such as
                 by bytes retained after a failed rollback.
             RepositoryResourceFileSystemError: If the file cannot be written to disk.
-            RepositoryMetadataFileSystemError: If the metadata file cannot be written to
-                disk.
+            BaseDatabaseError: If the resource metadata cannot be persisted to SQL.
             UnicodeDecodeError: If `content` is a text stream carrying content that
                 cannot be decoded. Left unwrapped as it describes the content the caller
                 supplied rather than a failure of the repository itself.
+            TypeError: If `data` is not JSON serializable.
         """
-        return self._create_resource(
+        return await self._create_resource(
             factory=lambda destination: RepositoryFile.create(
                 path=destination,
                 content=content,
@@ -410,7 +423,7 @@ class RepositoryService:
             resource_id=resource_id,
         )
 
-    def add_file(
+    async def add_file(
         self,
         path: pathlib.Path | str,
         copy: bool = False,
@@ -424,7 +437,7 @@ class RepositoryService:
         Unlike `create_file`, no new file is written. The file at `path` is moved
         (or copied when `copy=True`) into the repository directory under its resource ID
         alone, with no extension, and registered as a resource. Metadata is persisted
-        after registration. On failure, the record is removed and an explicit
+        to SQL after registration. On failure, the record is omitted and an explicit
         reservation is restored. Copies are deleted on a best-effort basis; moves
         are moved back. If the source path is occupied or move-back fails, the bytes
         are retained in the repository and both paths are logged. Partial placement,
@@ -455,11 +468,12 @@ class RepositoryService:
                 by bytes retained after a failed rollback.
             RepositoryResourceFileSystemError: If no file exists at `path`, or the file
                 cannot be moved or copied into the repository.
-            RepositoryMetadataFileSystemError: If the metadata file cannot be written to
-                disk. Rollback is attempted before this error is propagated.
+            BaseDatabaseError: If the resource metadata cannot be persisted to SQL.
+                Rollback is attempted before this error is propagated.
+            TypeError: If `data` is not JSON serializable.
         """
         path = pathlib.Path(path)
-        return self._create_resource(
+        return await self._create_resource(
             factory=lambda destination: RepositoryFile.from_existing_path(
                 source_path=path,
                 path=destination,
@@ -472,7 +486,7 @@ class RepositoryService:
             move_source=path if not copy else None,
         )
 
-    def create_directory(
+    async def create_directory(
         self,
         content: bytes | BinaryIO | str | pathlib.Path | None = None,
         archive_file_format: Literal["zip", "tar", "gztar", "bztar", "xztar"]
@@ -488,8 +502,8 @@ class RepositoryService:
         streams are treated as archive content and unpacked into the new directory using
         `archive_file_format`. A `str` or `pathlib.Path` is instead treated as a path to
         an existing source directory whose tree is copied into the new directory, and
-        `archive_file_format` is ignored. Metadata is persisted after creation.
-        A failure removes the record, restores an explicit reservation and attempts
+        `archive_file_format` is ignored. Metadata is persisted to SQL after creation.
+        A failure omits the record, restores an explicit reservation and attempts
         cleanup. Partial placement or failed cleanup can leave unindexed bytes;
         this is not a crash-consistent transaction.
 
@@ -522,10 +536,10 @@ class RepositoryService:
                 `archive_file_format` is not set.
             RepositoryResourceFileSystemError: If the directory cannot be created or the
                 source directory or archive cannot be unpacked into it.
-            RepositoryMetadataFileSystemError: If the metadata file cannot be written to
-                disk.
+            BaseDatabaseError: If the resource metadata cannot be persisted to SQL.
+            TypeError: If `data` is not JSON serializable.
         """
-        return self._create_resource(
+        return await self._create_resource(
             factory=lambda destination: RepositoryDirectory.create(
                 path=destination,
                 content=content,
@@ -537,7 +551,7 @@ class RepositoryService:
             resource_id=resource_id,
         )
 
-    def add_directory(
+    async def add_directory(
         self,
         path: pathlib.Path | str,
         copy: bool = False,
@@ -554,8 +568,8 @@ class RepositoryService:
         When `copy=True`, a new directory is created on disk to hold the copy
         (via `shutil.copytree`) and the original at `path` is left in place; when
         `copy=False` (default), the source directory itself is relocated via
-        `shutil.move`, and no copy is made. Metadata is persisted after
-        registration. On failure, the record is removed and an explicit reservation
+        `shutil.move`, and no copy is made. Metadata is persisted to SQL after
+        registration. On failure, the record is omitted and an explicit reservation
         is restored. Copies are deleted on a best-effort basis; moves are moved back.
         If the source path is occupied or move-back fails, the bytes are retained in
         the repository and both paths are logged. Partial placement, failed cleanup
@@ -563,9 +577,9 @@ class RepositoryService:
 
         Args:
             path: Path to the existing directory to register.
-            copy: When `False` (default) the source directory is moved into
-                the repository. When `True` the source directory is copied and the
-                original is left in place.
+            copy: When `False` (default) the source directory is moved into the
+                repository. When `True` the source directory is copied and the original
+                is left in place.
             resource_id: A previously reserved ID to
                 assign to this resource. When `None`, a new ID is generated.
             name: A human-readable name for the directory. When
@@ -585,11 +599,12 @@ class RepositoryService:
             RepositoryResourceFileSystemError: If no directory exists at `path`, or the
                 directory or any file within it cannot be moved or copied into the
                 repository.
-            RepositoryMetadataFileSystemError: If the metadata file cannot be written to
-                disk. Rollback is attempted before this error is propagated.
+            BaseDatabaseError: If the resource metadata cannot be persisted to SQL.
+                Rollback is attempted before this error is propagated.
+            TypeError: If `data` is not JSON serializable.
         """
         path = pathlib.Path(path)
-        return self._create_resource(
+        return await self._create_resource(
             factory=lambda destination: RepositoryDirectory.from_existing_path(
                 source_path=path,
                 path=destination,
@@ -602,7 +617,7 @@ class RepositoryService:
             move_source=path if not copy else None,
         )
 
-    def update_resource_by_resource_id(
+    async def update_resource_by_resource_id(
         self,
         resource_id: str | uuid.UUID,
         name: str | None = None,
@@ -611,8 +626,8 @@ class RepositoryService:
     ) -> RepositoryFile | RepositoryDirectory:
         """Updates a repository resource's metadata.
 
-        Metadata is persisted after the update. On failure, the previous name,
-        description and data are restored on the same live resource object.
+        Metadata is persisted to SQL before mutating the live resource object so a
+        database failure leaves the in-memory state untouched.
 
         Args:
             resource_id: The ID of the resource to update.
@@ -629,62 +644,69 @@ class RepositoryService:
 
         Raises:
             ResourceNotFoundError: If no resource with the given ID exists.
-            RepositoryMetadataFileSystemError: If the metadata file cannot be written to
-                disk.
+            BaseDatabaseError: If the updated metadata cannot be persisted to SQL.
+            TypeError: If `data` is not JSON serializable.
         """
-        with self._lock:
-            resource_id = normalize_uuid(resource_id)
+        async with self._lock:
+            resource_id_str = normalize_uuid(resource_id)
+            resource = self._get_resource_by_resource_id_locked(resource_id_str)
 
-            resource = self._get_resource_by_resource_id_locked(resource_id)
+            updated, cancelled = await _await_uninterruptible(
+                self._repository_database.update_resource_by_resource_id(
+                    repository=self.repository_name,
+                    resource_id=uuid.UUID(resource_id_str),
+                    name=name,
+                    description=description,
+                    data=data,
+                )
+            )
+            if updated is None:
+                self._resources.pop(resource_id_str, None)
+                if cancelled is not None:
+                    raise cancelled
+                raise ResourceNotFoundError(resource_id=resource_id_str)
 
-            previous_fields = resource.name, resource.description, resource.data
-            try:
-                if name is not None:
-                    resource.name = name
-                if description is not None:
-                    resource.description = description
-                if data is not None:
-                    resource.data = data
-                self._save_repository_metadata_locked()
-            except Exception:
-                resource.name, resource.description, resource.data = previous_fields
-                raise
-
+            resource.name = updated.name
+            resource.description = updated.description
+            resource.data = updated.data
+            if cancelled is not None:
+                raise cancelled
             return resource
 
-    def delete_resource_by_resource_id(
+    async def delete_resource_by_resource_id(
         self,
         resource_id: str | uuid.UUID,
     ) -> None:
-        """Deletes a repository resource from disk and removes it from the registry.
+        """Deletes a repository resource from disk and removes it from SQL and memory.
 
-        Metadata is persisted after deletion. Deleted bytes cannot be rolled back:
-        a failed save leaves the resource deregistered in memory and a stale disk
-        record that the next load reconciles. A failed directory deletion may leave
-        partially deleted contents. This is not a crash-consistent transaction.
+        Deleted bytes cannot be rolled back: a failed database delete leaves the
+        resource deregistered in memory and a stale SQL row that the next load with
+        `reconcile=True` reconciles. A failed directory deletion may leave partially
+        deleted contents. This is not a crash-consistent transaction.
+
+        A resource whose file or directory is already missing from the repository
+        directory is deleted successfully rather than reported as an error. The caller
+        asked for the resource not to exist and it does not, so deregistration is all
+        that is left to do.
 
         Args:
             resource_id: The ID of the resource to delete.
 
-        A resource whose file or directory is already missing from the repository
-        directory is deleted successfully rather than reported as an error. The caller
-        asked for the resource not to exist and it does not, so the deregistration below
-        is all that is left to do.
-
         Raises:
             ResourceNotFoundError: If no resource with the given ID exists.
             RepositoryResourceFileSystemError: If the resource cannot be removed from disk.
-            RepositoryMetadataFileSystemError: If the metadata file cannot be written to
-                disk.
+            BaseDatabaseError: If the SQL row cannot be deleted.
         """
-        with self._lock:
-            resource_id = normalize_uuid(resource_id)
-
-            resource = self._get_resource_by_resource_id_locked(resource_id)
+        async with self._lock:
+            resource_id_str = normalize_uuid(resource_id)
+            resource = self._get_resource_by_resource_id_locked(resource_id_str)
 
             # Missing bytes already satisfy deletion; remove their stale record too.
+            cancelled: asyncio.CancelledError | None = None
             try:
-                resource.delete()
+                _, cancelled = await _await_uninterruptible(
+                    asyncio.to_thread(resource.delete)
+                )
             except (
                 RepositoryFileDoesNotExistError,
                 RepositoryDirectoryDoesNotExistError,
@@ -693,22 +715,32 @@ class RepositoryService:
                     "Deregistered the repository resource '{}' whose {} was already missing "
                     "from the repository directory. The repository metadata was out of sync "
                     "with the contents of the directory on disk.",
-                    resource_id,
+                    resource_id_str,
                     "directory" if resource.is_directory else "file",
                 )
 
-            del self._resources[resource_id]
+            del self._resources[resource_id_str]
 
             try:
-                self._save_repository_metadata_locked()
+                _, db_cancelled = await _await_uninterruptible(
+                    self._repository_database.delete_resource_by_resource_id(
+                        repository=self.repository_name,
+                        resource_id=uuid.UUID(resource_id_str),
+                    )
+                )
             except Exception:
                 self._logger.exception(
-                    "Resource '{}' was deleted but metadata at '{}' could not be saved; "
-                    "the next load will reconcile its missing bytes",
-                    resource_id,
-                    self._repository_metadata_file_path,
+                    "Resource '{}' was deleted from disk but its SQL metadata in '{}' "
+                    "could not be removed; the next load will reconcile its missing bytes",
+                    resource_id_str,
+                    self.repository_name,
                 )
                 raise
+
+            if db_cancelled is not None:
+                raise db_cancelled
+            if cancelled is not None:
+                raise cancelled
 
     def get_all_resources(
         self,
@@ -719,8 +751,7 @@ class RepositoryService:
             A snapshot list of live repository resources, empty if none exist.
             Their fields and on-disk contents may change concurrently after return.
         """
-        with self._lock:
-            return list(self._resources.values())
+        return list(self._resources.values())
 
     def get_resource_by_resource_id(
         self,
@@ -738,19 +769,15 @@ class RepositoryService:
         Raises:
             ResourceNotFoundError: If no resource with the given ID exists.
         """
-        resource_id = normalize_uuid(resource_id)
-
-        with self._lock:
-            return self._get_resource_by_resource_id_locked(resource_id)
+        resource_id_str = normalize_uuid(resource_id)
+        return self._get_resource_by_resource_id_locked(resource_id_str)
 
     def _get_resource_by_resource_id_locked(
         self, resource_id: str
     ) -> RepositoryFile | RepositoryDirectory:
         try:
-            resource = self._resources[resource_id]
+            return self._resources[resource_id]
         except KeyError:
             raise ResourceNotFoundError(
                 resource_id=resource_id,
             ) from None
-
-        return resource

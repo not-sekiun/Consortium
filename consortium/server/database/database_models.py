@@ -38,38 +38,27 @@ class Base(DeclarativeBase):
     type_annotation_map = {datetime: UTCDateTime}
 
 
-class RepositoryResourceDBModel(Base):
-    __abstract__ = True
+REPOSITORY_NAME_MAX_LENGTH = 64
 
+
+class RepositoryResourceDBModel(Base):
+    """Persisted metadata for a single resource stored in a repository directory.
+
+    The resource's bytes remain on disk under the repository directory keyed by
+    `resource_id`; SQL is authoritative for its metadata only.
+    """
+
+    __tablename__ = "repository_resources"
+
+    repository: Mapped[str] = mapped_column(
+        String(REPOSITORY_NAME_MAX_LENGTH), primary_key=True
+    )
     resource_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     name: Mapped[str]
     description: Mapped[str]
     datetime_created: Mapped[datetime]
     is_directory: Mapped[bool]
-
-
-class AssetDBModel(RepositoryResourceDBModel):
-    __tablename__ = "assets"
-
-    user_account_username: Mapped[str]
-    user_account_role: Mapped[str]
-
-
-class ArtifactDBModel(RepositoryResourceDBModel):
-    __tablename__ = "artifacts"
-
-    agent_id: Mapped[uuid.UUID]
-    agent_name: Mapped[str]
-    agent_type: Mapped[str]
-
-
-class PayloadDBModel(RepositoryResourceDBModel):
-    __tablename__ = "payloads"
-
-    agent_template_label: Mapped[str]
-    agent_template_name: Mapped[str]
-    build_parameters: Mapped[dict[str, Any]] = mapped_column(JSON)
-    payload_data: Mapped[dict[str, Any]] = mapped_column(JSON)
+    data: Mapped[dict[str, Any]] = mapped_column(JSON)
 
 
 PLUGIN_STORE_IDENTIFIER_MAX_LENGTH = 255

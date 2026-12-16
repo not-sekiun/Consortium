@@ -1,4 +1,5 @@
 import argparse
+import asyncio
 import pathlib
 import sys
 from typing import Any
@@ -23,10 +24,26 @@ from consortium.cli.output import (
 )
 
 REPOSITORY_NAMES = ("assets", "artifacts", "payloads")
-INDEX_NOTE = (
-    "Local JSON repository edits do not update an already-running server's "
-    "in-memory index until restart."
+SERVER_CONFIG_HELP = (
+    "Server configuration file naming the database to use. Defaults to "
+    "data/server/server_config.json."
 )
+INDEX_NOTE = (
+    "Repository changes are saved to the database immediately, but an already-running "
+    "server keeps its in-memory index until restart."
+)
+
+
+def _add_server_config_option(
+    parser: argparse.ArgumentParser, group_level: bool = False
+) -> None:
+    parser.add_argument(
+        "-s",
+        "--server-config",
+        default=None if group_level else argparse.SUPPRESS,
+        metavar="PATH",
+        help=SERVER_CONFIG_HELP,
+    )
 
 
 def _add_repository_arg(
@@ -49,6 +66,7 @@ def _register_browse_parser(commands: argparse._SubParsersAction) -> None:
         name="browse", help="Browse repositories interactively"
     )
     _add_repository_arg(parser=parser, optional=True)
+    _add_server_config_option(parser=parser)
 
 
 def _register_list_parser(commands: argparse._SubParsersAction) -> None:
@@ -57,6 +75,7 @@ def _register_list_parser(commands: argparse._SubParsersAction) -> None:
     )
     _add_repository_arg(parser=parser, optional=True)
     parser.add_argument("--status", choices=("tracked", "missing", "untracked"))
+    _add_server_config_option(parser=parser)
     add_json_option(parser=parser)
 
 
@@ -64,6 +83,7 @@ def _register_show_parser(commands: argparse._SubParsersAction) -> None:
     parser = commands.add_parser(name="show", help="Show details for one entry")
     _add_repository_arg(parser=parser)
     _add_single_selector_args(parser=parser)
+    _add_server_config_option(parser=parser)
     add_json_option(parser=parser)
 
 
@@ -73,6 +93,7 @@ def _register_open_parser(commands: argparse._SubParsersAction) -> None:
     )
     _add_repository_arg(parser=parser)
     _add_single_selector_args(parser=parser)
+    _add_server_config_option(parser=parser)
     add_json_option(parser=parser)
 
 
@@ -82,6 +103,7 @@ def _register_export_parser(commands: argparse._SubParsersAction) -> None:
     _add_single_selector_args(parser=parser)
     parser.add_argument("--to", required=True, type=pathlib.Path)
     parser.add_argument("--overwrite", action="store_true")
+    _add_server_config_option(parser=parser)
     add_json_option(parser=parser)
 
 
@@ -92,6 +114,7 @@ def _register_delete_parser(commands: argparse._SubParsersAction) -> None:
     parser.add_argument("--untracked", action="append", default=[])
     add_yes_option(parser=parser)
     add_dry_run_option(parser=parser)
+    _add_server_config_option(parser=parser)
     add_json_option(parser=parser)
 
 
@@ -103,6 +126,7 @@ def _register_clear_parser(commands: argparse._SubParsersAction) -> None:
     parser.add_argument("--include-untracked", action="store_true")
     add_yes_option(parser=parser)
     add_dry_run_option(parser=parser)
+    _add_server_config_option(parser=parser)
     add_json_option(parser=parser)
 
 
@@ -113,6 +137,7 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
         description="Manage local assets, artifacts, and payloads. " + INDEX_NOTE,
         epilog=INDEX_NOTE,
     )
+    _add_server_config_option(parser=parser, group_level=True)
     parser.set_defaults(handler=handle, repo_parser=parser)
     commands = parser.add_subparsers(
         dest="repo_command", parser_class=CLIArgumentParser
@@ -129,16 +154,30 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def handle(arguments: argparse.Namespace) -> int:
+    server_config = getattr(arguments, "server_config", None)
     if arguments.repo_command in (None, "browse"):
         from consortium.cli.ui import repo_browser
 
-        with CLIContext() as context:
+        try:
             return repo_browser.run_repo_browser(
-                context=context, repository=getattr(arguments, "repository", None)
+                context_factory=lambda: CLIContext(server_config_path=server_config),
+                repository=getattr(arguments, "repository", None),
+                server_config=server_config,
             )
+        except KeyboardInterrupt:
+            return EXIT_CANCELLED
+        except CLIError as error:
+            print_error(message=str(error))
+            return error.exit_code
     try:
-        with CLIContext(verbose=arguments.verbose) as context:
-            result = execute(arguments=arguments, context=context)
+
+        async def _run_direct() -> Any:
+            async with CLIContext(
+                verbose=arguments.verbose, server_config_path=server_config
+            ) as context:
+                return await execute(arguments=arguments, context=context)
+
+        result = asyncio.run(_run_direct())
         if result is None:
             if arguments.json:
                 emit_json(ok=False, errors=[{"message": "Cancelled."}])
@@ -165,7 +204,7 @@ def handle(arguments: argparse.Namespace) -> int:
         return error.exit_code
 
 
-def execute(arguments: argparse.Namespace, context: CLIContext) -> Any:
+async def execute(arguments: argparse.Namespace, context: CLIContext) -> Any:
     from consortium.cli.operations import repositories
 
     command = arguments.repo_command
@@ -173,13 +212,13 @@ def execute(arguments: argparse.Namespace, context: CLIContext) -> Any:
         if arguments.repository is None:
             if arguments.status is not None:
                 raise CLIUsageError("--status requires a repository.")
-            return repositories.summarize_repositories(context=context)
-        return repositories.list_repository_entries(
+            return await repositories.summarize_repositories(context=context)
+        return await repositories.list_repository_entries(
             context=context, repository=arguments.repository, status=arguments.status
         )
     if command in ("show", "open", "export"):
         if command == "export":
-            return repositories.export_repository_entry(
+            return await repositories.export_repository_entry(
                 context=context,
                 repository=arguments.repository,
                 destination_directory=arguments.to,
@@ -192,14 +231,14 @@ def execute(arguments: argparse.Namespace, context: CLIContext) -> Any:
             if command == "show"
             else repositories.open_repository_entry
         )
-        return operation(
+        return await operation(
             context=context,
             repository=arguments.repository,
             resource_id=arguments.id,
             untracked_path=arguments.untracked,
         )
     if command == "delete":
-        plan = repositories.delete_repository_entries(
+        plan = await repositories.delete_repository_entries(
             context=context,
             repository=arguments.repository,
             resource_ids=arguments.ids,
@@ -212,7 +251,7 @@ def execute(arguments: argparse.Namespace, context: CLIContext) -> Any:
             "Delete " + ", ".join(item.identifier for item in plan.successes) + "?"
         )
     else:
-        plan = repositories.plan_clear_repository(
+        plan = await repositories.plan_clear_repository(
             context=context,
             repository=arguments.repository,
             include_untracked=arguments.include_untracked,
@@ -242,14 +281,14 @@ def execute(arguments: argparse.Namespace, context: CLIContext) -> Any:
         if widgets.confirm(message=message, default=False, danger=True) is not True:
             return None
     if command == "delete":
-        return repositories.delete_repository_entries(
+        return await repositories.delete_repository_entries(
             context=context,
             repository=arguments.repository,
             resource_ids=arguments.ids,
             untracked_paths=arguments.untracked,
             dry_run=False,
         )
-    return repositories.clear_repository(
+    return await repositories.clear_repository(
         context=context,
         repository=arguments.repository,
         include_untracked=arguments.include_untracked,

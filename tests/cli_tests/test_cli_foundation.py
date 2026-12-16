@@ -62,8 +62,11 @@ def test_bare_command_prints_help(capsys):
 
 def test_help_and_noninteractive_imports_are_lazy(tmp_path):
     """Help and non-interactive list commands never pull in heavy server/client/TUI modules."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(exist_ok=True)
+    write_server_config(data_dir / "server_config.json", tmp_path / "consortium.db")
     result = _run_python(
-        code=_REDIRECT_DATA_DIRECTORY.format(directory=str(tmp_path / "data"))
+        code=_REDIRECT_DATA_DIRECTORY.format(directory=str(data_dir))
         + """
 import sys
 from consortium.cli.main import run
@@ -307,6 +310,11 @@ def test_direct_commands_report_usage_errors_in_their_json_envelope(capsys):
 
 @pytest.mark.parametrize("group", ["extension", "repo"])
 def test_direct_commands_accept_verbose(group, server_data_directory, capsys):
+    if group == "repo":
+        write_server_config(
+            server_data_directory / "server_config.json",
+            server_data_directory.parent / "consortium.db",
+        )
     assert run(argv=[group, "list", "--json", "--verbose"]) == output.EXIT_OK
     assert json.loads(capsys.readouterr().out)["ok"] is True
 

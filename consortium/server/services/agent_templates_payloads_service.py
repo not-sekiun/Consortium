@@ -95,8 +95,7 @@ class AgentTemplatesPayloadsService:
             ResourceIDReservationNotFoundError: If `payload_id` is provided but has no
                 corresponding reservation.
             RepositoryResourceFileSystemError: If the file cannot be written to disk.
-            RepositoryMetadataFileSystemError: If the metadata file cannot be written to
-                disk.
+            BaseDatabaseError: If the metadata cannot be persisted to SQL.
         """
         return await self._payloads_service.create_payload_file(
             agent_template_id=self._agent_template_id,
@@ -158,8 +157,7 @@ class AgentTemplatesPayloadsService:
                 corresponding reservation.
             RepositoryResourceFileSystemError: If the directory cannot be created or the
                 archive cannot be unpacked into it.
-            RepositoryMetadataFileSystemError: If the metadata file cannot be written to
-                disk.
+            BaseDatabaseError: If the metadata cannot be persisted to SQL.
         """
         return await self._payloads_service.create_payload_directory(
             agent_template_id=self._agent_template_id,
@@ -221,8 +219,7 @@ class AgentTemplatesPayloadsService:
                 corresponding reservation.
             RepositoryResourceFileSystemError: If no file exists at `path`, or the file
                 cannot be moved or copied into the repository.
-            RepositoryMetadataFileSystemError: If the metadata file cannot be written to
-                disk afterwards.
+            BaseDatabaseError: If the metadata cannot be persisted to SQL.
         """
         return await self._payloads_service.add_payload_file(
             agent_template_id=self._agent_template_id,
@@ -286,8 +283,7 @@ class AgentTemplatesPayloadsService:
             RepositoryResourceFileSystemError: If no directory exists at `path`, or the
                 directory or any file within it cannot be moved or copied into the
                 repository.
-            RepositoryMetadataFileSystemError: If the metadata file cannot be written to
-                disk afterwards.
+            BaseDatabaseError: If the metadata cannot be persisted to SQL.
         """
         return await self._payloads_service.add_payload_directory(
             agent_template_id=self._agent_template_id,
@@ -316,8 +312,7 @@ class AgentTemplatesPayloadsService:
             ResourceNotFoundError: If no payload with the given ID exists.
             RepositoryResourceFileSystemError: If the resource cannot be removed from
                 disk.
-            RepositoryMetadataFileSystemError: If the metadata file cannot be written to
-                disk.
+            BaseDatabaseError: If the metadata cannot be persisted to SQL.
         """
         await self._payloads_service.delete_payload_by_resource_id(
             resource_id=payload_id,

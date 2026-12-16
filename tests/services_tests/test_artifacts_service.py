@@ -1,15 +1,18 @@
 import pathlib
 import uuid
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from consortium.framework.event_hooks import EventType
+from consortium.server.database.repository_database import RepositoryDatabase
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
+    BaseDatabaseError,
+)
 from consortium.server.exceptions.object_exceptions.repository_object_exceptions import (
     RepositoryResourceFileSystemError,
 )
 from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
-    RepositoryMetadataFileSystemError,
     ResourceNotFoundError,
 )
 from consortium.server.services.artifacts_service import ArtifactsService
@@ -30,8 +33,13 @@ def repo_dir(tmp_path: pathlib.Path) -> pathlib.Path:
 
 
 @pytest.fixture
-def repo_service(repo_dir: pathlib.Path) -> RepositoryService:
-    return RepositoryService(repository_directory_path=repo_dir)
+def repo_service(
+    repo_dir: pathlib.Path, repository_database: RepositoryDatabase
+) -> RepositoryService:
+    return RepositoryService(
+        repository_directory_path=repo_dir,
+        repository_database=repository_database,
+    )
 
 
 @pytest.fixture
@@ -111,6 +119,7 @@ async def test_create_artifact_records_agent_attribution(
 
 async def test_artifact_filesystem_and_metadata_failures_propagate(
     service: ArtifactsService,
+    repository_database: RepositoryDatabase,
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -121,11 +130,12 @@ async def test_artifact_filesystem_and_metadata_failures_propagate(
 
     artifact = await service.create_artifact_file(content="x", name="x.txt")
 
-    def raise_oserror(*_args, **_kwargs):
-        raise OSError(5, "Input/output error")
-
-    monkeypatch.setattr(pathlib.Path, "open", raise_oserror)
-    with pytest.raises(RepositoryMetadataFileSystemError):
+    monkeypatch.setattr(
+        repository_database,
+        "update_resource_by_resource_id",
+        AsyncMock(side_effect=BaseDatabaseError(message="injected db failure")),
+    )
+    with pytest.raises(BaseDatabaseError):
         await service.update_artifact_by_resource_id(
             resource_id=str(artifact.resource_id), description="updated"
         )

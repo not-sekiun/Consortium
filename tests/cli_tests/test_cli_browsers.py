@@ -1,8 +1,9 @@
+import asyncio
 import json
 import pathlib
 import shutil
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
@@ -16,7 +17,12 @@ from consortium.cli.operations import (
     scaffolding,
 )
 from consortium.cli.ui import extension_browser, repo_browser, widgets
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
+    BaseDatabaseError,
+)
 from consortium.server.services.paths_service import PathsService
+from consortium.server.services.repository_service import RepositoryService
+from tests.cli_tests.conftest import write_server_config
 
 
 @pytest.fixture
@@ -73,36 +79,62 @@ def _project(directory: pathlib.Path, enabled: bool = True) -> pathlib.Path:
 
 @pytest.fixture
 def repository_environment(tmp_path, monkeypatch):
-    context = CLIContext(server_data_directory=tmp_path / "server-data")
-    monkeypatch.setattr(repo, "CLIContext", lambda **_kwargs: context)
-    try:
-        yield context
-    finally:
-        context.close()
+    data = tmp_path / "server-data"
+    data.mkdir(parents=True, exist_ok=True)
+    database_file = tmp_path / "consortium.db"
+    write_server_config(data / "server_config.json", database_file)
+
+    def context_factory(**kwargs):
+        return CLIContext(server_data_directory=data, **kwargs)
+
+    monkeypatch.setattr(repo, "CLIContext", context_factory)
+    return SimpleNamespace(
+        context_factory=context_factory,
+        paths_service=PathsService(server_data_directory=data),
+        database_file=database_file,
+    )
 
 
 @pytest.fixture
 def seeded_repository(repository_environment):
-    service = repository_environment.get_server_services().assets_repository_service
-    root = service.repository_directory_path
-    root.mkdir(parents=True, exist_ok=True)
-    resource = service.create_file(
-        content=b"hello",
-        name="report.txt",
-        description="Browser description",
-        data={"user_account": None, "domain": "example"},
-    )
-    missing = service.create_file(content=b"missing", name="missing.txt")
-    missing.path.unlink()
-    (root / "loose file.txt").write_text("untracked", encoding="utf-8")
+    async def _seed():
+        async with repository_environment.context_factory() as context:
+            services = await context.open_database()
+            service = services.assets_repository_service
+            root = service.repository_directory_path
+            root.mkdir(parents=True, exist_ok=True)
+            resource = await service.create_file(
+                content=b"hello",
+                name="report.txt",
+                description="Browser description",
+                data={"user_account": None, "domain": "example"},
+            )
+            missing = await service.create_file(content=b"missing", name="missing.txt")
+            missing.path.unlink()
+            (root / "loose file.txt").write_text("untracked", encoding="utf-8")
+            return root, resource, missing
+
+    root, resource, missing = asyncio.run(_seed())
     return SimpleNamespace(
-        context=repository_environment,
-        service=service,
+        context_factory=repository_environment.context_factory,
+        paths_service=repository_environment.paths_service,
         root=root,
         key="id:" + str(resource.resource_id),
         resource=resource,
         missing_key="id:" + str(missing.resource_id),
     )
+
+
+def _repository_records(context_factory, repository: str = "assets"):
+    async def _read():
+        async with context_factory() as context:
+            services = await context.open_database()
+            service = getattr(services, f"{repository}_repository_service")
+            return await service._repository_database.get_all_resources(
+                service.repository_name
+            )
+
+    return asyncio.run(_read())
 
 
 def _menus(monkeypatch, events, choices):
@@ -467,9 +499,10 @@ def test_repo_browser_actions_skips_checksum(seeded_repository, ui, monkeypatch)
     monkeypatch.setattr(repositories, "show_repository_entry", spy)
     monkeypatch.setattr(widgets, "select_one", Mock(return_value="back"))
     repo_browser._actions(
-        context=seeded_repository.context,
+        context_factory=seeded_repository.context_factory,
         repository="assets",
         targets=[seeded_repository.key],
+        server_config=None,
     )
     assert spy.call_args.kwargs["include_checksum"] is False
 
@@ -511,10 +544,14 @@ def test_repository_refresh_reads_metadata_and_preserves_state(
     seeded_repository, ui, monkeypatch
 ):
     seeded = seeded_repository
-    service = seeded.service
-    load = Mock(wraps=service.load_repository_metadata)
-    monkeypatch.setattr(service, "load_repository_metadata", load)
     states = []
+
+    async def _create_external():
+        async with seeded.context_factory() as context:
+            services = await context.open_database()
+            service = services.assets_repository_service
+            await service.load_repository_metadata(reconcile=False)
+            await service.create_file(content=b"new", name="external.txt")
 
     def browse(message, items, state):
         states.append(state)
@@ -523,9 +560,7 @@ def test_repository_refresh_reads_metadata_and_preserves_state(
             state.category = "untracked"
             state.search = "external"
             state.selected_ids.add("untracked:loose file.txt")
-            external = type(service)(repository_directory_path=seeded.root)
-            external.load_repository_metadata(reconcile=False)
-            external.create_file(content=b"new", name="external.txt")
+            asyncio.run(_create_external())
             (seeded.root / "external loose.txt").write_text("fresh", encoding="utf-8")
             seeded.resource.path.unlink()
             return "refresh", None
@@ -537,11 +572,20 @@ def test_repository_refresh_reads_metadata_and_preserves_state(
         return "back", None
 
     monkeypatch.setattr(widgets, "run_list_browser", browse)
-    assert (
-        repo_browser.run_repo_browser(context=seeded.context, repository="assets") == 0
-    )
+    with patch.object(
+        RepositoryService,
+        "load_repository_metadata",
+        autospec=True,
+        side_effect=RepositoryService.load_repository_metadata,
+    ) as load:
+        assert (
+            repo_browser.run_repo_browser(
+                context_factory=seeded.context_factory, repository="assets"
+            )
+            == 0
+        )
     assert states[0] is states[1]
-    assert load.call_count == 2
+    assert load.call_count == 3
     assert all(call.kwargs == {"reconcile": False} for call in load.call_args_list)
 
 
@@ -556,11 +600,12 @@ def test_repository_uninitialized_refresh_does_not_create_metadata(
     )
     assert (
         repo_browser.run_repo_browser(
-            context=repository_environment, repository="assets"
+            context_factory=repository_environment.context_factory, repository="assets"
         )
         == 0
     )
     assert not (root / ".repository.json").exists()
+    assert _repository_records(repository_environment.context_factory) == []
     assert browser.call_args.kwargs["items"][0].id == "untracked:loose.txt"
 
 
@@ -569,23 +614,34 @@ def test_repository_corruption_isolated_in_overview(
 ):
     root = repository_environment.paths_service.server_data_directory
     (root / "assets").mkdir(parents=True)
-    metadata = root / "assets" / ".repository.json"
-    metadata.write_text("corrupt", encoding="utf-8")
     (root / "payloads").mkdir()
     (root / "payloads" / "loose.txt").write_text("hello", encoding="utf-8")
+
+    real_load = RepositoryService.load_repository_metadata
+
+    async def fail_assets(self, reconcile=True):
+        if self.repository_name == "assets":
+            raise BaseDatabaseError("corrupt assets metadata")
+        await real_load(self, reconcile=reconcile)
+
+    monkeypatch.setattr(RepositoryService, "load_repository_metadata", fail_assets)
     browser, menu = _menus(
         monkeypatch=monkeypatch,
         events=[("back", None)],
         choices=["assets", "payloads", "quit"],
     )
-    assert repo_browser.run_repo_browser(context=repository_environment) == 0
+    assert (
+        repo_browser.run_repo_browser(
+            context_factory=repository_environment.context_factory
+        )
+        == 0
+    )
     options = dict(menu.call_args_list[0].kwargs["options"])
     assert "[error]" in options["assets"]
     assert "0 tracked" in options["artifacts"]
     assert "1 untracked" in options["payloads"]
     assert browser.call_count == 1
     assert "assets" in capsys.readouterr().err
-    assert metadata.read_text(encoding="utf-8") == "corrupt"
 
 
 @pytest.mark.parametrize("action", ["open", "export", "delete"])
@@ -595,8 +651,6 @@ def test_repository_details_real_operations(
     seeded_repository, tmp_path, ui, monkeypatch, capsys, action, untracked, event
 ):
     seeded = seeded_repository
-    load = Mock(wraps=seeded.service.load_repository_metadata)
-    monkeypatch.setattr(seeded.service, "load_repository_metadata", load)
     key = "untracked:loose file.txt" if untracked else seeded.key
     source = seeded.root / "loose file.txt" if untracked else seeded.resource.path
     operation_name = {
@@ -620,9 +674,18 @@ def test_repository_details_real_operations(
         events=[(event, key), ("back", None)],
         choices=[action],
     )
-    assert (
-        repo_browser.run_repo_browser(context=seeded.context, repository="assets") == 0
-    )
+    with patch.object(
+        RepositoryService,
+        "load_repository_metadata",
+        autospec=True,
+        side_effect=RepositoryService.load_repository_metadata,
+    ) as load:
+        assert (
+            repo_browser.run_repo_browser(
+                context_factory=seeded.context_factory, repository="assets"
+            )
+            == 0
+        )
     assert operation.called
     assert load.call_count >= 3
     assert all(call.kwargs == {"reconcile": False} for call in load.call_args_list)
@@ -681,7 +744,10 @@ def test_repository_mixed_batch_delete(seeded_repository, ui, monkeypatch, capsy
     monkeypatch.setattr(widgets, "run_list_browser", browse)
     monkeypatch.setattr(widgets, "select_one", Mock(return_value="delete"))
     assert (
-        repo_browser.run_repo_browser(context=seeded.context, repository="assets") == 0
+        repo_browser.run_repo_browser(
+            context_factory=seeded.context_factory, repository="assets"
+        )
+        == 0
     )
     assert not seeded.resource.path.exists()
     assert not (seeded.root / "loose file.txt").exists()
@@ -708,11 +774,14 @@ def test_repository_clear_actions(
         choices=["clear-all" if include_untracked else "clear"],
     )
     assert (
-        repo_browser.run_repo_browser(context=seeded.context, repository="assets") == 0
+        repo_browser.run_repo_browser(
+            context_factory=seeded.context_factory, repository="assets"
+        )
+        == 0
     )
-    plan.assert_called_once_with(
-        context=seeded.context, repository="assets", include_untracked=include_untracked
-    )
+    plan.assert_called_once()
+    assert plan.call_args.kwargs["repository"] == "assets"
+    assert plan.call_args.kwargs["include_untracked"] is include_untracked
     assert not seeded.resource.path.exists()
     assert (seeded.root / "loose file.txt").exists() is (not include_untracked)
     assert "1 tracked, 1 missing" in ui.call_args.kwargs["message"]
@@ -743,7 +812,10 @@ def test_repository_disappearing_target(
 
     monkeypatch.setattr(widgets, "run_list_browser", browse)
     assert (
-        repo_browser.run_repo_browser(context=seeded.context, repository="assets") == 0
+        repo_browser.run_repo_browser(
+            context_factory=seeded.context_factory, repository="assets"
+        )
+        == 0
     )
     assert "does not exist" in capsys.readouterr().err
 
@@ -753,7 +825,7 @@ def test_repository_exit(repository_environment, ui, monkeypatch, event, expecte
     _menus(monkeypatch=monkeypatch, events=[(event, None)], choices=[])
     assert (
         repo_browser.run_repo_browser(
-            context=repository_environment, repository="assets"
+            context_factory=repository_environment.context_factory, repository="assets"
         )
         == expected
     )
@@ -761,7 +833,12 @@ def test_repository_exit(repository_environment, ui, monkeypatch, event, expecte
 
 def test_repository_overview_cancel(repository_environment, ui, monkeypatch):
     _menus(monkeypatch=monkeypatch, events=[], choices=[None])
-    assert repo_browser.run_repo_browser(context=repository_environment) == 130
+    assert (
+        repo_browser.run_repo_browser(
+            context_factory=repository_environment.context_factory
+        )
+        == 130
+    )
 
 
 @pytest.mark.parametrize("answer", [False, None])
@@ -802,13 +879,16 @@ def test_repository_danger_actions_require_explicit_confirmation(
         events=[("actions", seeded.key), ("back", None)],
         choices=[action],
     )
-    metadata_before = (seeded.root / ".repository.json").read_bytes()
+    metadata_before = _repository_records(seeded.context_factory)
     assert (
-        repo_browser.run_repo_browser(context=seeded.context, repository="assets") == 0
+        repo_browser.run_repo_browser(
+            context_factory=seeded.context_factory, repository="assets"
+        )
+        == 0
     )
     assert seeded.resource.path.exists()
     assert (seeded.root / "loose file.txt").exists()
-    assert (seeded.root / ".repository.json").read_bytes() == metadata_before
+    assert _repository_records(seeded.context_factory) == metadata_before
     assert (export / "report.txt").read_text(encoding="utf-8") == "keep existing"
     assert "Tip:" not in capsys.readouterr().out
     assert (
@@ -827,7 +907,10 @@ def test_repository_missing_entry_has_only_delete_and_back(
         choices=["back"],
     )
     assert (
-        repo_browser.run_repo_browser(context=seeded.context, repository="assets") == 0
+        repo_browser.run_repo_browser(
+            context_factory=seeded.context_factory, repository="assets"
+        )
+        == 0
     )
     assert menu.call_args.kwargs["options"] == [("delete", "Delete"), ("back", "Back")]
     assert "Status: missing" in capsys.readouterr().out
@@ -850,7 +933,12 @@ def test_repository_overview_refreshes_counts(repository_environment, ui, monkey
         return "quit"
 
     monkeypatch.setattr(widgets, "select_one", select)
-    assert repo_browser.run_repo_browser(context=repository_environment) == 0
+    assert (
+        repo_browser.run_repo_browser(
+            context_factory=repository_environment.context_factory
+        )
+        == 0
+    )
     assert calls == 2
 
 
@@ -859,14 +947,20 @@ def test_repository_direct_browse_handles_new_corruption(
 ):
     seeded = seeded_repository
 
+    async def fail_load(self, reconcile=True):
+        raise BaseDatabaseError("corrupt metadata")
+
     def browse(message, items, state):
-        (seeded.root / ".repository.json").write_text("corrupt", encoding="utf-8")
+        monkeypatch.setattr(RepositoryService, "load_repository_metadata", fail_load)
         return "refresh", None
 
     browser = Mock(side_effect=browse)
     monkeypatch.setattr(widgets, "run_list_browser", browser)
     assert (
-        repo_browser.run_repo_browser(context=seeded.context, repository="assets") == 1
+        repo_browser.run_repo_browser(
+            context_factory=seeded.context_factory, repository="assets"
+        )
+        == 1
     )
     browser.assert_called_once()
     assert "assets" in capsys.readouterr().err
@@ -884,7 +978,7 @@ def test_browser_exit_keys_with_pipe_input(
     # Empty lists exercise exit keys without constructing repository services.
     if group == "repo":
         monkeypatch.setattr(
-            repositories, "list_repository_entries", Mock(return_value=[])
+            repositories, "list_repository_entries", AsyncMock(return_value=[])
         )
         with (
             create_pipe_input() as pipe,
@@ -893,7 +987,7 @@ def test_browser_exit_keys_with_pipe_input(
             pipe.send_text(keys)
             assert (
                 repo_browser.run_repo_browser(
-                    context=extension_environment.context, repository="assets"
+                    context_factory=lambda: CLIContext(), repository="assets"
                 )
                 == expected
             )

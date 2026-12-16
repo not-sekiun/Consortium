@@ -3,19 +3,19 @@ import pathlib
 import zipfile
 from dataclasses import dataclass
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from consortium.framework.agents.base_agent_template import BaseAgentTemplate
 from consortium.framework.event_hooks import EventType
+from consortium.server.database.repository_database import RepositoryDatabase
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
+    BaseDatabaseError,
+)
 from consortium.server.exceptions.service_exceptions.agent_templates_service_exceptions import (
     AgentTemplateLabelNotFoundError,
 )
-from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
-    RepositoryMetadataFileSystemError,
-)
-from consortium.server.services import repository_service as repository_module
 from consortium.server.services.agent_templates_service import AgentTemplatesService
 from consortium.server.services.artifacts_service import ArtifactsService
 from consortium.server.services.assets_service import AssetsService
@@ -107,11 +107,16 @@ def _payloads(repo: RepositoryService, events: RecordingEventsService):
 
 
 @pytest.fixture(params=[_assets, _artifacts, _payloads], ids=lambda f: f.__name__[1:])
-def resources(request, tmp_path: pathlib.Path) -> _ResourceService:
+def resources(
+    request, tmp_path: pathlib.Path, repository_database: RepositoryDatabase
+) -> _ResourceService:
     repo_dir = tmp_path / "repository"
     repo_dir.mkdir()
     return request.param(
-        RepositoryService(repository_directory_path=repo_dir),
+        RepositoryService(
+            repository_directory_path=repo_dir,
+            repository_database=repository_database,
+        ),
         RecordingEventsService(),
     )
 
@@ -176,6 +181,7 @@ async def test_create_and_add_register_the_resource_and_emit_created_event(
 @pytest.mark.parametrize("operation", _OPERATIONS)
 async def test_failed_placement_emits_no_event_and_keeps_source_and_reservation(
     resources: _ResourceService,
+    repository_database: RepositoryDatabase,
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
     operation: str,
@@ -184,12 +190,13 @@ async def test_failed_placement_emits_no_event_and_keeps_source_and_reservation(
     verb, shape, kwargs = _operation_kwargs(operation, source)
     reserved = resources.service.reserve_resource_id()
 
-    def fail_write(*_args, **_kwargs):
-        raise OSError("injected write failure")
-
     with monkeypatch.context() as patched:
-        patched.setattr(repository_module, "atomic_write_bytes", fail_write)
-        with pytest.raises(RepositoryMetadataFileSystemError):
+        patched.setattr(
+            repository_database,
+            "create_resource",
+            AsyncMock(side_effect=BaseDatabaseError(message="injected db failure")),
+        )
+        with pytest.raises(BaseDatabaseError):
             await resources.method(verb, shape)(
                 **resources.extra_kwargs, resource_id=reserved, **kwargs
             )

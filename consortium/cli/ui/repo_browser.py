@@ -1,6 +1,8 @@
+import asyncio
 import json
 import pathlib
 import shlex
+from collections.abc import Awaitable, Callable
 from typing import TypedDict
 
 from rich.filesize import decimal
@@ -20,6 +22,23 @@ from consortium.cli.output import (
 )
 from consortium.cli.ui import widgets
 from consortium.cli.ui.theme import repository_status_badge
+
+type ContextFactory = Callable[[], CLIContext]
+
+
+def _run[T](
+    context_factory: ContextFactory, operation: Callable[[CLIContext], Awaitable[T]]
+) -> T:
+    """Runs one operation on a fresh context, closing the database before returning.
+
+    No database connection or session survives into the next interactive prompt.
+    """
+
+    async def main() -> T:
+        async with context_factory() as context:
+            return await operation(context)
+
+    return asyncio.run(main())
 
 
 def _size(size: int | None) -> str:
@@ -52,8 +71,9 @@ def _selector_arguments(key: str) -> list[str]:
     return [value] if kind == "id" else ["--untracked", value]
 
 
-def _tip(arguments: list[str]) -> None:
-    print("Tip: " + shlex.join(["consortium", "repo", *arguments]))
+def _tip(arguments: list[str], server_config: str | None = None) -> None:
+    config_args = ["-s", server_config] if server_config is not None else []
+    print("Tip: " + shlex.join(["consortium", "repo", *arguments, *config_args]))
 
 
 def _batch_summary(
@@ -64,7 +84,12 @@ def _batch_summary(
         print_error(message=f"{failure.identifier}: {failure.error}")
 
 
-def _delete(context: CLIContext, repository: str, targets: list[str]) -> None:
+def _delete(
+    context_factory: ContextFactory,
+    repository: str,
+    targets: list[str],
+    server_config: str | None,
+) -> None:
     if (
         widgets.confirm(
             message=f"Delete from {repository}: " + ", ".join(targets) + "?",
@@ -81,40 +106,64 @@ def _delete(context: CLIContext, repository: str, targets: list[str]) -> None:
         if not resource_ids and not untracked_paths:
             continue
         try:
-            result = repositories.delete_repository_entries(
-                context=context,
-                repository=repository,
-                resource_ids=resource_ids,
-                untracked_paths=untracked_paths,
+            result = _run(
+                context_factory,
+                lambda context, rids=resource_ids, upaths=untracked_paths: (
+                    repositories.delete_repository_entries(
+                        context=context,
+                        repository=repository,
+                        resource_ids=rids,
+                        untracked_paths=upaths,
+                    )
+                ),
             )
             _batch_summary(result=result)
             hint = ["delete", repository, *resource_ids]
             for path in untracked_paths:
                 hint.extend(["--untracked", path])
-            _tip(arguments=[*hint, "--yes"])
+            _tip(arguments=[*hint, "--yes"], server_config=server_config)
         except CLIError as error:
             print_error(message=str(error))
 
 
-def _open(context: CLIContext, repository: str, key: str) -> None:
-    result = repositories.open_repository_entry(
-        context=context, repository=repository, **_selector(key=key)
+def _open(
+    context_factory: ContextFactory,
+    repository: str,
+    key: str,
+    server_config: str | None,
+) -> None:
+    result = _run(
+        context_factory,
+        lambda context: repositories.open_repository_entry(
+            context=context, repository=repository, **_selector(key=key)
+        ),
     )
     print(f"Opened a copy at {result.exported_path}")
-    _tip(arguments=["open", repository, *_selector_arguments(key=key)])
+    _tip(
+        arguments=["open", repository, *_selector_arguments(key=key)],
+        server_config=server_config,
+    )
 
 
-def _export(context: CLIContext, repository: str, key: str) -> None:
+def _export(
+    context_factory: ContextFactory,
+    repository: str,
+    key: str,
+    server_config: str | None,
+) -> None:
     destination = widgets.prompt_text(message="Destination directory", default=".")
     if destination is None:
         return
     overwrite = False
     try:
-        result = repositories.export_repository_entry(
-            context=context,
-            repository=repository,
-            destination_directory=pathlib.Path(destination),
-            **_selector(key=key),
+        result = _run(
+            context_factory,
+            lambda context: repositories.export_repository_entry(
+                context=context,
+                repository=repository,
+                destination_directory=pathlib.Path(destination),
+                **_selector(key=key),
+            ),
         )
     except CLIOperationError as error:
         if not str(error).startswith("Destination already exists:"):
@@ -125,12 +174,15 @@ def _export(context: CLIContext, repository: str, key: str) -> None:
         ):
             return
         overwrite = True
-        result = repositories.export_repository_entry(
-            context=context,
-            repository=repository,
-            destination_directory=pathlib.Path(destination),
-            **_selector(key=key),
-            overwrite=True,
+        result = _run(
+            context_factory,
+            lambda context: repositories.export_repository_entry(
+                context=context,
+                repository=repository,
+                destination_directory=pathlib.Path(destination),
+                **_selector(key=key),
+                overwrite=True,
+            ),
         )
     print(f"Exported {result.source} to {result.destination}")
     _tip(
@@ -141,13 +193,22 @@ def _export(context: CLIContext, repository: str, key: str) -> None:
             "--to",
             destination,
             *(["--overwrite"] if overwrite else []),
-        ]
+        ],
+        server_config=server_config,
     )
 
 
-def _clear(context: CLIContext, repository: str, include_untracked: bool) -> None:
-    plan = repositories.plan_clear_repository(
-        context=context, repository=repository, include_untracked=include_untracked
+def _clear(
+    context_factory: ContextFactory,
+    repository: str,
+    include_untracked: bool,
+    server_config: str | None,
+) -> None:
+    plan = _run(
+        context_factory,
+        lambda context: repositories.plan_clear_repository(
+            context=context, repository=repository, include_untracked=include_untracked
+        ),
     )
     if (
         widgets.confirm(
@@ -159,8 +220,11 @@ def _clear(context: CLIContext, repository: str, include_untracked: bool) -> Non
         is not True
     ):
         return
-    result = repositories.clear_repository(
-        context=context, repository=repository, include_untracked=include_untracked
+    result = _run(
+        context_factory,
+        lambda context: repositories.clear_repository(
+            context=context, repository=repository, include_untracked=include_untracked
+        ),
     )
     _batch_summary(result=result)
     _tip(
@@ -169,7 +233,8 @@ def _clear(context: CLIContext, repository: str, include_untracked: bool) -> Non
             repository,
             *(["--include-untracked"] if include_untracked else []),
             "--yes",
-        ]
+        ],
+        server_config=server_config,
     )
 
 
@@ -187,9 +252,17 @@ def _entry_options(
     return options
 
 
-def _details(context: CLIContext, repository: str, key: str) -> None:
-    entry = repositories.show_repository_entry(
-        context=context, repository=repository, **_selector(key=key)
+def _details(
+    context_factory: ContextFactory,
+    repository: str,
+    key: str,
+    server_config: str | None,
+) -> None:
+    entry = _run(
+        context_factory,
+        lambda context: repositories.show_repository_entry(
+            context=context, repository=repository, **_selector(key=key)
+        ),
     )
     lines = [
         f"ID: {entry.resource_id or 'untracked'}",
@@ -210,23 +283,46 @@ def _details(context: CLIContext, repository: str, key: str) -> None:
         options=[*_entry_options(entry=entry), ("delete", "Delete"), ("back", "Back")],
     )
     if action == "open":
-        _open(context=context, repository=repository, key=key)
+        _open(
+            context_factory=context_factory,
+            repository=repository,
+            key=key,
+            server_config=server_config,
+        )
     elif action == "export":
-        _export(context=context, repository=repository, key=key)
+        _export(
+            context_factory=context_factory,
+            repository=repository,
+            key=key,
+            server_config=server_config,
+        )
     elif action == "delete":
-        _delete(context=context, repository=repository, targets=[key])
+        _delete(
+            context_factory=context_factory,
+            repository=repository,
+            targets=[key],
+            server_config=server_config,
+        )
 
 
-def _actions(context: CLIContext, repository: str, targets: list[str]) -> None:
+def _actions(
+    context_factory: ContextFactory,
+    repository: str,
+    targets: list[str],
+    server_config: str | None,
+) -> None:
     options = []
     if targets:
         options.append(("delete", "Delete selected"))
     if len(targets) == 1:
-        entry = repositories.show_repository_entry(
-            context=context,
-            repository=repository,
-            **_selector(key=targets[0]),
-            include_checksum=False,
+        entry = _run(
+            context_factory,
+            lambda context: repositories.show_repository_entry(
+                context=context,
+                repository=repository,
+                **_selector(key=targets[0]),
+                include_checksum=False,
+            ),
         )
         options.extend(_entry_options(entry=entry))
     options.extend(
@@ -238,25 +334,48 @@ def _actions(context: CLIContext, repository: str, targets: list[str]) -> None:
     )
     action = widgets.select_one(message=f"{repository} actions", options=options)
     if action == "delete":
-        _delete(context=context, repository=repository, targets=targets)
+        _delete(
+            context_factory=context_factory,
+            repository=repository,
+            targets=targets,
+            server_config=server_config,
+        )
     elif action == "open":
-        _open(context=context, repository=repository, key=targets[0])
+        _open(
+            context_factory=context_factory,
+            repository=repository,
+            key=targets[0],
+            server_config=server_config,
+        )
     elif action == "export":
-        _export(context=context, repository=repository, key=targets[0])
+        _export(
+            context_factory=context_factory,
+            repository=repository,
+            key=targets[0],
+            server_config=server_config,
+        )
     elif action in ("clear", "clear-all"):
         _clear(
-            context=context,
+            context_factory=context_factory,
             repository=repository,
             include_untracked=action == "clear-all",
+            server_config=server_config,
         )
 
 
-def _resources(context: CLIContext, repository: str) -> int:
+def _resources(
+    context_factory: ContextFactory,
+    repository: str,
+    server_config: str | None,
+) -> int:
     state = widgets.BrowserState()
     while True:
         try:
-            entries = repositories.list_repository_entries(
-                context=context, repository=repository
+            entries = _run(
+                context_factory,
+                lambda context: repositories.list_repository_entries(
+                    context=context, repository=repository
+                ),
             )
         except CLIOperationError as error:
             print_error(message=f"{repository}: {error}")
@@ -281,30 +400,53 @@ def _resources(context: CLIContext, repository: str) -> int:
             return EXIT_CANCELLED
         try:
             if action == "open" and cursor_id is not None:
-                _details(context=context, repository=repository, key=cursor_id)
+                _details(
+                    context_factory=context_factory,
+                    repository=repository,
+                    key=cursor_id,
+                    server_config=server_config,
+                )
             elif action == "actions":
                 visible_ids = {item.id for item in state.filtered_items(items=items)}
                 targets = sorted(state.selected_ids & visible_ids) or (
                     [cursor_id] if cursor_id is not None else []
                 )
-                _actions(context=context, repository=repository, targets=targets)
+                _actions(
+                    context_factory=context_factory,
+                    repository=repository,
+                    targets=targets,
+                    server_config=server_config,
+                )
                 state.selected_ids.clear()
         except CLIError as error:
             print_error(message=str(error))
 
 
-def run_repo_browser(context: CLIContext, repository: str | None = None) -> int:
+def run_repo_browser(
+    context_factory: ContextFactory,
+    repository: str | None = None,
+    server_config: str | None = None,
+) -> int:
     widgets.require_interactive_tty(
         direct_command_hint="Use direct commands such as 'consortium repo list'."
     )
     if repository is not None:
-        return _resources(context=context, repository=repository)
+        return _resources(
+            context_factory=context_factory,
+            repository=repository,
+            server_config=server_config,
+        )
     while True:
         options = []
         for name in repositories.REPOSITORY_NAMES:
             try:
-                entries = repositories.list_repository_entries(
-                    context=context, repository=name
+                entries = _run(
+                    context_factory,
+                    lambda context, repo_name=name: (
+                        repositories.list_repository_entries(
+                            context=context, repository=repo_name
+                        )
+                    ),
                 )
                 label = (
                     f"{name}: {sum(entry.status == 'tracked' for entry in entries)} tracked, "
@@ -324,6 +466,10 @@ def run_repo_browser(context: CLIContext, repository: str | None = None) -> int:
             return EXIT_OK
         if choice == "refresh":
             continue
-        result = _resources(context=context, repository=choice)
+        result = _resources(
+            context_factory=context_factory,
+            repository=choice,
+            server_config=server_config,
+        )
         if result == EXIT_CANCELLED:
             return result

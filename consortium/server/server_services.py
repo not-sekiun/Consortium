@@ -1,6 +1,7 @@
 import pathlib
 from dataclasses import dataclass
 
+from consortium.server.database.repository_database import RepositoryDatabase
 from consortium.server.database.roles_database import RolesDatabase
 from consortium.server.database.user_accounts_database import UserAccountsDatabase
 from consortium.server.models.logging_models import LoggingConfigModel
@@ -283,8 +284,13 @@ def build_server_services(
         events_service=events_service,
         task_runtime_service=task_runtime_service,
     )
+    repository_database = RepositoryDatabase(
+        session_factory=database_service.session_factory
+    )
     payloads_repository_service = RepositoryService(
         repository_directory_path=paths_service.payloads_directory,
+        repository_database=repository_database,
+        repository_name="payloads",
         data_model=PersistentPayloadDataModel,
     )
     payloads_service = PayloadsService(
@@ -303,6 +309,8 @@ def build_server_services(
     )
     assets_repository_service = RepositoryService(
         repository_directory_path=paths_service.assets_directory,
+        repository_database=repository_database,
+        repository_name="assets",
         data_model=PersistentAssetDataModel,
     )
     assets_service = AssetsService(
@@ -312,6 +320,8 @@ def build_server_services(
     )
     artifacts_repository_service = RepositoryService(
         repository_directory_path=paths_service.artifacts_directory,
+        repository_database=repository_database,
+        repository_name="artifacts",
         data_model=PersistentArtifactDataModel,
     )
     artifacts_service = ArtifactsService(
