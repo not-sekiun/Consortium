@@ -1,12 +1,11 @@
 import uuid
-from contextlib import AbstractAsyncContextManager
 
 from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
 from consortium.server.database.database_models import RoleDBModel, UserAccountDBModel
-from consortium.server.database.sessions import read_only_session, transaction_session
+from consortium.server.database.sessions import BaseDatabase
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     DatabaseReferenceNotFoundError,
 )
@@ -41,29 +40,14 @@ async def _require_role(session: AsyncSession, role_id: str | uuid.UUID) -> uuid
     return role.role_id
 
 
-class UserAccountsDatabase:
-    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
-        self._session_factory = session_factory
-
-    def _read_only_session(
-        self, action: str
-    ) -> AbstractAsyncContextManager[AsyncSession]:
-        return read_only_session(session_factory=self._session_factory, action=action)
-
-    def _transaction_session(
-        self, action: str
-    ) -> AbstractAsyncContextManager[AsyncSession]:
-        return transaction_session(session_factory=self._session_factory, action=action)
-
+class UserAccountsDatabase(BaseDatabase):
     async def create_user_account(
         self,
         username: str,
         password_hash: str,
         role_id: str | uuid.UUID,
     ) -> UserAccount:
-        async with self._transaction_session(
-            action="create the user account"
-        ) as session:
+        async with self._session(action="create the user account") as session:
             account = UserAccountDBModel(
                 username=username,
                 password_hash=password_hash,
@@ -75,7 +59,7 @@ class UserAccountsDatabase:
             return account.to_domain_model()
 
     async def get_all_user_accounts(self) -> list[UserAccount]:
-        async with self._read_only_session(action="get all user accounts") as session:
+        async with self._session(action="get all user accounts") as session:
             result = await session.scalars(select(UserAccountDBModel))
             return [row.to_domain_model() for row in result.all()]
 
@@ -87,16 +71,12 @@ class UserAccountsDatabase:
         if user_account_id is None:
             return None
 
-        async with self._read_only_session(
-            action="get the user account by ID"
-        ) as session:
+        async with self._session(action="get the user account by ID") as session:
             result = await session.get(UserAccountDBModel, user_account_id)
             return result.to_domain_model() if result else None
 
     async def get_user_account_by_username(self, username: str) -> UserAccount | None:
-        async with self._read_only_session(
-            action="get the user account by username"
-        ) as session:
+        async with self._session(action="get the user account by username") as session:
             result = (
                 await session.scalars(
                     select(UserAccountDBModel).where(
@@ -118,9 +98,7 @@ class UserAccountsDatabase:
             return None
 
         try:
-            async with self._transaction_session(
-                action="update the user account"
-            ) as session:
+            async with self._session(action="update the user account") as session:
                 account = await session.get(UserAccountDBModel, user_account_id)
                 if account is None:
                     return None
@@ -146,9 +124,7 @@ class UserAccountsDatabase:
         if user_account_id is None:
             return False
 
-        async with self._transaction_session(
-            action="delete the user account"
-        ) as session:
+        async with self._session(action="delete the user account") as session:
             result = await session.execute(
                 delete(UserAccountDBModel).where(
                     UserAccountDBModel.user_account_id == user_account_id

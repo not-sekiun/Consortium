@@ -2,16 +2,14 @@ import copy
 import json
 import uuid
 from collections.abc import Iterable
-from contextlib import AbstractAsyncContextManager
 from typing import Any, cast
 
 from pydantic import JsonValue
 from sqlalchemy import CursorResult, delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
 from consortium.server.database.database_models import RepositoryResourceDBModel
-from consortium.server.database.sessions import read_only_session, transaction_session
+from consortium.server.database.sessions import BaseDatabase
 from consortium.server.models.repository_models import RepositoryName
 from consortium.server.objects.repository_objects import RepositoryResourceRecord
 
@@ -22,25 +20,12 @@ def _require_json_serializable(data: dict[str, JsonValue]) -> None:
     json.dumps(data)
 
 
-class RepositoryDatabase:
+class RepositoryDatabase(BaseDatabase):
     """SQL persistence port for repository resource metadata.
 
     Stores metadata for every repository (assets, artifacts, payloads, ...) in the
     shared `repository_resources` table partitioned by `repository`.
     """
-
-    def __init__(self, session_factory: Any) -> None:
-        self._session_factory = session_factory
-
-    def _read_only_session(
-        self, action: str
-    ) -> AbstractAsyncContextManager[AsyncSession]:
-        return read_only_session(session_factory=self._session_factory, action=action)
-
-    def _transaction_session(
-        self, action: str
-    ) -> AbstractAsyncContextManager[AsyncSession]:
-        return transaction_session(session_factory=self._session_factory, action=action)
 
     async def get_all_resources(
         self, repository: RepositoryName
@@ -53,18 +38,14 @@ class RepositoryDatabase:
                 RepositoryResourceDBModel.resource_id,
             )
         )
-        async with self._read_only_session(
-            action="get all repository resources"
-        ) as session:
+        async with self._session(action="get all repository resources") as session:
             result = await session.scalars(statement)
             return [row.to_record() for row in result.all()]
 
     async def get_resource_by_resource_id(
         self, repository: RepositoryName, resource_id: uuid.UUID
     ) -> RepositoryResourceRecord | None:
-        async with self._read_only_session(
-            action="get the repository resource by ID"
-        ) as session:
+        async with self._session(action="get the repository resource by ID") as session:
             row = await session.get(
                 RepositoryResourceDBModel, (repository, resource_id)
             )
@@ -74,9 +55,7 @@ class RepositoryDatabase:
         self, repository: RepositoryName, record: RepositoryResourceRecord
     ) -> RepositoryResourceRecord:
         _require_json_serializable(record.data)
-        async with self._transaction_session(
-            action="create the repository resource"
-        ) as session:
+        async with self._session(action="create the repository resource") as session:
             row = RepositoryResourceDBModel.from_record(
                 repository=repository, record=record
             )
@@ -96,7 +75,7 @@ class RepositoryDatabase:
         if data is not None:
             _require_json_serializable(data)
         try:
-            async with self._transaction_session(
+            async with self._session(
                 action="update the repository resource"
             ) as session:
                 row = await session.get(
@@ -118,9 +97,7 @@ class RepositoryDatabase:
     async def delete_resource_by_resource_id(
         self, repository: RepositoryName, resource_id: uuid.UUID
     ) -> bool:
-        async with self._transaction_session(
-            action="delete the repository resource"
-        ) as session:
+        async with self._session(action="delete the repository resource") as session:
             result = cast(
                 CursorResult[Any],
                 await session.execute(
@@ -138,7 +115,7 @@ class RepositoryDatabase:
         ids = list(resource_ids)
         if not ids:
             return 0
-        async with self._transaction_session(
+        async with self._session(
             action="delete reconciled repository resources"
         ) as session:
             result = cast(
