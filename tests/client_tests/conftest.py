@@ -157,6 +157,9 @@ def plain_client_console():
         color_system=None,
         no_color=True,
         legacy_windows=False,
+        # Never fold lines: long temporary paths would otherwise be split at
+        # arbitrary characters and break substring assertions.
+        soft_wrap=True,
     )
     _rebind_client_console(original, plain)
     try:

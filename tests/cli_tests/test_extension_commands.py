@@ -333,7 +333,10 @@ def test_enable_disable_batch_idempotence_and_dry_run(extension_root, capsys):
     # Only the flag changes, and the rewrite leaves no temporary file behind.
     assert manifest(directory) == {**original, "enabled": True}
     assert (directory / "manifest.json").read_bytes().endswith(b"\n")
-    assert [path.name for path in directory.iterdir()] == ["entry.py", "manifest.json"]
+    assert sorted(path.name for path in directory.iterdir()) == [
+        "entry.py",
+        "manifest.json",
+    ]
 
     code, result = invoke(capsys=capsys, arguments=["enable", "one"])
     assert code == 0 and not result["result"]["successes"][0]["changed"]
@@ -663,7 +666,9 @@ def test_create_destination_override_refuses_an_existing_destination(
         arguments=["create", "plugin", "Taken", "--destination", "mine/taken"],
     )
     assert code == 1 and result["ok"] is False
-    assert [path.name for path in (extension_root / "mine" / "taken").iterdir()] == [
+    assert sorted(
+        path.name for path in (extension_root / "mine" / "taken").iterdir()
+    ) == [
         "entry.py",
         "manifest.json",
     ]
