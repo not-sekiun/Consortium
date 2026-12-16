@@ -157,6 +157,9 @@ def _add_config_override_options(parser: argparse.ArgumentParser) -> None:
 def handle(arguments: argparse.Namespace) -> int:
     from consortium.server import start_server
 
+    # A password given on the command line is checked before the sync, which can
+    # install packages and restart the server; one read from standard input after.
+    _check_admin_password_length(password=arguments.admin_password)
     start_server.sync_extension_dependencies()
     # With --reload, the server subprocess parses these same arguments and reads the
     # password itself.
