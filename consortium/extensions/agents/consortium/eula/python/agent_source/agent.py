@@ -5,6 +5,7 @@ import json
 import locale
 import logging  # DEBUG
 import os
+import stat
 import platform
 import random
 import shutil
@@ -17,6 +18,7 @@ import urllib.request
 import uuid
 import zlib
 from email import policy
+from datetime import datetime, timezone
 
 REMOTE_HOST = "127.0.0.1"
 REMOTE_PORT = 1337
@@ -464,7 +466,22 @@ def ls_capability(context):
         path = os.path.expandvars(path)
 
     try:
-        entries = os.listdir(path)
+        entries = []
+        with os.scandir(path) as dir_entry_iter:
+            for entry in dir_entry_iter:
+                st = entry.stat(follow_symlinks=False)
+                entries.append(
+                    {
+                        "name": entry.name,
+                        "is_dir": entry.is_dir(follow_symlinks=False),
+                        "is_symlink": entry.is_symlink(),
+                        "size": st.st_size,
+                        "mod_time": datetime.fromtimestamp(
+                            st.st_mtime, tz=timezone.utc
+                        ).isoformat(),
+                        "mode": stat.filemode(st.st_mode),
+                    }
+                )
     except (FileNotFoundError, PermissionError, NotADirectoryError) as exc:
         context.connection.post_task_message_to_listener(
             task_id=context.task_id,
@@ -476,7 +493,8 @@ def ls_capability(context):
     context.connection.post_task_message_to_listener(
         task_id=context.task_id,
         success=True,
-        message=f"Contents of directory '{path}': {entries}",
+        message=f"Successfully listed directory '{path}'",
+        data=entries,
     )
 
 
