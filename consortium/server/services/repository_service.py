@@ -622,7 +622,7 @@ class RepositoryService:
         """
         async with self._lock:
             resource_id_str = normalize_uuid(resource_id)
-            resource = self._get_resource_by_resource_id_locked(resource_id_str)
+            resource = self.get_resource_by_resource_id(resource_id_str)
 
             updated, cancelled = await _await_uninterruptible(
                 self._repository_database.update_resource_by_resource_id(
@@ -672,7 +672,7 @@ class RepositoryService:
         """
         async with self._lock:
             resource_id_str = normalize_uuid(resource_id)
-            resource = self._get_resource_by_resource_id_locked(resource_id_str)
+            resource = self.get_resource_by_resource_id(resource_id_str)
 
             # Missing bytes already satisfy deletion; remove their stale record too.
             cancelled: asyncio.CancelledError | None = None
@@ -743,14 +743,7 @@ class RepositoryService:
             ResourceNotFoundError: If no resource with the given ID exists.
         """
         resource_id_str = normalize_uuid(resource_id)
-        return self._get_resource_by_resource_id_locked(resource_id_str)
-
-    def _get_resource_by_resource_id_locked(
-        self, resource_id: str
-    ) -> RepositoryFile | RepositoryDirectory:
         try:
-            return self._resources[resource_id]
+            return self._resources[resource_id_str]
         except KeyError:
-            raise ResourceNotFoundError(
-                resource_id=resource_id,
-            ) from None
+            raise ResourceNotFoundError(resource_id=resource_id_str) from None
