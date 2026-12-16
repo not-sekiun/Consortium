@@ -1,6 +1,6 @@
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
-from typing import Any
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from typing import Protocol
 
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,33 +12,44 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
 )
 
 
-# `session_factory` provides the `async_sessionmaker` interface: called to open a
-# session, and `.begin()` to open a transactional one.
-@asynccontextmanager
-async def read_only_session(
-    session_factory: Any, action: str
-) -> AsyncGenerator[AsyncSession]:
-    try:
-        async with session_factory() as session:
-            yield session
-    except SQLAlchemyError as exc:
-        raise BaseDatabaseError(message=f"Failed to {action}.") from exc
+class SessionFactory(Protocol):
+    """What a database needs from its session source.
+
+    Matched by `async_sessionmaker` and by the database service's session factory
+    handle, which is bound to the engine only while the database service is started.
+    """
+
+    def __call__(self) -> AsyncSession: ...
+
+    def begin(self) -> AbstractAsyncContextManager[AsyncSession]: ...
 
 
-# StaleDataError passes through untouched: it means the row was deleted concurrently,
-# which callers report as not found rather than as a database failure.
-@asynccontextmanager
-async def transaction_session(
-    session_factory: Any, action: str
-) -> AsyncGenerator[AsyncSession]:
-    try:
-        async with session_factory.begin() as session:
-            yield session
-    except StaleDataError:
-        raise
-    except IntegrityError as exc:
-        raise DatabaseIntegrityError(
-            message=f"Failed to {action}. A database constraint was violated."
-        ) from exc
-    except SQLAlchemyError as exc:
-        raise BaseDatabaseError(message=f"Failed to {action}.") from exc
+class BaseDatabase:
+    """Base for the persistence layers that sit on the server's database."""
+
+    def __init__(self, session_factory: SessionFactory) -> None:
+        self._session_factory = session_factory
+
+    @asynccontextmanager
+    async def _session(self, action: str) -> AsyncGenerator[AsyncSession]:
+        """Opens one transaction that commits on success and rolls back on error.
+
+        Reads use it too: committing a transaction that only read is harmless, and a
+        write slipped into a read is then saved rather than silently discarded.
+
+        `StaleDataError` passes through untouched: it means the row was deleted
+        concurrently, which callers report as not found rather than as a database
+        failure. Every other SQLAlchemy error is raised as a `BaseDatabaseError`
+        naming `action`, or as a `DatabaseIntegrityError` for a violated constraint.
+        """
+        try:
+            async with self._session_factory.begin() as session:
+                yield session
+        except StaleDataError:
+            raise
+        except IntegrityError as exc:
+            raise DatabaseIntegrityError(
+                message=f"Failed to {action}. A database constraint was violated."
+            ) from exc
+        except SQLAlchemyError as exc:
+            raise BaseDatabaseError(message=f"Failed to {action}.") from exc
