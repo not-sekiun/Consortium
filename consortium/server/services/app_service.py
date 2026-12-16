@@ -51,6 +51,14 @@ class _HttpRegistration:
 
 
 class AppService:
+    """Manages the server's FastAPI application, plugin HTTP registrations, and Uvicorn lifecycle.
+
+    Plugins normally interact with this service through the plugin-bound
+    `PluginAppService` facade (`self.app_service`). Registrations made via
+    `include_router()` and `mount()` are validated and buffered until `freeze()`
+    attaches them to the FastAPI application in registration order.
+    """
+
     def __init__(self, server_config_service: ServerConfigService) -> None:
         self._server_config_service = server_config_service
         self._is_shutting_down = False
@@ -145,10 +153,25 @@ class AppService:
             return list(staged.routes)
         return [Mount(registration.prefix, app=registration.asgi_app)]
 
-    def _validate_routes(self, registrations: list[tuple[BaseRoute, str]]) -> None:
-        methods = {}
-        operation_ids = {}
-        mounts = {}
+    def _validate_routes(
+        self,
+        registrations: list[tuple[BaseRoute, str]],
+        *,
+        existing: list[tuple[BaseRoute, str]] | tuple[tuple[BaseRoute, str], ...] = (),
+    ) -> None:
+        methods: dict[tuple[str, str], str] = {}
+        operation_ids: dict[str, str] = {}
+        mounts: dict[str, str] = {}
+        for top_route, owner_name in existing:
+            for route in iter_route_contexts([top_route]):
+                path = route.path
+                if isinstance(route.original_route, Mount):
+                    mounts.setdefault(path, owner_name)
+                for method in route.methods or ():
+                    methods.setdefault((method, path), owner_name)
+                if isinstance(route.original_route, APIRoute):
+                    operation_id = route.operation_id or route.unique_id
+                    operation_ids.setdefault(operation_id, owner_name)
         for top_route, owner_name in registrations:
             for route in iter_route_contexts([top_route]):
                 path = route.path
@@ -176,27 +199,54 @@ class AppService:
                         )
                     operation_ids[operation_id] = owner_name
 
-    def _validate_registrations(
+    def _collect_route_entries(
         self, app: FastAPI, registrations: list[_HttpRegistration]
-    ) -> None:
+    ) -> list[tuple[BaseRoute, str]]:
         entries: list[tuple[BaseRoute, str]] = [
             (route, "framework/application") for route in app.routes
         ]
         for registration in registrations:
             for route in self._routes_for_registration(registration=registration):
                 entries.append((route, registration.owner_name))
+        return entries
+
+    def _validate_new_registration(
+        self, app: FastAPI, registration: _HttpRegistration
+    ) -> None:
+        existing = self._collect_route_entries(
+            app=app, registrations=self._registrations
+        )
+        new_entries = [
+            (route, registration.owner_name)
+            for route in self._routes_for_registration(registration=registration)
+        ]
+        self._validate_routes(registrations=new_entries, existing=existing)
+
+    def _validate_registrations(
+        self, app: FastAPI, registrations: list[_HttpRegistration]
+    ) -> None:
+        entries = self._collect_route_entries(app=app, registrations=registrations)
         self._validate_routes(registrations=entries)
 
     @log_and_propagate_error_on_service_method
     def include_router(
         self, router: APIRouter, *, owner: BasePlugin, prefix: str
     ) -> None:
-        """Includes a plugin APIRouter on the server's FastAPI application.
+        """Includes a plugin `APIRouter` on the server's FastAPI application.
+
+        Routes included here always require Consortium authentication and are exposed
+        in the parent OpenAPI schema (`/openapi.json`, `/docs`), affecting schema
+        consumers such as `consortium_mcp`.
+
+        Same-plugin nested prefixes are allowed; cross-plugin overlaps are refused.
+        Routes and mounts are matched in registration order, so register specific
+        routers before broader mounts under the same plugin namespace.
 
         Args:
-            router: The configured FastAPI APIRouter to register.
+            router: The configured FastAPI `APIRouter` to register.
             owner: The plugin instance registering this router.
-            prefix: Absolute non-reserved URL prefix for all routes in the router.
+            prefix: Absolute, literal, non-reserved URL prefix for all routes in the
+                router.
 
         Raises:
             AppNotPreparedError: If the HTTP application has not been prepared yet.
@@ -207,9 +257,7 @@ class AppService:
         app = self._get_configurable_app()
         prefix = self._normalize_path(path=prefix)
         registration = _HttpRegistration(owner=owner, prefix=prefix, router=router)
-        self._validate_registrations(
-            app=app, registrations=[*self._registrations, registration]
-        )
+        self._validate_new_registration(app=app, registration=registration)
         self._validate_namespace(registration=registration)
         self._registrations.append(registration)
         self._logger.debug("Registered router at {!r} for plugin {}", prefix, owner)
@@ -226,16 +274,23 @@ class AppService:
     ) -> None:
         """Mounts an ASGI application on the server's FastAPI application.
 
+        Mounted applications are isolated from the parent OpenAPI schema. Same-plugin
+        nested mounts are allowed; cross-plugin overlaps are refused. Because routes
+        and mounts are matched in registration order (and mount `auth` policies follow
+        that order), register narrower protected mounts before broader or `"public"`
+        mounts so the broader mount does not shadow them.
+
         Args:
-            path: Absolute non-reserved mount path.
-            app: Native ASGI application (for example FastAPI, Starlette, StaticFiles,
-                or an MCP ASGI app).
+            path: Absolute, literal, non-reserved mount path.
+            app: Native ASGI application (for example `FastAPI`, `Starlette`,
+                `StaticFiles`, or an MCP ASGI app).
             owner: The plugin instance registering this mount.
             auth: Authentication policy for HTTP requests under this mount:
                 `"required"` enforces Consortium JWT auth (default), `"public"` skips
                 Consortium auth, and `"application"` delegates auth to the mounted app.
             lifespan: Optional explicit ASGI lifespan context manager entered with `app`
-                during server HTTP startup and exited in reverse order on shutdown.
+                during server HTTP startup and exited in reverse registration order on
+                shutdown.
 
         Raises:
             AppNotPreparedError: If the HTTP application has not been prepared yet.
@@ -255,9 +310,7 @@ class AppService:
             auth=auth,
             lifespan=lifespan,
         )
-        self._validate_registrations(
-            app=parent, registrations=[*self._registrations, registration]
-        )
+        self._validate_new_registration(app=parent, registration=registration)
         self._validate_namespace(registration=registration)
         self._registrations.append(registration)
         self._logger.debug(
@@ -268,12 +321,29 @@ class AppService:
         )
 
     def has_registered_owner(self, plugin_id: str | uuid.UUID) -> bool:
+        """Returns whether the given plugin has registered any HTTP routers or mounts.
+
+        Args:
+            plugin_id: The plugin's UUID or string UUID.
+
+        Returns:
+            `True` if at least one HTTP registration belongs to `plugin_id`.
+        """
         owner_id = str(plugin_id)
         return any(
             registration.owner_id == owner_id for registration in self._registrations
         )
 
     def get_owner_for_path(self, path: str) -> BasePlugin | None:
+        """Returns the plugin that owns the registered namespace containing `path`.
+
+        Args:
+            path: Request URL path to inspect.
+
+        Returns:
+            The owning `BasePlugin`, or `None` if `path` does not fall under any
+            registered plugin namespace.
+        """
         for registration in self._registrations:
             if self._contains_path(prefix=registration.prefix, path=path):
                 return registration.owner
@@ -282,6 +352,23 @@ class AppService:
     def get_mount_auth_policy(
         self, scope: Scope
     ) -> Literal["required", "public", "application"] | None:
+        """Resolves the mount authentication policy that applies to an ASGI `scope`.
+
+        Mirrors Starlette's route dispatch order (including trailing-slash redirects)
+        so authentication middleware enforces the policy of the mount that will
+        actually handle the request.
+
+        Args:
+            scope: Incoming ASGI HTTP scope.
+
+        Returns:
+            The matched mount's auth policy (`"required"`, `"public"`, or
+            `"application"`), or `None` if `scope` resolves to a non-mount route or no
+            registered mount.
+
+        Raises:
+            AppNotPreparedError: If the HTTP application has not been prepared yet.
+        """
         app = self.get_app()
         selected = None
         partial = False
@@ -321,6 +408,17 @@ class AppService:
         return None
 
     def freeze(self) -> None:
+        """Revalidates and attaches all buffered plugin HTTP registrations, then locks configuration.
+
+        Registrations are applied to the FastAPI application in the order they were
+        registered, and the cached OpenAPI schema is invalidated. Calling `freeze()`
+        when already frozen is a no-op.
+
+        Raises:
+            AppNotPreparedError: If the HTTP application has not been prepared yet.
+            AppRegistrationConflictError: If buffered registrations conflict with
+                routes added directly to the FastAPI application before freezing.
+        """
         app = self.get_app()
         if self._frozen:
             return
@@ -335,6 +433,18 @@ class AppService:
 
     @asynccontextmanager
     async def lifespan(self, app: FastAPI) -> AsyncGenerator[None]:
+        """Async context manager that enters and exits explicit mounted ASGI lifespans.
+
+        Enters each mounted application's configured `lifespan` in registration order
+        on startup and exits them in reverse order on shutdown.
+
+        Args:
+            app: The parent FastAPI application running this lifespan.
+
+        Raises:
+            AppLifecycleError: If any mounted application's lifespan raises during
+                startup or teardown.
+        """
         async with AsyncExitStack() as stack:
             try:
                 for registration in self._registrations:
@@ -352,6 +462,11 @@ class AppService:
             yield
 
     def attach_app(self, app: FastAPI) -> None:
+        """Binds a freshly prepared FastAPI application and resets per-run HTTP state.
+
+        Args:
+            app: The new FastAPI application instance for the server run.
+        """
         self._app = app
         self._uvicorn_server = None
         self._frozen = False
@@ -359,6 +474,13 @@ class AppService:
         self._registrations = []
 
     async def serve(self) -> None:
+        """Runs Uvicorn against the frozen FastAPI application until shutdown.
+
+        Raises:
+            AppNotPreparedError: If no HTTP application has been attached.
+            AppLifecycleError: If configuration is not frozen, or if Uvicorn fails to
+                start.
+        """
         server_config = self._server_config_service.server_config
         app = self.get_app()
         if not self._frozen:
@@ -405,12 +527,15 @@ class AppService:
 
     @property
     def is_shutting_down(self) -> bool:
+        """Whether the HTTP server is currently shutting down."""
         return self._is_shutting_down
 
     def mark_shutting_down(self) -> None:
+        """Marks the HTTP server as shutting down so new requests receive HTTP 503."""
         self._is_shutting_down = True
 
     def request_shutdown(self) -> None:
+        """Marks the server as shutting down and signals Uvicorn to exit gracefully."""
         self._is_shutting_down = True
         if self._uvicorn_server is not None:
             self._uvicorn_server.should_exit = True

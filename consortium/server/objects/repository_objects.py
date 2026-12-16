@@ -124,15 +124,12 @@ class RepositoryFile:
         self.is_directory = False
         self.data = data if data is not None else {}
 
-        # Must be initialized before the first compute_md5_checksum() call, or that
-        # call has nothing to fall back on and crashes trying to read the cache.
+        # Store the cached MD5 checksum and the (size, mtime) fingerprint it was
+        # computed from. Both start as `None` so the first `compute_md5_checksum()`
+        # call actually hashes the file instead of mistaking an unpopulated cache for
+        # a valid cache hit.
         self._cached_md5_checksum = None
-        # Track the tuple (size, mtime) as a fingerprint
-        # to check to see if a file has been recently modified.
-        self._cached_modified_fingerprint = (self.size, self.datetime_modified)
-        # Store md5 checksum and only update when `force_checksum_refresh` is set or a
-        # file modification is detected via the self._cached_modified_fingerprint
-        self._cached_md5_checksum = None
+        self._cached_modified_fingerprint = None
 
     def __str__(self) -> str:
         return f"'{self.name}' ({self.resource_id})"
@@ -170,7 +167,8 @@ class RepositoryFile:
     def compute_md5_checksum(self, force_checksum_refresh: bool = False) -> str | None:
         current_fingerprint = (self.size, self.datetime_modified)
         if (
-            current_fingerprint == self._cached_modified_fingerprint
+            self._cached_modified_fingerprint is not None
+            and current_fingerprint == self._cached_modified_fingerprint
             and not force_checksum_refresh
         ):
             return self._cached_md5_checksum

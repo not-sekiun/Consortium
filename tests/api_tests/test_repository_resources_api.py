@@ -38,7 +38,7 @@ async def _seed_resource(
             name="original.txt",
             description="original description",
         )
-        body = artifact.to_json()
+        body = await artifact.to_json()
         return body["resource_id"], body["data"]
 
     template_id = mock_agent_template_ids[0]
@@ -55,7 +55,7 @@ async def _seed_resource(
         name="original.txt",
         description="original description",
     )
-    body = payload.to_json()
+    body = await payload.to_json()
     return body["resource_id"], body["data"]
 
 

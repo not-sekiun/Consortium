@@ -43,13 +43,6 @@ from consortium.server.server_dependencies import (
 from consortium.server.server_services import ServerServices
 
 
-async def _resource_to_json(resource):
-    resource_json = resource.to_json()
-    if inspect.isawaitable(resource_json):
-        resource_json = await resource_json
-    return resource_json
-
-
 def create_get_all_resources_endpoint(
     get_service: Callable[[ServerServices], Any],
     get_all_resources_method_name: str,
@@ -67,9 +60,7 @@ def create_get_all_resources_endpoint(
             get_all_resources_method_name,
         )
         return [
-            response_model_class.model_validate(
-                await _resource_to_json(resource=repository_resource)
-            )
+            response_model_class.model_validate(await repository_resource.to_json())
             for repository_resource in get_all_resources_handler()
         ]
 
@@ -96,9 +87,7 @@ def create_get_resource_by_resource_id_endpoint(
                 consortium_exception=exc,
             ) from None
 
-        return response_model_class.model_validate(
-            await _resource_to_json(resource=repository_resource)
-        )
+        return response_model_class.model_validate(await repository_resource.to_json())
 
     return get_repository_resource_by_resource_id
 
@@ -271,9 +260,7 @@ def create_upload_resource_endpoint(
             if inspect.isawaitable(resource):
                 resource = await resource
 
-        return response_model_class.model_validate(
-            await _resource_to_json(resource=resource)
-        )
+        return response_model_class.model_validate(await resource.to_json())
 
     return upload_repository_resource
 
@@ -308,9 +295,7 @@ def create_update_resource_by_resource_id_endpoint(
                 consortium_exception=exc,
             ) from None
 
-        return response_model_class.model_validate(
-            await _resource_to_json(resource=repository_resource)
-        )
+        return response_model_class.model_validate(await repository_resource.to_json())
 
     return update_repository_resource_by_resource_id
 
