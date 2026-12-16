@@ -17,8 +17,8 @@ _CHECK_COMMAND = [*_SYNC_COMMAND, "--check"]
 def uv_commands(monkeypatch):
     """Stub out everything before the sync step and record the uv commands run.
 
-    The lock always succeeds; set `returncodes` to choose how each later uv command
-    exits.
+    The lock always succeeds; set `returncodes[command]` to a list of exit codes, used
+    one per run of that command (0 once the list runs out).
     """
     output = io.StringIO()
     monkeypatch.setattr(syncer, "_console", Console(file=output, width=200))
@@ -34,11 +34,12 @@ def uv_commands(monkeypatch):
     monkeypatch.setattr(syncer, "_lock_with_degradation", AsyncMock(return_value=[]))
 
     commands: list[list[str]] = []
-    returncodes: dict[tuple[str, ...], int] = {}
+    returncodes: dict[tuple[str, ...], list[int]] = {}
 
     async def run_command(command):
         commands.append(command)
-        return returncodes.get(tuple(command), 0), "", "uv output"
+        codes = returncodes.get(tuple(command), [])
+        return (codes.pop(0) if codes else 0), "", "uv output"
 
     monkeypatch.setattr(syncer, "_run_command_async", run_command)
     return commands, returncodes, output
@@ -59,18 +60,31 @@ def test_sync_installs_and_restarts_when_the_environment_is_missing_packages(
     # The lock is unchanged, as after `uv run` in a fresh worktree, but the
     # environment lacks the workspace members' dependencies.
     commands, returncodes, _ = uv_commands
-    returncodes[tuple(_CHECK_COMMAND)] = 1
+    returncodes[tuple(_CHECK_COMMAND)] = [1]
 
     result = asyncio.run(syncer._sync_extension_dependencies())
 
     assert result is syncer._ExtensionDependencySyncResult.RESTART
-    assert commands == [_CHECK_COMMAND, _SYNC_COMMAND]
+    assert commands == [_CHECK_COMMAND, _SYNC_COMMAND, _CHECK_COMMAND]
+
+
+def test_sync_fails_instead_of_restarting_when_still_out_of_date(uv_commands):
+    # Restarting would run the same failing check again in the new server, forever.
+    commands, returncodes, output = uv_commands
+    returncodes[tuple(_CHECK_COMMAND)] = [2, 2]
+
+    result = asyncio.run(syncer._sync_extension_dependencies())
+
+    assert result is syncer._ExtensionDependencySyncResult.FAILURE
+    assert commands == [_CHECK_COMMAND, _SYNC_COMMAND, _CHECK_COMMAND]
+    assert "still reports the environment as out of date" in output.getvalue()
+    assert "uv output" in output.getvalue()
 
 
 def test_sync_fails_when_installing_fails(uv_commands):
     commands, returncodes, output = uv_commands
-    returncodes[tuple(_CHECK_COMMAND)] = 1
-    returncodes[tuple(_SYNC_COMMAND)] = 1
+    returncodes[tuple(_CHECK_COMMAND)] = [1]
+    returncodes[tuple(_SYNC_COMMAND)] = [1]
 
     result = asyncio.run(syncer._sync_extension_dependencies())
 

@@ -461,15 +461,18 @@ def _print_failure_report(failures: list[_ExtensionSyncFailure]) -> None:
 _UV_SYNC_COMMAND = ["uv", "sync", "--all-packages", "--inexact"]
 
 
-async def _environment_is_synced() -> bool:
+async def _check_environment() -> tuple[bool, str]:
     """Check that the project environment has every locked package installed.
 
     An unchanged uv.lock says nothing about the environment: `uv run` and a plain
     `uv sync` only install the root project, so a fresh clone or worktree has a
-    current lock but none of the extensions' dependencies.
+    current lock but none of the extensions' dependencies. Returns whether it is in
+    sync, and uv's output.
     """
-    returncode, _, _ = await _run_command_async(command=[*_UV_SYNC_COMMAND, "--check"])
-    return returncode == 0
+    returncode, stdout, stderr = await _run_command_async(
+        command=[*_UV_SYNC_COMMAND, "--check"]
+    )
+    return returncode == 0, stdout + stderr
 
 
 def _restart_command(consortium_root_path: pathlib.Path) -> list[str]:
@@ -562,7 +565,8 @@ async def _sync_extension_dependencies() -> _ExtensionDependencySyncResult:
 
         _print_failure_report(failures)
 
-        if await _environment_is_synced():
+        is_synced, _ = await _check_environment()
+        if is_synced:
             return _ExtensionDependencySyncResult.SUCCESS
 
         # The environment is missing locked packages: install them, then report that a
@@ -574,6 +578,16 @@ async def _sync_extension_dependencies() -> _ExtensionDependencySyncResult:
             # The lock already succeeded, so this is environmental (network fetch of
             # a wheel, disk) rather than an extension conflict - nothing to drop.
             _fatal("Could not install resolved dependencies via uv", stdout + stderr)
+            return _ExtensionDependencySyncResult.FAILURE
+
+        # The restarted server runs this check again, so a check that still fails
+        # after a successful sync would restart it forever. Stop here instead.
+        is_synced, check_output = await _check_environment()
+        if not is_synced:
+            _fatal(
+                "uv still reports the environment as out of date after syncing it",
+                check_output,
+            )
             return _ExtensionDependencySyncResult.FAILURE
 
         return _ExtensionDependencySyncResult.RESTART
