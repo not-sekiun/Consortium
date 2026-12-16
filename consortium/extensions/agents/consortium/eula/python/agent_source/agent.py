@@ -494,7 +494,7 @@ def ls_capability(context):
         task_id=context.task_id,
         success=True,
         message=f"Successfully listed directory '{path}'",
-        data=entries,
+        data={"entries": entries},
     )
 
 

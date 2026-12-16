@@ -1,9 +1,9 @@
-from typing import Any
 from datetime import datetime
 
+from rich import box
 from rich.console import Console
 from rich.table import Table
-from rich import box
+from rich.text import Text
 
 from consortium.framework.agents import BaseAgentCapability, Failure, Success
 from consortium.framework.options import SingleValueOption
@@ -18,10 +18,15 @@ def _human_size(n: int) -> str:
 
 
 def _build_table(entries: list[dict]) -> Table:
-    table = Table(box=box.SIMPLE, show_header=True, header_style="bold", pad_edge=False)
-    table.add_column("mode", style="dim", no_wrap=True)
+    table = Table(
+        box=box.SIMPLE,
+        show_header=True,
+        show_edge=False,
+        pad_edge=False,
+    )
+    table.add_column("mode", no_wrap=True)
     table.add_column("size", justify="right", no_wrap=True)
-    table.add_column("modified", style="dim", no_wrap=True)
+    table.add_column("modified", no_wrap=True)
     table.add_column("name", no_wrap=True)
 
     for e in sorted(entries, key=lambda e: (not e["is_dir"], e["name"].lower())):
@@ -29,27 +34,27 @@ def _build_table(entries: list[dict]) -> Table:
         size = "-" if e["is_dir"] else _human_size(e["size"])
 
         if e["is_dir"]:
-            name = f"[bold blue]{e['name']}/[/]"
+            name = f"{e['name']}/"
         elif e.get("is_symlink"):
-            name = f"[cyan]{e['name']}@[/]"
+            name = f"{e['name']}@"
         else:
             name = e["name"]
 
-        table.add_row(e["mode"], size, mtime, name)
+        table.add_row(e["mode"], size, mtime, Text(name))
     return table
 
 
-def _ls_table_to_string(entries: list[dict], color: bool = True) -> str:
+def _ls_table_to_string(entries: list[dict]) -> str:
     console = Console(
-        record=False,
-        force_terminal=color,  # keep ANSI codes even though we're not attached to a real tty
-        no_color=not color,
-        width=100,  # fix a width since there's no real terminal to measure
+        force_terminal=False,
+        no_color=True,
+        highlight=False,
+        width=10_000,
     )
     table = _build_table(entries)
     with console.capture() as capture:
         console.print(table)
-    return capture.get()
+    return capture.get().rstrip("\n")
 
 
 class LsCapability(BaseAgentCapability):
@@ -85,4 +90,6 @@ class LsCapability(BaseAgentCapability):
         output = await self.recv_from_agent()
         if not output.success:
             return Failure(task_output_message=output)
-        return Success(message=output.message + "\n" + _ls_table_to_string(output.data))
+        return Success(
+            message=output.message + "\n\n" + _ls_table_to_string(output.data["entries"])
+        )
