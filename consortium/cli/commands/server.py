@@ -157,6 +157,7 @@ def _add_config_override_options(parser: argparse.ArgumentParser) -> None:
 def handle(arguments: argparse.Namespace) -> int:
     from consortium.server import start_server
 
+    start_server.sync_extension_dependencies()
     # With --reload, the server subprocess parses these same arguments and reads the
     # password itself.
     if not arguments.reload:
