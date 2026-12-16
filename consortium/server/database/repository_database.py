@@ -3,7 +3,6 @@ import json
 import uuid
 from collections.abc import Iterable
 from contextlib import AbstractAsyncContextManager
-from datetime import UTC
 from typing import Any, cast
 
 from pydantic import JsonValue
@@ -17,22 +16,10 @@ from consortium.server.models.repository_models import RepositoryName
 from consortium.server.objects.repository_objects import RepositoryResourceRecord
 
 
-def _to_record(row: RepositoryResourceDBModel) -> RepositoryResourceRecord:
-    return RepositoryResourceRecord(
-        resource_id=row.resource_id,
-        name=row.name,
-        description=row.description,
-        datetime_created=row.datetime_created,
-        is_directory=row.is_directory,
-        data=copy.deepcopy(row.data),
-    )
-
-
-def _ensure_json_serializable(data: dict[str, JsonValue]) -> dict[str, JsonValue]:
+def _require_json_serializable(data: dict[str, JsonValue]) -> None:
     # Fail with TypeError before opening a transaction so non-serializable caller data
     # propagates as a caller defect rather than being wrapped as a database error.
     json.dumps(data)
-    return copy.deepcopy(data)
 
 
 class RepositoryDatabase:
@@ -70,7 +57,7 @@ class RepositoryDatabase:
             action="get all repository resources"
         ) as session:
             result = await session.scalars(statement)
-            return [_to_record(row) for row in result.all()]
+            return [row.to_record() for row in result.all()]
 
     async def get_resource_by_resource_id(
         self, repository: RepositoryName, resource_id: uuid.UUID
@@ -81,32 +68,21 @@ class RepositoryDatabase:
             row = await session.get(
                 RepositoryResourceDBModel, (repository, resource_id)
             )
-            return _to_record(row) if row is not None else None
+            return row.to_record() if row is not None else None
 
     async def create_resource(
         self, repository: RepositoryName, record: RepositoryResourceRecord
     ) -> RepositoryResourceRecord:
-        serialized_data = _ensure_json_serializable(record.data)
+        _require_json_serializable(record.data)
         async with self._transaction_session(
             action="create the repository resource"
         ) as session:
-            datetime_created = (
-                record.datetime_created.astimezone(UTC)
-                if record.datetime_created.tzinfo is not None
-                else record.datetime_created
-            )
-            row = RepositoryResourceDBModel(
-                repository=repository,
-                resource_id=record.resource_id,
-                name=record.name,
-                description=record.description,
-                datetime_created=datetime_created,
-                is_directory=record.is_directory,
-                data=serialized_data,
+            row = RepositoryResourceDBModel.from_record(
+                repository=repository, record=record
             )
             session.add(row)
             await session.flush()
-            return _to_record(row)
+            return row.to_record()
 
     async def update_resource_by_resource_id(
         self,
@@ -117,7 +93,8 @@ class RepositoryDatabase:
         description: str | None = None,
         data: dict[str, JsonValue] | None = None,
     ) -> RepositoryResourceRecord | None:
-        serialized_data = _ensure_json_serializable(data) if data is not None else None
+        if data is not None:
+            _require_json_serializable(data)
         try:
             async with self._transaction_session(
                 action="update the repository resource"
@@ -131,10 +108,10 @@ class RepositoryDatabase:
                     row.name = name
                 if description is not None:
                     row.description = description
-                if serialized_data is not None:
-                    row.data = serialized_data
+                if data is not None:
+                    row.data = copy.deepcopy(data)
                 await session.flush()
-                return _to_record(row)
+                return row.to_record()
         except StaleDataError:
             return None
 
