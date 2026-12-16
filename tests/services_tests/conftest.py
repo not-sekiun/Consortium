@@ -1,12 +1,15 @@
 import asyncio
 import pathlib
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
 import pytest
 
 from consortium.framework.event_hooks import EventType
+from consortium.server.database.engine import create_session_factory
+from consortium.server.database.repository_database import RepositoryDatabase
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.services.app_service import AppService
 from consortium.server.services.event_hooks_service import EventHooksService
@@ -18,6 +21,7 @@ from consortium.server.services.extension_registry_services.extension_registry i
 from consortium.server.services.extensions_service import ExtensionsService
 from consortium.server.services.plugins_service import PluginsService
 from consortium.server.services.server_config_service import ServerConfigService
+from tests.database_helpers import create_in_memory_test_engine
 
 
 @pytest.fixture(scope="session")
@@ -150,3 +154,12 @@ def extension_directory(tmp_path, monkeypatch) -> pathlib.Path:
     directory = tmp_path / f"extensions_{uuid.uuid4().hex}"
     directory.mkdir()
     return directory
+
+
+@pytest.fixture
+async def repository_database() -> AsyncIterator[RepositoryDatabase]:
+    engine = await create_in_memory_test_engine()
+    try:
+        yield RepositoryDatabase(session_factory=create_session_factory(engine=engine))
+    finally:
+        await engine.dispose()

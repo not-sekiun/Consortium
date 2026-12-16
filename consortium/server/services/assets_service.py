@@ -1,7 +1,6 @@
-import asyncio
 import pathlib
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from functools import wraps
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal, TextIO
 
@@ -85,14 +84,14 @@ class AssetsService:
 
     async def _create_asset(
         self,
-        operation: Callable[..., RepositoryFile | RepositoryDirectory],
+        operation: Callable[..., Awaitable[RepositoryFile | RepositoryDirectory]],
         message: str,
         user_account_id: str | uuid.UUID | None,
         event_message: str | None = None,
         **kwargs: Any,
     ) -> Asset:
         data = await self._build_asset_resource_data(user_account_id=user_account_id)
-        resource = await asyncio.to_thread(operation, data=data, **kwargs)
+        resource = await operation(data=data, **kwargs)
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
                 event_type=EventType.ASSET_CREATED,
@@ -112,16 +111,10 @@ class AssetsService:
     # documentation
     @wraps(RepositoryService.load_repository_metadata)
     @log_and_propagate_error_on_service_method
-    def load_repository_metadata(self) -> None:
+    async def load_repository_metadata(self, reconcile: bool = True) -> None:
         """See [`RepositoryService.load_repository_metadata`][consortium.server.services.repository_service.RepositoryService.load_repository_metadata]."""
-        self._repository_service.load_repository_metadata()
+        await self._repository_service.load_repository_metadata(reconcile=reconcile)
         self._logger.debug("Loaded assets repository metadata")
-
-    @wraps(RepositoryService.save_repository_metadata)
-    @log_and_propagate_error_on_service_method
-    def save_repository_metadata(self) -> None:
-        """See [`RepositoryService.save_repository_metadata`][consortium.server.services.repository_service.RepositoryService.save_repository_metadata]."""
-        self._repository_service.save_repository_metadata()
 
     @log_and_propagate_error_on_service_method
     def reserve_resource_id(self) -> uuid.UUID:
@@ -178,8 +171,7 @@ class AssetsService:
             ResourceIDReservationNotFoundError: If `resource_id` is provided but has no
                 corresponding reservation.
             RepositoryResourceFileSystemError: If the file cannot be written to disk.
-            RepositoryMetadataFileSystemError: If the asset metadata cannot be written to
-                disk after the file is written.
+            BaseDatabaseError: If the asset metadata cannot be persisted to SQL.
             UnicodeDecodeError: If `content` is a text stream carrying content that
                 cannot be decoded.
         """
@@ -236,8 +228,7 @@ class AssetsService:
                 corresponding reservation.
             RepositoryResourceFileSystemError: If no file exists at `path`, or the file
                 cannot be moved or copied into the repository.
-            RepositoryMetadataFileSystemError: If the asset metadata cannot be written to
-                disk afterwards.
+            BaseDatabaseError: If the asset metadata cannot be persisted to SQL.
         """
         return await self._create_asset(
             operation=self._repository_service.add_file,
@@ -302,8 +293,7 @@ class AssetsService:
                 `archive_file_format` is not set.
             RepositoryResourceFileSystemError: If the directory cannot be created or the
                 source directory or archive cannot be unpacked into it.
-            RepositoryMetadataFileSystemError: If the asset metadata cannot be written to
-                disk after the directory is created.
+            BaseDatabaseError: If the asset metadata cannot be persisted to SQL.
         """
         return await self._create_asset(
             operation=self._repository_service.create_directory,
@@ -360,8 +350,7 @@ class AssetsService:
             RepositoryResourceFileSystemError: If no directory exists at `path`, or the
                 directory or any file within it cannot be moved or copied into the
                 repository.
-            RepositoryMetadataFileSystemError: If the asset metadata cannot be written to
-                disk afterwards.
+            BaseDatabaseError: If the asset metadata cannot be persisted to SQL.
         """
         return await self._create_asset(
             operation=self._repository_service.add_directory,
@@ -407,8 +396,7 @@ class AssetsService:
             ResourceNotFoundError: If no asset with the given ID exists.
             UserAccountIDNotFoundError: If `user_account_id` is provided but no user
                 account with that ID exists.
-            RepositoryMetadataFileSystemError: If the updated metadata cannot be written
-                to disk.
+            BaseDatabaseError: If the updated metadata cannot be persisted to SQL.
         """
         data = None
         if user_account_id is not _UNSET:
@@ -416,8 +404,7 @@ class AssetsService:
                 user_account_id=user_account_id
             )
 
-        asset = await asyncio.to_thread(
-            self._repository_service.update_resource_by_resource_id,
+        asset = await self._repository_service.update_resource_by_resource_id(
             resource_id=resource_id,
             name=name,
             description=description,
@@ -452,16 +439,14 @@ class AssetsService:
             ResourceNotFoundError: If no asset with the given ID exists.
             RepositoryResourceFileSystemError: If the asset's file or directory exists on
                 disk but cannot be deleted.
-            RepositoryMetadataFileSystemError: If the metadata file cannot be written to
-                disk after deletion.
+            BaseDatabaseError: If the metadata cannot be deleted from SQL.
         """
         # Snapshot JSON before deletion since to_json() reads from disk
         asset = self._repository_service.get_resource_by_resource_id(
             resource_id=resource_id
         )
         asset_json = asset.to_json()
-        await asyncio.to_thread(
-            self._repository_service.delete_resource_by_resource_id,
+        await self._repository_service.delete_resource_by_resource_id(
             resource_id=resource_id,
         )
         run_async_background_task(

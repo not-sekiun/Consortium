@@ -320,9 +320,9 @@ class Server:
         # reconstructed lazily from their repository resources (each resource's `data`
         # field carries the payload metadata), so only the repository metadata needs
         # loading here.
-        self._services.payloads_service.load_repository_metadata()
-        self._services.assets_service.load_repository_metadata()
-        self._services.artifacts_service.load_repository_metadata()
+        await self._services.payloads_service.load_repository_metadata()
+        await self._services.assets_service.load_repository_metadata()
+        await self._services.artifacts_service.load_repository_metadata()
         # Load every extension in one dependency order across all kinds. Independent
         # extensions load in the order of the kinds (listener profiles, agent profiles,
         # event hooks, plugins), so plugins load last and can make use of the other

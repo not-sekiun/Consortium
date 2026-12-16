@@ -1,7 +1,6 @@
-import asyncio
 import pathlib
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from functools import wraps
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal, TextIO
 
@@ -85,14 +84,14 @@ class ArtifactsService:
 
     async def _create_artifact(
         self,
-        operation: Callable[..., RepositoryFile | RepositoryDirectory],
+        operation: Callable[..., Awaitable[RepositoryFile | RepositoryDirectory]],
         message: str,
         agent_id: str | uuid.UUID | None,
         event_message: str | None = None,
         **kwargs: Any,
     ) -> Artifact:
         data = self._build_artifact_resource_data(agent_id=agent_id)
-        resource = await asyncio.to_thread(operation, data=data, **kwargs)
+        resource = await operation(data=data, **kwargs)
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
                 event_type=EventType.ARTIFACT_CREATED,
@@ -110,16 +109,10 @@ class ArtifactsService:
     # documentation
     @wraps(RepositoryService.load_repository_metadata)
     @log_and_propagate_error_on_service_method
-    def load_repository_metadata(self) -> None:
+    async def load_repository_metadata(self, reconcile: bool = True) -> None:
         """See [`RepositoryService.load_repository_metadata`][consortium.server.services.repository_service.RepositoryService.load_repository_metadata]."""
-        self._repository_service.load_repository_metadata()
+        await self._repository_service.load_repository_metadata(reconcile=reconcile)
         self._logger.debug("Loaded artifacts repository metadata")
-
-    @wraps(RepositoryService.save_repository_metadata)
-    @log_and_propagate_error_on_service_method
-    def save_repository_metadata(self) -> None:
-        """See [`RepositoryService.save_repository_metadata`][consortium.server.services.repository_service.RepositoryService.save_repository_metadata]."""
-        self._repository_service.save_repository_metadata()
 
     @log_and_propagate_error_on_service_method
     def reserve_resource_id(self) -> uuid.UUID:
@@ -175,8 +168,7 @@ class ArtifactsService:
             ResourceIDReservationNotFoundError: If `resource_id` is provided but has no
                 corresponding reservation.
             RepositoryResourceFileSystemError: If the file cannot be written to disk.
-            RepositoryMetadataFileSystemError: If the artifact metadata cannot be written
-                to disk after the file is written.
+            BaseDatabaseError: If the artifact metadata cannot be persisted to SQL.
             UnicodeDecodeError: If `content` is a text stream carrying content that
                 cannot be decoded.
         """
@@ -234,8 +226,7 @@ class ArtifactsService:
                 corresponding reservation.
             RepositoryResourceFileSystemError: If no file exists at `path`, or the file
                 cannot be moved or copied into the repository.
-            RepositoryMetadataFileSystemError: If the artifact metadata cannot be written
-                to disk afterwards.
+            BaseDatabaseError: If the artifact metadata cannot be persisted to SQL.
         """
         return await self._create_artifact(
             operation=self._repository_service.add_file,
@@ -300,8 +291,7 @@ class ArtifactsService:
                 `archive_file_format` is not set.
             RepositoryResourceFileSystemError: If the directory cannot be created or the
                 source directory or archive cannot be unpacked into it.
-            RepositoryMetadataFileSystemError: If the artifact metadata cannot be written
-                to disk after the directory is created.
+            BaseDatabaseError: If the artifact metadata cannot be persisted to SQL.
         """
         return await self._create_artifact(
             operation=self._repository_service.create_directory,
@@ -359,8 +349,7 @@ class ArtifactsService:
             RepositoryResourceFileSystemError: If no directory exists at `path`, or the
                 directory or any file within it cannot be moved or copied into the
                 repository.
-            RepositoryMetadataFileSystemError: If the artifact metadata cannot be written
-                to disk afterwards.
+            BaseDatabaseError: If the artifact metadata cannot be persisted to SQL.
         """
         return await self._create_artifact(
             operation=self._repository_service.add_directory,
@@ -406,15 +395,13 @@ class ArtifactsService:
             ResourceNotFoundError: If no artifact with the given ID exists.
             AgentNotFoundError: If `agent_id` is provided but no agent with that ID is
                 registered.
-            RepositoryMetadataFileSystemError: If the updated metadata cannot be written
-                to disk.
+            BaseDatabaseError: If the updated metadata cannot be persisted to SQL.
         """
         data = None
         if agent_id is not _UNSET:
             data = self._build_artifact_resource_data(agent_id=agent_id)
 
-        artifact = await asyncio.to_thread(
-            self._repository_service.update_resource_by_resource_id,
+        artifact = await self._repository_service.update_resource_by_resource_id(
             resource_id=resource_id,
             name=name,
             description=description,
@@ -451,16 +438,14 @@ class ArtifactsService:
             ResourceNotFoundError: If no artifact with the given ID exists.
             RepositoryResourceFileSystemError: If the artifact's file or directory exists
                 on disk but cannot be deleted.
-            RepositoryMetadataFileSystemError: If the metadata file cannot be written to
-                disk after deletion.
+            BaseDatabaseError: If the metadata cannot be deleted from SQL.
         """
         # Snapshot JSON before deletion since to_json() reads from disk
         artifact = self._repository_service.get_resource_by_resource_id(
             resource_id=resource_id
         )
         artifact_json = artifact.to_json()
-        await asyncio.to_thread(
-            self._repository_service.delete_resource_by_resource_id,
+        await self._repository_service.delete_resource_by_resource_id(
             resource_id=resource_id,
         )
         run_async_background_task(

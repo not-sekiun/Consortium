@@ -5,11 +5,14 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from consortium.framework.event_hooks import EventType
+from consortium.server.database.repository_database import RepositoryDatabase
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
+    BaseDatabaseError,
+)
 from consortium.server.exceptions.object_exceptions.repository_object_exceptions import (
     RepositoryResourceFileSystemError,
 )
 from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
-    RepositoryMetadataFileSystemError,
     ResourceNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
@@ -17,7 +20,6 @@ from consortium.server.exceptions.service_exceptions.user_accounts_service_excep
 )
 from consortium.server.objects.role_objects import RoleReference
 from consortium.server.objects.user_account_objects import UserAccount
-from consortium.server.services import repository_service as repository_module
 from consortium.server.services.assets_service import AssetsService
 from consortium.server.services.repository_service import RepositoryService
 from tests.services_tests.conftest import (
@@ -36,8 +38,13 @@ def repo_dir(tmp_path: pathlib.Path) -> pathlib.Path:
 
 
 @pytest.fixture
-def repo_service(repo_dir: pathlib.Path) -> RepositoryService:
-    return RepositoryService(repository_directory_path=repo_dir)
+def repo_service(
+    repo_dir: pathlib.Path, repository_database: RepositoryDatabase
+) -> RepositoryService:
+    return RepositoryService(
+        repository_directory_path=repo_dir,
+        repository_database=repository_database,
+    )
 
 
 @pytest.fixture
@@ -102,6 +109,7 @@ async def test_asset_lifecycle_emits_created_updated_and_deleted_events(
 
 async def test_failed_asset_create_or_update_rolls_back_without_emitting_event(
     service: AssetsService,
+    repository_database: RepositoryDatabase,
     events_service: RecordingEventsService,
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -109,14 +117,13 @@ async def test_failed_asset_create_or_update_rolls_back_without_emitting_event(
     await flush_background_tasks()
     events_service.clear()
 
-    def fail_write(*_args, **_kwargs):
-        raise OSError("injected write failure")
+    fail_db = AsyncMock(side_effect=BaseDatabaseError(message="injected db failure"))
+    monkeypatch.setattr(repository_database, "create_resource", fail_db)
+    monkeypatch.setattr(repository_database, "update_resource_by_resource_id", fail_db)
 
-    monkeypatch.setattr(repository_module, "atomic_write_bytes", fail_write)
-
-    with pytest.raises(RepositoryMetadataFileSystemError):
+    with pytest.raises(BaseDatabaseError):
         await service.create_asset_file(content="new", name="failed.txt")
-    with pytest.raises(RepositoryMetadataFileSystemError):
+    with pytest.raises(BaseDatabaseError):
         await service.update_asset_by_resource_id(asset.resource_id, name="failed.txt")
     await flush_background_tasks()
 

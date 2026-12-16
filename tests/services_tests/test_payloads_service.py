@@ -6,6 +6,7 @@ import pytest
 
 from consortium.framework.agents.base_agent_template import BaseAgentTemplate
 from consortium.framework.event_hooks import EventType
+from consortium.server.database.repository_database import RepositoryDatabase
 from consortium.server.exceptions.service_exceptions.agent_templates_service_exceptions import (
     AgentTemplateLabelNotFoundError,
 )
@@ -32,8 +33,13 @@ def repo_dir(tmp_path: pathlib.Path) -> pathlib.Path:
 
 
 @pytest.fixture
-def repo_service(repo_dir: pathlib.Path) -> RepositoryService:
-    return RepositoryService(repository_directory_path=repo_dir)
+def repo_service(
+    repo_dir: pathlib.Path, repository_database: RepositoryDatabase
+) -> RepositoryService:
+    return RepositoryService(
+        repository_directory_path=repo_dir,
+        repository_database=repository_database,
+    )
 
 
 @pytest.fixture

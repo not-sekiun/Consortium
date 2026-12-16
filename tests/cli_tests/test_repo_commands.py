@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import os
@@ -17,11 +18,15 @@ from consortium.cli.context import CLIContext
 from consortium.cli.main import run
 from consortium.cli.operations import repositories
 from consortium.cli.output import CLIOperationError, CLIUsageError
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
+    BaseDatabaseError,
+)
 from consortium.server.objects.repository_objects import (
     RepositoryDirectory,
     RepositoryFile,
 )
 from consortium.server.services.repository_service import RepositoryService
+from tests.cli_tests.conftest import write_server_config
 
 FILE_ID = "abcdef00-0000-4000-8000-000000000001"
 MISSING_ID = "abcdef00-0000-4000-8000-000000000002"
@@ -31,6 +36,9 @@ DIRECTORY_ID = "12345600-0000-4000-8000-000000000003"
 @pytest.fixture
 def environment(tmp_path, monkeypatch):
     data = tmp_path / "server-data"
+    data.mkdir(parents=True, exist_ok=True)
+    database_file = tmp_path / "consortium.db"
+    write_server_config(data / "server_config.json", database_file)
     contexts = []
 
     def make_context(**kwargs):
@@ -40,32 +48,44 @@ def environment(tmp_path, monkeypatch):
         return context
 
     monkeypatch.setattr(repo, "CLIContext", make_context)
-    return SimpleNamespace(data=data, contexts=contexts, make_context=make_context)
+    return SimpleNamespace(
+        data=data,
+        database_file=database_file,
+        contexts=contexts,
+        make_context=make_context,
+    )
 
 
 @pytest.fixture
 def seeded(environment):
-    with environment.make_context() as context:
-        service = context.get_server_services().assets_repository_service
-        root = service.repository_directory_path
-        root.mkdir(parents=True, exist_ok=True)
-        for identifier, name in ((FILE_ID, "report.txt"), (MISSING_ID, "missing.txt")):
-            with patch.object(uuid, "uuid4", return_value=uuid.UUID(identifier)):
-                service.create_file(
-                    content=b"hello",
-                    name=name,
-                    description="Description",
-                    data={"user_account": None, "domain": "example"},
-                )
-        with patch.object(uuid, "uuid4", return_value=uuid.UUID(DIRECTORY_ID)):
-            directory = service.create_directory(name="folder")
-        (directory.path / "inside.txt").write_text("inside")
-        (root / MISSING_ID).unlink()
-        (root / "loose.txt").write_text("loose")
-        (root / "loose-dir").mkdir()
-        (root / "loose-dir" / "nested.txt").write_text("nested")
-        (root / ".gitkeep").touch()
-    return root
+    async def _seed() -> pathlib.Path:
+        async with environment.make_context() as context:
+            services = await context.open_database()
+            service = services.assets_repository_service
+            root = service.repository_directory_path
+            root.mkdir(parents=True, exist_ok=True)
+            for identifier, name in (
+                (FILE_ID, "report.txt"),
+                (MISSING_ID, "missing.txt"),
+            ):
+                with patch.object(uuid, "uuid4", return_value=uuid.UUID(identifier)):
+                    await service.create_file(
+                        content=b"hello",
+                        name=name,
+                        description="Description",
+                        data={"user_account": None, "domain": "example"},
+                    )
+            with patch.object(uuid, "uuid4", return_value=uuid.UUID(DIRECTORY_ID)):
+                directory = await service.create_directory(name="folder")
+            (directory.path / "inside.txt").write_text("inside")
+            (root / MISSING_ID).unlink()
+            (root / "loose.txt").write_text("loose")
+            (root / "loose-dir").mkdir()
+            (root / "loose-dir" / "nested.txt").write_text("nested")
+            (root / ".gitkeep").touch()
+            return root
+
+    return asyncio.run(_seed())
 
 
 def invoke(capsys, arguments, expected=0):
@@ -79,8 +99,17 @@ def invoke(capsys, arguments, expected=0):
     return envelope["result"]
 
 
-def metadata(root):
-    return json.loads((root / ".repository.json").read_text())
+def metadata(environment, repository: str = "assets"):
+    async def _read():
+        async with environment.make_context() as context:
+            services = await context.open_database()
+            service = getattr(services, f"{repository}_repository_service")
+            records = await service._repository_database.get_all_resources(
+                service.repository_name
+            )
+            return {str(record.resource_id): record for record in records}
+
+    return asyncio.run(_read())
 
 
 def test_repo_help(environment, capsys):
@@ -90,6 +119,7 @@ def test_repo_help(environment, capsys):
     help_text = capsys.readouterr().out
     assert "{list,browse,show,open,export,delete,clear}" in help_text
     assert "browse" in help_text
+    assert "--server-config" in help_text
     assert "until restart" in help_text
     assert environment.contexts == []
 
@@ -109,9 +139,8 @@ def test_uninitialized_summary_is_read_only(environment, capsys):
         == 0
         for item in result
     )
-    # Service construction creates the framework data directories but must not
-    # initialize any repository metadata.
     assert not list(environment.data.rglob(".repository.json"))
+    assert metadata(environment=environment) == {}
 
 
 def test_existing_uninitialized_directory_is_read_only(environment, capsys):
@@ -122,10 +151,13 @@ def test_existing_uninitialized_directory_is_read_only(environment, capsys):
     entries = invoke(capsys=capsys, arguments=["list", "assets"])
     assert len(entries) == 1 and entries[0]["status"] == "untracked"
     assert not (root / ".repository.json").exists()
+    assert metadata(environment=environment) == {}
 
 
-def test_list_summary_filters_and_no_checksums(seeded, capsys, monkeypatch):
-    before = (seeded / ".repository.json").read_bytes()
+def test_list_summary_filters_and_no_checksums(
+    seeded, environment, capsys, monkeypatch
+):
+    before = metadata(environment=environment)
     forbidden = Mock(side_effect=AssertionError("list computed checksum"))
     monkeypatch.setattr(RepositoryFile, "compute_md5_checksum", forbidden)
     monkeypatch.setattr(RepositoryDirectory, "compute_md5_checksum", forbidden)
@@ -149,17 +181,44 @@ def test_list_summary_filters_and_no_checksums(seeded, capsys, monkeypatch):
         assert [item["name"].lower() for item in entries] == sorted(
             item["name"].lower() for item in entries
         )
-    assert (seeded / ".repository.json").read_bytes() == before
-    assert MISSING_ID in metadata(root=seeded)
+    assert metadata(environment=environment) == before
+    assert MISSING_ID in metadata(environment=environment)
 
 
-@pytest.mark.parametrize("content", [b"not json", b"\xff", b"[]", b'{"bad": {}}'])
-def test_corrupt_metadata_is_an_error(environment, capsys, content):
-    root = environment.data / "assets"
-    root.mkdir(parents=True)
-    (root / ".repository.json").write_bytes(content)
+def test_database_error_is_reported_as_operation_error(
+    environment, capsys, monkeypatch
+):
+    async def fail_load(self, reconcile=True):
+        raise BaseDatabaseError("database read failed")
+
+    monkeypatch.setattr(RepositoryService, "load_repository_metadata", fail_load)
     invoke(capsys=capsys, arguments=["list", "assets"], expected=1)
-    assert (root / ".repository.json").read_bytes() == content
+
+
+def test_missing_database_config_is_an_error(environment, capsys):
+    write_server_config(environment.data / "server_config.json", None)
+    invoke(capsys=capsys, arguments=["list", "assets"], expected=1)
+
+
+@pytest.mark.parametrize("placement", ["group", "subcommand"])
+def test_explicit_server_config_option(environment, tmp_path, capsys, placement):
+    custom_db = tmp_path / "custom.db"
+    custom_config = tmp_path / "custom_server_config.json"
+    write_server_config(custom_config, custom_db)
+    write_server_config(environment.data / "server_config.json", None)
+
+    arguments = (
+        ["--server-config", str(custom_config), "list"]
+        if placement == "group"
+        else ["list", "--server-config", str(custom_config)]
+    )
+    result = invoke(capsys=capsys, arguments=arguments)
+    assert [item["repository"] for item in result] == [
+        "assets",
+        "artifacts",
+        "payloads",
+    ]
+    assert custom_db.exists()
 
 
 def test_show_tracked_missing_untracked_and_prefix(seeded, capsys):
@@ -206,7 +265,6 @@ def test_show_tracked_missing_untracked_and_prefix(seeded, capsys):
         "C:\\absolute",
         "\\absolute",
         "nul\x00byte",
-        ".repository.json",
         ".gitkeep",
         ".GITKEEP",
         ".gitkeep.",
@@ -291,11 +349,14 @@ def test_export_files_and_directories(
     ],
 )
 def test_safe_export_name(seeded, environment, tmp_path, capsys, name, expected):
-    with environment.make_context() as context:
-        service = context.get_server_services().assets_repository_service
-        service.load_repository_metadata(reconcile=False)
-        service.get_resource_by_resource_id(resource_id=FILE_ID).name = name
-        service.save_repository_metadata()
+    async def _rename():
+        async with environment.make_context() as context:
+            services = await context.open_database()
+            service = services.assets_repository_service
+            await service.load_repository_metadata(reconcile=False)
+            await service.update_resource_by_resource_id(resource_id=FILE_ID, name=name)
+
+    asyncio.run(_rename())
     result = invoke(
         capsys=capsys,
         arguments=["export", "assets", FILE_ID, "--to", str(tmp_path / "exports")],
@@ -397,18 +458,20 @@ def test_viewer_dispatch_and_failure(tmp_path, monkeypatch, platform):
         repositories.open_path_in_viewer(path=tmp_path)
 
 
-def test_delete_tracked_and_missing_preserves_unrelated_records(seeded, capsys):
+def test_delete_tracked_and_missing_preserves_unrelated_records(
+    seeded, environment, capsys
+):
     result = invoke(
         capsys=capsys, arguments=["delete", "assets", FILE_ID, FILE_ID.upper(), "--yes"]
     )
     assert len(result["successes"]) == 1
     assert not (seeded / FILE_ID).exists()
-    assert MISSING_ID in metadata(root=seeded)
+    assert MISSING_ID in metadata(environment=environment)
     invoke(capsys=capsys, arguments=["delete", "assets", MISSING_ID, "--yes"])
-    assert set(metadata(root=seeded)) == {DIRECTORY_ID}
+    assert set(metadata(environment=environment)) == {DIRECTORY_ID}
 
 
-def test_delete_untracked_dry_run_and_multiple_paths(seeded, capsys):
+def test_delete_untracked_dry_run_and_multiple_paths(seeded, environment, capsys):
     arguments = [
         "delete",
         "assets",
@@ -419,24 +482,24 @@ def test_delete_untracked_dry_run_and_multiple_paths(seeded, capsys):
         "--untracked",
         "loose.txt",
     ]
-    before = (seeded / ".repository.json").read_bytes()
+    before = metadata(environment=environment)
     result = invoke(capsys=capsys, arguments=[*arguments, "--dry-run"])
     assert len(result["successes"]) == 2
     assert not any(item["changed"] for item in result["successes"])
     assert (seeded / "loose.txt").exists()
     invoke(capsys=capsys, arguments=[*arguments, "--yes"])
     assert not (seeded / "loose.txt").exists() and not (seeded / "loose-dir").exists()
-    assert (seeded / ".repository.json").read_bytes() == before
+    assert metadata(environment=environment) == before
 
 
-def test_delete_tracked_dry_run(seeded, capsys):
-    before = (seeded / ".repository.json").read_bytes()
+def test_delete_tracked_dry_run(seeded, environment, capsys):
+    before = metadata(environment=environment)
     result = invoke(
         capsys=capsys, arguments=["delete", "assets", FILE_ID, MISSING_ID, "--dry-run"]
     )
     assert len(result["successes"]) == 2
     assert (seeded / FILE_ID).exists()
-    assert (seeded / ".repository.json").read_bytes() == before
+    assert metadata(environment=environment) == before
 
 
 @pytest.mark.parametrize("clear", [False, True])
@@ -506,11 +569,11 @@ def test_confirmation_guards_cancel_and_accept(seeded, capsys, monkeypatch, comm
         ],
     ],
 )
-def test_all_selectors_resolve_before_deletion(seeded, capsys, arguments):
-    before = (seeded / ".repository.json").read_bytes()
+def test_all_selectors_resolve_before_deletion(seeded, environment, capsys, arguments):
+    before = metadata(environment=environment)
     invoke(capsys=capsys, arguments=arguments, expected=2)
     assert (seeded / FILE_ID).exists() and (seeded / "loose.txt").exists()
-    assert (seeded / ".repository.json").read_bytes() == before
+    assert metadata(environment=environment) == before
 
 
 @pytest.mark.parametrize(
@@ -521,7 +584,7 @@ def test_all_selectors_resolve_before_deletion(seeded, capsys, arguments):
     ],
 )
 def test_partial_failure_preserves_failed_metadata(
-    seeded, capsys, monkeypatch, command
+    seeded, environment, capsys, monkeypatch, command
 ):
     real_delete = RepositoryFile.delete
 
@@ -535,28 +598,32 @@ def test_partial_failure_preserves_failed_metadata(
     assert len(result["failures"]) == 1
     assert result["failures"][0]["identifier"] == FILE_ID
     assert (seeded / FILE_ID).exists()
-    assert FILE_ID in metadata(root=seeded)
+    assert FILE_ID in metadata(environment=environment)
     assert not (seeded / DIRECTORY_ID).exists()
 
 
 @pytest.mark.parametrize("include", [False, True])
 def test_clear_plan_dry_run_and_execution(seeded, environment, capsys, include):
-    before = (seeded / ".repository.json").read_bytes()
-    with environment.make_context() as context:
-        plan = repositories.plan_clear_repository(
-            context=context, repository="assets", include_untracked=include
-        )
+    before = metadata(environment=environment)
+
+    async def _plan():
+        async with environment.make_context() as context:
+            return await repositories.plan_clear_repository(
+                context=context, repository="assets", include_untracked=include
+            )
+
+    plan = asyncio.run(_plan())
     assert plan.tracked_ids == sorted([FILE_ID, DIRECTORY_ID])
     assert plan.missing_ids == [MISSING_ID]
     assert plan.untracked_paths == (["loose-dir", "loose.txt"] if include else [])
-    assert (seeded / ".repository.json").read_bytes() == before
+    assert metadata(environment=environment) == before
     arguments = ["clear", "assets", *(["--include-untracked"] if include else [])]
     result = invoke(capsys=capsys, arguments=[*arguments, "--dry-run"])
     assert result["dry_run"] and result["include_untracked"] is include
     assert len(result["successes"]) == (5 if include else 3)
-    assert (seeded / ".repository.json").read_bytes() == before
+    assert metadata(environment=environment) == before
     invoke(capsys=capsys, arguments=[*arguments, "--yes"])
-    assert metadata(root=seeded) == {}
+    assert metadata(environment=environment) == {}
     assert (seeded / ".gitkeep").exists()
     assert (seeded / "loose.txt").exists() is (not include)
     assert (seeded / "loose-dir").exists() is (not include)
@@ -621,7 +688,7 @@ def test_untracked_link_validation(seeded, environment, tmp_path):
     outside.write_text("outside")
     links = [
         ("escape", outside),
-        ("protected", seeded / ".repository.json"),
+        ("protected", seeded / ".gitkeep"),
         ("tracked", seeded / FILE_ID),
     ]
     try:
@@ -629,14 +696,19 @@ def test_untracked_link_validation(seeded, environment, tmp_path):
             (seeded / name).symlink_to(target=target)
     except OSError as error:
         pytest.skip(f"Symlinks unavailable: {error}")
-    with environment.make_context() as context:
-        service = context.get_server_services().assets_repository_service
-        service.load_repository_metadata(reconcile=False)
-        for name, _target in links:
-            with pytest.raises(CLIUsageError):
-                repositories.resolve_untracked_path(
-                    repository_service=service, relative_path=name
-                )
+
+    async def _check():
+        async with environment.make_context() as context:
+            services = await context.open_database()
+            service = services.assets_repository_service
+            await service.load_repository_metadata(reconcile=False)
+            for name, _target in links:
+                with pytest.raises(CLIUsageError):
+                    repositories.resolve_untracked_path(
+                        repository_service=service, relative_path=name
+                    )
+
+    asyncio.run(_check())
     assert outside.read_text() == "outside"
 
 
@@ -662,20 +734,25 @@ def test_untracked_junction_validation(seeded, environment, tmp_path, capsys):
     _winapi.CreateJunction(str(seeded / "loose-dir"), str(outside / "back"))
     _winapi.CreateJunction(str(outside), str(seeded / "escape"))
     _winapi.CreateJunction(str(seeded / DIRECTORY_ID), str(seeded / "tracked-alias"))
-    with environment.make_context() as context:
-        service = context.get_server_services().assets_repository_service
-        service.load_repository_metadata(reconcile=False)
-        for path in (
-            "escape",
-            "escape/keep.txt",
-            "escape/back/nested.txt",
-            "tracked-alias",
-            "tracked-alias/inside.txt",
-        ):
-            with pytest.raises(CLIUsageError):
-                repositories.resolve_untracked_path(
-                    repository_service=service, relative_path=path
-                )
+
+    async def _check():
+        async with environment.make_context() as context:
+            services = await context.open_database()
+            service = services.assets_repository_service
+            await service.load_repository_metadata(reconcile=False)
+            for path in (
+                "escape",
+                "escape/keep.txt",
+                "escape/back/nested.txt",
+                "tracked-alias",
+                "tracked-alias/inside.txt",
+            ):
+                with pytest.raises(CLIUsageError):
+                    repositories.resolve_untracked_path(
+                        repository_service=service, relative_path=path
+                    )
+
+    asyncio.run(_check())
     invoke(
         capsys=capsys,
         arguments=["clear", "assets", "--include-untracked", "--yes"],

@@ -1,22 +1,24 @@
 # Managing Repositories
 
 `consortium repo` inspects and maintains the server's resource repositories, `assets`,
-`artifacts` and `payloads`, under `data/server/`. Each repository keeps its files next to a
-`.repository.json` metadata index, plus a `.gitkeep` placeholder that keeps the directory
-tracked in git.
+`artifacts` and `payloads`, under `data/server/`. Resource bytes are stored on disk under
+each repository directory (alongside a `.gitkeep` placeholder that keeps the directory
+tracked in git), while repository metadata is stored in the server's SQL database.
 
 ```shell
 uv run consortium.py repo                      # interactive browser
 uv run consortium.py repo browse assets        # browser opened on one repository
 uv run consortium.py repo list assets --json   # direct command
+uv run consortium.py repo list -s server.json  # explicit server configuration
 ```
 
 Pass an optional repository name (`assets`, `artifacts` or `payloads`) to `repo browse` to
 open the browser directly on that repository.
 
 !!! warning
-    `repo` edits the repository files directly. A running server does not see the changes in
-    its in-memory index until it restarts.
+    `repo` edits the repository files and SQL metadata directly. A running server does not
+    see the changes in its in-memory index until it restarts. Pass `-s` / `--server-config`
+    if your database URL is defined in a non-default server configuration file.
 
 ## Entries
 
@@ -24,9 +26,9 @@ Every file or directory in a repository has one of three statuses:
 
 | Status      | Meaning                                                              |
 |-------------|----------------------------------------------------------------------|
-| `tracked`   | Listed in `.repository.json` and present on disk.                    |
-| `missing`   | Listed in `.repository.json`, but its file is gone from disk.        |
-| `untracked` | Present on disk, but not listed in `.repository.json`.               |
+| `tracked`   | Recorded in the SQL database and present on disk.                    |
+| `missing`   | Recorded in the SQL database, but its file is gone from disk.        |
+| `untracked` | Present on disk, but not recorded in the SQL database.               |
 
 Resources are stored on disk under their bare resource ID, with no extension. A resource's
 name, extension included, lives only in its metadata, and is the name it is served,
@@ -81,7 +83,7 @@ uv run consortium.py repo delete <repository> <id> [<id> ...] [--yes] [--dry-run
 uv run consortium.py repo delete <repository> --untracked <path> [--yes] [--dry-run] [--json]
 ```
 
-Deleting a tracked entry removes its file and its `.repository.json` entry. Deleting a
+Deleting a tracked entry removes its file and its SQL metadata record. Deleting a
 missing entry removes only its stale metadata. Deleting an untracked path removes it from
 disk. Pass either IDs or `--untracked` paths, not both.
 
@@ -92,7 +94,7 @@ uv run consortium.py repo clear <repository> [--include-untracked] [--yes] [--dr
 ```
 
 `repo clear` deletes every tracked and missing entry. `--include-untracked` also deletes
-untracked files. `.repository.json` and `.gitkeep` are always kept.
+untracked files. `.gitkeep` is always kept.
 
 `delete` and `clear` ask for confirmation first, defaulting to **No**. Pass `--yes` to skip
 the prompt; without a terminal, `--yes` or `--dry-run` is required.

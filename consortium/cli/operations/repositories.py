@@ -6,16 +6,23 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Generator
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from consortium.cli.context import CLIContext
 from consortium.cli.operations.extensions import BatchResult, ItemFailure, ItemSuccess
 from consortium.cli.output import CLIOperationError, CLIUsageError
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
+    BaseDatabaseError,
+)
 from consortium.server.exceptions.object_exceptions.repository_object_exceptions import (
     RepositoryResourceFileSystemError,
+)
+from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
+    IncompatibleDatabaseSchemaError,
+    PersistentDatabaseUnavailableError,
 )
 from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
     RepositoryServiceError,
@@ -28,7 +35,7 @@ from consortium.server.services.repository_service import RepositoryService
 from consortium.server.utils import rmtree_clearing_readonly, unlink_clearing_readonly
 
 REPOSITORY_NAMES = ("assets", "artifacts", "payloads")
-PROTECTED_NAMES = {".repository.json", ".gitkeep"}
+PROTECTED_NAMES = {".gitkeep"}
 type Resource = RepositoryFile | RepositoryDirectory
 type Status = Literal["tracked", "missing", "untracked"]
 
@@ -92,18 +99,21 @@ class RepositoryClearResult(RepositoryClearPlan):
     failures: list[ItemFailure] = field(default_factory=list)
 
 
-@contextmanager
-def _loaded_repository(
+@asynccontextmanager
+async def _loaded_repository(
     context: CLIContext, repository: str
-) -> Generator[RepositoryService]:
+) -> AsyncGenerator[RepositoryService]:
     if repository not in REPOSITORY_NAMES:
         raise CLIUsageError(f"Unknown repository: {repository}")
     try:
-        services = context.get_server_services()
+        services = await context.open_database()
         service = getattr(services, repository + "_repository_service")
-        service.load_repository_metadata(reconcile=False)
+        await service.load_repository_metadata(reconcile=False)
         yield service
     except (
+        PersistentDatabaseUnavailableError,
+        IncompatibleDatabaseSchemaError,
+        BaseDatabaseError,
         RepositoryServiceError,
         RepositoryResourceFileSystemError,
         OSError,
@@ -166,10 +176,10 @@ def _untracked_resource(path: pathlib.Path) -> Resource:
     return factory(path=path, name=path.name)
 
 
-def summarize_repositories(context: CLIContext) -> list[RepositorySummary]:
+async def summarize_repositories(context: CLIContext) -> list[RepositorySummary]:
     summaries = []
     for repository in REPOSITORY_NAMES:
-        entries = list_repository_entries(context=context, repository=repository)
+        entries = await list_repository_entries(context=context, repository=repository)
         summaries.append(
             RepositorySummary(
                 repository=repository,
@@ -182,12 +192,12 @@ def summarize_repositories(context: CLIContext) -> list[RepositorySummary]:
     return summaries
 
 
-def list_repository_entries(
+async def list_repository_entries(
     context: CLIContext, repository: str, status: Status | None = None
 ) -> list[RepositoryResourceEntry]:
     if status is not None and status not in ("tracked", "missing", "untracked"):
         raise CLIUsageError(f"Unknown status: {status}")
-    with _loaded_repository(context=context, repository=repository) as service:
+    async with _loaded_repository(context=context, repository=repository) as service:
         entries = [
             _entry(repository=repository, resource=item, relative_path=None)
             for item in service.get_all_resources()
@@ -352,14 +362,14 @@ def _select(
     )
 
 
-def show_repository_entry(
+async def show_repository_entry(
     context: CLIContext,
     repository: str,
     resource_id: str | None = None,
     untracked_path: str | None = None,
     include_checksum: bool = True,
 ) -> RepositoryResourceEntry:
-    with _loaded_repository(context=context, repository=repository) as service:
+    async with _loaded_repository(context=context, repository=repository) as service:
         resource = _select(
             repository_service=service,
             resource_id=resource_id,
@@ -387,7 +397,7 @@ def safe_export_filename(name: str, resource_id: str) -> str:
     return sanitized
 
 
-def export_repository_entry(
+async def export_repository_entry(
     context: CLIContext,
     repository: str,
     destination_directory: pathlib.Path,
@@ -395,7 +405,7 @@ def export_repository_entry(
     untracked_path: str | None = None,
     overwrite: bool = False,
 ) -> RepositoryExportResult:
-    with _loaded_repository(context=context, repository=repository) as service:
+    async with _loaded_repository(context=context, repository=repository) as service:
         resource = _select(
             repository_service=service,
             resource_id=resource_id,
@@ -453,7 +463,7 @@ def open_path_in_viewer(path: pathlib.Path) -> None:
         raise CLIOperationError(f"Cannot open {path}: {error}") from error
 
 
-def open_repository_entry(
+async def open_repository_entry(
     context: CLIContext,
     repository: str,
     resource_id: str | None = None,
@@ -464,7 +474,7 @@ def open_repository_entry(
     except OSError as error:
         raise CLIOperationError(str(error)) from error
     try:
-        result = export_repository_entry(
+        result = await export_repository_entry(
             context=context,
             repository=repository,
             destination_directory=directory,
@@ -492,7 +502,7 @@ def _remove_path(path: pathlib.Path) -> None:
         rmtree_clearing_readonly(path=path)
 
 
-def _delete_targets(
+async def _delete_targets(
     repository_service: RepositoryService,
     resource_ids: list[str],
     untracked_paths: list[pathlib.Path],
@@ -510,7 +520,7 @@ def _delete_targets(
         try:
             if not dry_run:
                 if isinstance(target, str):
-                    repository_service.delete_resource_by_resource_id(
+                    await repository_service.delete_resource_by_resource_id(
                         resource_id=target
                     )
                 else:
@@ -519,6 +529,7 @@ def _delete_targets(
                 ItemSuccess(identifier=identifier, changed=not dry_run)
             )
         except (
+            BaseDatabaseError,
             RepositoryServiceError,
             RepositoryResourceFileSystemError,
             OSError,
@@ -527,7 +538,7 @@ def _delete_targets(
     return result
 
 
-def delete_repository_entries(
+async def delete_repository_entries(
     context: CLIContext,
     repository: str,
     resource_ids: list[str] | None = None,
@@ -536,7 +547,7 @@ def delete_repository_entries(
 ) -> BatchResult:
     if bool(resource_ids) == bool(untracked_paths):
         raise CLIUsageError("Supply either resource IDs or --untracked paths.")
-    with _loaded_repository(context=context, repository=repository) as service:
+    async with _loaded_repository(context=context, repository=repository) as service:
         ids = list(
             dict.fromkeys(
                 str(
@@ -553,7 +564,7 @@ def delete_repository_entries(
                 for path in untracked_paths or []
             )
         )
-        return _delete_targets(
+        return await _delete_targets(
             repository_service=service,
             resource_ids=ids,
             untracked_paths=paths,
@@ -584,10 +595,10 @@ def _clear_plan(
     )
 
 
-def plan_clear_repository(
+async def plan_clear_repository(
     context: CLIContext, repository: str, include_untracked: bool = False
 ) -> RepositoryClearPlan:
-    with _loaded_repository(context=context, repository=repository) as service:
+    async with _loaded_repository(context=context, repository=repository) as service:
         return _clear_plan(
             repository_service=service,
             repository=repository,
@@ -595,13 +606,13 @@ def plan_clear_repository(
         )
 
 
-def clear_repository(
+async def clear_repository(
     context: CLIContext,
     repository: str,
     include_untracked: bool = False,
     dry_run: bool = False,
 ) -> RepositoryClearResult:
-    with _loaded_repository(context=context, repository=repository) as service:
+    async with _loaded_repository(context=context, repository=repository) as service:
         plan = _clear_plan(
             repository_service=service,
             repository=repository,
@@ -619,7 +630,7 @@ def clear_repository(
                     )
                 except CLIUsageError as error:
                     failures.append(ItemFailure(identifier=path, error=str(error)))
-        batch = _delete_targets(
+        batch = await _delete_targets(
             repository_service=service,
             resource_ids=plan.tracked_ids + plan.missing_ids,
             untracked_paths=paths,

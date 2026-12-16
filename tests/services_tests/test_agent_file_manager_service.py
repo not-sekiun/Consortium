@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from consortium.server.database.repository_database import RepositoryDatabase
 from consortium.server.services.agent_file_manager_service import (
     AgentFileManagerService,
 )
@@ -31,10 +32,13 @@ def agent():
 
 
 @pytest.fixture
-def services(tmp_path, agent):
+def services(tmp_path, agent, repository_database: RepositoryDatabase):
     repository_directory = tmp_path / "repository"
     repository_directory.mkdir()
-    repository = RepositoryService(repository_directory_path=repository_directory)
+    repository = RepositoryService(
+        repository_directory_path=repository_directory,
+        repository_database=repository_database,
+    )
     events = RecordingEventsService()
     agents_service = MagicMock(spec=["get_agent_by_agent_id"])
     agents_service.get_agent_by_agent_id.return_value = agent

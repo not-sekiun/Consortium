@@ -1,7 +1,6 @@
-import asyncio
 import pathlib
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from functools import wraps
 from typing import Any, BinaryIO, Literal, TextIO
 
@@ -59,12 +58,11 @@ class PayloadsService:
     ) -> dict[str, JsonValue]:
         # Each payload's metadata (an immutable point-in-time reference to the generating
         # agent template, the build parameters and arbitrary payload data) is persisted in
-        # the `data` field of its repository resource. The repository service writes this
-        # to its `.repository.json` metadata file, so no separate payloads metadata file
-        # is required. The agent template reference stores only the template's label and
-        # name (not its ID, which is reissued across restarts); the `Payload` wrapper
-        # resolves it to the live agent template read-time and the `data` field is
-        # validated against `PayloadDataModel` at the API boundary.
+        # the `data` field of its repository resource in the SQL database, so no separate
+        # payloads metadata store is required. The agent template reference stores only
+        # the template's label and name (not its ID, which is reissued across restarts);
+        # the `Payload` wrapper resolves it to the live agent template read-time and the
+        # `data` field is validated against `PayloadDataModel` at the API boundary.
         agent_template_reference = PersistentAgentTemplateReferenceModel(
             label=str(agent_template.label),
             name=agent_template.name,
@@ -77,7 +75,7 @@ class PayloadsService:
 
     async def _create_payload(
         self,
-        operation: Callable[..., RepositoryFile | RepositoryDirectory],
+        operation: Callable[..., Awaitable[RepositoryFile | RepositoryDirectory]],
         message: str,
         agent_template_id: str | uuid.UUID,
         build_parameters: dict[str, Any],
@@ -95,7 +93,7 @@ class PayloadsService:
             build_parameters=build_parameters,
             payload_data=payload_data,
         )
-        resource = await asyncio.to_thread(operation, data=data, **kwargs)
+        resource = await operation(data=data, **kwargs)
         payload = Payload(
             resource=resource,
             agent_templates_service=self._agent_templates_service,
@@ -117,16 +115,10 @@ class PayloadsService:
     # documentation
     @wraps(RepositoryService.load_repository_metadata)
     @log_and_propagate_error_on_service_method
-    def load_repository_metadata(self) -> None:
+    async def load_repository_metadata(self, reconcile: bool = True) -> None:
         """See [`RepositoryService.load_repository_metadata`][consortium.server.services.repository_service.RepositoryService.load_repository_metadata]."""
-        self._repository_service.load_repository_metadata()
+        await self._repository_service.load_repository_metadata(reconcile=reconcile)
         self._logger.debug("Loaded payloads repository metadata")
-
-    @wraps(RepositoryService.save_repository_metadata)
-    @log_and_propagate_error_on_service_method
-    def save_repository_metadata(self) -> None:
-        """See [`RepositoryService.save_repository_metadata`][consortium.server.services.repository_service.RepositoryService.save_repository_metadata]."""
-        self._repository_service.save_repository_metadata()
 
     @log_and_propagate_error_on_service_method
     def reserve_resource_id(self) -> uuid.UUID:
@@ -192,8 +184,7 @@ class PayloadsService:
             ResourceIDReservationNotFoundError: If `resource_id` is provided but has no
                 corresponding reservation.
             RepositoryResourceFileSystemError: If the file cannot be written to disk.
-            RepositoryMetadataFileSystemError: If the payload metadata cannot be written
-                to disk after the file is written.
+            BaseDatabaseError: If the payload metadata cannot be persisted to SQL.
             UnicodeDecodeError: If `content` is a text stream carrying content that
                 cannot be decoded.
         """
@@ -264,8 +255,7 @@ class PayloadsService:
                 has no corresponding reservation.
             RepositoryResourceFileSystemError: If no file exists at `path`, or the file
                 cannot be moved or copied into the repository.
-            RepositoryMetadataFileSystemError: If the payload metadata cannot be written
-                to disk afterwards.
+            BaseDatabaseError: If the payload metadata cannot be persisted to SQL.
         """
         return await self._create_payload(
             operation=self._repository_service.add_file,
@@ -335,8 +325,7 @@ class PayloadsService:
                 set.
             RepositoryResourceFileSystemError: If the directory cannot be created or the
                 archive cannot be unpacked into it.
-            RepositoryMetadataFileSystemError: If the payload metadata cannot be written
-                to disk after the directory is created.
+            BaseDatabaseError: If the payload metadata cannot be persisted to SQL.
         """
         return await self._create_payload(
             operation=self._repository_service.create_directory,
@@ -408,8 +397,7 @@ class PayloadsService:
             RepositoryResourceFileSystemError: If no directory exists at `path`, or the
                 directory or any file within it cannot be moved or copied into the
                 repository.
-            RepositoryMetadataFileSystemError: If the payload metadata cannot be written
-                to disk afterwards.
+            BaseDatabaseError: If the payload metadata cannot be persisted to SQL.
         """
         return await self._create_payload(
             operation=self._repository_service.add_directory,
@@ -462,8 +450,7 @@ class PayloadsService:
 
         Raises:
             ResourceNotFoundError: If no payload with the given ID exists.
-            RepositoryMetadataFileSystemError: If the updated metadata cannot be written
-                to disk.
+            BaseDatabaseError: If the updated metadata cannot be persisted to SQL.
             AgentTemplateIDNotFoundError: If `agent_template_id` is provided but no
                 agent template with that ID exists.
             MissingRequiredAgentTemplateOptionError: If `agent_template_id` is provided
@@ -498,8 +485,7 @@ class PayloadsService:
                 payload_data=payload_data,
             )
 
-        resource = await asyncio.to_thread(
-            self._repository_service.update_resource_by_resource_id,
+        resource = await self._repository_service.update_resource_by_resource_id(
             resource_id=resource_id,
             name=name,
             description=description,
@@ -539,8 +525,7 @@ class PayloadsService:
             ResourceNotFoundError: If no payload with the given ID exists.
             RepositoryResourceFileSystemError: If the payload's file or directory exists
                 on disk but cannot be deleted.
-            RepositoryMetadataFileSystemError: If the metadata file cannot be written to
-                disk after deletion.
+            BaseDatabaseError: If the metadata cannot be deleted from SQL.
         """
         resource_id = normalize_uuid(resource_id)
 
@@ -555,8 +540,7 @@ class PayloadsService:
         )
         payload_json = payload.to_json()
 
-        await asyncio.to_thread(
-            self._repository_service.delete_resource_by_resource_id,
+        await self._repository_service.delete_resource_by_resource_id(
             resource_id=resource_id,
         )
         run_async_background_task(
