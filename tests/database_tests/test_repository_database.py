@@ -9,15 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
 from consortium.server.database.engine import create_session_factory
-from consortium.server.database.repository_database import (
-    RepositoryDatabase,
-    RepositoryResourceRecord,
-)
+from consortium.server.database.repository_database import RepositoryDatabase
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
     DatabaseIntegrityError,
 )
 from consortium.server.models.repository_models import RepositoryName
+from consortium.server.objects.repository_objects import RepositoryResourceRecord
 from tests.database_helpers import create_in_memory_test_engine
 
 pytestmark = pytest.mark.anyio

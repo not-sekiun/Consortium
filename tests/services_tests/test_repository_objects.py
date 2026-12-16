@@ -1,7 +1,9 @@
 import io
 import pathlib
 import tarfile
+import uuid
 import zipfile
+from datetime import UTC, datetime
 
 import pytest
 
@@ -13,6 +15,7 @@ from consortium.server.exceptions.object_exceptions.repository_object_exceptions
 from consortium.server.objects.repository_objects import (
     RepositoryDirectory,
     RepositoryFile,
+    RepositoryResourceRecord,
 )
 
 # What files and directories share, run for each.
@@ -290,3 +293,40 @@ def test_directory_create_unpacks_a_zip(tmp_path: pathlib.Path):
     )
 
     assert (repository_directory.path / "inner.txt").read_text() == "owned"
+
+
+def _record_for(kind, name: str = "") -> RepositoryResourceRecord:
+    return RepositoryResourceRecord(
+        resource_id=uuid.uuid4(),
+        name=name,
+        description="described",
+        datetime_created=datetime(2026, 12, 1, 12, 0, tzinfo=UTC),
+        is_directory=kind == "directory",
+        data={"key": ["value"]},
+    )
+
+
+def test_a_record_round_trips_through_its_resource(resource_class, kind, tmp_path):
+    record = _record_for(kind, name="report.txt")
+
+    resource = resource_class.from_record(record=record, path=tmp_path / "stored")
+
+    assert resource.path == tmp_path / "stored"
+    assert resource.to_record() == record
+
+
+def test_an_unnamed_record_is_named_after_its_resource_id(
+    resource_class, kind, tmp_path
+):
+    record = _record_for(kind)
+
+    resource = resource_class.from_record(record=record, path=tmp_path / "stored")
+
+    assert resource.name == str(record.resource_id)
+
+
+def test_a_record_of_the_other_kind_is_rejected(kind, tmp_path):
+    other_class = RepositoryDirectory if kind == "file" else RepositoryFile
+
+    with pytest.raises(ValueError, match="is not a"):
+        other_class.from_record(record=_record_for(kind), path=tmp_path / "stored")
