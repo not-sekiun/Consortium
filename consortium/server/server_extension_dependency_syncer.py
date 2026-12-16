@@ -1,7 +1,6 @@
 import asyncio
 import dataclasses
 import enum
-import hashlib
 import json
 import os
 import pathlib
@@ -216,7 +215,8 @@ def _discover_extensions(
     repository root, POSIX separators as required by TOML/uv), plus a list of
     per-extension failures for anything that could not be validated. Disabled
     extensions are skipped entirely: they are never loaded, so their dependencies
-    are not installed (and get pruned on the next sync if previously present).
+    are not installed. Dependencies that are already installed stay installed, as
+    the sync is inexact.
     """
     name_to_member_map: dict[str, str] = {}
     failures: list[_ExtensionSyncFailure] = []
@@ -272,11 +272,19 @@ def _set_workspace_members(
 
     The list is fully reconciled (not appended to) so that deleted or dropped
     extensions disappear from the workspace instead of lingering as stale entries
-    that break `uv lock` with 'missing pyproject.toml' errors forever.
+    that break `uv lock` with 'missing pyproject.toml' errors forever. The file is
+    only written when the list changes, so a normal startup leaves it untouched.
     """
+    members = sorted(members)
+    current_members = (
+        pyproject_toml_data.get("tool", {}).get("uv", {}).get("workspace", {})
+    ).get("members")
+    if current_members is not None and list(current_members) == members:
+        return
+
     members_array = tomlkit.array()
     members_array.multiline(True)
-    for member in sorted(members):
+    for member in members:
         members_array.append(member)
 
     tool = pyproject_toml_data.setdefault("tool", tomlkit.table())
@@ -447,21 +455,48 @@ def _print_failure_report(failures: list[_ExtensionSyncFailure]) -> None:
         _console.print()
 
 
-def _hash_file_if_exists(path: pathlib.Path) -> str | None:
-    if not path.exists():
-        return None
-    with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+# `uv sync` with the options the server needs: every workspace member, and --inexact
+# so it only adds extension dependencies and never uninstalls opt-in dependency groups
+# (docs, harness, ...) the operator synced themselves.
+_UV_SYNC_COMMAND = ["uv", "sync", "--all-packages", "--inexact"]
+
+
+async def _environment_is_synced() -> bool:
+    """Check that the project environment has every locked package installed.
+
+    An unchanged uv.lock says nothing about the environment: `uv run` and a plain
+    `uv sync` only install the root project, so a fresh clone or worktree has a
+    current lock but none of the extensions' dependencies.
+    """
+    returncode, _, _ = await _run_command_async(command=[*_UV_SYNC_COMMAND, "--check"])
+    return returncode == 0
+
+
+def _restart_command(consortium_root_path: pathlib.Path) -> list[str]:
+    # Run the entry point script by its absolute path with the original arguments, so
+    # the restarted server keeps the flags it was started with and resolves relative
+    # paths against the same working directory. --no-sync stops `uv run` from syncing
+    # the root project again; the environment was just synced.
+    uv_path = shutil.which("uv") or "uv"
+    return [
+        uv_path,
+        "run",
+        "--no-sync",
+        "--project",
+        str(consortium_root_path),
+        "python",
+        str(consortium_root_path / "consortium.py"),
+        *sys.argv[1:],
+    ]
 
 
 async def _restart_into_server() -> NoReturn:
     _console.print("[bold]Dependencies changed, restarting server...[/]\n")
     sys.stdout.flush()
     sys.stderr.flush()
-    uv_path = shutil.which("uv") or "uv"
     try:
         proc = await asyncio.create_subprocess_exec(
-            uv_path, "run", "consortium.py", "server"
+            *_restart_command(_consortium_root_path())
         )
     except OSError as exc:
         error_text = Text("Failed to launch server process:", style="bold red")
@@ -492,13 +527,8 @@ async def _sync_extension_dependencies() -> _ExtensionDependencySyncResult:
         return sync_result
 
     consortium_root_path = _consortium_root_path()
-    uv_lock_file = consortium_root_path / "uv.lock"
     pyproject_toml_file = consortium_root_path / "pyproject.toml"
     extensions_path = pathlib.Path(__file__).resolve().parents[1] / "extensions"
-
-    # uv.lock may not exist yet on a first boot; hash None then so the first
-    # successful lock registers as a change and triggers the install + restart path
-    old_uv_lock_hash = _hash_file_if_exists(uv_lock_file)
 
     pyproject_toml_data = _read_toml_file(pyproject_toml_file)
     if pyproject_toml_data is None:
@@ -532,18 +562,14 @@ async def _sync_extension_dependencies() -> _ExtensionDependencySyncResult:
 
         _print_failure_report(failures)
 
-        new_uv_lock_hash = _hash_file_if_exists(uv_lock_file)
-        if new_uv_lock_hash == old_uv_lock_hash:
+        if await _environment_is_synced():
             return _ExtensionDependencySyncResult.SUCCESS
 
-        # Locking changed something: install the new packages, then report that a
-        # restart is needed. The actual restart happens later, back in main(), once
-        # any live display (the pre-flight spinner) has stopped. --inexact so this only
-        # adds extension dependencies and never uninstalls opt-in dependency groups
-        # (docs, harness, ...) the operator synced themselves.
-        returncode, stdout, stderr = await _run_command_async(
-            command=["uv", "sync", "--all-packages", "--inexact"]
-        )
+        # The environment is missing locked packages: install them, then report that a
+        # restart is needed so the server imports them. The actual restart happens
+        # later, back in main(), once any live display (the pre-flight spinner) has
+        # stopped.
+        returncode, stdout, stderr = await _run_command_async(command=_UV_SYNC_COMMAND)
         if returncode != 0:
             # The lock already succeeded, so this is environmental (network fetch of
             # a wheel, disk) rather than an extension conflict - nothing to drop.
@@ -572,7 +598,6 @@ async def main():
     if result is _ExtensionDependencySyncResult.FAILURE:
         sys.exit(1)
     if result is _ExtensionDependencySyncResult.RESTART:
-        os.chdir(_consortium_root_path())
         # launch a new server process and upon that process completing, sys.exit. Also
         # disables keyboard interrupting for the wrapper process launching that new
         # server process
