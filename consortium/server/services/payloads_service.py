@@ -1,7 +1,6 @@
 import pathlib
 import uuid
 from collections.abc import Awaitable, Callable
-from functools import wraps
 from typing import Any, BinaryIO, Literal, TextIO
 
 from loguru import logger
@@ -108,15 +107,26 @@ class PayloadsService:
         self._logger.debug("{} with resource ID '{}'", message, resource.resource_id)
         return payload
 
-    # @wraps copies function docstring information over to avoid rewriting it, used for
-    # boilerplate forwarding methods that don't do anything meaningfully different. We
-    # still need to include some docstring pointing to the forwarded method since
-    # mkdocstrings' griffe analyzer only does static analysis when generating
-    # documentation
-    @wraps(RepositoryService.load_repository_metadata)
     @log_and_propagate_error_on_service_method
     async def load_repository_metadata(self, reconcile: bool = True) -> None:
-        """See [`RepositoryService.load_repository_metadata`][consortium.server.services.repository_service.RepositoryService.load_repository_metadata]."""
+        """Reloads the payloads from the database, replacing those held in memory.
+
+        The server calls this when it starts. With `reconcile`, payloads whose files or
+        directories are missing from disk are warned about, dropped, and deleted from
+        the database. Without it the database is left untouched and those payloads stay
+        loaded with `exists_on_disk` false. If loading fails, the payloads already
+        held in memory are kept.
+
+        Args:
+            reconcile: Whether to drop and delete payloads that are missing from disk.
+
+        Raises:
+            RepositoryResourceDataSchemaError: If a stored payload's data fails
+                validation.
+            RepositoryResourceFileSystemError: If a recorded path on disk cannot be
+                inspected.
+            BaseDatabaseError: If the database cannot be read.
+        """
         await self._repository_service.load_repository_metadata(reconcile=reconcile)
         self._logger.debug("Loaded payloads repository metadata")
 

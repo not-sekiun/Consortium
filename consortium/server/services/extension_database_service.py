@@ -13,10 +13,10 @@ class ExtensionDatabaseService:
     Available to every extension as `self.services.database`. Data is JSON and is
     organised into named collections of key/value entries, similar to an IndexedDB
     object store. Everything is scoped to a namespace the server fixes to the
-    extension's label (see `ExtensionStoreService.for_extension`), so an extension can
-    neither read nor modify another extension's data. The objects an extension creates
-    (listeners, agent generators and their build steps, agent capabilities) share its
-    namespace. Data persists across server restarts and extension unloads.
+    extension's label, so an extension can neither read nor modify another extension's
+    data. The objects an extension creates (listeners, agent generators and their build
+    steps, agent capabilities) share its namespace. Data persists across server
+    restarts and extension unloads.
 
     Raises (from any method):
         ExtensionStoreInvalidIdentifierError: If a collection name or key is empty or
