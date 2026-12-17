@@ -7,17 +7,17 @@ from typing import Any
 from loguru import logger
 
 from consortium.api.models.enums import EventType, State
-from consortium.framework._core.framework_exceptions.agent_generators_framework_exceptions import (
-    AgentGeneratorAlreadyRunningError,
-)
-from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
-    RunnableRuntimeError,
-)
-from consortium.framework._core.framework_exceptions.options_framework_exceptions import (
-    OptionValueValidationError,
-)
 from consortium.framework._core.runnables import RunnableLifeCycle
 from consortium.framework.agents.base_agent_generator import BaseAgentGenerator
+from consortium.framework.framework_exceptions.agent_generators_framework_exceptions import (
+    AgentGeneratorAlreadyRunningError,
+)
+from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
+    RunnableRuntimeError,
+)
+from consortium.framework.framework_exceptions.options_framework_exceptions import (
+    OptionValueValidationError,
+)
 from consortium.server.exceptions.service_exceptions.agent_generators_service_exceptions import (
     AgentGeneratorAlreadyExistsError,
     AgentGeneratorNotFoundError,

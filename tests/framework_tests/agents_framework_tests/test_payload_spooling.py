@@ -4,9 +4,6 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (
-    PayloadTooLargeError,
-)
 from consortium.framework.agents._resource_limits import (
     SPOOL_TO_DISK_ABOVE,
     validate_size_limits,
@@ -15,6 +12,9 @@ from consortium.framework.agents._task_messages_queue import TaskMessagesQueue
 from consortium.framework.agents.agent_message_models import (
     Payload,
     TaskInputMessageModel,
+)
+from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
+    PayloadTooLargeError,
 )
 
 pytestmark = pytest.mark.anyio

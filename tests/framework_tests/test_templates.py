@@ -1,20 +1,20 @@
 import pytest
 
-from consortium.framework._core.framework_exceptions.agent_templates_framework_exceptions import (
-    AgentTemplateValidatingFunctionError,
-)
-from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
-    InvalidExtensionLabelError,
-)
-from consortium.framework._core.framework_exceptions.listener_templates_framework_exceptions import (
-    ListenerTemplateValidatingFunctionError,
-)
 from consortium.framework.agents import (
     BaseAgentGenerator,
     BaseAgentTemplate,
     BaseAgentType,
 )
 from consortium.framework.event_hooks import BaseEventHook
+from consortium.framework.framework_exceptions.agent_templates_framework_exceptions import (
+    AgentTemplateValidatingFunctionError,
+)
+from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
+    InvalidExtensionLabelError,
+)
+from consortium.framework.framework_exceptions.listener_templates_framework_exceptions import (
+    ListenerTemplateValidatingFunctionError,
+)
 from consortium.framework.listeners import (
     BaseListener,
     BaseListenerTemplate,

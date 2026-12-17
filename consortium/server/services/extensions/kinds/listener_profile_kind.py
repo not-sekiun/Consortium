@@ -1,13 +1,13 @@
 import uuid
 from collections.abc import Sequence
 
-from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     ExtensionConfigurationError,
 )
-from consortium.framework._core.framework_exceptions.listener_templates_framework_exceptions import (
+from consortium.framework.framework_exceptions.listener_templates_framework_exceptions import (
     ListenerTemplatesFrameworkError,
 )
-from consortium.framework._core.framework_exceptions.listeners_framework_exceptions import (
+from consortium.framework.framework_exceptions.listeners_framework_exceptions import (
     ListenersFrameworkError,
 )
 from consortium.framework.listeners.base_listener_template import BaseListenerTemplate

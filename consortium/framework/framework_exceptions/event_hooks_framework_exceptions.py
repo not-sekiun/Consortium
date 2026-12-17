@@ -1,4 +1,4 @@
-from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     ExtensionsFrameworkError,
 )
 

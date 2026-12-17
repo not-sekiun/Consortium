@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     InvalidExtensionConfigurationParameterTypeError,
 )
 from consortium.framework.listeners import (

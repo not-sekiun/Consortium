@@ -3,16 +3,16 @@ from typing import get_type_hints
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
 from consortium.framework._core.extensions import ExtensionServicesMixin
-from consortium.framework._core.framework_exceptions.c2_types_framework_exceptions import (
-    AgentTypeConfigurationParameterTypeError,
-    DuplicateAgentCapabilityNameError,
-    EmptyAgentTypeNameError,
-)
 from consortium.framework._core.utils import (
     resolve_extension_filepath,
     resolve_validation_error_parameter,
 )
 from consortium.framework.agents.base_agent_capability import BaseAgentCapability
+from consortium.framework.framework_exceptions.c2_types_framework_exceptions import (
+    AgentTypeConfigurationParameterTypeError,
+    DuplicateAgentCapabilityNameError,
+    EmptyAgentTypeNameError,
+)
 
 
 class _BaseAgentTypeModel(BaseModel):

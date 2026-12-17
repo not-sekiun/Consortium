@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     InvalidExtensionLabelError,
 )
 from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (

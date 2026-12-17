@@ -1,6 +1,6 @@
 from pydantic.config import JsonValue
 
-from consortium.framework._core.framework_exceptions.base_framework_exception import (
+from consortium.framework.framework_exceptions.base_framework_exception import (
     BaseFrameworkError,
 )
 

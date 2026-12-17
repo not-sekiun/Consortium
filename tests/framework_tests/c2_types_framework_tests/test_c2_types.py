@@ -2,15 +2,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from consortium.framework._core.framework_exceptions.c2_types_framework_exceptions import (
+from consortium.framework.agents.base_agent_capability import BaseAgentCapability
+from consortium.framework.agents.base_agent_type import BaseAgentType
+from consortium.framework.framework_exceptions.c2_types_framework_exceptions import (
     AgentTypeConfigurationParameterTypeError,
     DuplicateAgentCapabilityNameError,
     EmptyAgentTypeNameError,
     EmptyListenerTypeNameError,
     ListenerTypeConfigurationParameterTypeError,
 )
-from consortium.framework.agents.base_agent_capability import BaseAgentCapability
-from consortium.framework.agents.base_agent_type import BaseAgentType
 from consortium.framework.listeners.base_listener_type import BaseListenerType
 
 

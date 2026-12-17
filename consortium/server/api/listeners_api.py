@@ -4,7 +4,7 @@ from pydantic import UUID4
 from consortium.api.models.enums import UserPermissions
 from consortium.api.models.listener_models import ListenerModel
 from consortium.api.models.request_body_models import UpdateListenerRequestBodyModel
-from consortium.framework._core.framework_exceptions import (
+from consortium.framework.framework_exceptions import (
     listeners_framework_exceptions,
 )
 from consortium.server.exceptions.api_exceptions import (

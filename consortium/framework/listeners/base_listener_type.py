@@ -3,13 +3,13 @@ from typing import get_type_hints
 from pydantic import BaseModel, JsonValue, ValidationError
 
 from consortium.framework._core.extensions import ExtensionServicesMixin
-from consortium.framework._core.framework_exceptions.c2_types_framework_exceptions import (
-    EmptyListenerTypeNameError,
-    ListenerTypeConfigurationParameterTypeError,
-)
 from consortium.framework._core.utils import (
     resolve_extension_filepath,
     resolve_validation_error_parameter,
+)
+from consortium.framework.framework_exceptions.c2_types_framework_exceptions import (
+    EmptyListenerTypeNameError,
+    ListenerTypeConfigurationParameterTypeError,
 )
 
 

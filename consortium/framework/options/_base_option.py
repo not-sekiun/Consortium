@@ -4,15 +4,15 @@ from typing import get_type_hints
 from pydantic import BaseModel, JsonValue, ValidationError
 
 from consortium.api.models.enums import OptionType
-from consortium.framework._core.framework_exceptions.options_framework_exceptions import (
+from consortium.framework._core.utils import (
+    resolve_extension_filepath,
+    resolve_validation_error_parameter,
+)
+from consortium.framework.framework_exceptions.options_framework_exceptions import (
     EmptyOptionNameError,
     InvalidDefaultValueError,
     InvalidOptionConfigurationParameterTypeError,
     OptionValueValidationError,
-)
-from consortium.framework._core.utils import (
-    resolve_extension_filepath,
-    resolve_validation_error_parameter,
 )
 
 
