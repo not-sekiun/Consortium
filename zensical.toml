@@ -149,6 +149,7 @@ nav = [
     { "Reference" = [
         "reference/reference-overview.md",
         { "Python Client (consortium.api)" = [
+            "reference/api/python-client-overview.md",
             "reference/api/rest-api-reference.md",
             "reference/api/events-api-reference.md",
             "reference/api/exceptions-reference.md",
@@ -163,6 +164,7 @@ nav = [
             ] },
         ] },
         { "Framework" = [
+            "reference/framework/framework-overview.md",
             "reference/framework/agents-reference.md",
             "reference/framework/event-hooks-reference.md",
             "reference/framework/event-logger-reference.md",
@@ -171,7 +173,6 @@ nav = [
             "reference/framework/options-reference.md",
             "reference/framework/plugins-reference.md",
             "reference/framework/utilities-reference.md",
-            "reference/framework/exceptions-overview.md",
             { "Framework Exceptions" = [
                 "reference/framework/framework-exceptions/base-framework-error.md",
                 "reference/framework/framework-exceptions/agent-capabilities-framework-errors.md",
@@ -197,6 +198,7 @@ nav = [
             ] },
         ] },
         { "Services" = [
+            "reference/services/services-overview.md",
             "reference/services/agent-file-manager-service-reference.md",
             "reference/services/agent-generators-service-reference.md",
             "reference/services/agent-profiles-service-reference.md",
@@ -224,7 +226,6 @@ nav = [
             "reference/services/tasks-service-reference.md",
             "reference/services/user-accounts-service-reference.md",
             "reference/services/users-service-reference.md",
-            "reference/services/exceptions-overview.md",
             { "Service Exceptions" = [
                 "reference/services/service-exceptions/base-service-error.md",
                 "reference/services/service-exceptions/agents-service-errors.md",
