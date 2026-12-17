@@ -72,7 +72,7 @@ _invalid_uuid_error = InvalidUUIDError(
     "/all",
     dependencies=[requires(UserPermissions.READ_ALL_AGENT_GENERATORS)],
     responses={
-        200: {"model": AgentGeneratorModel},
+        200: {"model": list[AgentGeneratorModel]},
     },
     summary="Get All Agent Generators",
     description="List all agent generators without event log entries.",
