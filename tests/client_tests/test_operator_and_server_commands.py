@@ -85,7 +85,7 @@ def _sent(fake_server, method: str, path: str) -> list:
 
 async def _logs_in_with(session, fake_server) -> dict:
     # Logs the session's REST API in again, as a reconnect would.
-    await session.rest_api.close()
+    await session.rest_api.disconnect()
     await session.rest_api.connect()
     return fake_server.logins[-1]
 

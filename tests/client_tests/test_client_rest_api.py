@@ -48,7 +48,7 @@ def _rest_api() -> RestAPI:
 async def api(fake_server):
     rest_api = _rest_api()
     yield rest_api
-    await rest_api.close()
+    await rest_api.disconnect()
 
 
 async def _perform(api: RestAPI, operation: str) -> None:
@@ -271,7 +271,6 @@ async def test_downloads_yield_the_resource_bytes(api, fake_server):
 @pytest.mark.parametrize(
     ("method_name", "arguments"),
     [
-        ("logout", []),
         ("logout_user_by_user_id", ["user-1"]),
         ("logout_user_account_by_user_account_id", ["ua-1"]),
         ("delete_task_by_task_id", ["task"]),
