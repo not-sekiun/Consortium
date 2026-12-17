@@ -86,6 +86,38 @@ _RESOURCE_TRANSFER_TIMEOUT = aiohttp.ClientTimeout(
 
 
 class RestAPI:
+    """Client for the Consortium server's REST API.
+
+    Each method makes one request as the logged-in session and returns the
+    matching model from `consortium.api.models`. Resource IDs are UUID strings.
+
+    Args:
+        username: Username of the user account to log in as.
+        password: Password of that user account.
+        remote_host: Host name or address of the server.
+        remote_port: Port the server listens on.
+
+    Use as an async context manager: entering calls `connect` (logs in), exiting
+    calls `disconnect` (logs out, then closes the local session). `logged_in` is
+    True while a session is open.
+
+    A "user" is a live login session (it has its own `user_id` and display name
+    and ends on logout). A "user account" is the stored credential record
+    (`user_account_id`, username, password, role) that sessions are created
+    from. A session can exist without a user account.
+
+    Raises:
+        RestAPINotLoggedInError: The client is not logged in.
+        RestAPIConnectionError: The transport failed or timed out.
+        RestAPIProtocolError: The response was not valid for the call.
+        RestAPIOperationError: The server answered with an error. It carries
+            `status_code`, `code` (a stable error string), `message` and
+            `detail`. Status 403 with code `FORBIDDEN_ERROR` means the role
+            lacks the permission the call requires. Status 401 with code
+            `UNAUTHORIZED_ERROR` means the session was logged out. Status 422
+            also covers an ID that is not a valid UUID.
+    """
+
     def __init__(
         self,
         username: str,
@@ -137,6 +169,17 @@ class RestAPI:
             raise
 
     async def connect(self) -> None:
+        """Log in to the server and open the session used by every other call.
+
+        Raises:
+            RestAPIAlreadyLoggedInError: If the client is already logged in.
+            InvalidRestAPICredentialsError: If the server rejects the login (it
+                answers every failed login, including rate limiting, with 401).
+            InvalidServerRestAPILoginResponseError: If the login response is not a
+                bearer token.
+            RestAPIConnectionError: If the server cannot be reached or times out
+                (10 seconds).
+        """
         if self.logged_in:
             raise RestAPIAlreadyLoggedInError(
                 remote_host=self.remote_host,
@@ -189,7 +232,7 @@ class RestAPI:
                     username=self.username,
                 )
             try:
-                await self.close()
+                await self._discard_session()
             except Exception as cleanup_error:
                 login_error.add_note(f"Local REST cleanup also failed: {cleanup_error}")
             if login_error is not exc:
@@ -200,7 +243,10 @@ class RestAPI:
         self._session.headers.update({"Authorization": f"Bearer {self.json_web_token}"})
         self.logged_in = True
 
-    async def close(self) -> None:
+    # Drops the local HTTP session and token without contacting the server. Private:
+    # on its own it would leave the server-side session alive, so callers go through
+    # `disconnect`, and `connect` uses it only before a session exists.
+    async def _discard_session(self) -> None:
         self.logged_in = False
         self.json_web_token = None
         session, self._session = self._session, None
@@ -210,41 +256,100 @@ class RestAPI:
                 await complete_cleanup(session.close())
 
     async def disconnect(self) -> None:
+        """End the session on the server if logged in, then discard it locally.
+
+        The local session and token are always discarded, so the client can
+        `connect()` again afterwards. Safe to call when not logged in. A logout
+        that fails because the server is unreachable or the session was already
+        ended is ignored.
+
+        Raises:
+            RestAPIOperationError: If the server rejects the logout for any other
+                reason. The local session has been discarded regardless.
+        """
         try:
             if self.logged_in:
                 try:
-                    await self.logout()
+                    await self._post("/logout")
                 except RestAPIConnectionError:
                     pass
                 except RestAPIOperationError as exc:
                     if exc.status_code != 401:
                         raise
         finally:
-            await self.close()
-
-    async def logout(self) -> None:
-        await self._post("/logout")
+            await self._discard_session()
 
     async def logout_user_by_user_id(self, user_id: str) -> None:
+        """End the specified user session and invalidate its token.
+
+        Requires the `LOGOUT_USER_BY_USER_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `USER_NOT_FOUND_ERROR` if no session has that
+                ID.
+        """
         await self._post(f"/logout/user/{user_id}")
 
     async def logout_user_account_by_user_account_id(
         self, user_account_id: str
     ) -> None:
+        """End every session of the specified user account.
+
+        Requires the `LOGOUT_USER_ACCOUNT_BY_USER_ACCOUNT_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `USER_ACCOUNT_NOT_FOUND_ERROR` if no user
+                account has that ID.
+        """
         await self._post(f"/logout/user-account/{user_account_id}")
 
     async def issue_websocket_ticket(self) -> WebsocketTicketModel:
+        """Issue a single-use ticket that authenticates one events websocket connection.
+
+        Requires the `USE_EVENTS_WEBSOCKET` permission.
+
+        Returns:
+            The ticket and how many seconds it stays redeemable.
+
+        Raises:
+            RestAPIOperationError: 429 `TOO_MANY_REQUESTS_ERROR` if the rate limit
+                (20 per minute) is exceeded.
+            RestAPIOperationError: 503 `SERVICE_UNAVAILABLE_ERROR` if the server is
+                holding too many unredeemed tickets; retry shortly.
+        """
         return await self._request_model("POST", "/ws/ticket", WebsocketTicketModel)
 
     async def get_server_release(self) -> ReleaseModel:
+        """Return the server's version, release codename and release date.
+
+        Requires the `READ_SERVER_RELEASE` permission.
+
+        Returns:
+            The release information. `datetime_released` is None for builds without
+            a known release date (development versions, release candidates).
+        """
         return await self._request_model("GET", "/server/release", ReleaseModel)
 
     async def get_server_config(self) -> ServerConfigResponseModel:
+        """Return the server's active configuration.
+
+        Requires the `READ_SERVER_CONFIG` permission.
+
+        Returns:
+            The configuration. Any password in `database` is redacted.
+        """
         return await self._request_model(
             "GET", "/server/config", ServerConfigResponseModel
         )
 
     async def get_all_listener_templates(self) -> list[ListenerTemplateModel]:
+        """List all registered listener templates and their declared options.
+
+        Requires the `READ_ALL_LISTENER_TEMPLATES` permission.
+
+        Returns:
+            Every listener template the server has loaded.
+        """
         return await self._request_model(
             "GET", "/listener-templates/all", _LISTENER_TEMPLATE_LIST
         )
@@ -253,6 +358,14 @@ class RestAPI:
         self,
         listener_template_id: str,
     ) -> ListenerTemplateModel:
+        """Get one listener template and its declared options.
+
+        Requires the `READ_LISTENER_TEMPLATE_BY_LISTENER_TEMPLATE_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `LISTENER_TEMPLATE_NOT_FOUND_ERROR` if the
+                template does not exist.
+        """
         return await self._request_model(
             "GET",
             f"/listener-templates/{listener_template_id}",
@@ -266,6 +379,39 @@ class RestAPI:
         name: str | None = None,
         description: str = "",
     ) -> ListenerModel:
+        """Create a listener from a listener template.
+
+        The listener is registered but not started: it is returned in the
+        INITIALIZED state.
+
+        Requires the `CREATE_LISTENER` permission.
+
+        Args:
+            listener_template_option_values: Values for the template's declared
+                options, keyed by option name. The server validates them against
+                the template: every required option must be present, no
+                undeclared option may be given, and each value must pass the
+                option's type and constraint checks and the template's
+                validating function. Nothing is created if validation fails.
+            name: Display name for the listener. If None, the server
+                generates a random human-readable name.
+            description: Display description for the listener.
+
+        Returns:
+            The newly created listener.
+
+        Raises:
+            RestAPIOperationError: 404 `LISTENER_TEMPLATE_NOT_FOUND_ERROR` if the
+                template does not exist.
+            RestAPIOperationError: 422 `LISTENER_TEMPLATE_OPTION_NOT_FOUND_ERROR` if an
+                option is not declared by the template.
+            RestAPIOperationError: 422 `LISTENER_TEMPLATE_OPTION_VALUE_VALIDATION_ERROR`
+                if an option value fails validation.
+            RestAPIOperationError: 422 `MISSING_REQUIRED_LISTENER_TEMPLATE_OPTION_ERROR`
+                if a required option is absent.
+            RestAPIOperationError: 422 `LISTENER_TEMPLATE_VALIDATING_FUNCTION_ERROR` if
+                the template's validating function rejects the option set.
+        """
         # Keep display metadata outside `options` so templates may declare options
         # named `name` or `description` without colliding.
         return await self._request_model(
@@ -280,6 +426,16 @@ class RestAPI:
         )
 
     async def get_all_listeners(self) -> list[ListenerModel]:
+        """List all listeners without their event log entries.
+
+        The returned listeners carry the event log's total count and progress but an
+        empty entries list. Use `get_listener_by_listener_id` to read entries.
+
+        Requires the `READ_ALL_LISTENERS` permission.
+
+        Returns:
+            Every listener registered on the server.
+        """
         return await self._request_model("GET", "/listeners/all", _LISTENER_LIST)
 
     async def get_listener_by_listener_id(
@@ -288,6 +444,21 @@ class RestAPI:
         limit: int | None = None,
         offset: int | None = None,
     ) -> ListenerModel:
+        """Get one listener with a page of its event log entries.
+
+        Requires the `READ_LISTENER_BY_LISTENER_ID` permission.
+
+        Args:
+            limit: Maximum number of event log entries to return. Must be greater
+                than 0 and is capped at 1000 by the server. If None, the server
+                default of 10 is used.
+            offset: Position in the event log to start from. Negative values count
+                from the end. If None, the most recent `limit` entries are returned.
+
+        Raises:
+            RestAPIOperationError: 404 `LISTENER_NOT_FOUND_ERROR` if the listener does
+                not exist.
+        """
         return await self._request_model(
             "GET",
             f"/listeners/{listener_id}",
@@ -300,6 +471,32 @@ class RestAPI:
         listener_id: str,
         new_listener_attributes: dict[str, JsonValue],
     ) -> ListenerModel:
+        """Update a listener's name, description or parameters.
+
+        Parameter changes are validated as a whole and applied atomically. Keys left
+        out of `parameters` keep their current values.
+
+        Requires the `UPDATE_LISTENER_BY_LISTENER_ID` permission.
+
+        Args:
+            new_listener_attributes: The fields to change, using the keys of
+                `UpdateListenerRequestBodyModel`: `name`, `description` and
+                `parameters` (a dict of parameter name to new value). Omitted keys
+                are left unchanged.
+
+        Returns:
+            The listener after the update.
+
+        Raises:
+            RestAPIOperationError: 404 `LISTENER_NOT_FOUND_ERROR` if the listener does
+                not exist.
+            RestAPIOperationError: 409 `LISTENER_ALREADY_RUNNING_ERROR` if `parameters`
+                is given while the listener is running.
+            RestAPIOperationError: 422 `INVALID_LISTENER_PARAMETER_NAME_ERROR` if a
+                parameter is not declared by the listener's template.
+            RestAPIOperationError: 422 `INVALID_LISTENER_PARAMETER_VALUE_ERROR` if a
+                parameter value fails validation.
+        """
         return await self._request_model(
             "PATCH",
             f"/listeners/{listener_id}",
@@ -308,24 +505,103 @@ class RestAPI:
         )
 
     async def delete_listener_by_listener_id(self, listener_id: str) -> None:
+        """Permanently remove a listener from the server.
+
+        Requires the `DELETE_LISTENER_BY_LISTENER_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `LISTENER_NOT_FOUND_ERROR` if the listener does
+                not exist.
+            RestAPIOperationError: 409 `LISTENER_ALREADY_RUNNING_ERROR` if the listener
+                is running.
+        """
         await self._delete(f"/listeners/{listener_id}")
 
     async def start_listener_by_listener_id(self, listener_id: str) -> ListenerModel:
+        """Request startup of a listener.
+
+        The server accepts the request (202) without waiting for the listener to
+        finish starting, so the returned listener may still be STARTED rather than
+        RUNNING. Poll `get_listener_by_listener_id` or subscribe to events to see it
+        reach RUNNING.
+
+        Requires the `START_LISTENER_BY_LISTENER_ID` permission.
+
+        Returns:
+            The listener as it stands once the start request is accepted.
+
+        Raises:
+            RestAPIOperationError: 404 `LISTENER_NOT_FOUND_ERROR` if the listener does
+                not exist.
+            RestAPIOperationError: 409 `LISTENER_ALREADY_RUNNING_ERROR` if the listener
+                is already running.
+            RestAPIOperationError: 409 `LISTENER_START_ERROR` if the listener refuses to
+                start.
+            RestAPIOperationError: 500 `INTERNAL_SERVER_ERROR` if the listener's startup
+                hook fails unexpectedly, leaving it in the FATAL state.
+        """
         return await self._request_model(
             "POST", f"/listeners/{listener_id}/start", ListenerModel
         )
 
     async def stop_listener_by_listener_id(self, listener_id: str) -> ListenerModel:
+        """Request a graceful stop of a running listener.
+
+        The listener's stop hook runs and may refuse the stop, in which case the
+        listener stays running. Use `cancel_listener_by_listener_id` to abort a run
+        immediately instead.
+
+        Requires the `STOP_LISTENER_BY_LISTENER_ID` permission.
+
+        Returns:
+            The listener after the stop was accepted (state STOPPED).
+
+        Raises:
+            RestAPIOperationError: 404 `LISTENER_NOT_FOUND_ERROR` if the listener does
+                not exist.
+            RestAPIOperationError: 409 `LISTENER_NOT_RUNNING_ERROR` if the listener is
+                not running.
+            RestAPIOperationError: 409 `LISTENER_STOP_ERROR` if the listener refuses to
+                stop.
+            RestAPIOperationError: 500 `INTERNAL_SERVER_ERROR` if the listener's stop
+                hook fails unexpectedly, leaving it in the FATAL state.
+        """
         return await self._request_model(
             "POST", f"/listeners/{listener_id}/stop", ListenerModel
         )
 
     async def cancel_listener_by_listener_id(self, listener_id: str) -> ListenerModel:
+        """Abort a running listener immediately.
+
+        Unlike a stop, a cancel cancels the listener's running task directly and
+        does not give the listener a chance to refuse. Use
+        `stop_listener_by_listener_id` for a graceful stop.
+
+        Requires the `CANCEL_LISTENER_BY_LISTENER_ID` permission.
+
+        Returns:
+            The listener after the cancel, normally in the CANCELLED state.
+
+        Raises:
+            RestAPIOperationError: 404 `LISTENER_NOT_FOUND_ERROR` if the listener does
+                not exist.
+            RestAPIOperationError: 409 `LISTENER_NOT_RUNNING_ERROR` if the listener is
+                not running.
+            RestAPIOperationError: 500 `INTERNAL_SERVER_ERROR` if the listener's cancel
+                hook fails unexpectedly, leaving it in the FATAL state.
+        """
         return await self._request_model(
             "POST", f"/listeners/{listener_id}/cancel", ListenerModel
         )
 
     async def get_all_agent_templates(self) -> list[AgentTemplateModel]:
+        """List all registered agent templates and their declared options.
+
+        Requires the `READ_ALL_AGENT_TEMPLATES` permission.
+
+        Returns:
+            Every agent template the server has loaded.
+        """
         return await self._request_model(
             "GET", "/agent-templates/all", _AGENT_TEMPLATE_LIST
         )
@@ -334,6 +610,14 @@ class RestAPI:
         self,
         agent_template_id: str,
     ) -> AgentTemplateModel:
+        """Get one agent template and its declared options.
+
+        Requires the `READ_AGENT_TEMPLATE_BY_AGENT_TEMPLATE_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `AGENT_TEMPLATE_NOT_FOUND_ERROR` if the template
+                does not exist.
+        """
         return await self._request_model(
             "GET", f"/agent-templates/{agent_template_id}", AgentTemplateModel
         )
@@ -345,6 +629,39 @@ class RestAPI:
         name: str | None = None,
         description: str = "",
     ) -> AgentGeneratorModel:
+        """Create an agent generator from an agent template.
+
+        The agent generator is registered but not started: it is returned in the
+        INITIALIZED state.
+
+        Requires the `CREATE_AGENT_GENERATOR` permission.
+
+        Args:
+            agent_template_option_values: Values for the template's declared
+                options, keyed by option name. The server validates them against
+                the template: every required option must be present, no
+                undeclared option may be given, and each value must pass the
+                option's type and constraint checks and the template's
+                validating function. Nothing is created if validation fails.
+            name: Display name for the agent generator. If None, the server
+                generates a random human-readable name.
+            description: Display description for the agent generator.
+
+        Returns:
+            The newly created agent generator.
+
+        Raises:
+            RestAPIOperationError: 404 `AGENT_TEMPLATE_NOT_FOUND_ERROR` if the template
+                does not exist.
+            RestAPIOperationError: 422 `AGENT_TEMPLATE_OPTION_NOT_FOUND_ERROR` if an
+                option is not declared by the template.
+            RestAPIOperationError: 422 `AGENT_TEMPLATE_OPTION_VALUE_VALIDATION_ERROR` if
+                an option value fails validation.
+            RestAPIOperationError: 422 `MISSING_REQUIRED_AGENT_TEMPLATE_OPTION_ERROR` if
+                a required option is absent.
+            RestAPIOperationError: 422 `AGENT_TEMPLATE_VALIDATING_FUNCTION_ERROR` if the
+                template's validating function rejects the option set.
+        """
         # Keep display metadata outside `options` so templates may declare options
         # named `name` or `description` without colliding.
         return await self._request_model(
@@ -359,6 +676,17 @@ class RestAPI:
         )
 
     async def get_all_agent_generators(self) -> list[AgentGeneratorModel]:
+        """List all agent generators without their event log entries.
+
+        The returned generators carry the event log's total count and progress but
+        an empty entries list. Use `get_agent_generator_by_agent_generator_id` to
+        read entries.
+
+        Requires the `READ_ALL_AGENT_GENERATORS` permission.
+
+        Returns:
+            Every agent generator registered on the server.
+        """
         return await self._request_model(
             "GET", "/agent-generators/all", _AGENT_GENERATOR_LIST
         )
@@ -369,6 +697,21 @@ class RestAPI:
         limit: int | None = None,
         offset: int | None = None,
     ) -> AgentGeneratorModel:
+        """Get one agent generator with a page of its event log entries.
+
+        Requires the `READ_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID` permission.
+
+        Args:
+            limit: Maximum number of event log entries to return. Must be greater
+                than 0 and is capped at 1000 by the server. If None, the server
+                default of 10 is used.
+            offset: Position in the event log to start from. Negative values count
+                from the end. If None, the most recent `limit` entries are returned.
+
+        Raises:
+            RestAPIOperationError: 404 `AGENT_GENERATOR_NOT_FOUND_ERROR` if the agent
+                generator does not exist.
+        """
         return await self._request_model(
             "GET",
             f"/agent-generators/{agent_generator_id}",
@@ -381,6 +724,32 @@ class RestAPI:
         agent_generator_id: str,
         new_agent_generator_attributes: dict[str, JsonValue],
     ) -> AgentGeneratorModel:
+        """Update an agent generator's name, description or parameters.
+
+        Parameter changes are validated as a whole and applied atomically. Keys left
+        out of `parameters` keep their current values.
+
+        Requires the `UPDATE_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID` permission.
+
+        Args:
+            new_agent_generator_attributes: The fields to change, using the keys of
+                `UpdateAgentGeneratorRequestBodyModel`: `name`, `description` and
+                `parameters` (a dict of parameter name to new value). Omitted keys
+                are left unchanged.
+
+        Returns:
+            The agent generator after the update.
+
+        Raises:
+            RestAPIOperationError: 404 `AGENT_GENERATOR_NOT_FOUND_ERROR` if the agent
+                generator does not exist.
+            RestAPIOperationError: 409 `AGENT_GENERATOR_ALREADY_RUNNING_ERROR` if
+                `parameters` is given while the agent generator is running.
+            RestAPIOperationError: 422 `INVALID_AGENT_GENERATOR_PARAMETER_NAME_ERROR` if
+                a parameter is not declared by the generator's template.
+            RestAPIOperationError: 422 `INVALID_AGENT_GENERATOR_PARAMETER_VALUE_ERROR`
+                if a parameter value fails validation.
+        """
         return await self._request_model(
             "PATCH",
             f"/agent-generators/{agent_generator_id}",
@@ -392,30 +761,109 @@ class RestAPI:
         self,
         agent_generator_id: str,
     ) -> None:
+        """Permanently remove an agent generator from the server.
+
+        Requires the `DELETE_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `AGENT_GENERATOR_NOT_FOUND_ERROR` if the agent
+                generator does not exist.
+            RestAPIOperationError: 409 `AGENT_GENERATOR_ALREADY_RUNNING_ERROR` if the
+                agent generator is running.
+        """
         await self._delete(f"/agent-generators/{agent_generator_id}")
 
     async def start_agent_generator_by_agent_generator_id(
         self,
         agent_generator_id: str,
     ) -> None:
+        """Request startup of an agent generator.
+
+        The server accepts the request (202) without waiting for the generator to
+        finish starting and returns no body. Poll
+        `get_agent_generator_by_agent_generator_id` or subscribe to events to see it
+        reach RUNNING.
+
+        Requires the `START_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `AGENT_GENERATOR_NOT_FOUND_ERROR` if the agent
+                generator does not exist.
+            RestAPIOperationError: 409 `AGENT_GENERATOR_ALREADY_RUNNING_ERROR` if the
+                agent generator is already running.
+            RestAPIOperationError: 409 `AGENT_GENERATOR_START_ERROR` if the agent
+                generator refuses to start.
+            RestAPIOperationError: 500 `INTERNAL_SERVER_ERROR` if the generator's
+                startup hook fails unexpectedly, leaving it in the FATAL state.
+        """
         await self._post(f"/agent-generators/{agent_generator_id}/start")
 
     async def stop_agent_generator_by_agent_generator_id(
         self,
         agent_generator_id: str,
     ) -> None:
+        """Request a graceful stop of a running agent generator.
+
+        The generator's stop hook runs and may refuse the stop, in which case it
+        stays running. Returns no body. Use
+        `cancel_agent_generator_by_agent_generator_id` to abort a run immediately
+        instead.
+
+        Requires the `STOP_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `AGENT_GENERATOR_NOT_FOUND_ERROR` if the agent
+                generator does not exist.
+            RestAPIOperationError: 409 `AGENT_GENERATOR_NOT_RUNNING_ERROR` if the agent
+                generator is not running.
+            RestAPIOperationError: 409 `AGENT_GENERATOR_STOP_ERROR` if the agent
+                generator refuses to stop.
+            RestAPIOperationError: 500 `INTERNAL_SERVER_ERROR` if the generator's stop
+                hook fails unexpectedly, leaving it in the FATAL state.
+        """
         await self._post(f"/agent-generators/{agent_generator_id}/stop")
 
     async def cancel_agent_generator_by_agent_generator_id(
         self,
         agent_generator_id: str,
     ) -> None:
+        """Abort a running agent generator immediately.
+
+        Unlike a stop, a cancel cancels the generator's running task directly and
+        does not give it a chance to refuse. Returns no body. Use
+        `stop_agent_generator_by_agent_generator_id` for a graceful stop.
+
+        Requires the `CANCEL_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `AGENT_GENERATOR_NOT_FOUND_ERROR` if the agent
+                generator does not exist.
+            RestAPIOperationError: 409 `AGENT_GENERATOR_NOT_RUNNING_ERROR` if the agent
+                generator is not running.
+            RestAPIOperationError: 500 `INTERNAL_SERVER_ERROR` if the generator's cancel
+                hook fails unexpectedly, leaving it in the FATAL state.
+        """
         await self._post(f"/agent-generators/{agent_generator_id}/cancel")
 
     async def get_all_agents(self) -> list[AgentModel]:
+        """List every registered agent.
+
+        Requires the `READ_ALL_AGENTS` permission.
+
+        Returns:
+            The registered agents.
+        """
         return await self._request_model("GET", "/agents/all", _AGENT_LIST)
 
     async def get_agent_by_agent_id(self, agent_id: str) -> AgentModel:
+        """Return the specified agent.
+
+        Requires the `READ_AGENT_BY_AGENT_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `AGENT_NOT_FOUND_ERROR` if no agent has the
+                given ID.
+        """
         return await self._request_model("GET", f"/agents/{agent_id}", AgentModel)
 
     async def update_agent_by_agent_id(
@@ -423,11 +871,37 @@ class RestAPI:
         agent_id: str,
         new_agent_attributes: dict[str, JsonValue],
     ) -> AgentModel:
+        """Update the name and/or description of the specified agent.
+
+        Requires the `UPDATE_AGENT_BY_AGENT_ID` permission.
+
+        Args:
+            new_agent_attributes: The attributes to change, as
+                `UpdateAgentRequestBodyModel`: `name` and `description`, both
+                optional. Omitted or null keys are left unchanged.
+
+        Returns:
+            The agent with the update applied.
+
+        Raises:
+            RestAPIOperationError: 404 `AGENT_NOT_FOUND_ERROR` if no agent has the
+                given ID.
+        """
         return await self._request_model(
             "PATCH", f"/agents/{agent_id}", AgentModel, json=new_agent_attributes
         )
 
     async def delete_agent_by_agent_id(self, agent_id: str) -> None:
+        """Remove the specified agent from the server, whether or not it is active.
+
+        The agent's queued and running tasks are marked errored.
+
+        Requires the `DELETE_AGENT_BY_AGENT_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `AGENT_NOT_FOUND_ERROR` if no agent has the
+                given ID.
+        """
         await self._delete(f"/agents/{agent_id}")
 
     async def task_agent_by_agent_id(
@@ -436,6 +910,35 @@ class RestAPI:
         command: str,
         arguments: dict[str, JsonValue],
     ) -> TaskModel:
+        """Validate a command and queue it as a task for the specified agent.
+
+        The task is not run when this returns. Poll `get_agent_task_by_task_id` for its
+        status and event log. A rejected tasking creates no task.
+
+        Requires the `TASK_AGENT_BY_AGENT_ID` permission.
+
+        Args:
+            command: Name of a command declared by the agent's type.
+            arguments: Command options keyed by option name. Omitted optional options
+                take their declared defaults.
+
+        Returns:
+            The new task, in the `QUEUED` state.
+
+        Raises:
+            RestAPIOperationError: 404 `AGENT_NOT_FOUND_ERROR` if no agent has the
+                given ID.
+            RestAPIOperationError: 422 `AGENT_CAPABILITY_NOT_FOUND_ERROR` if `command`
+                is not a command of the agent's type.
+            RestAPIOperationError: 422 `MISSING_REQUIRED_AGENT_CAPABILITY_OPTION_ERROR`
+                if a required option is absent from `arguments`.
+            RestAPIOperationError: 422 `AGENT_CAPABILITY_OPTION_NOT_FOUND_ERROR` if
+                `arguments` names an unknown option.
+            RestAPIOperationError: 422 `AGENT_CAPABILITY_OPTION_VALUE_VALIDATION_ERROR`
+                if an option value fails type or constraint validation.
+            RestAPIOperationError: 422 `AGENT_CAPABILITY_VALIDATING_FUNCTION_ERROR` if
+                the command rejects the resolved arguments.
+        """
         return await self._request_model(
             "POST",
             f"/agents/{agent_id}/tasks",
@@ -449,6 +952,18 @@ class RestAPI:
         status: Literal["QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "ERRORED"]
         | None = None,
     ) -> list[TaskModel]:
+        """List tasks across all agents, without their event log entries.
+
+        Requires the `READ_ALL_AGENT_TASKS` permission.
+
+        Args:
+            agent_id: Only return tasks of this agent. Unfiltered when `None`.
+            status: Only return tasks in this state. Unfiltered when `None`.
+
+        Returns:
+            The matching tasks. Use `get_agent_task_by_task_id` to read a task's event
+            log.
+        """
         params: dict[str, str] = {}
         if agent_id is not None:
             params["agent_id"] = agent_id
@@ -466,6 +981,23 @@ class RestAPI:
         limit: int | None = None,
         offset: int | None = None,
     ) -> TaskModel:
+        """Return the specified task with a page of its event log entries.
+
+        Requires the `READ_AGENT_TASK_BY_TASK_ID` permission.
+
+        Args:
+            limit: Maximum number of event log entries to return. The server defaults
+                to 10 and caps values above 1000.
+            offset: Position of the first event log entry to return. Negative values
+                count from the end. When `None`, the last `limit` entries are returned.
+
+        Returns:
+            The task, its status and the requested page of its event log.
+
+        Raises:
+            RestAPIOperationError: 404 `TASK_NOT_FOUND_ERROR` if no task has the given
+                ID.
+        """
         return await self._request_model(
             "GET",
             f"/tasks/{task_id}",
@@ -474,18 +1006,56 @@ class RestAPI:
         )
 
     async def delete_task_by_task_id(self, task_id: str) -> None:
+        """Delete the specified task.
+
+        Requires the `DELETE_AGENT_TASK_BY_TASK_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `TASK_NOT_FOUND_ERROR` if no task has the given
+                ID.
+            RestAPIOperationError: 409 `TASK_NOT_DELETABLE_ERROR` if the task is
+                `RUNNING`.
+        """
         await self._delete(f"/tasks/{task_id}")
 
     async def get_user_info_by_user_id(self, user_id: str) -> UserModel:
+        """Return the specified live user session.
+
+        Requires the `READ_USER_BY_USER_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `USER_NOT_FOUND_ERROR` if no session has that
+                ID.
+        """
         return await self._request_model("GET", f"/users/{user_id}", UserModel)
 
     async def get_own_user_info(self) -> UserModel:
+        """Return the current session as a user.
+
+        Requires the `READ_OWN_USER` permission.
+        """
         return await self._request_model("GET", "/users/me", UserModel)
 
     async def get_all_users_info(self) -> list[UserModel]:
+        """List every live user session.
+
+        Requires the `READ_ALL_USERS` permission.
+        """
         return await self._request_model("GET", "/users/all", _USER_LIST)
 
     async def update_own_user_display_name(self, display_name: str) -> UserModel:
+        """Set the display name of the current session.
+
+        Requires the `UPDATE_OWN_USER` permission.
+
+        Args:
+            display_name: The new display name. It belongs to the session, not the
+                user account, and is lost on logout.
+
+        Raises:
+            RestAPIOperationError: 404 `USER_NOT_FOUND_ERROR` if the session no
+                longer exists.
+        """
         return await self._request_model(
             "PATCH",
             "/users/me",
@@ -498,6 +1068,17 @@ class RestAPI:
         user_id: str,
         display_name: str,
     ) -> UserModel:
+        """Set the display name of the specified live user session.
+
+        Requires the `UPDATE_USER_BY_USER_ID` permission.
+
+        Args:
+            display_name: The new display name for that session.
+
+        Raises:
+            RestAPIOperationError: 404 `USER_NOT_FOUND_ERROR` if no session has that
+                ID.
+        """
         return await self._request_model(
             "PATCH",
             f"/users/{user_id}",
@@ -506,16 +1087,36 @@ class RestAPI:
         )
 
     async def get_all_user_accounts(self) -> list[UserAccountModel]:
+        """List every user account on the server.
+
+        Requires the `READ_ALL_USER_ACCOUNTS` permission.
+        """
         return await self._request_model(
             "GET", "/user-accounts/all", _USER_ACCOUNT_LIST
         )
 
     async def get_own_user_account(self) -> UserAccountModel:
+        """Return the user account the current session was logged in with.
+
+        Requires the `READ_OWN_USER_ACCOUNT` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `USER_ACCOUNT_NOT_FOUND_ERROR` if the session
+                has no user account or the account has been deleted.
+        """
         return await self._request_model("GET", "/user-accounts/me", UserAccountModel)
 
     async def get_user_account_by_user_account_id(
         self, user_account_id: str
     ) -> UserAccountModel:
+        """Return the specified user account.
+
+        Requires the `READ_USER_ACCOUNT_BY_USER_ACCOUNT_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `USER_ACCOUNT_NOT_FOUND_ERROR` if no user
+                account has that ID.
+        """
         return await self._request_model(
             "GET", f"/user-accounts/{user_account_id}", UserAccountModel
         )
@@ -526,6 +1127,30 @@ class RestAPI:
         password: SecretStr,
         role_id: str,
     ) -> UserAccountModel:
+        """Create a user account that can log in with the given credentials and role.
+
+        Requires the `CREATE_USER_ACCOUNT` permission.
+
+        Args:
+            username: Must be non-empty and not already used by another account.
+            password: Must be non-empty and at most 1024 characters.
+            role_id: ID of the role the account holds.
+
+        Returns:
+            The created account.
+
+        Raises:
+            RestAPIOperationError: 409 `USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR`
+                if the username is taken.
+            RestAPIOperationError: 422 `EMPTY_USER_ACCOUNT_USERNAME_ERROR` if the
+                username is empty.
+            RestAPIOperationError: 422 `EMPTY_USER_ACCOUNT_PASSWORD_ERROR` if the
+                password is empty.
+            RestAPIOperationError: 422 `USER_ACCOUNT_PASSWORD_TOO_LONG_ERROR` if the
+                password exceeds the maximum length.
+            RestAPIOperationError: 422 `INVALID_USER_ACCOUNT_ROLE_ERROR` if no role
+                has `role_id`.
+        """
         return await self._request_model(
             "POST",
             "/user-accounts",
@@ -543,6 +1168,36 @@ class RestAPI:
         old_password: SecretStr | None = None,
         new_password: SecretStr | None = None,
     ) -> UserAccountModel:
+        """Update the username or password of the account the current session uses.
+
+        Requires the `UPDATE_OWN_USER_ACCOUNT` permission. Changing the password
+        logs out the account's other sessions; this one stays logged in.
+
+        Args:
+            username: New username. Omit to keep the current one.
+            old_password: The account's current password. Must be given together
+                with `new_password`.
+            new_password: The new password. Must be given together with
+                `old_password`.
+
+        Returns:
+            The updated account.
+
+        Raises:
+            ValueError: If only one of `old_password` and `new_password` is given.
+            RestAPIOperationError: 403 `USER_ACCOUNT_AUTHENTICATION_ERROR` if
+                `old_password` is wrong.
+            RestAPIOperationError: 404 `USER_ACCOUNT_NOT_FOUND_ERROR` if the session
+                has no user account or the account has been deleted.
+            RestAPIOperationError: 409 `USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR`
+                if the username is taken.
+            RestAPIOperationError: 422 `EMPTY_USER_ACCOUNT_USERNAME_ERROR` if the
+                username is empty.
+            RestAPIOperationError: 422 `EMPTY_USER_ACCOUNT_PASSWORD_ERROR` if the
+                new password is empty.
+            RestAPIOperationError: 422 `USER_ACCOUNT_PASSWORD_TOO_LONG_ERROR` if the
+                new password exceeds the maximum length.
+        """
         if (old_password is None) != (new_password is None):
             raise ValueError(
                 "Both old_password and new_password must be provided together."
@@ -566,6 +1221,35 @@ class RestAPI:
         password: SecretStr | None = None,
         role_id: str | None = None,
     ) -> UserAccountModel:
+        """Update the specified user account's username, password or role.
+
+        Requires the `UPDATE_USER_ACCOUNT_BY_USER_ACCOUNT_ID` permission. Changing
+        the role logs out all of the account's sessions. Changing the password logs
+        out all of them except the caller's own.
+
+        Args:
+            username: New username. Omit to keep the current one.
+            password: New password, set without needing the old one. Omit to keep
+                the current one.
+            role_id: ID of the new role. Omit to keep the current one.
+
+        Returns:
+            The updated account.
+
+        Raises:
+            RestAPIOperationError: 404 `USER_ACCOUNT_NOT_FOUND_ERROR` if no user
+                account has that ID.
+            RestAPIOperationError: 409 `USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR`
+                if the username is taken.
+            RestAPIOperationError: 422 `EMPTY_USER_ACCOUNT_USERNAME_ERROR` if the
+                username is empty.
+            RestAPIOperationError: 422 `EMPTY_USER_ACCOUNT_PASSWORD_ERROR` if the
+                password is empty.
+            RestAPIOperationError: 422 `USER_ACCOUNT_PASSWORD_TOO_LONG_ERROR` if the
+                password exceeds the maximum length.
+            RestAPIOperationError: 422 `INVALID_USER_ACCOUNT_ROLE_ERROR` if no role
+                has `role_id`.
+        """
         payload: dict[str, JsonValue] = {}
         if username is not None:
             payload["username"] = username
@@ -583,9 +1267,21 @@ class RestAPI:
     async def delete_user_account_by_user_account_id(
         self, user_account_id: str
     ) -> None:
+        """Delete the specified user account.
+
+        Requires the `DELETE_USER_ACCOUNT_BY_USER_ACCOUNT_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `USER_ACCOUNT_NOT_FOUND_ERROR` if no user
+                account has that ID.
+        """
         await self._delete(f"/user-accounts/{user_account_id}")
 
     async def get_all_roles(self) -> list[RoleModel]:
+        """List every role and the permissions it grants.
+
+        Requires the `READ_ALL_ROLES` permission.
+        """
         return await self._request_model("GET", "/roles/all", _ROLE_LIST)
 
     async def create_role(
@@ -594,6 +1290,24 @@ class RestAPI:
         description: str,
         permissions: list[str],
     ) -> RoleModel:
+        """Create a role that grants the given permissions.
+
+        Requires the `CREATE_ROLE` permission.
+
+        Args:
+            name: Must be non-empty and not already used by another role.
+            description: Free-text description of the role.
+            permissions: Permissions the role grants, as `UserPermissions` values.
+
+        Returns:
+            The created role.
+
+        Raises:
+            RestAPIOperationError: 409 `ROLE_NAME_ALREADY_EXISTS_ERROR` if the name
+                is taken.
+            RestAPIOperationError: 422 `EMPTY_ROLE_NAME_ERROR` if the name is empty
+                or only whitespace.
+        """
         return await self._request_model(
             "POST",
             "/roles",
@@ -602,6 +1316,13 @@ class RestAPI:
         )
 
     async def get_role_by_role_id(self, role_id: str) -> RoleModel:
+        """Return the specified role.
+
+        Requires the `READ_ROLE_BY_ROLE_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `ROLE_NOT_FOUND_ERROR` if no role has that ID.
+        """
         return await self._request_model("GET", f"/roles/{role_id}", RoleModel)
 
     async def update_role_by_role_id(
@@ -611,6 +1332,27 @@ class RestAPI:
         description: str | None = None,
         permissions: list[str] | None = None,
     ) -> RoleModel:
+        """Update the specified role's name, description or permissions.
+
+        Requires the `UPDATE_ROLE_BY_ROLE_ID` permission. Permission changes apply
+        to every session holding the role from its next request.
+
+        Args:
+            name: New name. Omit to keep the current one.
+            description: New description. Omit to keep the current one.
+            permissions: Full replacement list of permissions, as `UserPermissions`
+                values. Omit to keep the current ones.
+
+        Returns:
+            The updated role.
+
+        Raises:
+            RestAPIOperationError: 404 `ROLE_NOT_FOUND_ERROR` if no role has that ID.
+            RestAPIOperationError: 409 `ROLE_NAME_ALREADY_EXISTS_ERROR` if the name
+                is taken.
+            RestAPIOperationError: 422 `EMPTY_ROLE_NAME_ERROR` if the name is empty
+                or only whitespace.
+        """
         payload: dict[str, JsonValue] = {}
         if name is not None:
             payload["name"] = name
@@ -623,15 +1365,40 @@ class RestAPI:
         )
 
     async def delete_role_by_role_id(self, role_id: str) -> None:
+        """Delete the specified role.
+
+        Requires the `DELETE_ROLE_BY_ROLE_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `ROLE_NOT_FOUND_ERROR` if no role has that ID.
+            RestAPIOperationError: 409 `ROLE_IN_USE_ERROR` if user accounts still
+                hold the role.
+        """
         await self._delete(f"/roles/{role_id}")
 
     async def get_all_assets(self) -> list[AssetModel]:
+        """List metadata for every asset (a file or directory an operator uploaded).
+
+        Requires the `READ_ALL_ASSETS` permission.
+
+        Returns:
+            The assets' metadata, without content. Use
+            `download_asset_by_resource_id` to fetch content.
+        """
         return await self._request_model("GET", "/assets/all", _ASSET_LIST)
 
     async def get_asset_by_resource_id(
         self,
         resource_id: str,
     ) -> AssetModel:
+        """Return metadata for the specified asset.
+
+        Requires the `READ_ASSET_BY_ASSET_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` if no asset has the
+                given ID.
+        """
         return await self._request_model("GET", f"/assets/{resource_id}", AssetModel)
 
     async def update_asset_by_resource_id(
@@ -639,6 +1406,22 @@ class RestAPI:
         resource_id: str,
         new_asset_attributes: dict[str, JsonValue],
     ) -> AssetModel:
+        """Rename or re-describe the specified asset.
+
+        Requires the `UPDATE_ASSET_BY_ASSET_ID` permission.
+
+        Args:
+            new_asset_attributes: The attributes to change, as
+                `UpdateRepositoryResourceRequestBodyModel`: `name` and `description`,
+                both optional. Omitted or null keys are left unchanged.
+
+        Returns:
+            The asset's updated metadata.
+
+        Raises:
+            RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` if no asset has the
+                given ID.
+        """
         return await self._request_model(
             "PATCH",
             f"/assets/{resource_id}",
@@ -647,6 +1430,14 @@ class RestAPI:
         )
 
     async def delete_asset_by_resource_id(self, resource_id: str) -> None:
+        """Delete the specified asset from the repository.
+
+        Requires the `DELETE_ASSET_BY_ASSET_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` if no asset has the
+                given ID.
+        """
         await self._delete(f"/assets/{resource_id}")
 
     def download_asset_by_resource_id(
@@ -654,6 +1445,26 @@ class RestAPI:
         resource_id: str,
         maximum_chunk_size: int = 1024,
     ) -> AsyncGenerator[bytes]:
+        """Stream the content of the specified asset.
+
+        Not a coroutine: it returns an async generator at once, and the request is sent
+        when iteration starts, so errors are raised from the `async for`. A file is
+        streamed as is; a directory is streamed as a ZIP archive of its contents.
+
+        Requires the `DOWNLOAD_ASSETS` permission.
+
+        Args:
+            maximum_chunk_size: Maximum number of bytes in each yielded chunk.
+
+        Returns:
+            An async generator of the content's bytes.
+
+        Raises:
+            RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` if no asset has the
+                given ID.
+            RestAPIOperationError: 500 `UNSYNCED_REPOSITORY_RESOURCE_ERROR` if the
+                content no longer exists in the server's repository directory.
+        """
         return self._stream_download_response(
             path=f"/assets/download/{resource_id}",
             maximum_chunk_size=maximum_chunk_size,
@@ -674,6 +1485,38 @@ class RestAPI:
         ]
         | None = None,
     ) -> AssetModel:
+        """Upload a file, or a directory as an archive, as a new asset.
+
+        The transfer is bounded by socket inactivity (30 s to connect, 600 s without
+        data), not total duration, so large uploads on slow links can complete.
+
+        Requires the `UPLOAD_ASSETS` permission.
+
+        Args:
+            file_object: Binary file object to upload. Its file name, when it has one,
+                is sent with the upload.
+            is_directory: When `True`, `file_object` is an archive that the server
+                unpacks into a directory asset. When `False`, it is stored as a file.
+            name: Display name. When empty, the uploaded file's name is used.
+            description: Free-text description.
+            asset_directory_archive_file_format: Archive format of `file_object` for
+                a directory upload. When `None`, it is inferred from the file name's
+                extension. Only used when `is_directory` is `True`.
+
+        Returns:
+            The new asset's metadata.
+
+        Raises:
+            RestAPIOperationError: 415
+                `REPOSITORY_DIRECTORY_ARCHIVE_FILE_FORMAT_NOT_SPECIFIED_ERROR` if a
+                directory upload has no format and its file name has no extension.
+            RestAPIOperationError: 415
+                `REPOSITORY_DIRECTORY_FILE_NOT_ARCHIVE_FILE_ERROR` if the format or
+                extension is not a supported archive format.
+            RestAPIOperationError: 415
+                `INVALID_REPOSITORY_DIRECTORY_ARCHIVE_FILE_FORMAT_ERROR` if the archive
+                cannot be unpacked.
+        """
         form_data: dict[str, Any] = {
             "file": file_object,
             "is_directory": str(is_directory).lower(),
@@ -696,12 +1539,28 @@ class RestAPI:
         )
 
     async def get_all_artifacts(self) -> list[ArtifactModel]:
+        """List metadata for every artifact (a file or directory an agent produced).
+
+        Requires the `READ_ALL_ARTIFACTS` permission.
+
+        Returns:
+            The artifacts' metadata, without content. Use
+            `download_artifact_by_resource_id` to fetch content.
+        """
         return await self._request_model("GET", "/artifacts/all", _ARTIFACT_LIST)
 
     async def get_artifact_by_resource_id(
         self,
         resource_id: str,
     ) -> ArtifactModel:
+        """Return metadata for the specified artifact.
+
+        Requires the `READ_ARTIFACT_BY_ARTIFACT_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` if no artifact has the
+                given ID.
+        """
         return await self._request_model(
             "GET", f"/artifacts/{resource_id}", ArtifactModel
         )
@@ -711,6 +1570,22 @@ class RestAPI:
         resource_id: str,
         new_artifact_attributes: dict[str, JsonValue],
     ) -> ArtifactModel:
+        """Rename or re-describe the specified artifact.
+
+        Requires the `UPDATE_ARTIFACT_BY_ARTIFACT_ID` permission.
+
+        Args:
+            new_artifact_attributes: The attributes to change, as
+                `UpdateRepositoryResourceRequestBodyModel`: `name` and `description`,
+                both optional. Omitted or null keys are left unchanged.
+
+        Returns:
+            The artifact's updated metadata.
+
+        Raises:
+            RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` if no artifact has the
+                given ID.
+        """
         return await self._request_model(
             "PATCH",
             f"/artifacts/{resource_id}",
@@ -719,6 +1594,14 @@ class RestAPI:
         )
 
     async def delete_artifact_by_resource_id(self, resource_id: str) -> None:
+        """Delete the specified artifact from the repository.
+
+        Requires the `DELETE_ARTIFACT_BY_ARTIFACT_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` if no artifact has the
+                given ID.
+        """
         await self._delete(f"/artifacts/{resource_id}")
 
     def download_artifact_by_resource_id(
@@ -726,18 +1609,55 @@ class RestAPI:
         resource_id: str,
         maximum_chunk_size: int = 1024,
     ) -> AsyncGenerator[bytes]:
+        """Stream the content of the specified artifact.
+
+        Not a coroutine: it returns an async generator at once, and the request is sent
+        when iteration starts, so errors are raised from the `async for`. A file is
+        streamed as is; a directory is streamed as a ZIP archive of its contents.
+
+        Requires the `DOWNLOAD_ARTIFACTS` permission.
+
+        Args:
+            maximum_chunk_size: Maximum number of bytes in each yielded chunk.
+
+        Returns:
+            An async generator of the content's bytes.
+
+        Raises:
+            RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` if no artifact has the
+                given ID.
+            RestAPIOperationError: 500 `UNSYNCED_REPOSITORY_RESOURCE_ERROR` if the
+                content no longer exists in the server's repository directory.
+        """
         return self._stream_download_response(
             path=f"/artifacts/download/{resource_id}",
             maximum_chunk_size=maximum_chunk_size,
         )
 
     async def get_all_payloads(self) -> list[PayloadModel]:
+        """List metadata for every payload (a file or directory built from an agent
+        template).
+
+        Requires the `READ_ALL_PAYLOADS` permission.
+
+        Returns:
+            The payloads' metadata, without content. Use
+            `download_payload_by_resource_id` to fetch content.
+        """
         return await self._request_model("GET", "/payloads/all", _PAYLOAD_LIST)
 
     async def get_payload_by_resource_id(
         self,
         resource_id: str,
     ) -> PayloadModel:
+        """Return metadata for the specified payload.
+
+        Requires the `READ_PAYLOAD_BY_PAYLOAD_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` if no payload has the
+                given ID.
+        """
         return await self._request_model(
             "GET", f"/payloads/{resource_id}", PayloadModel
         )
@@ -747,6 +1667,22 @@ class RestAPI:
         resource_id: str,
         new_payload_attributes: dict[str, JsonValue],
     ) -> PayloadModel:
+        """Rename or re-describe the specified payload.
+
+        Requires the `UPDATE_PAYLOAD_BY_PAYLOAD_ID` permission.
+
+        Args:
+            new_payload_attributes: The attributes to change, as
+                `UpdateRepositoryResourceRequestBodyModel`: `name` and `description`,
+                both optional. Omitted or null keys are left unchanged.
+
+        Returns:
+            The payload's updated metadata.
+
+        Raises:
+            RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` if no payload has the
+                given ID.
+        """
         return await self._request_model(
             "PATCH",
             f"/payloads/{resource_id}",
@@ -755,6 +1691,14 @@ class RestAPI:
         )
 
     async def delete_payload_by_resource_id(self, resource_id: str) -> None:
+        """Delete the specified payload from the repository.
+
+        Requires the `DELETE_PAYLOAD_BY_PAYLOAD_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` if no payload has the
+                given ID.
+        """
         await self._delete(f"/payloads/{resource_id}")
 
     def download_payload_by_resource_id(
@@ -762,6 +1706,26 @@ class RestAPI:
         resource_id: str,
         maximum_chunk_size: int = 1024,
     ) -> AsyncGenerator[bytes]:
+        """Stream the content of the specified payload.
+
+        Not a coroutine: it returns an async generator at once, and the request is sent
+        when iteration starts, so errors are raised from the `async for`. A file is
+        streamed as is; a directory is streamed as a ZIP archive of its contents.
+
+        Requires the `DOWNLOAD_PAYLOADS` permission.
+
+        Args:
+            maximum_chunk_size: Maximum number of bytes in each yielded chunk.
+
+        Returns:
+            An async generator of the content's bytes.
+
+        Raises:
+            RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` if no payload has the
+                given ID.
+            RestAPIOperationError: 500 `UNSYNCED_REPOSITORY_RESOURCE_ERROR` if the
+                content no longer exists in the server's repository directory.
+        """
         return self._stream_download_response(
             path=f"/payloads/download/{resource_id}",
             maximum_chunk_size=maximum_chunk_size,
