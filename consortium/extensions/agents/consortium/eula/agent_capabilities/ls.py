@@ -91,5 +91,7 @@ class LsCapability(BaseAgentCapability):
         if not output.success:
             return Failure(task_output_message=output)
         return Success(
-            message=output.message + "\n\n" + _ls_table_to_string(output.data["entries"])
+            message=output.message
+            + "\n\n"
+            + _ls_table_to_string(output.data["entries"])
         )
