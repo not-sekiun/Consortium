@@ -66,7 +66,7 @@ from consortium.server.services.websocket_tickets_service import (
 @dataclass(frozen=True)
 class ExtensionServices:
     server_config_service: ServerConfigService
-    logging_service: LoggingService | None
+    logging_service: LoggingService
     authorization_service: AuthorizationService
     paths_service: PathsService
     release_service: ReleaseService
