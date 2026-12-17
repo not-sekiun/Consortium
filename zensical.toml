@@ -8,6 +8,10 @@ collaborative, highly extensible, and modular."""
 site_url = "https://not-sekiun.github.io/Consortium/"
 docs_dir = "docs"
 site_dir = "site"
+# Internal guides for agents, never published.
+exclude_docs = """
+/agents/
+"""
 copyright = "&copy; 2026 not-sekiun"
 
 repo_url = "https://github.com/not-sekiun/Consortium"
