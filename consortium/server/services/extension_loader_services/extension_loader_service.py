@@ -17,6 +17,7 @@ from pydantic import ValidationError
 
 from consortium.framework._core.extensions import (
     ExtensionMetadata,
+    construct_bound,
 )
 from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
     ConflictingExtensionLabelError,
@@ -363,10 +364,12 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
                 entry_point_symbol=extension_symbol,
             )
         extension_services = self._get_extension_services(extension_class.label)
-        previous_services = getattr(extension_class, "_services", None)
-        extension_class._services = extension_services
         try:
-            extension_object = extension_class()
+            return construct_bound(
+                cls=extension_class,
+                bindings={"_services": extension_services},
+                arguments={},
+            )
         # Same reasoning as import: domain errors raised during instantiation are
         # precise and meaningful, not loader failures, so they must not be wrapped.
         except self._kind.framework_error as exc:
@@ -376,10 +379,6 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
                 extension_directory=str(extension_directory),
                 internal_error_message=str(exc),
             ) from None
-        finally:
-            extension_class._services = previous_services
-        extension_object._services = extension_services
-        return extension_object
 
     def get_extension_from_directory(
         self,

@@ -7,6 +7,7 @@ from loguru import logger
 from pydantic import UUID4, BaseModel, JsonValue, ValidationError
 
 from consortium.api.models.enums import AgentStatus
+from consortium.framework._core.extensions import construct_bound
 from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityExecutionError,
     AgentCapabilityFatalError,
@@ -1127,14 +1128,11 @@ class Agent:
             )
 
         # Capabilities run with the services of the profile that owns their agent type.
-        extension_services = self.agent_type.services
-        previous_services = getattr(agent_capability, "_services", None)
-        agent_capability._services = extension_services
-        try:
-            running_agent_capability = agent_capability(agent=self, task=task)
-        finally:
-            agent_capability._services = previous_services
-        running_agent_capability._services = extension_services
+        running_agent_capability = construct_bound(
+            cls=agent_capability,
+            bindings={"_services": self.agent_type.services},
+            arguments={"agent": self, "task": task},
+        )
         agent_capability_task = asyncio.create_task(
             _agent_capability_task_handler(
                 agent_capability=running_agent_capability,

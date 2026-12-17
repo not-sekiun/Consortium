@@ -70,8 +70,6 @@ class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, RunnableLifeCycle):
             plugin's system logger.
     """
 
-    _app_service = None
-
     _extension_metadata_model = _PluginMetadataModel
     # Raise plugin errors directly from the shared lifecycle instead of raising generic
     # runnable errors and remapping them here, which would format the message twice.
@@ -102,12 +100,7 @@ class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, RunnableLifeCycle):
     @property
     def app_service(self) -> PluginAppService:
         """This plugin's facade for registering HTTP routers, mounts, and auth helpers."""
-        if self._app_service is None:
-            raise RuntimeError(
-                f"App service has not been bound to {self!r}. Plugins must be loaded "
-                "or registered through the server before accessing `.app_service`."
-            )
-        return self._app_service
+        return self.services.app_service.for_plugin(plugin=self)
 
     def __init_subclass__(cls, **kwargs):
         cls.root_directory = pathlib.Path(

@@ -49,6 +49,7 @@ from consortium.server.services.listeners_service import ListenersService
 from consortium.server.services.logging_service import LoggingService
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.payloads_service import PayloadsService
+from consortium.server.services.plugin_app_service import ExtensionAppService
 from consortium.server.services.plugins_service import PluginsService
 from consortium.server.services.release_service import ReleaseService
 from consortium.server.services.repository_service import RepositoryService
@@ -86,6 +87,9 @@ class ExtensionServices:
     user_accounts_service: UserAccountsService
     users_service: UsersService
     plugins_service: PluginsService
+    # Owner-agnostic: instance-scoped facades are derived from it by the extension
+    # object that owns them (a plugin's `app_service`), not bound here.
+    app_service: ExtensionAppService
     # Scoped to the extension these services were bound to: its namespace is the
     # extension's label, shared by every object created from the extension.
     database: ExtensionDatabaseService
@@ -157,6 +161,7 @@ class ServerServices:
             user_accounts_service=self.user_accounts_service,
             users_service=self.users_service,
             plugins_service=self.plugins_service,
+            app_service=ExtensionAppService(app_service=self.app_service),
             database=self.extension_store_service.for_extension(
                 extension_label=extension_label
             ),
