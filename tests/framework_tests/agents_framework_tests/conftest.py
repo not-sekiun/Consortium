@@ -73,6 +73,8 @@ class ParkedCapability:
 class _AgentType:
     def __init__(self) -> None:
         self.agent_capabilities: dict[str, type] = {}
+        # What `AgentProfileKind` binds onto a loaded agent type.
+        self.services = MagicMock()
 
     def __str__(self) -> str:
         return "stub-agent-type"
@@ -101,7 +103,6 @@ class AgentHarness:
             listeners_service=MagicMock(),
             payloads_service=MagicMock(),
             c2_types_service=c2_types_service,
-            get_extension_services=MagicMock,
         )
 
     def register_agent(self) -> Agent:

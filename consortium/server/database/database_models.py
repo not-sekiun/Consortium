@@ -101,26 +101,26 @@ class RepositoryResourceDBModel(Base):
         )
 
 
-PLUGIN_STORE_IDENTIFIER_MAX_LENGTH = 255
+EXTENSION_STORE_IDENTIFIER_MAX_LENGTH = 255
 
 
-class PluginStoreEntryDBModel(Base):
-    """A single JSON value in the shared plugin store.
+class ExtensionStoreEntryDBModel(Base):
+    """A single JSON value in the shared extension store.
 
     Entries are addressed by (namespace, collection, key). The namespace is owned by
-    exactly one plugin, so plugins are isolated from each other.
+    exactly one extension, so extensions are isolated from each other.
     """
 
-    __tablename__ = "plugin_store_entries"
+    __tablename__ = "extension_store_entries"
 
     namespace: Mapped[str] = mapped_column(
-        String(PLUGIN_STORE_IDENTIFIER_MAX_LENGTH), primary_key=True
+        String(EXTENSION_STORE_IDENTIFIER_MAX_LENGTH), primary_key=True
     )
     collection: Mapped[str] = mapped_column(
-        String(PLUGIN_STORE_IDENTIFIER_MAX_LENGTH), primary_key=True
+        String(EXTENSION_STORE_IDENTIFIER_MAX_LENGTH), primary_key=True
     )
     key: Mapped[str] = mapped_column(
-        String(PLUGIN_STORE_IDENTIFIER_MAX_LENGTH), primary_key=True
+        String(EXTENSION_STORE_IDENTIFIER_MAX_LENGTH), primary_key=True
     )
     # `none_as_null=False` persists a Python `None` as JSON `null` rather than SQL
     # NULL so a stored `None` is distinguishable from a missing entry.

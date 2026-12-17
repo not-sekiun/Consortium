@@ -167,13 +167,17 @@ class BaseAgentCapability(ExtensionServicesMixin, _AgentCommunicator):
             agent: The agent instance this capability is executing against.
             task: The task record that tracks the execution lifecycle and event stream.
         """
-        self.agent_file_manager_service = AgentFileManagerService(
-            agent=agent,
+        self.environment = SimpleNamespace()
+        super().__init__(agent=agent, task=task)
+
+    @property
+    def agent_file_manager_service(self) -> AgentFileManagerService:
+        """This capability's agent's facade over the assets and artifacts services."""
+        return AgentFileManagerService(
+            agent=self.agent,
             assets_service=self.services.assets_service,
             artifacts_service=self.services.artifacts_service,
         )
-        self.environment = SimpleNamespace()
-        super().__init__(agent=agent, task=task)
 
     def __init_subclass__(cls, **kwargs):
         if not hasattr(cls, "name"):

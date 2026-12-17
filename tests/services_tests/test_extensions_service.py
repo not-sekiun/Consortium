@@ -93,7 +93,7 @@ def env(extension_directory):
     app_service = make_app_service()
     events_service = EventsService()
     kinds = SimpleNamespace(
-        plugin=PluginKind(app_service=app_service, plugin_store_service=MagicMock()),
+        plugin=PluginKind(app_service=app_service),
         event_hook=EventHookKind(events_service=events_service),
         listener=ListenerProfileKind(),
         agent=AgentProfileKind(),
@@ -109,7 +109,9 @@ def env(extension_directory):
         paths_service=make_mock_paths_service(
             consortium_root=extension_directory.parent
         ),
-        get_extension_services=lambda: SimpleNamespace(events_service=events_service),
+        get_extension_services=lambda extension_label: SimpleNamespace(
+            events_service=events_service
+        ),
         extensions_directory=extension_directory,
     )
     return SimpleNamespace(
@@ -1063,7 +1065,7 @@ async def test_reads_cover_every_kind_in_load_order(env):
     assert [e.label for e in env.service.get_dependents(LISTENER)] == [AGENT]
     assert env.service.get_dependents(HOOK) == []
     with pytest.raises(ValueError, match="not one of this service's"):
-        env.service.get_extensions(PluginKind(MagicMock(), MagicMock()))
+        env.service.get_extensions(PluginKind(app_service=MagicMock()))
     await env.service.shutdown_framework_extensions()
 
 

@@ -1,3 +1,4 @@
+import pathlib
 from unittest.mock import AsyncMock
 
 import pytest
@@ -12,18 +13,26 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
 from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
     DatabaseNotStartedError,
     DatabaseOperationError,
-    PluginStoreInvalidIdentifierError,
-    PluginStoreValueNotSerializableError,
+    ExtensionStoreInvalidIdentifierError,
+    ExtensionStoreValueNotSerializableError,
 )
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
+from consortium.server.objects.c2_profile_objects import AgentProfile
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
 from consortium.server.services.database_service import DatabaseService
-from consortium.server.services.plugin_database_service import PluginDatabaseService
-from consortium.server.services.plugin_store_service import PluginStoreService
+from consortium.server.services.extension_database_service import (
+    ExtensionDatabaseService,
+)
+from consortium.server.services.extension_store_service import ExtensionStoreService
 from consortium.server.services.server_config_service import ServerConfigService
+from tests.api_tests.mocks.mock_agent_1.agent_template import (
+    AgentTemplate as MockAgentTemplate,
+)
 from tests.services_tests.mocks.plugins.mock_plugin_valid.plugin import Plugin
+
+_API_MOCKS = pathlib.Path(__file__).parents[1] / "api_tests" / "mocks"
 
 
 def _make_database_service(database_url: str | None = None) -> DatabaseService:
@@ -52,7 +61,7 @@ async def database_service():
 
 @pytest.fixture
 async def store_service(database_service):
-    return PluginStoreService(database_service)
+    return ExtensionStoreService(database_service)
 
 
 # --- Lifecycle ---
@@ -68,7 +77,7 @@ async def test_database_service_lifecycle_and_not_started_errors():
     with pytest.raises(DatabaseNotStartedError):
         _ = service.engine
     with pytest.raises(DatabaseNotStartedError):
-        await PluginStoreService(service).get("ns", "col", "k")
+        await ExtensionStoreService(service).get("ns", "col", "k")
     with pytest.raises(DatabaseNotStartedError):
         service.session_factory()
     with pytest.raises(DatabaseNotStartedError):
@@ -92,14 +101,16 @@ async def test_database_service_lifecycle_and_not_started_errors():
     with pytest.raises(DatabaseNotStartedError):
         _ = service.engine
     with pytest.raises(DatabaseNotStartedError):
-        await PluginStoreService(service).put("ns", "col", "k", 1)
+        await ExtensionStoreService(service).put("ns", "col", "k", 1)
 
 
-# --- Plugin store CRUD ---
+# --- extension store CRUD ---
 
 
 @pytest.mark.anyio
-async def test_plugin_store_crud_and_none_value(store_service: PluginStoreService):
+async def test_extension_store_crud_and_none_value(
+    store_service: ExtensionStoreService,
+):
     sentinel = object()
     assert await store_service.get("p1", "settings", "missing", sentinel) is sentinel
     assert await store_service.get("p1", "settings", "missing") is None
@@ -122,8 +133,8 @@ async def test_plugin_store_crud_and_none_value(store_service: PluginStoreServic
 
 
 @pytest.mark.anyio
-async def test_plugin_store_collections_prefix_and_clearing(
-    store_service: PluginStoreService,
+async def test_extension_store_collections_prefix_and_clearing(
+    store_service: ExtensionStoreService,
 ):
     await store_service.put("p1", "items", "user_1", {"n": 1})
     await store_service.put("p1", "items", "user_2", {"n": 2})
@@ -163,41 +174,41 @@ async def test_plugin_store_collections_prefix_and_clearing(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("bad_ident", ["", "a" * 256, 123, None])
-async def test_plugin_store_rejects_invalid_identifiers(
-    store_service: PluginStoreService, bad_ident
+async def test_extension_store_rejects_invalid_identifiers(
+    store_service: ExtensionStoreService, bad_ident
 ):
-    with pytest.raises(PluginStoreInvalidIdentifierError):
+    with pytest.raises(ExtensionStoreInvalidIdentifierError):
         await store_service.get(bad_ident, "col", "k")
-    with pytest.raises(PluginStoreInvalidIdentifierError):
+    with pytest.raises(ExtensionStoreInvalidIdentifierError):
         await store_service.get("ns", bad_ident, "k")
-    with pytest.raises(PluginStoreInvalidIdentifierError):
+    with pytest.raises(ExtensionStoreInvalidIdentifierError):
         await store_service.get("ns", "col", bad_ident)
-    with pytest.raises(PluginStoreInvalidIdentifierError):
+    with pytest.raises(ExtensionStoreInvalidIdentifierError):
         await store_service.put("ns", "col", bad_ident, 1)
-    with pytest.raises(PluginStoreInvalidIdentifierError):
+    with pytest.raises(ExtensionStoreInvalidIdentifierError):
         await store_service.delete("ns", "col", bad_ident)
-    with pytest.raises(PluginStoreInvalidIdentifierError):
+    with pytest.raises(ExtensionStoreInvalidIdentifierError):
         await store_service.get_all("ns", bad_ident)
-    with pytest.raises(PluginStoreInvalidIdentifierError):
+    with pytest.raises(ExtensionStoreInvalidIdentifierError):
         await store_service.list_collections(bad_ident)
-    with pytest.raises(PluginStoreInvalidIdentifierError):
+    with pytest.raises(ExtensionStoreInvalidIdentifierError):
         await store_service.clear_collection("ns", bad_ident)
-    with pytest.raises(PluginStoreInvalidIdentifierError):
+    with pytest.raises(ExtensionStoreInvalidIdentifierError):
         await store_service.delete_namespace(bad_ident)
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("bad_value", [object(), float("nan"), float("inf"), {1, 2}])
-async def test_plugin_store_rejects_non_json_values(
-    store_service: PluginStoreService, bad_value
+async def test_extension_store_rejects_non_json_values(
+    store_service: ExtensionStoreService, bad_value
 ):
-    with pytest.raises(PluginStoreValueNotSerializableError):
+    with pytest.raises(ExtensionStoreValueNotSerializableError):
         await store_service.put("ns", "col", "k", bad_value)
 
 
 @pytest.mark.anyio
-async def test_plugin_store_wraps_database_errors(
-    store_service: PluginStoreService, monkeypatch
+async def test_extension_store_wraps_database_errors(
+    store_service: ExtensionStoreService, monkeypatch
 ):
     monkeypatch.setattr(
         store_service._store,
@@ -209,23 +220,23 @@ async def test_plugin_store_wraps_database_errors(
     assert isinstance(exc_info.value.__cause__, BaseDatabaseError)
 
 
-# --- PluginDatabaseService facade & isolation ---
+# --- ExtensionDatabaseService facade & isolation ---
 
 
 @pytest.mark.anyio
-async def test_plugin_database_service_isolates_namespaces_and_exposes_engine(
-    database_service: DatabaseService, store_service: PluginStoreService
+async def test_extension_database_service_isolates_namespaces_and_exposes_engine(
+    database_service: DatabaseService, store_service: ExtensionStoreService
 ):
-    store_a = store_service.for_plugin("acme.plugin_a")
-    store_b = store_service.for_plugin("acme.plugin_b")
+    store_a = store_service.for_extension(extension_label="acme.extension_a")
+    store_b = store_service.for_extension(extension_label="acme.extension_b")
 
-    assert store_a.namespace == "acme.plugin_a"
-    assert store_b.namespace == "acme.plugin_b"
+    assert store_a.namespace == "acme.extension_a"
+    assert store_b.namespace == "acme.extension_b"
     for forbidden in (
         "start",
         "stop",
         "session_factory",
-        "plugin_store_delete_namespace",
+        "extension_store_delete_namespace",
         "get_namespace",
         "delete_namespace",
     ):
@@ -255,14 +266,16 @@ async def test_plugin_database_service_isolates_namespaces_and_exposes_engine(
 
 
 @pytest.mark.anyio
-async def test_plugin_store_persists_across_database_restart(tmp_path):
+async def test_extension_store_persists_across_database_restart(tmp_path):
     db_file = tmp_path / "persisted.sqlite"
     db_url = f"sqlite+aiosqlite:///{db_file.as_posix()}"
 
     first = _make_database_service(database_url=db_url)
     await first.start()
     try:
-        store = PluginStoreService(first).for_plugin("acme.persisted")
+        store = ExtensionStoreService(database_service=first).for_extension(
+            extension_label="acme.persisted"
+        )
         await store.put("history", "last_run", {"ok": True})
     finally:
         await first.stop()
@@ -270,7 +283,9 @@ async def test_plugin_store_persists_across_database_restart(tmp_path):
     second = _make_database_service(database_url=db_url)
     await second.start()
     try:
-        store = PluginStoreService(second).for_plugin("acme.persisted")
+        store = ExtensionStoreService(database_service=second).for_extension(
+            extension_label="acme.persisted"
+        )
         assert await store.get("history", "last_run") == {"ok": True}
     finally:
         await second.stop()
@@ -279,16 +294,8 @@ async def test_plugin_store_persists_across_database_restart(tmp_path):
 # --- Binding, build_server_services, and Server lifecycle ---
 
 
-def test_unbound_plugin_database_raises():
-    plugin = Plugin()
-    with pytest.raises(RuntimeError, match=r"\.database"):
-        _ = plugin.database
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("binding", ["loader", "registration"])
-async def test_plugin_database_is_bound_automatically(tmp_path, binding):
-    services = build_server_services(
+def _build_services(tmp_path):
+    return build_server_services(
         server_config=ServerConfigModel(
             local_host="127.0.0.1",
             local_port=0,
@@ -299,7 +306,26 @@ async def test_plugin_database_is_bound_automatically(tmp_path, binding):
         logging_config=LoggingConfigModel(),
         server_data_directory=tmp_path,
     )
-    assert not hasattr(services.to_extension_services(), "database_service")
+
+
+def test_extension_services_carry_a_database_scoped_to_the_extension(tmp_path):
+    services = _build_services(tmp_path=tmp_path)
+
+    extension_a = services.to_extension_services(extension_label="acme.a")
+    extension_b = services.to_extension_services(extension_label="acme.b")
+
+    assert isinstance(extension_a.database, ExtensionDatabaseService)
+    assert extension_a.database.namespace == "acme.a"
+    assert extension_b.database.namespace == "acme.b"
+    # Extensions get only their scoped handle, never the server-wide services.
+    for server_only in ("database_service", "extension_store_service"):
+        assert not hasattr(extension_a, server_only)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("binding", ["loader", "registration"])
+async def test_a_plugin_database_is_bound_automatically(tmp_path, binding):
+    services = _build_services(tmp_path=tmp_path)
 
     if binding == "loader":
         ((_, plugin),) = services.extensions_service.discover_extensions(
@@ -311,10 +337,54 @@ async def test_plugin_database_is_bound_automatically(tmp_path, binding):
             loaded=plugin, kind=services.plugin_kind
         )
 
-    facade = plugin.database
-    assert isinstance(facade, PluginDatabaseService)
-    assert facade.namespace == plugin.label
-    assert plugin.database is facade
+    assert plugin.services.database.namespace == plugin.label
+
+
+@pytest.mark.anyio
+async def test_the_objects_of_a_profile_share_its_database_namespace(tmp_path):
+    services = _build_services(tmp_path=tmp_path)
+    agent_profile = await services.extensions_service.load_extension_from_directory(
+        directory=_API_MOCKS / "mock_agent_1", kind=services.agent_profile_kind
+    )
+    listener_profile = await services.extensions_service.load_extension_from_directory(
+        directory=_API_MOCKS / "mock_listener_1", kind=services.listener_profile_kind
+    )
+
+    generator = agent_profile.agent_template.create_agent_generator(parameters={})
+    agent_objects = [
+        agent_profile.agent_template,
+        agent_profile.agent_type,
+        generator,
+        *generator.agent_generator_build_steps,
+    ]
+    for agent_object in agent_objects:
+        assert agent_object.services.database.namespace == agent_profile.label
+    for listener_object in (
+        listener_profile.listener_template,
+        listener_profile.listener_type,
+    ):
+        assert listener_object.services.database.namespace == listener_profile.label
+
+
+@pytest.mark.anyio
+async def test_a_pre_instantiated_agent_profile_binds_its_services_to_its_agent_type(
+    tmp_path,
+):
+    services = _build_services(tmp_path=tmp_path)
+    template = MockAgentTemplate()
+    agent_type = template.agent_type()
+    template.agent_type = agent_type
+    profile = AgentProfile(
+        agent_generator=template.agent_generator,
+        agent_template=template,
+        agent_type=agent_type,
+    )
+
+    await services.extensions_service.load_extension(
+        loaded=profile, kind=services.agent_profile_kind
+    )
+
+    assert agent_type.services.database.namespace == template.label
 
 
 @pytest.mark.anyio
@@ -391,16 +461,16 @@ async def test_server_startup_warns_when_a_persistent_database_has_no_accounts(
 
 
 @pytest.mark.anyio
-async def test_server_only_operations_and_for_plugin_validation(
-    store_service: PluginStoreService,
+async def test_server_only_operations_and_for_extension_validation(
+    store_service: ExtensionStoreService,
 ):
-    with pytest.raises(PluginStoreInvalidIdentifierError):
-        store_service.for_plugin("")
-    with pytest.raises(PluginStoreInvalidIdentifierError):
-        store_service.for_plugin(None)  # type: ignore[arg-type]
+    with pytest.raises(ExtensionStoreInvalidIdentifierError):
+        store_service.for_extension(extension_label="")
+    with pytest.raises(ExtensionStoreInvalidIdentifierError):
+        store_service.for_extension(extension_label=None)  # type: ignore[arg-type]
 
-    a = store_service.for_plugin("acme.a")
-    b = store_service.for_plugin("acme.b")
+    a = store_service.for_extension(extension_label="acme.a")
+    b = store_service.for_extension(extension_label="acme.b")
     await a.put("c", "k", 1)
     await b.put("c", "k", 2)
     assert await store_service.list_namespaces() == ["acme.a", "acme.b"]
@@ -413,8 +483,10 @@ async def test_server_only_operations_and_for_plugin_validation(
 
 
 @pytest.mark.anyio
-async def test_get_all_rejects_non_string_key_prefix(store_service: PluginStoreService):
-    with pytest.raises(PluginStoreInvalidIdentifierError):
+async def test_get_all_rejects_non_string_key_prefix(
+    store_service: ExtensionStoreService,
+):
+    with pytest.raises(ExtensionStoreInvalidIdentifierError):
         await store_service.get_all("ns", "col", 123)  # type: ignore[arg-type]
 
 

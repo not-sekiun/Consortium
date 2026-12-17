@@ -93,7 +93,6 @@ def _make_loader(kind_class, tmp_path):
     if kind_class is PluginKind:
         kind = PluginKind(
             app_service=make_app_service(),
-            plugin_store_service=MagicMock(),
         )
     elif kind_class is EventHookKind:
         kind = EventHookKind(events_service=MagicMock())

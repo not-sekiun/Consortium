@@ -1,12 +1,13 @@
 import asyncio
 import uuid
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Any, get_type_hints
 
 from loguru import logger
 from pydantic import UUID4, BaseModel, JsonValue, ValidationError
 
 from consortium.api.models.enums import AgentStatus
+from consortium.framework._core.extensions import construct_bound
 from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityExecutionError,
     AgentCapabilityFatalError,
@@ -68,7 +69,6 @@ from consortium.server.utils import (
 )
 
 if TYPE_CHECKING:
-    from consortium.server.server_services import ExtensionServices
     from consortium.server.services.c2_types_service import C2TypesService
     from consortium.server.services.events_service import EventsService
     from consortium.server.services.listeners_service import ListenersService
@@ -106,7 +106,6 @@ class Agent:
         listeners_service: ListenersService,
         payloads_service: PayloadsService,
         c2_types_service: C2TypesService,
-        get_extension_services: Callable[[], ExtensionServices],
         listener_id: str | uuid.UUID,
         payload_id: str | uuid.UUID | None = None,
         agent_type: str | None = None,
@@ -222,7 +221,6 @@ class Agent:
         self._tasks_service = tasks_service
         self._task_runtime_service = task_runtime_service
         self._listeners_service = listeners_service
-        self._get_extension_services = get_extension_services
         # By default, agents are considered ACTIVE when created. `self._status` is used
         # to track the reported status of the agent while the framework may
         # automatically infer other statuses such as ORPHANED or UNREACHABLE based on
@@ -1129,14 +1127,12 @@ class Agent:
                 )
             )
 
-        extension_services = self._get_extension_services()
-        previous_services = getattr(agent_capability, "_services", None)
-        agent_capability._services = extension_services
-        try:
-            running_agent_capability = agent_capability(agent=self, task=task)
-        finally:
-            agent_capability._services = previous_services
-        running_agent_capability._services = extension_services
+        # Capabilities run with the services of the profile that owns their agent type.
+        running_agent_capability = construct_bound(
+            cls=agent_capability,
+            bindings={"_services": self.agent_type.services},
+            arguments={"agent": self, "task": task},
+        )
         agent_capability_task = asyncio.create_task(
             _agent_capability_task_handler(
                 agent_capability=running_agent_capability,
