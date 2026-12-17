@@ -39,10 +39,8 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
     PluginTeardownError,
 )
 from consortium.server.services.events_service import EventsService
-from consortium.server.services.extensions import (
-    extension_loader_service,
-)
-from consortium.server.services.extensions.extension_loader_service import (
+from consortium.server.services.extensions import extensions_service
+from consortium.server.services.extensions.extension_load_order import (
     resolve_extension_load_order,
 )
 from consortium.server.services.extensions.extension_registry import (
@@ -375,7 +373,7 @@ async def test_a_failure_of_the_initial_scan_is_raised(env, monkeypatch):
     def fail(directory):
         raise PermissionError("denied")
 
-    monkeypatch.setattr(extension_loader_service, "find_extension_manifests", fail)
+    monkeypatch.setattr(extensions_service, "find_extension_manifests", fail)
 
     with pytest.raises(ExtensionDiscoveryFileSystemError):
         env.service.discover_extensions()
