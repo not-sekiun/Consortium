@@ -26,11 +26,18 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
 )
 from consortium.server.models.extension_models import ExtensionManifestModel
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.services.extensions.extension_discovery import MANIFEST_FILE_NAME
+from consortium.server.services.extensions.extension_discovery import (
+    MANIFEST_FILE_NAME,
+    find_extension_manifests,
+    find_hidden_extension_manifests,
+)
+from consortium.server.services.extensions.extension_load_order import (
+    resolve_extension_load_order,
+    validate_extension_dependencies,
+)
 from consortium.server.services.extensions.extension_loader_service import (
     ExtensionLoaderService,
     read_extension_manifest,
-    resolve_extension_load_order,
 )
 from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
@@ -184,17 +191,26 @@ class ExtensionsService:
         """
         if directory is None:
             directory = self._extensions_directory
-        # Any loader finds the extension directories the same way. It also warns about
-        # extensions hidden inside another extension.
-        finder = next(iter(self._loaders.values()))
         with wrap_filesystem_errors(
             error_type=ExtensionDiscoveryFileSystemError,
             operation="recursively scan for extensions",
             path=directory,
         ):
-            extension_directories = finder.find_extension_directories(
-                directory=directory
-            )
+            extension_directories = [
+                manifest_path.parent
+                for manifest_path in find_extension_manifests(directory=directory)
+            ]
+        for extension_directory in extension_directories:
+            for hidden_manifest_path in find_hidden_extension_manifests(
+                extension_directory=extension_directory
+            ):
+                self._logger.warning(
+                    "Did not load the extension at '{}' because it is inside the "
+                    "extension at '{}', and nothing inside an extension is loaded as an "
+                    "extension of its own. Move it out of that directory to load it.",
+                    str(hidden_manifest_path.parent),
+                    str(extension_directory),
+                )
 
         result = DiscoveryResult()
         for extension_directory in extension_directories:
@@ -367,9 +383,7 @@ class ExtensionsService:
         await self._registry.reserve(
             kind=kind,
             loaded=loaded,
-            validate_dependencies=self._get_loader(
-                kind
-            ).validate_extension_extension_dependencies,
+            validate_dependencies=validate_extension_dependencies,
         )
         try:
             await kind.on_register(
