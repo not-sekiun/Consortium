@@ -1,6 +1,4 @@
-import io
 import pathlib
-import zipfile
 from dataclasses import dataclass
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -22,6 +20,7 @@ from consortium.server.services.artifacts_service import ArtifactsService
 from consortium.server.services.assets_service import AssetsService
 from consortium.server.services.payloads_service import PayloadsService
 from consortium.server.services.repository_service import RepositoryService
+from tests.archive_helpers import zip_bytes
 from tests.services_tests.conftest import (
     RecordingEventsService,
     flush_background_tasks,
@@ -123,13 +122,6 @@ def resources(
     )
 
 
-def _zip_bytes() -> bytes:
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("inner.txt", "inner")
-    return buffer.getvalue()
-
-
 # Each operation builds the keyword arguments for one create/add call and returns the
 # source path it hands over (None for create, which writes fresh content).
 def _operation_kwargs(operation: str, source: pathlib.Path) -> tuple[str, str, dict]:
@@ -137,7 +129,14 @@ def _operation_kwargs(operation: str, source: pathlib.Path) -> tuple[str, str, d
     if verb == "create":
         if shape == "file":
             return verb, shape, {"content": b"content"}
-        return verb, shape, {"content": _zip_bytes(), "archive_file_format": "zip"}
+        return (
+            verb,
+            shape,
+            {
+                "content": zip_bytes({"inner.txt": b"inner"}),
+                "archive_file_format": "zip",
+            },
+        )
     if shape == "file":
         source.write_text("original")
     else:

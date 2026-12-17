@@ -1,22 +1,12 @@
 import io
-import zipfile
 
 import pytest
 
 from consortium.api.models.repository_models import AssetModel
 from tests.api_tests.utils import validate_response
+from tests.archive_helpers import zip_bytes
 
 pytestmark = pytest.mark.anyio
-
-
-def _build_zip_archive_bytes() -> bytes:
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("inner.txt", "inner")
-    return buffer.getvalue()
-
-
-_ZIP_ARCHIVE_BYTES = _build_zip_archive_bytes()
 
 
 async def test_upload_asset_requires_admin_or_operator(spectator_client):
@@ -70,7 +60,7 @@ async def test_download_directory_asset_is_served_as_a_named_archive(admin_clien
         files={
             "file": (
                 "collection.zip",
-                io.BytesIO(_ZIP_ARCHIVE_BYTES),
+                io.BytesIO(zip_bytes({"inner.txt": b"inner"})),
                 "application/zip",
             )
         },
