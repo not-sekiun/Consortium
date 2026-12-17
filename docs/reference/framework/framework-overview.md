@@ -1,4 +1,23 @@
-# Exceptions Overview
+# Framework Overview
+
+`consortium.framework` holds the base classes and helpers for building extensions:
+listeners, agents, plugins and event hooks. For guides, see the [Framework
+API](../../framework-api/listeners/listeners-overview.md) section.
+
+| Page | Contents |
+|---|---|
+| [Agents](agents-reference.md) | Agent templates, types, generators and capabilities, and the messages agents exchange with listeners |
+| [Event Hooks](event-hooks-reference.md) | Event hooks, which react to server events |
+| [Event Logger](event-logger-reference.md) | `EventLogger`, the structured event log every runnable writes to |
+| [Framework Types](framework-types-reference.md) | Shared type aliases such as `JSON` and `Primitive` |
+| [Listeners](listeners-reference.md) | Listener templates and types |
+| [Options](options-reference.md) | The option classes templates and capabilities declare their inputs with |
+| [Plugins](plugins-reference.md) | Plugins, long-running server extensions |
+| [Utilities](utilities-reference.md) | Helpers for paths, shells, containers, networking and strings |
+| Framework Exceptions | Errors the framework raises at your extension |
+| Signal Exceptions | Errors your extension raises to the framework |
+
+## Exceptions
 
 The framework has two exception packages, one for each direction an error travels:
 
@@ -15,7 +34,7 @@ from consortium.framework.signal_exceptions import ListenerStartError
 from consortium.framework.framework_exceptions import ListenerAlreadyRunningError
 ```
 
-## Same name, opposite direction
+### Same name, opposite direction
 
 Several classes have the same name in both packages, for example `ListenerStartError`,
 `PluginStopError` and `OptionValueValidationError`. They are different exceptions:
@@ -28,7 +47,7 @@ Several classes have the same name in both packages, for example `ListenerStartE
 Import them from their package by name, or import the module and qualify the name when a
 file needs both.
 
-## The shared contract
+### The shared contract
 
 Every framework error carries:
 
@@ -45,5 +64,6 @@ The reference pages show each error's `code` only, because `message` and `detail
 value until an error is raised.
 
 Services pass framework errors through unchanged, so calling a service can raise the
-framework errors documented here. See the [service exceptions
-overview](../services/exceptions-overview.md) for what services raise themselves.
+framework errors documented here. See the [services
+overview](../services/services-overview.md#exceptions) for what services raise
+themselves.
