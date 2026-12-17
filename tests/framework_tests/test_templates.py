@@ -137,6 +137,46 @@ def test_shared_listener_class_binds_per_instance():
     assert listener_b.listener_type is _ListenerTypeB
 
 
+class _ListenerSeeingItsTemplate(_SharedListener):
+    def __init__(self, **arguments) -> None:
+        # An author's constructor may read its template, as listener_type does.
+        self.template_seen_in_init = self.creating_listener_template
+        super().__init__(**arguments)
+
+
+class _GeneratorSeeingItsTemplate(_SharedAgentGenerator):
+    def __init__(self, **arguments) -> None:
+        self.template_seen_in_init = self.creating_agent_template
+        super().__init__(**arguments)
+
+
+class _ListenerTemplateSeen(_ListenerTemplateB):
+    label = "consortium.listeners.binding_seen"
+    listener = _ListenerSeeingItsTemplate
+
+
+class _AgentTemplateSeen(_AgentTemplateB):
+    label = "consortium.agents.binding_seen"
+    agent_generator = _GeneratorSeeingItsTemplate
+
+
+@pytest.mark.parametrize(
+    ("template_cls", "create_method"),
+    [
+        (_AgentTemplateSeen, "create_agent_generator"),
+        (_ListenerTemplateSeen, "create_listener"),
+    ],
+)
+def test_the_creating_template_is_bound_before_the_constructor_runs(
+    template_cls, create_method
+):
+    template = template_cls()
+
+    created = getattr(template, create_method)()
+
+    assert created.template_seen_in_init is template
+
+
 @pytest.mark.parametrize(
     ("template_cls", "create_method"),
     [
