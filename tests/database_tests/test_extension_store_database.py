@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.orm.exc import StaleDataError
 
 from consortium.server.database.engine import create_session_factory
-from consortium.server.database.plugin_store_database import PluginStoreDatabase
+from consortium.server.database.extension_store_database import ExtensionStoreDatabase
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
     DatabaseIntegrityError,
@@ -32,11 +32,11 @@ async def engine() -> AsyncIterator[AsyncEngine]:
 
 
 @pytest.fixture
-def database(engine: AsyncEngine) -> PluginStoreDatabase:
-    return PluginStoreDatabase(session_factory=create_session_factory(engine=engine))
+def database(engine: AsyncEngine) -> ExtensionStoreDatabase:
+    return ExtensionStoreDatabase(session_factory=create_session_factory(engine=engine))
 
 
-def _losing_races(database: PluginStoreDatabase, races: list[Exception]) -> None:
+def _losing_races(database: ExtensionStoreDatabase, races: list[Exception]) -> None:
     """Makes the next `put` attempts lose a race, one per error in `races`."""
     real_session = database._session
 
@@ -51,7 +51,7 @@ def _losing_races(database: PluginStoreDatabase, races: list[Exception]) -> None
 
 
 def _insert_race() -> DatabaseIntegrityError:
-    error = DatabaseIntegrityError(message="Failed to write the plugin store entry.")
+    error = DatabaseIntegrityError(message="Failed to write the extension store entry.")
     error.__cause__ = IntegrityError("INSERT", {}, Exception("duplicate key"))
     return error
 

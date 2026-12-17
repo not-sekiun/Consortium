@@ -92,7 +92,7 @@ def c2(extension_directory):
             release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
         ),
         paths_service=paths_service,
-        get_extension_services=lambda: extension_services,
+        get_extension_services=lambda extension_label: extension_services,
         extensions_directory=extension_directory,
     )
     c2_types = C2TypesService(

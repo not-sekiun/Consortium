@@ -72,7 +72,7 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
         kind: ExtensionKind[EntryT, LoadedT],
         release_service: ReleaseService,
         paths_service: PathsService,
-        get_extension_services: Callable[[], ExtensionServices],
+        get_extension_services: Callable[[str], ExtensionServices],
     ) -> None:
         self._kind = kind
         self._consortium_root = paths_service.consortium_root
@@ -362,7 +362,7 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
                 extension_directory=str(extension_directory),
                 entry_point_symbol=extension_symbol,
             )
-        extension_services = self._get_extension_services()
+        extension_services = self._get_extension_services(extension_class.label)
         previous_services = getattr(extension_class, "_services", None)
         extension_class._services = extension_services
         try:

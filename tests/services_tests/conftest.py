@@ -88,7 +88,6 @@ class KindServices[ServiceT]:
 
 def build_plugins_service(
     app_service,
-    plugin_store_service,
     release_service,
     paths_service,
     extension_services,
@@ -96,7 +95,6 @@ def build_plugins_service(
 ) -> KindServices[PluginsService]:
     kind = PluginKind(
         app_service=app_service,
-        plugin_store_service=plugin_store_service,
     )
     registry = ExtensionRegistry()
     extensions_service = ExtensionsService(

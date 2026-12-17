@@ -1,6 +1,6 @@
 import asyncio
 import uuid
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Any, get_type_hints
 
 from loguru import logger
@@ -68,7 +68,6 @@ from consortium.server.utils import (
 )
 
 if TYPE_CHECKING:
-    from consortium.server.server_services import ExtensionServices
     from consortium.server.services.c2_types_service import C2TypesService
     from consortium.server.services.events_service import EventsService
     from consortium.server.services.listeners_service import ListenersService
@@ -106,7 +105,6 @@ class Agent:
         listeners_service: ListenersService,
         payloads_service: PayloadsService,
         c2_types_service: C2TypesService,
-        get_extension_services: Callable[[], ExtensionServices],
         listener_id: str | uuid.UUID,
         payload_id: str | uuid.UUID | None = None,
         agent_type: str | None = None,
@@ -222,7 +220,6 @@ class Agent:
         self._tasks_service = tasks_service
         self._task_runtime_service = task_runtime_service
         self._listeners_service = listeners_service
-        self._get_extension_services = get_extension_services
         # By default, agents are considered ACTIVE when created. `self._status` is used
         # to track the reported status of the agent while the framework may
         # automatically infer other statuses such as ORPHANED or UNREACHABLE based on
@@ -1129,7 +1126,8 @@ class Agent:
                 )
             )
 
-        extension_services = self._get_extension_services()
+        # Capabilities run with the services of the profile that owns their agent type.
+        extension_services = self.agent_type.services
         previous_services = getattr(agent_capability, "_services", None)
         agent_capability._services = extension_services
         try:
