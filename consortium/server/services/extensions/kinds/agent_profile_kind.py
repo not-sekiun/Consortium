@@ -23,7 +23,7 @@ from consortium.server.exceptions.service_exceptions.c2_types_service_exceptions
     UnresolvableAgentTypeReferenceError,
 )
 from consortium.server.objects.c2_profile_objects import AgentProfile
-from consortium.server.services.extension_kinds.extension_kind import (
+from consortium.server.services.extensions.kinds.extension_kind import (
     ExtensionKind,
 )
 

@@ -17,11 +17,11 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     ExtensionsServiceShuttingDownError,
     ExtensionUnloadInProgressError,
 )
-from consortium.server.services.extension_kinds.extension_kind import (
-    ExtensionKind,
-)
-from consortium.server.services.extension_registry_services.extension_registry import (
+from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
+)
+from consortium.server.services.extensions.kinds.extension_kind import (
+    ExtensionKind,
 )
 
 pytestmark = pytest.mark.anyio

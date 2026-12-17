@@ -1,3 +1,3 @@
 # Listener profile kind
 
-::: consortium.server.services.extension_kinds.listener_profile_kind
+::: consortium.server.services.extensions.kinds.listener_profile_kind

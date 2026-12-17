@@ -7,14 +7,14 @@ from consortium.server.exceptions.service_exceptions.c2_types_service_exceptions
     ListenerTypeNotFoundError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.services.extension_kinds.agent_profile_kind import (
+from consortium.server.services.extensions.extension_registry import (
+    ExtensionRegistry,
+)
+from consortium.server.services.extensions.kinds.agent_profile_kind import (
     AgentProfileKind,
 )
-from consortium.server.services.extension_kinds.listener_profile_kind import (
+from consortium.server.services.extensions.kinds.listener_profile_kind import (
     ListenerProfileKind,
-)
-from consortium.server.services.extension_registry_services.extension_registry import (
-    ExtensionRegistry,
 )
 from consortium.server.utils import log_and_propagate_error_on_service_method
 

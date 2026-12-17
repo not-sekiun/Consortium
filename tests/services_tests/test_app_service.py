@@ -33,7 +33,7 @@ from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
 from consortium.server.services.app_service import AppService
-from consortium.server.services.extensions_service import DiscoveryResult
+from consortium.server.services.extensions.extensions_service import DiscoveryResult
 from consortium.server.services.plugin_app_service import (
     PluginAppService,
     PluginHttpAuth,

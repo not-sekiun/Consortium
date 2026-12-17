@@ -1,3 +1,3 @@
 # Extensions service
 
-::: consortium.server.services.extensions_service
+::: consortium.server.services.extensions.extensions_service

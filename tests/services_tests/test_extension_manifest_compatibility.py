@@ -14,17 +14,17 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     InvalidExtensionManifestFileSchemaError,
 )
 from consortium.server.models.extension_models import ExtensionManifestModel
-from consortium.server.services.extension_kinds.agent_profile_kind import (
-    AgentProfileKind,
-)
-from consortium.server.services.extension_kinds.event_hook_kind import EventHookKind
-from consortium.server.services.extension_kinds.listener_profile_kind import (
-    ListenerProfileKind,
-)
-from consortium.server.services.extension_kinds.plugin_kind import PluginKind
-from consortium.server.services.extension_loader_services.extension_loader_service import (
+from consortium.server.services.extensions.extension_loader_service import (
     ExtensionLoaderService,
 )
+from consortium.server.services.extensions.kinds.agent_profile_kind import (
+    AgentProfileKind,
+)
+from consortium.server.services.extensions.kinds.event_hook_kind import EventHookKind
+from consortium.server.services.extensions.kinds.listener_profile_kind import (
+    ListenerProfileKind,
+)
+from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
 from tests.services_tests.conftest import make_app_service
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
 

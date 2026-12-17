@@ -24,12 +24,12 @@ from consortium.cli.operations.manifests import (
     read_manifest,
 )
 from consortium.cli.output import CLIOperationError, CLIUsageError
-from consortium.server.extension_discovery import (
+from consortium.server.models.extension_models import ExtensionType
+from consortium.server.services.extensions.extension_discovery import (
     EXTENSION_DIRECTORIES,
     MANIFEST_FILE_NAME,
     is_searchable_directory_name,
 )
-from consortium.server.models.extension_models import ExtensionType
 
 INSTALL_IGNORE = (
     ".git",

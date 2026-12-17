@@ -7,10 +7,10 @@ from consortium.framework.event_hooks._event import Event
 from consortium.framework.event_hooks.base_event_hook import BaseEventHook
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.services.events_service import EventsService
-from consortium.server.services.extension_kinds.event_hook_kind import EventHookKind
-from consortium.server.services.extension_registry_services.extension_registry import (
+from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
 )
+from consortium.server.services.extensions.kinds.event_hook_kind import EventHookKind
 from consortium.server.utils import log_and_propagate_error_on_service_method
 
 

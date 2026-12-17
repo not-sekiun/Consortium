@@ -13,7 +13,7 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     ExtensionsServiceShuttingDownError,
     ExtensionUnloadInProgressError,
 )
-from consortium.server.services.extension_kinds.extension_kind import ExtensionKind
+from consortium.server.services.extensions.kinds.extension_kind import ExtensionKind
 
 
 # The one store of loaded extensions, whatever their kind, keyed by label. Labels are

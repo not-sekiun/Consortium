@@ -8,10 +8,10 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
     PluginNotFoundError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.services.extension_kinds.plugin_kind import PluginKind
-from consortium.server.services.extension_registry_services.extension_registry import (
+from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
 )
+from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
 from consortium.server.utils import log_and_propagate_error_on_service_method
 
 
