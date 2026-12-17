@@ -195,7 +195,6 @@ nav = [
             "reference/services/paths-service-reference.md",
             "reference/services/payloads-service-reference.md",
             "reference/services/plugin-app-service-reference.md",
-            "reference/services/plugin-service-binding-reference.md",
             "reference/services/plugins-service-reference.md",
             "reference/services/release-service-reference.md",
             "reference/services/repository-service-reference.md",

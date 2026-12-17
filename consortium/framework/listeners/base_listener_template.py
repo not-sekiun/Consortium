@@ -12,6 +12,7 @@ from consortium.framework._core.extensions import (
     ExtensionMetadata,
     ExtensionMetadataModel,
     ExtensionServicesMixin,
+    construct_bound,
 )
 from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
     InvalidExtensionConfigurationParameterTypeError,
@@ -281,17 +282,18 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
         # Create listener instance. The endpoint is always derived from the parameters,
         # the name never is: it is passed straight through and the listener generates a
         # random one when it is `None`.
-        listener = self.listener(
-            name=name,
-            description=description,
-            endpoint=self.resolve_listener_endpoint(parameters=parameters),
-            parameters=parameters,
+        # The instance is bound to this template so shared listener classes do not
+        # overwrite each other's template and listener type.
+        return construct_bound(
+            cls=self.listener,
+            bindings={"creating_listener_template": self, "_services": self._services},
+            arguments={
+                "name": name,
+                "description": description,
+                "endpoint": self.resolve_listener_endpoint(parameters=parameters),
+                "parameters": parameters,
+            },
         )
-        # Bind the instance to this template so shared listener classes do not overwrite
-        # each other's template and listener type.
-        listener.creating_listener_template = self
-        listener._services = self._services
-        return listener
 
     def to_json(self) -> dict[str, JsonValue]:
         """Serialize the listener template's full metadata to a JSON-compatible dictionary.
