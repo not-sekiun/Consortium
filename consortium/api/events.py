@@ -29,7 +29,6 @@ from consortium.api.exceptions import (
     WebsocketsAPIAlreadyConnectedError,
     WebsocketsAPIFailedToConnectError,
     WebsocketsAPIFailedToObtainTicketError,
-    WebsocketsAPIHandlerAlreadyRunningError,
     WebsocketsAPINotConnectedError,
     WebsocketsAPIReceiverError,
     WebsocketsAPITicketRejectedError,
@@ -82,6 +81,41 @@ def _handshake_was_rejected(exception: InvalidHandshake | ConnectionClosed) -> b
 
 
 class WebsocketsEventsAPI:
+    """Client for the server's events websocket.
+
+    Construct it with `remote_host` and `remote_port`, with a `RestAPI` (the
+    host and port default to the REST API's), or with both. Used as an async
+    context manager it connects and starts receiving on entry, and disconnects
+    on exit. The `RestAPI` must be logged in and its user must hold the
+    `USE_EVENTS_WEBSOCKET` permission: each connection authenticates with a
+    single-use ticket minted from the `RestAPI` at connect time, so reconnecting
+    never reuses a spent ticket.
+
+    Events are delivered to subscribed handlers (`EventHandler`): coroutine
+    functions that receive an `EventMessageModel`. Handlers run one at a time,
+    in the order events arrived, so a slow handler delays every event behind
+    it. An exception raised by a handler is logged and stored in
+    `callback_error` and does not stop delivery.
+
+    Args:
+        remote_host: Host of the server. Defaults to `rest_api.remote_host`.
+        remote_port: Port of the server. Defaults to `rest_api.remote_port`.
+        rest_api: Source of connection tickets. May instead be passed to
+            `connect()`.
+
+    Attributes:
+        remote_host: Host of the server.
+        remote_port: Port of the server.
+        connected: Whether the websocket is currently connected.
+        running: Whether the receiver is currently running.
+        callback_error: The most recent exception raised by an event handler,
+            or `None` if none has raised.
+
+    Raises:
+        TypeError: If neither (`remote_host`, `remote_port`) nor `rest_api`
+            is provided.
+    """
+
     @overload
     def __init__(
         self,
@@ -136,7 +170,8 @@ class WebsocketsEventsAPI:
         self._pending_response = None
         self._event_messages = asyncio.Queue()
         self._dispatcher_task = None
-        self._failure = asyncio.Event()
+        self._ended = asyncio.Event()
+        self._failed = False
         self._terminal_error = None
         self.callback_error = None
 
@@ -173,6 +208,29 @@ class WebsocketsEventsAPI:
     # an intermittent server side fault rather than as the client error it is. The ticket
     # below is therefore a local and never an attribute: there is nothing to reuse.
     async def connect(self, rest_api: RestAPI | None = None) -> None:
+        """Connect to the events websocket and start receiving events.
+
+        A single-use ticket is minted from the `RestAPI` for the handshake. Any
+        state left by an earlier failed connection is discarded first, so a new
+        connection starts with no subscriptions and no handlers.
+
+        Requires the `USE_EVENTS_WEBSOCKET` permission.
+
+        Args:
+            rest_api: Source of the ticket. Defaults to the `RestAPI` given to
+                the constructor.
+
+        Raises:
+            WebsocketsAPIAlreadyConnectedError: If already connected.
+            ValueError: If no `RestAPI` was given here or to the constructor.
+            WebsocketsAPIFailedToObtainTicketError: If the ticket could not be
+                obtained, for example because the `RestAPI` is not logged in.
+            WebsocketsAPITicketRejectedError: If the server rejected the
+                handshake's ticket (expired, already spent, or the user lacks
+                the permission).
+            WebsocketsAPIFailedToConnectError: If the connection could not be
+                made, or not within 10 seconds.
+        """
         if self.connected:
             raise WebsocketsAPIAlreadyConnectedError
         resolved_rest_api = rest_api if rest_api is not None else self._rest_api
@@ -182,13 +240,13 @@ class WebsocketsEventsAPI:
                 "or passed to connect(rest_api=...)."
             )
         # A connection that failed is marked disconnected but keeps its socket, tasks
-        # and handlers until close(). Dispose of them first: the old dispatcher would
+        # and handlers until disconnect(). Dispose of them first: the old dispatcher would
         # race the new one for the queue, and the old handlers would keep their event
         # types from being subscribed to on the new connection, which starts with none.
         if self._has_connection_state():
             try:
-                await self.close()
-            # Closing the failed socket can fail in turn; close() clears the rest
+                await self.disconnect()
+            # Closing the failed socket can fail in turn; disconnect() clears the rest
             # regardless, and the new connection does not depend on the old socket.
             except OSError:
                 pass
@@ -213,9 +271,14 @@ class WebsocketsEventsAPI:
             raise WebsocketsAPIFailedToConnectError from exc
 
         self.connected = True
-        self._failure.clear()
+        self._ended.clear()
         self._terminal_error = None
-        await self.start()
+        self._failed = False
+        self.running = True
+        self._websocket_message_handler_task = asyncio.create_task(
+            self._websocket_message_handler_loop()
+        )
+        self._dispatcher_task = asyncio.create_task(self._dispatch_events())
 
     def _has_connection_state(self) -> bool:
         return bool(
@@ -226,9 +289,11 @@ class WebsocketsEventsAPI:
         )
 
     async def disconnect(self) -> None:
-        await self.close()
+        """Close the connection, stop receiving and discard all event handlers.
 
-    async def close(self) -> None:
+        Safe to call when not connected. A pending `wait_until_disconnected()`
+        returns normally.
+        """
         async with self._close_lock:
             self._terminate(
                 WebsocketsAPIReceiverError("The connection was closed."), failed=False
@@ -256,31 +321,32 @@ class WebsocketsEventsAPI:
                 self._event_handlers.clear()
                 self._event_messages = asyncio.Queue()
 
-    async def start(self) -> None:
-        if self.running:
-            raise WebsocketsAPIHandlerAlreadyRunningError
-        if not self.connected or self._websocket is None:
-            raise WebsocketsAPINotConnectedError
-        self.running = True
-        self._websocket_message_handler_task = asyncio.create_task(
-            self._websocket_message_handler_loop()
-        )
-        self._dispatcher_task = asyncio.create_task(self._dispatch_events())
+    async def wait_until_disconnected(self) -> None:
+        """Wait until the connection ends.
 
-    async def stop(self) -> None:
-        await self.close()
+        Returns normally when the client closes the connection itself with
+        `disconnect()`, and raises when the connection fails.
 
-    async def wait_for_failure(self) -> None:
-        await self._failure.wait()
-        raise self._terminal_error
+        Raises:
+            WebsocketsAPIReceiverError: Always, once the connection fails: the
+                socket dropped, the receiver or dispatcher stopped, a control
+                exchange was cancelled, or the server sent a frame that did not
+                validate. The underlying error, such as
+                `InvalidServerWebsocketAPIResponseError`, is its `__cause__`.
+        """
+        await self._ended.wait()
+        if self._failed:
+            raise self._terminal_error
 
     def _terminate(self, error: Exception, *, failed: bool = True) -> None:
         self.connected = False
         self.running = False
+        # Whichever ends the connection first decides: a close after a failure still
+        # reports the failure.
         if self._terminal_error is None:
             self._terminal_error = error
-        if failed:
-            self._failure.set()
+            self._failed = failed
+        self._ended.set()
         if self._pending_response is not None and not self._pending_response.done():
             self._pending_response.set_exception(self._terminal_error)
 
@@ -289,6 +355,10 @@ class WebsocketsEventsAPI:
         event_type: str,
         event_handler: EventHandler,
     ) -> None:
+        """Subscribe a handler to one event type.
+
+        Same as `subscribe_to_events()` with a single entry.
+        """
         await self.subscribe_to_events({event_type: event_handler})
 
     async def unsubscribe_from_event(
@@ -296,12 +366,36 @@ class WebsocketsEventsAPI:
         event_type: str,
         event_handler: EventHandler | None,
     ) -> None:
+        """Unsubscribe a handler, or every handler, from one event type.
+
+        Same as `unsubscribe_from_events()` with a single entry.
+        """
         await self.unsubscribe_from_events({event_type: event_handler})
 
     async def subscribe_to_events(
         self,
         event_handlers: dict[str, EventHandler],
     ) -> None:
+        """Subscribe handlers to event types.
+
+        A server subscription is requested only for event types that have no
+        handler yet; for an event type that already has handlers the handler is
+        added locally. An event type may have several handlers, called in the
+        order they were added. Adding the same handler twice calls it twice per
+        event. If the server rejects the request, nothing from this call stays
+        registered.
+
+        Args:
+            event_handlers: Maps an event type to the handler to add for it.
+                An empty dict does nothing.
+
+        Raises:
+            WebsocketsAPINotConnectedError: If not connected.
+            WebsocketsAPIReceiverError: If the connection failed during the
+                exchange.
+            ServerWebsocketsAPIErrorResponseError: If the server rejected the
+                subscription, for example for an unknown event type.
+        """
         if not event_handlers:
             return
         async with self._subscription_lock:
@@ -338,6 +432,28 @@ class WebsocketsEventsAPI:
         self,
         event_handlers: dict[str, EventHandler | None],
     ) -> None:
+        """Unsubscribe handlers from event types.
+
+        The server subscription for an event type is cancelled when its last
+        handler is removed, or when the handler given is `None`, which removes
+        every handler for that event type. Removing one of several handlers is
+        local only. The server is not contacted while disconnected. All entries
+        are processed before the first error found is raised.
+
+        Args:
+            event_handlers: Maps an event type to the handler to remove, or to
+                `None` to remove all of its handlers. An empty dict does
+                nothing.
+
+        Raises:
+            EventTypeNotSubscribedError: If an event type has no handlers.
+            EventHandlerNotSubscribedError: If the handler given is not
+                registered for the event type.
+            ServerWebsocketsAPIErrorResponseError: If the server rejected the
+                unsubscription.
+            WebsocketsAPIReceiverError: If the connection failed during the
+                exchange.
+        """
         if not event_handlers:
             return
         async with self._subscription_lock:
@@ -374,12 +490,44 @@ class WebsocketsEventsAPI:
                 raise error
 
     async def get_all_events(self) -> list[EventType]:
+        """Get every event type the server can emit.
+
+        Asks the server over the connection.
+
+        Returns:
+            All event types, whether or not this connection is subscribed.
+
+        Raises:
+            WebsocketsAPINotConnectedError: If not connected.
+            WebsocketsAPIReceiverError: If the connection failed during the
+                exchange.
+            ServerWebsocketsAPIErrorResponseError: If the server returned an
+                error response.
+            InvalidServerWebsocketAPIResponseError: If the response carried no
+                event list.
+        """
         return await self._get_events(action="get_all_events")
 
     async def get_subscribed_events(self) -> list[EventType]:
+        """Get the event types the server has subscribed this connection to.
+
+        Asks the server over the connection. Raises the same errors as
+        `get_all_events()`.
+
+        Returns:
+            The event types this connection receives.
+        """
         return await self._get_events(action="get_subscribed_events")
 
     async def get_unsubscribed_events(self) -> list[EventType]:
+        """Get the event types the server has not subscribed this connection to.
+
+        Asks the server over the connection. Raises the same errors as
+        `get_all_events()`.
+
+        Returns:
+            The event types this connection does not receive.
+        """
         return await self._get_events(action="get_unsubscribed_events")
 
     async def _get_events(self, action: str) -> list[EventType]:
@@ -389,12 +537,31 @@ class WebsocketsEventsAPI:
         return response.data
 
     async def get_all_event_handlers(self) -> dict[str, list[EventHandler]]:
+        """Get the handlers registered on this client, grouped by event type.
+
+        Local state only; the server is not contacted.
+
+        Returns:
+            The client's live mapping of event type to its handlers in call
+            order, not a copy. Event types without handlers are absent.
+        """
         return self._event_handlers
 
     async def get_event_handlers_by_event_type(
         self,
         event_type: str,
     ) -> list[EventHandler]:
+        """Get the handlers registered for one event type.
+
+        Local state only; the server is not contacted.
+
+        Returns:
+            The client's live list of handlers for the event type, in call
+            order, not a copy.
+
+        Raises:
+            InvalidEventTypeError: If the event type has no handlers.
+        """
         if event_type not in self._event_handlers:
             raise InvalidEventTypeError(event_type=event_type)
         return self._event_handlers.get(event_type, [])
@@ -454,7 +621,7 @@ class WebsocketsEventsAPI:
                         WebsocketsAPIReceiverError("A control exchange was cancelled.")
                     )
                     try:
-                        await self.close()
+                        await self.disconnect()
                     except Exception as cleanup_error:
                         exc.add_note(f"Websocket cleanup also failed: {cleanup_error}")
                 raise
@@ -462,7 +629,7 @@ class WebsocketsEventsAPI:
                 error = WebsocketsAPIReceiverError(str(exc))
                 self._terminate(error)
                 try:
-                    await self.close()
+                    await self.disconnect()
                 except Exception as cleanup_error:
                     error.add_note(f"Websocket cleanup also failed: {cleanup_error}")
                 raise error from exc
@@ -515,7 +682,7 @@ class WebsocketsEventsAPI:
 
     async def _dispatch_events(self) -> None:
         # A dispatcher that a reconnect has replaced (one that was running the handler
-        # that reconnected, which close() cannot cancel) stops at its next turn rather
+        # that reconnected, which disconnect() cannot cancel) stops at its next turn rather
         # than compete with its successor for the new connection's events.
         def is_current() -> bool:
             return self._dispatcher_task is asyncio.current_task()

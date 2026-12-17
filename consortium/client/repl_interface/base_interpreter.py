@@ -310,7 +310,7 @@ class BaseConnectedInterpreter(_BaseInterpreter):
     async def _run_repl_loop(self) -> InterpreterSignal:
         repl_task = asyncio.create_task(super()._run_repl_loop())
         websocket_watcher = asyncio.create_task(
-            self.client_session.websockets_api.wait_for_failure()
+            self.client_session.websockets_api.wait_until_disconnected()
         )
         try:
             done, _ = await asyncio.wait(
