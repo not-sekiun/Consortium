@@ -329,5 +329,7 @@ file under `consortium/extensions/` changes.
 - Build one end to end: [Listeners](listeners/listeners-overview.md),
   [Agents](agents/agents-overview.md), [Plugins](plugins/plugins-overview.md),
   [Event Hooks](event-hooks/event-hooks-overview.md).
+- Store data that survives restarts:
+  [Persisting Extension Data](persisting-extension-data.md).
 - Skip the boilerplate with `consortium extension create` (see
   [Managing Extensions](../cli-usage/managing-extensions.md#creating-an-extension)).

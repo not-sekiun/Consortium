@@ -4,22 +4,24 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 if TYPE_CHECKING:
     from consortium.server.services.database_service import DatabaseService
-    from consortium.server.services.plugin_store_service import PluginStoreService
+    from consortium.server.services.extension_store_service import ExtensionStoreService
 
 
-class PluginDatabaseService:
-    """A plugin's view of the server's persistent plugin store.
+class ExtensionDatabaseService:
+    """An extension's view of the server's persistent extension store.
 
-    Available to a plugin as `self.database`. Data is JSON and is organised into named
-    collections of key/value entries, similar to an IndexedDB object store. Everything
-    is scoped to a namespace that is fixed by the server when the handle is created
-    (see `PluginStoreService.for_plugin`), so a plugin can neither read nor modify
-    another plugin's data. Data persists across server restarts and plugin unloads.
+    Available to every extension as `self.services.database`. Data is JSON and is
+    organised into named collections of key/value entries, similar to an IndexedDB
+    object store. Everything is scoped to a namespace the server fixes to the
+    extension's label (see `ExtensionStoreService.for_extension`), so an extension can
+    neither read nor modify another extension's data. The objects an extension creates
+    (listeners, agent generators and their build steps, agent capabilities) share its
+    namespace. Data persists across server restarts and extension unloads.
 
     Raises (from any method):
-        PluginStoreInvalidIdentifierError: If a collection name or key is empty or
+        ExtensionStoreInvalidIdentifierError: If a collection name or key is empty or
             longer than 255 characters.
-        PluginStoreValueNotSerializableError: If a written value is not valid JSON.
+        ExtensionStoreValueNotSerializableError: If a written value is not valid JSON.
         DatabaseNotStartedError: If the database has not been started.
         DatabaseOperationError: If the database operation fails.
     """
@@ -27,7 +29,7 @@ class PluginDatabaseService:
     def __init__(
         self,
         namespace: str,
-        store: PluginStoreService,
+        store: ExtensionStoreService,
         database_service: DatabaseService,
     ) -> None:
         self._namespace = namespace
@@ -35,14 +37,14 @@ class PluginDatabaseService:
         self._database_service = database_service
 
     def __str__(self) -> str:
-        return f"Plugin Database Service ({self._namespace})"
+        return f"Extension Database Service ({self._namespace})"
 
     def __repr__(self) -> str:
-        return f"PluginDatabaseService(namespace={self._namespace!r})"
+        return f"ExtensionDatabaseService(namespace={self._namespace!r})"
 
     @property
     def namespace(self) -> str:
-        """The namespace that all of this plugin's data is stored under."""
+        """The namespace that all of this extension's data is stored under."""
         return self._namespace
 
     async def get(self, collection: str, key: str, default: Any = None) -> Any:
@@ -68,7 +70,7 @@ class PluginDatabaseService:
         return await self._store.get_all(self._namespace, collection, key_prefix)
 
     async def list_collections(self) -> list[str]:
-        """Returns the names of this plugin's non-empty collections."""
+        """Returns the names of this extension's non-empty collections."""
         return await self._store.list_collections(self._namespace)
 
     async def clear_collection(self, collection: str) -> int:
@@ -79,9 +81,9 @@ class PluginDatabaseService:
     def engine(self) -> AsyncEngine:
         """The raw SQLAlchemy engine, for advanced use only.
 
-        This bypasses the plugin store's namespacing and isolation entirely. Prefer the
-        store methods above. If you create your own tables, prefix their names with
-        your plugin's label, never touch tables you did not create, and manage their
+        This bypasses the extension store's namespacing and isolation entirely. Prefer
+        the store methods above. If you create your own tables, prefix their names with
+        your extension's label, never touch tables you did not create, and manage their
         migrations and cleanup yourself.
 
         Raises:

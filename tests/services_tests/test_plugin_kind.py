@@ -88,7 +88,7 @@ class _Plugin(BasePlugin):
 @pytest.fixture
 def registry():
     app_service = make_app_service()
-    kind = PluginKind(app_service=app_service, plugin_store_service=MagicMock())
+    kind = PluginKind(app_service=app_service)
     return SimpleNamespace(
         kind=kind,
         service=ExtensionsService(

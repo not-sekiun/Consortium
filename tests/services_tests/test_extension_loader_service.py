@@ -61,7 +61,6 @@ def plugin_loader(mock_release_service):
     return ExtensionLoaderService(
         kind=PluginKind(
             app_service=make_app_service(),
-            plugin_store_service=MagicMock(),
         ),
         release_service=mock_release_service,
         paths_service=make_mock_paths_service(consortium_root=_CONSORTIUM_ROOT),

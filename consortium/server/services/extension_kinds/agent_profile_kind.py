@@ -55,8 +55,11 @@ class AgentProfileKind(ExtensionKind[BaseAgentTemplate, AgentProfile]):
         # `AgentProfileKind.on_register`. Instantiating
         # unconditionally here would call the string itself. The generator derives its agent type and
         # compatible listener types from its creating template, so no class writes here.
+        # The agent type gets the template's services, which its capabilities run with.
         if not isinstance(entry.agent_type, str):
-            entry.agent_type = entry.agent_type()
+            agent_type = entry.agent_type()
+            agent_type._services = entry._services
+            entry.agent_type = agent_type
         return AgentProfile(
             agent_generator=entry.agent_generator,
             agent_template=entry,
@@ -81,6 +84,10 @@ class AgentProfileKind(ExtensionKind[BaseAgentTemplate, AgentProfile]):
                 agent_profile=loaded,
                 registered=registered,
             )
+            # Profiles loaded directly via `ExtensionsService.load_extension()` skip
+            # `assemble()`, so bind the template's services onto the agent type here.
+            if loaded.agent_type._services is None:
+                loaded.agent_type._services = loaded.agent_template._services
         return loaded
 
     def _resolve_agent_type_reference(

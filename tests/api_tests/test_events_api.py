@@ -521,7 +521,7 @@ async def test_listener_runtime_error_is_delivered_over_events_websocket(
             return "http://127.0.0.1:9999"
 
     template = _ErrListenerTemplate()
-    extension_services = services.to_extension_services()
+    extension_services = services.to_extension_services(extension_label=template.label)
     template.listener_type = template.listener_type()
     template.listener_type._services = extension_services
     template._services = extension_services
@@ -581,7 +581,7 @@ async def test_agent_generator_runtime_error_is_delivered_over_events_websocket(
 
     template = _ErrAgentTemplate()
     template.agent_type = template.agent_type()
-    template._services = services.to_extension_services()
+    template._services = services.to_extension_services(extension_label=template.label)
     generator = template.create_agent_generator(name="ws-err-generator", parameters={})
     services.agent_generators_service.add_agent_generator(generator)
 

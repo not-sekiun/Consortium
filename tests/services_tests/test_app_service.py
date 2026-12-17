@@ -789,7 +789,6 @@ async def test_prepare_app_resets_all_run_state(app_service, owner):
 def make_plugins_service(app_service, tmp_path):
     wired = build_plugins_service(
         app_service=app_service,
-        plugin_store_service=MagicMock(),
         release_service=MagicMock(),
         paths_service=make_mock_paths_service(extensions_directory=tmp_path),
         extension_services=MagicMock(),
@@ -1138,7 +1137,9 @@ def server_services(server_config, tmp_path):
 
 
 def test_services_and_app_expose_config_without_server_control(server_services):
-    extension_services = server_services.to_extension_services()
+    extension_services = server_services.to_extension_services(
+        extension_label="acme.extension"
+    )
     assert not hasattr(extension_services, "app_service")
     assert (
         extension_services.server_config_service

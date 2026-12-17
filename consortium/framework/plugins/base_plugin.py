@@ -31,9 +31,6 @@ from consortium.server.models.logging_models import LoggerType
 
 if TYPE_CHECKING:
     from consortium.server.services.plugin_app_service import PluginAppService
-    from consortium.server.services.plugin_database_service import (
-        PluginDatabaseService,
-    )
 
 
 class _PluginMetadataModel(ExtensionMetadataModel):
@@ -74,7 +71,6 @@ class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, RunnableLifeCycle):
     """
 
     _app_service = None
-    _database_service = None
 
     _extension_metadata_model = _PluginMetadataModel
     # Raise plugin errors directly from the shared lifecycle instead of raising generic
@@ -112,17 +108,6 @@ class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, RunnableLifeCycle):
                 "or registered through the server before accessing `.app_service`."
             )
         return self._app_service
-
-    @property
-    def database(self) -> PluginDatabaseService:
-        """This plugin's namespaced, persistent key/value store."""
-        if self._database_service is None:
-            raise RuntimeError(
-                f"Database service has not been bound to {self!r}. Plugins must be "
-                "loaded or registered through the server before accessing "
-                "`.database`."
-            )
-        return self._database_service
 
     def __init_subclass__(cls, **kwargs):
         cls.root_directory = pathlib.Path(
