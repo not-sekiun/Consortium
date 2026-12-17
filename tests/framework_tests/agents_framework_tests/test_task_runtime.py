@@ -4,12 +4,12 @@ import uuid
 import pytest
 
 from consortium.api.models.enums import TaskState
-from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (  # noqa: E501
-    AgentCapabilityExecutionError,
-)
 from consortium.framework.agents._task_messages_queue import (
     END_OF_STREAM,
     TaskMessagesQueue,
+)
+from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (  # noqa: E501
+    AgentCapabilityExecutionError,
 )
 from consortium.server.objects.task_objects import TaskStatus
 from consortium.server.objects.task_runtime import TaskRuntime

@@ -16,11 +16,11 @@ from pydantic import (
     model_validator,
 )
 
-from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (
-    PayloadTooLargeError,
-)
 from consortium.framework.agents._resource_limits import SPOOL_TO_DISK_ABOVE
 from consortium.framework.agents.agent_outcomes import Failure, Success
+from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
+    PayloadTooLargeError,
+)
 
 # Read granularity for file-backed payloads and for consuming a receive source.
 _DEFAULT_CHUNK_SIZE = 64 * 1024

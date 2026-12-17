@@ -10,13 +10,6 @@ from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 from consortium.framework._core.extensions import (
     ExtensionServicesMixin,
 )
-from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (
-    AgentCapabilityFatalError,
-    DuplicateAgentCapabilityOptionNameError,
-    EmptyAgentCapabilityNameError,
-    InvalidAgentCapabilityConfigurationParameterTypeError,
-    MissingAgentCapabilityConfigurationParameterError,
-)
 from consortium.framework._core.utils import (
     format_docstring_to_single_line,
     resolve_extension_filepath,
@@ -27,6 +20,13 @@ from consortium.framework.agents.agent_message_models import (
     TaskLaunchMessageModel,
 )
 from consortium.framework.agents.agent_outcomes import Failure, Success
+from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
+    AgentCapabilityFatalError,
+    DuplicateAgentCapabilityOptionNameError,
+    EmptyAgentCapabilityNameError,
+    InvalidAgentCapabilityConfigurationParameterTypeError,
+    MissingAgentCapabilityConfigurationParameterError,
+)
 from consortium.framework.options import (
     ChoiceValueOption,
     DictionaryValueOption,

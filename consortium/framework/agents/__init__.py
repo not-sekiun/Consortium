@@ -14,9 +14,6 @@ report results as a [`Success`][consortium.framework.agents.Success] or
 [`Failure`][consortium.framework.agents.Failure] outcome.
 """
 
-from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (
-    PayloadTooLargeError,
-)
 from consortium.framework.agents.agent_message_models import (
     Payload,
     TaskInputMessageModel,
@@ -34,6 +31,9 @@ from consortium.framework.agents.base_agent_generator import (
 )
 from consortium.framework.agents.base_agent_template import BaseAgentTemplate
 from consortium.framework.agents.base_agent_type import BaseAgentType
+from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
+    PayloadTooLargeError,
+)
 from consortium.framework.signal_exceptions.agent_capabilties_signal_exception import (
     AgentCapabilityLaunchError,
 )

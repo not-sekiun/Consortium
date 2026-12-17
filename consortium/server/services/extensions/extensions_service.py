@@ -11,10 +11,10 @@ from consortium.framework._core.extensions import (
     ExtensionMetadata,
     ExtensionServicesMixin,
 )
-from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+from consortium.framework._core.runnables import RunnableLifeCycle
+from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     ExtensionConfigurationError,
 )
-from consortium.framework._core.runnables import RunnableLifeCycle
 from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
     ExtensionDependencyError,
     ExtensionDiscoveryFileSystemError,

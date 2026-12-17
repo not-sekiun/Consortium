@@ -4,8 +4,8 @@ Consortium raises typed exceptions internally rather than returning error codes 
 strings. These exceptions are split into four families, each rooted at its own common
 base error:
 
-- **Framework exceptions** ([`BaseFrameworkError`][consortium.framework._core.framework_exceptions.base_framework_exception.BaseFrameworkError]),
-  located at `consortium/framework/_core/framework_exceptions`. Raised by the framework
+- **Framework exceptions** ([`BaseFrameworkError`][consortium.framework.framework_exceptions.base_framework_exception.BaseFrameworkError]),
+  located at `consortium/framework/framework_exceptions`. Raised by the framework
   primitives (agents, listeners, plugins, event hooks, agent generators, and their
   supporting types) as they are configured, created, and operated on.
 - **Object exceptions** ([`BaseObjectError`][consortium.server.exceptions.object_exceptions.base_object_exception.BaseObjectError]),

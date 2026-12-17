@@ -4,13 +4,13 @@ from collections.abc import Sequence
 from loguru import logger as default_logger
 
 from consortium.api.models.enums import EventType
-from consortium.framework._core.framework_exceptions.event_hooks_framework_exceptions import (
+from consortium.framework.event_hooks.base_event_hook import BaseEventHook
+from consortium.framework.framework_exceptions.event_hooks_framework_exceptions import (
     EventHooksFrameworkError,
 )
-from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     ExtensionConfigurationError,
 )
-from consortium.framework.event_hooks.base_event_hook import BaseEventHook
 from consortium.framework.signal_exceptions import (
     event_hooks_signal_exceptions as event_hook_framework_excs,
 )

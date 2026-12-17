@@ -1,6 +1,6 @@
 import pytest
 
-from consortium.framework._core.framework_exceptions.options_framework_exceptions import (
+from consortium.framework.framework_exceptions.options_framework_exceptions import (
     OptionConfigurationError,
     OptionValueValidationError,
 )

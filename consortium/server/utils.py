@@ -23,10 +23,10 @@ import jwt
 from loguru import logger
 from pydantic import BaseModel, RootModel, ValidationError, create_model
 
-from consortium.framework._core.framework_exceptions.base_framework_exception import (
+from consortium.framework._core.utils import _format_validation_error_location
+from consortium.framework.framework_exceptions.base_framework_exception import (
     BaseFrameworkError,
 )
-from consortium.framework._core.utils import _format_validation_error_location
 from consortium.framework.utils.shell_utils import run_command
 from consortium.server.exceptions.object_exceptions.base_object_exception import (
     BaseObjectError,

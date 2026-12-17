@@ -11,7 +11,7 @@
 # caches by exception class, the union members line up with the same components the rest
 # of the schema references.
 from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
-from consortium.framework._core.framework_exceptions import (
+from consortium.framework.framework_exceptions import (
     agent_generators_framework_exceptions,
     agent_templates_framework_exceptions,
     listener_templates_framework_exceptions,

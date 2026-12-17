@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from consortium.api.models.enums import State
-from consortium.framework._core.framework_exceptions.plugins_framework_exceptions import (
+from consortium.framework.framework_exceptions.plugins_framework_exceptions import (
     PluginFatalError,
     PluginStopError,
 )

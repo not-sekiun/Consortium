@@ -13,25 +13,25 @@ from consortium.framework._core.extensions import (
     ExtensionServicesMixin,
     construct_bound,
 )
-from consortium.framework._core.framework_exceptions.agent_templates_framework_exceptions import (
-    AgentTemplateOptionNotFoundError,
-    AgentTemplateOptionValueValidationError,
-    AgentTemplateValidatingFunctionError,
-    DuplicateAgentTemplateOptionNameError,
-    MissingRequiredAgentTemplateOptionError,
-)
-from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
-    InvalidExtensionConfigurationParameterTypeError,
-)
-from consortium.framework._core.framework_exceptions.options_framework_exceptions import (
-    OptionValueValidationError as OptionValueValidationFrameworkError,
-)
 from consortium.framework._core.utils import (
     format_docstring_to_single_line,
     resolve_extension_filepath,
 )
 from consortium.framework.agents.base_agent_generator import BaseAgentGenerator
 from consortium.framework.agents.base_agent_type import BaseAgentType
+from consortium.framework.framework_exceptions.agent_templates_framework_exceptions import (
+    AgentTemplateOptionNotFoundError,
+    AgentTemplateOptionValueValidationError,
+    AgentTemplateValidatingFunctionError,
+    DuplicateAgentTemplateOptionNameError,
+    MissingRequiredAgentTemplateOptionError,
+)
+from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
+    InvalidExtensionConfigurationParameterTypeError,
+)
+from consortium.framework.framework_exceptions.options_framework_exceptions import (
+    OptionValueValidationError as OptionValueValidationFrameworkError,
+)
 from consortium.framework.framework_types import (
     Primitive,
     PrimitiveCollection,

@@ -1,20 +1,20 @@
 import uuid
 from collections.abc import Sequence
 
-from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (
-    AgentCapabilitiesFrameworkError,
-)
-from consortium.framework._core.framework_exceptions.agent_generators_framework_exceptions import (
-    AgentGeneratorsFrameworkError,
-)
-from consortium.framework._core.framework_exceptions.agent_templates_framework_exceptions import (
-    AgentTemplatesFrameworkError,
-)
-from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
-    ExtensionConfigurationError,
-)
 from consortium.framework.agents.base_agent_template import BaseAgentTemplate
 from consortium.framework.agents.base_agent_type import BaseAgentType
+from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
+    AgentCapabilitiesFrameworkError,
+)
+from consortium.framework.framework_exceptions.agent_generators_framework_exceptions import (
+    AgentGeneratorsFrameworkError,
+)
+from consortium.framework.framework_exceptions.agent_templates_framework_exceptions import (
+    AgentTemplatesFrameworkError,
+)
+from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
+    ExtensionConfigurationError,
+)
 from consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions import (
     AgentProfileNotFoundError,
 )

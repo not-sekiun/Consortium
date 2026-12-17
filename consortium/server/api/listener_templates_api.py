@@ -7,7 +7,7 @@ from consortium.api.models.listener_template_models import ListenerTemplateModel
 from consortium.api.models.request_body_models import (
     CreateListenerRequestBodyModel,
 )
-from consortium.framework._core.framework_exceptions import (
+from consortium.framework.framework_exceptions import (
     listener_templates_framework_exceptions,
 )
 from consortium.server.exceptions.api_exceptions import (

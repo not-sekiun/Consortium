@@ -14,22 +14,22 @@ from consortium.framework._core.extensions import (
     ExtensionServicesMixin,
     construct_bound,
 )
-from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+from consortium.framework._core.utils import (
+    format_docstring_to_single_line,
+    resolve_extension_filepath,
+)
+from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     InvalidExtensionConfigurationParameterTypeError,
 )
-from consortium.framework._core.framework_exceptions.listener_templates_framework_exceptions import (
+from consortium.framework.framework_exceptions.listener_templates_framework_exceptions import (
     DuplicateListenerTemplateOptionNameError,
     ListenerTemplateOptionNotFoundError,
     ListenerTemplateOptionValueValidationError,
     ListenerTemplateValidatingFunctionError,
     MissingRequiredListenerTemplateOptionError,
 )
-from consortium.framework._core.framework_exceptions.options_framework_exceptions import (
+from consortium.framework.framework_exceptions.options_framework_exceptions import (
     OptionValueValidationError as OptionValueValidationFrameworkError,
-)
-from consortium.framework._core.utils import (
-    format_docstring_to_single_line,
-    resolve_extension_filepath,
 )
 from consortium.framework.framework_types import (
     Primitive,

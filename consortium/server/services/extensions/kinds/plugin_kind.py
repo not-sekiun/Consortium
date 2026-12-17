@@ -5,10 +5,10 @@ from collections.abc import Sequence
 from loguru import logger as default_logger
 
 from consortium.api.models.enums import State
-from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     ExtensionConfigurationError,
 )
-from consortium.framework._core.framework_exceptions.plugins_framework_exceptions import (
+from consortium.framework.framework_exceptions.plugins_framework_exceptions import (
     PluginsFrameworkError,
 )
 from consortium.framework.plugins.base_plugin import BasePlugin
