@@ -233,7 +233,6 @@ nav = [
                 "reference/exceptions/service-exceptions/tasks-service-errors.md",
                 "reference/exceptions/service-exceptions/user-accounts-service-errors.md",
                 "reference/exceptions/service-exceptions/users-service-errors.md",
-                "reference/exceptions/service-exceptions/websocket-tickets-service-errors.md",
             ] },
             { "Framework Exceptions" = [
                 "reference/exceptions/framework-exceptions/base-framework-error.md",
