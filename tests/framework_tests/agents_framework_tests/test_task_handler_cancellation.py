@@ -172,4 +172,4 @@ async def test_completion_that_lands_before_a_delete_still_announces(harness, ag
 async def test_a_capability_runs_with_the_services_of_its_agent_type(harness, agent):
     _, capability = await harness.submit(agent)
 
-    assert capability._services is harness.agent_type.services
+    assert capability.services is harness.agent_type.services

@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from consortium.api.models.enums import EventType
+from consortium.framework._core.extensions import ExtensionServicesMixin
 from consortium.framework.agents._task_messages_queue import TaskMessagesQueue
 from consortium.framework.agents.agent_message_models import (
     TaskInputMessageModel,
@@ -23,13 +24,13 @@ def anyio_backend():
     return "asyncio"
 
 
-class ParkedCapability:
+class ParkedCapability(ExtensionServicesMixin):
     """Duck-typed stand-in for a BaseAgentCapability that parks until it is cancelled.
 
     It carries only what Agent.submit_task and the task handler use: a name, options, a
-    validating function, an inbox, an outbox and execute(). A real BaseAgentCapability
-    needs the assets and artifacts services to construct, none of which task routing
-    touches. The outbox is wired to `agent._outbox_activity` exactly as the framework's
+    validating function, an inbox, an outbox and execute(), plus the `services` a real
+    capability is bound with. A real BaseAgentCapability needs the assets and artifacts
+    services to construct, none of which task routing touches. The outbox is wired to `agent._outbox_activity` exactly as the framework's
     `_AgentCommunicator` does, since that shared condition is how
     get_next_task_message_any() is woken.
 

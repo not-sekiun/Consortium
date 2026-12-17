@@ -106,8 +106,8 @@ class BaseListener(ExtensionServicesMixin, RunnableLifeCycle):
         Create listeners through their associated template's `create_listener()`
         method to validate parameters and bind the creating template. Direct
         construction leaves the listener unbound, so `listener_type` and serialization
-        are unavailable. The factory binds the template after this constructor returns;
-        constructor overrides must not rely on that binding.
+        are unavailable. The factory binds the template and `services` before this
+        constructor runs, so constructor overrides can use them.
 
         Args:
             name: Human-readable name for identifying this listener. When `None` a
