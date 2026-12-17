@@ -26,7 +26,7 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
     PluginTeardownError,
 )
 from consortium.server.services.app_service import AppService
-from consortium.server.services.extension_kinds.extension_kind import (
+from consortium.server.services.extensions.kinds.extension_kind import (
     ExtensionKind,
 )
 from consortium.server.services.plugin_service_binding import bind_plugin_services

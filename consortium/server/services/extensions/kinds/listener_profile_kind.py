@@ -15,7 +15,7 @@ from consortium.server.exceptions.service_exceptions.listener_profiles_service_e
     ListenerProfileNotFoundError,
 )
 from consortium.server.objects.c2_profile_objects import ListenerProfile
-from consortium.server.services.extension_kinds.extension_kind import (
+from consortium.server.services.extensions.kinds.extension_kind import (
     ExtensionKind,
 )
 

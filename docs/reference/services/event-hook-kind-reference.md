@@ -1,3 +1,3 @@
 # Event hook kind
 
-::: consortium.server.services.extension_kinds.event_hook_kind
+::: consortium.server.services.extensions.kinds.event_hook_kind

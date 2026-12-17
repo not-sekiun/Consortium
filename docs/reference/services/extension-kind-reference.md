@@ -1,3 +1,3 @@
 # Extension kind
 
-::: consortium.server.services.extension_kinds.extension_kind
+::: consortium.server.services.extensions.kinds.extension_kind

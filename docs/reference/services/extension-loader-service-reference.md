@@ -1,3 +1,3 @@
 # Extension loader service
 
-::: consortium.server.services.extension_loader_services.extension_loader_service
+::: consortium.server.services.extensions.extension_loader_service

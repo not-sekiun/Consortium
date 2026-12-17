@@ -38,16 +38,16 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     InvalidExtensionPyProjectFileTOMLError,
     ThirdPartyDependencyNotFoundError,
 )
-from consortium.server.extension_discovery import (
-    MANIFEST_FILE_NAME,
-    find_extension_manifests,
-    find_hidden_extension_manifests,
-)
 from consortium.server.models.extension_models import (
     ExtensionManifestModel,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.services.extension_kinds.extension_kind import (
+from consortium.server.services.extensions.extension_discovery import (
+    MANIFEST_FILE_NAME,
+    find_extension_manifests,
+    find_hidden_extension_manifests,
+)
+from consortium.server.services.extensions.kinds.extension_kind import (
     ExtensionKind,
 )
 from consortium.server.services.paths_service import PathsService

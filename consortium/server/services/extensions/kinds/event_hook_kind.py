@@ -23,7 +23,7 @@ from consortium.server.exceptions.service_exceptions.events_service_exceptions i
     EventHandlerAlreadyRegisteredError,
 )
 from consortium.server.services.events_service import EventsService
-from consortium.server.services.extension_kinds.extension_kind import (
+from consortium.server.services.extensions.kinds.extension_kind import (
     ExtensionKind,
 )
 

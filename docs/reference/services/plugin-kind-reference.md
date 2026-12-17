@@ -1,3 +1,3 @@
 # Plugin kind
 
-::: consortium.server.services.extension_kinds.plugin_kind
+::: consortium.server.services.extensions.kinds.plugin_kind

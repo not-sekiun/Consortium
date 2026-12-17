@@ -22,12 +22,12 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
     PluginStopTimeoutError,
 )
 from consortium.server.services.events_service import EventsService
-from consortium.server.services.extension_kinds.event_hook_kind import EventHookKind
-from consortium.server.services.extension_kinds.plugin_kind import PluginKind
-from consortium.server.services.extension_registry_services.extension_registry import (
+from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
 )
-from consortium.server.services.extensions_service import ExtensionsService
+from consortium.server.services.extensions.extensions_service import ExtensionsService
+from consortium.server.services.extensions.kinds.event_hook_kind import EventHookKind
+from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
 from consortium.server.services.plugins_service import PluginsService
 from consortium.server.services.release_service import ReleaseService
 from tests.services_tests.conftest import build_plugins_service, make_app_service

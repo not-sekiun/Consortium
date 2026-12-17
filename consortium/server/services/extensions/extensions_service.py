@@ -24,19 +24,19 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     InternalExtensionError,
     InvalidExtensionManifestFileSchemaError,
 )
-from consortium.server.extension_discovery import MANIFEST_FILE_NAME
 from consortium.server.models.extension_models import ExtensionManifestModel
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.services.extension_kinds.extension_kind import (
-    ExtensionKind,
-)
-from consortium.server.services.extension_loader_services.extension_loader_service import (
+from consortium.server.services.extensions.extension_discovery import MANIFEST_FILE_NAME
+from consortium.server.services.extensions.extension_loader_service import (
     ExtensionLoaderService,
     read_extension_manifest,
     resolve_extension_load_order,
 )
-from consortium.server.services.extension_registry_services.extension_registry import (
+from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
+)
+from consortium.server.services.extensions.kinds.extension_kind import (
+    ExtensionKind,
 )
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.release_service import ReleaseService
