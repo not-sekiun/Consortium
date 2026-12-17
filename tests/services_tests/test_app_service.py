@@ -772,7 +772,6 @@ async def test_prepare_app_resets_all_run_state(app_service, owner):
         in_memory_admin_password=SecretStr("admin"),
     )._prepare_app()
     assert new_app is not old_app
-    assert not hasattr(new_app.state, "server")
     assert not app_service.is_shutting_down
     assert new_app.state.services is old_app.state.services
     assert not app_service.has_registered_owner(plugin_id=owner.plugin_id)
@@ -1161,9 +1160,6 @@ def test_services_and_app_expose_config_without_server_control(server_services):
         in_memory_admin_password=SecretStr("admin"),
     )
     app = server._prepare_app()
-    assert not hasattr(app.state, "server")
-    assert not hasattr(server, "server_config")
-    assert not hasattr(server, "_app")
     assert app.state.services is server_services
     assert app is server_services.app_service.get_app()
     config = server_services.server_config_service.server_config

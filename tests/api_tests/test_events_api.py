@@ -485,15 +485,24 @@ async def test_multiple_clients_both_receive_same_event(
 
 
 async def test_disconnect_deregisters_event_handlers(ws, admin_client, services):
+    events_service = services.events_service
+
+    def handlers():
+        return list(
+            events_service.get_registered_event_handlers_from_event_type(
+                event_type=EventType.PAYLOAD_DELETED
+            )
+        )
+
+    before = handlers()
     await _open_with_ticket(ws, admin_client)
     await _subscribe(ws, EventType.PAYLOAD_DELETED)
+    assert len(handlers()) == len(before) + 1
+
+    # Returns once the server has finished handling the disconnect.
     await ws.close()
 
-    await services.events_service.trigger_event(
-        event_type=EventType.PAYLOAD_DELETED,
-        message="post-disconnect trigger",
-        data={},
-    )
+    assert handlers() == before
 
 
 async def test_listener_runtime_error_is_delivered_over_events_websocket(
