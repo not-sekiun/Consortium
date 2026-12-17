@@ -32,6 +32,7 @@ from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
+from tests.archive_helpers import zip_bytes
 
 pytestmark = pytest.mark.anyio
 
@@ -45,14 +46,6 @@ def _make_minimal_png(width: int = 2, height: int = 3) -> bytes:
         + ihdr
         + b"\x00\x00\x00\x00"
     )
-
-
-def _make_zip_bytes(entries: dict[str, bytes]) -> bytes:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for name, data in entries.items():
-            zf.writestr(name, data)
-    return buf.getvalue()
 
 
 def _make_targz_bytes(entries: dict[str, bytes]) -> bytes:
@@ -154,7 +147,7 @@ def test_text_hex_and_archive_previews(tmp_path):
     assert "ConsortiumTest" in hex_data["strings"]
 
     zip_path = tmp_path / "bundle.zip"
-    zip_path.write_bytes(_make_zip_bytes({"docs/readme.txt": b"hello zip"}))
+    zip_path.write_bytes(zip_bytes({"docs/readme.txt": b"hello zip"}))
     zip_toc = list_archive_entries(zip_path, "bundle.zip")
     assert zip_toc["archive_format"] == "zip"
     assert zip_toc["total_entries"] == 1
@@ -339,7 +332,7 @@ async def test_list_inspect_preview_and_content_security_headers(webui_env):
         description="Screenshot",
     )
     zip_asset = await webui_env.services.assets_service.create_asset_file(
-        content=_make_zip_bytes({"notes/hello.txt": b"inside zip"}),
+        content=zip_bytes({"notes/hello.txt": b"inside zip"}),
         name="pack.zip",
     )
 
