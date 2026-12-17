@@ -183,7 +183,10 @@ def test_only_the_server_can_load_and_unload_extensions(server):
     _, services = server
 
     assert services.extensions_service is not None
-    assert not hasattr(services.to_extension_services(), "extensions_service")
+    assert not hasattr(
+        services.to_extension_services(extension_label="acme.extension"),
+        "extensions_service",
+    )
 
 
 def _fake_runnable(name, *, running=True):

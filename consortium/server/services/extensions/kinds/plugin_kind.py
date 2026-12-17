@@ -29,8 +29,6 @@ from consortium.server.services.app_service import AppService
 from consortium.server.services.extensions.kinds.extension_kind import (
     ExtensionKind,
 )
-from consortium.server.services.plugin_service_binding import bind_plugin_services
-from consortium.server.services.plugin_store_service import PluginStoreService
 
 
 def http_startup_failed(
@@ -66,20 +64,13 @@ class PluginKind(ExtensionKind[BasePlugin, BasePlugin]):
     def __init__(
         self,
         app_service: AppService,
-        plugin_store_service: PluginStoreService,
     ) -> None:
         self._app_service = app_service
-        self._plugin_store_service = plugin_store_service
 
     def get_id(self, loaded: BasePlugin) -> uuid.UUID:
         return loaded.plugin_id
 
     def assemble(self, entry: BasePlugin) -> BasePlugin:
-        bind_plugin_services(
-            plugin=entry,
-            app_service=self._app_service,
-            plugin_store_service=self._plugin_store_service,
-        )
         return entry
 
     async def on_register(
@@ -88,12 +79,6 @@ class PluginKind(ExtensionKind[BasePlugin, BasePlugin]):
         context: dict,
         registered: Sequence[BasePlugin],
     ) -> BasePlugin:
-        bind_plugin_services(
-            plugin=loaded,
-            app_service=self._app_service,
-            plugin_store_service=self._plugin_store_service,
-        )
-
         try:
             await loaded.on_setup()
         except plugins_signal_excs.PluginSetupError as exc:

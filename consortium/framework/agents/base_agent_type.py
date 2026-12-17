@@ -2,6 +2,7 @@ from typing import get_type_hints
 
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
+from consortium.framework._core.extensions import ExtensionServicesMixin
 from consortium.framework._core.framework_exceptions.c2_types_framework_exceptions import (
     AgentTypeConfigurationParameterTypeError,
     DuplicateAgentCapabilityNameError,
@@ -23,7 +24,7 @@ class _BaseAgentTypeModel(BaseModel):
     agent_capabilities: set[type[BaseAgentCapability]]
 
 
-class BaseAgentType:
+class BaseAgentType(ExtensionServicesMixin):
     """Defines the set of capabilities available to a specific category of agent.
 
     An agent type groups related BaseAgentCapability classes under a shared name,

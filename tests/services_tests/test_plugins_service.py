@@ -59,7 +59,6 @@ def _plugins_service(
 ):
     return build_plugins_service(
         app_service=make_app_service(),
-        plugin_store_service=MagicMock(),
         release_service=release_service,
         paths_service=make_mock_paths_service(
             extensions_directory=plugins_directory, consortium_root=consortium_root
@@ -169,9 +168,7 @@ class _Hook(BaseEventHook):
 
 
 async def test_the_label_of_an_extension_of_another_kind_is_not_found(release_service):
-    plugin_kind = PluginKind(
-        app_service=make_app_service(), plugin_store_service=MagicMock()
-    )
+    plugin_kind = PluginKind(app_service=make_app_service())
     hook_kind = EventHookKind(events_service=EventsService())
     registry = ExtensionRegistry()
     extensions = ExtensionsService(

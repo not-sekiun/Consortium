@@ -25,6 +25,10 @@ from consortium.server.services.database_service import DatabaseService
 from consortium.server.services.event_hooks_service import EventHooksService
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.events_websocket_service import EventsWebsocketService
+from consortium.server.services.extension_database_service import (
+    ExtensionDatabaseService,
+)
+from consortium.server.services.extension_store_service import ExtensionStoreService
 from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
 )
@@ -45,7 +49,7 @@ from consortium.server.services.listeners_service import ListenersService
 from consortium.server.services.logging_service import LoggingService
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.payloads_service import PayloadsService
-from consortium.server.services.plugin_store_service import PluginStoreService
+from consortium.server.services.plugin_app_service import ExtensionAppService
 from consortium.server.services.plugins_service import PluginsService
 from consortium.server.services.release_service import ReleaseService
 from consortium.server.services.repository_service import RepositoryService
@@ -83,6 +87,12 @@ class ExtensionServices:
     user_accounts_service: UserAccountsService
     users_service: UsersService
     plugins_service: PluginsService
+    # Owner-agnostic: instance-scoped facades are derived from it by the extension
+    # object that owns them (a plugin's `app_service`), not bound here.
+    app_service: ExtensionAppService
+    # Scoped to the extension these services were bound to: its namespace is the
+    # extension's label, shared by every object created from the extension.
+    database: ExtensionDatabaseService
 
 
 @dataclass(frozen=True)
@@ -90,7 +100,7 @@ class ServerServices:
     app_service: AppService
     server_config_service: ServerConfigService
     database_service: DatabaseService
-    plugin_store_service: PluginStoreService
+    extension_store_service: ExtensionStoreService
     logging_service: LoggingService
     paths_service: PathsService
     authorization_service: AuthorizationService
@@ -127,7 +137,7 @@ class ServerServices:
     agent_profile_kind: AgentProfileKind
     listener_profile_kind: ListenerProfileKind
 
-    def to_extension_services(self) -> ExtensionServices:
+    def to_extension_services(self, extension_label: str) -> ExtensionServices:
         return ExtensionServices(
             server_config_service=self.server_config_service,
             logging_service=self.logging_service,
@@ -151,6 +161,10 @@ class ServerServices:
             user_accounts_service=self.user_accounts_service,
             users_service=self.users_service,
             plugins_service=self.plugins_service,
+            app_service=ExtensionAppService(app_service=self.app_service),
+            database=self.extension_store_service.for_extension(
+                extension_label=extension_label
+            ),
         )
 
 
@@ -177,14 +191,14 @@ def build_server_services(
         ConsortiumFileSystemError: If a framework file or directory is missing or
             invalid.
     """
-    extension_services: ExtensionServices | None = None
+    server_services: ServerServices | None = None
 
-    def get_extension_services() -> ExtensionServices:
-        if extension_services is None:
+    def get_extension_services(extension_label: str) -> ExtensionServices:
+        if server_services is None:
             raise RuntimeError(
                 "Extension services accessed before build_server_services() finished."
             )
-        return extension_services
+        return server_services.to_extension_services(extension_label=extension_label)
 
     # Logging service must be instantiated and configure default logging first before
     # any other service is initialized otherwise their debug logs that log on
@@ -200,7 +214,7 @@ def build_server_services(
     authorization_service = AuthorizationService(
         roles_database=RolesDatabase(session_factory=database_service.session_factory),
     )
-    plugin_store_service = PluginStoreService(database_service=database_service)
+    extension_store_service = ExtensionStoreService(database_service=database_service)
     user_accounts_database = UserAccountsDatabase(
         session_factory=database_service.session_factory,
     )
@@ -227,10 +241,7 @@ def build_server_services(
     event_hook_kind = EventHookKind(events_service=events_service)
     agent_profile_kind = AgentProfileKind()
     listener_profile_kind = ListenerProfileKind()
-    plugin_kind = PluginKind(
-        app_service=app_service,
-        plugin_store_service=plugin_store_service,
-    )
+    plugin_kind = PluginKind(app_service=app_service)
     # One registry holds every kind of extension, and the extensions service is the one
     # place that loads and unloads them. The per-kind services below are views over the
     # same registry. The order of the kinds is their priority: extensions that are
@@ -306,7 +317,6 @@ def build_server_services(
         listeners_service=listeners_service,
         payloads_service=payloads_service,
         c2_types_service=c2_types_service,
-        get_extension_services=get_extension_services,
     )
     assets_repository_service = RepositoryService(
         repository_directory_path=paths_service.assets_directory,
@@ -339,7 +349,7 @@ def build_server_services(
         app_service=app_service,
         server_config_service=server_config_service,
         database_service=database_service,
-        plugin_store_service=plugin_store_service,
+        extension_store_service=extension_store_service,
         logging_service=logging_service,
         paths_service=paths_service,
         authorization_service=authorization_service,
@@ -373,5 +383,4 @@ def build_server_services(
         agent_profile_kind=agent_profile_kind,
         listener_profile_kind=listener_profile_kind,
     )
-    extension_services = server_services.to_extension_services()
     return server_services

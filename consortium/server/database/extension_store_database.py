@@ -4,7 +4,7 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.orm.exc import StaleDataError
 
-from consortium.server.database.database_models import PluginStoreEntryDBModel
+from consortium.server.database.database_models import ExtensionStoreEntryDBModel
 from consortium.server.database.sessions import BaseDatabase
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
@@ -15,16 +15,18 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
 MISSING = object()
 
 
-class PluginStoreDatabase(BaseDatabase):
-    """Persistence layer for the shared plugin store.
+class ExtensionStoreDatabase(BaseDatabase):
+    """Persistence layer for the shared extension store.
 
-    Performs no validation or access control; the `PluginStoreService` is responsible
+    Performs no validation or access control; the `ExtensionStoreService` is responsible
     for both before delegating here.
     """
 
     async def get(self, namespace: str, collection: str, key: str) -> Any:
-        async with self._session(action="read the plugin store entry") as s:
-            entry = await s.get(PluginStoreEntryDBModel, (namespace, collection, key))
+        async with self._session(action="read the extension store entry") as s:
+            entry = await s.get(
+                ExtensionStoreEntryDBModel, (namespace, collection, key)
+            )
             return MISSING if entry is None else entry.value
 
     async def put(self, namespace: str, collection: str, key: str, value: Any) -> None:
@@ -35,15 +37,15 @@ class PluginStoreDatabase(BaseDatabase):
         for attempt in range(2):
             try:
                 async with self._session(
-                    action="write the plugin store entry"
+                    action="write the extension store entry"
                 ) as session:
                     entry = await session.get(
-                        PluginStoreEntryDBModel, (namespace, collection, key)
+                        ExtensionStoreEntryDBModel, (namespace, collection, key)
                     )
                     now = datetime.now(UTC)
                     if entry is None:
                         session.add(
-                            PluginStoreEntryDBModel(
+                            ExtensionStoreEntryDBModel(
                                 namespace=namespace,
                                 collection=collection,
                                 key=key,
@@ -61,16 +63,16 @@ class PluginStoreDatabase(BaseDatabase):
             except StaleDataError as exc:
                 if attempt == 1:
                     raise BaseDatabaseError(
-                        message="Failed to write the plugin store entry."
+                        message="Failed to write the extension store entry."
                     ) from exc
 
     async def delete(self, namespace: str, collection: str, key: str) -> bool:
-        async with self._session(action="delete the plugin store entry") as session:
+        async with self._session(action="delete the extension store entry") as session:
             result = await session.execute(
-                delete(PluginStoreEntryDBModel).where(
-                    PluginStoreEntryDBModel.namespace == namespace,
-                    PluginStoreEntryDBModel.collection == collection,
-                    PluginStoreEntryDBModel.key == key,
+                delete(ExtensionStoreEntryDBModel).where(
+                    ExtensionStoreEntryDBModel.namespace == namespace,
+                    ExtensionStoreEntryDBModel.collection == collection,
+                    ExtensionStoreEntryDBModel.key == key,
                 )
             )
             return result.rowcount > 0
@@ -78,53 +80,63 @@ class PluginStoreDatabase(BaseDatabase):
     async def get_all(
         self, namespace: str, collection: str, key_prefix: str | None = None
     ) -> dict[str, Any]:
-        statement = select(PluginStoreEntryDBModel).where(
-            PluginStoreEntryDBModel.namespace == namespace,
-            PluginStoreEntryDBModel.collection == collection,
+        statement = select(ExtensionStoreEntryDBModel).where(
+            ExtensionStoreEntryDBModel.namespace == namespace,
+            ExtensionStoreEntryDBModel.collection == collection,
         )
         if key_prefix:
             statement = statement.where(
-                PluginStoreEntryDBModel.key.startswith(key_prefix, autoescape=True)
+                ExtensionStoreEntryDBModel.key.startswith(key_prefix, autoescape=True)
             )
-        statement = statement.order_by(PluginStoreEntryDBModel.key)
-        async with self._session(action="read the plugin store collection") as session:
+        statement = statement.order_by(ExtensionStoreEntryDBModel.key)
+        async with self._session(
+            action="read the extension store collection"
+        ) as session:
             rows = (await session.scalars(statement)).all()
             return {row.key: row.value for row in rows}
 
     async def list_namespaces(self) -> list[str]:
         statement = (
-            select(PluginStoreEntryDBModel.namespace)
+            select(ExtensionStoreEntryDBModel.namespace)
             .distinct()
-            .order_by(PluginStoreEntryDBModel.namespace)
+            .order_by(ExtensionStoreEntryDBModel.namespace)
         )
-        async with self._session(action="list the plugin store namespaces") as session:
+        async with self._session(
+            action="list the extension store namespaces"
+        ) as session:
             return list((await session.scalars(statement)).all())
 
     async def list_collections(self, namespace: str) -> list[str]:
         statement = (
-            select(PluginStoreEntryDBModel.collection)
-            .where(PluginStoreEntryDBModel.namespace == namespace)
+            select(ExtensionStoreEntryDBModel.collection)
+            .where(ExtensionStoreEntryDBModel.namespace == namespace)
             .distinct()
-            .order_by(PluginStoreEntryDBModel.collection)
+            .order_by(ExtensionStoreEntryDBModel.collection)
         )
-        async with self._session(action="list the plugin store collections") as session:
+        async with self._session(
+            action="list the extension store collections"
+        ) as session:
             return list((await session.scalars(statement)).all())
 
     async def clear_collection(self, namespace: str, collection: str) -> int:
-        async with self._session(action="clear the plugin store collection") as session:
+        async with self._session(
+            action="clear the extension store collection"
+        ) as session:
             result = await session.execute(
-                delete(PluginStoreEntryDBModel).where(
-                    PluginStoreEntryDBModel.namespace == namespace,
-                    PluginStoreEntryDBModel.collection == collection,
+                delete(ExtensionStoreEntryDBModel).where(
+                    ExtensionStoreEntryDBModel.namespace == namespace,
+                    ExtensionStoreEntryDBModel.collection == collection,
                 )
             )
             return result.rowcount
 
     async def delete_namespace(self, namespace: str) -> int:
-        async with self._session(action="delete the plugin store namespace") as session:
+        async with self._session(
+            action="delete the extension store namespace"
+        ) as session:
             result = await session.execute(
-                delete(PluginStoreEntryDBModel).where(
-                    PluginStoreEntryDBModel.namespace == namespace
+                delete(ExtensionStoreEntryDBModel).where(
+                    ExtensionStoreEntryDBModel.namespace == namespace
                 )
             )
             return result.rowcount

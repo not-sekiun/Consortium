@@ -11,6 +11,7 @@ from consortium.framework._core.event_logging.event_log import EventLog
 from consortium.framework._core.event_logging.event_logger import EventLogger
 from consortium.framework._core.extensions import (
     ExtensionServicesMixin,
+    construct_bound,
 )
 from consortium.framework._core.framework_exceptions.agent_generators_framework_exceptions import (
     AgentGeneratorAlreadyRunningError,
@@ -474,8 +475,14 @@ class BaseAgentGenerator(ExtensionServicesMixin, RunnableLifeCycle):
         self.agent_generator_id = uuid.uuid4()
         # self.creating_agent_template is set per instance by the creating template
         self.agent_generator_build_steps: list[BaseAgentGeneratorBuildStep] = [
-            agent_generator_build_step(
-                agent_templates_payload_service=self.agent_templates_payload_service
+            construct_bound(
+                cls=agent_generator_build_step,
+                bindings={"_services": self._services},
+                arguments={
+                    "agent_templates_payload_service": (
+                        self.agent_templates_payload_service
+                    )
+                },
             )
             for agent_generator_build_step in self.__class__.agent_generator_build_steps
         ]
