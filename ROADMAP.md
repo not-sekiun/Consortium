@@ -41,3 +41,29 @@ Support live unloading, loading, and reloading of HTTP-owning plugins without re
 ## Rename components to extensions coincides also with unifying component loading all at once
 
 ## Make Plugin database store available for all extensions
+
+## Streaming Media Previews and Downloads in the Repository Web UI
+
+### Current State & Limitations
+
+The Repository Web UI authenticates every API call with a bearer token in the `Authorization` header. Requests the browser makes on its own (`<video>`/`<audio>`/`<img>` sources, PDF iframes, navigating to a download link) cannot carry that header, so the page fetches the whole file with `fetch()` into a `Blob` and plays or saves it from an object URL:
+
+* **No progressive playback:** A large video downloads in full before playback starts and seeking is only possible after that.
+* **Browser memory:** The whole file is held in memory for previews and for downloads (single files and batch ZIPs) before the save dialog appears.
+* **Workaround today:** Image, PDF, audio and video previews over 50 MB ask before fetching, thumbnails are skipped above that size, and the Hex view reads any file in small pages.
+
+The content endpoint already answers HTTP range requests (`206 Partial Content`), so the server side of streaming is in place; only authentication blocks it.
+
+### Goal
+
+Let the browser stream media and downloads directly from the content endpoint, with immediate playback, seeking and downloads written straight to disk.
+
+### What It Will Take
+
+1. **Browser-Native Authentication for Content Requests** (pick one)
+   * **Short-lived signed URLs:** A route that issues a URL scoped to one resource (and subpath) and valid for about a minute. Smallest change; the URL can appear in logs and history while it is valid.
+   * **Session cookie for the web UI:** An `HttpOnly`, `SameSite=Strict` cookie the plugin sets at login and checks alongside the bearer token, with CSRF protection for state-changing routes.
+2. **Use Direct URLs in the UI**
+   * Point media elements, PDF iframes, thumbnails and downloads at the authenticated URL instead of a `Blob`, then drop the 50 MB preview prompt.
+3. **Revocation**
+   * Signed URLs and cookies must stop working when the operator's session ends or their account is deleted or downgraded, consistent with the authorization model.
