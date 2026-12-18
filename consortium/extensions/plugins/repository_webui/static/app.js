@@ -2107,6 +2107,8 @@
       csvSortAsc: true,
       csvFilter: "",
       largeFileConfirmed: false,
+      abortController: new AbortController(),
+      blobPromise: null,
     };
 
     const cat = item.file_info?.category || "binary";
@@ -2123,6 +2125,7 @@
   }
 
   function cleanupPreviewResources() {
+    state.preview?.abortController.abort();
     if (state.preview?.blobUrl) {
       URL.revokeObjectURL(state.preview.blobUrl);
       state.preview.blobUrl = null;
@@ -2175,28 +2178,61 @@
     }
   }
 
-  async function ensurePreviewBlobUrl(mimeOverride = null) {
-    if (state.preview.blobUrl) return state.preview.blobUrl;
-    const resp = await apiFetch(contentUrlForItem(state.preview.item, false));
+  // Preview fetches use the preview's AbortController, which closing the preview or
+  // opening another file aborts. A fetch that finishes after the user switched to a
+  // different mode of the same preview throws StalePreviewError so it does not render
+  // over the mode now showing.
+  class StalePreviewError extends Error {}
+
+  function assertPreviewCurrent(p, mode) {
+    if (state.preview !== p || p.mode !== mode) throw new StalePreviewError();
+  }
+
+  function isCancelledPreview(err) {
+    return err instanceof StalePreviewError || err.name === "AbortError";
+  }
+
+  async function fetchPreviewBlobUrl(p, mimeOverride) {
+    const resp = await apiFetch(contentUrlForItem(p.item, false), { signal: p.abortController.signal });
     if (!resp.ok) throw new Error(`Failed to fetch content (${resp.status})`);
     let blob = await resp.blob();
     if (mimeOverride && blob.type !== mimeOverride) {
       blob = new Blob([blob], { type: mimeOverride });
     }
-    state.preview.blobUrl = URL.createObjectURL(blob);
-    return state.preview.blobUrl;
+    p.blobUrl = URL.createObjectURL(blob);
+    return p.blobUrl;
+  }
+
+  async function ensurePreviewBlobUrl(mimeOverride = null) {
+    const p = state.preview;
+    const mode = p.mode;
+    // Switching modes while a download is in flight reuses it instead of starting
+    // a second full download of the same file.
+    if (!p.blobPromise) {
+      p.blobPromise = fetchPreviewBlobUrl(p, mimeOverride).catch((err) => {
+        p.blobPromise = null;
+        throw err;
+      });
+    }
+    const url = await p.blobPromise;
+    assertPreviewCurrent(p, mode);
+    return url;
   }
 
   async function ensurePreviewText() {
-    if (state.preview.textCache) return state.preview.textCache;
-    const item = state.preview.item;
+    const p = state.preview;
+    const mode = p.mode;
+    if (p.textCache) return p.textCache;
+    const item = p.item;
     const params = new URLSearchParams();
     if (item._isSubEntry && item.rel_path) params.set("subpath", item.rel_path);
     const qs = params.toString();
     const data = await apiJson(
-      `${API_BASE}/resources/${item._repo}/${item.resource_id}/preview/text${qs ? `?${qs}` : ""}`
+      `${API_BASE}/resources/${item._repo}/${item.resource_id}/preview/text${qs ? `?${qs}` : ""}`,
+      { signal: p.abortController.signal }
     );
-    state.preview.textCache = data;
+    p.textCache = data;
+    assertPreviewCurrent(p, mode);
     return data;
   }
 
@@ -2248,6 +2284,7 @@
         await renderStringsPreview(body, toolbar);
       }
     } catch (err) {
+      if (isCancelledPreview(err)) return;
       body.innerHTML = `<div class="empty-state"><h3>Preview unavailable</h3><p class="muted">${escapeHtml(err.message)}</p></div>`;
     }
   }
@@ -2792,13 +2829,17 @@
   }
 
   async function renderArchivePreview(body, toolbar) {
-    const item = state.preview.item;
+    const p = state.preview;
+    const mode = p.mode;
+    const item = p.item;
     const params = new URLSearchParams();
     if (item._isSubEntry && item.rel_path) params.set("subpath", item.rel_path);
     const qs = params.toString();
     const data = await apiJson(
-      `${API_BASE}/resources/${item._repo}/${item.resource_id}/preview/archive${qs ? `?${qs}` : ""}`
+      `${API_BASE}/resources/${item._repo}/${item.resource_id}/preview/archive${qs ? `?${qs}` : ""}`,
+      { signal: p.abortController.signal }
     );
+    assertPreviewCurrent(p, mode);
 
     toolbar.classList.remove("hidden");
     toolbar.innerHTML = `
@@ -2916,9 +2957,12 @@
       length: String(pageSize),
     });
     if (item._isSubEntry && item.rel_path) params.set("subpath", item.rel_path);
+    const mode = p.mode;
     const data = await apiJson(
-      `${API_BASE}/resources/${item._repo}/${item.resource_id}/preview/hex?${params.toString()}`
+      `${API_BASE}/resources/${item._repo}/${item.resource_id}/preview/hex?${params.toString()}`,
+      { signal: p.abortController.signal }
     );
+    assertPreviewCurrent(p, mode);
 
     const binaryStr = atob(data.data_b64 || "");
     const bytes = new Uint8Array(binaryStr.length);
@@ -2943,11 +2987,11 @@
 
     toolbar.querySelector("#hex-prev").addEventListener("click", () => {
       p.hexOffset = Math.max(0, p.hexOffset - pageSize);
-      renderHexPreview(body, toolbar);
+      renderPreviewMode();
     });
     toolbar.querySelector("#hex-next").addEventListener("click", () => {
       p.hexOffset = Math.min(Math.max(0, data.total_size - 1), p.hexOffset + pageSize);
-      renderHexPreview(body, toolbar);
+      renderPreviewMode();
     });
 
     if (bytes.length === 0) {
@@ -2977,7 +3021,9 @@
   }
 
   async function renderStringsPreview(body, toolbar) {
-    const item = state.preview.item;
+    const p = state.preview;
+    const mode = p.mode;
+    const item = p.item;
     const params = new URLSearchParams({
       offset: "0",
       length: "1",
@@ -2985,8 +3031,10 @@
     });
     if (item._isSubEntry && item.rel_path) params.set("subpath", item.rel_path);
     const data = await apiJson(
-      `${API_BASE}/resources/${item._repo}/${item.resource_id}/preview/hex?${params.toString()}`
+      `${API_BASE}/resources/${item._repo}/${item.resource_id}/preview/hex?${params.toString()}`,
+      { signal: p.abortController.signal }
     );
+    assertPreviewCurrent(p, mode);
     const strings = data.strings || [];
 
     toolbar.classList.remove("hidden");
