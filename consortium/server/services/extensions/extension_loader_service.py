@@ -345,11 +345,12 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
                 extension_directory=str(extension_directory),
                 entry_point_symbol=extension_symbol,
             )
-        extension_services = self._get_extension_services(extension_class.label)
         try:
             return construct_bound(
                 cls=extension_class,
-                bindings={"_services": extension_services},
+                bindings={
+                    "_services": self._get_extension_services(extension_class.label)
+                },
                 arguments={},
             )
         # Same reasoning as import: domain errors raised during instantiation are
