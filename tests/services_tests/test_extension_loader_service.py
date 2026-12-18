@@ -1,5 +1,6 @@
 import json
 import pathlib
+import shutil
 from unittest.mock import MagicMock
 
 import pytest
@@ -38,6 +39,7 @@ from tests.services_tests.mocks.paths_service import make_mock_paths_service
 _HERE = pathlib.Path(__file__).parent
 _MOCK_PLUGINS = _HERE / "mocks" / "plugins"
 _MOCK_EVENT_HOOKS = _HERE / "mocks" / "event_hooks"
+_API_MOCKS = _HERE.parent / "api_tests" / "mocks"
 _CONSORTIUM_ROOT = _HERE.parent.parent
 
 
@@ -193,3 +195,60 @@ def test_an_extension_with_an_invalid_label_is_reported_as_such_not_as_internal(
     loader = request.getfixturevalue(loader_fixture)
     with pytest.raises(InvalidExtensionLabelError):
         loader.get_extension_from_directory(directory)
+
+
+# --- Services are bound before construction ---
+
+_RECORD_SERVICES_AT_INIT = """
+
+    def __init__(self):
+        super().__init__()
+        self.services_at_init = self.services
+"""
+
+
+@pytest.mark.parametrize(
+    ("kind", "mock", "type_module", "type_attribute"),
+    [
+        (AgentProfileKind, "mock_agent_1", "agent_type.py", "agent_type"),
+        (ListenerProfileKind, "mock_listener_1", "listener_type.py", "listener_type"),
+    ],
+    ids=["agent type", "listener type"],
+)
+def test_a_c2_type_can_use_its_services_in_init(
+    mock_release_service, extension_directory, kind, mock, type_module, type_attribute
+):
+    directory = extension_directory / mock
+    shutil.copytree(_API_MOCKS / mock, directory)
+    with (directory / type_module).open("a", encoding="utf-8") as source:
+        source.write(_RECORD_SERVICES_AT_INIT)
+    extension_services = object()
+    loader = ExtensionLoaderService(
+        kind=kind(),
+        release_service=mock_release_service,
+        paths_service=make_mock_paths_service(
+            consortium_root=extension_directory.parent
+        ),
+        get_extension_services=lambda extension_label: extension_services,
+    )
+
+    profile = loader.get_extension_from_directory(directory)
+
+    assert getattr(profile, type_attribute).services_at_init is extension_services
+
+
+def test_a_failure_to_build_an_extensions_services_is_a_loader_error(
+    mock_release_service,
+):
+    def failing_services(extension_label):
+        raise RuntimeError("no services")
+
+    loader = ExtensionLoaderService(
+        kind=PluginKind(app_service=make_app_service()),
+        release_service=mock_release_service,
+        paths_service=make_mock_paths_service(consortium_root=_CONSORTIUM_ROOT),
+        get_extension_services=failing_services,
+    )
+
+    with pytest.raises(InternalExtensionError):
+        loader.get_extension_from_directory(_MOCK_PLUGINS / "mock_plugin_valid")
