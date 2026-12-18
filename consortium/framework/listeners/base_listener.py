@@ -11,7 +11,13 @@ from consortium.framework._core.event_logging.event_logger import EventLogger
 from consortium.framework._core.extensions import (
     ExtensionServicesMixin,
 )
-from consortium.framework._core.framework_exceptions.listeners_framework_exceptions import (
+from consortium.framework._core.runnables import (
+    RunnableLifeCycle,
+    RunnableLifeCycleExceptions,
+    RunnableLifeCyclePhase,
+)
+from consortium.framework._core.utils import resolve_validation_error_parameter, utc_now
+from consortium.framework.framework_exceptions.listeners_framework_exceptions import (
     ListenerAlreadyRunningError,
     ListenerCreationParameterTypeError,
     ListenerFatalError,
@@ -20,12 +26,6 @@ from consortium.framework._core.framework_exceptions.listeners_framework_excepti
     ListenerStartError,
     ListenerStopError,
 )
-from consortium.framework._core.runnables import (
-    RunnableLifeCycle,
-    RunnableLifeCycleExceptions,
-    RunnableLifeCyclePhase,
-)
-from consortium.framework._core.utils import resolve_validation_error_parameter, utc_now
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.services.connected_agents_service import ConnectedAgentsService
 from consortium.server.utils import generate_random_human_readable_name
@@ -106,8 +106,8 @@ class BaseListener(ExtensionServicesMixin, RunnableLifeCycle):
         Create listeners through their associated template's `create_listener()`
         method to validate parameters and bind the creating template. Direct
         construction leaves the listener unbound, so `listener_type` and serialization
-        are unavailable. The factory binds the template after this constructor returns;
-        constructor overrides must not rely on that binding.
+        are unavailable. The factory binds the template and `services` before this
+        constructor runs, so constructor overrides can use them.
 
         Args:
             name: Human-readable name for identifying this listener. When `None` a

@@ -7,6 +7,9 @@ from consortium.framework.signal_exceptions.agent_generators_signal_exceptions i
     AgentGeneratorStartError,
     AgentGeneratorStopError,
 )
+from consortium.framework.signal_exceptions.base_signal_exception import (
+    BaseSignalException,
+)
 from consortium.framework.signal_exceptions.event_hooks_signal_exceptions import (
     EventHookSetupError,
     EventHookTeardownError,
@@ -34,6 +37,7 @@ __all__ = [
     "AgentGeneratorStartError",
     "AgentGeneratorBuildStepRuntimeError",
     "AgentGeneratorStopError",
+    "BaseSignalException",
     "EventHookSetupError",
     "EventHookTriggerError",
     "EventHookTeardownError",

@@ -7,15 +7,20 @@ class ConsortiumAPIError(Exception):
     """Base class of every error the REST and websocket transports raise."""
 
 
-class RestAPIError(ConsortiumAPIError): ...
+class RestAPIError(ConsortiumAPIError):
+    """Base class of errors raised by the REST client."""
 
 
 class RestAPIProtocolError(RestAPIError):
+    """Raised when a response has an unexpected status or does not validate."""
+
     def __init__(self, method: str, url: str, status_code: int, message: str):
         super().__init__(f"{method.upper()} {url}: HTTP {status_code}: {message}")
 
 
 class InvalidServerRestAPILoginResponseError(RestAPIProtocolError):
+    """Raised when the login response is not a valid login response."""
+
     def __init__(
         self, remote_host: str, remote_port: int, username: str, status_code: int
     ):
@@ -31,10 +36,13 @@ class InvalidServerRestAPILoginResponseError(RestAPIProtocolError):
         )
 
 
-class RestAPIAuthenticationError(RestAPIError): ...
+class RestAPIAuthenticationError(RestAPIError):
+    """Base class of errors about the REST client's login state or credentials."""
 
 
 class RestAPIAlreadyLoggedInError(RestAPIAuthenticationError):
+    """Raised when `connect()` is called on a client that is already logged in."""
+
     def __init__(self, remote_host: str, remote_port: int, username: str):
         super().__init__(
             f"Failed to login to the server over its REST API at "
@@ -43,6 +51,8 @@ class RestAPIAlreadyLoggedInError(RestAPIAuthenticationError):
 
 
 class RestAPINotLoggedInError(RestAPIAuthenticationError):
+    """Raised when a REST call is made before `connect()` or after `disconnect()`."""
+
     def __init__(self, remote_host: str, remote_port: int):
         super().__init__(
             "Failed to perform the requested operation over the server's REST API "
@@ -51,6 +61,8 @@ class RestAPINotLoggedInError(RestAPIAuthenticationError):
 
 
 class InvalidRestAPICredentialsError(RestAPIAuthenticationError):
+    """Raised when the server rejects the login credentials."""
+
     def __init__(self, remote_host: str, remote_port: int, username: str):
         super().__init__(
             f"Failed to login to the server over its REST API at "
@@ -60,6 +72,8 @@ class InvalidRestAPICredentialsError(RestAPIAuthenticationError):
 
 
 class RestAPIConnectionError(RestAPIError):
+    """Raised when a REST request fails at the transport level or times out."""
+
     def __init__(self, method: str, url: str):
         super().__init__(
             f"Failed to make REST API request. "
@@ -68,6 +82,15 @@ class RestAPIConnectionError(RestAPIError):
 
 
 class RestAPIOperationError(RestAPIError):
+    """Raised when the server answers a REST request with an error status.
+
+    Attributes:
+        status_code: HTTP status code of the response.
+        code: The server's error code, for example `UNAUTHORIZED_ERROR`.
+        message: Human-readable description of the error.
+        detail: Structured error detail from the response body.
+    """
+
     def __init__(
         self,
         status_code: int,
@@ -85,18 +108,24 @@ class RestAPIOperationError(RestAPIError):
         )
 
 
-class WebsocketsAPIError(ConsortiumAPIError): ...
+class WebsocketsAPIError(ConsortiumAPIError):
+    """Base class of errors raised by the events websocket client."""
 
 
-class WebsocketsAPIConnectionError(WebsocketsAPIError): ...
+class WebsocketsAPIConnectionError(WebsocketsAPIError):
+    """Base class of errors about the websocket connection and its state."""
 
 
 class WebsocketsAPIReceiverError(WebsocketsAPIConnectionError):
+    """Raised when the connection fails: the socket dropped or the receiver stopped."""
+
     def __init__(self, message: str):
         super().__init__(f"The websocket receiver stopped: {message}")
 
 
 class WebsocketsAPIAlreadyConnectedError(WebsocketsAPIConnectionError):
+    """Raised when `connect()` is called on a client that is already connected."""
+
     def __init__(self):
         super().__init__(
             "Failed to connect to the server's websockets API. Client is already "
@@ -106,6 +135,8 @@ class WebsocketsAPIAlreadyConnectedError(WebsocketsAPIConnectionError):
 
 
 class WebsocketsAPINotConnectedError(WebsocketsAPIConnectionError):
+    """Raised when an operation needs a connection and the client is not connected."""
+
     def __init__(self):
         super().__init__(
             "Failed to perform the requested operation over the server's websockets API. "
@@ -114,6 +145,8 @@ class WebsocketsAPINotConnectedError(WebsocketsAPIConnectionError):
 
 
 class WebsocketsAPIFailedToConnectError(WebsocketsAPIConnectionError):
+    """Raised when the websocket connection could not be made."""
+
     def __init__(self):
         super().__init__(
             "Failed to connect to the server over its websockets API. Either invalid "
@@ -123,6 +156,8 @@ class WebsocketsAPIFailedToConnectError(WebsocketsAPIConnectionError):
 
 
 class WebsocketsAPIFailedToObtainTicketError(WebsocketsAPIConnectionError):
+    """Raised when `connect()` could not obtain a ticket from the REST API."""
+
     def __init__(self, error_message: str):
         super().__init__(
             "Failed to connect to the server over its websockets API. The ticket the "
@@ -133,6 +168,8 @@ class WebsocketsAPIFailedToObtainTicketError(WebsocketsAPIConnectionError):
 
 
 class WebsocketsAPITicketRejectedError(WebsocketsAPIConnectionError):
+    """Raised when the server rejects the handshake's ticket."""
+
     def __init__(self):
         super().__init__(
             "Failed to connect to the server over its websockets API. The server "
@@ -143,6 +180,8 @@ class WebsocketsAPITicketRejectedError(WebsocketsAPIConnectionError):
 
 
 class InvalidServerWebsocketAPIResponseError(WebsocketsAPIError):
+    """Raised when a frame from the server does not validate or lacks expected data."""
+
     def __init__(self):
         super().__init__(
             "Failed to perform the requested operation over the server's websockets "
@@ -152,6 +191,8 @@ class InvalidServerWebsocketAPIResponseError(WebsocketsAPIError):
 
 
 class ServerWebsocketsAPIErrorResponseError(WebsocketsAPIError):
+    """Raised when the server answers a websocket request with an error response."""
+
     def __init__(self, error_message: str):
         super().__init__(
             "Failed to perform the requested operation over the server's websockets "
@@ -159,21 +200,9 @@ class ServerWebsocketsAPIErrorResponseError(WebsocketsAPIError):
         )
 
 
-class WebsocketsAPIHandlerAlreadyRunningError(WebsocketsAPIError):
-    def __init__(self):
-        super().__init__(
-            "Failed to start the websockets API handler. The handler is already running.",
-        )
-
-
-class WebsocketsAPIHandlerNotRunningError(WebsocketsAPIError):
-    def __init__(self):
-        super().__init__(
-            "Failed to stop the websockets API handler. The handler is not running.",
-        )
-
-
 class InvalidEventTypeError(WebsocketsAPIError):
+    """Raised when event handlers are requested for an event type that has none."""
+
     def __init__(self, event_type: str):
         super().__init__(
             "Failed to perform the requested operation. Invalid event type "
@@ -182,6 +211,8 @@ class InvalidEventTypeError(WebsocketsAPIError):
 
 
 class EventHandlerNotSubscribedError(WebsocketsAPIError):
+    """Raised when unsubscribing a handler that is not registered for the event type."""
+
     def __init__(self, event_type: str):
         super().__init__(
             "Failed to unsubscribe from the requested event. The provided event "
@@ -190,6 +221,8 @@ class EventHandlerNotSubscribedError(WebsocketsAPIError):
 
 
 class EventTypeNotSubscribedError(WebsocketsAPIError):
+    """Raised when unsubscribing from an event type that has no handlers."""
+
     def __init__(self, event_type: str):
         super().__init__(
             "Failed to unsubscribe from the requested event. The provided event type "

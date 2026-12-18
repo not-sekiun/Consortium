@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from consortium.api.models.enums import State
-from consortium.framework._core.framework_exceptions.plugins_framework_exceptions import (
+from consortium.framework.framework_exceptions.plugins_framework_exceptions import (
     PluginFatalError,
     PluginStopError,
 )
@@ -25,11 +25,11 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
     PluginStopTimeoutError,
     PluginTeardownError,
 )
-from consortium.server.services.extension_kinds.plugin_kind import PluginKind
-from consortium.server.services.extension_registry_services.extension_registry import (
+from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
 )
-from consortium.server.services.extensions_service import ExtensionsService
+from consortium.server.services.extensions.extensions_service import ExtensionsService
+from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
 from consortium.server.services.release_service import ReleaseService
 from tests.services_tests.conftest import make_app_service
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
@@ -88,7 +88,7 @@ class _Plugin(BasePlugin):
 @pytest.fixture
 def registry():
     app_service = make_app_service()
-    kind = PluginKind(app_service=app_service, plugin_store_service=MagicMock())
+    kind = PluginKind(app_service=app_service)
     return SimpleNamespace(
         kind=kind,
         service=ExtensionsService(

@@ -3,7 +3,7 @@ import sys
 
 import pytest
 
-from consortium.server.extension_discovery import (
+from consortium.server.services.extensions.extension_discovery import (
     MANIFEST_FILE_NAME,
     find_extension_manifests,
     find_hidden_extension_manifests,

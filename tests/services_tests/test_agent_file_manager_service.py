@@ -1,6 +1,4 @@
-import io
 import uuid
-import zipfile
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -14,6 +12,7 @@ from consortium.server.services.agent_file_manager_service import (
 from consortium.server.services.artifacts_service import ArtifactsService
 from consortium.server.services.assets_service import AssetsService
 from consortium.server.services.repository_service import RepositoryService
+from tests.archive_helpers import zip_bytes
 from tests.services_tests.conftest import RecordingEventsService
 
 pytestmark = pytest.mark.anyio
@@ -63,13 +62,6 @@ def services(tmp_path, agent, repository_database: RepositoryDatabase):
     )
 
 
-def _zip() -> bytes:
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("inner.txt", "inner")
-    return buffer.getvalue()
-
-
 @pytest.mark.parametrize(
     "create",
     ["create_file", "add_file", "create_directory", "add_directory"],
@@ -88,7 +80,9 @@ async def test_artifacts_the_agent_creates_are_attributed_to_it(
         artifact = await file_manager.add_artifact_file(path=source, copy=True)
     elif create == "create_directory":
         artifact = await file_manager.create_artifact_directory(
-            content=_zip(), archive_file_format="zip", name="bundle"
+            content=zip_bytes({"inner.txt": b"inner"}),
+            archive_file_format="zip",
+            name="bundle",
         )
     else:
         source.mkdir()

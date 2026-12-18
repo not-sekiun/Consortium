@@ -1,9 +1,8 @@
 import asyncio
+import functools
 from unittest.mock import Mock, patch
 
 import pytest
-from prompt_toolkit.completion import CompleteEvent
-from prompt_toolkit.document import Document
 
 import consortium.client.commands.interact_agent_interpreter_commands.agent_capability_command as capability_module
 from consortium.api.models.agent_models import AgentModel
@@ -20,6 +19,7 @@ from consortium.client.interpreters.interact_agent_interpreter import (
     InteractAgentInterpreter,
 )
 from consortium.client.models.repl_state_model import ReplState
+from tests.client_tests.completions import completions_for
 from tests.client_tests.conftest import connect_session, running, typed_input
 from tests.client_tests.wire_payloads import wire_model, wire_payload
 
@@ -30,6 +30,9 @@ pytestmark = pytest.mark.anyio
 # completion offers while the interpreter runs.
 
 _TASK_PATH = "/agents/agent-1/tasks"
+
+# Every completion here is asked for with Tab.
+_tab_completions = functools.partial(completions_for, completion_requested=True)
 
 
 _OPTION_MODELS = {
@@ -114,15 +117,6 @@ async def _type(session, fake_server, capabilities, *lines: str) -> list[dict]:
     tasks = [body["json"] for body in fake_server.bodies("POST", _TASK_PATH)]
     assert confirm.call_count == len(tasks)
     return tasks
-
-
-async def _completions(interpreter, text: str) -> set[str]:
-    return {
-        completion.text
-        async for completion in interpreter.completer.get_completions_async(
-            Document(text), CompleteEvent(completion_requested=True)
-        )
-    }
 
 
 async def test_options_named_like_reserved_flags_are_renamed_but_sent_as_named(
@@ -260,7 +254,7 @@ async def test_completions_offer_choices_flags_and_value_types(session):
     interpreter = _interpreter(session, deploy)
 
     async with running(interpreter):
-        complete = lambda text: _completions(interpreter, text)  # noqa: E731
+        complete = lambda text: _tab_completions(interpreter, text)  # noqa: E731
         assert await complete("deploy ") == {"dev", "prod"}
         assert await complete("deploy dev ") == {"auth", r"two\ words"}
         assert await complete('deploy dev "two ') == {'"two words'}
@@ -303,13 +297,13 @@ async def test_completions_offer_flags_once_positional_slots_are_filled(session)
     interpreter = _interpreter(session, ping)
 
     async with running(interpreter):
-        assert await _completions(interpreter, "ping ") == {"icmp", "tcp"}
-        assert await _completions(interpreter, "ping --count ") == set()
-        assert await _completions(interpreter, "ping icmp ") == {
+        assert await _tab_completions(interpreter, "ping ") == {"icmp", "tcp"}
+        assert await _tab_completions(interpreter, "ping --count ") == set()
+        assert await _tab_completions(interpreter, "ping icmp ") == {
             "--count",
             "-c",
             "--value-type",
             "-t",
             "--help-full",
         }
-        assert await _completions(interpreter, "ping -t str ") == {"icmp", "tcp"}
+        assert await _tab_completions(interpreter, "ping -t str ") == {"icmp", "tcp"}

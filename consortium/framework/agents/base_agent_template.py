@@ -11,19 +11,7 @@ from consortium.framework._core.extensions import (
     ExtensionMetadata,
     ExtensionMetadataModel,
     ExtensionServicesMixin,
-)
-from consortium.framework._core.framework_exceptions.agent_templates_framework_exceptions import (
-    AgentTemplateOptionNotFoundError,
-    AgentTemplateOptionValueValidationError,
-    AgentTemplateValidatingFunctionError,
-    DuplicateAgentTemplateOptionNameError,
-    MissingRequiredAgentTemplateOptionError,
-)
-from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
-    InvalidExtensionConfigurationParameterTypeError,
-)
-from consortium.framework._core.framework_exceptions.options_framework_exceptions import (
-    OptionValueValidationError as OptionValueValidationFrameworkError,
+    construct_bound,
 )
 from consortium.framework._core.utils import (
     format_docstring_to_single_line,
@@ -31,6 +19,19 @@ from consortium.framework._core.utils import (
 )
 from consortium.framework.agents.base_agent_generator import BaseAgentGenerator
 from consortium.framework.agents.base_agent_type import BaseAgentType
+from consortium.framework.framework_exceptions.agent_templates_framework_exceptions import (
+    AgentTemplateOptionNotFoundError,
+    AgentTemplateOptionValueValidationError,
+    AgentTemplateValidatingFunctionError,
+    DuplicateAgentTemplateOptionNameError,
+    MissingRequiredAgentTemplateOptionError,
+)
+from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
+    InvalidExtensionConfigurationParameterTypeError,
+)
+from consortium.framework.framework_exceptions.options_framework_exceptions import (
+    OptionValueValidationError as OptionValueValidationFrameworkError,
+)
 from consortium.framework.framework_types import (
     Primitive,
     PrimitiveCollection,
@@ -253,31 +254,15 @@ class BaseAgentTemplate(ExtensionServicesMixin, ExtensionMetadata):
                     detail=exc.detail,
                 ) from None
 
-        # Bind this template and services before construction so __init__ sees the
-        # right bindings, then restore the class attributes and pin them on the instance
-        # and its build steps.
-        previous_creating_agent_template = getattr(
-            self.agent_generator, "creating_agent_template", None
+        return construct_bound(
+            cls=self.agent_generator,
+            bindings={"creating_agent_template": self, "_services": self._services},
+            arguments={
+                "name": name,
+                "description": description,
+                "parameters": parameters,
+            },
         )
-        previous_services = getattr(self.agent_generator, "_services", None)
-        self.agent_generator.creating_agent_template = self
-        self.agent_generator._services = self._services
-        try:
-            agent_generator = self.agent_generator(
-                name=name,
-                description=description,
-                parameters=parameters,
-            )
-        finally:
-            self.agent_generator.creating_agent_template = (
-                previous_creating_agent_template
-            )
-            self.agent_generator._services = previous_services
-        agent_generator.creating_agent_template = self
-        agent_generator._services = self._services
-        for step in agent_generator.agent_generator_build_steps:
-            step._services = self._services
-        return agent_generator
 
     def to_json(self) -> dict[str, JsonValue]:
         """Serialize the agent template's full metadata to a JSON-compatible dictionary.

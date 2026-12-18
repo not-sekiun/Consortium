@@ -7,10 +7,10 @@ from dataclasses import dataclass
 from loguru import logger
 
 from consortium.api.models.enums import State
-from consortium.framework._core.framework_exceptions import (
+from consortium.framework._core.runnables.runnable_status import Status
+from consortium.framework.framework_exceptions import (
     extensions_framework_exceptions as frmwrk_excs,
 )
-from consortium.framework._core.runnables.runnable_status import Status
 from consortium.framework.signal_exceptions import (
     _runnable_signal_exceptions as sig_excs,
 )

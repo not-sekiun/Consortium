@@ -18,8 +18,8 @@ from consortium.cli.context import CLIContext
 from consortium.cli.main import run
 from consortium.cli.operations import repositories
 from consortium.cli.output import CLIOperationError, CLIUsageError
-from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
-    BaseDatabaseError,
+from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
+    RepositoryDatabaseError,
 )
 from consortium.server.models.repository_models import RepositoryName
 from consortium.server.objects.repository_objects import (
@@ -190,7 +190,10 @@ def test_database_error_is_reported_as_operation_error(
     environment, capsys, monkeypatch
 ):
     async def fail_load(self, reconcile=True):
-        raise BaseDatabaseError("database read failed")
+        raise RepositoryDatabaseError(
+            operation="read the assets repository metadata",
+            underlying_error="database read failed",
+        )
 
     monkeypatch.setattr(RepositoryService, "load_repository_metadata", fail_load)
     invoke(capsys=capsys, arguments=["list", "assets"], expected=1)

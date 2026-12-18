@@ -4,11 +4,11 @@ from loguru import logger
 
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.c2_profile_objects import ListenerProfile
-from consortium.server.services.extension_kinds.listener_profile_kind import (
-    ListenerProfileKind,
-)
-from consortium.server.services.extension_registry_services.extension_registry import (
+from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
+)
+from consortium.server.services.extensions.kinds.listener_profile_kind import (
+    ListenerProfileKind,
 )
 from consortium.server.utils import log_and_propagate_error_on_service_method
 

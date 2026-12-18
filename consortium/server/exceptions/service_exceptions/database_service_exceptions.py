@@ -7,9 +7,9 @@ Exception hierarchy:
         - [`DatabaseOperationError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.DatabaseOperationError]
         - [`IncompatibleDatabaseSchemaError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.IncompatibleDatabaseSchemaError]
         - [`PersistentDatabaseUnavailableError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.PersistentDatabaseUnavailableError]
-        - [`PluginStoreError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.PluginStoreError]
-            - [`PluginStoreInvalidIdentifierError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.PluginStoreInvalidIdentifierError]
-            - [`PluginStoreValueNotSerializableError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.PluginStoreValueNotSerializableError]
+        - [`ExtensionStoreError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.ExtensionStoreError]
+            - [`ExtensionStoreInvalidIdentifierError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.ExtensionStoreInvalidIdentifierError]
+            - [`ExtensionStoreValueNotSerializableError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.ExtensionStoreValueNotSerializableError]
 """
 
 from consortium.server.exceptions.service_exceptions.base_service_exception import (
@@ -70,23 +70,23 @@ class PersistentDatabaseUnavailableError(DatabaseServiceError):
     code = "PERSISTENT_DATABASE_UNAVAILABLE_ERROR"
 
 
-class PluginStoreError(DatabaseServiceError):
-    """Base exception for errors caused by invalid use of the plugin store."""
+class ExtensionStoreError(DatabaseServiceError):
+    """Base exception for errors caused by invalid use of the extension store."""
 
-    code = "PLUGIN_STORE_ERROR"
+    code = "EXTENSION_STORE_ERROR"
 
 
-class PluginStoreInvalidIdentifierError(PluginStoreError):
-    """Raised when a plugin store namespace, collection, or key is empty, is not a
+class ExtensionStoreInvalidIdentifierError(ExtensionStoreError):
+    """Raised when an extension store namespace, collection, or key is empty, is not a
     string, or exceeds the maximum permitted length.
     """
 
-    code = "PLUGIN_STORE_INVALID_IDENTIFIER_ERROR"
+    code = "EXTENSION_STORE_INVALID_IDENTIFIER_ERROR"
 
 
-class PluginStoreValueNotSerializableError(PluginStoreError):
-    """Raised when a value written to the plugin store cannot be represented as
+class ExtensionStoreValueNotSerializableError(ExtensionStoreError):
+    """Raised when a value written to the extension store cannot be represented as
     standard JSON.
     """
 
-    code = "PLUGIN_STORE_VALUE_NOT_SERIALIZABLE_ERROR"
+    code = "EXTENSION_STORE_VALUE_NOT_SERIALIZABLE_ERROR"

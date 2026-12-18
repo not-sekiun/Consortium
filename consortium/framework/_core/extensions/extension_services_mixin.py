@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from consortium.server.server_services import ExtensionServices
@@ -22,3 +22,16 @@ class ExtensionServicesMixin:
                 "loaded or created through the server before accessing `.services`."
             )
         return self._services
+
+
+# The one way the server creates an extension object. The bindings (`_services`, a
+# creating template, ...) are set on the new instance before `__init__` runs, so an
+# author's `__init__` can already use them, and the class itself is never touched.
+def construct_bound[T](
+    cls: type[T], bindings: dict[str, Any], arguments: dict[str, Any]
+) -> T:
+    instance = cls.__new__(cls)
+    for name, value in bindings.items():
+        setattr(instance, name, value)
+    instance.__init__(**arguments)
+    return instance

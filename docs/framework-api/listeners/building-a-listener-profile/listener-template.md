@@ -27,11 +27,10 @@ class ListenerTemplate(BaseListenerTemplate):
 
 `listener` and `listener_type` are the two framework-required class attributes. Both
 must be the classes themselves, not instances. `create_listener()` binds
-`creating_listener_template` on each new listener after its constructor returns.
-The listener's `listener_type` property reads the type from that creating template,
-so templates can share a listener class while each instance retains its own binding.
-Read this metadata from the created instance; it is not available through the binding
-inside the listener's constructor.
+`creating_listener_template` and `services` on each new listener before its
+constructor runs, so a constructor override can already use them. The listener's
+`listener_type` property reads the type from that creating template, so templates can
+share a listener class while each instance retains its own binding.
 
 ## Options
 

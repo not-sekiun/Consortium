@@ -118,10 +118,10 @@ async def test_failed_logout_still_closes_locally_and_disconnect_is_idempotent(
     assert len(fake_server.requests) == requests_made
 
 
-async def test_a_closed_rest_api_reconnects_on_a_fresh_http_session(fake_server):
+async def test_a_disconnected_rest_api_reconnects_on_a_fresh_http_session(fake_server):
     api = _rest_api()
     await api.connect()
-    await api.close()
+    await api.disconnect()
 
     await api.connect()
 
@@ -249,7 +249,7 @@ async def test_closing_a_download_stream_releases_its_response(fake_server, kind
     await stream.aclose()
 
     assert fake_server.responses[-1].closed
-    await api.close()
+    await api.disconnect()
 
 
 async def test_a_failed_file_write_releases_the_stream_and_keeps_the_destination(
@@ -294,7 +294,7 @@ async def test_a_failed_file_write_releases_the_stream_and_keeps_the_destination
     assert output.read_bytes() == b"original"
     assert list(tmp_path.glob("*.partial")) == []
     assert fake_server.responses[-1].closed
-    await api.close()
+    await api.disconnect()
 
 
 async def test_a_cancelled_file_download_releases_the_stream_and_removes_the_partial(
@@ -325,7 +325,7 @@ async def test_a_cancelled_file_download_releases_the_stream_and_removes_the_par
     assert not output.exists()
     assert list(tmp_path.glob("*.partial")) == []
     assert fake_server.responses[-1].closed
-    await api.close()
+    await api.disconnect()
 
 
 @pytest.mark.parametrize("cleanup_fails", [False, True])
@@ -357,7 +357,7 @@ async def test_cleanup_finishes_despite_repeated_cancellation(cleanup_fails):
 
 @pytest.mark.parametrize("failure_phase", ["login", "websocket", "subscription"])
 @pytest.mark.parametrize("error_type", [RuntimeError, asyncio.CancelledError])
-async def test_a_partially_connected_session_releases_both_transports(
+async def test_a_partially_connected_session_releases_its_transports_and_login(
     client_sessions, fake_server, failure_phase, error_type
 ):
     cause = error_type("failed")
@@ -376,6 +376,9 @@ async def test_a_partially_connected_session_releases_both_transports(
     assert client_sessions.get_all_client_sessions() == []
     assert all(http_session.closed for http_session in fake_server.http_sessions)
     assert all(socket.closed for socket in fake_server.sockets)
+    # A failure after login logs the server-side session out rather than leaving it.
+    expected_logouts = 0 if failure_phase == "login" else 1
+    assert fake_server.calls("POST", "/logout") == expected_logouts
 
 
 async def test_completions_are_served_while_connected_and_stop_on_disconnect(
@@ -573,7 +576,7 @@ async def test_a_command_that_closes_the_websocket_itself_keeps_its_result(
         name = "leave"
 
         async def run(self, context: ConnectedContext) -> InterpreterSignal:
-            await context.client_session.websockets_api.close()
+            await context.client_session.websockets_api.disconnect()
             await asyncio.sleep(0)
             return signal_type()
 

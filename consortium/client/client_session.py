@@ -1,5 +1,4 @@
 import uuid
-from collections.abc import Awaitable, Callable
 from datetime import datetime
 
 from loguru import logger
@@ -79,13 +78,13 @@ class ClientSession:
         self._logger.warning("{}: {}", message, exc)
         print_error(message, exc=exc)
 
-    async def _teardown(self, rest_cleanup: Callable[[], Awaitable[None]]) -> None:
+    async def _teardown(self) -> None:
         errors: list[Exception] = []
         interrupt: BaseException | None = None
         steps = (
             self.completion_store.stop,
-            self.websockets_api.close,
-            rest_cleanup,
+            self.websockets_api.disconnect,
+            self.rest_api.disconnect,
         )
         try:
             for step in steps:
@@ -131,8 +130,9 @@ class ClientSession:
             await self.websockets_api.connect(rest_api=self.rest_api)
             await self.completion_store.start()
         except BaseException as exc:
+            # A failure after login still logs the new server-side session out.
             try:
-                await self.close()
+                await self._teardown()
             except Exception as cleanup_error:
                 exc.add_note(f"Local session cleanup also failed: {cleanup_error}")
             raise
@@ -140,11 +140,8 @@ class ClientSession:
         self.datetime_connected = datetime.now()
         self.connected = True
 
-    async def close(self) -> None:
-        await self._teardown(self.rest_api.close)
-
     async def disconnect(self) -> None:
         if not self.connected:
             raise ClientSessionNotConnectedError
 
-        await self._teardown(self.rest_api.disconnect)
+        await self._teardown()

@@ -11,8 +11,20 @@ from consortium.framework._core.event_logging.event_log import EventLog
 from consortium.framework._core.event_logging.event_logger import EventLogger
 from consortium.framework._core.extensions import (
     ExtensionServicesMixin,
+    construct_bound,
 )
-from consortium.framework._core.framework_exceptions.agent_generators_framework_exceptions import (
+from consortium.framework._core.runnables import (
+    RunnableLifeCycle,
+    RunnableLifeCycleExceptions,
+    RunnableLifeCyclePhase,
+    State,
+)
+from consortium.framework._core.utils import (
+    resolve_extension_filepath,
+    resolve_validation_error_parameter,
+    utc_now,
+)
+from consortium.framework.framework_exceptions.agent_generators_framework_exceptions import (
     AgentGeneratorAlreadyRunningError,
     AgentGeneratorBuildStepConfigurationParameterTypeError,
     AgentGeneratorBuildStepFatalError,
@@ -30,19 +42,8 @@ from consortium.framework._core.framework_exceptions.agent_generators_framework_
     MissingAgentGeneratorBuildStepConfigurationParameterError,
     MissingAgentGeneratorConfigurationParameterError,
 )
-from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     RunnableNotRunningError,
-)
-from consortium.framework._core.runnables import (
-    RunnableLifeCycle,
-    RunnableLifeCycleExceptions,
-    RunnableLifeCyclePhase,
-    State,
-)
-from consortium.framework._core.utils import (
-    resolve_extension_filepath,
-    resolve_validation_error_parameter,
-    utc_now,
 )
 from consortium.framework.signal_exceptions import (
     _runnable_signal_exceptions as sig_excs,
@@ -474,8 +475,14 @@ class BaseAgentGenerator(ExtensionServicesMixin, RunnableLifeCycle):
         self.agent_generator_id = uuid.uuid4()
         # self.creating_agent_template is set per instance by the creating template
         self.agent_generator_build_steps: list[BaseAgentGeneratorBuildStep] = [
-            agent_generator_build_step(
-                agent_templates_payload_service=self.agent_templates_payload_service
+            construct_bound(
+                cls=agent_generator_build_step,
+                bindings={"_services": self._services},
+                arguments={
+                    "agent_templates_payload_service": (
+                        self.agent_templates_payload_service
+                    )
+                },
             )
             for agent_generator_build_step in self.__class__.agent_generator_build_steps
         ]

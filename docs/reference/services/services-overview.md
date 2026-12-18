@@ -1,0 +1,41 @@
+# Services Overview
+
+Services are how an extension acts on the server: starting listeners, tasking agents,
+reading assets, emitting events and so on. Each page documents one service.
+
+Most services are on `self.services`, which every extension object has. A few are scoped
+to one object and reached through a property on its base class instead, for example a
+listener's `connected_agents_service` or an agent capability's
+`agent_file_manager_service`.
+
+## Exceptions
+
+Calling a service can raise three families of exception:
+
+| Family | Base class | Raised when |
+|---|---|---|
+| Service exceptions | [`BaseServiceError`][consortium.server.exceptions.service_exceptions.base_service_exception.BaseServiceError] | A service rejects the operation, for example a missing resource or a duplicate name |
+| Object exceptions | [`BaseObjectError`][consortium.server.exceptions.object_exceptions.base_object_exception.BaseObjectError] | A server object a service works on fails, for example an agent rejecting a tasking or a repository file that cannot be read |
+| Framework errors | [`BaseFrameworkError`][consortium.framework.framework_exceptions.base_framework_exception.BaseFrameworkError] | An operation on a framework primitive fails, for example starting a listener that is already running |
+
+Services raise service exceptions themselves and pass object exceptions and framework
+errors through unchanged. Framework errors are documented with the framework (see the
+[framework overview](../framework/framework-overview.md#exceptions)). The three base
+classes are independent, so catch the family you expect, or each base, to handle every
+case.
+
+Errors from the database are never raised as is: a service converts them into one of its
+own service exceptions, for example `UserAccountsDatabaseError`.
+
+### The shared contract
+
+Every exception in these families carries:
+
+- **`code`**: a stable, machine-readable string such as `AGENT_NOT_FOUND_ERROR`, declared
+  on the class. It is the part of an error to branch on. The REST API returns the same
+  `code` to clients.
+- **`message`**: a human-readable description, set when the error is raised.
+- **`detail`**: optional structured context, or `None`, set when the error is raised.
+
+The reference pages show each error's `code` only, because `message` and `detail` have no
+value until an error is raised.

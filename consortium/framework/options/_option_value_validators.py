@@ -2,7 +2,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from consortium.framework._core.framework_exceptions.options_framework_exceptions import (
+from consortium.framework.framework_exceptions.options_framework_exceptions import (
     OptionValueValidationError,
 )
 from consortium.framework.framework_types import Primitive

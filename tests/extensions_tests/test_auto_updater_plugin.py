@@ -1,4 +1,6 @@
 import asyncio
+import pathlib
+import stat
 import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -7,8 +9,10 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
+from consortium.api.models.enums import EventLogEntryType
 from consortium.extensions.plugins.auto_updater import plugin as auto_updater
 from consortium.server.models.server_models import ReleaseFileModel
+from tests.extensions_tests.conftest import reported
 
 pytestmark = pytest.mark.anyio
 
@@ -25,12 +29,6 @@ def anyio_backend():
 
 def _release(version: str) -> ReleaseFileModel:
     return ReleaseFileModel(version=version, codename="Test", datetime_released=None)
-
-
-def _failures(plugin) -> str:
-    return " ".join(
-        str(call.args[0]) for call in plugin.event_logger.failure.call_args_list
-    )
 
 
 # --- The pure decisions ---
@@ -84,13 +82,7 @@ def test_the_update_prompt_defaults_to_no(answer, update):
     assert auto_updater.wants_update(answer) is update
 
 
-# --- Fetching the published release ---
-
-
-def _new_plugin():
-    plugin = auto_updater.Plugin()
-    plugin.event_logger = MagicMock()
-    return plugin
+# --- Checking for an update, offering it and running it ---
 
 
 @pytest.fixture
@@ -115,43 +107,116 @@ async def release_server(monkeypatch):
         await server.close()
 
 
-async def test_the_latest_release_is_fetched(release_server):
-    release_server["release"] = (200, _RELEASE_JSON, 0)
+def _step(name, record, exit_code=0):
+    """A command that records its name and working directory, then exits."""
+    return [
+        sys.executable,
+        "-c",
+        f"import os; f = open({str(record)!r}, 'a'); "
+        f"f.write({name!r} + '|' + os.getcwd() + '\\n'); f.close(); "
+        f"raise SystemExit({exit_code})",
+    ]
 
-    release = await _new_plugin()._get_latest_release()
 
-    assert release is not None
-    assert release.version == "0.1.0"
+def _ran(record):
+    """The steps that ran, with the directory each ran in."""
+    if not record.exists():
+        return []
+    return [
+        (name, pathlib.Path(cwd))
+        for name, cwd in (line.split("|") for line in record.read_text().splitlines())
+    ]
+
+
+def _plugin(
+    tmp_path,
+    monkeypatch,
+    release_server,
+    latest="0.1.0",
+    answers=(),
+    tty=True,
+    pull=None,
+    install=None,
+):
+    """A plugin on release 0.1.0a1 whose project root is `tmp_path`.
+
+    The published release is `latest`. The pull and install commands record that they
+    ran in `tmp_path / "ran.log"`, unless `pull` or `install` replace them.
+    """
+    release_server["release"] = (200, _release(latest).model_dump_json().encode(), 0)
+    plugin = auto_updater.Plugin()
+    plugin._services = SimpleNamespace(
+        paths_service=SimpleNamespace(consortium_root=tmp_path),
+        release_service=SimpleNamespace(release=_release("0.1.0a1")),
+    )
+    record = tmp_path / "ran.log"
+    monkeypatch.setattr(auto_updater, "PULL_COMMAND", pull or _step("pull", record))
+    monkeypatch.setattr(
+        auto_updater, "INSTALL_COMMAND", install or _step("install", record)
+    )
+    session = MagicMock()
+    session.prompt_async = AsyncMock(side_effect=list(answers))
+    monkeypatch.setattr(
+        auto_updater.prompt_toolkit, "PromptSession", MagicMock(return_value=session)
+    )
+    # pytest captures stdin and stdout, so no public path gives the plugin a real
+    # terminal to detect.
+    monkeypatch.setattr(auto_updater, "_is_interactive", lambda: tty)
+    return plugin, session, record
+
+
+async def test_accepting_an_update_pulls_then_installs_in_the_project_root(
+    tmp_path, monkeypatch, release_server
+):
+    plugin, _, record = _plugin(tmp_path, monkeypatch, release_server, answers=["y"])
+
+    await plugin.on_running()
+
+    assert _ran(record) == [("pull", tmp_path), ("install", tmp_path)]
+    assert len(reported(plugin, EventLogEntryType.SUCCESS)) == 1
+    assert reported(plugin, EventLogEntryType.FAILURE) == []
+
+
+def test_the_install_keeps_packages_it_does_not_manage():
+    assert "--inexact" in auto_updater.INSTALL_COMMAND
 
 
 @pytest.mark.parametrize(
-    ("status", "body", "reason"),
+    ("status", "body", "names"),
     [
-        (404, b"Not Found", "HTTP status 404"),
-        (200, b"<html>captive portal</html>", "not a valid release"),
-        (200, b"\xff\xfe\x00", "not a valid release"),
+        (404, b"Not Found", "404"),
+        (200, b"<html>captive portal</html>", None),
+        (200, b"\xff\xfe\x00", None),
     ],
 )
-async def test_a_bad_answer_is_reported_and_yields_no_release(
-    release_server, status, body, reason
+async def test_a_bad_answer_is_reported_and_nothing_is_offered(
+    tmp_path, monkeypatch, release_server, status, body, names
 ):
+    plugin, session, record = _plugin(tmp_path, monkeypatch, release_server)
     release_server["release"] = (status, body, 0)
-    plugin = _new_plugin()
 
-    assert await plugin._get_latest_release() is None
-    assert reason in _failures(plugin)
+    await plugin.on_running()
+
+    (failure,) = reported(plugin, EventLogEntryType.FAILURE)
+    if names is not None:
+        assert names in failure
+    session.prompt_async.assert_not_awaited()
+    assert _ran(record) == []
 
 
-async def test_a_slow_answer_times_out(release_server, monkeypatch):
+async def test_a_slow_answer_times_out(tmp_path, monkeypatch, release_server):
     monkeypatch.setattr(auto_updater, "REQUEST_TIMEOUT_SECONDS", 0.1)
+    plugin, session, _ = _plugin(tmp_path, monkeypatch, release_server)
     release_server["release"] = (200, _RELEASE_JSON, 1)
-    plugin = _new_plugin()
 
-    assert await plugin._get_latest_release() is None
-    assert "no answer within 0.1 seconds" in _failures(plugin)
+    await plugin.on_running()
+
+    (failure,) = reported(plugin, EventLogEntryType.FAILURE)
+    assert "0.1" in failure
+    session.prompt_async.assert_not_awaited()
 
 
-async def test_a_dropped_connection_is_reported(monkeypatch):
+async def test_a_dropped_connection_is_reported(tmp_path, monkeypatch, release_server):
     # A server that hangs up at once fails fast, unlike a refused port, which Windows
     # retries for seconds.
     async def hang_up(reader, writer):
@@ -162,160 +227,128 @@ async def test_a_dropped_connection_is_reported(monkeypatch):
     monkeypatch.setattr(
         auto_updater, "LATEST_RELEASE_URL", f"http://127.0.0.1:{port}/release.json"
     )
-    plugin = _new_plugin()
+    # A timeout no other failure would name.
+    monkeypatch.setattr(auto_updater, "REQUEST_TIMEOUT_SECONDS", 7.25)
+    plugin, session, _ = _plugin(tmp_path, monkeypatch, release_server)
     try:
-        assert await plugin._get_latest_release() is None
+        await plugin.on_running()
     finally:
         server.close()
         await server.wait_closed()
 
-    failures = _failures(plugin)
-    assert "Failed to retrieve the latest release" in failures
-    assert "no answer within" not in failures
-
-
-# --- Offering and running the update ---
-
-
-class _Runs:
-    """Stands in for `Plugin._run`, recording commands and answering with results."""
-
-    def __init__(self, results: dict[str, bool] | None = None):
-        self.commands = []
-        self.results = results or {}
-
-    async def __call__(self, command, cwd):
-        self.commands.append((command, cwd))
-        return self.results.get(command[0], True)
-
-
-def _plugin(
-    tmp_path, monkeypatch, latest="0.1.0", answers=(), tty=True, runs=None, tools=True
-):
-    plugin = _new_plugin()
-    plugin._services = SimpleNamespace(
-        paths_service=SimpleNamespace(consortium_root=tmp_path),
-        release_service=SimpleNamespace(release=_release("0.1.0a1")),
-    )
-    monkeypatch.setattr(
-        plugin, "_get_latest_release", AsyncMock(return_value=_release(latest))
-    )
-    session = MagicMock()
-    session.prompt_async = AsyncMock(side_effect=list(answers))
-    monkeypatch.setattr(
-        auto_updater.prompt_toolkit, "PromptSession", MagicMock(return_value=session)
-    )
-    monkeypatch.setattr(auto_updater, "_is_interactive", lambda: tty)
-    monkeypatch.setattr(
-        auto_updater.shutil, "which", lambda name: f"/bin/{name}" if tools else None
-    )
-    runs = runs or _Runs()
-    monkeypatch.setattr(plugin, "_run", runs)
-    return plugin, session, runs
-
-
-async def test_accepting_an_update_pulls_then_installs_in_the_project_root(
-    tmp_path, monkeypatch
-):
-    plugin, _, runs = _plugin(tmp_path, monkeypatch, answers=["y"])
-
-    await plugin.on_running()
-
-    assert runs.commands == [
-        (auto_updater.PULL_COMMAND, tmp_path),
-        (auto_updater.INSTALL_COMMAND, tmp_path),
-    ]
-    assert "--inexact" in auto_updater.INSTALL_COMMAND
-    plugin.event_logger.success.assert_called_once()
+    # Reported as a failed connection, not as a timeout.
+    (failure,) = reported(plugin, EventLogEntryType.FAILURE)
+    assert "7.25" not in failure
+    session.prompt_async.assert_not_awaited()
 
 
 async def test_an_unclear_answer_is_asked_again_and_no_changes_nothing(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, release_server
 ):
-    plugin, session, runs = _plugin(tmp_path, monkeypatch, answers=["maybe", ""])
+    plugin, session, record = _plugin(
+        tmp_path, monkeypatch, release_server, answers=["maybe", ""]
+    )
 
     await plugin.on_running()
 
     assert session.prompt_async.await_count == 2
-    assert runs.commands == []
+    assert _ran(record) == []
 
 
 @pytest.mark.parametrize("interruption", [KeyboardInterrupt, EOFError])
 async def test_interrupting_the_prompt_declines_the_update(
-    tmp_path, monkeypatch, interruption
+    tmp_path, monkeypatch, release_server, interruption
 ):
-    plugin, _, runs = _plugin(tmp_path, monkeypatch, answers=[interruption()])
+    plugin, _, record = _plugin(
+        tmp_path, monkeypatch, release_server, answers=[interruption()]
+    )
 
     await plugin.on_running()
 
-    assert runs.commands == []
+    assert _ran(record) == []
 
 
-async def test_without_a_terminal_nothing_is_asked_or_run(tmp_path, monkeypatch):
-    plugin, session, runs = _plugin(tmp_path, monkeypatch, tty=False)
+async def test_without_a_terminal_nothing_is_asked_or_run(
+    tmp_path, monkeypatch, release_server
+):
+    plugin, session, record = _plugin(tmp_path, monkeypatch, release_server, tty=False)
 
     await plugin.on_running()
 
     session.prompt_async.assert_not_awaited()
-    assert runs.commands == []
-    plugin.event_logger.warning.assert_called_once()
+    assert _ran(record) == []
+    assert len(reported(plugin, EventLogEntryType.WARNING)) == 1
 
 
 async def test_nothing_is_offered_when_already_on_the_latest_release(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, release_server
 ):
-    plugin, session, runs = _plugin(tmp_path, monkeypatch, latest="0.1.0a1")
+    plugin, session, record = _plugin(
+        tmp_path, monkeypatch, release_server, latest="0.1.0a1"
+    )
 
     await plugin.on_running()
 
     session.prompt_async.assert_not_awaited()
-    assert runs.commands == []
+    assert _ran(record) == []
 
 
 async def test_missing_tools_are_reported_before_anything_is_asked_or_run(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, release_server
 ):
-    plugin, session, runs = _plugin(tmp_path, monkeypatch, tools=False)
+    plugin, session, record = _plugin(
+        tmp_path,
+        monkeypatch,
+        release_server,
+        answers=["y"],
+        pull=["consortium-no-such-git"],
+        install=["consortium-no-such-uv"],
+    )
 
     await plugin.on_running()
 
     session.prompt_async.assert_not_awaited()
-    assert runs.commands == []
-    assert "git, uv not on PATH" in _failures(plugin)
+    (failure,) = reported(plugin, EventLogEntryType.FAILURE)
+    assert "consortium-no-such-git" in failure
+    assert "consortium-no-such-uv" in failure
 
 
-async def test_an_invalid_published_version_is_reported(tmp_path, monkeypatch):
-    plugin, session, runs = _plugin(tmp_path, monkeypatch, latest="not-a-version")
+async def test_an_invalid_published_version_is_reported(
+    tmp_path, monkeypatch, release_server
+):
+    plugin, session, _ = _plugin(
+        tmp_path, monkeypatch, release_server, latest="not-a-version"
+    )
 
     await plugin.on_running()
 
-    assert "Cannot compare release versions" in _failures(plugin)
+    (failure,) = reported(plugin, EventLogEntryType.FAILURE)
+    assert "not-a-version" in failure
     session.prompt_async.assert_not_awaited()
 
 
-@pytest.mark.parametrize(("failing", "ran"), [("git", 1), ("uv", 2)])
-async def test_a_failed_step_stops_the_update(tmp_path, monkeypatch, failing, ran):
-    runs = _Runs(results={failing: False})
-    plugin, _, _ = _plugin(tmp_path, monkeypatch, answers=["y"], runs=runs)
+@pytest.mark.parametrize(
+    ("failing", "ran"), [("pull", ["pull"]), ("install", ["pull", "install"])]
+)
+async def test_a_failed_step_stops_the_update(
+    tmp_path, monkeypatch, release_server, failing, ran
+):
+    steps = {failing: _step(failing, tmp_path / "ran.log", exit_code=1)}
+    plugin, _, record = _plugin(
+        tmp_path, monkeypatch, release_server, answers=["y"], **steps
+    )
 
     await plugin.on_running()
 
-    assert len(runs.commands) == ran
-    plugin.event_logger.success.assert_not_called()
+    assert [name for name, _ in _ran(record)] == ran
+    assert len(reported(plugin, EventLogEntryType.FAILURE)) == 1
+    assert reported(plugin, EventLogEntryType.SUCCESS) == []
 
 
-async def test_no_release_means_nothing_is_offered(tmp_path, monkeypatch):
-    plugin, session, runs = _plugin(tmp_path, monkeypatch)
-    monkeypatch.setattr(plugin, "_get_latest_release", AsyncMock(return_value=None))
-
-    await plugin.on_running()
-
-    session.prompt_async.assert_not_awaited()
-    assert runs.commands == []
-
-
-async def test_a_terminal_that_cannot_host_a_prompt_declines(tmp_path, monkeypatch):
-    plugin, _, runs = _plugin(tmp_path, monkeypatch)
+async def test_a_terminal_that_cannot_host_a_prompt_declines(
+    tmp_path, monkeypatch, release_server
+):
+    plugin, _, record = _plugin(tmp_path, monkeypatch, release_server)
     monkeypatch.setattr(
         auto_updater.prompt_toolkit,
         "PromptSession",
@@ -324,12 +357,15 @@ async def test_a_terminal_that_cannot_host_a_prompt_declines(tmp_path, monkeypat
 
     await plugin.on_running()
 
-    assert runs.commands == []
-    assert "No Windows console found" in str(plugin.event_logger.warning.call_args)
+    assert _ran(record) == []
+    (warning,) = reported(plugin, EventLogEntryType.WARNING)
+    assert "No Windows console found" in warning
 
 
-async def test_stopping_the_plugin_interrupts_the_prompt(tmp_path, monkeypatch):
-    plugin, session, runs = _plugin(tmp_path, monkeypatch)
+async def test_stopping_the_plugin_interrupts_the_prompt(
+    tmp_path, monkeypatch, release_server
+):
+    plugin, session, record = _plugin(tmp_path, monkeypatch, release_server)
     asked = asyncio.Event()
 
     async def wait_for_an_answer(_message):
@@ -343,76 +379,105 @@ async def test_stopping_the_plugin_interrupts_the_prompt(tmp_path, monkeypatch):
     plugin.stop_event.set()
 
     await asyncio.wait_for(running, timeout=5)
-    assert runs.commands == []
+    assert _ran(record) == []
 
 
-# --- Running a command ---
+async def test_a_failed_command_reports_its_exit_code_and_all_its_output(
+    tmp_path, monkeypatch, release_server
+):
+    plugin, _, record = _plugin(
+        tmp_path,
+        monkeypatch,
+        release_server,
+        answers=["y"],
+        pull=[
+            sys.executable,
+            "-c",
+            # Built at run time, so the report cannot have them from the command.
+            "import os, sys; print(os.getcwd()); "
+            "print('to ' + 'stderr', file=sys.stderr); sys.exit(30 + 7)",
+        ],
+    )
+
+    await plugin.on_running()
+
+    (failure,) = reported(plugin, EventLogEntryType.FAILURE)
+    assert "37" in failure
+    assert str(tmp_path) in failure
+    assert "to stderr" in failure
+    assert _ran(record) == []
 
 
-async def test_a_command_that_succeeds_reports_success(tmp_path):
-    plugin = _new_plugin()
-
-    assert await plugin._run([sys.executable, "-c", "pass"], cwd=tmp_path) is True
-    plugin.event_logger.failure.assert_not_called()
-
-
-async def test_a_failed_command_reports_its_exit_code_and_all_its_output(tmp_path):
-    plugin = _new_plugin()
-    command = [
-        sys.executable,
-        "-c",
-        "import os, sys; print(os.getcwd()); "
-        "print('to stderr', file=sys.stderr); sys.exit(3)",
-    ]
-
-    assert await plugin._run(command, cwd=tmp_path) is False
-
-    failures = _failures(plugin)
-    assert "exit code 3" in failures
-    assert str(tmp_path) in failures
-    assert "to stderr" in failures
-
-
-async def test_a_command_cannot_prompt_for_input(tmp_path):
-    plugin = _new_plugin()
+async def test_a_command_cannot_prompt_for_input(tmp_path, monkeypatch, release_server):
     # Exits 0 only if git prompting is disabled and stdin is at end of file at once.
-    command = [
-        sys.executable,
-        "-c",
-        "import os, sys; "
-        "sys.exit(0 if os.environ.get('GIT_TERMINAL_PROMPT') == '0' "
-        "and sys.stdin.read() == '' else 1)",
-    ]
+    plugin, _, _ = _plugin(
+        tmp_path,
+        monkeypatch,
+        release_server,
+        answers=["y"],
+        pull=[
+            sys.executable,
+            "-c",
+            "import os, sys; "
+            "sys.exit(0 if os.environ.get('GIT_TERMINAL_PROMPT') == '0' "
+            "and sys.stdin.read() == '' else 1)",
+        ],
+    )
 
-    assert await asyncio.wait_for(plugin._run(command, cwd=tmp_path), timeout=10)
+    await asyncio.wait_for(plugin.on_running(), timeout=10)
+
+    assert reported(plugin, EventLogEntryType.FAILURE) == []
+    assert len(reported(plugin, EventLogEntryType.SUCCESS)) == 1
 
 
-async def test_a_command_that_cannot_start_is_reported(tmp_path):
-    plugin = _new_plugin()
+async def test_a_command_that_cannot_start_is_reported(
+    tmp_path, monkeypatch, release_server
+):
+    # Found on PATH as an executable, but not one the system can run.
+    not_a_program = tmp_path / "not-a-program.exe"
+    not_a_program.write_bytes(b"not a program")
+    not_a_program.chmod(not_a_program.stat().st_mode | stat.S_IXUSR)
+    plugin, _, record = _plugin(
+        tmp_path,
+        monkeypatch,
+        release_server,
+        answers=["y"],
+        pull=[str(not_a_program)],
+    )
 
-    assert await plugin._run(["consortium-no-such-command"], cwd=tmp_path) is False
-    assert "Cannot run `consortium-no-such-command`" in _failures(plugin)
+    await plugin.on_running()
+
+    (failure,) = reported(plugin, EventLogEntryType.FAILURE)
+    assert str(not_a_program) in failure
+    assert _ran(record) == []
 
 
-async def test_cancelling_a_command_kills_it(tmp_path):
-    plugin = _new_plugin()
+async def test_stopping_the_plugin_kills_a_running_command(
+    tmp_path, monkeypatch, release_server
+):
     started = tmp_path / "started"
     finished = tmp_path / "finished"
-    command = [
-        sys.executable,
-        "-c",
-        f"import time, pathlib; pathlib.Path({str(started)!r}).touch(); "
-        f"time.sleep(1); pathlib.Path({str(finished)!r}).touch()",
-    ]
-    task = asyncio.create_task(plugin._run(command, cwd=tmp_path))
+    plugin, _, record = _plugin(
+        tmp_path,
+        monkeypatch,
+        release_server,
+        answers=["y"],
+        pull=[
+            sys.executable,
+            "-c",
+            f"import time, pathlib; pathlib.Path({str(started)!r}).touch(); "
+            f"time.sleep(1); pathlib.Path({str(finished)!r}).touch()",
+        ],
+    )
+    running = asyncio.create_task(plugin.on_running())
     async with asyncio.timeout(10):
         while not started.exists():
             await asyncio.sleep(0.01)
 
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    plugin.stop_event.set()
+    await asyncio.wait_for(running, timeout=5)
     # Well past the point the command would have finished had it not been killed.
     await asyncio.sleep(2)
 
     assert not finished.exists()
+    assert _ran(record) == []

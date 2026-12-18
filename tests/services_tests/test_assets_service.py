@@ -13,6 +13,7 @@ from consortium.server.exceptions.object_exceptions.repository_object_exceptions
     RepositoryResourceFileSystemError,
 )
 from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
+    RepositoryDatabaseError,
     ResourceNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
@@ -123,9 +124,9 @@ async def test_failed_asset_create_or_update_rolls_back_without_emitting_event(
     monkeypatch.setattr(repository_database, "create_resource", fail_db)
     monkeypatch.setattr(repository_database, "update_resource_by_resource_id", fail_db)
 
-    with pytest.raises(BaseDatabaseError):
+    with pytest.raises(RepositoryDatabaseError):
         await service.create_asset_file(content="new", name="failed.txt")
-    with pytest.raises(BaseDatabaseError):
+    with pytest.raises(RepositoryDatabaseError):
         await service.update_asset_by_resource_id(asset.resource_id, name="failed.txt")
     await flush_background_tasks()
 

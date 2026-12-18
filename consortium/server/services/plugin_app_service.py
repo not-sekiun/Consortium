@@ -140,6 +140,28 @@ class PluginHttpAuth:
         return Depends(_authorize)
 
 
+class ExtensionAppService:
+    """The extension-facing view of the server's HTTP application.
+
+    Available to extensions as `self.services.app_service`. It exposes no control over
+    the server's HTTP lifecycle: its only use is `for_plugin`, which is how a plugin's
+    `self.app_service` is made.
+    """
+
+    def __init__(self, app_service: AppService) -> None:
+        self._app_service = app_service
+
+    def __str__(self) -> str:
+        return "Extension App Service"
+
+    def __repr__(self) -> str:
+        return "ExtensionAppService()"
+
+    def for_plugin(self, plugin: BasePlugin) -> PluginAppService:
+        """Returns the facade that registers HTTP endpoints owned by `plugin`."""
+        return PluginAppService(plugin=plugin, app_service=self._app_service)
+
+
 class PluginAppService:
     """A plugin's facade for registering HTTP endpoints on the Consortium server.
 

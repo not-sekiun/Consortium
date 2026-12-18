@@ -9,7 +9,6 @@ pytestmark = pytest.mark.anyio
 # Every operator API route and the RestAPI method that calls it. The method's return
 # annotation must be the model the route declares for its success status.
 ROUTE_METHODS: dict[tuple[str, str], str] = {
-    ("POST", "/api/logout"): "logout",
     ("POST", "/api/logout/user/{user_id}"): "logout_user_by_user_id",
     (
         "POST",
@@ -121,6 +120,8 @@ ROUTE_METHODS: dict[tuple[str, str], str] = {
 UNTYPED_ROUTE_METHODS: dict[tuple[str, str], str] = {
     # The login exchange happens inside `connect`.
     ("POST", "/api/login"): "connect",
+    # Logging out happens inside `disconnect`.
+    ("POST", "/api/logout"): "disconnect",
     # File downloads stream bytes.
     ("GET", "/api/assets/download/{resource_id}"): "download_asset_by_resource_id",
     (

@@ -28,6 +28,9 @@ from consortium.api.models.request_body_models import (
 from consortium.server.exceptions.api_exceptions import (
     repository_api_exceptions as api_excs,
 )
+from consortium.server.exceptions.api_exceptions.http_exceptions import (
+    InternalServerError,
+)
 from consortium.server.exceptions.object_exceptions import (
     repository_object_exceptions as obj_excs,
 )
@@ -250,15 +253,20 @@ def create_upload_resource_endpoint(
                     resource = await resource
             except obj_excs.InvalidRepositoryDirectoryArchiveFileFormatError:
                 raise api_excs.InvalidRepositoryDirectoryArchiveFileFormatError() from None
+            except svc_excs.RepositoryDatabaseError:
+                raise InternalServerError() from None
         else:
-            resource = create_file_handler(
-                content=file.file,
-                name=name if name else file.filename,
-                description=description if description else "",
-                user_account_id=uploading_user.user_account_id,
-            )
-            if inspect.isawaitable(resource):
-                resource = await resource
+            try:
+                resource = create_file_handler(
+                    content=file.file,
+                    name=name if name else file.filename,
+                    description=description if description else "",
+                    user_account_id=uploading_user.user_account_id,
+                )
+                if inspect.isawaitable(resource):
+                    resource = await resource
+            except svc_excs.RepositoryDatabaseError:
+                raise InternalServerError() from None
 
         return response_model_class.model_validate(await resource.to_json())
 
@@ -294,6 +302,8 @@ def create_update_resource_by_resource_id_endpoint(
             raise api_excs.RepositoryResourceNotFoundError.from_consortium_exception(
                 consortium_exception=exc,
             ) from None
+        except svc_excs.RepositoryDatabaseError:
+            raise InternalServerError() from None
 
         return response_model_class.model_validate(await repository_resource.to_json())
 
@@ -320,5 +330,7 @@ def create_delete_resource_by_resource_id_endpoint(
             raise api_excs.RepositoryResourceNotFoundError.from_consortium_exception(
                 consortium_exception=exc,
             ) from None
+        except svc_excs.RepositoryDatabaseError:
+            raise InternalServerError() from None
 
     return delete_repository_resource_by_resource_id

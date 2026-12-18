@@ -8,8 +8,10 @@ from typing import Any, Literal
 
 from consortium.cli.operations import manifests
 from consortium.cli.output import CLIOperationError, CLIUsageError
-from consortium.server.extension_discovery import find_extension_manifests
 from consortium.server.models.extension_models import ExtensionType
+from consortium.server.services.extensions.extension_discovery import (
+    find_extension_manifests,
+)
 from consortium.server.utils import rmtree_clearing_readonly
 
 

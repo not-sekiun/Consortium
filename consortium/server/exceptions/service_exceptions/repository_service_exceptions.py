@@ -7,6 +7,7 @@ Exception hierarchy:
         - [`ResourceAlreadyExistsError`][consortium.server.exceptions.service_exceptions.repository_service_exceptions.ResourceAlreadyExistsError]
         - [`ResourceIDReservationNotFoundError`][consortium.server.exceptions.service_exceptions.repository_service_exceptions.ResourceIDReservationNotFoundError]
         - [`RepositoryResourceDataSchemaError`][consortium.server.exceptions.service_exceptions.repository_service_exceptions.RepositoryResourceDataSchemaError]
+        - [`RepositoryDatabaseError`][consortium.server.exceptions.service_exceptions.repository_service_exceptions.RepositoryDatabaseError]
 """
 
 from consortium.server.exceptions.service_exceptions.base_service_exception import (
@@ -105,5 +106,20 @@ class RepositoryResourceDataSchemaError(RepositoryServiceError):
                 "repository": repository,
                 "resource_id": resource_id,
                 "validation_error_message": validation_error_message,
+            },
+        )
+
+
+class RepositoryDatabaseError(RepositoryServiceError):
+    """Raised when a repository metadata database operation fails."""
+
+    code = "REPOSITORY_DATABASE_ERROR"
+
+    def __init__(self, operation: str, underlying_error: str):
+        super().__init__(
+            message=f"Failed to {operation}. {underlying_error}",
+            detail={
+                "operation": operation,
+                "underlying_error": underlying_error,
             },
         )

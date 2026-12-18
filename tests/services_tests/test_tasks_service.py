@@ -349,7 +349,7 @@ async def test_terminal_tasks_are_retained_and_their_runtimes_left_attached():
 
 
 def _an_error():
-    from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (  # noqa: E501
+    from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (  # noqa: E501
         AgentCapabilityExecutionError,
     )
 

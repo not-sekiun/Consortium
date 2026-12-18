@@ -4,12 +4,12 @@ from typing import get_type_hints
 from pydantic import BaseModel, JsonValue, ValidationError
 
 from consortium.api.models.enums import OptionType
-from consortium.framework._core.framework_exceptions.options_framework_exceptions import (
-    InvalidOptionConfigurationParameterTypeError,
-)
 from consortium.framework._core.utils import (
     resolve_validating_function_string,
     resolve_validation_error_parameter,
+)
+from consortium.framework.framework_exceptions.options_framework_exceptions import (
+    InvalidOptionConfigurationParameterTypeError,
 )
 from consortium.framework.framework_types import Primitive, PrimitiveType
 from consortium.framework.options._base_option import BaseOption
