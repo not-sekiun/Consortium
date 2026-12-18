@@ -14,6 +14,7 @@ from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
+from tests.extensions_tests.conftest import reported
 
 pytestmark = pytest.mark.anyio
 
@@ -154,15 +155,6 @@ async def _run_server(
     await server.start_server()
 
 
-def _reported(plugin, entry_type):
-    """The messages of the plugin's event log entries of `entry_type`."""
-    return [
-        entry.message
-        for entry in plugin.event_logger.get_events(limit=1000)
-        if entry.event_type == entry_type
-    ]
-
-
 async def _run_start_handler(services):
     # Calls what the plugin registered for the start event without emitting it:
     # emitting yields long enough for the plugin to reach RUNNING.
@@ -270,7 +262,7 @@ async def test_a_plugin_stopped_after_restoring_does_not_save(
     await _stop(services)
 
     assert file.read_bytes() == original
-    assert _reported(plugin, EventLogEntryType.WARNING) == []
+    assert reported(plugin, EventLogEntryType.WARNING) == []
 
 
 @both_kinds
@@ -348,7 +340,7 @@ async def test_a_missing_or_empty_file_restores_nothing(
 
     for create_item in create_items:
         create_item.assert_not_called()
-    assert _reported(plugin, EventLogEntryType.ERROR) == []
+    assert reported(plugin, EventLogEntryType.ERROR) == []
     # Restoring does not create the file.
     assert file.exists() is (content is not None)
 
@@ -396,7 +388,7 @@ async def test_an_unreadable_file_is_left_for_the_user_to_fix(
 
     for create_item in create_items:
         create_item.assert_not_called()
-    assert len(_reported(plugin, EventLogEntryType.ERROR)) == 1
+    assert len(reported(plugin, EventLogEntryType.ERROR)) == 1
     assert file.read_bytes() == original
 
 
@@ -441,7 +433,7 @@ async def test_a_failed_save_keeps_the_previous_file(
     await _start(services)
     await _stop(services)
 
-    assert len(_reported(plugin, EventLogEntryType.ERROR)) == 1
+    assert len(reported(plugin, EventLogEntryType.ERROR)) == 1
     assert file.read_text() == previous
 
 
@@ -465,7 +457,7 @@ async def test_both_kinds_are_restored_from_one_file_listeners_first(
     await _start(services)
 
     assert [item.name for item in created] == ["listener", "generator"]
-    assert _reported(plugin, EventLogEntryType.ERROR) == []
+    assert reported(plugin, EventLogEntryType.ERROR) == []
 
 
 # --- Entries ---
@@ -516,9 +508,9 @@ async def test_a_bad_entry_is_logged_and_the_rest_are_restored(
 
     assert created == ["fine"]
     # The unknown label is reported once, and each of the three bad entries once.
-    (warning,) = _reported(plugin, EventLogEntryType.WARNING)
+    (warning,) = reported(plugin, EventLogEntryType.WARNING)
     assert "'gone'" in warning
-    errors = _reported(plugin, EventLogEntryType.ERROR)
+    errors = reported(plugin, EventLogEntryType.ERROR)
     assert len(errors) == 3
     assert any("cannot create" in error for error in errors)
 
@@ -562,7 +554,7 @@ async def test_a_failing_template_lookup_keeps_its_section_and_restores_the_othe
 
     create_failing_kind.assert_not_called()
     assert [item.name for item in other_created] == ["restored", "made later"]
-    (error,) = _reported(plugin, EventLogEntryType.ERROR)
+    (error,) = reported(plugin, EventLogEntryType.ERROR)
     assert "templates unavailable" in error
     saved = json.loads(file.read_text())
     # The section that could not be restored is written back as it was, not replaced
@@ -594,7 +586,7 @@ async def test_an_invalid_previously_running_creates_nothing(
 
     create_listener.assert_not_called()
     # Each bad entry is reported.
-    assert len(_reported(plugin, EventLogEntryType.ERROR)) == 2
+    assert len(reported(plugin, EventLogEntryType.ERROR)) == 2
 
 
 async def test_a_restore_cut_short_keeps_the_file(tmp_path, file, monkeypatch):
@@ -691,7 +683,7 @@ async def test_running_listeners_are_started_again_after_a_restart(
     start_listener.assert_awaited_once_with(
         listener_id=str(created["running"].listener_id)
     )
-    assert _reported(plugin, EventLogEntryType.ERROR) == []
+    assert reported(plugin, EventLogEntryType.ERROR) == []
 
 
 async def test_a_listener_that_fails_to_start_stays_created(
@@ -720,7 +712,7 @@ async def test_a_listener_that_fails_to_start_stays_created(
 
     assert [listener.name for listener in created] == ["fails to start", "starts"]
     assert started == [str(created[1].listener_id)]
-    (error,) = _reported(plugin, EventLogEntryType.ERROR)
+    (error,) = reported(plugin, EventLogEntryType.ERROR)
     assert "port in use" in error
 
 
@@ -768,4 +760,4 @@ async def test_agent_generators_are_created_again_after_a_restart(
         name="windows-http",
         description="windows-http description",
     )
-    assert _reported(plugin, EventLogEntryType.ERROR) == []
+    assert reported(plugin, EventLogEntryType.ERROR) == []

@@ -359,9 +359,17 @@ async def test_the_objects_of_a_profile_share_its_database_namespace(tmp_path):
     ]
     for agent_object in agent_objects:
         assert agent_object.services.database.namespace == agent_profile.label
+    listener_template = listener_profile.listener_template
+    listener = listener_template.create_listener(
+        parameters={
+            name: option.default_value
+            for name, option in listener_template.options.items()
+        }
+    )
     for listener_object in (
-        listener_profile.listener_template,
+        listener_template,
         listener_profile.listener_type,
+        listener,
     ):
         assert listener_object.services.database.namespace == listener_profile.label
 
