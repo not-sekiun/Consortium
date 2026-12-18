@@ -1195,6 +1195,30 @@ async def test_plugin_app_service_is_bound_automatically(
     assert facade.is_shutting_down
 
 
+@pytest.mark.anyio
+async def test_a_plugin_can_override_its_auth_dependency(app_service, owner):
+    bind_app_service(plugin=owner, app_service=app_service)
+    sub_app = FastAPI()
+
+    @sub_app.get("/whoami")
+    async def whoami(
+        user: Annotated[object, Depends(owner.app_service.auth.get_current_user)],
+    ):
+        return {"username": user.username}
+
+    owner.app_service.mount(path="/override", app=sub_app, auth="application")
+    app_service.freeze()
+    sub_app.dependency_overrides[owner.app_service.auth.get_current_user] = lambda: (
+        SimpleNamespace(username="stub")
+    )
+
+    async with make_client(app=app_service.get_app()) as client:
+        response = await client.get("/override/whoami")
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"username": "stub"}
+
+
 # A plugin as the loader instantiates it, without registering it.
 def _discover_plugin(server_services, directory):
     ((_, plugin),) = server_services.extensions_service.discover_extensions(

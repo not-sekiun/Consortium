@@ -1,3 +1,4 @@
+import functools
 import pathlib
 import types
 import uuid
@@ -97,9 +98,15 @@ class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, RunnableLifeCycle):
         )
         super().__init__()
 
-    @property
+    # Cached so `auth.get_current_user` is the same callable on every access: FastAPI
+    # dedupes dependencies and matches `dependency_overrides` by the callable.
+    @functools.cached_property
     def app_service(self) -> PluginAppService:
-        """This plugin's facade for registering HTTP routers, mounts, and auth helpers."""
+        """This plugin's facade for registering HTTP routers, mounts, and auth helpers.
+
+        The same facade is returned on every access, so its `auth` dependencies can be
+        used in several places and overridden in `dependency_overrides`.
+        """
         return self.services.app_service.for_plugin(plugin=self)
 
     def __init_subclass__(cls, **kwargs):
