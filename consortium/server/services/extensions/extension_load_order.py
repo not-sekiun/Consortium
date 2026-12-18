@@ -1,8 +1,8 @@
 import collections
 import contextlib
 import graphlib
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Collection
+from typing import Any, Protocol
 
 import packaging.requirements as requirements
 
@@ -14,6 +14,17 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     ExtensionDependsOnInvalidExtensionDependencyError,
     IncompatibleExtensionDependencyVersionError,
 )
+
+
+# What load ordering reads from an extension. `extension_dependencies` is typed loosely
+# because `ExtensionMetadata` declares `set[str]` but coerces each entry to a
+# `Requirement` when the class is defined.
+class _OrderableExtension(Protocol):
+    @property
+    def label(self) -> str: ...
+
+    @property
+    def extension_dependencies(self) -> Collection[Any]: ...
 
 
 def validate_extension_dependencies(
@@ -44,7 +55,7 @@ def validate_extension_dependencies(
         )
 
 
-def resolve_extension_load_order[LoadedT](
+def resolve_extension_load_order[LoadedT: _OrderableExtension](
     extensions: list[LoadedT],
     already_loaded_extensions: list[Any],
     get_priority: Callable[[Any], int] | None = None,
