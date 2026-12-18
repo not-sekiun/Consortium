@@ -608,7 +608,9 @@ class WebsocketsEventsAPI:
     ) -> SuccessResponseMessageModel:
         async with self._request_lock:
             if not self.connected or not self.running:
-                raise self._terminal_error or WebsocketsAPINotConnectedError()
+                if self._failed:
+                    raise self._terminal_error
+                raise WebsocketsAPINotConnectedError()
             pending = asyncio.get_running_loop().create_future()
             self._pending_response = pending
             try:
