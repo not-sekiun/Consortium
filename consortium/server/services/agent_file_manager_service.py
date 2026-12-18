@@ -198,7 +198,7 @@ class AgentFileManagerService:
             AgentNotFoundError: If the owning agent is no longer registered.
             RepositoryResourceFileSystemError: If the artifact file cannot be written to
                 disk.
-            BaseDatabaseError: If the artifact metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the artifact metadata cannot be persisted to SQL.
             UnicodeDecodeError: If `content` is a text stream whose underlying data
                 cannot be decoded while it is being read to write the artifact file.
                 Left unwrapped: it describes the content supplied rather than a
@@ -241,7 +241,7 @@ class AgentFileManagerService:
             AgentNotFoundError: If the owning agent is no longer registered.
             RepositoryResourceFileSystemError: If no file exists at `path`, or the file
                 cannot be moved or copied into the artifacts repository.
-            BaseDatabaseError: If the artifact metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the artifact metadata cannot be persisted to SQL.
         """
         return await self._artifacts_service.add_artifact_file(
             path=path,
@@ -293,7 +293,7 @@ class AgentFileManagerService:
             RepositoryResourceFileSystemError: If the artifact directory cannot be
                 created, or the source directory or archive cannot be copied or
                 unpacked into it.
-            BaseDatabaseError: If the artifact metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the artifact metadata cannot be persisted to SQL.
         """
         return await self._artifacts_service.create_artifact_directory(
             content=content,
@@ -335,7 +335,7 @@ class AgentFileManagerService:
             RepositoryResourceFileSystemError: If no directory exists at `path`, or the
                 directory or any file within it cannot be moved or copied into the
                 artifacts repository.
-            BaseDatabaseError: If the artifact metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the artifact metadata cannot be persisted to SQL.
         """
         return await self._artifacts_service.add_artifact_directory(
             path=path,

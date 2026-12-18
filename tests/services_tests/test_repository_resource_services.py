@@ -14,6 +14,9 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
 from consortium.server.exceptions.service_exceptions.agent_templates_service_exceptions import (
     AgentTemplateLabelNotFoundError,
 )
+from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
+    RepositoryDatabaseError,
+)
 from consortium.server.models.repository_models import RepositoryName
 from consortium.server.services.agent_templates_service import AgentTemplatesService
 from consortium.server.services.artifacts_service import ArtifactsService
@@ -197,7 +200,7 @@ async def test_failed_placement_emits_no_event_and_keeps_source_and_reservation(
             "create_resource",
             AsyncMock(side_effect=BaseDatabaseError(message="injected db failure")),
         )
-        with pytest.raises(BaseDatabaseError):
+        with pytest.raises(RepositoryDatabaseError):
             await resources.method(verb, shape)(
                 **resources.extra_kwargs, resource_id=reserved, **kwargs
             )

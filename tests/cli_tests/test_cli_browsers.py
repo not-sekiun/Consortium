@@ -17,8 +17,8 @@ from consortium.cli.operations import (
     scaffolding,
 )
 from consortium.cli.ui import extension_browser, repo_browser, widgets
-from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
-    BaseDatabaseError,
+from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
+    RepositoryDatabaseError,
 )
 from consortium.server.models.repository_models import RepositoryName
 from consortium.server.services.paths_service import PathsService
@@ -623,7 +623,10 @@ def test_repository_corruption_isolated_in_overview(
 
     async def fail_assets(self, reconcile=True):
         if self.repository_name == "assets":
-            raise BaseDatabaseError("corrupt assets metadata")
+            raise RepositoryDatabaseError(
+                operation="read the assets repository metadata",
+                underlying_error="corrupt assets metadata",
+            )
         await real_load(self, reconcile=reconcile)
 
     monkeypatch.setattr(RepositoryService, "load_repository_metadata", fail_assets)
@@ -951,7 +954,10 @@ def test_repository_direct_browse_handles_new_corruption(
     seeded = seeded_repository
 
     async def fail_load(self, reconcile=True):
-        raise BaseDatabaseError("corrupt metadata")
+        raise RepositoryDatabaseError(
+            operation="read the assets repository metadata",
+            underlying_error="corrupt metadata",
+        )
 
     def browse(message, items, state):
         monkeypatch.setattr(RepositoryService, "load_repository_metadata", fail_load)

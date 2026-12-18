@@ -13,6 +13,7 @@ from consortium.server.exceptions.object_exceptions.repository_object_exceptions
     RepositoryResourceFileSystemError,
 )
 from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
+    RepositoryDatabaseError,
     ResourceNotFoundError,
 )
 from consortium.server.models.repository_models import RepositoryName
@@ -144,7 +145,7 @@ async def test_artifact_filesystem_and_metadata_failures_propagate(
         "update_resource_by_resource_id",
         AsyncMock(side_effect=BaseDatabaseError(message="injected db failure")),
     )
-    with pytest.raises(BaseDatabaseError):
+    with pytest.raises(RepositoryDatabaseError):
         await service.update_artifact_by_resource_id(
             resource_id=str(artifact.resource_id), description="updated"
         )

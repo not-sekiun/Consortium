@@ -1,4 +1,5 @@
 import io
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -6,6 +7,9 @@ from consortium.api.models.repository_models import (
     ArtifactModel,
     AssetModel,
     PayloadModel,
+)
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
+    BaseDatabaseError,
 )
 from tests.api_tests.utils import validate_response
 
@@ -174,3 +178,36 @@ async def test_update_repository_resource_updates_name_and_description_and_ignor
             assert body["data"][key] == original_data[key]
     finally:
         await admin_client.delete(f"/api/{resource_kind}/{resource_id}")
+
+
+# The database is replaced by one that fails, which no request can provoke. The update
+# route stands for every repository route that maps the failure to a bare 500.
+async def test_a_repository_database_failure_is_hidden_by_api(
+    admin_client, services, monkeypatch
+):
+    resource_id, _ = await _seed_resource(
+        "assets", admin_client, services, mock_agent_template_ids=None
+    )
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                services.assets_repository_service._repository_database,
+                "update_resource_by_resource_id",
+                AsyncMock(
+                    side_effect=BaseDatabaseError(message="Internal database fault.")
+                ),
+            )
+            response = await admin_client.patch(
+                f"/api/assets/{resource_id}", json={"name": "renamed.txt"}
+            )
+
+        validate_response(
+            test_response=response,
+            expected_error_code="INTERNAL_SERVER_ERROR",
+            expected_status_code=500,
+        )
+        assert "Internal database fault" not in response.text
+        unchanged = (await admin_client.get(f"/api/assets/{resource_id}")).json()
+        assert unchanged["name"] == "original.txt"
+    finally:
+        await admin_client.delete(f"/api/assets/{resource_id}")

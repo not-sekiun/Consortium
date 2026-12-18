@@ -15,6 +15,7 @@ from consortium.server.exceptions.object_exceptions.repository_object_exceptions
     RepositoryResourceFileSystemError,
 )
 from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
+    RepositoryDatabaseError,
     RepositoryResourceDataSchemaError,
     ResourceAlreadyExistsError,
     ResourceIDReservationNotFoundError,
@@ -150,7 +151,7 @@ async def test_failed_create_restores_memory_and_reservation(
     kwargs = {} if directory else {"content": "new"}
     with monkeypatch.context() as patch:
         patch.setattr(repository_database, "create_resource", _fail_db)
-        with pytest.raises(BaseDatabaseError):
+        with pytest.raises(RepositoryDatabaseError):
             await create(resource_id=resource_id, **kwargs)
 
     assert service.get_all_resources() == [survivor]
@@ -189,7 +190,7 @@ async def test_failed_cleanup_keeps_orphan_out_of_index_and_survivors_loadable(
     with monkeypatch.context() as patch:
         patch.setattr(repository_database, "create_resource", _fail_db)
         patch.setattr(RepositoryFile, "delete", fail_cleanup)
-        with pytest.raises(BaseDatabaseError):
+        with pytest.raises(RepositoryDatabaseError):
             await service.create_file(content="orphan", resource_id=reserved)
 
     orphan = service.repository_directory_path / str(reserved)
@@ -235,7 +236,7 @@ async def test_failed_ingest_restores_source_and_reservation(
     add = service.add_directory if directory else service.add_file
     with monkeypatch.context() as patch:
         patch.setattr(repository_database, "create_resource", _fail_db)
-        with pytest.raises(BaseDatabaseError):
+        with pytest.raises(RepositoryDatabaseError):
             await add(path=source, resource_id=reserved, copy=copy)
 
     assert _contents(source, directory) == b"original"
@@ -279,7 +280,7 @@ async def test_failed_move_back_preserves_bytes_and_logs_both_paths(
         if failure == "move_back":
             patch.setattr(shutil, "move", fail_move_back)
         add = service.add_directory if directory else service.add_file
-        with pytest.raises(BaseDatabaseError):
+        with pytest.raises(RepositoryDatabaseError):
             await add(path=source, resource_id=reserved)
 
     assert _contents(destination, directory) == b"original"
@@ -333,7 +334,7 @@ async def test_failed_update_restores_live_fields_and_persisted_record(
         new_data = (
             {"value": object()} if failure == "serialization" else {"value": "new"}
         )
-        expected = TypeError if failure == "serialization" else BaseDatabaseError
+        expected = TypeError if failure == "serialization" else RepositoryDatabaseError
         with pytest.raises(expected):
             await service.update_resource_by_resource_id(
                 resource.resource_id, name="new", description="new", data=new_data
@@ -354,7 +355,7 @@ async def test_failed_delete_persisted_row_is_reconciled_on_next_load(
     survivor = await service.create_file(content="survivor")
     with monkeypatch.context() as patch:
         patch.setattr(repository_database, "delete_resource_by_resource_id", _fail_db)
-        with pytest.raises(BaseDatabaseError):
+        with pytest.raises(RepositoryDatabaseError):
             await service.delete_resource_by_resource_id(missing.resource_id)
     assert service.get_all_resources() == [survivor]
     assert str(missing.resource_id) in await _read_metadata(repository_database)
@@ -408,7 +409,7 @@ async def test_failed_load_preserves_previous_live_index(
 ):
     resource = await service.create_file(content="old")
     monkeypatch.setattr(repository_database, "get_all_resources", _fail_db)
-    with pytest.raises(BaseDatabaseError):
+    with pytest.raises(RepositoryDatabaseError):
         await service.load_repository_metadata()
     assert service.get_all_resources() == [resource]
 
