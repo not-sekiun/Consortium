@@ -9,9 +9,6 @@ from consortium.framework._core.extensions import (
     ExtensionMetadata,
     ExtensionMetadataModel,
 )
-from consortium.framework._core.framework_exceptions import (
-    extensions_framework_exceptions as frmwrk_excs,
-)
 from consortium.framework._core.runnables import (
     RunnableLifeCycle,
     RunnableLifeCycleExceptions,
@@ -19,6 +16,9 @@ from consortium.framework._core.runnables import (
     State,
 )
 from consortium.framework._core.runnables.runnable_status import Status
+from consortium.framework.framework_exceptions import (
+    extensions_framework_exceptions as frmwrk_excs,
+)
 from consortium.framework.signal_exceptions import (
     _runnable_signal_exceptions as sig_excs,
 )

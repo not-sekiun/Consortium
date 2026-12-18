@@ -39,24 +39,22 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
     PluginTeardownError,
 )
 from consortium.server.services.events_service import EventsService
-from consortium.server.services.extension_kinds.agent_profile_kind import (
-    AgentProfileKind,
-)
-from consortium.server.services.extension_kinds.event_hook_kind import EventHookKind
-from consortium.server.services.extension_kinds.listener_profile_kind import (
-    ListenerProfileKind,
-)
-from consortium.server.services.extension_kinds.plugin_kind import PluginKind
-from consortium.server.services.extension_loader_services import (
-    extension_loader_service,
-)
-from consortium.server.services.extension_loader_services.extension_loader_service import (
+from consortium.server.services.extensions import extensions_service
+from consortium.server.services.extensions.extension_load_order import (
     resolve_extension_load_order,
 )
-from consortium.server.services.extension_registry_services.extension_registry import (
+from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
 )
-from consortium.server.services.extensions_service import ExtensionsService
+from consortium.server.services.extensions.extensions_service import ExtensionsService
+from consortium.server.services.extensions.kinds.agent_profile_kind import (
+    AgentProfileKind,
+)
+from consortium.server.services.extensions.kinds.event_hook_kind import EventHookKind
+from consortium.server.services.extensions.kinds.listener_profile_kind import (
+    ListenerProfileKind,
+)
+from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
 from consortium.server.services.release_service import ReleaseService
 from tests.services_tests.conftest import make_app_service
 from tests.services_tests.mocks import extension_recorder as recorder
@@ -95,7 +93,7 @@ def env(extension_directory):
     app_service = make_app_service()
     events_service = EventsService()
     kinds = SimpleNamespace(
-        plugin=PluginKind(app_service=app_service, plugin_store_service=MagicMock()),
+        plugin=PluginKind(app_service=app_service),
         event_hook=EventHookKind(events_service=events_service),
         listener=ListenerProfileKind(),
         agent=AgentProfileKind(),
@@ -111,7 +109,9 @@ def env(extension_directory):
         paths_service=make_mock_paths_service(
             consortium_root=extension_directory.parent
         ),
-        get_extension_services=lambda: SimpleNamespace(events_service=events_service),
+        get_extension_services=lambda extension_label: SimpleNamespace(
+            events_service=events_service
+        ),
         extensions_directory=extension_directory,
     )
     return SimpleNamespace(
@@ -375,7 +375,7 @@ async def test_a_failure_of_the_initial_scan_is_raised(env, monkeypatch):
     def fail(directory):
         raise PermissionError("denied")
 
-    monkeypatch.setattr(extension_loader_service, "find_extension_manifests", fail)
+    monkeypatch.setattr(extensions_service, "find_extension_manifests", fail)
 
     with pytest.raises(ExtensionDiscoveryFileSystemError):
         env.service.discover_extensions()
@@ -1065,7 +1065,7 @@ async def test_reads_cover_every_kind_in_load_order(env):
     assert [e.label for e in env.service.get_dependents(LISTENER)] == [AGENT]
     assert env.service.get_dependents(HOOK) == []
     with pytest.raises(ValueError, match="not one of this service's"):
-        env.service.get_extensions(PluginKind(MagicMock(), MagicMock()))
+        env.service.get_extensions(PluginKind(app_service=MagicMock()))
     await env.service.shutdown_framework_extensions()
 
 

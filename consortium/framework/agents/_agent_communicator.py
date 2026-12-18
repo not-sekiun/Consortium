@@ -4,9 +4,6 @@ from typing import Any
 
 from pydantic import JsonValue
 
-from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (
-    AgentCommunicationEndOfStreamError,
-)
 from consortium.framework.agents._resource_limits import QUEUE_MEMORY_LIMIT
 from consortium.framework.agents._task_messages_queue import END_OF_STREAM
 from consortium.framework.agents.agent_message_models import (
@@ -14,6 +11,9 @@ from consortium.framework.agents.agent_message_models import (
     TaskInputMessageModel,
     TaskLaunchMessageModel,
     TaskOutputMessageModel,
+)
+from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
+    AgentCommunicationEndOfStreamError,
 )
 
 if typing.TYPE_CHECKING:

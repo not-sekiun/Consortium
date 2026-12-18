@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy.exc import StatementError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
-from consortium.server.database.database_models import Base, PluginStoreEntryDBModel
+from consortium.server.database.database_models import Base, ExtensionStoreEntryDBModel
 
 
 @pytest.fixture
@@ -13,8 +13,8 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
-def _entry(datetime_updated: datetime) -> PluginStoreEntryDBModel:
-    return PluginStoreEntryDBModel(
+def _entry(datetime_updated: datetime) -> ExtensionStoreEntryDBModel:
+    return ExtensionStoreEntryDBModel(
         namespace="namespace",
         collection="collection",
         key="key",
@@ -39,7 +39,7 @@ async def _write_then_reload(db_file: pathlib.Path, written: datetime) -> dateti
     try:
         async with AsyncSession(engine) as session:
             entry = await session.get(
-                PluginStoreEntryDBModel, ("namespace", "collection", "key")
+                ExtensionStoreEntryDBModel, ("namespace", "collection", "key")
             )
             assert entry is not None
             return entry.datetime_updated

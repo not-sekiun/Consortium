@@ -1,7 +1,6 @@
 import pathlib
 import uuid
 from collections.abc import Awaitable, Callable
-from functools import wraps
 from typing import Any, BinaryIO, Literal, TextIO
 
 from loguru import logger
@@ -108,15 +107,26 @@ class PayloadsService:
         self._logger.debug("{} with resource ID '{}'", message, resource.resource_id)
         return payload
 
-    # @wraps copies function docstring information over to avoid rewriting it, used for
-    # boilerplate forwarding methods that don't do anything meaningfully different. We
-    # still need to include some docstring pointing to the forwarded method since
-    # mkdocstrings' griffe analyzer only does static analysis when generating
-    # documentation
-    @wraps(RepositoryService.load_repository_metadata)
     @log_and_propagate_error_on_service_method
     async def load_repository_metadata(self, reconcile: bool = True) -> None:
-        """See [`RepositoryService.load_repository_metadata`][consortium.server.services.repository_service.RepositoryService.load_repository_metadata]."""
+        """Reloads the payloads from the database, replacing those held in memory.
+
+        The server calls this when it starts. With `reconcile`, payloads whose files or
+        directories are missing from disk are warned about, dropped, and deleted from
+        the database. Without it the database is left untouched and those payloads stay
+        loaded with `exists_on_disk` false. If loading fails, the payloads already
+        held in memory are kept.
+
+        Args:
+            reconcile: Whether to drop and delete payloads that are missing from disk.
+
+        Raises:
+            RepositoryResourceDataSchemaError: If a stored payload's data fails
+                validation.
+            RepositoryResourceFileSystemError: If a recorded path on disk cannot be
+                inspected.
+            RepositoryDatabaseError: If the database cannot be read.
+        """
         await self._repository_service.load_repository_metadata(reconcile=reconcile)
         self._logger.debug("Loaded payloads repository metadata")
 
@@ -184,7 +194,7 @@ class PayloadsService:
             ResourceIDReservationNotFoundError: If `resource_id` is provided but has no
                 corresponding reservation.
             RepositoryResourceFileSystemError: If the file cannot be written to disk.
-            BaseDatabaseError: If the payload metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the payload metadata cannot be persisted to SQL.
             UnicodeDecodeError: If `content` is a text stream carrying content that
                 cannot be decoded.
         """
@@ -255,7 +265,7 @@ class PayloadsService:
                 has no corresponding reservation.
             RepositoryResourceFileSystemError: If no file exists at `path`, or the file
                 cannot be moved or copied into the repository.
-            BaseDatabaseError: If the payload metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the payload metadata cannot be persisted to SQL.
         """
         return await self._create_payload(
             operation=self._repository_service.add_file,
@@ -325,7 +335,7 @@ class PayloadsService:
                 set.
             RepositoryResourceFileSystemError: If the directory cannot be created or the
                 archive cannot be unpacked into it.
-            BaseDatabaseError: If the payload metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the payload metadata cannot be persisted to SQL.
         """
         return await self._create_payload(
             operation=self._repository_service.create_directory,
@@ -397,7 +407,7 @@ class PayloadsService:
             RepositoryResourceFileSystemError: If no directory exists at `path`, or the
                 directory or any file within it cannot be moved or copied into the
                 repository.
-            BaseDatabaseError: If the payload metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the payload metadata cannot be persisted to SQL.
         """
         return await self._create_payload(
             operation=self._repository_service.add_directory,
@@ -450,7 +460,7 @@ class PayloadsService:
 
         Raises:
             ResourceNotFoundError: If no payload with the given ID exists.
-            BaseDatabaseError: If the updated metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the updated metadata cannot be persisted to SQL.
             AgentTemplateIDNotFoundError: If `agent_template_id` is provided but no
                 agent template with that ID exists.
             MissingRequiredAgentTemplateOptionError: If `agent_template_id` is provided
@@ -525,7 +535,7 @@ class PayloadsService:
             ResourceNotFoundError: If no payload with the given ID exists.
             RepositoryResourceFileSystemError: If the payload's file or directory exists
                 on disk but cannot be deleted.
-            BaseDatabaseError: If the metadata cannot be deleted from SQL.
+            RepositoryDatabaseError: If the metadata cannot be deleted from SQL.
         """
         resource_id = normalize_uuid(resource_id)
 

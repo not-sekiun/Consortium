@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     InvalidExtensionConfigurationParameterTypeError,
 )
 from consortium.framework.listeners import (
@@ -30,16 +30,16 @@ from consortium.server.exceptions.service_exceptions.listener_profiles_service_e
 from consortium.server.objects.c2_profile_objects import ListenerProfile
 from consortium.server.services.agent_profiles_service import AgentProfilesService
 from consortium.server.services.c2_types_service import C2TypesService
-from consortium.server.services.extension_kinds.agent_profile_kind import (
-    AgentProfileKind,
-)
-from consortium.server.services.extension_kinds.listener_profile_kind import (
-    ListenerProfileKind,
-)
-from consortium.server.services.extension_registry_services.extension_registry import (
+from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
 )
-from consortium.server.services.extensions_service import ExtensionsService
+from consortium.server.services.extensions.extensions_service import ExtensionsService
+from consortium.server.services.extensions.kinds.agent_profile_kind import (
+    AgentProfileKind,
+)
+from consortium.server.services.extensions.kinds.listener_profile_kind import (
+    ListenerProfileKind,
+)
 from consortium.server.services.listener_profiles_service import ListenerProfilesService
 from consortium.server.services.release_service import ReleaseService
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
@@ -92,7 +92,7 @@ def c2(extension_directory):
             release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
         ),
         paths_service=paths_service,
-        get_extension_services=lambda: extension_services,
+        get_extension_services=lambda extension_label: extension_services,
         extensions_directory=extension_directory,
     )
     c2_types = C2TypesService(

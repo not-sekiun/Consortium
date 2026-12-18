@@ -18,8 +18,10 @@ from rich.panel import Panel
 from rich.text import Text
 from tomlkit.exceptions import ParseError
 
-from consortium.server.extension_discovery import find_extension_manifests
 from consortium.server.models.extension_models import ExtensionManifestModel
+from consortium.server.services.extensions.extension_discovery import (
+    find_extension_manifests,
+)
 from consortium.server.utils import format_validation_error
 
 _console = Console(emoji=False)

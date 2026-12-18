@@ -4,11 +4,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (
-    AgentCommunicationEndOfStreamError,
-)
 from consortium.framework.agents._agent_communicator import _AgentCommunicator
 from consortium.framework.agents.agent_message_models import TaskOutputMessageModel
+from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
+    AgentCommunicationEndOfStreamError,
+)
 
 
 def _make_communicator() -> tuple[_AgentCommunicator, SimpleNamespace, SimpleNamespace]:

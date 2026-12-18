@@ -1,6 +1,6 @@
 import uuid
-from collections.abc import AsyncGenerator, Callable
-from typing import TYPE_CHECKING, Any
+from collections.abc import AsyncGenerator
+from typing import Any
 
 from loguru import logger
 
@@ -31,9 +31,6 @@ from consortium.server.utils import (
     run_async_background_task,
 )
 
-if TYPE_CHECKING:
-    from consortium.server.server_services import ExtensionServices
-
 
 class AgentsService:
     def __init__(
@@ -44,7 +41,6 @@ class AgentsService:
         listeners_service: ListenersService,
         payloads_service: PayloadsService,
         c2_types_service: C2TypesService,
-        get_extension_services: Callable[[], ExtensionServices],
     ) -> None:
         self._events_service = events_service
         self._tasks_service = tasks_service
@@ -52,7 +48,6 @@ class AgentsService:
         self._listeners_service = listeners_service
         self._payloads_service = payloads_service
         self._c2_types_service = c2_types_service
-        self._get_extension_services = get_extension_services
         self._agents = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
@@ -169,7 +164,6 @@ class AgentsService:
             listeners_service=self._listeners_service,
             payloads_service=self._payloads_service,
             c2_types_service=self._c2_types_service,
-            get_extension_services=self._get_extension_services,
             listener_id=listener_id,
             payload_id=payload_id,
             agent_type=agent_type,

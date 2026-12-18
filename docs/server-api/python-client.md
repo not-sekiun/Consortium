@@ -2,7 +2,7 @@
 
 If you are automating Consortium from Python, you do not need to construct raw HTTP or
 WebSocket frames by hand. The `consortium.api` package provides the same typed async REST
-and Events WebSocket clients—and shared Pydantic wire models—used internally by both the
+and Events WebSocket clients (and shared Pydantic wire models) used internally by both the
 interactive client and the agentic harness.
 
 `consortium.api` has no dependency on `consortium.server`, `consortium.framework`, or
@@ -80,9 +80,9 @@ If an exception is raised inside the `async with` block and disconnecting also f
 original exception is preserved with the disconnect failure attached as a note.
 
 If you need to manage the lifecycle manually across a longer-lived object, call
-`await rest_api.connect()` and `await rest_api.disconnect()` explicitly; call
-`await rest_api.close()` if you only want to tear down the local HTTP session without
-issuing a logout request.
+`await rest_api.connect()` and `await rest_api.disconnect()` explicitly. `disconnect()`
+logs the session out on the server when it can, and always discards the local session, so
+it is safe to call when the server is unreachable or the client never logged in.
 
 ## Using `WebsocketsEventsAPI`
 
@@ -134,7 +134,7 @@ async def main() -> None:
             event_type=EventType.AGENT_REGISTERED,
             event_handler=on_agent_registered,
         )
-        await events_api.wait_for_failure()
+        await events_api.wait_until_disconnected()
 
 
 if __name__ == "__main__":
@@ -182,7 +182,7 @@ async def main() -> None:
                 event_type=EventType.AGENT_REGISTERED,
                 event_handler=on_agent_registered,
             )
-            await events_api.wait_for_failure()
+            await events_api.wait_until_disconnected()
         finally:
             await events_api.disconnect()
     finally:
@@ -200,12 +200,12 @@ if __name__ == "__main__":
 | **Host and port** | Inherited automatically from `rest_api` (optional explicit `remote_host` / `remote_port` override them). | Must be passed explicitly to the constructor. |
 | **`async with` support** | Supported: `__aenter__` calls `connect()` using the bound `rest_api`, and `__aexit__` calls `disconnect()` even on error (preserving the original exception with any disconnect failure attached as a note). | Not supported without a `rest_api`: entering with `async with` (or calling `connect()` with no arguments) raises `ValueError`. |
 | **Lifecycle management** | Scoped automatically to the `async with` block; re-entering the same instance mints a fresh ticket on each entry. | Managed explicitly via `await events_api.connect(rest_api=rest_api)` and `await events_api.disconnect()` (e.g., inside `try`/`finally` or custom session teardown). |
-| **Coupling to `RestAPI`** | Bound to a `RestAPI` instance at construction time (though passing `rest_api=...` to `connect()` still overrides it for that call). | Decoupled at construction time—useful for long-lived objects (such as a client session) created before login or reconnecting later with a different `RestAPI` instance. |
+| **Coupling to `RestAPI`** | Bound to a `RestAPI` instance at construction time (though passing `rest_api=...` to `connect()` still overrides it for that call). | Decoupled at construction time: useful for long-lived objects (such as a client session) created before login or reconnecting later with a different `RestAPI` instance. |
 
-In both modes, `connect()` automatically starts the receiver and event dispatcher (you do
-not need to call `start()` separately) and mints a fresh single-use ticket from
-`POST /api/ws/ticket` on every connection attempt so tickets are never reused across
-reconnects.
+In both modes, `connect()` starts receiving and dispatching events, and mints a fresh
+single-use ticket from `POST /api/ws/ticket` on every connection attempt so tickets are
+never reused across reconnects. `wait_until_disconnected()` returns once you call
+`disconnect()`, and raises `WebsocketsAPIReceiverError` if the connection fails.
 
 ## Error handling
 
@@ -218,9 +218,9 @@ All errors raised by `RestAPI` and `WebsocketsEventsAPI` inherit from
             - `InvalidRestAPICredentialsError`
             - `RestAPIAlreadyLoggedInError`
             - `RestAPINotLoggedInError`
-        - `RestAPIConnectionError` — transport failure or timeout
-        - `RestAPIOperationError` — structured HTTP error response carrying `.status_code`, `.code`, `.message`, and `.detail`
-        - `RestAPIProtocolError` — response failed wire model validation or did not match the server protocol
+        - `RestAPIConnectionError`: transport failure or timeout
+        - `RestAPIOperationError`: structured HTTP error response carrying `.status_code`, `.code`, `.message`, and `.detail`
+        - `RestAPIProtocolError`: response failed wire model validation or did not match the server protocol
             - `InvalidServerRestAPILoginResponseError`
     - `WebsocketsAPIError`
         - `WebsocketsAPIConnectionError`
@@ -232,8 +232,22 @@ All errors raised by `RestAPI` and `WebsocketsEventsAPI` inherit from
             - `WebsocketsAPINotConnectedError`
         - `InvalidServerWebsocketAPIResponseError`
         - `ServerWebsocketsAPIErrorResponseError`
-        - `WebsocketsAPIHandlerAlreadyRunningError`
-        - `WebsocketsAPIHandlerNotRunningError`
         - `InvalidEventTypeError`
         - `EventHandlerNotSubscribedError`
         - `EventTypeNotSubscribedError`
+
+Every method in the [`RestAPI` reference](../reference/api/rest-api-reference.md) states
+the permission it requires and the `RestAPIOperationError` status and `code` values
+specific to it. Errors every call can return (401 `UNAUTHORIZED_ERROR` for a session that
+was logged out, 403 `FORBIDDEN_ERROR` for a missing permission) are described once on the
+`RestAPI` class. Branch on `code` rather than on the message, which is meant for people:
+
+```python
+from consortium.api.exceptions import RestAPIOperationError
+
+try:
+    await rest_api.start_listener_by_listener_id(listener_id=listener_id)
+except RestAPIOperationError as exc:
+    if exc.code != "LISTENER_ALREADY_RUNNING_ERROR":
+        raise
+```

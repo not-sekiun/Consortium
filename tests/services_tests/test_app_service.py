@@ -33,8 +33,9 @@ from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
 from consortium.server.services.app_service import AppService
-from consortium.server.services.extensions_service import DiscoveryResult
+from consortium.server.services.extensions.extensions_service import DiscoveryResult
 from consortium.server.services.plugin_app_service import (
+    ExtensionAppService,
     PluginAppService,
     PluginHttpAuth,
 )
@@ -97,6 +98,13 @@ def app_service(server_config):
     return prepared_app_service(server_config=server_config)
 
 
+# Binds what a plugin's `app_service` is derived from, as the server does at load.
+def bind_app_service(plugin, app_service):
+    plugin._services = SimpleNamespace(
+        app_service=ExtensionAppService(app_service=app_service)
+    )
+
+
 def make_router(path="/hello", name="plugin_hello", operation_id=None):
     router = APIRouter()
 
@@ -124,11 +132,10 @@ def make_client(app):
 
 @pytest.mark.anyio
 async def test_plugin_facade_and_direct_router_inclusion(app_service, owner):
-    with pytest.raises(RuntimeError, match="App service has not been bound"):
+    with pytest.raises(RuntimeError, match="Services have not been bound"):
         _ = owner.app_service
-    owner._app_service = PluginAppService(plugin=owner, app_service=app_service)
+    bind_app_service(plugin=owner, app_service=app_service)
     facade = owner.app_service
-    assert facade is owner.app_service
     assert facade.get_app() is app_service.get_app()
     assert "Plugin App Service" in str(facade)
     assert "PluginAppService" in repr(facade)
@@ -153,7 +160,7 @@ async def test_public_static_files_do_not_exempt_api_or_similar_prefix(
     app_service, owner, tmp_path
 ):
     (tmp_path / "index.html").write_text("<h1>Plugin UI</h1>")
-    owner._app_service = PluginAppService(plugin=owner, app_service=app_service)
+    bind_app_service(plugin=owner, app_service=app_service)
     owner.app_service.mount(
         path="/ui/", app=StaticFiles(directory=tmp_path, html=True), auth="public"
     )
@@ -765,7 +772,6 @@ async def test_prepare_app_resets_all_run_state(app_service, owner):
         in_memory_admin_password=SecretStr("admin"),
     )._prepare_app()
     assert new_app is not old_app
-    assert not hasattr(new_app.state, "server")
     assert not app_service.is_shutting_down
     assert new_app.state.services is old_app.state.services
     assert not app_service.has_registered_owner(plugin_id=owner.plugin_id)
@@ -789,7 +795,6 @@ async def test_prepare_app_resets_all_run_state(app_service, owner):
 def make_plugins_service(app_service, tmp_path):
     wired = build_plugins_service(
         app_service=app_service,
-        plugin_store_service=MagicMock(),
         release_service=MagicMock(),
         paths_service=make_mock_paths_service(extensions_directory=tmp_path),
         extension_services=MagicMock(),
@@ -1138,8 +1143,13 @@ def server_services(server_config, tmp_path):
 
 
 def test_services_and_app_expose_config_without_server_control(server_services):
-    extension_services = server_services.to_extension_services()
-    assert not hasattr(extension_services, "app_service")
+    extension_services = server_services.to_extension_services(
+        extension_label="acme.extension"
+    )
+    # Extensions get the owner-agnostic view, never the server's HTTP lifecycle.
+    assert isinstance(extension_services.app_service, ExtensionAppService)
+    for lifecycle_method in ("attach_app", "freeze", "serve", "mark_shutting_down"):
+        assert not hasattr(extension_services.app_service, lifecycle_method)
     assert (
         extension_services.server_config_service
         is server_services.server_config_service
@@ -1150,9 +1160,6 @@ def test_services_and_app_expose_config_without_server_control(server_services):
         in_memory_admin_password=SecretStr("admin"),
     )
     app = server._prepare_app()
-    assert not hasattr(app.state, "server")
-    assert not hasattr(server, "server_config")
-    assert not hasattr(server, "_app")
     assert app.state.services is server_services
     assert app is server_services.app_service.get_app()
     config = server_services.server_config_service.server_config
@@ -1184,19 +1191,32 @@ async def test_plugin_app_service_is_bound_automatically(
     facade = plugin.app_service
     assert isinstance(facade, PluginAppService)
     assert facade.get_app() is app
-    assert plugin.app_service is facade
     server_services.app_service.mark_shutting_down()
     assert facade.is_shutting_down
 
 
 @pytest.mark.anyio
-async def test_registration_preserves_bound_plugin_facade(server_services, owner):
-    plugin = _discover_plugin(server_services, directory=owner.root_directory)
-    facade = plugin.app_service
-    await server_services.extensions_service.load_extension(
-        loaded=plugin, kind=server_services.plugin_kind
+async def test_a_plugin_can_override_its_auth_dependency(app_service, owner):
+    bind_app_service(plugin=owner, app_service=app_service)
+    sub_app = FastAPI()
+
+    @sub_app.get("/whoami")
+    async def whoami(
+        user: Annotated[object, Depends(owner.app_service.auth.get_current_user)],
+    ):
+        return {"username": user.username}
+
+    owner.app_service.mount(path="/override", app=sub_app, auth="application")
+    app_service.freeze()
+    sub_app.dependency_overrides[owner.app_service.auth.get_current_user] = lambda: (
+        SimpleNamespace(username="stub")
     )
-    assert plugin.app_service is facade
+
+    async with make_client(app=app_service.get_app()) as client:
+        response = await client.get("/override/whoami")
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"username": "stub"}
 
 
 # A plugin as the loader instantiates it, without registering it.
@@ -1230,7 +1250,7 @@ async def test_plugin_app_service_auth_helpers_on_mounted_app_and_router(
         lambda *, role_id, permission: permission in allowed_permissions
     )
 
-    owner._app_service = PluginAppService(plugin=owner, app_service=app_service)
+    bind_app_service(plugin=owner, app_service=app_service)
     auth = owner.app_service.auth
     assert isinstance(auth, PluginHttpAuth)
 

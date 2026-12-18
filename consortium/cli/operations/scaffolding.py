@@ -15,10 +15,12 @@ from consortium.cli.output import CLIOperationError, CLIUsageError
 from consortium.server.exceptions.service_exceptions.release_service_exceptions import (
     ReleaseServiceError,
 )
-from consortium.server.extension_discovery import EXTENSION_DIRECTORIES
 from consortium.server.models.extension_models import (
     ExtensionManifestModel,
     ExtensionType,
+)
+from consortium.server.services.extensions.extension_discovery import (
+    EXTENSION_DIRECTORIES,
 )
 from consortium.server.services.release_service import ReleaseService
 

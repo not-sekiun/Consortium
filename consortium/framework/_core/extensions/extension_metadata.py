@@ -4,7 +4,11 @@ from typing import Any
 from packaging import requirements, specifiers, version
 from pydantic import BaseModel, ValidationError
 
-from consortium.framework._core.framework_exceptions.extensions_framework_exceptions import (
+from consortium.framework._core.utils import (
+    resolve_extension_filepath,
+    resolve_validation_error_parameter,
+)
+from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     EmptyExtensionLabelError,
     InvalidExtensionConfigurationParameterTypeError,
     InvalidExtensionDependencyVersionSpecifierError,
@@ -12,10 +16,6 @@ from consortium.framework._core.framework_exceptions.extensions_framework_except
     InvalidExtensionVersionError,
     InvalidFrameworkVersionSpecifierError,
     MissingExtensionConfigurationParameterError,
-)
-from consortium.framework._core.utils import (
-    resolve_extension_filepath,
-    resolve_validation_error_parameter,
 )
 
 # ASCII letters, digits, ".", "_" and "-", starting and ending with a letter or digit. This

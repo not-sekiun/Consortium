@@ -1,11 +1,8 @@
 import asyncio
 import hashlib
-import io
 import zipfile
 
 import pytest
-from prompt_toolkit.completion import CompleteEvent
-from prompt_toolkit.document import Document
 
 from consortium.api.models.repository_models import (
     ArtifactModel,
@@ -16,6 +13,8 @@ from consortium.client.commands.core_commands.exit import ExitCommand
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_interpreter import BaseConnectedInterpreter
 from consortium.server.objects.repository_objects import RepositoryDirectory
+from tests.archive_helpers import zip_bytes
+from tests.client_tests.completions import completions_for
 from tests.client_tests.conftest import connect_session, typed_input
 from tests.client_tests.wire_payloads import wire_payload
 
@@ -173,23 +172,6 @@ def _downloads(fake_server, kind: str) -> int:
     )
 
 
-def _zip(files: dict[str, bytes]) -> bytes:
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        for name, content in files.items():
-            archive.writestr(name, content)
-    return buffer.getvalue()
-
-
-async def _completions(interpreter, text: str) -> set[str]:
-    return {
-        completion.text
-        async for completion in interpreter.completer.get_completions_async(
-            Document(text), CompleteEvent()
-        )
-    }
-
-
 @pytest.mark.parametrize(
     ("kind", "extra_sub_commands", "info_takes_verbose"),
     [("asset", {"upload"}, False), ("artifact", set(), True), ("payload", set(), True)],
@@ -206,7 +188,7 @@ async def test_sub_commands_complete_and_info_ids_come_from_the_server(
     interpreter = _interpreter(session)
     command = interpreter.commands[kind]
 
-    assert await _completions(interpreter, f"{kind} ") == {
+    assert await completions_for(interpreter, f"{kind} ") == {
         "list",
         "info",
         "download",
@@ -215,7 +197,7 @@ async def test_sub_commands_complete_and_info_ids_come_from_the_server(
         "remove",
         *extra_sub_commands,
     }
-    assert await _completions(interpreter, f"{kind} info ") == {resource_id}
+    assert await completions_for(interpreter, f"{kind} info ") == {resource_id}
     assert command.parse_arguments(
         ["download", "4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10", "--skip-checksum"]
     ).skip_checksum
@@ -381,7 +363,7 @@ async def test_directory_downloads_verify_and_optionally_decompress(
         fake_server,
         kind,
         _resource(name="bundle", md5=directory_md5, is_directory=True),
-        _zip({"nested.txt": b"ok"}),
+        zip_bytes({"nested.txt": b"ok"}),
     )
 
     await _type(session, f"{kind} download 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10")
@@ -407,7 +389,7 @@ async def test_a_checksum_mismatch_still_decompresses_with_a_warning(
         fake_server,
         "asset",
         _resource(name="mismatch_dir", md5="0" * 32, is_directory=True),
-        _zip({"hello.txt": b"world"}),
+        zip_bytes({"hello.txt": b"world"}),
     )
 
     await _type(session, "asset download 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10 -d")
@@ -418,7 +400,7 @@ async def test_a_checksum_mismatch_still_decompresses_with_a_warning(
 
 @pytest.mark.parametrize(
     "archive",
-    [b"not a zip archive", _zip({"../evil.txt": b"evil"})],
+    [b"not a zip archive", zip_bytes({"../evil.txt": b"evil"})],
     ids=["corrupt", "zip-slip"],
 )
 async def test_an_archive_that_cannot_be_extracted_leaves_nothing_behind(

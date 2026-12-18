@@ -10,7 +10,7 @@ Exception hierarchy:
             - [`PluginRequiresServerRestartError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginRequiresServerRestartError]
 
 `PluginSetupError` is also a `PluginsServiceError` and an
-[`ExtensionLoadingError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionLoadingError]:
+`ExtensionLoadingError`:
 a plugin that fails its setup has failed to load. It is not in the tree above because it
 hangs under both bases.
 

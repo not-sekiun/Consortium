@@ -13,12 +13,12 @@ from consortium.server.database.repository_database import RepositoryDatabase
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.services.app_service import AppService
 from consortium.server.services.event_hooks_service import EventHooksService
-from consortium.server.services.extension_kinds.event_hook_kind import EventHookKind
-from consortium.server.services.extension_kinds.plugin_kind import PluginKind
-from consortium.server.services.extension_registry_services.extension_registry import (
+from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
 )
-from consortium.server.services.extensions_service import ExtensionsService
+from consortium.server.services.extensions.extensions_service import ExtensionsService
+from consortium.server.services.extensions.kinds.event_hook_kind import EventHookKind
+from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
 from consortium.server.services.plugins_service import PluginsService
 from consortium.server.services.server_config_service import ServerConfigService
 from tests.database_helpers import create_in_memory_test_engine
@@ -88,7 +88,6 @@ class KindServices[ServiceT]:
 
 def build_plugins_service(
     app_service,
-    plugin_store_service,
     release_service,
     paths_service,
     extension_services,
@@ -96,7 +95,6 @@ def build_plugins_service(
 ) -> KindServices[PluginsService]:
     kind = PluginKind(
         app_service=app_service,
-        plugin_store_service=plugin_store_service,
     )
     registry = ExtensionRegistry()
     extensions_service = ExtensionsService(

@@ -204,8 +204,6 @@ def test_client_release_is_loaded_lazily_and_cached(tmp_path, monkeypatch):
     monkeypatch.setattr(client_config_module, "RELEASE_JSON_FILE", release_path)
     monkeypatch.setattr(client_config_module, "_cached_client_release", None)
 
-    assert not hasattr(client_config_module, "CLIENT_RELEASE")
-
     first = client_config_module.get_client_release()
     release_path.unlink()
     second = client_config_module.get_client_release()

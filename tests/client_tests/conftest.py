@@ -132,7 +132,7 @@ async def connection(monkeypatch):
     try:
         yield api, socket
     finally:
-        await api.close()
+        await api.disconnect()
 
 
 def _rebind_client_console(target: Console, replacement: Console) -> None:

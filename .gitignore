@@ -53,6 +53,7 @@ tools/defaults.txt
 .worktrees/
 CLAUDE.md
 AGENTS.md
+docs/agents/
 .env
 .agents/
 

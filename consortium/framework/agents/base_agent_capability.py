@@ -10,13 +10,6 @@ from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 from consortium.framework._core.extensions import (
     ExtensionServicesMixin,
 )
-from consortium.framework._core.framework_exceptions.agent_capabilities_framework_exceptions import (
-    AgentCapabilityFatalError,
-    DuplicateAgentCapabilityOptionNameError,
-    EmptyAgentCapabilityNameError,
-    InvalidAgentCapabilityConfigurationParameterTypeError,
-    MissingAgentCapabilityConfigurationParameterError,
-)
 from consortium.framework._core.utils import (
     format_docstring_to_single_line,
     resolve_extension_filepath,
@@ -27,6 +20,13 @@ from consortium.framework.agents.agent_message_models import (
     TaskLaunchMessageModel,
 )
 from consortium.framework.agents.agent_outcomes import Failure, Success
+from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
+    AgentCapabilityFatalError,
+    DuplicateAgentCapabilityOptionNameError,
+    EmptyAgentCapabilityNameError,
+    InvalidAgentCapabilityConfigurationParameterTypeError,
+    MissingAgentCapabilityConfigurationParameterError,
+)
 from consortium.framework.options import (
     ChoiceValueOption,
     DictionaryValueOption,
@@ -167,13 +167,17 @@ class BaseAgentCapability(ExtensionServicesMixin, _AgentCommunicator):
             agent: The agent instance this capability is executing against.
             task: The task record that tracks the execution lifecycle and event stream.
         """
-        self.agent_file_manager_service = AgentFileManagerService(
-            agent=agent,
+        self.environment = SimpleNamespace()
+        super().__init__(agent=agent, task=task)
+
+    @property
+    def agent_file_manager_service(self) -> AgentFileManagerService:
+        """This capability's agent's facade over the assets and artifacts services."""
+        return AgentFileManagerService(
+            agent=self.agent,
             assets_service=self.services.assets_service,
             artifacts_service=self.services.artifacts_service,
         )
-        self.environment = SimpleNamespace()
-        super().__init__(agent=agent, task=task)
 
     def __init_subclass__(cls, **kwargs):
         if not hasattr(cls, "name"):

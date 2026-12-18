@@ -5,11 +5,11 @@ import json
 import locale
 import logging  # DEBUG
 import os
-import stat
 import platform
 import random
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -17,8 +17,8 @@ import urllib.error
 import urllib.request
 import uuid
 import zlib
-from email import policy
 from datetime import datetime, timezone
+from email import policy
 
 REMOTE_HOST = "127.0.0.1"
 REMOTE_PORT = 1337
@@ -477,7 +477,8 @@ def ls_capability(context):
                         "is_symlink": entry.is_symlink(),
                         "size": st.st_size,
                         "mod_time": datetime.fromtimestamp(
-                            st.st_mtime, tz=timezone.utc
+                            st.st_mtime,
+                            tz=timezone.utc,  # noqa: UP017 (the agent supports Python 3.6+)
                         ).isoformat(),
                         "mode": stat.filemode(st.st_mode),
                     }

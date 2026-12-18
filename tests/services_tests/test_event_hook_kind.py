@@ -17,11 +17,11 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     ExtensionsServiceShuttingDownError,
 )
 from consortium.server.services.events_service import EventsService
-from consortium.server.services.extension_kinds.event_hook_kind import EventHookKind
-from consortium.server.services.extension_registry_services.extension_registry import (
+from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
 )
-from consortium.server.services.extensions_service import ExtensionsService
+from consortium.server.services.extensions.extensions_service import ExtensionsService
+from consortium.server.services.extensions.kinds.event_hook_kind import EventHookKind
 from consortium.server.services.release_service import ReleaseService
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
 

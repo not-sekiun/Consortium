@@ -15,6 +15,7 @@ from consortium.server.exceptions.object_exceptions.repository_object_exceptions
     RepositoryResourceFileSystemError,
 )
 from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
+    RepositoryDatabaseError,
     RepositoryResourceDataSchemaError,
     ResourceAlreadyExistsError,
     ResourceIDReservationNotFoundError,
@@ -45,10 +46,8 @@ async def _fail_db(*args, **kwargs):
     raise BaseDatabaseError("injected database failure")
 
 
-async def _read_metadata(service: RepositoryService):
-    records = await service._repository_database.get_all_resources(
-        service.repository_name
-    )
+async def _read_metadata(repository_database: RepositoryDatabase):
+    records = await repository_database.get_all_resources(RepositoryName.ASSETS)
     return {str(record.resource_id): record for record in records}
 
 
@@ -62,14 +61,16 @@ async def _concurrently(*operations):
     return list(await asyncio.gather(*(run(operation) for operation in operations)))
 
 
-async def test_concurrent_creates_preserve_every_record(service: RepositoryService):
+async def test_concurrent_creates_preserve_every_record(
+    service: RepositoryService, repository_database: RepositoryDatabase
+):
     first, second = await _concurrently(
         partial(service.create_file, content="first"),
         partial(service.create_directory, name="second"),
     )
     assert isinstance(first, RepositoryFile)
     assert isinstance(second, RepositoryDirectory)
-    assert set(await _read_metadata(service)) == {
+    assert set(await _read_metadata(repository_database)) == {
         str(first.resource_id),
         str(second.resource_id),
     }
@@ -77,6 +78,7 @@ async def test_concurrent_creates_preserve_every_record(service: RepositoryServi
 
 async def test_concurrent_create_and_delete_keep_index_consistent(
     service: RepositoryService,
+    repository_database: RepositoryDatabase,
 ):
     old = await service.create_file(content="old")
     created, deleted = await _concurrently(
@@ -86,23 +88,25 @@ async def test_concurrent_create_and_delete_keep_index_consistent(
     assert isinstance(created, RepositoryFile)
     assert deleted is None
     assert not old.path.exists()
-    assert set(await _read_metadata(service)) == {str(created.resource_id)}
+    assert set(await _read_metadata(repository_database)) == {str(created.resource_id)}
     assert service.get_all_resources() == [created]
 
 
 async def test_concurrent_deletes_return_one_success_and_one_not_found(
     service: RepositoryService,
+    repository_database: RepositoryDatabase,
 ):
     resource = await service.create_file(content="old")
     delete = partial(service.delete_resource_by_resource_id, resource.resource_id)
     results = await _concurrently(delete, delete)
     assert results.count(None) == 1
     assert sum(isinstance(result, ResourceNotFoundError) for result in results) == 1
-    assert await _read_metadata(service) == {}
+    assert await _read_metadata(repository_database) == {}
 
 
 async def test_concurrent_update_and_delete_do_not_reintroduce_resource(
     service: RepositoryService,
+    repository_database: RepositoryDatabase,
 ):
     resource = await service.create_file(content="old")
     updated, deleted = await _concurrently(
@@ -114,7 +118,7 @@ async def test_concurrent_update_and_delete_do_not_reintroduce_resource(
     assert updated is resource or isinstance(updated, ResourceNotFoundError)
     assert deleted is None
     assert service.get_all_resources() == []
-    assert await _read_metadata(service) == {}
+    assert await _read_metadata(repository_database) == {}
 
 
 async def test_reservation_can_be_consumed_only_once(service: RepositoryService):
@@ -135,19 +139,23 @@ async def test_reservation_can_be_consumed_only_once(service: RepositoryService)
 @pytest.mark.parametrize("directory", [False, True])
 @pytest.mark.parametrize("reserved", [False, True])
 async def test_failed_create_restores_memory_and_reservation(
-    service: RepositoryService, monkeypatch, directory, reserved
+    service: RepositoryService,
+    repository_database: RepositoryDatabase,
+    monkeypatch,
+    directory,
+    reserved,
 ):
     survivor = await service.create_file(content="survivor")
     resource_id = service.reserve_resource_id() if reserved else None
     create = service.create_directory if directory else service.create_file
     kwargs = {} if directory else {"content": "new"}
     with monkeypatch.context() as patch:
-        patch.setattr(service._repository_database, "create_resource", _fail_db)
-        with pytest.raises(BaseDatabaseError):
+        patch.setattr(repository_database, "create_resource", _fail_db)
+        with pytest.raises(RepositoryDatabaseError):
             await create(resource_id=resource_id, **kwargs)
 
     assert service.get_all_resources() == [survivor]
-    assert set(await _read_metadata(service)) == {str(survivor.resource_id)}
+    assert set(await _read_metadata(repository_database)) == {str(survivor.resource_id)}
     assert set(service.repository_directory_path.iterdir()) == {survivor.path}
     # The reservation is still held, so the failed create can be retried with it.
     if reserved:
@@ -180,9 +188,9 @@ async def test_failed_cleanup_keeps_orphan_out_of_index_and_survivors_loadable(
         raise OSError("injected cleanup failure")
 
     with monkeypatch.context() as patch:
-        patch.setattr(service._repository_database, "create_resource", _fail_db)
+        patch.setattr(repository_database, "create_resource", _fail_db)
         patch.setattr(RepositoryFile, "delete", fail_cleanup)
-        with pytest.raises(BaseDatabaseError):
+        with pytest.raises(RepositoryDatabaseError):
             await service.create_file(content="orphan", resource_id=reserved)
 
     orphan = service.repository_directory_path / str(reserved)
@@ -216,14 +224,19 @@ def _contents(path, directory):
 @pytest.mark.parametrize("directory", [False, True])
 @pytest.mark.parametrize("copy", [False, True])
 async def test_failed_ingest_restores_source_and_reservation(
-    service: RepositoryService, tmp_path, monkeypatch, directory, copy
+    service: RepositoryService,
+    repository_database: RepositoryDatabase,
+    tmp_path,
+    monkeypatch,
+    directory,
+    copy,
 ):
     source = _source(tmp_path, directory)
     reserved = service.reserve_resource_id()
     add = service.add_directory if directory else service.add_file
     with monkeypatch.context() as patch:
-        patch.setattr(service._repository_database, "create_resource", _fail_db)
-        with pytest.raises(BaseDatabaseError):
+        patch.setattr(repository_database, "create_resource", _fail_db)
+        with pytest.raises(RepositoryDatabaseError):
             await add(path=source, resource_id=reserved, copy=copy)
 
     assert _contents(source, directory) == b"original"
@@ -240,7 +253,12 @@ async def test_failed_ingest_restores_source_and_reservation(
 @pytest.mark.parametrize("directory", [False, True])
 @pytest.mark.parametrize("failure", ["move_back", "occupied_source"])
 async def test_failed_move_back_preserves_bytes_and_logs_both_paths(
-    service: RepositoryService, tmp_path, monkeypatch, directory, failure
+    service: RepositoryService,
+    repository_database: RepositoryDatabase,
+    tmp_path,
+    monkeypatch,
+    directory,
+    failure,
 ):
     source = _source(tmp_path, directory)
     reserved = service.reserve_resource_id()
@@ -258,11 +276,11 @@ async def test_failed_move_back_preserves_bytes_and_logs_both_paths(
         await _fail_db()
 
     with monkeypatch.context() as patch:
-        patch.setattr(service._repository_database, "create_resource", fail_save)
+        patch.setattr(repository_database, "create_resource", fail_save)
         if failure == "move_back":
             patch.setattr(shutil, "move", fail_move_back)
         add = service.add_directory if directory else service.add_file
-        with pytest.raises(BaseDatabaseError):
+        with pytest.raises(RepositoryDatabaseError):
             await add(path=source, resource_id=reserved)
 
     assert _contents(destination, directory) == b"original"
@@ -299,7 +317,10 @@ async def test_move_back_also_handles_failure_after_placement_before_return(
 
 @pytest.mark.parametrize("failure", ["write", "serialization"])
 async def test_failed_update_restores_live_fields_and_persisted_record(
-    service: RepositoryService, monkeypatch, failure
+    service: RepositoryService,
+    repository_database: RepositoryDatabase,
+    monkeypatch,
+    failure,
 ):
     old_data = {"nested": {"value": "old"}}
     resource = await service.create_file(
@@ -308,12 +329,12 @@ async def test_failed_update_restores_live_fields_and_persisted_record(
     with monkeypatch.context() as patch:
         if failure == "write":
             patch.setattr(
-                service._repository_database, "update_resource_by_resource_id", _fail_db
+                repository_database, "update_resource_by_resource_id", _fail_db
             )
         new_data = (
             {"value": object()} if failure == "serialization" else {"value": "new"}
         )
-        expected = TypeError if failure == "serialization" else BaseDatabaseError
+        expected = TypeError if failure == "serialization" else RepositoryDatabaseError
         with pytest.raises(expected):
             await service.update_resource_by_resource_id(
                 resource.resource_id, name="new", description="new", data=new_data
@@ -322,7 +343,7 @@ async def test_failed_update_restores_live_fields_and_persisted_record(
     assert service.get_resource_by_resource_id(resource.resource_id) is resource
     assert (resource.name, resource.description) == ("old", "old description")
     assert resource.data == old_data
-    persisted = (await _read_metadata(service))[str(resource.resource_id)]
+    persisted = (await _read_metadata(repository_database))[str(resource.resource_id)]
     assert persisted.data == old_data
     assert persisted.name == "old"
 
@@ -333,20 +354,18 @@ async def test_failed_delete_persisted_row_is_reconciled_on_next_load(
     missing = await service.create_directory()
     survivor = await service.create_file(content="survivor")
     with monkeypatch.context() as patch:
-        patch.setattr(
-            service._repository_database, "delete_resource_by_resource_id", _fail_db
-        )
-        with pytest.raises(BaseDatabaseError):
+        patch.setattr(repository_database, "delete_resource_by_resource_id", _fail_db)
+        with pytest.raises(RepositoryDatabaseError):
             await service.delete_resource_by_resource_id(missing.resource_id)
     assert service.get_all_resources() == [survivor]
-    assert str(missing.resource_id) in await _read_metadata(service)
+    assert str(missing.resource_id) in await _read_metadata(repository_database)
     reloaded = RepositoryService(
         repository_directory_path=service.repository_directory_path,
         repository_database=repository_database,
         repository_name=service.repository_name,
     )
     await reloaded.load_repository_metadata()
-    assert set(await _read_metadata(reloaded)) == {str(survivor.resource_id)}
+    assert set(await _read_metadata(repository_database)) == {str(survivor.resource_id)}
     restored = reloaded.get_resource_by_resource_id(survivor.resource_id)
     assert restored.path.read_text() == "survivor"
 
@@ -367,9 +386,9 @@ async def test_reconcile_delete_failure_keeps_survivors_and_retries(
         await reloaded.load_repository_metadata()
     assert len(reloaded.get_all_resources()) == 1
     assert reloaded.get_resource_by_resource_id(survivor.resource_id).path.exists()
-    assert str(missing.resource_id) in await _read_metadata(reloaded)
+    assert str(missing.resource_id) in await _read_metadata(repository_database)
     await reloaded.load_repository_metadata()
-    assert set(await _read_metadata(reloaded)) == {str(survivor.resource_id)}
+    assert set(await _read_metadata(repository_database)) == {str(survivor.resource_id)}
 
 
 async def test_repeated_load_replaces_previous_index(
@@ -382,15 +401,15 @@ async def test_repeated_load_replaces_previous_index(
     await service.load_repository_metadata()
     assert service.get_all_resources() == []
     assert old.path.exists()
-    assert await _read_metadata(service) == {}
+    assert await _read_metadata(repository_database) == {}
 
 
 async def test_failed_load_preserves_previous_live_index(
-    service: RepositoryService, monkeypatch
+    service: RepositoryService, repository_database: RepositoryDatabase, monkeypatch
 ):
     resource = await service.create_file(content="old")
-    monkeypatch.setattr(service._repository_database, "get_all_resources", _fail_db)
-    with pytest.raises(BaseDatabaseError):
+    monkeypatch.setattr(repository_database, "get_all_resources", _fail_db)
+    with pytest.raises(RepositoryDatabaseError):
         await service.load_repository_metadata()
     assert service.get_all_resources() == [resource]
 
@@ -403,7 +422,7 @@ async def test_missing_record_with_invalid_data_still_fails_validation(
 
     resource = await service.create_file(content="old")
     resource.path.unlink()
-    before = await _read_metadata(service)
+    before = await _read_metadata(repository_database)
     typed = RepositoryService(
         repository_directory_path=service.repository_directory_path,
         repository_database=repository_database,
@@ -412,15 +431,15 @@ async def test_missing_record_with_invalid_data_still_fails_validation(
     )
     with pytest.raises(RepositoryResourceDataSchemaError):
         await typed.load_repository_metadata()
-    assert await _read_metadata(service) == before
+    assert await _read_metadata(repository_database) == before
 
 
 async def test_unreadable_resource_is_not_reconciled_as_missing(
-    service: RepositoryService, monkeypatch
+    service: RepositoryService, repository_database: RepositoryDatabase, monkeypatch
 ):
     resource = await service.create_file(content="old")
     stat = pathlib.Path.stat
-    before = await _read_metadata(service)
+    before = await _read_metadata(repository_database)
 
     def deny_resource_stat(path, *args, **kwargs):
         if path == resource.path:
@@ -431,12 +450,15 @@ async def test_unreadable_resource_is_not_reconciled_as_missing(
     with pytest.raises(RepositoryResourceFileSystemError):
         await service.load_repository_metadata()
     assert service.get_all_resources() == [resource]
-    assert await _read_metadata(service) == before
+    assert await _read_metadata(repository_database) == before
 
 
 @pytest.mark.parametrize("directory", [False, True])
 async def test_occupied_destination_add_does_not_move_retained_bytes(
-    service: RepositoryService, tmp_path: pathlib.Path, directory: bool
+    service: RepositoryService,
+    repository_database: RepositoryDatabase,
+    tmp_path: pathlib.Path,
+    directory: bool,
 ):
     reserved = service.reserve_resource_id()
     destination = service.repository_directory_path / str(reserved)
@@ -454,13 +476,19 @@ async def test_occupied_destination_add_does_not_move_retained_bytes(
     assert _contents(destination, directory) == b"retained"
     assert not missing_source.exists()
     assert service.get_all_resources() == []
-    assert await _read_metadata(service) == {}
-    assert str(reserved) in service._reserved_resource_ids
+    assert await _read_metadata(repository_database) == {}
+    # The reservation is still held: a retry gets as far as the occupied destination.
+    with pytest.raises(ResourceAlreadyExistsError):
+        await add(path=missing_source, resource_id=reserved, copy=False)
 
 
 @pytest.mark.parametrize("directory", [False, True])
 async def test_cancelled_move_during_placement_restores_source_and_reservation(
-    service: RepositoryService, tmp_path: pathlib.Path, monkeypatch, directory: bool
+    service: RepositoryService,
+    repository_database: RepositoryDatabase,
+    tmp_path: pathlib.Path,
+    monkeypatch,
+    directory: bool,
 ):
     source = _source(tmp_path, directory)
     reserved = service.reserve_resource_id()
@@ -490,14 +518,14 @@ async def test_cancelled_move_during_placement_restores_source_and_reservation(
     assert _contents(source, directory) == b"original"
     assert not destination.exists()
     assert service.get_all_resources() == []
-    assert await _read_metadata(service) == {}
+    assert await _read_metadata(repository_database) == {}
     assert (
         await service.create_file(content="retry", resource_id=reserved)
     ).resource_id == reserved
 
 
 async def test_cancelled_create_during_placement_cleans_up_disk_and_reservation(
-    service: RepositoryService, monkeypatch
+    service: RepositoryService, repository_database: RepositoryDatabase, monkeypatch
 ):
     reserved = service.reserve_resource_id()
     destination = service.repository_directory_path / str(reserved)
@@ -523,19 +551,22 @@ async def test_cancelled_create_during_placement_cleans_up_disk_and_reservation(
 
     assert not destination.exists()
     assert service.get_all_resources() == []
-    assert await _read_metadata(service) == {}
+    assert await _read_metadata(repository_database) == {}
     assert (
         await service.create_file(content="retry", resource_id=reserved)
     ).resource_id == reserved
 
 
 async def test_cancelled_move_during_sql_persistence_undoes_db_and_disk(
-    service: RepositoryService, tmp_path: pathlib.Path, monkeypatch
+    service: RepositoryService,
+    repository_database: RepositoryDatabase,
+    tmp_path: pathlib.Path,
+    monkeypatch,
 ):
     source = _source(tmp_path, directory=False)
     reserved = service.reserve_resource_id()
     destination = service.repository_directory_path / str(reserved)
-    original_create_resource = service._repository_database.create_resource
+    original_create_resource = repository_database.create_resource
 
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -545,9 +576,7 @@ async def test_cancelled_move_during_sql_persistence_undoes_db_and_disk(
         await release.wait()
         return await original_create_resource(*args, **kwargs)
 
-    monkeypatch.setattr(
-        service._repository_database, "create_resource", slow_create_resource
-    )
+    monkeypatch.setattr(repository_database, "create_resource", slow_create_resource)
     task = asyncio.create_task(
         service.add_file(path=source, resource_id=reserved, copy=False)
     )
@@ -562,16 +591,18 @@ async def test_cancelled_move_during_sql_persistence_undoes_db_and_disk(
     assert source.read_bytes() == b"original"
     assert not destination.exists()
     assert service.get_all_resources() == []
-    assert await _read_metadata(service) == {}
-    assert str(reserved) in service._reserved_resource_ids
+    assert await _read_metadata(repository_database) == {}
+    # The reservation is still held, so the move can be retried with it.
+    moved = await service.add_file(path=source, resource_id=reserved, copy=False)
+    assert moved.resource_id == reserved
 
 
 async def test_cancelled_create_retains_consistent_resource_when_sql_undo_fails(
-    service: RepositoryService, monkeypatch
+    service: RepositoryService, repository_database: RepositoryDatabase, monkeypatch
 ):
     reserved = service.reserve_resource_id()
     destination = service.repository_directory_path / str(reserved)
-    original_create_resource = service._repository_database.create_resource
+    original_create_resource = repository_database.create_resource
 
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -581,12 +612,8 @@ async def test_cancelled_create_retains_consistent_resource_when_sql_undo_fails(
         await release.wait()
         return await original_create_resource(*args, **kwargs)
 
-    monkeypatch.setattr(
-        service._repository_database, "create_resource", slow_create_resource
-    )
-    monkeypatch.setattr(
-        service._repository_database, "delete_resource_by_resource_id", _fail_db
-    )
+    monkeypatch.setattr(repository_database, "create_resource", slow_create_resource)
+    monkeypatch.setattr(repository_database, "delete_resource_by_resource_id", _fail_db)
     task = asyncio.create_task(
         service.create_file(content="persisted", resource_id=reserved)
     )
@@ -599,13 +626,15 @@ async def test_cancelled_create_retains_consistent_resource_when_sql_undo_fails(
         await task
 
     assert destination.read_text() == "persisted"
-    assert str(reserved) in await _read_metadata(service)
+    assert str(reserved) in await _read_metadata(repository_database)
     assert service.get_resource_by_resource_id(reserved).path == destination
-    assert str(reserved) not in service._reserved_resource_ids
+    # The reservation was consumed by the retained resource.
+    with pytest.raises(ResourceIDReservationNotFoundError):
+        await service.create_file(content="again", resource_id=reserved)
 
 
 async def test_cancelled_delete_during_disk_removal_still_deregisters_memory_and_sql(
-    service: RepositoryService, monkeypatch
+    service: RepositoryService, repository_database: RepositoryDatabase, monkeypatch
 ):
     resource = await service.create_file(content="to-delete")
     original_delete = RepositoryFile.delete
@@ -632,4 +661,4 @@ async def test_cancelled_delete_during_disk_removal_still_deregisters_memory_and
 
     assert not resource.path.exists()
     assert service.get_all_resources() == []
-    assert await _read_metadata(service) == {}
+    assert await _read_metadata(repository_database) == {}

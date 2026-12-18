@@ -1,3 +1,4 @@
+import functools
 import pathlib
 import types
 import uuid
@@ -13,7 +14,13 @@ from consortium.framework._core.extensions import (
     ExtensionMetadataModel,
     ExtensionServicesMixin,
 )
-from consortium.framework._core.framework_exceptions.plugins_framework_exceptions import (
+from consortium.framework._core.runnables import (
+    RunnableLifeCycle,
+    RunnableLifeCycleExceptions,
+    RunnableLifeCyclePhase,
+)
+from consortium.framework._core.utils import resolve_extension_filepath
+from consortium.framework.framework_exceptions.plugins_framework_exceptions import (
     PluginAlreadyRunningError,
     PluginFatalError,
     PluginNotRunningError,
@@ -21,19 +28,10 @@ from consortium.framework._core.framework_exceptions.plugins_framework_exception
     PluginStartError,
     PluginStopError,
 )
-from consortium.framework._core.runnables import (
-    RunnableLifeCycle,
-    RunnableLifeCycleExceptions,
-    RunnableLifeCyclePhase,
-)
-from consortium.framework._core.utils import resolve_extension_filepath
 from consortium.server.models.logging_models import LoggerType
 
 if TYPE_CHECKING:
     from consortium.server.services.plugin_app_service import PluginAppService
-    from consortium.server.services.plugin_database_service import (
-        PluginDatabaseService,
-    )
 
 
 class _PluginMetadataModel(ExtensionMetadataModel):
@@ -73,9 +71,6 @@ class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, RunnableLifeCycle):
             plugin's system logger.
     """
 
-    _app_service = None
-    _database_service = None
-
     _extension_metadata_model = _PluginMetadataModel
     # Raise plugin errors directly from the shared lifecycle instead of raising generic
     # runnable errors and remapping them here, which would format the message twice.
@@ -103,26 +98,16 @@ class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, RunnableLifeCycle):
         )
         super().__init__()
 
-    @property
+    # Cached so `auth.get_current_user` is the same callable on every access: FastAPI
+    # dedupes dependencies and matches `dependency_overrides` by the callable.
+    @functools.cached_property
     def app_service(self) -> PluginAppService:
-        """This plugin's facade for registering HTTP routers, mounts, and auth helpers."""
-        if self._app_service is None:
-            raise RuntimeError(
-                f"App service has not been bound to {self!r}. Plugins must be loaded "
-                "or registered through the server before accessing `.app_service`."
-            )
-        return self._app_service
+        """This plugin's facade for registering HTTP routers, mounts, and auth helpers.
 
-    @property
-    def database(self) -> PluginDatabaseService:
-        """This plugin's namespaced, persistent key/value store."""
-        if self._database_service is None:
-            raise RuntimeError(
-                f"Database service has not been bound to {self!r}. Plugins must be "
-                "loaded or registered through the server before accessing "
-                "`.database`."
-            )
-        return self._database_service
+        The same facade is returned on every access, so its `auth` dependencies can be
+        used in several places and overridden in `dependency_overrides`.
+        """
+        return self.services.app_service.for_plugin(plugin=self)
 
     def __init_subclass__(cls, **kwargs):
         cls.root_directory = pathlib.Path(

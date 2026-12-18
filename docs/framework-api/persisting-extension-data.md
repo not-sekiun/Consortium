@@ -1,0 +1,53 @@
+# Persisting Extension Data
+
+Every extension (listener profiles, agent profiles, plugins and event hooks) has a
+persistent JSON key/value store at `self.services.database`, an
+`ExtensionDatabaseService`. The server scopes it to a namespace fixed to the extension's
+[label](framework-api-overview.md#label), so an extension can only read and modify its
+own entries. Stored data persists across server restarts and extension unloads.
+
+The objects an extension creates share its namespace, so they all see the same data:
+
+| Extension      | Objects with `self.services.database`                                          |
+|----------------|--------------------------------------------------------------------------------|
+| Listener       | The listener template, its listener type and every listener created from it    |
+| Agent          | The agent template, its agent type, every agent generator and build step, and every capability the agent type runs |
+| Plugin         | The plugin                                                                     |
+| Event hook     | The event hook                                                                 |
+
+A capability always runs with the namespace of the agent profile that defines its agent
+type, even when another profile names that agent type by reference.
+
+## Collections, keys and values
+
+Data is stored as JSON-serializable values organized into named **collections** of
+key/value entries:
+
+| Method / Property | Description |
+|---|---|
+| `database.namespace` | Read-only namespace string (the extension's `label`) |
+| `await database.put(collection, key, value)` | Store or replace a JSON-serializable value |
+| `await database.get(collection, key, default=None)` | Return the stored value, or `default` if absent |
+| `await database.delete(collection, key)` | Delete an entry; returns `True` if it existed |
+| `await database.get_all(collection, key_prefix=None)` | Return all entries in a collection ordered by key, optionally filtered by `key_prefix` |
+| `await database.list_collections()` | Return the names of this extension's non-empty collections |
+| `await database.clear_collection(collection)` | Delete all entries in a collection; returns the count deleted |
+
+```python
+async def on_started(self) -> None:
+    database = self.services.database
+    count = await database.get("metrics", "runs", default=0)
+    await database.put("metrics", "runs", count + 1)
+```
+
+Collection names and keys must be non-empty strings of at most 255 characters
+(`ExtensionStoreInvalidIdentifierError`), and values must be JSON-serializable
+(`ExtensionStoreValueNotSerializableError`). Database availability and execution errors
+raise `DatabaseNotStartedError` or `DatabaseOperationError`.
+
+## The raw engine
+
+For advanced cases, `self.services.database.engine` exposes the raw SQLAlchemy
+`AsyncEngine`. Using it bypasses namespacing and isolation completely. Prefer the
+collection methods above, and if you create custom tables, prefix their names with your
+extension's `label` and manage their migrations and cleanup yourself.

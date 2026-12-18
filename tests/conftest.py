@@ -2,7 +2,7 @@ import pytest
 from argon2 import PasswordHasher
 
 from consortium.server import passwords
-from consortium.server.services.extensions_service import ExtensionsService
+from consortium.server.services.extensions.extensions_service import ExtensionsService
 
 _PERSISTENCE_PLUGIN_LABEL = "consortium.plugins.persistence_plugin"
 

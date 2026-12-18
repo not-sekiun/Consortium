@@ -2,8 +2,6 @@ import asyncio
 from argparse import ArgumentParser
 
 import pytest
-from prompt_toolkit.completion import CompleteEvent
-from prompt_toolkit.document import Document
 
 from consortium.api.models.agent_generator_models import AgentGeneratorModel
 from consortium.api.models.agent_models import AgentModel
@@ -33,6 +31,7 @@ from consortium.client.models.interpreter_signal_models import (
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
+from tests.client_tests.completions import completions_for
 from tests.client_tests.conftest import connect_session, eventually, running
 from tests.client_tests.wire_payloads import wire_model, wire_payload
 
@@ -100,15 +99,6 @@ def _build_interpreter(interpreter_type, session, agent=_AGENT):
     return interpreter_type(client_session=session, repl_state=ReplState(), **extra)
 
 
-async def _completions_for(interpreter, text: str) -> set[str]:
-    return {
-        completion.text
-        async for completion in interpreter.completer.get_completions_async(
-            Document(text), CompleteEvent()
-        )
-    }
-
-
 def _fetches(fake_server, path: str) -> int:
     return fake_server.calls("GET", path)
 
@@ -137,7 +127,7 @@ async def test_completion_fetch_failures_do_not_block_entry_or_crash_completion(
         assert _fetches(fake_server, failing_path) == 0
         assert "Try later" not in capsys.readouterr().out
 
-        assert await _completions_for(interpreter, prompt_prefix) == set()
+        assert await completions_for(interpreter, prompt_prefix) == set()
         assert "Try later" in capsys.readouterr().out
 
     assert isinstance(outcome.signal, ExitClientSignal)
@@ -163,7 +153,7 @@ async def test_slow_on_demand_completion_is_cancelled_by_disconnect_not_by_leavi
     interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
 
     async with running(interpreter):
-        completion = asyncio.create_task(_completions_for(interpreter, "asset info "))
+        completion = asyncio.create_task(completions_for(interpreter, "asset info "))
         await asyncio.wait_for(fetching.wait(), 5)
 
     # Leaving an interpreter keeps the session's shared fetch alive.
@@ -197,7 +187,7 @@ async def test_agent_completions_follow_registration_deregistration_and_deletion
             expected = set(agents)
 
             async def caught_up(expected=expected):
-                return await _completions_for(interpreter, "info ") == expected
+                return await completions_for(interpreter, "info ") == expected
 
             await eventually(caught_up)
 
@@ -227,7 +217,7 @@ async def test_completions_survive_navigation_and_a_failed_reload(session, fake_
 
     first = HomeInterpreter(client_session=session, repl_state=ReplState())
     async with running(first):
-        assert await _completions_for(first, "asset info ") == {_OTHER_ASSET_ID}
+        assert await completions_for(first, "asset info ") == {_OTHER_ASSET_ID}
 
     fake_server.fail("GET", "/assets/all", 503, "UNAVAILABLE", "Try later")
     fake_server.sockets_of("operator")[0].push_event("ASSET_CREATED")
@@ -236,7 +226,7 @@ async def test_completions_survive_navigation_and_a_failed_reload(session, fake_
     async with running(second):
 
         async def reload_attempted():
-            completions = await _completions_for(second, "asset info ")
+            completions = await completions_for(second, "asset info ")
             return completions if _fetches(fake_server, "/assets/all") == 2 else None
 
         # The failed reload keeps the last good snapshot.
@@ -251,17 +241,17 @@ async def test_switching_interpreters_reuses_cached_completions(session, fake_se
 
     agents_first = _build_interpreter(AgentsInterpreter, session)
     async with running(agents_first):
-        assert await _completions_for(agents_first, "interact ") == {"agent-1"}
-        assert await _completions_for(agents_first, "asset info ") == {_ASSET_ID}
+        assert await completions_for(agents_first, "interact ") == {"agent-1"}
+        assert await completions_for(agents_first, "asset info ") == {_ASSET_ID}
 
     interact = _build_interpreter(InteractAgentInterpreter, session)
     async with running(interact):
-        assert await _completions_for(interact, "info ") == {"agent-1"}
-        assert await _completions_for(interact, "asset info ") == {_ASSET_ID}
+        assert await completions_for(interact, "info ") == {"agent-1"}
+        assert await completions_for(interact, "asset info ") == {_ASSET_ID}
 
     agents_second = _build_interpreter(AgentsInterpreter, session)
     async with running(agents_second):
-        assert await _completions_for(agents_second, "interact ") == {"agent-1"}
+        assert await completions_for(agents_second, "interact ") == {"agent-1"}
 
     # Each AgentsInterpreter entry lists agents; completions fetched them only once.
     assert _fetches(fake_server, "/agents/all") == 3
@@ -299,7 +289,7 @@ async def test_command_registered_while_running_resolves_live_completion_data(
         interpreter.register_command(InspectAgentCommand)
         assert _fetches(fake_server, "/agents/all") == 0
 
-        assert await _completions_for(interpreter, "inspect_agent ") == {"agent-1"}
+        assert await completions_for(interpreter, "inspect_agent ") == {"agent-1"}
         assert _fetches(fake_server, "/agents/all") == 1
 
         fake_server.respond(
@@ -310,7 +300,7 @@ async def test_command_registered_while_running_resolves_live_completion_data(
         fake_server.sockets_of("operator")[0].push_event("AGENT_REGISTERED")
 
         async def caught_up():
-            completions = await _completions_for(interpreter, "inspect_agent ")
+            completions = await completions_for(interpreter, "inspect_agent ")
             return completions == {"agent-1", "agent-2"}
 
         await eventually(caught_up)
@@ -321,20 +311,20 @@ async def test_session_and_template_option_completions_resolve_dynamically(
 ):
     use_listener = _build_interpreter(UseListenerTemplateInterpreter, session)
     async with running(use_listener):
-        assert await _completions_for(use_listener, "set ") == {"port"}
-        assert await _completions_for(use_listener, "session info ") == {
+        assert await completions_for(use_listener, "set ") == {"port"}
+        assert await completions_for(use_listener, "session info ") == {
             str(session.client_session_id)
         }
 
         other = await connect_session(client_sessions, "other")
-        assert await _completions_for(use_listener, "session info ") == {
+        assert await completions_for(use_listener, "session info ") == {
             str(session.client_session_id),
             str(other.client_session_id),
         }
 
     use_agent = _build_interpreter(UseAgentTemplateInterpreter, session)
     async with running(use_agent):
-        assert await _completions_for(use_agent, "set ") == {"sleep"}
+        assert await completions_for(use_agent, "set ") == {"sleep"}
 
 
 async def test_interact_agent_interpreter_resolves_capabilities_and_store_on_demand(
@@ -356,10 +346,10 @@ async def test_interact_agent_interpreter_resolves_capabilities_and_store_on_dem
     interpreter = _build_interpreter(InteractAgentInterpreter, session, agent=agent)
 
     async with running(interpreter):
-        assert "whoami" in await _completions_for(interpreter, "")
+        assert "whoami" in await completions_for(interpreter, "")
         assert _fetches(fake_server, "/assets/all") == 0
 
-        assert await _completions_for(interpreter, "asset info ") == {_ASSET_ID}
+        assert await completions_for(interpreter, "asset info ") == {_ASSET_ID}
         assert _fetches(fake_server, "/assets/all") == 1
 
 
@@ -380,11 +370,11 @@ async def test_home_interpreter_completes_user_and_user_account_ids_on_demand(
         assert _fetches(fake_server, "/users/all") == 0
         assert _fetches(fake_server, "/user-accounts/all") == 0
 
-        assert await _completions_for(interpreter, "user info ") == {_USER_ID}
-        assert await _completions_for(interpreter, "user_account update ") == {
+        assert await completions_for(interpreter, "user info ") == {_USER_ID}
+        assert await completions_for(interpreter, "user_account update ") == {
             _USER_ACCOUNT_ID
         }
-        assert await _completions_for(interpreter, "server ") == {"config", "release"}
+        assert await completions_for(interpreter, "server ") == {"config", "release"}
 
 
 @pytest.mark.parametrize("shows_listing", [True, False])

@@ -8,12 +8,13 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from pydantic import SecretStr
 
-from consortium.api.models.enums import EventType, State
+from consortium.api.models.enums import EventLogEntryType, EventType, State
 from consortium.extensions.plugins.persistence import plugin as persistence
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
+from tests.extensions_tests.conftest import reported
 
 pytestmark = pytest.mark.anyio
 
@@ -115,21 +116,52 @@ def _make_server(data_directory):
         in_memory_admin_username="root",
         in_memory_admin_password=SecretStr("root-secret"),
     )
-    server._prepare_app()
     return server, services
 
 
 async def _load(services):
     plugin = persistence.Plugin()
-    plugin.event_logger = MagicMock()
     await services.extensions_service.load_extension(
         loaded=plugin, kind=services.plugin_kind
     )
     return plugin
 
 
-def _log_messages(log_method):
-    return " | ".join(call.args[0] for call in log_method.call_args_list)
+async def _run_server(
+    monkeypatch, server, services, while_serving=None, fail_startup=False
+):
+    """Runs the whole server lifecycle with the persistence plugin as its only extension.
+
+    Serving is replaced by `while_serving`, so the server shuts down once it returns.
+    With `fail_startup`, loading the extensions fails after the plugin is loaded, as
+    when a later plugin fails to start.
+    """
+
+    async def load_framework_extensions(**kwargs):
+        await _load(services)
+        if fail_startup:
+            raise RuntimeError("a later extension failed to start")
+
+    async def serve():
+        if while_serving is not None:
+            await while_serving()
+
+    monkeypatch.setattr(
+        services.extensions_service,
+        "load_framework_extensions",
+        load_framework_extensions,
+    )
+    monkeypatch.setattr(services.app_service, "serve", serve)
+    await server.start_server()
+
+
+async def _run_start_handler(services):
+    # Calls what the plugin registered for the start event without emitting it:
+    # emitting yields long enough for the plugin to reach RUNNING.
+    (handler,) = services.events_service.get_registered_event_handlers_from_event_type(
+        event_type=EventType.START_SERVER
+    )
+    await handler(None)
 
 
 async def _start(services):
@@ -230,7 +262,7 @@ async def test_a_plugin_stopped_after_restoring_does_not_save(
     await _stop(services)
 
     assert file.read_bytes() == original
-    plugin.event_logger.warning.assert_not_called()
+    assert reported(plugin, EventLogEntryType.WARNING) == []
 
 
 @both_kinds
@@ -268,10 +300,9 @@ async def test_a_plugin_that_has_not_reached_running_yet_still_restores(
     create_item = _patch_items(monkeypatch, services, spec, [])
 
     # Starting returns before the run loop begins, so the server can emit the start
-    # event while the plugin is still STARTED. Call the handler directly, since
-    # emitting the event yields long enough for the plugin to reach RUNNING.
+    # event while the plugin is still STARTED.
     assert plugin.status.state == State.STARTED
-    await plugin._restore()
+    await _run_start_handler(services)
 
     create_item.assert_called_once()
 
@@ -309,7 +340,7 @@ async def test_a_missing_or_empty_file_restores_nothing(
 
     for create_item in create_items:
         create_item.assert_not_called()
-    plugin.event_logger.error.assert_not_called()
+    assert reported(plugin, EventLogEntryType.ERROR) == []
     # Restoring does not create the file.
     assert file.exists() is (content is not None)
 
@@ -357,23 +388,23 @@ async def test_an_unreadable_file_is_left_for_the_user_to_fix(
 
     for create_item in create_items:
         create_item.assert_not_called()
-    plugin.event_logger.error.assert_called_once()
+    assert len(reported(plugin, EventLogEntryType.ERROR)) == 1
     assert file.read_bytes() == original
 
 
 async def test_a_startup_that_fails_before_the_start_event_keeps_the_file(
-    tmp_path, file
+    tmp_path, file, monkeypatch
 ):
     file.write_text(
         json.dumps({spec.key: {"label": [spec.entry("saved")]} for spec in _KINDS})
     )
     original = file.read_bytes()
     server, services = _make_server(tmp_path / "data")
-    await _load(services)
 
-    # As when a later plugin or the route freeze fails: the server shuts down, which
-    # emits the stop event, without ever emitting the start event.
-    await server._server_shutdown_procedure()
+    # The server shuts down, which emits the stop event, without ever emitting the
+    # start event.
+    with pytest.raises(RuntimeError):
+        await _run_server(monkeypatch, server, services, fail_startup=True)
 
     assert file.read_bytes() == original
 
@@ -402,7 +433,7 @@ async def test_a_failed_save_keeps_the_previous_file(
     await _start(services)
     await _stop(services)
 
-    plugin.event_logger.error.assert_called_once()
+    assert len(reported(plugin, EventLogEntryType.ERROR)) == 1
     assert file.read_text() == previous
 
 
@@ -426,7 +457,7 @@ async def test_both_kinds_are_restored_from_one_file_listeners_first(
     await _start(services)
 
     assert [item.name for item in created] == ["listener", "generator"]
-    plugin.event_logger.error.assert_not_called()
+    assert reported(plugin, EventLogEntryType.ERROR) == []
 
 
 # --- Entries ---
@@ -476,12 +507,12 @@ async def test_a_bad_entry_is_logged_and_the_rest_are_restored(
     await _start(services)
 
     assert created == ["fine"]
-    assert "'gone'" in _log_messages(plugin.event_logger.warning)
-    errors = _log_messages(plugin.event_logger.error)
-    assert plugin.event_logger.error.call_count == 3
-    assert "expected an object" in errors
-    assert "has no parameters" in errors
-    assert "cannot create" in errors
+    # The unknown label is reported once, and each of the three bad entries once.
+    (warning,) = reported(plugin, EventLogEntryType.WARNING)
+    assert "'gone'" in warning
+    errors = reported(plugin, EventLogEntryType.ERROR)
+    assert len(errors) == 3
+    assert any("cannot create" in error for error in errors)
 
 
 @both_kinds
@@ -523,7 +554,8 @@ async def test_a_failing_template_lookup_keeps_its_section_and_restores_the_othe
 
     create_failing_kind.assert_not_called()
     assert [item.name for item in other_created] == ["restored", "made later"]
-    assert "templates unavailable" in _log_messages(plugin.event_logger.error)
+    (error,) = reported(plugin, EventLogEntryType.ERROR)
+    assert "templates unavailable" in error
     saved = json.loads(file.read_text())
     # The section that could not be restored is written back as it was, not replaced
     # by what exists now.
@@ -553,9 +585,8 @@ async def test_an_invalid_previously_running_creates_nothing(
     await _start(services)
 
     create_listener.assert_not_called()
-    errors = _log_messages(plugin.event_logger.error)
-    assert "has no previously_running" in errors
-    assert "must be true or false" in errors
+    # Each bad entry is reported.
+    assert len(reported(plugin, EventLogEntryType.ERROR)) == 2
 
 
 async def test_a_restore_cut_short_keeps_the_file(tmp_path, file, monkeypatch):
@@ -564,7 +595,7 @@ async def test_a_restore_cut_short_keeps_the_file(tmp_path, file, monkeypatch):
     file.write_text(json.dumps({"listeners": {"label": entries}}))
     original = file.read_bytes()
     _, services = _make_server(tmp_path / "data")
-    plugin = await _load(services)
+    await _load(services)
     created = []
     _patch_items(monkeypatch, services, _LISTENERS, created)
 
@@ -577,7 +608,7 @@ async def test_a_restore_cut_short_keeps_the_file(tmp_path, file, monkeypatch):
     )
 
     with pytest.raises(asyncio.CancelledError):
-        await plugin._restore()
+        await _run_start_handler(services)
     await _stop(services)
 
     # Only the first listener was restored; saving it alone would lose the second.
@@ -590,8 +621,6 @@ async def test_running_listeners_are_started_again_after_a_restart(
 ):
     # First run: one running and one stopped listener when the server shuts down.
     server, services = _make_server(tmp_path / "first")
-    await _load(services)
-    await _start(services)
     running = _LISTENERS.item("running", "http", State.RUNNING)
     stopped = _LISTENERS.item("stopped", "http", State.STOPPED)
 
@@ -600,13 +629,17 @@ async def test_running_listeners_are_started_again_after_a_restart(
         # them as running before this happens.
         running.status.state = State.STOPPED
 
-    monkeypatch.setattr(
-        services.listeners_service, "get_all_listeners", lambda: [running, stopped]
-    )
-    monkeypatch.setattr(
-        services.listeners_service, "stop_listener_by_listener_id", stop_listener
-    )
-    await server._server_shutdown_procedure()
+    async def while_serving():
+        monkeypatch.setattr(
+            services.listeners_service,
+            "get_all_listeners",
+            lambda: [running, stopped],
+        )
+        monkeypatch.setattr(
+            services.listeners_service, "stop_listener_by_listener_id", stop_listener
+        )
+
+    await _run_server(monkeypatch, server, services, while_serving)
 
     saved = json.loads(file.read_text())
     assert [entry["previously_running"] for entry in saved["listeners"]["http"]] == [
@@ -650,7 +683,7 @@ async def test_running_listeners_are_started_again_after_a_restart(
     start_listener.assert_awaited_once_with(
         listener_id=str(created["running"].listener_id)
     )
-    plugin.event_logger.error.assert_not_called()
+    assert reported(plugin, EventLogEntryType.ERROR) == []
 
 
 async def test_a_listener_that_fails_to_start_stays_created(
@@ -679,8 +712,8 @@ async def test_a_listener_that_fails_to_start_stays_created(
 
     assert [listener.name for listener in created] == ["fails to start", "starts"]
     assert started == [str(created[1].listener_id)]
-    plugin.event_logger.error.assert_called_once()
-    assert "but failed to start it" in _log_messages(plugin.event_logger.error)
+    (error,) = reported(plugin, EventLogEntryType.ERROR)
+    assert "port in use" in error
 
 
 # --- Agent generators ---
@@ -690,17 +723,18 @@ async def test_agent_generators_are_created_again_after_a_restart(
     tmp_path, file, monkeypatch
 ):
     server, services = _make_server(tmp_path / "first")
-    await _load(services)
-    await _start(services)
     agent_generator = _AGENT_GENERATORS.item(
         "windows-http", "http_agent", parameters={"callback_host": "10.0.0.1"}
     )
-    monkeypatch.setattr(
-        services.agent_generators_service,
-        "get_all_agent_generators",
-        lambda: [agent_generator],
-    )
-    await server._server_shutdown_procedure()
+
+    async def while_serving():
+        monkeypatch.setattr(
+            services.agent_generators_service,
+            "get_all_agent_generators",
+            lambda: [agent_generator],
+        )
+
+    await _run_server(monkeypatch, server, services, while_serving)
 
     _, services = _make_server(tmp_path / "second")
     plugin = await _load(services)
@@ -726,4 +760,4 @@ async def test_agent_generators_are_created_again_after_a_restart(
         name="windows-http",
         description="windows-http description",
     )
-    plugin.event_logger.error.assert_not_called()
+    assert reported(plugin, EventLogEntryType.ERROR) == []

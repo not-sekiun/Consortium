@@ -53,7 +53,7 @@ class DatabaseService:
 
     The database is created and seeded by `start` and released by `stop`, which the
     server calls during its startup and shutdown procedures. Stores built on the
-    database, such as the plugin store, live in their own services and use
+    database, such as the extension store, live in their own services and use
     `session_factory`.
     """
 
@@ -97,8 +97,8 @@ class DatabaseService:
     def engine(self) -> AsyncEngine:
         """The underlying SQLAlchemy engine.
 
-        This is an unmanaged escape hatch for advanced use. The plugin store is the
-        supported way for plugins to persist data. Anything created directly through
+        This is an unmanaged escape hatch for advanced use. The extension store is the
+        supported way for extensions to persist data. Anything created directly through
         the engine is the caller's responsibility to name safely, migrate, and clean
         up, and must not interfere with the server's own tables.
 

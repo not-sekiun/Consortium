@@ -6,7 +6,7 @@ from consortium.api.models.enums import UserPermissions
 from consortium.api.models.request_body_models import (
     UpdateAgentGeneratorRequestBodyModel,
 )
-from consortium.framework._core.framework_exceptions import (
+from consortium.framework.framework_exceptions import (
     agent_generators_framework_exceptions,
 )
 from consortium.server.exceptions.api_exceptions import (
@@ -72,7 +72,7 @@ _invalid_uuid_error = InvalidUUIDError(
     "/all",
     dependencies=[requires(UserPermissions.READ_ALL_AGENT_GENERATORS)],
     responses={
-        200: {"model": AgentGeneratorModel},
+        200: {"model": list[AgentGeneratorModel]},
     },
     summary="Get All Agent Generators",
     description="List all agent generators without event log entries.",
