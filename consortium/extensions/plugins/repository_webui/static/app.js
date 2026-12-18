@@ -4,6 +4,11 @@
   const API_BASE = "/repository/api";
   const CORE_API = "/api";
   const ARCHIVE_RE = /\.(zip|tar|tar\.gz|tgz|tar\.bz2|tbz2|tar\.xz|txz)$/i;
+  // Image, PDF, audio and video previews fetch the whole file into a Blob (the API
+  // token travels in a header, which a plain media src cannot send). Above this size
+  // the preview asks before fetching and thumbnails are not loaded at all.
+  const LARGE_PREVIEW_BYTES = 50 * 1024 * 1024;
+  const BLOB_PREVIEW_MODES = new Set(["image", "pdf", "video", "audio"]);
 
   const REPO_META = {
     assets: {
@@ -1092,6 +1097,7 @@
   }
 
   async function loadThumbnailInto(item, container, extBadge = "") {
+    if (item.size > LARGE_PREVIEW_BYTES) return;
     const key = itemKey(item);
     let url = state.thumbCache.get(key);
     if (!url) {
@@ -2100,6 +2106,12 @@
       csvSortCol: -1,
       csvSortAsc: true,
       csvFilter: "",
+      largeFileConfirmed: false,
+      abortController: new AbortController(),
+      blobPromise: null,
+      renderId: 0,
+      memberViewId: 0,
+      memberBlobUrl: null,
     };
 
     const cat = item.file_info?.category || "binary";
@@ -2115,7 +2127,16 @@
     await renderPreviewMode();
   }
 
+  function revokeMemberBlobUrl(p) {
+    if (p.memberBlobUrl) {
+      URL.revokeObjectURL(p.memberBlobUrl);
+      p.memberBlobUrl = null;
+    }
+  }
+
   function cleanupPreviewResources() {
+    state.preview?.abortController.abort();
+    if (state.preview) revokeMemberBlobUrl(state.preview);
     if (state.preview?.blobUrl) {
       URL.revokeObjectURL(state.preview.blobUrl);
       state.preview.blobUrl = null;
@@ -2168,38 +2189,87 @@
     }
   }
 
-  async function ensurePreviewBlobUrl(mimeOverride = null) {
-    if (state.preview.blobUrl) return state.preview.blobUrl;
-    const resp = await apiFetch(contentUrlForItem(state.preview.item, false));
+  // Preview fetches use the preview's AbortController, which closing the preview or
+  // opening another file aborts. Every renderPreviewMode() call bumps p.renderId, and
+  // a fetch records the id when it starts, so a result (or failure) that arrives after
+  // a newer render began throws StalePreviewError instead of drawing over it. Renderers
+  // must start their first fetch before any other await so the id they record is theirs.
+  class StalePreviewError extends Error {}
+
+  function assertPreviewCurrent(p, renderId) {
+    if (state.preview !== p || p.renderId !== renderId) throw new StalePreviewError();
+  }
+
+  function isCancelledPreview(err) {
+    return err instanceof StalePreviewError || err.name === "AbortError";
+  }
+
+  async function fetchPreviewBlobUrl(p, mimeOverride) {
+    const resp = await apiFetch(contentUrlForItem(p.item, false), { signal: p.abortController.signal });
     if (!resp.ok) throw new Error(`Failed to fetch content (${resp.status})`);
     let blob = await resp.blob();
     if (mimeOverride && blob.type !== mimeOverride) {
       blob = new Blob([blob], { type: mimeOverride });
     }
-    state.preview.blobUrl = URL.createObjectURL(blob);
-    return state.preview.blobUrl;
+    p.blobUrl = URL.createObjectURL(blob);
+    return p.blobUrl;
+  }
+
+  async function ensurePreviewBlobUrl(mimeOverride = null) {
+    const p = state.preview;
+    const renderId = p.renderId;
+    // Switching modes while a download is in flight reuses it instead of starting
+    // a second full download of the same file.
+    if (!p.blobPromise) {
+      p.blobPromise = fetchPreviewBlobUrl(p, mimeOverride).catch((err) => {
+        p.blobPromise = null;
+        throw err;
+      });
+    }
+    const url = await p.blobPromise;
+    assertPreviewCurrent(p, renderId);
+    return url;
   }
 
   async function ensurePreviewText() {
-    if (state.preview.textCache) return state.preview.textCache;
-    const item = state.preview.item;
+    const p = state.preview;
+    const renderId = p.renderId;
+    if (p.textCache) return p.textCache;
+    const item = p.item;
     const params = new URLSearchParams();
     if (item._isSubEntry && item.rel_path) params.set("subpath", item.rel_path);
     const qs = params.toString();
     const data = await apiJson(
-      `${API_BASE}/resources/${item._repo}/${item.resource_id}/preview/text${qs ? `?${qs}` : ""}`
+      `${API_BASE}/resources/${item._repo}/${item.resource_id}/preview/text${qs ? `?${qs}` : ""}`,
+      { signal: p.abortController.signal }
     );
-    state.preview.textCache = data;
+    p.textCache = data;
+    assertPreviewCurrent(p, renderId);
     return data;
   }
 
   async function renderPreviewMode() {
     const p = state.preview;
     if (!p) return;
+    const renderId = ++p.renderId;
     const body = $("preview-body");
     const toolbar = $("preview-toolbar");
     toolbar.innerHTML = "";
     toolbar.classList.add("hidden");
+    if (BLOB_PREVIEW_MODES.has(p.mode) && p.item.size > LARGE_PREVIEW_BYTES && !p.largeFileConfirmed) {
+      body.innerHTML = `
+        <div class="empty-state">
+          <h3>Large file</h3>
+          <p class="muted">This file is ${escapeHtml(formatBytes(p.item.size))}. Previewing it downloads the whole file into the browser first. The Hex tab reads it in small pages instead.</p>
+          <button id="large-preview-load-btn" class="btn btn-sm btn-secondary">Load preview (${escapeHtml(formatBytes(p.item.size))})</button>
+        </div>`;
+      body.querySelector("#large-preview-load-btn").addEventListener("click", () => {
+        p.largeFileConfirmed = true;
+        renderPreviewMode();
+      });
+      return;
+    }
+
     body.innerHTML = `<div class="empty-state"><div class="spinner"></div><p>Loading preview…</p></div>`;
 
     try {
@@ -2227,6 +2297,7 @@
         await renderStringsPreview(body, toolbar);
       }
     } catch (err) {
+      if (isCancelledPreview(err) || state.preview !== p || p.renderId !== renderId) return;
       body.innerHTML = `<div class="empty-state"><h3>Preview unavailable</h3><p class="muted">${escapeHtml(err.message)}</p></div>`;
     }
   }
@@ -2329,41 +2400,93 @@
     stage.appendChild(caption);
   }
 
+  // Line-based syntax highlighting. Each line is tokenized in one pass over the raw
+  // text and every token is escaped on its own, so a pattern can never match inside
+  // markup an earlier pattern produced. Constructs spanning lines (block comments,
+  // multi-line strings) are only recognized when they open and close on one line.
+  const C_KW = "if else for while do switch case default break continue return goto sizeof typedef struct union enum static const extern volatile void char short int long float double signed unsigned";
+  const JS_KW = "async await break case catch class const continue debugger default delete do else export extends finally for from function if import in instanceof let new of return static super switch this throw try typeof var void while yield true false null undefined";
+  const SYNTAX = {
+    python: { comments: ["#"], kw: "and as assert async await break class continue def del elif else except finally for from global if import in is lambda match case nonlocal not or pass raise return try while with yield None True False self" },
+    javascript: { comments: ["//"], block: true, backtick: true, kw: JS_KW },
+    typescript: { comments: ["//"], block: true, backtick: true, kw: `${JS_KW} interface type enum implements readonly public private protected abstract as declare namespace keyof any unknown never string number boolean` },
+    go: { comments: ["//"], block: true, backtick: true, kw: "break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var nil true false" },
+    rust: { comments: ["//"], block: true, kw: "as async await break const continue crate dyn else enum extern fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait type unsafe use where while true false Some None Ok Err" },
+    c: { comments: ["//"], block: true, kw: `${C_KW} NULL true false` },
+    cpp: { comments: ["//"], block: true, kw: `${C_KW} class namespace template typename public private protected virtual override new delete this try catch throw using auto nullptr true false bool` },
+    csharp: { comments: ["//"], block: true, kw: "abstract as async await base bool break case catch class const continue default delegate do else enum event explicit extern finally for foreach if implicit in interface internal is lock namespace new null object operator out override params private protected public readonly ref return sealed static string struct switch this throw try typeof using var virtual void while true false" },
+    java: { comments: ["//"], block: true, kw: "abstract boolean break byte case catch char class const continue default do double else enum extends final finally float for if implements import instanceof int interface long new package private protected public return short static super switch synchronized this throw throws try void volatile while var record true false null" },
+    php: { comments: ["//", "#"], block: true, kw: "abstract and array as break case catch class const continue declare default do echo else elseif extends final finally fn for foreach function global if implements include interface namespace new or private protected public require return static switch throw trait try use var while true false null" },
+    ruby: { comments: ["#"], kw: "alias and begin break case class def defined do else elsif end ensure for if in module next nil not or redo rescue retry return self super then unless until when while yield true false" },
+    bash: { comments: ["#"], kw: "if then else elif fi for in do done while until case esac function select return exit export local readonly declare unset source echo true false" },
+    powershell: { comments: ["#"], ci: true, kw: "begin break catch class continue data do dynamicparam else elseif end exit filter finally for foreach function if in param process return switch throw trap try until while $true $false $null" },
+    batch: { comments: ["REM ", "rem ", "::"], ci: true, kw: "if else for in do goto call set setlocal endlocal echo exit not exist defined errorlevel" },
+    sql: { comments: ["--"], block: true, ci: true, kw: "select from where join left right inner outer full cross on group by order having limit offset insert into values update set delete create table view index drop alter add column primary key foreign references as and or not null is in between like distinct union all case when then else end exists default" },
+    json: { comments: [], keys: ":", kw: "true false null" },
+    yaml: { comments: ["#"], keys: ": ", kw: "true false null yes no on off" },
+    toml: { comments: ["#"], keys: "=", kw: "true false" },
+    ini: { comments: [";", "#"], keys: "=", kw: "true false" },
+    css: { comments: [], block: true, kw: "important" },
+    dockerfile: { comments: ["#"], ci: true, kw: "from as run cmd label expose env add copy entrypoint volume user workdir arg onbuild stopsignal healthcheck shell" },
+    makefile: { comments: ["#"], kw: "ifeq ifneq ifdef ifndef else endif include define endef export" },
+  };
+  const LITERALS = new Set(["true", "false", "null", "undefined", "None", "True", "False", "nil", "NULL", "nullptr", "$true", "$false", "$null", "yes", "no", "on", "off"]);
+  const syntaxCache = new Map();
+
+  function syntaxFor(lang) {
+    const spec = SYNTAX[lang];
+    if (!spec) return null;
+    if (!syntaxCache.has(lang)) {
+      const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const commentAlts = spec.comments.map((c) => `${escapeRe(c)}.*`);
+      if (spec.block) commentAlts.push("/\\*.*?(?:\\*/|$)");
+      const stringAlts = [`"(?:\\\\.|[^"\\\\])*"`, `'(?:\\\\.|[^'\\\\])*'`];
+      if (spec.backtick) stringAlts.push("`(?:\\\\.|[^`\\\\])*`");
+      const pattern = new RegExp(
+        `(${commentAlts.length ? commentAlts.join("|") : "(?!)"})` +
+          `|(${stringAlts.join("|")})` +
+          `|(\\b(?:0[xX][\\da-fA-F]+|\\d[\\d_]*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\b)` +
+          `|([A-Za-z_$][\\w$]*)`,
+        "g"
+      );
+      const words = spec.kw.split(/\s+/).map((w) => (spec.ci ? w.toLowerCase() : w));
+      syntaxCache.set(lang, { pattern, keywords: new Set(words), ci: Boolean(spec.ci), keys: spec.keys });
+    }
+    return syntaxCache.get(lang);
+  }
+
+  function tokenClass(syntax, rawLine, match) {
+    const [text, comment, string, number, word] = match;
+    const before = rawLine.slice(0, match.index);
+    const after = rawLine.slice(match.index + text.length);
+    // keys ":" is JSON (any following colon), ": " is YAML (colon then whitespace or
+    // end of line, so `http://` is not a key), "=" is TOML/INI (first token on a line).
+    const isKey =
+      (syntax.keys === ":" && /^\s*:/.test(after)) ||
+      (syntax.keys === ": " && /^\s*:(\s|$)/.test(after)) ||
+      (syntax.keys === "=" && /^\s*$/.test(before) && /^\s*=/.test(after));
+    if (comment) return "tok-com";
+    if (string) return isKey ? "tok-key" : "tok-str";
+    if (number) return "tok-num";
+    const normalized = syntax.ci ? word.toLowerCase() : word;
+    if (syntax.keywords.has(normalized)) return LITERALS.has(normalized) ? "tok-lit" : "tok-kw";
+    if (isKey) return "tok-key";
+    if (/^\(/.test(after)) return "tok-fn";
+    return null;
+  }
+
   function highlightLine(rawLine, lang) {
-    let html = escapeHtml(rawLine);
-    if (!lang || lang === "plaintext" || lang === "csv") return html;
-
-    if (lang === "json") {
-      return html
-        .replace(/(&quot;(?:\\.|[^&])*?&quot;)\s*:/g, '<span class="tok-key">$1</span>:')
-        .replace(/:\s*(&quot;(?:\\.|[^&])*?&quot;)/g, ': <span class="tok-str">$1</span>')
-        .replace(/\b(true|false|null)\b/g, '<span class="tok-lit">$1</span>')
-        .replace(/\b(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b/g, '<span class="tok-num">$1</span>');
+    const syntax = syntaxFor(lang);
+    if (!syntax) return escapeHtml(rawLine);
+    let html = "";
+    let last = 0;
+    for (const match of rawLine.matchAll(syntax.pattern)) {
+      const cls = tokenClass(syntax, rawLine, match);
+      html += escapeHtml(rawLine.slice(last, match.index));
+      html += cls ? `<span class="${cls}">${escapeHtml(match[0])}</span>` : escapeHtml(match[0]);
+      last = match.index + match[0].length;
     }
-
-    // Comment lines first
-    if (/^\s*(#|\/\/|--|;)/.test(rawLine)) {
-      return `<span class="tok-com">${html}</span>`;
-    }
-
-    const kwMap = {
-      python: /\b(async|await|def|class|return|import|from|as|if|elif|else|for|while|try|except|finally|with|yield|raise|pass|break|continue|lambda|in|is|not|and|or|None|True|False)\b/g,
-      javascript: /\b(async|await|function|const|let|var|class|return|import|export|from|if|else|for|while|try|catch|finally|throw|new|typeof|switch|case|break|continue|true|false|null|undefined)\b/g,
-      typescript: /\b(async|await|function|const|let|var|class|interface|type|enum|return|import|export|from|if|else|for|while|try|catch|finally|throw|new|as|readonly|public|private|true|false|null|undefined)\b/g,
-      go: /\b(package|import|func|type|struct|interface|return|if|else|for|range|switch|case|go|defer|chan|map|var|const|select|nil|true|false)\b/g,
-      rust: /\b(fn|let|mut|pub|struct|enum|impl|trait|use|mod|match|if|else|for|while|loop|return|async|await|where|self|Self|true|false)\b/g,
-      bash: /\b(if|then|else|elif|fi|for|do|done|while|case|esac|function|export|local|return|echo|exit)\b/g,
-      powershell: /\b(function|param|if|else|elseif|foreach|for|while|return|try|catch|finally|throw|Write-Host|Get-Item|Set-Item)\b/gi,
-      sql: /\b(SELECT|FROM|WHERE|JOIN|LEFT|RIGHT|INNER|OUTER|ON|GROUP|BY|ORDER|LIMIT|INSERT|INTO|VALUES|UPDATE|SET|DELETE|CREATE|TABLE|DROP|ALTER|AS|AND|OR|NOT|NULL|DISTINCT)\b/gi,
-    };
-
-    html = html.replace(/(&quot;[^&]*?&quot;|&#39;[^&]*?&#39;)/g, '<span class="tok-str">$1</span>');
-    const kwRegex = kwMap[lang];
-    if (kwRegex) {
-      html = html.replace(kwRegex, '<span class="tok-kw">$1</span>');
-    }
-    html = html.replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="tok-num">$1</span>');
-    return html;
+    return html + escapeHtml(rawLine.slice(last));
   }
 
   async function renderSourcePreview(body, toolbar) {
@@ -2444,7 +2567,37 @@
       }
     };
 
-    for (const line of lines) {
+    const splitRow = (row) =>
+      row.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map((cell) => cell.trim());
+    // Split into cells and test each one: a single regex over the whole row backtracks
+    // polynomially on long runs of whitespace.
+    const isTableDivider = (row) => splitRow(row).every((cell) => /^:?-+:?$/.test(cell));
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (
+        !inCode &&
+        line.includes("|") &&
+        i + 1 < lines.length &&
+        isTableDivider(lines[i + 1]) &&
+        splitRow(lines[i + 1]).length === splitRow(line).length
+      ) {
+        closeList();
+        const aligns = splitRow(lines[i + 1]).map((cell) =>
+          cell.endsWith(":") ? (cell.startsWith(":") ? "center" : "right") : "left"
+        );
+        const cellHtml = (tag, cell, idx) => `<${tag} style="text-align:${aligns[idx] || "left"}">${inlineFmt(cell)}</${tag}>`;
+        const head = splitRow(line).map((cell, idx) => cellHtml("th", cell, idx)).join("");
+        const rows = [];
+        i += 2;
+        while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
+          rows.push(`<tr>${splitRow(lines[i]).map((cell, idx) => cellHtml("td", cell, idx)).join("")}</tr>`);
+          i++;
+        }
+        i--;
+        out.push(`<table><thead><tr>${head}</tr></thead><tbody>${rows.join("")}</tbody></table>`);
+        continue;
+      }
       if (line.trim().startsWith("```")) {
         closeList();
         if (!inCode) {
@@ -2700,13 +2853,17 @@
   }
 
   async function renderArchivePreview(body, toolbar) {
-    const item = state.preview.item;
+    const p = state.preview;
+    const renderId = p.renderId;
+    const item = p.item;
     const params = new URLSearchParams();
     if (item._isSubEntry && item.rel_path) params.set("subpath", item.rel_path);
     const qs = params.toString();
     const data = await apiJson(
-      `${API_BASE}/resources/${item._repo}/${item.resource_id}/preview/archive${qs ? `?${qs}` : ""}`
+      `${API_BASE}/resources/${item._repo}/${item.resource_id}/preview/archive${qs ? `?${qs}` : ""}`,
+      { signal: p.abortController.signal }
     );
+    assertPreviewCurrent(p, renderId);
 
     toolbar.classList.remove("hidden");
     toolbar.innerHTML = `
@@ -2778,19 +2935,27 @@
       btn.addEventListener("click", async () => {
         const entry = data.entries[Number(btn.dataset.idx)];
         const pane = body.querySelector("#archive-member-pane");
+        // Only the most recently opened entry may render; an earlier one that loads
+        // late is dropped so the pane never shows content under the wrong name.
+        const viewId = ++p.memberViewId;
+        revokeMemberBlobUrl(p);
         pane.classList.remove("hidden");
         pane.innerHTML = `<div class="archive-member-bar"><span class="mono">${escapeHtml(entry.name)}</span><button id="close-arch-pane" class="icon-btn-tiny" aria-label="Close entry preview">${UI_ICONS.close}</button></div><div class="archive-member-body muted">Loading entry…</div>`;
         pane.querySelector("#close-arch-pane").addEventListener("click", () => {
+          p.memberViewId++;
+          revokeMemberBlobUrl(p);
           pane.classList.add("hidden");
         });
         try {
-          const resp = await apiFetch(memberUrl(entry.name, false));
+          const resp = await apiFetch(memberUrl(entry.name, false), { signal: p.abortController.signal });
           if (!resp.ok) throw new Error(`Could not read entry (${resp.status})`);
           const mime = resp.headers.get("content-type") || "";
           const out = pane.querySelector(".archive-member-body");
           if (mime.startsWith("image/")) {
             const blob = await resp.blob();
+            if (p.memberViewId !== viewId) return;
             const url = URL.createObjectURL(blob);
+            p.memberBlobUrl = url;
             out.innerHTML = "";
             const img = document.createElement("img");
             img.src = url;
@@ -2799,6 +2964,7 @@
             out.appendChild(img);
           } else {
             const buf = await resp.arrayBuffer();
+            if (p.memberViewId !== viewId) return;
             const slice = new Uint8Array(buf.slice(0, 65536));
             const hasNull = slice.includes(0);
             if (hasNull) {
@@ -2809,6 +2975,7 @@
             }
           }
         } catch (err) {
+          if (err.name === "AbortError" || p.memberViewId !== viewId) return;
           pane.querySelector(".archive-member-body").textContent = err.message;
         }
       });
@@ -2824,9 +2991,12 @@
       length: String(pageSize),
     });
     if (item._isSubEntry && item.rel_path) params.set("subpath", item.rel_path);
+    const renderId = p.renderId;
     const data = await apiJson(
-      `${API_BASE}/resources/${item._repo}/${item.resource_id}/preview/hex?${params.toString()}`
+      `${API_BASE}/resources/${item._repo}/${item.resource_id}/preview/hex?${params.toString()}`,
+      { signal: p.abortController.signal }
     );
+    assertPreviewCurrent(p, renderId);
 
     const binaryStr = atob(data.data_b64 || "");
     const bytes = new Uint8Array(binaryStr.length);
@@ -2851,11 +3021,11 @@
 
     toolbar.querySelector("#hex-prev").addEventListener("click", () => {
       p.hexOffset = Math.max(0, p.hexOffset - pageSize);
-      renderHexPreview(body, toolbar);
+      renderPreviewMode();
     });
     toolbar.querySelector("#hex-next").addEventListener("click", () => {
       p.hexOffset = Math.min(Math.max(0, data.total_size - 1), p.hexOffset + pageSize);
-      renderHexPreview(body, toolbar);
+      renderPreviewMode();
     });
 
     if (bytes.length === 0) {
@@ -2885,7 +3055,9 @@
   }
 
   async function renderStringsPreview(body, toolbar) {
-    const item = state.preview.item;
+    const p = state.preview;
+    const renderId = p.renderId;
+    const item = p.item;
     const params = new URLSearchParams({
       offset: "0",
       length: "1",
@@ -2893,8 +3065,10 @@
     });
     if (item._isSubEntry && item.rel_path) params.set("subpath", item.rel_path);
     const data = await apiJson(
-      `${API_BASE}/resources/${item._repo}/${item.resource_id}/preview/hex?${params.toString()}`
+      `${API_BASE}/resources/${item._repo}/${item.resource_id}/preview/hex?${params.toString()}`,
+      { signal: p.abortController.signal }
     );
+    assertPreviewCurrent(p, renderId);
     const strings = data.strings || [];
 
     toolbar.classList.remove("hidden");
