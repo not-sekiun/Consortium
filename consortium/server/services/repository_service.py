@@ -10,12 +10,16 @@ from loguru import logger
 from pydantic import BaseModel, JsonValue, ValidationError
 
 from consortium.server.database.repository_database import RepositoryDatabase
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
+    BaseDatabaseError,
+)
 from consortium.server.exceptions.object_exceptions.repository_object_exceptions import (
     RepositoryDirectoryDoesNotExistError,
     RepositoryFileDoesNotExistError,
     RepositoryResourceFileSystemError,
 )
 from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
+    RepositoryDatabaseError,
     RepositoryResourceDataSchemaError,
     ResourceAlreadyExistsError,
     ResourceIDReservationNotFoundError,
@@ -76,6 +80,19 @@ async def _await_uninterruptible[T](
             cancelled = exc
 
 
+# Converts a database failure into the service's own error at the call, so the rollback
+# handlers around each call see and re-raise the converted error unchanged.
+async def _convert_database_errors[T](
+    operation: str, coro: Coroutine[Any, Any, T]
+) -> T:
+    try:
+        return await coro
+    except BaseDatabaseError as exc:
+        raise RepositoryDatabaseError(
+            operation=operation, underlying_error=exc.message
+        ) from exc
+
+
 class RepositoryService:
     def __init__(
         self,
@@ -128,11 +145,14 @@ class RepositoryService:
                 repository was constructed with a `data_model`.
             RepositoryResourceFileSystemError: If a recorded resource path on disk
                 cannot be inspected.
-            BaseDatabaseError: If the database cannot be read.
+            RepositoryDatabaseError: If the database cannot be read.
         """
         async with self._lock:
-            records = await self._repository_database.get_all_resources(
-                repository=self.repository_name
+            records = await _convert_database_errors(
+                operation=f"read the {self.repository_name} repository metadata",
+                coro=self._repository_database.get_all_resources(
+                    repository=self.repository_name
+                ),
             )
 
             # Attribute data-model failures to their resource, even if its bytes are gone.
@@ -240,9 +260,12 @@ class RepositoryService:
 
                 resource.resource_id = unique_resource_id
                 persisted, cancelled = await _await_uninterruptible(
-                    self._repository_database.create_resource(
-                        repository=self.repository_name,
-                        record=resource.to_record(),
+                    _convert_database_errors(
+                        operation=f"persist the {self.repository_name} resource metadata",
+                        coro=self._repository_database.create_resource(
+                            repository=self.repository_name,
+                            record=resource.to_record(),
+                        ),
                     )
                 )
                 persisted_in_db = True
@@ -379,7 +402,7 @@ class RepositoryService:
             ResourceAlreadyExistsError: If the destination is already occupied, such as
                 by bytes retained after a failed rollback.
             RepositoryResourceFileSystemError: If the file cannot be written to disk.
-            BaseDatabaseError: If the resource metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the resource metadata cannot be persisted to SQL.
             UnicodeDecodeError: If `content` is a text stream carrying content that
                 cannot be decoded. Left unwrapped as it describes the content the caller
                 supplied rather than a failure of the repository itself.
@@ -441,7 +464,7 @@ class RepositoryService:
                 by bytes retained after a failed rollback.
             RepositoryResourceFileSystemError: If no file exists at `path`, or the file
                 cannot be moved or copied into the repository.
-            BaseDatabaseError: If the resource metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the resource metadata cannot be persisted to SQL.
                 Rollback is attempted before this error is propagated.
             TypeError: If `data` is not JSON serializable.
         """
@@ -509,7 +532,7 @@ class RepositoryService:
                 `archive_file_format` is not set.
             RepositoryResourceFileSystemError: If the directory cannot be created or the
                 source directory or archive cannot be unpacked into it.
-            BaseDatabaseError: If the resource metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the resource metadata cannot be persisted to SQL.
             TypeError: If `data` is not JSON serializable.
         """
         return await self._create_resource(
@@ -572,7 +595,7 @@ class RepositoryService:
             RepositoryResourceFileSystemError: If no directory exists at `path`, or the
                 directory or any file within it cannot be moved or copied into the
                 repository.
-            BaseDatabaseError: If the resource metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the resource metadata cannot be persisted to SQL.
                 Rollback is attempted before this error is propagated.
             TypeError: If `data` is not JSON serializable.
         """
@@ -617,7 +640,7 @@ class RepositoryService:
 
         Raises:
             ResourceNotFoundError: If no resource with the given ID exists.
-            BaseDatabaseError: If the updated metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the updated metadata cannot be persisted to SQL.
             TypeError: If `data` is not JSON serializable.
         """
         async with self._lock:
@@ -625,12 +648,15 @@ class RepositoryService:
             resource = self.get_resource_by_resource_id(resource_id_str)
 
             updated, cancelled = await _await_uninterruptible(
-                self._repository_database.update_resource_by_resource_id(
-                    repository=self.repository_name,
-                    resource_id=uuid.UUID(resource_id_str),
-                    name=name,
-                    description=description,
-                    data=data,
+                _convert_database_errors(
+                    operation=f"update the {self.repository_name} resource metadata",
+                    coro=self._repository_database.update_resource_by_resource_id(
+                        repository=self.repository_name,
+                        resource_id=uuid.UUID(resource_id_str),
+                        name=name,
+                        description=description,
+                        data=data,
+                    ),
                 )
             )
             if updated is None:
@@ -668,7 +694,7 @@ class RepositoryService:
         Raises:
             ResourceNotFoundError: If no resource with the given ID exists.
             RepositoryResourceFileSystemError: If the resource cannot be removed from disk.
-            BaseDatabaseError: If the SQL row cannot be deleted.
+            RepositoryDatabaseError: If the SQL row cannot be deleted.
         """
         async with self._lock:
             resource_id_str = normalize_uuid(resource_id)
@@ -696,9 +722,12 @@ class RepositoryService:
 
             try:
                 _, db_cancelled = await _await_uninterruptible(
-                    self._repository_database.delete_resource_by_resource_id(
-                        repository=self.repository_name,
-                        resource_id=uuid.UUID(resource_id_str),
+                    _convert_database_errors(
+                        operation=f"delete the {self.repository_name} resource metadata",
+                        coro=self._repository_database.delete_resource_by_resource_id(
+                            repository=self.repository_name,
+                            resource_id=uuid.UUID(resource_id_str),
+                        ),
                     )
                 )
             except Exception:

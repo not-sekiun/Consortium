@@ -13,6 +13,7 @@ from consortium.server.exceptions.object_exceptions.repository_object_exceptions
     RepositoryResourceFileSystemError,
 )
 from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
+    RepositoryDatabaseError,
     ResourceIDReservationNotFoundError,
     ResourceNotFoundError,
 )
@@ -368,18 +369,21 @@ async def test_metadata_round_trips_non_ascii_names(
     assert reloaded.get_all_resources()[0].name == _NON_ASCII_NAME
 
 
-async def test_load_repository_metadata_database_error_propagates(
+async def test_load_repository_metadata_database_error_is_a_service_error(
     service: RepositoryService,
     repository_database: RepositoryDatabase,
     monkeypatch: pytest.MonkeyPatch,
 ):
+    database_error = BaseDatabaseError("database unavailable")
+
     async def fail_read(*args, **kwargs):
-        raise BaseDatabaseError("database unavailable")
+        raise database_error
 
     monkeypatch.setattr(repository_database, "get_all_resources", fail_read)
 
-    with pytest.raises(BaseDatabaseError, match="database unavailable"):
+    with pytest.raises(RepositoryDatabaseError, match="database unavailable") as raised:
         await service.load_repository_metadata()
+    assert raised.value.__cause__ is database_error
 
 
 # ---------------------------------------------------------------------------

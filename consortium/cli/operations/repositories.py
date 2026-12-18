@@ -14,9 +14,6 @@ from typing import Any, Literal
 from consortium.cli.context import CLIContext
 from consortium.cli.operations.extensions import BatchResult, ItemFailure, ItemSuccess
 from consortium.cli.output import CLIOperationError, CLIUsageError
-from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
-    BaseDatabaseError,
-)
 from consortium.server.exceptions.object_exceptions.repository_object_exceptions import (
     RepositoryResourceFileSystemError,
 )
@@ -117,7 +114,6 @@ async def _loaded_repository(
     except (
         PersistentDatabaseUnavailableError,
         IncompatibleDatabaseSchemaError,
-        BaseDatabaseError,
         RepositoryServiceError,
         RepositoryResourceFileSystemError,
         OSError,
@@ -533,7 +529,6 @@ async def _delete_targets(
                 ItemSuccess(identifier=identifier, changed=not dry_run)
             )
         except (
-            BaseDatabaseError,
             RepositoryServiceError,
             RepositoryResourceFileSystemError,
             OSError,

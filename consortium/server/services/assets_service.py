@@ -121,7 +121,7 @@ class AssetsService:
                 validation.
             RepositoryResourceFileSystemError: If a recorded path on disk cannot be
                 inspected.
-            BaseDatabaseError: If the database cannot be read.
+            RepositoryDatabaseError: If the database cannot be read.
         """
         await self._repository_service.load_repository_metadata(reconcile=reconcile)
         self._logger.debug("Loaded assets repository metadata")
@@ -181,7 +181,7 @@ class AssetsService:
             ResourceIDReservationNotFoundError: If `resource_id` is provided but has no
                 corresponding reservation.
             RepositoryResourceFileSystemError: If the file cannot be written to disk.
-            BaseDatabaseError: If the asset metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the asset metadata cannot be persisted to SQL.
             UnicodeDecodeError: If `content` is a text stream carrying content that
                 cannot be decoded.
         """
@@ -238,7 +238,7 @@ class AssetsService:
                 corresponding reservation.
             RepositoryResourceFileSystemError: If no file exists at `path`, or the file
                 cannot be moved or copied into the repository.
-            BaseDatabaseError: If the asset metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the asset metadata cannot be persisted to SQL.
         """
         return await self._create_asset(
             operation=self._repository_service.add_file,
@@ -303,7 +303,7 @@ class AssetsService:
                 `archive_file_format` is not set.
             RepositoryResourceFileSystemError: If the directory cannot be created or the
                 source directory or archive cannot be unpacked into it.
-            BaseDatabaseError: If the asset metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the asset metadata cannot be persisted to SQL.
         """
         return await self._create_asset(
             operation=self._repository_service.create_directory,
@@ -360,7 +360,7 @@ class AssetsService:
             RepositoryResourceFileSystemError: If no directory exists at `path`, or the
                 directory or any file within it cannot be moved or copied into the
                 repository.
-            BaseDatabaseError: If the asset metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the asset metadata cannot be persisted to SQL.
         """
         return await self._create_asset(
             operation=self._repository_service.add_directory,
@@ -406,7 +406,7 @@ class AssetsService:
             ResourceNotFoundError: If no asset with the given ID exists.
             UserAccountIDNotFoundError: If `user_account_id` is provided but no user
                 account with that ID exists.
-            BaseDatabaseError: If the updated metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the updated metadata cannot be persisted to SQL.
         """
         data = None
         if user_account_id is not _UNSET:
@@ -449,7 +449,7 @@ class AssetsService:
             ResourceNotFoundError: If no asset with the given ID exists.
             RepositoryResourceFileSystemError: If the asset's file or directory exists on
                 disk but cannot be deleted.
-            BaseDatabaseError: If the metadata cannot be deleted from SQL.
+            RepositoryDatabaseError: If the metadata cannot be deleted from SQL.
         """
         # Snapshot JSON before deletion since to_json() reads from disk
         asset = self._repository_service.get_resource_by_resource_id(

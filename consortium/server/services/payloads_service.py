@@ -125,7 +125,7 @@ class PayloadsService:
                 validation.
             RepositoryResourceFileSystemError: If a recorded path on disk cannot be
                 inspected.
-            BaseDatabaseError: If the database cannot be read.
+            RepositoryDatabaseError: If the database cannot be read.
         """
         await self._repository_service.load_repository_metadata(reconcile=reconcile)
         self._logger.debug("Loaded payloads repository metadata")
@@ -194,7 +194,7 @@ class PayloadsService:
             ResourceIDReservationNotFoundError: If `resource_id` is provided but has no
                 corresponding reservation.
             RepositoryResourceFileSystemError: If the file cannot be written to disk.
-            BaseDatabaseError: If the payload metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the payload metadata cannot be persisted to SQL.
             UnicodeDecodeError: If `content` is a text stream carrying content that
                 cannot be decoded.
         """
@@ -265,7 +265,7 @@ class PayloadsService:
                 has no corresponding reservation.
             RepositoryResourceFileSystemError: If no file exists at `path`, or the file
                 cannot be moved or copied into the repository.
-            BaseDatabaseError: If the payload metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the payload metadata cannot be persisted to SQL.
         """
         return await self._create_payload(
             operation=self._repository_service.add_file,
@@ -335,7 +335,7 @@ class PayloadsService:
                 set.
             RepositoryResourceFileSystemError: If the directory cannot be created or the
                 archive cannot be unpacked into it.
-            BaseDatabaseError: If the payload metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the payload metadata cannot be persisted to SQL.
         """
         return await self._create_payload(
             operation=self._repository_service.create_directory,
@@ -407,7 +407,7 @@ class PayloadsService:
             RepositoryResourceFileSystemError: If no directory exists at `path`, or the
                 directory or any file within it cannot be moved or copied into the
                 repository.
-            BaseDatabaseError: If the payload metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the payload metadata cannot be persisted to SQL.
         """
         return await self._create_payload(
             operation=self._repository_service.add_directory,
@@ -460,7 +460,7 @@ class PayloadsService:
 
         Raises:
             ResourceNotFoundError: If no payload with the given ID exists.
-            BaseDatabaseError: If the updated metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the updated metadata cannot be persisted to SQL.
             AgentTemplateIDNotFoundError: If `agent_template_id` is provided but no
                 agent template with that ID exists.
             MissingRequiredAgentTemplateOptionError: If `agent_template_id` is provided
@@ -535,7 +535,7 @@ class PayloadsService:
             ResourceNotFoundError: If no payload with the given ID exists.
             RepositoryResourceFileSystemError: If the payload's file or directory exists
                 on disk but cannot be deleted.
-            BaseDatabaseError: If the metadata cannot be deleted from SQL.
+            RepositoryDatabaseError: If the metadata cannot be deleted from SQL.
         """
         resource_id = normalize_uuid(resource_id)
 
