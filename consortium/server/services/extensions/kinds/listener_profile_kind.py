@@ -1,6 +1,7 @@
 import uuid
 from collections.abc import Sequence
 
+from consortium.framework._core.extensions import construct_bound
 from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     ExtensionConfigurationError,
 )
@@ -44,8 +45,11 @@ class ListenerProfileKind(ExtensionKind[BaseListenerTemplate, ListenerProfile]):
         # type and bind the template's services so it can query live compatibility.
         # The listener derives its listener type from its creating template, so no
         # class writes here.
-        listener_type = entry.listener_type()
-        listener_type._services = entry._services
+        listener_type = construct_bound(
+            cls=entry.listener_type,
+            bindings={"_services": entry._services},
+            arguments={},
+        )
         entry.listener_type = listener_type
         return ListenerProfile(
             listener=entry.listener,

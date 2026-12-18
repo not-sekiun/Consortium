@@ -1,6 +1,7 @@
 import uuid
 from collections.abc import Sequence
 
+from consortium.framework._core.extensions import construct_bound
 from consortium.framework.agents.base_agent_template import BaseAgentTemplate
 from consortium.framework.agents.base_agent_type import BaseAgentType
 from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
@@ -57,9 +58,11 @@ class AgentProfileKind(ExtensionKind[BaseAgentTemplate, AgentProfile]):
         # compatible listener types from its creating template, so no class writes here.
         # The agent type gets the template's services, which its capabilities run with.
         if not isinstance(entry.agent_type, str):
-            agent_type = entry.agent_type()
-            agent_type._services = entry._services
-            entry.agent_type = agent_type
+            entry.agent_type = construct_bound(
+                cls=entry.agent_type,
+                bindings={"_services": entry._services},
+                arguments={},
+            )
         return AgentProfile(
             agent_generator=entry.agent_generator,
             agent_template=entry,
