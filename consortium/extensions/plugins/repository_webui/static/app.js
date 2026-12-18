@@ -4,6 +4,11 @@
   const API_BASE = "/repository/api";
   const CORE_API = "/api";
   const ARCHIVE_RE = /\.(zip|tar|tar\.gz|tgz|tar\.bz2|tbz2|tar\.xz|txz)$/i;
+  // Image, PDF, audio and video previews fetch the whole file into a Blob (the API
+  // token travels in a header, which a plain media src cannot send). Above this size
+  // the preview asks before fetching and thumbnails are not loaded at all.
+  const LARGE_PREVIEW_BYTES = 50 * 1024 * 1024;
+  const BLOB_PREVIEW_MODES = new Set(["image", "pdf", "video", "audio"]);
 
   const REPO_META = {
     assets: {
@@ -1092,6 +1097,7 @@
   }
 
   async function loadThumbnailInto(item, container, extBadge = "") {
+    if (item.size > LARGE_PREVIEW_BYTES) return;
     const key = itemKey(item);
     let url = state.thumbCache.get(key);
     if (!url) {
@@ -2100,6 +2106,7 @@
       csvSortCol: -1,
       csvSortAsc: true,
       csvFilter: "",
+      largeFileConfirmed: false,
     };
 
     const cat = item.file_info?.category || "binary";
@@ -2200,6 +2207,20 @@
     const toolbar = $("preview-toolbar");
     toolbar.innerHTML = "";
     toolbar.classList.add("hidden");
+    if (BLOB_PREVIEW_MODES.has(p.mode) && p.item.size > LARGE_PREVIEW_BYTES && !p.largeFileConfirmed) {
+      body.innerHTML = `
+        <div class="empty-state">
+          <h3>Large file</h3>
+          <p class="muted">This file is ${escapeHtml(formatBytes(p.item.size))}. Previewing it downloads the whole file into the browser first. The Hex tab reads it in small pages instead.</p>
+          <button id="large-preview-load-btn" class="btn btn-sm btn-secondary">Load preview (${escapeHtml(formatBytes(p.item.size))})</button>
+        </div>`;
+      body.querySelector("#large-preview-load-btn").addEventListener("click", () => {
+        p.largeFileConfirmed = true;
+        renderPreviewMode();
+      });
+      return;
+    }
+
     body.innerHTML = `<div class="empty-state"><div class="spinner"></div><p>Loading preview…</p></div>`;
 
     try {
