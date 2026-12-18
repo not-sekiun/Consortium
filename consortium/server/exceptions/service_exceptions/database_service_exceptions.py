@@ -77,7 +77,7 @@ class ExtensionStoreError(DatabaseServiceError):
 
 
 class ExtensionStoreInvalidIdentifierError(ExtensionStoreError):
-    """Raised when a extension store namespace, collection, or key is empty, is not a
+    """Raised when an extension store namespace, collection, or key is empty, is not a
     string, or exceeds the maximum permitted length.
     """
 

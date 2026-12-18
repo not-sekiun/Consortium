@@ -2,7 +2,7 @@
 
 This reference documents Consortium's Python APIs. It is generated directly from the
 source code and its docstrings, so it always reflects the current state of the codebase.
-It is split into four sections, each covering a different layer of the system.
+It is split into three sections, each covering a different layer of the system.
 
 ## Python Client (`consortium.api`)
 
