@@ -1631,7 +1631,7 @@ body.is-resizing iframe {
 .tok-kw { color: var(--text); font-weight: 600; }
 .tok-str { color: #9ccfa8; }
 .tok-num { color: #dcb67a; }
-.tok-com { color: var(--text-faint); font-style: italic; }
+.tok-com { color: #8a8a8a; font-style: italic; }
 .tok-key { color: #b8c7da; }
 .tok-lit { color: #c2a8ec; }
 .tok-fn { color: #8fb6e6; }
@@ -1641,6 +1641,7 @@ body.is-resizing iframe {
 [data-theme="light"] .tok-key { color: #3d4f66; }
 [data-theme="light"] .tok-lit { color: #7046bd; }
 [data-theme="light"] .tok-fn { color: #2a5c9e; }
+[data-theme="light"] .tok-com { color: #6e6e6e; }
 
 /* Markdown Preview */
 .markdown-doc {

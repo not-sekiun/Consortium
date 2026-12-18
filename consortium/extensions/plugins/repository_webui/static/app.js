@@ -2109,6 +2109,9 @@
       largeFileConfirmed: false,
       abortController: new AbortController(),
       blobPromise: null,
+      renderId: 0,
+      memberViewId: 0,
+      memberBlobUrl: null,
     };
 
     const cat = item.file_info?.category || "binary";
@@ -2124,8 +2127,16 @@
     await renderPreviewMode();
   }
 
+  function revokeMemberBlobUrl(p) {
+    if (p.memberBlobUrl) {
+      URL.revokeObjectURL(p.memberBlobUrl);
+      p.memberBlobUrl = null;
+    }
+  }
+
   function cleanupPreviewResources() {
     state.preview?.abortController.abort();
+    if (state.preview) revokeMemberBlobUrl(state.preview);
     if (state.preview?.blobUrl) {
       URL.revokeObjectURL(state.preview.blobUrl);
       state.preview.blobUrl = null;
@@ -2179,13 +2190,14 @@
   }
 
   // Preview fetches use the preview's AbortController, which closing the preview or
-  // opening another file aborts. A fetch that finishes after the user switched to a
-  // different mode of the same preview throws StalePreviewError so it does not render
-  // over the mode now showing.
+  // opening another file aborts. Every renderPreviewMode() call bumps p.renderId, and
+  // a fetch records the id when it starts, so a result (or failure) that arrives after
+  // a newer render began throws StalePreviewError instead of drawing over it. Renderers
+  // must start their first fetch before any other await so the id they record is theirs.
   class StalePreviewError extends Error {}
 
-  function assertPreviewCurrent(p, mode) {
-    if (state.preview !== p || p.mode !== mode) throw new StalePreviewError();
+  function assertPreviewCurrent(p, renderId) {
+    if (state.preview !== p || p.renderId !== renderId) throw new StalePreviewError();
   }
 
   function isCancelledPreview(err) {
@@ -2205,7 +2217,7 @@
 
   async function ensurePreviewBlobUrl(mimeOverride = null) {
     const p = state.preview;
-    const mode = p.mode;
+    const renderId = p.renderId;
     // Switching modes while a download is in flight reuses it instead of starting
     // a second full download of the same file.
     if (!p.blobPromise) {
@@ -2215,13 +2227,13 @@
       });
     }
     const url = await p.blobPromise;
-    assertPreviewCurrent(p, mode);
+    assertPreviewCurrent(p, renderId);
     return url;
   }
 
   async function ensurePreviewText() {
     const p = state.preview;
-    const mode = p.mode;
+    const renderId = p.renderId;
     if (p.textCache) return p.textCache;
     const item = p.item;
     const params = new URLSearchParams();
@@ -2232,13 +2244,14 @@
       { signal: p.abortController.signal }
     );
     p.textCache = data;
-    assertPreviewCurrent(p, mode);
+    assertPreviewCurrent(p, renderId);
     return data;
   }
 
   async function renderPreviewMode() {
     const p = state.preview;
     if (!p) return;
+    const renderId = ++p.renderId;
     const body = $("preview-body");
     const toolbar = $("preview-toolbar");
     toolbar.innerHTML = "";
@@ -2284,7 +2297,7 @@
         await renderStringsPreview(body, toolbar);
       }
     } catch (err) {
-      if (isCancelledPreview(err)) return;
+      if (isCancelledPreview(err) || state.preview !== p || p.renderId !== renderId) return;
       body.innerHTML = `<div class="empty-state"><h3>Preview unavailable</h3><p class="muted">${escapeHtml(err.message)}</p></div>`;
     }
   }
@@ -2410,7 +2423,7 @@
     batch: { comments: ["REM ", "rem ", "::"], ci: true, kw: "if else for in do goto call set setlocal endlocal echo exit not exist defined errorlevel" },
     sql: { comments: ["--"], block: true, ci: true, kw: "select from where join left right inner outer full cross on group by order having limit offset insert into values update set delete create table view index drop alter add column primary key foreign references as and or not null is in between like distinct union all case when then else end exists default" },
     json: { comments: [], keys: ":", kw: "true false null" },
-    yaml: { comments: ["#"], keys: ":", kw: "true false null yes no on off" },
+    yaml: { comments: ["#"], keys: ": ", kw: "true false null yes no on off" },
     toml: { comments: ["#"], keys: "=", kw: "true false" },
     ini: { comments: [";", "#"], keys: "=", kw: "true false" },
     css: { comments: [], block: true, kw: "important" },
@@ -2446,8 +2459,11 @@
     const [text, comment, string, number, word] = match;
     const before = rawLine.slice(0, match.index);
     const after = rawLine.slice(match.index + text.length);
+    // keys ":" is JSON (any following colon), ": " is YAML (colon then whitespace or
+    // end of line, so `http://` is not a key), "=" is TOML/INI (first token on a line).
     const isKey =
-      (syntax.keys === ":" && /^\s*:(\s|$)/.test(after)) ||
+      (syntax.keys === ":" && /^\s*:/.test(after)) ||
+      (syntax.keys === ": " && /^\s*:(\s|$)/.test(after)) ||
       (syntax.keys === "=" && /^\s*$/.test(before) && /^\s*=/.test(after));
     if (comment) return "tok-com";
     if (string) return isKey ? "tok-key" : "tok-str";
@@ -2553,11 +2569,19 @@
 
     const splitRow = (row) =>
       row.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map((cell) => cell.trim());
-    const isTableDivider = (row) => /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(row);
+    // Split into cells and test each one: a single regex over the whole row backtracks
+    // polynomially on long runs of whitespace.
+    const isTableDivider = (row) => splitRow(row).every((cell) => /^:?-+:?$/.test(cell));
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      if (!inCode && line.includes("|") && i + 1 < lines.length && isTableDivider(lines[i + 1])) {
+      if (
+        !inCode &&
+        line.includes("|") &&
+        i + 1 < lines.length &&
+        isTableDivider(lines[i + 1]) &&
+        splitRow(lines[i + 1]).length === splitRow(line).length
+      ) {
         closeList();
         const aligns = splitRow(lines[i + 1]).map((cell) =>
           cell.endsWith(":") ? (cell.startsWith(":") ? "center" : "right") : "left"
@@ -2830,7 +2854,7 @@
 
   async function renderArchivePreview(body, toolbar) {
     const p = state.preview;
-    const mode = p.mode;
+    const renderId = p.renderId;
     const item = p.item;
     const params = new URLSearchParams();
     if (item._isSubEntry && item.rel_path) params.set("subpath", item.rel_path);
@@ -2839,7 +2863,7 @@
       `${API_BASE}/resources/${item._repo}/${item.resource_id}/preview/archive${qs ? `?${qs}` : ""}`,
       { signal: p.abortController.signal }
     );
-    assertPreviewCurrent(p, mode);
+    assertPreviewCurrent(p, renderId);
 
     toolbar.classList.remove("hidden");
     toolbar.innerHTML = `
@@ -2911,19 +2935,27 @@
       btn.addEventListener("click", async () => {
         const entry = data.entries[Number(btn.dataset.idx)];
         const pane = body.querySelector("#archive-member-pane");
+        // Only the most recently opened entry may render; an earlier one that loads
+        // late is dropped so the pane never shows content under the wrong name.
+        const viewId = ++p.memberViewId;
+        revokeMemberBlobUrl(p);
         pane.classList.remove("hidden");
         pane.innerHTML = `<div class="archive-member-bar"><span class="mono">${escapeHtml(entry.name)}</span><button id="close-arch-pane" class="icon-btn-tiny" aria-label="Close entry preview">${UI_ICONS.close}</button></div><div class="archive-member-body muted">Loading entry…</div>`;
         pane.querySelector("#close-arch-pane").addEventListener("click", () => {
+          p.memberViewId++;
+          revokeMemberBlobUrl(p);
           pane.classList.add("hidden");
         });
         try {
-          const resp = await apiFetch(memberUrl(entry.name, false));
+          const resp = await apiFetch(memberUrl(entry.name, false), { signal: p.abortController.signal });
           if (!resp.ok) throw new Error(`Could not read entry (${resp.status})`);
           const mime = resp.headers.get("content-type") || "";
           const out = pane.querySelector(".archive-member-body");
           if (mime.startsWith("image/")) {
             const blob = await resp.blob();
+            if (p.memberViewId !== viewId) return;
             const url = URL.createObjectURL(blob);
+            p.memberBlobUrl = url;
             out.innerHTML = "";
             const img = document.createElement("img");
             img.src = url;
@@ -2932,6 +2964,7 @@
             out.appendChild(img);
           } else {
             const buf = await resp.arrayBuffer();
+            if (p.memberViewId !== viewId) return;
             const slice = new Uint8Array(buf.slice(0, 65536));
             const hasNull = slice.includes(0);
             if (hasNull) {
@@ -2942,6 +2975,7 @@
             }
           }
         } catch (err) {
+          if (err.name === "AbortError" || p.memberViewId !== viewId) return;
           pane.querySelector(".archive-member-body").textContent = err.message;
         }
       });
@@ -2957,12 +2991,12 @@
       length: String(pageSize),
     });
     if (item._isSubEntry && item.rel_path) params.set("subpath", item.rel_path);
-    const mode = p.mode;
+    const renderId = p.renderId;
     const data = await apiJson(
       `${API_BASE}/resources/${item._repo}/${item.resource_id}/preview/hex?${params.toString()}`,
       { signal: p.abortController.signal }
     );
-    assertPreviewCurrent(p, mode);
+    assertPreviewCurrent(p, renderId);
 
     const binaryStr = atob(data.data_b64 || "");
     const bytes = new Uint8Array(binaryStr.length);
@@ -3022,7 +3056,7 @@
 
   async function renderStringsPreview(body, toolbar) {
     const p = state.preview;
-    const mode = p.mode;
+    const renderId = p.renderId;
     const item = p.item;
     const params = new URLSearchParams({
       offset: "0",
@@ -3034,7 +3068,7 @@
       `${API_BASE}/resources/${item._repo}/${item.resource_id}/preview/hex?${params.toString()}`,
       { signal: p.abortController.signal }
     );
-    assertPreviewCurrent(p, mode);
+    assertPreviewCurrent(p, renderId);
     const strings = data.strings || [];
 
     toolbar.classList.remove("hidden");
