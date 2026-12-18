@@ -29,6 +29,7 @@ from consortium.api.exceptions import (
     ServerWebsocketsAPIErrorResponseError,
     WebsocketsAPIFailedToConnectError,
     WebsocketsAPIFailedToObtainTicketError,
+    WebsocketsAPINotConnectedError,
     WebsocketsAPIReceiverError,
     WebsocketsAPITicketRejectedError,
 )
@@ -567,6 +568,21 @@ async def test_disconnect_ends_wait_until_disconnected_without_error(connection)
     await api.disconnect()
     assert await asyncio.wait_for(waiter, 1) is None
     assert socket.closed
+
+
+async def test_requests_after_disconnect_raise_not_connected(connection):
+    api, socket = connection
+    await api.disconnect()
+    with pytest.raises(WebsocketsAPINotConnectedError):
+        await api.get_all_events()
+    assert socket.sent.empty()
+
+
+async def test_requests_before_connect_raise_not_connected():
+    api = WebsocketsEventsAPI(remote_host="127.0.0.1", remote_port=9999)
+    await api.disconnect()
+    with pytest.raises(WebsocketsAPINotConnectedError):
+        await api.get_all_events()
 
 
 async def test_close_after_a_failure_still_reports_the_failure(connection):
