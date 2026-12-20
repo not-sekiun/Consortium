@@ -10,6 +10,7 @@ from consortium.framework.channels.channel_spec import ChannelSpec
 from consortium.framework.framework_exceptions.channels_framework_exceptions import (
     ChannelClosedError,
     ChannelDirectionError,
+    ChannelPeerDetachedError,
     ChannelReceiverGoneError,
 )
 
@@ -54,7 +55,7 @@ class OpenChannel:
         )
         self._outbound_closed = False
         self._inbound_closed = False
-        self._receiver_gone = False
+        self._receiver_gone = asyncio.Event()
         self._disposed = asyncio.Event()
         self._peer: ChannelPeer | None = None
 
@@ -88,7 +89,7 @@ class OpenChannel:
         not carry one."""
         if self._inbound is None:
             return None
-        if self._receiver_gone:
+        if self._receiver_gone.is_set():
             return ChannelInboundState.RECEIVER_GONE
         if self._inbound_closed:
             return ChannelInboundState.CLOSED
@@ -181,6 +182,10 @@ class OpenChannel:
             await self._outbound.put(entry=message)
         except asyncio.QueueShutDown:
             raise ChannelClosedError(channel_id=self.channel_id) from None
+        # Disposal marks the channel before its buffers are shut down, so a put woken
+        # in between lands in a buffer about to be discarded.
+        if self.is_disposed:
+            raise ChannelClosedError(channel_id=self.channel_id)
 
     async def get(self) -> bytes | object:
         """Receive the next message the client sent.
@@ -203,7 +208,9 @@ class OpenChannel:
             )
         if self.is_disposed:
             return END_OF_STREAM
-        return await self._inbound.get()
+        message = await self._inbound.get()
+        # A get woken just before disposal must not hand out a discarded message.
+        return END_OF_STREAM if self.is_disposed else message
 
     async def close(self) -> None:
         """End the server to client direction.
@@ -244,9 +251,9 @@ class OpenChannel:
                 await buffer.shutdown(immediate=True)
 
     async def _release_receiver(self) -> None:
-        if self._inbound is None or self._receiver_gone:
+        if self._inbound is None or self._receiver_gone.is_set():
             return
-        self._receiver_gone = True
+        self._receiver_gone.set()
         await self._inbound.shutdown(immediate=True)
 
 
@@ -255,7 +262,8 @@ class ChannelPeer:
     client.
 
     Returned by the channels service when a peer attaches. It mirrors the server-side
-    end: it receives what the server sends and sends what the server receives.
+    end: it receives what the server sends and sends what the server receives. Once
+    detached, every operation raises `ChannelPeerDetachedError`.
     """
 
     def __init__(self, channel: OpenChannel):
@@ -279,6 +287,7 @@ class ChannelPeer:
 
         Raises:
             ChannelDirectionError: If the channel carries no server to client direction.
+            ChannelPeerDetachedError: If this peer has detached.
         """
         outbound = self._require_outbound(operation="wait for a message")
         await outbound.wait_readable()
@@ -294,11 +303,31 @@ class ChannelPeer:
 
         Raises:
             ChannelDirectionError: If the channel carries no server to client direction.
+            ChannelPeerDetachedError: If this peer has detached.
         """
         outbound = self._require_outbound(operation="receive")
         if self._channel.is_disposed:
             return END_OF_STREAM
-        return await outbound.get()
+        message = await outbound.get()
+        # A receive woken just before disposal must not hand out a discarded message.
+        return END_OF_STREAM if self._channel.is_disposed else message
+
+    async def wait_sendable(self, message: bytes) -> None:
+        """Wait until the inbound buffer has space for `message` or the client to server
+        direction has ended, without sending it.
+
+        While nothing else sends on the peer, a `send` of the same message that follows
+        does not wait.
+
+        Args:
+            message: The message to make space for.
+
+        Raises:
+            ChannelDirectionError: If the channel carries no client to server direction.
+            ChannelPeerDetachedError: If this peer has detached.
+        """
+        inbound = self._require_inbound(operation="wait for space to send")
+        await inbound.wait_writable(entry=message)
 
     async def send(self, message: bytes) -> None:
         """Deliver one client message to the server.
@@ -315,24 +344,24 @@ class ChannelPeer:
             ChannelClosedError: If the client already closed the direction.
             ChannelMessageTooLargeError: If the message is larger than the channel's
                 capacity.
+            ChannelPeerDetachedError: If this peer has detached.
         """
         channel = self._channel
-        if channel._inbound is None:
-            raise ChannelDirectionError(
-                channel_id=channel.channel_id,
-                operation="send",
-                direction=channel.spec.direction,
-            )
-        if channel.is_disposed or channel._receiver_gone:
+        inbound = self._require_inbound(operation="send")
+        if channel.is_disposed or channel._receiver_gone.is_set():
             raise ChannelReceiverGoneError(channel_id=channel.channel_id)
         if channel._inbound_closed:
             raise ChannelClosedError(channel_id=channel.channel_id)
         try:
-            await channel._inbound.put(entry=message)
+            await inbound.put(entry=message)
         except asyncio.QueueShutDown:
-            if channel.is_disposed or channel._receiver_gone:
+            if channel.is_disposed or channel._receiver_gone.is_set():
                 raise ChannelReceiverGoneError(channel_id=channel.channel_id) from None
             raise ChannelClosedError(channel_id=channel.channel_id) from None
+        # Disposal marks the channel before its buffers are shut down, so a send woken
+        # in between lands in a buffer about to be discarded.
+        if channel.is_disposed:
+            raise ChannelReceiverGoneError(channel_id=channel.channel_id)
 
     async def close_inbound(self) -> None:
         """End the client to server direction.
@@ -342,32 +371,59 @@ class ChannelPeer:
 
         Raises:
             ChannelDirectionError: If the channel carries no client to server direction.
+            ChannelPeerDetachedError: If this peer has detached.
         """
         channel = self._channel
-        if channel._inbound is None:
-            raise ChannelDirectionError(
-                channel_id=channel.channel_id,
-                operation="close the inbound direction",
-                direction=channel.spec.direction,
-            )
-        if channel.is_disposed or channel._receiver_gone or channel._inbound_closed:
+        inbound = self._require_inbound(operation="close the inbound direction")
+        if (
+            channel.is_disposed
+            or channel._receiver_gone.is_set()
+            or channel._inbound_closed
+        ):
             return
         channel._inbound_closed = True
-        await channel._inbound.shutdown(immediate=False)
+        await inbound.shutdown(immediate=False)
 
     async def wait_disposed(self) -> None:
-        """Wait until the channel is disposed."""
+        """Wait until the channel is disposed.
+
+        Raises:
+            ChannelPeerDetachedError: If this peer has detached.
+        """
+        self._require_attached(operation="wait for disposal")
         await self._channel._disposed.wait()
 
+    async def wait_receiver_gone(self) -> None:
+        """Wait until nothing on the server reads the client to server direction any
+        more. Disposal alone does not end the wait: use `wait_disposed` for that.
+
+        Raises:
+            ChannelDirectionError: If the channel carries no client to server direction.
+            ChannelPeerDetachedError: If this peer has detached.
+        """
+        self._require_inbound(operation="wait for the receiver to go")
+        await self._channel._receiver_gone.wait()
+
     def detach(self) -> None:
-        """Release the attachment, so another peer may attach. Idempotent."""
+        """Release the attachment, so another peer may attach. Idempotent.
+
+        Detach once no operation of this peer is pending: an operation already waiting
+        is not interrupted, and completes as this peer's.
+        """
         if self._detached:
             return
         self._detached = True
         if self._channel._peer is self:
             self._channel._peer = None
 
+    def _require_attached(self, operation: str) -> None:
+        if self._detached:
+            raise ChannelPeerDetachedError(
+                channel_id=self._channel.channel_id, operation=operation
+            )
+
     def _require_outbound(self, operation: str) -> ChannelBuffer:
+        self._require_attached(operation=operation)
         if self._channel._outbound is None:
             raise ChannelDirectionError(
                 channel_id=self._channel.channel_id,
@@ -375,3 +431,13 @@ class ChannelPeer:
                 direction=self._channel.spec.direction,
             )
         return self._channel._outbound
+
+    def _require_inbound(self, operation: str) -> ChannelBuffer:
+        self._require_attached(operation=operation)
+        if self._channel._inbound is None:
+            raise ChannelDirectionError(
+                channel_id=self._channel.channel_id,
+                operation=operation,
+                direction=self._channel.spec.direction,
+            )
+        return self._channel._inbound

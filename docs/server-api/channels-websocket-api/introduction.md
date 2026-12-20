@@ -57,6 +57,8 @@ Only the sender of a direction ends it.
 - You end your direction by closing the socket with `1000`. On an `OUTPUT` channel a
   `1000` is simply a detach, since you were not sending.
 - Closing with any other code (`1001` for example) only detaches.
+- A connection whose session ended or whose permission was revoked only detaches,
+  whatever code it closes with.
 
 A websocket cannot half-close, so on a `BIDIRECTIONAL` channel the socket ends when
 either direction ends. To continue the other direction, attach again. Attaching to a
@@ -84,8 +86,8 @@ channels are disposed when its capability finishes.
 | The channel was disposed, or nothing on the server reads your direction any more | `4410` |
 
 Authorization is checked again before every message the server hands you and before
-every message you send is delivered, so a revoked connection that is idle closes at its
-next message.
+every message you send is delivered, once there is space for it, so a revoked connection
+that is idle closes at its next message.
 
 !!! warning "Reliable while attached"
     A message the server sent just before your socket dropped may be lost in flight, and

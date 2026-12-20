@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from consortium.api.models.enums import TaskState
+from consortium.api.models.enums import EventType, TaskState
 from consortium.framework.agents.agent_outcomes import Success
 from consortium.framework.agents.base_agent_capability import BaseAgentCapability
 from consortium.framework.channels import (
@@ -18,6 +18,7 @@ from consortium.server.exceptions.service_exceptions.channels_service_exceptions
 from consortium.server.objects.agent_objects import Agent
 from consortium.server.objects.task_objects import Task
 from tests.framework_tests.agents_framework_tests.conftest import AgentHarness
+from tests.services_tests.conftest import RecordingEventsService
 
 pytestmark = pytest.mark.anyio
 
@@ -177,6 +178,37 @@ async def test_finishing_keeps_output_readable_and_ends_input(
     assert await peer.receive() == b"hello"
     assert await peer.receive() == b"goodbye"
     assert await peer.receive() is END_OF_STREAM
+
+
+class _HeldCompletionEvents(RecordingEventsService):
+    # Holds the task completion event open, like a slow completion handler would.
+    def __init__(self) -> None:
+        super().__init__()
+        self.completing = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def trigger_event(self, event_type, message, data) -> None:
+        await super().trigger_event(event_type=event_type, message=message, data=data)
+        if event_type == EventType.AGENT_TASK_COMPLETED:
+            self.completing.set()
+            await self.release.wait()
+
+
+async def test_input_ends_before_completion_handlers_run():
+    events = _HeldCompletionEvents()
+    harness = AgentHarness(events=events)
+    agent = harness.register_agent()
+    task = await _submit_shell(harness=harness, agent=agent)
+    stdin = _channel(harness=harness, task=task, name="stdin")
+    tty = _channel(harness=harness, task=task, name="tty")
+
+    _ShellCapability.release.set()
+    await asyncio.wait_for(events.completing.wait(), timeout=2)
+    await asyncio.sleep(0)
+
+    assert stdin.is_disposed
+    assert tty.inbound_state is ChannelInboundState.RECEIVER_GONE
+    events.release.set()
 
 
 async def test_deleting_a_task_disposes_its_channels(

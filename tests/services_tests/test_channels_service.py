@@ -166,6 +166,25 @@ async def test_dispose_wakes_server_side_waiters(channels_service):
     assert await asyncio.wait_for(blocked_get, timeout=1) is END_OF_STREAM
 
 
+async def test_waiters_woken_just_before_disposal_still_see_it(channels_service):
+    channel = channels_service.open(spec=_spec(capacity=1), data={})
+    peer = channels_service.attach(channel_id=channel.channel_id)
+    await channel.put(b"x")
+    blocked_put = asyncio.ensure_future(channel.put(b"y"))
+    blocked_get = asyncio.ensure_future(channel.get())
+    await asyncio.sleep(0)
+
+    # Each frees or fills a buffer and wakes its waiter, which has not resumed yet when
+    # the channel is disposed: none of these calls yields to the event loop.
+    await peer.send(b"z")
+    assert await peer.receive() == b"x"
+    channels_service.dispose(channel_id=channel.channel_id)
+
+    assert await asyncio.wait_for(blocked_get, timeout=1) is END_OF_STREAM
+    with pytest.raises(ChannelClosedError):
+        await asyncio.wait_for(blocked_put, timeout=1)
+
+
 async def test_disposal_dominates_close_and_put(channels_service):
     channel = channels_service.open(spec=_spec(), data={})
     channels_service.dispose(channel_id=channel.channel_id)

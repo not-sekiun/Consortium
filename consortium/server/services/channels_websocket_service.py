@@ -97,8 +97,13 @@ class _ChannelsWebsocketHandler:
             if message["type"] == "websocket.disconnect":
                 # A normal close from the client ends the client's direction; any other
                 # disconnect only detaches. On an OUTPUT-only channel the client is not
-                # a sender, so it has nothing to end.
-                if message.get("code", 1000) == 1000 and direction.has_inbound:
+                # a sender, so it has nothing to end, and a connection that is no
+                # longer authorized may only detach.
+                if (
+                    message.get("code", 1000) == 1000
+                    and direction.has_inbound
+                    and self._is_authorized()
+                ):
                     await peer.close_inbound()
                 raise _ClientDisconnected
 
@@ -110,6 +115,10 @@ class _ChannelsWebsocketHandler:
                 raise _CloseConnection(code=status.WS_1009_MESSAGE_TOO_BIG)
             if channel.inbound_state is ChannelInboundState.RECEIVER_GONE:
                 raise _CloseConnection(code=CHANNEL_GONE_CLOSE_CODE)
+            # Authorization is checked once the message fits, right before it is
+            # delivered, so a revocation while it waits for space withholds it. This
+            # loop is the peer's only sender, so the send that follows does not wait.
+            await peer.wait_sendable(message=data)
             if not self._is_authorized():
                 raise _CloseConnection(code=status.WS_1008_POLICY_VIOLATION)
             try:
@@ -135,15 +144,21 @@ class _ChannelsWebsocketHandler:
         await peer.wait_disposed()
         raise _CloseConnection(code=CHANNEL_GONE_CLOSE_CODE)
 
+    # Run only when the client's direction is the last one left: the read loop waits on
+    # the client and would otherwise never notice nothing reads it any more.
+    async def _watch_receiver_gone(self, peer: ChannelPeer) -> None:
+        await peer.wait_receiver_gone()
+        raise _CloseConnection(code=CHANNEL_GONE_CLOSE_CODE)
+
     async def _serve(self, peer: ChannelPeer) -> None:
         channel = peer.channel
         if not channel.has_work_left:
             await self._close(code=status.WS_1000_NORMAL_CLOSURE)
             return
 
-        # Every connection task ends only by raising, and a client that disconnected
-        # cannot be sent a close.
-        disconnected = False
+        # Every connection task ends only by raising. The socket is closed at most once,
+        # and a client that disconnected cannot be sent a close at all.
+        socket_ended = False
         try:
             async with asyncio.TaskGroup() as task_group:
                 task_group.create_task(self._read_loop(peer=peer))
@@ -154,11 +169,13 @@ class _ChannelsWebsocketHandler:
                     ChannelOutboundState.CLOSED,
                 ):
                     task_group.create_task(self._write_loop(peer=peer))
+                else:
+                    task_group.create_task(self._watch_receiver_gone(peer=peer))
                 task_group.create_task(self._watch_disposal(peer=peer))
         except* _ClientDisconnected, WebSocketDisconnect:
-            disconnected = True
+            socket_ended = True
         except* _CloseConnection as close_group:
-            if not disconnected:
+            if not socket_ended:
                 close_code = next(
                     exc.code
                     for exc in close_group.exceptions
@@ -170,6 +187,13 @@ class _ChannelsWebsocketHandler:
                 if channel.is_disposed and close_code == status.WS_1000_NORMAL_CLOSURE:
                     close_code = CHANNEL_GONE_CLOSE_CODE
                 await self._close(code=close_code)
+                socket_ended = True
+        # Anything else is a server defect: the client is told so with `1011` and the
+        # error propagates to be logged.
+        except* Exception:
+            if not socket_ended:
+                await self._close(code=status.WS_1011_INTERNAL_ERROR)
+            raise
 
     async def run(self) -> None:
         # Re-checked after `websocket.accept()` so a revocation that landed during the

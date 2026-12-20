@@ -15,6 +15,7 @@ from consortium.framework.framework_exceptions.channels_framework_exceptions imp
     ChannelClosedError,
     ChannelDirectionError,
     ChannelMessageTooLargeError,
+    ChannelPeerDetachedError,
 )
 
 pytestmark = pytest.mark.anyio
@@ -117,6 +118,8 @@ async def test_a_message_larger_than_the_capacity_is_rejected_even_when_empty():
         (ChannelDirection.OUTPUT, lambda channel, peer: channel.get()),
         (ChannelDirection.OUTPUT, lambda channel, peer: peer.send(b"x")),
         (ChannelDirection.OUTPUT, lambda channel, peer: peer.close_inbound()),
+        (ChannelDirection.OUTPUT, lambda channel, peer: peer.wait_sendable(b"x")),
+        (ChannelDirection.OUTPUT, lambda channel, peer: peer.wait_receiver_gone()),
     ],
 )
 async def test_an_operation_on_a_direction_the_channel_lacks_is_rejected(
@@ -218,3 +221,50 @@ async def test_waiting_until_readable_returns_once_the_direction_ends():
     await channel.close()
 
     await asyncio.wait_for(waiting, timeout=1)
+
+
+async def test_waiting_until_sendable_sends_nothing():
+    channel, peer = _open(direction=ChannelDirection.INPUT, capacity=4)
+    await peer.send(b"1234")
+    waiting = await _assert_blocks(peer.wait_sendable(b"5678"))
+
+    assert await channel.get() == b"1234"
+
+    await asyncio.wait_for(waiting, timeout=1)
+    assert channel.inbound_buffered_bytes == 0
+    await asyncio.wait_for(peer.send(b"5678"), timeout=1)
+    assert await channel.get() == b"5678"
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        lambda peer: peer.receive(),
+        lambda peer: peer.wait_readable(),
+        lambda peer: peer.send(b"x"),
+        lambda peer: peer.wait_sendable(b"x"),
+        lambda peer: peer.close_inbound(),
+        lambda peer: peer.wait_disposed(),
+        lambda peer: peer.wait_receiver_gone(),
+    ],
+    ids=[
+        "receive",
+        "wait_readable",
+        "send",
+        "wait_sendable",
+        "close_inbound",
+        "wait_disposed",
+        "wait_receiver_gone",
+    ],
+)
+async def test_a_detached_peer_can_no_longer_use_the_channel(operation):
+    channel, peer = _open(direction=ChannelDirection.BIDIRECTIONAL)
+    await channel.put(b"for the next peer")
+    peer.detach()
+
+    with pytest.raises(ChannelPeerDetachedError):
+        await operation(peer)
+
+    assert channel.outbound_buffered_bytes == len(b"for the next peer")
+    assert channel.inbound_buffered_bytes == 0
+    assert channel.inbound_state is ChannelInboundState.OPEN

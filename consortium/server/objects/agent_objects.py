@@ -1070,6 +1070,9 @@ class Agent:
             # it) and update the task's completion datetime. The outbox remains in the
             # registry so any buffered output can still be drained.
             self._task_runtime_service.release_inbox(task_id=task.task_id)
+            # Its channels end for the same reason, before completion handlers run, so a
+            # client is not left sending into a task that is already terminal.
+            self._finish_capability_channels(channels=agent_capability.channels)
             task.datetime_completed = utc_now()
 
             # Finally we fire the event to notify all event handlers that a task has
@@ -1099,10 +1102,11 @@ class Agent:
             if handler.cancelled():
                 return
 
-            self._finish_capability_channels(channels=running_agent_capability.channels)
             escaped_exception = handler.exception()
             if escaped_exception is None:
                 return
+            # The handler's epilogue finishes the channels, unless it never got there.
+            self._finish_capability_channels(channels=running_agent_capability.channels)
 
             # An exception reaching here escaped the handler itself, which is a framework
             # defect: execute() classifies everything within the capability contract and

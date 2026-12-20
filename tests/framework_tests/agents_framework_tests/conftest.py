@@ -90,8 +90,8 @@ class _AgentType:
 class AgentHarness:
     """Real task, runtime and agent services around agents of one stub agent type."""
 
-    def __init__(self) -> None:
-        self.events = RecordingEventsService()
+    def __init__(self, events: RecordingEventsService) -> None:
+        self.events = events
         self.task_runtime_service = TaskRuntimeService()
         self.channels_service = ChannelsService()
         self.tasks_service = TasksService(
@@ -157,7 +157,7 @@ def input_message(task: Task, **data) -> TaskInputMessageModel:
 
 @pytest.fixture
 async def harness():
-    harness = AgentHarness()
+    harness = AgentHarness(events=RecordingEventsService())
     yield harness
     # Cancel every capability still parked so no handler outlives its test.
     for agent in harness.agents_service.get_all_agents():

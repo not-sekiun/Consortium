@@ -125,3 +125,18 @@ class ChannelReceiverGoneError(ChannelsFrameworkError):
             ),
             detail={"channel_id": str(channel_id)},
         )
+
+
+class ChannelPeerDetachedError(ChannelsFrameworkError):
+    """Raised when a peer that has detached from a channel is used again."""
+
+    code = "CHANNEL_PEER_DETACHED_ERROR"
+
+    def __init__(self, channel_id: uuid.UUID, operation: str):
+        super().__init__(
+            message=(
+                f"Failed to {operation} on channel {channel_id}. This peer has detached "
+                f"from the channel."
+            ),
+            detail={"channel_id": str(channel_id), "operation": operation},
+        )

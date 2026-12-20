@@ -74,6 +74,25 @@ async def spectator_with_channels_permission(spectator_client, services):
     )
 
 
+async def _revoke_channels_permission(services: ServerServices, role_id) -> None:
+    authorization_service = services.authorization_service
+    role = await authorization_service.get_role_by_role_id(role_id=role_id)
+    await authorization_service.update_role_by_role_id(
+        role_id=role_id,
+        permissions=[
+            permission
+            for permission in role.permissions
+            if permission != UserPermissions.USE_CHANNELS_WEBSOCKET
+        ],
+    )
+
+
+async def _attach_as_spectator(ws_factory, spectator_client, channel_id):
+    ws = ws_factory(path=f"{_CHANNELS_PATH}/{channel_id}")
+    assert await open_with_ticket(ws, spectator_client)
+    return ws
+
+
 async def _wait_until(predicate) -> None:
     async with asyncio.timeout(2):
         while not predicate():
@@ -301,6 +320,20 @@ async def test_disposing_an_attached_channel_closes_with_4410(
     assert await ws.wait_close_code() == 4410
 
 
+async def test_a_client_only_sending_closes_with_4410_once_the_receiver_is_gone(
+    attach, open_channel
+):
+    channel = open_channel(direction=ChannelDirection.BIDIRECTIONAL)
+    ws = await attach(channel.channel_id)
+    await channel.close()
+    assert await ws.wait_close_code() == 1000
+    again = await attach(channel.channel_id)
+    # As in the test below: the receiver going is driven directly on a bare channel.
+    await channel._release_receiver()
+
+    assert await again.wait_close_code() == 4410
+
+
 async def test_a_client_writing_after_the_receiver_is_gone_closes_with_4410(
     attach, open_channel
 ):
@@ -324,20 +357,12 @@ async def test_revoking_the_permission_closes_with_1008_at_the_next_message(
     spectator_with_channels_permission,
 ):
     channel = open_channel(direction=ChannelDirection.OUTPUT)
-    ws = ws_factory(path=f"{_CHANNELS_PATH}/{channel.channel_id}")
-    assert await open_with_ticket(ws, spectator_client)
+    ws = await _attach_as_spectator(ws_factory, spectator_client, channel.channel_id)
     await channel.put(b"delivered")
     assert await ws.receive_bytes() == b"delivered"
 
-    role_id = spectator_with_channels_permission
-    role = await services.authorization_service.get_role_by_role_id(role_id=role_id)
-    await services.authorization_service.update_role_by_role_id(
-        role_id=role_id,
-        permissions=[
-            permission
-            for permission in role.permissions
-            if permission != UserPermissions.USE_CHANNELS_WEBSOCKET
-        ],
+    await _revoke_channels_permission(
+        services=services, role_id=spectator_with_channels_permission
     )
     await channel.put(b"withheld")
 
@@ -360,3 +385,45 @@ async def test_a_full_inbound_buffer_holds_the_client_until_the_server_reads(
 
     assert await channel.get() == b"1234"
     assert await asyncio.wait_for(channel.get(), timeout=2) == b"5678"
+
+
+async def test_a_revocation_while_a_message_waits_for_space_withholds_it(
+    ws_factory,
+    spectator_client,
+    services,
+    open_channel,
+    spectator_with_channels_permission,
+):
+    channel = open_channel(direction=ChannelDirection.INPUT, capacity=4)
+    ws = await _attach_as_spectator(ws_factory, spectator_client, channel.channel_id)
+    await ws.send_bytes(b"1234")
+    await ws.send_bytes(b"5678")
+    await _wait_until(lambda: channel.inbound_buffered_bytes == 4)
+
+    await _revoke_channels_permission(
+        services=services, role_id=spectator_with_channels_permission
+    )
+    assert await channel.get() == b"1234"
+
+    assert await ws.wait_close_code() == 1008
+    assert channel.inbound_buffered_bytes == 0
+    assert channel.inbound_state is ChannelInboundState.OPEN
+
+
+async def test_a_revoked_client_closing_with_1000_only_detaches(
+    ws_factory,
+    spectator_client,
+    services,
+    open_channel,
+    spectator_with_channels_permission,
+):
+    channel = open_channel(direction=ChannelDirection.INPUT)
+    ws = await _attach_as_spectator(ws_factory, spectator_client, channel.channel_id)
+
+    await _revoke_channels_permission(
+        services=services, role_id=spectator_with_channels_permission
+    )
+    await ws.disconnect(code=1000)
+
+    assert channel.inbound_state is ChannelInboundState.OPEN
+    assert not channel.is_attached

@@ -45,3 +45,13 @@ class ChannelBuffer(MemoryBoundedBuffer[bytes]):
             await self._condition.wait_for(
                 lambda: not self._queue.empty() or self._shutdown
             )
+
+    # Returns once `entry` fits or the buffer has ended, without putting it, so a sole
+    # producer can decide whether it may still put it. Space only grows while nobody else
+    # puts, so the put that follows does not wait.
+    async def wait_writable(self, entry: bytes) -> None:
+        size = _message_size(entry)
+        async with self._condition:
+            await self._condition.wait_for(
+                lambda: self._can_fit(size) or self._shutdown
+            )
