@@ -1,0 +1,133 @@
+import uuid
+
+from loguru import logger
+from pydantic import JsonValue
+
+from consortium.framework.channels import ChannelPeer, ChannelSpec, OpenChannel
+from consortium.server.exceptions.service_exceptions.channels_service_exceptions import (
+    ChannelAlreadyAttachedError,
+    ChannelNotFoundError,
+)
+from consortium.server.models.logging_models import LoggerType
+from consortium.server.utils import (
+    canonicalize_uuid,
+    log_and_propagate_error_on_service_method,
+    normalize_uuid,
+    run_async_background_task,
+)
+
+
+# Every method is synchronous on purpose: each is a dict operation plus flag changes with
+# no await, so it is atomic on the event loop and callable from synchronous code such as
+# agent removal and task done callbacks. Publishes no events: whoever opened a channel
+# announces it through its own events and metadata.
+class ChannelsService:
+    """Owns every open channel on the server.
+
+    Any server-side code may open a channel and hand its `channel_id` to clients through
+    its own API. A client attaches to it as its peer over the channels websocket.
+    """
+
+    def __init__(self):
+        self._channels: dict[str, OpenChannel] = {}
+        self._logger = logger.bind(
+            logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
+        )
+
+    def __str__(self):
+        return "ChannelsService"
+
+    def __repr__(self):
+        return "ChannelsService()"
+
+    @log_and_propagate_error_on_service_method
+    def open(self, spec: ChannelSpec, data: dict[str, JsonValue]) -> OpenChannel:
+        """Open a channel from a spec and register it so a peer can attach.
+
+        A `RELIABLE` channel that nobody drains blocks its sender once `capacity` bytes
+        are buffered. The opener disposes the channel when it no longer needs it.
+
+        Args:
+            spec: The spec to open.
+            data: Free-form metadata to carry with the channel. Never interpreted by
+                the framework.
+
+        Returns:
+            The open channel, the server-side end.
+        """
+        channel = OpenChannel(spec=spec, data=data)
+        self._channels[str(channel.channel_id)] = channel
+        self._logger.debug("Opened channel {}", channel)
+        return channel
+
+    @log_and_propagate_error_on_service_method
+    def dispose(self, channel_id: str | uuid.UUID) -> None:
+        """Dispose a channel: unregister it and discard anything buffered.
+
+        Terminal. The channel is marked disposed before this returns, which wakes an
+        attached peer. Server-side waiters are woken shortly after: a pending `get`
+        returns `END_OF_STREAM` and a pending `put` raises `ChannelClosedError`.
+
+        Args:
+            channel_id: The ID of the channel to dispose.
+
+        Raises:
+            ChannelNotFoundError: If no open channel has the given ID.
+        """
+        channel = self._channels.pop(self._require_registered(channel_id=channel_id))
+        channel._mark_disposed()
+        run_async_background_task(coroutine=channel._discard_buffers())
+        self._logger.debug("Disposed channel {}", channel)
+
+    @log_and_propagate_error_on_service_method
+    def attach(self, channel_id: str | uuid.UUID) -> ChannelPeer:
+        """Attach as the peer of a channel. A channel has at most one peer at a time.
+
+        Args:
+            channel_id: The ID of the channel to attach to.
+
+        Returns:
+            The client-side end of the channel. Release it with `detach()`.
+
+        Raises:
+            ChannelNotFoundError: If no open channel has the given ID.
+            ChannelAlreadyAttachedError: If a peer is already attached.
+        """
+        channel = self._channels[self._require_registered(channel_id=channel_id)]
+        if channel.is_attached:
+            raise ChannelAlreadyAttachedError(channel_id=channel.channel_id)
+        peer = channel._attach()
+        self._logger.debug("Attached a peer to channel {}", channel)
+        return peer
+
+    @log_and_propagate_error_on_service_method
+    def list_channels(self) -> list[OpenChannel]:
+        """Returns every open channel.
+
+        Returns:
+            The open channels, in the order they were opened.
+        """
+        return list(self._channels.values())
+
+    @log_and_propagate_error_on_service_method
+    def get_channel(self, channel_id: str | uuid.UUID) -> OpenChannel:
+        """Returns an open channel by its ID.
+
+        Args:
+            channel_id: The ID of the channel.
+
+        Returns:
+            The open channel.
+
+        Raises:
+            ChannelNotFoundError: If no open channel has the given ID.
+        """
+        return self._channels[self._require_registered(channel_id=channel_id)]
+
+    def _require_registered(self, channel_id: str | uuid.UUID) -> str:
+        normalized_channel_id = canonicalize_uuid(value=channel_id)
+        if normalized_channel_id is None or normalized_channel_id not in self._channels:
+            raise ChannelNotFoundError(
+                channel_id=normalized_channel_id or normalize_uuid(value=channel_id)
+            )
+        return normalized_channel_id

@@ -21,6 +21,7 @@ from consortium.server.services.artifacts_service import ArtifactsService
 from consortium.server.services.assets_service import AssetsService
 from consortium.server.services.authorization_service import AuthorizationService
 from consortium.server.services.c2_types_service import C2TypesService
+from consortium.server.services.channels_service import ChannelsService
 from consortium.server.services.database_service import DatabaseService
 from consortium.server.services.event_hooks_service import EventHooksService
 from consortium.server.services.events_service import EventsService
@@ -80,6 +81,7 @@ class ExtensionServices:
     listeners_service: ListenersService
     c2_types_service: C2TypesService
     tasks_service: TasksService
+    channels_service: ChannelsService
     agents_service: AgentsService
     payloads_service: PayloadsService
     assets_service: AssetsService
@@ -120,6 +122,7 @@ class ServerServices:
     c2_types_service: C2TypesService
     task_runtime_service: TaskRuntimeService
     tasks_service: TasksService
+    channels_service: ChannelsService
     payloads_service: PayloadsService
     agents_service: AgentsService
     assets_service: AssetsService
@@ -154,6 +157,7 @@ class ServerServices:
             listeners_service=self.listeners_service,
             c2_types_service=self.c2_types_service,
             tasks_service=self.tasks_service,
+            channels_service=self.channels_service,
             agents_service=self.agents_service,
             payloads_service=self.payloads_service,
             assets_service=self.assets_service,
@@ -291,6 +295,7 @@ def build_server_services(
         events_service=events_service,
     )
 
+    channels_service = ChannelsService()
     task_runtime_service = TaskRuntimeService()
     tasks_service = TasksService(
         events_service=events_service,
@@ -369,6 +374,7 @@ def build_server_services(
         c2_types_service=c2_types_service,
         task_runtime_service=task_runtime_service,
         tasks_service=tasks_service,
+        channels_service=channels_service,
         payloads_service=payloads_service,
         agents_service=agents_service,
         assets_service=assets_service,
