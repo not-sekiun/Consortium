@@ -209,7 +209,10 @@ describes the data; it does not guarantee it.
 One flat role permission, `USE_CHANNELS_WEBSOCKET` (named in parallel with
 `USE_EVENTS_WEBSOCKET`), checked on the GET routes and at the websocket handshake. There
 is no per-channel check: any operator holding the permission may attach to any open
-channel, and `data` is never an authorization input. When an operator is revoked, their
+channel, and `data` is never an authorization input. The permission is seeded into every
+default role except the spectator role: it joins `_OPERATOR_PERMISSIONS` in
+`consortium/server/objects/role_objects.py`, and the admin role already holds every
+permission. When an operator is revoked, their
 live channel sockets close with `1008`, the same session-lifecycle rule the events socket
 follows.
 
@@ -317,4 +320,3 @@ it, and the per-channel socket stays raw.
 - Replay window size: per channel, per content type, or global?
 - How do terminal checkpoints work when the producer, not the server, owns the terminal
   state?
-- Should `USE_CHANNELS_WEBSOCKET` go into the default seeded roles?
