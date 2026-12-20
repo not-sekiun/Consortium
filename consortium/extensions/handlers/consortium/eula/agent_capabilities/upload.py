@@ -143,7 +143,7 @@ class UploadCapability(BaseAgentCapability):
         is_dir = asset.is_directory
         target_name = asset.name
 
-        self.event_logger.update_progress(
+        await self.event_logger.update_progress(
             message=f"Starting upload of {'directory' if is_dir else 'file'} '{target_name}'",
             percent_complete=0,
         )
@@ -193,7 +193,7 @@ class UploadCapability(BaseAgentCapability):
                             payload=chunk,
                         )
 
-                        self.event_logger.update_progress(
+                        await self.event_logger.update_progress(
                             message=f"Uploading {display_path}: {uploaded_bytes}/{file_size} bytes",
                             percent_complete=min(
                                 100.0, round(uploaded_bytes / file_size * 100, 2)
@@ -205,14 +205,14 @@ class UploadCapability(BaseAgentCapability):
                 await self.send_to_agent(data={"type": "end_of_file"})
                 return True
             except OSError as exc:
-                self.event_logger.error(
+                await self.event_logger.error(
                     message=f"Failed to upload asset '{target_name}': {exc}"
                 )
                 return False
 
         async def send_directory(directory_path: pathlib.Path) -> bool:
             if not directory_path.is_dir():
-                self.event_logger.error(
+                await self.event_logger.error(
                     message=(
                         f"Failed to upload asset '{target_name}': "
                         f"directory does not exist on disk."
@@ -268,7 +268,7 @@ class UploadCapability(BaseAgentCapability):
             upload_response = await self.recv_from_agent()
             if not upload_response.success:
                 return Failure(task_output_message=upload_response)
-            self.event_logger.success(
+            await self.event_logger.success(
                 message=f"Uploaded {'directory' if is_dir else 'file'} '{target_name}'"
             )
             return Success(message="Upload complete")

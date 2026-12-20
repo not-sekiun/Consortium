@@ -310,7 +310,7 @@ async def test_cat_reads_utf8_content_across_platforms(tmp_path):
     task = await _run_capability(CatCapability, cat_capability, path=str(utf8_file))
 
     assert task.status.state == TaskState.SUCCEEDED, task.status
-    assert any(utf8_text in entry.message for entry in task.event_logger.get_events())
+    assert any(utf8_text in entry.message for entry in await task.event_logger.get_events())
 
 
 async def test_shell_runs_compound_cd_command_without_intercepting_it(tmp_path):
@@ -332,7 +332,7 @@ async def test_shell_runs_compound_cd_command_without_intercepting_it(tmp_path):
     assert task.status.state == TaskState.SUCCEEDED, task.status
     assert os.getcwd() == before_cwd
     assert any(
-        "ran_compound" in entry.message for entry in task.event_logger.get_events()
+        "ran_compound" in entry.message for entry in await task.event_logger.get_events()
     )
 
 

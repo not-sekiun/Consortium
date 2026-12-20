@@ -1,150 +1,132 @@
 import uuid
+from collections.abc import Mapping
 
 from pydantic import JsonValue
-from pydantic_core import to_jsonable_python
 
 from consortium.api.models.enums import EventLogEntryType
 from consortium.framework._core.event_logging.event_log_records import (
     CurrentProgress,
     EventLogEntry,
+    EventLogPage,
 )
 
 
+# In-memory implementation of EventLogStore. Extensions whose logs are not persisted
+# keep an instance of this store so their synchronous to_json() can read directly while
+# EventLogger talks to every store through the async EventLogStore protocol.
 class EventLog:
-    def __init__(self, subject_id: uuid.UUID):
-        # TODO: To be used in the future as a foreign key when transitioning to using a
-        #  SQL style database
+    def __init__(self, subject_id: uuid.UUID) -> None:
         self.subject_id = subject_id
         self.current_progress: CurrentProgress | None = None
 
-        self._events: list[EventLogEntry] = []  # TODO: Move to a SQL style database
+        self._events: list[EventLogEntry] = []
         self._sequence = 0
 
     @property
-    def total_count(self) -> int:  # TODO: Make it a query to a SQL style database
+    def total_count(self) -> int:
         return len(self._events)
 
-    def get_events(
+    def _select_entries(
         self, limit: int = 10, offset: int | None = None
-    ) -> list[EventLogEntry]:  # TODO: Make it a query to a SQL style database
-        total_count = len(self._events)
+    ) -> tuple[EventLogEntry, ...]:
+        if limit <= 0 or not self._events:
+            return ()
 
-        if total_count == 0:
-            filtered_events = []
+        sequences = [event.sequence for event in self._events]
+        min_seq = min(sequences)
+        max_seq = max(sequences)
+
+        # If offset is None, return the tail (entries with highest sequence numbers).
+        if offset is None:
+            start_seq = max(min_seq, max_seq - limit + 1)
+            filtered_events = [
+                event for event in self._events if event.sequence >= start_seq
+            ]
+            return tuple(sorted(filtered_events, key=lambda e: e.sequence)[-limit:])
+
+        # Negative offsets count back from the highest sequence number.
+        if offset < 0:
+            start_seq = max(min_seq, max_seq + offset + 1)
+            end_seq = start_seq + limit - 1
         else:
-            # Get min and max sequence numbers
-            sequences = [event.sequence for event in self._events]
-            min_seq = min(sequences)
-            max_seq = max(sequences)
+            start_seq = offset
+            end_seq = offset + limit - 1
 
-            # If offset is None, return the tail (entries with highest sequence numbers)
-            if offset is None:
-                # Get entries with the highest sequence numbers, up to limit
-                start_seq = max(min_seq, max_seq - limit + 1)
-                filtered_events = [
-                    event for event in self._events if event.sequence >= start_seq
-                ]
-                # Sort by sequence and take the last limit entries
-                filtered_events = sorted(filtered_events, key=lambda e: e.sequence)[
-                    -limit:
-                ]
-            # Handle negative offset (from max sequence)
-            elif offset < 0:
-                start_seq = max(min_seq, max_seq + offset + 1)
-                end_seq = start_seq + limit - 1
-                filtered_events = [
-                    event
-                    for event in self._events
-                    if start_seq <= event.sequence <= end_seq
-                ]
-                filtered_events = sorted(filtered_events, key=lambda e: e.sequence)
-            else:
-                # Filter entries where sequence >= offset
-                start_seq = offset
-                end_seq = offset + limit - 1
-                filtered_events = [
-                    event
-                    for event in self._events
-                    if start_seq <= event.sequence <= end_seq
-                ]
-                filtered_events = sorted(filtered_events, key=lambda e: e.sequence)
+        filtered_events = [
+            event for event in self._events if start_seq <= event.sequence <= end_seq
+        ]
+        return tuple(sorted(filtered_events, key=lambda e: e.sequence))
 
-        return filtered_events
-
-    def update_progress(
+    def snapshot(
         self,
-        percent_complete: float = 0,
-        message: str | None = None,
-        data: dict[str, JsonValue] | None = None,
-    ) -> None:
-        self.current_progress = CurrentProgress(
-            percent_complete=percent_complete,
-            message=message,
-            data=data or {},
-        )
-
-    def clear_progress(self) -> None:
-        self.current_progress = None
-
-    def log_event(
-        self,
-        event_type: EventLogEntryType,
-        message: str,
-        data: dict[str, JsonValue] | None = None,
-    ) -> None:
-        self._events.append(
-            EventLogEntry(
-                sequence=self._sequence,
-                event_type=event_type,
-                message=message,
-                data=data or {},
-            )
-        )
-        self._sequence += 1
-
-    def success(self, message: str, data: dict[str, JsonValue] | None = None):
-        self.log_event(
-            event_type=EventLogEntryType.SUCCESS, message=message, data=data or {}
-        )
-
-    def failure(self, message: str, data: dict[str, JsonValue] | None = None):
-        self.log_event(
-            event_type=EventLogEntryType.FAILURE, message=message, data=data or {}
-        )
-
-    def info(self, message: str, data: dict[str, JsonValue] | None = None):
-        self.log_event(
-            event_type=EventLogEntryType.INFO, message=message, data=data or {}
-        )
-
-    def warning(self, message: str, data: dict[str, JsonValue] | None = None):
-        self.log_event(
-            event_type=EventLogEntryType.WARNING, message=message, data=data or {}
-        )
-
-    def error(self, message: str, data: dict[str, JsonValue] | None = None):
-        self.log_event(
-            event_type=EventLogEntryType.ERROR, message=message, data=data or {}
-        )
-
-    def artifact(self, message: str, data: dict[str, JsonValue] | None = None):
-        self.log_event(
-            event_type=EventLogEntryType.ARTIFACT, message=message, data=data or {}
-        )
-
-    def to_json(
-        self, limit: int = 10, offset: int | None = None, include_entries: bool = True
-    ) -> dict[str, JsonValue]:
-        return {
-            "current_progress": to_jsonable_python(self.current_progress),
-            "total_count": self.total_count,
+        limit: int = 10,
+        offset: int | None = None,
+        include_entries: bool = True,
+    ) -> EventLogPage:
+        return EventLogPage(
+            current_progress=self.current_progress,
+            total_count=len(self._events),
             # Collection endpoints pass include_entries=False so the potentially large
             # per-resource entry list is dropped; total_count still reports how many
             # entries exist so clients can page them via the detail endpoint.
-            "entries": [
-                to_jsonable_python(event)
-                for event in self.get_events(limit=limit, offset=offset)
-            ]
+            entries=self._select_entries(limit=limit, offset=offset)
             if include_entries
-            else [],
-        }
+            else (),
+        )
+
+    def to_json(
+        self,
+        limit: int = 10,
+        offset: int | None = None,
+        include_entries: bool = True,
+    ) -> dict[str, JsonValue]:
+        return self.snapshot(
+            limit=limit,
+            offset=offset,
+            include_entries=include_entries,
+        ).to_json()
+
+    async def append(
+        self,
+        event_type: EventLogEntryType,
+        message: str,
+        data: Mapping[str, JsonValue] | None = None,
+    ) -> EventLogEntry:
+        entry = EventLogEntry(
+            sequence=self._sequence,
+            event_type=event_type,
+            message=message,
+            data=dict(data) if data is not None else {},
+        )
+        self._events.append(entry)
+        self._sequence += 1
+        return entry
+
+    async def update_progress(
+        self,
+        percent_complete: float = 0.0,
+        message: str | None = None,
+        data: Mapping[str, JsonValue] | None = None,
+    ) -> CurrentProgress:
+        progress = CurrentProgress(
+            percent_complete=percent_complete,
+            message=message,
+            data=dict(data) if data is not None else {},
+        )
+        self.current_progress = progress
+        return progress
+
+    async def clear_progress(self) -> None:
+        self.current_progress = None
+
+    async def read_page(
+        self,
+        limit: int = 10,
+        offset: int | None = None,
+        include_entries: bool = True,
+    ) -> EventLogPage:
+        return self.snapshot(
+            limit=limit,
+            offset=offset,
+            include_entries=include_entries,
+        )

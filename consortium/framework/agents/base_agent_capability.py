@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, get_type_hints
 
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
+from consortium.framework._core.event_logging.event_logger import EventLogger
 from consortium.framework._core.extensions import (
     ExtensionServicesMixin,
 )
@@ -298,7 +299,7 @@ class BaseAgentCapability(
         return self.task.logger
 
     @property
-    def event_logger(self):
+    def event_logger(self) -> EventLogger:
         """Event logger for reporting this capability's execution as it runs.
 
         Shared with the owning task, so events recorded here (success, failure, info,

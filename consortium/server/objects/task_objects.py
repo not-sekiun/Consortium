@@ -174,8 +174,9 @@ class Task:
             logger_name=f"Agent Task - {self}",
             logger_type=LoggerType.AGENT_TASK_LOGGER,
         )
+        self._event_log = EventLog(subject_id=self.task_id)
         self.event_logger = EventLogger(
-            event_log=EventLog(subject_id=self.task_id), system_logger=self.logger
+            store=self._event_log, system_logger=self.logger
         )
 
     def __str__(self) -> str:
@@ -204,7 +205,7 @@ class Task:
             "command": self.command,
             "arguments": copy.deepcopy(self.arguments),
             "status": self.status.to_json(),
-            "event_log": self.event_logger.to_json(
+            "event_log": self._event_log.to_json(
                 limit=limit, offset=offset, include_entries=include_event_log_entries
             ),
             "datetime_created": self.datetime_created.isoformat(),

@@ -56,7 +56,7 @@ class PingCapability(BaseAgentCapability):
         for ping_sequence in range(self.task_launch_message.arguments["iterations"]):
             await asyncio.sleep(1)
             started = datetime.now()
-            self.event_logger.info(f"Sending ping {ping_sequence}...")
+            await self.event_logger.info(f"Sending ping {ping_sequence}...")
             try:
                 await self.send_to_agent(data={"sequence": ping_sequence})
 
@@ -76,7 +76,7 @@ class PingCapability(BaseAgentCapability):
                         delta = datetime.now() - started
                         latencies.append(delta)
                         latency_str = format_latency(delta.total_seconds())
-                        self.event_logger.success(
+                        await self.event_logger.success(
                             message=f"Received pong {pong_sequence}. Latency: {latency_str}"
                         )
                         received += 1
@@ -86,7 +86,7 @@ class PingCapability(BaseAgentCapability):
                     # until the original deadline elapses.
             except TimeoutError:
                 latency_str = format_latency((datetime.now() - started).total_seconds())
-                self.event_logger.failure(
+                await self.event_logger.failure(
                     message=f"Ping {ping_sequence} timed out after {latency_str}"
                 )
                 timed_out += 1
@@ -101,4 +101,4 @@ class PingCapability(BaseAgentCapability):
             )
             avg_latency_str = format_latency(seconds=avg_latency)
             summary += f" Average latency: {avg_latency_str}"
-        self.event_logger.info(message=summary)
+        await self.event_logger.info(message=summary)

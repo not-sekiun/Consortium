@@ -278,7 +278,7 @@ class RemoteProvidersService:
                 name=name,
                 description=description,
             )
-        run.event_logger.artifact(
+        await run.event_logger.artifact(
             message=f"Uploaded payload '{payload.name}' ({run.payload_id})"
         )
         return payload

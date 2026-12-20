@@ -36,7 +36,7 @@ class EventHook(BaseEventHook):
             ) as config_file:
                 config = json.load(config_file)
         except FileNotFoundError:
-            self.event_logger.failure(
+            await self.event_logger.failure(
                 "Failed to load webhook sender event hook configuration file. "
                 "Configuration file `config.json` not found at the event hook's "
                 f"root directory `{self.root_directory}`. Copy `config.example.json` "
@@ -44,7 +44,7 @@ class EventHook(BaseEventHook):
             )
             return
         except json.decoder.JSONDecodeError:
-            self.event_logger.failure(
+            await self.event_logger.failure(
                 "Failed to load webhook sender event hook configuration "
                 "file. The configuration file does not contain valid JSON "
                 "data. No events will be forwarded.",
@@ -90,7 +90,7 @@ class EventHook(BaseEventHook):
         try:
             jsonschema.validate(config, config_json_schema)
         except jsonschema.ValidationError as exc:
-            self.event_logger.failure(
+            await self.event_logger.failure(
                 "Failed to load webhook sender event hook configuration "
                 "file. The configuration file's format does not match the "
                 f"expected configuration file JSON schema: {exc.message}. No events "
@@ -100,7 +100,7 @@ class EventHook(BaseEventHook):
 
         for event in config["events"]:
             if event not in EventType:
-                self.event_logger.warning(
+                await self.event_logger.warning(
                     f"The provided string '{event}' in the set of event types to send "
                     "is not a valid event type.",
                 )
@@ -108,7 +108,7 @@ class EventHook(BaseEventHook):
             self.subscribe_to_event_type(event)
 
         if not config["webhooks"]:
-            self.event_logger.warning(
+            await self.event_logger.warning(
                 "The webhook sender event hook has no webhooks configured. Events will "
                 "be received but not forwarded anywhere.",
             )
@@ -140,7 +140,7 @@ class EventHook(BaseEventHook):
                     if response.status == 200 or response.status == 204:
                         return
                     else:
-                        self.event_logger.warning(
+                        await self.event_logger.warning(
                             f"Failed to send event data to webhook at '{webhook_url}'. "
                             f"Received unexpected status code {response.status}."
                             f"{retry_suffix}",
@@ -148,7 +148,7 @@ class EventHook(BaseEventHook):
             # `TimeoutError` is not an `aiohttp.ClientError`, so it has to be named
             # explicitly or a slow webhook would propagate out of `on_triggered`.
             except (aiohttp.ClientError, TimeoutError) as exc:
-                self.event_logger.warning(
+                await self.event_logger.warning(
                     f"Failed to send event data to webhook at '{webhook_url}'. "
                     f"Error: {exc}.{retry_suffix}",
                 )
@@ -156,7 +156,7 @@ class EventHook(BaseEventHook):
             if not is_last_attempt:
                 await asyncio.sleep(retry_delay_seconds)
 
-        self.event_logger.failure(
+        await self.event_logger.failure(
             f"Giving up on sending event data to webhook at '{webhook_url}' after "
             f"{attempts} attempt(s). The event was dropped.",
         )
@@ -167,7 +167,7 @@ class EventHook(BaseEventHook):
         # with one entry per event fired.
         if self.environment.config is None:
             if not self.environment.warned_about_missing_config:
-                self.event_logger.warning(
+                await self.event_logger.warning(
                     "The webhook sender event hook is not forwarding events because "
                     "its configuration failed to load. Fix `config.json` and reload "
                     "the event hook, or disable it in `manifest.json`.",
@@ -211,7 +211,7 @@ class EventHook(BaseEventHook):
                         data=data,
                     )
                 except Exception as exc:
-                    self.event_logger.failure(
+                    await self.event_logger.failure(
                         "Unexpected error while sending event data to webhook at "
                         f"'{webhook['url']}': {exc!r}. Continuing with the remaining "
                         "webhooks.",
