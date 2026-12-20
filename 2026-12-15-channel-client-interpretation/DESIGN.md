@@ -446,6 +446,57 @@ it, and the per-channel socket stays raw.
 6. Plugin support: disposing a plugin's channels on unload.
 7. Extension-registered renderers.
 
+## Phase 1 build order
+
+The implementation order for phase 1, one commit per step. Each commit runs
+`uv run pre-commit run --all-files` and `uv run pytest --tb=short` (pytest outside the
+network sandbox) and must pass before committing. Commits are authored as `not-sekiun`
+with the no-reply email, lowercase past-tense summaries, and no AI attribution. No
+pushing. If the design is ambiguous or contradicts the code at any point, stop and raise
+the question rather than choosing silently.
+
+1. **Framework primitives** in `consortium/framework/channels/`: `ChannelSpec` (rename of
+   `channels.py`'s `Channel`, no alias, old export removed), directions
+   `OUTPUT`/`INPUT`/`BIDIRECTIONAL`, `delivery` `RELIABLE`, `capacity`; `OpenChannel`
+   (server end: `put`/`get`/`close`) and `ChannelPeer` (client end:
+   `receive`/`send`/`close_inbound`/`detach`); `ChannelBuffer` moved here with byte-length
+   accounting `max(len, 1)` and strict oversize rejection
+   (`ChannelMessageTooLargeError`), leaving `MemoryBoundedBuffer` and task-queue semantics
+   unchanged; per-direction state and dispose per section 3. Framework tests.
+2. **`ChannelsService`** (`open`, `dispose`, `attach`, `list_channels`, `get_channel`; all
+   synchronous; `dispose` schedules the immediate buffer shutdown with
+   `run_async_background_task`), wired as one shared instance into `ServerServices`,
+   `ExtensionServices` (as `channels_service`) and `TasksService` (constructor
+   dependency). Service exceptions per `layers-and-errors.md`. Tests.
+3. **Capability integration** per section 6: `agent_objects` opens channels from the class
+   specs inside the uninterrupted task-creation block, binds them as `_channels` via
+   `construct_bound`, and disposes them if construction raises; `BaseAgentCapability`
+   `__init__` stops creating buffers; the task record stores the
+   `{name: {channel_id, direction, content_type}}` snapshot before publication; capability
+   finish closes OUTPUT (and BIDIRECTIONAL outbound), disposes INPUT, sets BIDIRECTIONAL
+   inbound to receiver gone; task deletion and agent removal dispose the task record's
+   channel ids; `TaskRuntime` no longer holds channels (`attach` loses `channels`,
+   `detach` returns only task queues, remove the "channels deliberately left out"
+   comment); `_shutdown_buffers` keeps shutting task queues. Update existing capability
+   channel tests to use a real channels service rather than unbound/mocked instances.
+4. **Permission**: `USE_CHANNELS_WEBSOCKET` in `enums.py`, added to
+   `_OPERATOR_PERMISSIONS` in `role_objects.py` (not spectator); `POST /api/ws/ticket`
+   admits either `USE_EVENTS_WEBSOCKET` or `USE_CHANNELS_WEBSOCKET` through an explicit
+   either-permission check (`AuthorizeUserRequest` checks one permission only). Tests.
+5. **Routes and the websocket handler** per section 5 under the existing `/api/ws` router:
+   the two GET routes and the WS route; handshake (403 before accept, then `1008`, `4404`,
+   `4409` after accept, `try`/`finally` detach); an `asyncio.TaskGroup` of read loop, write
+   loop (if outbound) and disposal watcher, mirroring `events_websocket_service.py`; every
+   close code in the section 5 table; authorization re-checked before taking an outbound
+   message and before committing an inbound one. Server shutdown disposes every channel
+   when shutdown begins, before Uvicorn waits on connections (section 8a), via the smallest
+   direct hook in `AppService` (stop and report if it would need new cross-cutting
+   machinery). End-to-end API tests.
+6. **Wire models**: the task model gains the channel map; the capability model in
+   `c2_type_models.py` gains the channel declarations. Tests.
+7. **Docs**: reference docs and docstrings for the new public surfaces, following
+   `writing-documentation.md`.
+
 ## Open questions
 
 - Replay window size: per channel, per content type, or global?
