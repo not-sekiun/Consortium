@@ -474,7 +474,7 @@ async def test_an_agent_registers_and_exchanges_a_task(
     async with asyncio.timeout(5):
         while task.status.state is not TaskState.SUCCEEDED:
             await asyncio.sleep(0.01)
-    log = json.dumps(task.event_logger.to_json())
+    log = json.dumps(await task.event_logger.to_json())
     expected_digest = hashlib.sha256(TASK_PAYLOAD).hexdigest()
     for value in ("done", str(LARGE_INTEGER), expected_digest, "out.txt", "text/plain"):
         assert value in log

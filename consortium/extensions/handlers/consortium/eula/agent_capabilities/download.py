@@ -129,7 +129,7 @@ class DownloadCapability(BaseAgentCapability):
             else:
                 content_path.touch()
 
-            self.event_logger.update_progress(
+            await self.event_logger.update_progress(
                 message=f"Starting download of {header_type} '{full_path}'",
                 percent_complete=0,
             )
@@ -173,7 +173,7 @@ class DownloadCapability(BaseAgentCapability):
                         current_name = f"{path_basename}/{raw_path}"
                         current_file_size = response.data.get("size", 0)
                         downloaded_bytes = 0
-                        self.event_logger.update_progress(
+                        await self.event_logger.update_progress(
                             message=f"Starting download of file '{raw_path}'",
                             percent_complete=0,
                         )
@@ -224,7 +224,7 @@ class DownloadCapability(BaseAgentCapability):
                             and current_file_size > 0
                             else 0
                         )
-                        self.event_logger.update_progress(
+                        await self.event_logger.update_progress(
                             message=(
                                 f"Downloading {current_name}: "
                                 f"{downloaded_bytes}/{current_file_size} bytes"
@@ -266,13 +266,13 @@ class DownloadCapability(BaseAgentCapability):
                                     f"with an existing file: '{raw_path}'"
                                 )
                             )
-                        self.event_logger.update_progress(
+                        await self.event_logger.update_progress(
                             message=f"Created new directory '{raw_path}'",
                             percent_complete=100,
                         )
                         directory.mkdir(parents=True, exist_ok=True)
                     case "end_of_file":
-                        self.event_logger.artifact(
+                        await self.event_logger.artifact(
                             message=f"Downloaded file '{current_name}'"
                         )
                         if is_dir:
@@ -282,7 +282,7 @@ class DownloadCapability(BaseAgentCapability):
                             self.task_launch_message.arguments["name"] or path_basename
                         )
                         if is_dir:
-                            self.event_logger.artifact(
+                            await self.event_logger.artifact(
                                 message=f"Downloaded directory '{full_path}'"
                             )
                             await self.services.agent_file_manager_service.add_artifact_directory(

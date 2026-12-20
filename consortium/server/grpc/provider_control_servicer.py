@@ -177,7 +177,7 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
                         run = remote_provider.listener_runs.get(message.run_id)
                         # The provider may not know yet that a run is over.
                         if run is not None:
-                            self._apply_listener_event(
+                            await self._apply_listener_event(
                                 run=run, kind=kind, message=message
                             )
                     case kind:
@@ -185,7 +185,7 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
                         run = remote_provider.generator_runs.get(message.run_id)
                         # The provider may not know yet that a run is over.
                         if run is not None:
-                            self._apply_generator_event(
+                            await self._apply_generator_event(
                                 run=run, kind=kind, message=message
                             )
         finally:
@@ -254,7 +254,7 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
             )
         return pb2.RegisterListenerTemplateAck(label=message.label, accepted=True)
 
-    def _apply_generator_event(
+    async def _apply_generator_event(
         self, run: RemoteGeneratorRun, kind: str, message
     ) -> None:
         match kind:
@@ -265,20 +265,20 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
             case "build_step_update":
                 # A state from a newer minor version of the protocol is ignored.
                 if message.state in _STEP_STATES:
-                    run.update_step(
+                    await run.update_step(
                         step_name=message.step_name,
                         state=_STEP_STATES[message.state],
                         error_message=message.error_message,
                     )
             case "generator_log_entry":
-                run.event_logger.log_event(
+                await run.event_logger.log_event(
                     event_type=_LOG_ENTRY_TYPES.get(
                         message.type, EventLogEntryType.INFO
                     ),
                     message=message.message,
                 )
             case "generator_progress":
-                run.update_progress(
+                await run.update_progress(
                     percent_complete=message.percent_complete, message=message.message
                 )
             case "generator_finished":
@@ -290,7 +290,9 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
                         error_message=message.error_message or _NO_REASON,
                     )
 
-    def _apply_listener_event(self, run: RemoteListenerRun, kind: str, message) -> None:
+    async def _apply_listener_event(
+        self, run: RemoteListenerRun, kind: str, message
+    ) -> None:
         match kind:
             case "start_listener_ack":
                 run.answer_start(
@@ -299,7 +301,7 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
             case "stop_listener_ack":
                 run.answer_stop(refusal=self._refusal(message=message))
             case "listener_log_entry":
-                run.listener.event_logger.log_event(
+                await run.listener.event_logger.log_event(
                     event_type=_LOG_ENTRY_TYPES.get(
                         message.type, EventLogEntryType.INFO
                     ),

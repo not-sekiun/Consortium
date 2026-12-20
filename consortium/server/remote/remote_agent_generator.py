@@ -73,8 +73,9 @@ class RemoteAgentGenerator(RunnableLifeCycle):
             logger_name=f"Agent Generator {self}",
             logger_type=LoggerType.GENERATOR_LOGGER,
         )
+        self._event_log = EventLog(subject_id=self.agent_generator_id)
         self.event_logger = EventLogger(
-            event_log=EventLog(subject_id=self.agent_generator_id),
+            store=self._event_log,
             system_logger=self.logger,
         )
         # Set by each start, before anything reads it.
@@ -127,7 +128,7 @@ class RemoteAgentGenerator(RunnableLifeCycle):
             raise sig_excs.RunnableStartError(message=exc.message) from None
 
         self.agent_generator_build_steps = self._create_build_steps()
-        self.event_logger.clear_progress()
+        await self.event_logger.clear_progress()
         self._run = run = RemoteGeneratorRun(
             agent_template=agent_template,
             parameters=self.parameters,
@@ -175,10 +176,10 @@ class RemoteAgentGenerator(RunnableLifeCycle):
             raise sig_excs.RunnableRuntimeError(message=error_message)
 
     async def on_completed(self) -> None:
-        self.event_logger.update_progress(
+        await self.event_logger.update_progress(
             percent_complete=100.0, message="All build steps completed"
         )
-        self.event_logger.success("All build steps completed successfully")
+        await self.event_logger.success("All build steps completed successfully")
 
     # The service that stops a generator limits how long this may take.
     async def on_stopped(self) -> None:
@@ -192,7 +193,7 @@ class RemoteAgentGenerator(RunnableLifeCycle):
         pass
 
     async def on_errored(self, error: AgentGeneratorRuntimeError) -> None:
-        self.event_logger.failure(str(error))
+        await self.event_logger.failure(str(error))
 
     async def on_fatal(self, exc: Exception, phase: RunnableLifeCyclePhase) -> None:
         self.logger.opt(exception=exc).error(
@@ -211,7 +212,7 @@ class RemoteAgentGenerator(RunnableLifeCycle):
             "description": self.description,
             "parameters": copy.deepcopy(self.parameters),
             "status": self.status.to_json(),
-            "event_log": self.event_logger.to_json(
+            "event_log": self._event_log.to_json(
                 limit=limit, offset=offset, include_entries=include_event_log_entries
             ),
             "datetime_created": self.datetime_created.isoformat(),

@@ -950,7 +950,7 @@ class Agent:
                             task,
                         )
                     task.status._transition_to_succeeded()
-                    task.event_logger.success(
+                    await task.event_logger.success(
                         message=task_outcome.message,
                         data=task_outcome.data,
                     )
@@ -964,7 +964,7 @@ class Agent:
                             detail=task_outcome.data,
                         )
                     )
-                    task.event_logger.failure(
+                    await task.event_logger.failure(
                         message=task_outcome.message,
                         data=task_outcome.data,
                     )
@@ -1010,7 +1010,7 @@ class Agent:
                         detail=exc.detail,
                     )
                 )
-                task.event_logger.failure(
+                await task.event_logger.failure(
                     message=exc.message,
                     data={"detail": exc.detail},
                 )
@@ -1024,7 +1024,7 @@ class Agent:
                         detail=exc.detail,
                     )
                 )
-                task.event_logger.failure(
+                await task.event_logger.failure(
                     message=exc.message,
                     data={"detail": exc.detail},
                 )
@@ -1049,7 +1049,7 @@ class Agent:
                     str(exc),
                 )
                 if task.status._try_transition_to_errored(error=exc):
-                    task.event_logger.error(
+                    await task.event_logger.error(
                         message=str(exc),
                         data=exc.detail,
                     )
@@ -1129,13 +1129,16 @@ class Agent:
                 return
 
             task.datetime_completed = utc_now()
-            task.event_logger.error(
-                message=str(task_handler_error),
-                data=task_handler_error.detail,
-            )
+
             # Scheduled rather than awaited since a done callback cannot await.
-            run_async_background_task(
-                coroutine=self._events_service.trigger_event(
+            # Replaced in phase 3 by a single background helper that completes the
+            # task row and emits AGENT_TASK_COMPLETED.
+            async def _log_and_emit_handler_error() -> None:
+                await task.event_logger.error(
+                    message=str(task_handler_error),
+                    data=task_handler_error.detail,
+                )
+                await self._events_service.trigger_event(
                     event_type=EventType.AGENT_TASK_COMPLETED,
                     message=(
                         f"Agent {self} completed task {task} with status {task.status}"
@@ -1145,7 +1148,8 @@ class Agent:
                         "task": task.to_json(),
                     },
                 )
-            )
+
+            run_async_background_task(coroutine=_log_and_emit_handler_error())
 
         # Reused capabilities run with the services of this agent's handler.
         # Imported here: the server services import this module.

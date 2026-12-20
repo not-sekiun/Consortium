@@ -42,7 +42,7 @@ async def _restore_listener(
         description=entry["description"],
     )
     if not entry["previously_running"]:
-        plugin.event_logger.success(f"Created listener '{listener.name}'.")
+        await plugin.event_logger.success(f"Created listener '{listener.name}'.")
         return
     try:
         await listeners_service.start_listener_by_listener_id(
@@ -50,12 +50,14 @@ async def _restore_listener(
         )
     except Exception as exc:
         # The listener stays created, so it can be started by hand.
-        plugin.event_logger.error(
+        await plugin.event_logger.error(
             f"Created listener '{listener.name}', but failed to start it. "
             f"{type(exc).__name__}: {exc}"
         )
         return
-    plugin.event_logger.success(f"Created and started listener '{listener.name}'.")
+    await plugin.event_logger.success(
+        f"Created and started listener '{listener.name}'."
+    )
 
 
 async def _restore_agent_generator(
@@ -67,7 +69,9 @@ async def _restore_agent_generator(
         name=entry["name"],
         description=entry["description"],
     )
-    plugin.event_logger.success(f"Created agent generator '{agent_generator.name}'.")
+    await plugin.event_logger.success(
+        f"Created agent generator '{agent_generator.name}'."
+    )
 
 
 # Restored in this order: listeners first, then agent generators.
@@ -176,14 +180,14 @@ class Plugin(BasePlugin):
 
     async def _restore(self, event: object = None) -> None:
         if not self._is_running():
-            self.event_logger.info(
+            await self.event_logger.info(
                 "The plugin is not running, so nothing was restored."
             )
             return
         try:
-            saved = self._read_persistence_file()
+            saved = await self._read_persistence_file()
         except Exception as exc:
-            self.event_logger.error(
+            await self.event_logger.error(
                 f"Failed to read the persistence file {self.persistence_file}, so "
                 "nothing was restored and the file is left as it is for you to fix. "
                 f"{type(exc).__name__}: {exc}"
@@ -199,13 +203,13 @@ class Plugin(BasePlugin):
 
     async def _save(self, event: object = None) -> None:
         if not self._is_running():
-            self.event_logger.info(
+            await self.event_logger.info(
                 "The plugin is not running, so nothing is saved. The file keeps what "
                 "was saved before."
             )
             return
         if not self._restore_finished:
-            self.event_logger.warning(
+            await self.event_logger.warning(
                 f"Nothing was restored from {self.persistence_file} at this server "
                 "start, so nothing is saved over it."
             )
@@ -226,7 +230,7 @@ class Plugin(BasePlugin):
                 self.persistence_file, json.dumps(saved, indent=4).encode()
             )
         except Exception as exc:
-            self.event_logger.error(
+            await self.event_logger.error(
                 f"Failed to save to {self.persistence_file}. "
                 f"{type(exc).__name__}: {exc}"
             )
@@ -235,7 +239,7 @@ class Plugin(BasePlugin):
             f"{sum(map(len, saved[kind.key].values()))} {kind.noun}(s)"
             for kind in _KINDS
         )
-        self.event_logger.success(f"Saved {counts} to {self.persistence_file}")
+        await self.event_logger.success(f"Saved {counts} to {self.persistence_file}")
 
     async def _restore_section(self, kind: _Kind, section: dict[str, list]) -> bool:
         """Restores one section. Returns False if none of it could be restored."""
@@ -247,7 +251,7 @@ class Plugin(BasePlugin):
                 for template in kind.get_templates(self.services)
             }
         except Exception as exc:
-            self.event_logger.error(
+            await self.event_logger.error(
                 f"Failed to get the {kind.template_noun}s, so no {kind.noun} was "
                 f"restored and the saved {kind.noun}s are kept as they are. "
                 f"{type(exc).__name__}: {exc}"
@@ -256,7 +260,7 @@ class Plugin(BasePlugin):
         for template_label, entries in section.items():
             template = templates.get(template_label)
             if template is None:
-                self.event_logger.warning(
+                await self.event_logger.warning(
                     f"No {kind.template_noun} has the label '{template_label}', so "
                     f"its {len(entries)} saved {kind.noun}(s) were skipped. The "
                     f"{kind.profile_noun} may have been relabelled or removed."
@@ -267,23 +271,23 @@ class Plugin(BasePlugin):
                     _check_entry(kind, entry)
                     await kind.restore_entry(self, template, entry)
                 except Exception as exc:
-                    self.event_logger.error(
+                    await self.event_logger.error(
                         f"Failed to restore a saved {kind.noun} from "
                         f"{kind.template_noun} '{template_label}'. "
                         f"{type(exc).__name__}: {exc}"
                     )
         return True
 
-    def _read_persistence_file(self) -> dict[str, dict[str, list]]:
+    async def _read_persistence_file(self) -> dict[str, dict[str, list]]:
         if not self.persistence_file.exists():
-            self.event_logger.info(
+            await self.event_logger.info(
                 f"No persistence file at {self.persistence_file}, so there is nothing "
                 "to restore."
             )
             return {}
         content = self.persistence_file.read_text(encoding="utf-8").strip()
         if not content:
-            self.event_logger.warning(
+            await self.event_logger.warning(
                 "The persistence file is empty. Treating it as nothing saved."
             )
             return {}

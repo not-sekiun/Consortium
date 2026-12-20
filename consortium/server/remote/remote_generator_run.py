@@ -125,22 +125,24 @@ class RemoteGeneratorRun:
         if self.stop_answer is not None and not self.stop_answer.done():
             self.stop_answer.set_result(None)
 
-    def update_step(self, step_name: str, state: State, error_message: str) -> None:
+    async def update_step(
+        self, step_name: str, state: State, error_message: str
+    ) -> None:
         for build_step in self.build_steps:
             if build_step.name == step_name:
                 build_step.update(state=state, error_message=error_message)
                 return
-        self.event_logger.warning(
+        await self.event_logger.warning(
             f"The remote provider reported on a build step that its template does not "
             f"have: '{step_name}'."
         )
 
-    def update_progress(self, percent_complete: float, message: str) -> None:
+    async def update_progress(self, percent_complete: float, message: str) -> None:
         try:
-            self.event_logger.update_progress(
+            await self.event_logger.update_progress(
                 percent_complete=percent_complete, message=message
             )
         except ValueError as exc:
-            self.event_logger.warning(
+            await self.event_logger.warning(
                 f"The remote provider reported a progress that is not valid: {exc}."
             )

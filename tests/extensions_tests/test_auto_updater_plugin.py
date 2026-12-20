@@ -173,8 +173,8 @@ async def test_accepting_an_update_pulls_then_installs_in_the_project_root(
     await plugin.on_running()
 
     assert _ran(record) == [("pull", tmp_path), ("install", tmp_path)]
-    assert len(reported(plugin, EventLogEntryType.SUCCESS)) == 1
-    assert reported(plugin, EventLogEntryType.FAILURE) == []
+    assert len(await reported(plugin, EventLogEntryType.SUCCESS)) == 1
+    assert await reported(plugin, EventLogEntryType.FAILURE) == []
 
 
 def test_the_install_keeps_packages_it_does_not_manage():
@@ -197,7 +197,7 @@ async def test_a_bad_answer_is_reported_and_nothing_is_offered(
 
     await plugin.on_running()
 
-    (failure,) = reported(plugin, EventLogEntryType.FAILURE)
+    (failure,) = await reported(plugin, EventLogEntryType.FAILURE)
     if names is not None:
         assert names in failure
     session.prompt_async.assert_not_awaited()
@@ -211,7 +211,7 @@ async def test_a_slow_answer_times_out(tmp_path, monkeypatch, release_server):
 
     await plugin.on_running()
 
-    (failure,) = reported(plugin, EventLogEntryType.FAILURE)
+    (failure,) = await reported(plugin, EventLogEntryType.FAILURE)
     assert "0.1" in failure
     session.prompt_async.assert_not_awaited()
 
@@ -237,7 +237,7 @@ async def test_a_dropped_connection_is_reported(tmp_path, monkeypatch, release_s
         await server.wait_closed()
 
     # Reported as a failed connection, not as a timeout.
-    (failure,) = reported(plugin, EventLogEntryType.FAILURE)
+    (failure,) = await reported(plugin, EventLogEntryType.FAILURE)
     assert "7.25" not in failure
     session.prompt_async.assert_not_awaited()
 
@@ -277,7 +277,7 @@ async def test_without_a_terminal_nothing_is_asked_or_run(
 
     session.prompt_async.assert_not_awaited()
     assert _ran(record) == []
-    assert len(reported(plugin, EventLogEntryType.WARNING)) == 1
+    assert len(await reported(plugin, EventLogEntryType.WARNING)) == 1
 
 
 async def test_nothing_is_offered_when_already_on_the_latest_release(
@@ -308,7 +308,7 @@ async def test_missing_tools_are_reported_before_anything_is_asked_or_run(
     await plugin.on_running()
 
     session.prompt_async.assert_not_awaited()
-    (failure,) = reported(plugin, EventLogEntryType.FAILURE)
+    (failure,) = await reported(plugin, EventLogEntryType.FAILURE)
     assert "consortium-no-such-git" in failure
     assert "consortium-no-such-uv" in failure
 
@@ -322,7 +322,7 @@ async def test_an_invalid_published_version_is_reported(
 
     await plugin.on_running()
 
-    (failure,) = reported(plugin, EventLogEntryType.FAILURE)
+    (failure,) = await reported(plugin, EventLogEntryType.FAILURE)
     assert "not-a-version" in failure
     session.prompt_async.assert_not_awaited()
 
@@ -341,8 +341,8 @@ async def test_a_failed_step_stops_the_update(
     await plugin.on_running()
 
     assert [name for name, _ in _ran(record)] == ran
-    assert len(reported(plugin, EventLogEntryType.FAILURE)) == 1
-    assert reported(plugin, EventLogEntryType.SUCCESS) == []
+    assert len(await reported(plugin, EventLogEntryType.FAILURE)) == 1
+    assert await reported(plugin, EventLogEntryType.SUCCESS) == []
 
 
 async def test_a_terminal_that_cannot_host_a_prompt_declines(
@@ -358,7 +358,7 @@ async def test_a_terminal_that_cannot_host_a_prompt_declines(
     await plugin.on_running()
 
     assert _ran(record) == []
-    (warning,) = reported(plugin, EventLogEntryType.WARNING)
+    (warning,) = await reported(plugin, EventLogEntryType.WARNING)
     assert "No Windows console found" in warning
 
 
@@ -401,7 +401,7 @@ async def test_a_failed_command_reports_its_exit_code_and_all_its_output(
 
     await plugin.on_running()
 
-    (failure,) = reported(plugin, EventLogEntryType.FAILURE)
+    (failure,) = await reported(plugin, EventLogEntryType.FAILURE)
     assert "37" in failure
     assert str(tmp_path) in failure
     assert "to stderr" in failure
@@ -426,8 +426,8 @@ async def test_a_command_cannot_prompt_for_input(tmp_path, monkeypatch, release_
 
     await asyncio.wait_for(plugin.on_running(), timeout=10)
 
-    assert reported(plugin, EventLogEntryType.FAILURE) == []
-    assert len(reported(plugin, EventLogEntryType.SUCCESS)) == 1
+    assert await reported(plugin, EventLogEntryType.FAILURE) == []
+    assert len(await reported(plugin, EventLogEntryType.SUCCESS)) == 1
 
 
 async def test_a_command_that_cannot_start_is_reported(
@@ -447,7 +447,7 @@ async def test_a_command_that_cannot_start_is_reported(
 
     await plugin.on_running()
 
-    (failure,) = reported(plugin, EventLogEntryType.FAILURE)
+    (failure,) = await reported(plugin, EventLogEntryType.FAILURE)
     assert str(not_a_program) in failure
     assert _ran(record) == []
 

@@ -25,7 +25,7 @@ class Listener(BaseListener):
     # real ingress endpoint from an unrelated 404, so do not "correct" these into
     # 400/413/422.
     async def on_started(self) -> None:
-        self.event_logger.info("Starting listener...")
+        await self.event_logger.info("Starting listener...")
 
         local_host = self.parameters["local_host"]
         local_port = self.parameters["local_port"]
@@ -234,9 +234,11 @@ class Listener(BaseListener):
             await self.environment.runner.setup()
             site = web.TCPSite(self.environment.runner, local_host, local_port)
             await site.start()
-            self.event_logger.success(f"Listener started on {local_host}:{local_port}")
+            await self.event_logger.success(
+                f"Listener started on {local_host}:{local_port}"
+            )
         except OSError as exc:
-            self.event_logger.error(
+            await self.event_logger.error(
                 f"Listener was unable to bind to {local_host}:{local_port} due to the "
                 f"following error: {exc}.",
             )

@@ -147,6 +147,23 @@ class TasksService:
         for queue in queues:
             await queue.shutdown(immediate=True)
 
+    @staticmethod
+    async def _finish_error_pending_tasks(
+        errored_tasks: list[Task],
+        agent_id: uuid.UUID,
+        error_message: str,
+        queues: list[TaskMessagesQueue],
+    ) -> None:
+        # Replaced in phase 3 when teardown becomes async and bulk-writes to SQL.
+        try:
+            for task in errored_tasks:
+                await task.event_logger.error(
+                    message=error_message,
+                    data={"agent_id": str(agent_id)},
+                )
+        finally:
+            await TasksService._shutdown_queues(queues=queues)
+
     @log_and_propagate_error_on_service_method
     async def delete_task_by_task_id(self, task_id: str | uuid.UUID) -> None:
         """Deletes a task that is not RUNNING and tears down its runtime state.
@@ -257,15 +274,16 @@ class TasksService:
                 continue
 
             task.datetime_completed = utc_now()
-            task.event_logger.error(
-                message=error_message,
-                data={"agent_id": str(agent.agent_id)},
-            )
             errored_tasks.append(task)
 
-        if queues_to_shut_down:
+        if errored_tasks or queues_to_shut_down:
             run_async_background_task(
-                coroutine=self._shutdown_queues(queues=queues_to_shut_down)
+                coroutine=self._finish_error_pending_tasks(
+                    errored_tasks=errored_tasks,
+                    agent_id=agent.agent_id,
+                    error_message=error_message,
+                    queues=queues_to_shut_down,
+                )
             )
 
         self._logger.debug(

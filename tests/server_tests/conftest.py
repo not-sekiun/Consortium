@@ -49,7 +49,7 @@ class _EchoCapability(BaseAgentCapability):
     async def on_execute(self) -> Success:
         output = await self.recv_from_agent()
         digest = hashlib.sha256(await output.payload.read()).hexdigest()
-        self.event_logger.info(
+        await self.event_logger.info(
             f"{output.message} {output.data} {digest} "
             f"{output.payload.filename} {output.payload.content_type}"
         )
