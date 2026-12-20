@@ -1,21 +1,27 @@
-# Channel client-side interpretation: preliminary design
+# Channels: framework primitive, transport and client interpretation
 
-Status: **preliminary, backlog**. Nothing here is scheduled. Written 2026-12-15 against
-`feature/bounded-buffer` at `62fc5069`.
+Status: **preliminary**. Revised 2026-12-20 on `feature/capability-channels`. Supersedes
+the 2026-12-15 draft, which scoped channels to a task and put every channel of a task on
+one multiplexed websocket.
 
 ## Goal
 
-A client attached to a task should present each channel correctly, live, with no
-per-capability client code. The server stays content-agnostic: it never decodes channel
-bytes. Correct presentation comes from three things agreeing:
+Channels are a generic framework primitive: a named, directional byte stream between
+server-side code and an attached client. Any server-side producer can open one: a
+capability for a running task, a plugin, a listener. Clients find and attach to every
+channel the same way, whoever opened it. Capabilities are one user of the primitive and
+get no special path.
 
-1. the capability **declares** what its bytes are,
+The server stays content-agnostic and never decodes channel bytes. A client presents a
+channel correctly because three things agree:
+
+1. the producer **declares** what its bytes are,
 2. a shared **codec** guarantees it writes exactly that, and
 3. the client **selects a renderer** from the declaration.
 
 ## Where channels stand today
 
-What `feature/bounded-buffer` provides:
+What `feature/capability-channels` provides:
 
 - `Channel(name, direction, content_type="text/plain")` declared as a class-level set on a
   capability (`consortium/framework/agents/channels.py`), validated and turned into a
@@ -24,29 +30,123 @@ What `feature/bounded-buffer` provides:
 - One `ChannelBuffer` per declared channel per task, created in
   `BaseAgentCapability.__init__` (`self.channels: dict[str, ChannelBuffer]`), shared by
   reference with `TaskRuntime.channels`.
-- `ChannelBuffer` (`_channel_buffer.py`) is a `MemoryBoundedBuffer[bytes]`: exact
-  `sys.getsizeof` accounting, copies `bytearray` on `put`, capped at
-  `CHANNEL_BUFFER_MEMORY_LIMIT` (2 MiB), blocks the producer when full (RELIABLE only).
-- Graceful shutdown (`immediate=False`) at capability teardown; immediate shutdown on
-  task deletion or agent removal via `TaskRuntime.detach()` and
-  `TasksService._shutdown_buffers`.
+- `ChannelBuffer` is a `MemoryBoundedBuffer[bytes]` capped at
+  `CHANNEL_BUFFER_MEMORY_LIMIT` (2 MiB) that blocks the producer when full.
+- Graceful shutdown at capability teardown; immediate shutdown on task deletion or agent
+  removal via `TaskRuntime.detach()` and `TasksService._shutdown_buffers`.
 
-What it does not provide:
-
-- No consumer. Nothing outside the capability reads `runtime.channels`: no API route, no
-  websocket, no agent-side pump.
-- An OUTPUT channel with no reader fills to 2 MiB and then blocks the capability.
-- Single-consumer FIFO: a second reader would steal chunks, a late reader misses history.
-- `TaskRuntime.is_exhausted()` ignores channels (comment says revisit once a client can
-  outlive the capability).
-- `content_type` is a free-form hint with no defined semantics or framing.
+What it does not provide: any consumer. Nothing outside the capability reads or writes a
+buffer, so an OUTPUT channel blocks its capability at 2 MiB and an INPUT channel never
+receives anything.
 
 ## Design
 
-### 1. Content types become a specified registry
+### 1. Declaration and open channel are separate things
 
-`content_type` becomes a real MIME type drawn from a framework-defined registry. Each
-entry has a written spec: framing, encoding, and the reference presentation.
+- **`ChannelSpec`** (today's `Channel`, renamed): an inert description with name,
+  direction and content type. Capabilities still declare a class-level set of them.
+- **`OpenChannel`**: a live channel. It holds a server-assigned `channel_id` (UUID), its
+  spec, its `source`, a `ChannelBuffer` and whether a reader is attached. It exists from
+  `open` to `close`.
+- Both move out of `framework/agents/` into `consortium/framework/channels/`, because
+  nothing about them is agent specific.
+
+`source` records who opened the channel, e.g. `{"kind": "task", "task_id": ...}` or
+`{"kind": "plugin", "plugin": ...}`. It is attribution for display and filtering only and
+is never an authorization input (see Authorization Model in `AGENTS.md`).
+
+### 2. `ChannelsService`
+
+Owns the open channels in a dict keyed by `channel_id`. The websocket route receives only
+an id, so an id-to-channel lookup is the mechanism itself, not extra machinery. It is a
+plain dict with no callbacks.
+
+- `open(spec, source) -> OpenChannel`: registers the channel and publishes
+  `CHANNEL_OPENED`.
+- `close(channel_id, immediate)`: shuts the buffer down (graceful lets a reader drain what
+  is left; immediate discards it), removes the channel and publishes `CHANNEL_CLOSED`.
+- `list_channels()`, `get_channel(channel_id)`: metadata for the REST routes.
+- `attach(channel_id) -> OpenChannel`: marks the single reader. A second attach raises,
+  and the route turns that into a refusal.
+
+**The opener closes the channel.** The task runtime closes its task's channels when the
+task ends or is deleted, replacing `TasksService._shutdown_buffers`. A plugin's channels
+are closed when the plugin unloads. A websocket handler never closes a channel. It only
+detaches, so a client disconnecting does not end the producer's stream.
+
+### 3. Routes: one path, REST and websocket
+
+Every route lives under the existing `/api/ws` router in `websockets_api.py`. Starlette
+dispatches by scope type, so a GET route and a websocket route share a path without
+conflict.
+
+| Method | Path | Behaviour |
+|---|---|---|
+| `GET` | `/api/ws/channels` | List open channels with their metadata. May be filtered by `source` kind or id. |
+| `GET` | `/api/ws/channels/{channel_id}` | One channel's metadata: id, name, direction, content type, source, whether a reader is attached. 404 if not open. |
+| `WS` | `/api/ws/channels/{channel_id}` | Attach as the channel's reader (OUTPUT) or writer (INPUT). |
+
+The websocket uses the same single-use ticket handshake as `/events`
+(`authenticate_websocket_connection`). Ticket issuance (`POST /api/ws/ticket`) admits an
+operator holding either `USE_EVENTS_WEBSOCKET` or `USE_CHANNELS_WEBSOCKET`; there is no
+separate permission for redeeming a ticket. A ticket is not bound to a route, so each
+websocket route checks its own permission again at the handshake.
+
+Wire protocol, one channel per socket:
+
+1. **Attach.** Server sends one text frame with the channel metadata (the same body as
+   the GET), so the client picks a renderer before any data arrives.
+2. **Data.** Binary frames carry raw bytes and nothing else. One socket carries one
+   channel, so frames need no channel-id prefix.
+3. **Control.** Text frames: end of stream, errors.
+4. **OUTPUT.** The handler loops `await buffer.get()` -> `send_bytes`. On `END_OF_STREAM` it
+   sends an end-of-stream control frame and closes the socket.
+5. **INPUT.** The handler loops `receive_bytes` -> `await buffer.put()`. A full buffer stops
+   the read loop, so back pressure reaches the client through TCP.
+6. **Second reader.** Refused at the handshake with a dedicated close code, so the
+   single-reader limit is an explicit rule rather than chunks silently going to whichever
+   reader asks first.
+
+A slow client means a slow socket, which fills the buffer, which blocks the producer. That
+is the existing blocking behaviour, and nothing extra has to coordinate it.
+
+### 4. How producers use it
+
+**Capabilities.** At task start the framework opens one channel per declared spec with
+`source={"kind": "task", "task_id": ...}`. Inside the capability nothing changes:
+`await self.channels["stdout"].put(b"...")`. Task metadata gains a name -> `channel_id` map,
+so `tasks attach <task_id>` resolves the ids and opens one socket per channel.
+
+**Plugins.** `self.services.channels.open(spec=..., source=...)`, in line with the
+extension services injection direction. They write to or read from the returned channel's
+buffer directly.
+
+**Trust boundary.** Only server-side code opens channels. A remote agent never gets a
+channel. Its capability translates between task messages and channel bytes, so the
+listener and protocol limits still constrain everything the agent sends.
+
+### 5. Authorization
+
+One flat role permission, `USE_CHANNELS_WEBSOCKET` (named in parallel with
+`USE_EVENTS_WEBSOCKET`), checked on the GET routes and at the
+websocket handshake. There is no per-channel or per-source check: any operator holding
+the permission may attach to any open channel. When an operator is revoked, their live
+channel sockets close, the same session-lifecycle rule the events socket follows.
+
+### 6. Hazards documented, not prevented
+
+- **Undrained OUTPUT blocks the producer at 2 MiB.** Documented on `ChannelsService.open`
+  and `ChannelSpec`. A producer that wants "drop when nobody is watching" gets it from the
+  later `delivery` option (section 10), not from a default every producer inherits.
+- **No history for late readers.** A reader sees bytes from the moment it attaches, minus
+  what an earlier reader already took.
+- **No attach after close.** Once the opener closes a channel it is gone from the
+  registry. A reader already attached keeps its reference and drains what is left.
+
+### 7. Content types become a specified registry
+
+`content_type` becomes a real MIME type from a framework-defined registry. Each entry has
+a written spec: framing, encoding and the reference presentation.
 
 | Content type | Framing | Reference presentation |
 |---|---|---|
@@ -57,107 +157,77 @@ entry has a written spec: framing, encoding, and the reference presentation.
 | `image/*`, `application/pdf` | single object, complete at end of stream | preview / download |
 | `application/octet-stream` | stream | hex view plus save to file |
 
-Open question: whether framing should be a separate declared field or always implied by
-the content type. Preference: implied, so a declaration cannot contradict itself.
+Framing is implied by the content type, so a declaration cannot contradict itself.
 
-### 2. Typed writers on the capability side
+### 8. Typed writers
 
-Raw `put(bytes)` lets a capability declare NDJSON and write half a line. Each channel on
-the capability instance is wrapped in a writer chosen by its content type:
+Raw `put(bytes)` lets a producer declare NDJSON and then write half a line. Typed writers,
+chosen by content type, wrap the buffer:
 
 ```python
-await self.channels["results"].write(
-    {"pid": 4, "name": "lsass.exe"}
-)  # NDJSON: encode + newline
-await self.channels["stdout"].write("hello\n")  # text: UTF-8 encode
+await self.channels["results"].write({"pid": 4, "name": "lsass.exe"})  # NDJSON
+await self.channels["stdout"].write("hello\n")  # UTF-8 text
 await self.channels["progress"].write(current=40, total=100)  # progress record
 ```
 
-- The codec registry lives in the framework. Python encoders ship with it; each client
-  language implements decoders against the same spec.
-- An escape hatch (`write_bytes`) stays available for `octet-stream` and vendor types.
-- This is the main guarantee: a client can only render reliably what the server
-  promises is well formed.
+The codec registry lives in the framework. `write_bytes` stays available for
+`octet-stream` and vendor types.
 
-### 3. Channel groups for composite views
-
-`Channel` gains an optional `group`. Example: `stdin` (INPUT) with `stdout` and `stderr`
-(OUTPUT) in group `"shell"` render as one interactive terminal: keystrokes to stdin, stderr
-interleaved and tinted. Ungrouped channels render as independent panes.
-
-Composite renderers may need control messages (terminal resize, signals). These travel as
-typed control frames (see 5), never mixed into channel bytes.
-
-### 4. Client decoding pipeline
-
-Per channel:
+### 9. Client decoding pipeline
 
 ```
 bytes -> incremental decoder -> framer -> parser -> view model -> renderer
 ```
 
-- **Incremental decoding.** Chunk boundaries are arbitrary. A UTF-8 code point or an
-  ANSI escape can straddle two chunks; decoders must carry partial state forward (never
-  `chunk.decode()` per chunk).
-- **Framing per spec.** NDJSON holds back a partial trailing line until its newline.
-- **Renderer selection.** Exact MIME match, then `type/*`, then sniffing, then hex.
-  Sniffing (magic bytes, UTF-8 validity, presence of ANSI escapes, JSON-per-line) applies
-  only when the declared type is `octet-stream` or unknown. A declared type always wins.
-- **Bounded client memory.** Renderers append incrementally with capped scrollback and
-  virtualised rows, so a long-running channel does not grow the client without bound.
-- **Extension renderers.** Extensions may register vendor types
-  (`application/vnd.<extension>.*`) along with a client renderer. Unknown types degrade to
-  text or hex rather than failing.
+- **Incremental decoding.** Chunk boundaries are arbitrary. Decoders carry partial UTF-8
+  code points and partial escape sequences forward to the next chunk.
+- **Framing per spec.** NDJSON holds a partial trailing line back until its newline arrives.
+- **Renderer selection.** Exact MIME match, then `type/*`, then sniffing (only for
+  `octet-stream` or unknown types), then hex. A declared type always wins.
+- **Bounded client memory.** Capped scrollback and virtualised rows.
+- **Extension renderers.** Extensions may register `application/vnd.<extension>.*` with a
+  client renderer. Unknown types fall back to text or hex rather than failing.
 
-### 5. Wire protocol: a task channels websocket
+### 10. Later: fan-out, replay and delivery policy
 
-One websocket per task, authenticated with the existing websocket ticket mechanism.
+When several readers per channel become a real need (several operators watching one
+shell), a per-channel broadcaster owned by `OpenChannel` replaces the handler's direct
+`get()` loop:
 
-1. **Attach.** Server sends a text frame with the channel declarations (name, direction,
-   content type, group) so the client builds its layout before any data arrives.
-2. **Data.** Binary frames: `[channel id varint][bytes]`. Channel ids are assigned in the
-   attach frame.
-3. **Control.** Text frames: per-channel end of stream, attach/detach, resize, errors.
-4. **Input.** INPUT channels use the same binary frame layout in the client to server
-   direction.
+- A **replay window** (ring buffer of the last N bytes) for late readers.
+- A **`delivery`** option on `ChannelSpec`, defaulting to today's blocking behaviour:
+  **RELIABLE** (block until the slowest reader catches up), **DROP_OLDEST** (telemetry,
+  progress), **WINDOWED** (terminals with scrollback).
+- **Terminal replay caveat.** Replaying from the middle of a stream can start inside an
+  escape sequence. Replay from a safe boundary, or emit reset-and-redraw checkpoints.
+- `TaskRuntime.is_exhausted()` then accounts for channels that outlive their capability.
 
-### 6. Fan-out, late attach and delivery policy
+### 11. Later: channel groups
 
-`ChannelBuffer` is single-consumer. Seamless viewing needs:
+`ChannelSpec` gains an optional `group`. For example, `stdin`, `stdout` and `stderr` in
+group `"shell"` render as one terminal. One socket per channel loses the ordering between
+stdout and stderr and has no place to carry terminal controls (resize, signals), so groups
+get an optional multiplexed socket: `WS /api/ws/channel-groups/{group_id}` with
+`[channel id varint][bytes]` binary frames and typed control frames. It sits on top of the
+per-channel primitive without changing it.
 
-- A server-side **pump** per OUTPUT channel draining the buffer into a per-task
-  **broadcaster**.
-- The broadcaster keeps a **replay window** (ring buffer of the last N bytes) and fans out
-  to every attached client.
-- The planned **`delivery`** declaration chooses the policy:
-  - **RELIABLE**: block the capability until the slowest reader grants credit.
-  - **DROP_OLDEST**: for telemetry and progress where only the latest state matters.
-  - **WINDOWED**: for terminals; late joiners get scrollback.
-- Content types may suggest a default policy (progress to DROP_OLDEST, terminal to
-  WINDOWED).
-- **Terminal replay caveat.** A mid-stream byte replay can start inside an escape sequence.
-  Either replay from a known safe boundary, or have the server emit periodic
-  reset-and-redraw checkpoints.
-- Once clients can attach, `TaskRuntime.is_exhausted()` must account for channel readers.
+## Phasing
 
-## Suggested phasing
-
-1. Content type registry with specs, plus typed writers. Cheap; fixes the contract.
-2. Task channels websocket, broadcaster with replay window, `delivery` policy, and the
-   `is_exhausted` change.
-3. Reference renderers in the Python client and CLI: text, terminal passthrough, NDJSON
-   table, progress, hex.
-4. Channel groups and terminal control frames.
-5. Extension-registered renderers.
+1. `ChannelSpec` / `OpenChannel` in `framework/channels/`, `ChannelsService`, the
+   `/api/ws/channels` GET and websocket routes, the permission and events. Capabilities
+   open their channels through the service. One reader per channel.
+2. CLI: `channels list`, `channels attach <channel_id>`, `tasks attach <task_id>`.
+   Plain-text rendering, hex or save-to-file fallback.
+3. Content type registry and typed writers.
+4. Broadcaster, replay window, `delivery` option, `is_exhausted()` change.
+5. Channel groups, multiplexed group socket, terminal control frames.
+6. Extension-registered renderers.
 
 ## Open questions
 
-- Framing as an explicit field or always implied by content type?
-- Who owns the broadcaster: `TaskRuntime`, or a dedicated channels service?
+- Is `source` enough for discovery, or do producers need free-form labels as well?
+- Should `GET /api/ws/channels` be filtered with query parameters, or should the task and
+  plugin metadata routes carry their own channel ids and be the main way to find them?
 - Replay window size: per channel, per content type, or global?
-- Does INPUT need back pressure towards the client (credit frames), or is the 2 MiB cap
-  plus blocking the websocket reader enough?
-- Do channels ever reach the agent (agent-side pump), or are they strictly
-  capability-to-client?
-- How do terminal checkpoints work when the capability, not the server, owns the terminal
+- How do terminal checkpoints work when the producer, not the server, owns the terminal
   state?
