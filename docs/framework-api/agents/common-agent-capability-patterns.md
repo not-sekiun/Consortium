@@ -60,7 +60,7 @@ for timeout in (5, 15, 60):
         response = await self.recv_from_agent(timeout=timeout)
         break
     except TimeoutError:
-        self.event_logger.info(
+        await self.event_logger.info(
             f"Agent quiet after {timeout}s, waiting longer",
         )
 else:
@@ -154,7 +154,7 @@ class DownloadFile(BaseAgentCapability):
                         with dest.open("ab") as file:
                             file.write(chunk)
                         downloaded += len(chunk)
-                        self.event_logger.update_progress(
+                        await self.event_logger.update_progress(
                             message=f"Downloading {file_name}",
                             percent_complete=downloaded / file_size * 100
                             if file_size
@@ -167,7 +167,9 @@ class DownloadFile(BaseAgentCapability):
                                 name=file_name,
                             )
                         )
-                        self.event_logger.artifact(message=f"Downloaded '{file_name}'")
+                        await self.event_logger.artifact(
+                            message=f"Downloaded '{file_name}'"
+                        )
                         return Success(message=f"Downloaded '{file_name}'")
                     case unknown:
                         return Failure(message=f"Unknown message type: {unknown}")
@@ -176,7 +178,7 @@ class DownloadFile(BaseAgentCapability):
 The shape to copy: consume the header before the loop, then `recv` at the top of the loop and `match` on the message type. Sequence lives in code order, state lives in locals, and every way out of the exchange is a visible `return`.
 
 !!! tip "Persisting artifacts versus logging artifact events"
-    `self.event_logger.artifact(...)` only records an `ARTIFACT` entry in the task's
+    `await self.event_logger.artifact(...)` only records an `ARTIFACT` entry in the task's
     event log: it does not save a file into the artifacts repository. Call
     `self.services.agent_file_manager_service.add_artifact_file(...)`,
     `create_artifact_file(...)`, or `add_artifact_directory(...)` to persist the
@@ -275,7 +277,7 @@ class StepSimulation(BaseAgentCapability):
             if not state.success:
                 return Failure(task_output_message=state)
 
-            self.event_logger.update_progress(
+            await self.event_logger.update_progress(
                 message=f"Step {step + 1}/{max_steps}",
                 percent_complete=(step + 1) / max_steps * 100,
             )
@@ -315,7 +317,7 @@ Consortium does not provide a duplex helper. Implement this pattern only when th
 directions are truly independent, using an `asyncio.TaskGroup` and the existing
 `send_to_agent()` and `recv_from_agent()` primitives. Ensure that leaving the capability
 cancels and awaits the sender task, and report received progress through
-`self.event_logger.update_progress()`.
+`await self.event_logger.update_progress()`.
 
 ```python
 import asyncio
@@ -341,7 +343,7 @@ class LiveRender(BaseAgentCapability):
 
                 match response.data.get("type"):
                     case "progress":
-                        self.event_logger.update_progress(
+                        await self.event_logger.update_progress(
                             message=response.message,
                             percent_complete=response.data.get("percent", 0),
                         )
