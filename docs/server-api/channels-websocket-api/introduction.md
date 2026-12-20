@@ -83,7 +83,7 @@ channels are disposed when its capability finishes.
 | Server error | `1011` |
 | No open channel has this ID | `4404` |
 | Another peer is attached | `4409` |
-| The channel was disposed, or nothing on the server reads your direction any more | `4410` |
+| The channel was disposed, nothing on the server reads your direction any more, or your direction was already ended | `4410` |
 
 Authorization is checked again before every message the server hands you and before
 every message you send is delivered, once there is space for it, so a revoked connection

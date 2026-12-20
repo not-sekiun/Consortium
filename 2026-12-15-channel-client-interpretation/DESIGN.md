@@ -242,7 +242,7 @@ swallowed.
 | Server error | `1011` |
 | Channel not registered | `4404` |
 | A peer is already attached | `4409` |
-| Channel disposed, or client writing after the receiver is gone | `4410` |
+| Channel disposed, client writing after the receiver is gone or after its direction was already ended | `4410` |
 
 The 4xxx codes follow the 4000 + HTTP status convention (as graphql-ws does).
 
@@ -496,6 +496,49 @@ the question rather than choosing silently.
    `c2_type_models.py` gains the channel declarations. Tests.
 7. **Docs**: reference docs and docstrings for the new public surfaces, following
    `writing-documentation.md`.
+
+## Phase 1 decisions
+
+Settled while building phase 1, where the design above was silent or the build differed
+from it. Each was reviewed and kept.
+
+1. **Buffer location.** `MemoryBoundedBuffer` lives in `framework/_core/` to break a
+   circular import. Task queue semantics are unchanged.
+2. **Declaration errors.** The old channel exceptions are `ChannelSpec…` errors in
+   `channels_framework_exceptions`, following the `Channel` to `ChannelSpec` rename. No
+   aliases.
+3. **Enums.** The channel enums live in `consortium/api/models/enums.py`, the only module
+   API models may import from, and `framework.channels` re-exports them.
+4. **`ChannelsService.find_channel`.** Returns the open channel or `None`, for cleanup
+   paths that legitimately meet channels already disposed (INPUT channels on capability
+   finish, agent removal before task deletion). `dispose` keeps raising
+   `ChannelNotFoundError`.
+5. **Wiring order.** `TasksService` takes its channels service in step 3, where it is first
+   used, not step 2.
+6. **Capability finish.** The capability's own teardown closes the channels it sends on;
+   the server then disposes INPUT channels and sets BIDIRECTIONAL inbound to receiver
+   gone. This happens before `AGENT_TASK_COMPLETED` handlers run, so a client is never
+   left sending into a terminal task.
+7. **Closed inbound.** A client sending on an inbound direction an earlier peer already
+   ended gets `4410`, like a client sending after the receiver is gone.
+8. **Reattaching to a drained BIDIRECTIONAL channel.** With the outbound direction
+   drained, the server does not close at once and serves inbound only, so a client can
+   attach again to continue sending. If the receiver then goes, the socket closes with
+   `4410`.
+9. **Python client.** `get_all_channels` and `get_channel_by_channel_id` are on the REST
+   client, required by the route coverage test and used by phase 2.
+10. **Private seam in API tests.** Two websocket tests call `OpenChannel._release_receiver()`
+    directly, commented: the public path (a capability finishing) is covered at the
+    capability layer.
+11. **Commit attribution.** No AI attribution or session trailers, per `AGENTS.md`.
+12. **Detached peers.** Every `ChannelPeer` operation started after `detach()` raises
+    `ChannelPeerDetachedError`. An operation already waiting is not interrupted and
+    completes as the detached peer's; `detach()` documents this rather than waking every
+    waiter. The websocket handler detaches only once its tasks have stopped.
+13. **Authorization at commit.** An inbound message waits for buffer space
+    (`ChannelPeer.wait_sendable`) before authorization is re-checked, so a revocation while
+    it waits withholds it. A connection no longer authorized only detaches when it closes,
+    whatever its close code.
 
 ## Open questions
 
