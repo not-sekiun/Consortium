@@ -116,9 +116,9 @@ can be derived from it. Three properties govern how you use one:
   that session, whether or not it has expired.
 
 !!! note
-    Issuing a ticket requires the `USE_EVENTS_WEBSOCKET` permission, the same permission
-    the websocket endpoint itself checks. Obtaining a ticket is therefore never a way
-    around that check. See
+    Issuing a ticket requires the `USE_EVENTS_WEBSOCKET` or the `USE_CHANNELS_WEBSOCKET`
+    permission, and each websocket endpoint checks its own permission again at the
+    handshake. Obtaining a ticket is therefore never a way around that check. See
     [Roles and Permissions](../../server-usage/roles-and-permissions.md).
 
 Two failures are worth handling on this endpoint:

@@ -145,7 +145,9 @@ class BaseAgentCapability(ExtensionServicesMixin, _AgentCommunicator):
         channels: Channels this capability offers an attached client. Declared as a set
             of `ChannelSpec`s at the class level; converted to a name-keyed dict at
             definition time. On an instance the same name maps each channel name to the
-            `OpenChannel` the server opened for the running task, see __init__.
+            `OpenChannel` the server opened for the running task, see __init__. A
+            capability blocked sending on a full channel nobody drains also stops
+            reading its task inbox, so agent messages back up behind it.
         task_launch_message: A copy of the incoming message captured by the most recent
             execute() call before on_launch runs. Changes or replacement messages
             returned by on_launch are not reflected in this snapshot.

@@ -7,6 +7,7 @@ API](../../framework-api/listeners/listeners-overview.md) section.
 | Page | Contents |
 |---|---|
 | [Agents](agents-reference.md) | Agent templates, types, generators and capabilities, and the messages agents exchange with listeners |
+| [Channels](channels-reference.md) | Channel specs and open channels, typed message queues between server-side code and an attached client |
 | [Event Hooks](event-hooks-reference.md) | Event hooks, which react to server events |
 | [Event Logger](event-logger-reference.md) | `EventLogger`, the structured event log every runnable writes to |
 | [Framework Types](framework-types-reference.md) | Shared type aliases such as `JSON` and `Primitive` |

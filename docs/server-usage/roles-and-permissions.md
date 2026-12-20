@@ -160,6 +160,14 @@ particular agent; there are no separate permissions for these agent filters.
 |------------------------|-------------------------------------------------|
 | `USE_EVENTS_WEBSOCKET` | Connect to and use the Events WebSockets API.   |
 
+### Channels WebSocket API
+
+| Permission               | Grants                                                       |
+|--------------------------|--------------------------------------------------------------|
+| `USE_CHANNELS_WEBSOCKET` | List open channels and attach to any of them over a websocket. |
+
+Every default role except the spectator holds `USE_CHANNELS_WEBSOCKET`.
+
 ### Assets
 
 | Permission                 | Grants                            |

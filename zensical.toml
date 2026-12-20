@@ -85,6 +85,9 @@ nav = [
             "server-api/events-websockets-api/authentication.md",
             "server-api/events-websockets-api/sending-action-commands.md",
             "server-api/events-websockets-api/server-messages.md"
+        ] },
+        { "Channels WebSocket API" = [
+            "server-api/channels-websocket-api/introduction.md"
         ] }
     ] },
     { "Framework API" = [
@@ -158,6 +161,7 @@ nav = [
                 "reference/api/models/server-and-auth-models-reference.md",
                 "reference/api/models/listeners-and-agents-models-reference.md",
                 "reference/api/models/tasks-and-events-models-reference.md",
+                "reference/api/models/channels-models-reference.md",
                 "reference/api/models/repository-models-reference.md",
                 "reference/api/models/options-and-runnable-models-reference.md",
                 "reference/api/models/request-and-error-models-reference.md",
@@ -166,6 +170,7 @@ nav = [
         { "Framework" = [
             "reference/framework/framework-overview.md",
             "reference/framework/agents-reference.md",
+            "reference/framework/channels-reference.md",
             "reference/framework/event-hooks-reference.md",
             "reference/framework/event-logger-reference.md",
             "reference/framework/framework-types-reference.md",
@@ -180,6 +185,7 @@ nav = [
                 "reference/framework/framework-exceptions/agent-messages-framework-errors.md",
                 "reference/framework/framework-exceptions/agent-templates-framework-errors.md",
                 "reference/framework/framework-exceptions/c2-types-framework-errors.md",
+                "reference/framework/framework-exceptions/channels-framework-errors.md",
                 "reference/framework/framework-exceptions/extensions-framework-errors.md",
                 "reference/framework/framework-exceptions/event-hooks-framework-errors.md",
                 "reference/framework/framework-exceptions/listeners-framework-errors.md",
@@ -209,6 +215,7 @@ nav = [
             "reference/services/assets-service-reference.md",
             "reference/services/authorization-service-reference.md",
             "reference/services/c2-types-service-reference.md",
+            "reference/services/channels-service-reference.md",
             "reference/services/connected-agents-service-reference.md",
             "reference/services/event-hooks-service-reference.md",
             "reference/services/events-service-reference.md",
@@ -235,6 +242,7 @@ nav = [
                 "reference/services/service-exceptions/app-service-errors.md",
                 "reference/services/service-exceptions/authorization-service-errors.md",
                 "reference/services/service-exceptions/c2-types-service-errors.md",
+                "reference/services/service-exceptions/channels-service-errors.md",
                 "reference/services/service-exceptions/database-service-errors.md",
                 "reference/services/service-exceptions/event-hooks-service-errors.md",
                 "reference/services/service-exceptions/events-service-errors.md",
