@@ -5,6 +5,7 @@ from consortium.api.models.enums import TaskState
 from consortium.framework.agents.agent_message_models import TaskLaunchMessageModel
 from consortium.framework.agents.agent_outcomes import Success
 from consortium.framework.agents.base_agent_capability import BaseAgentCapability
+from consortium.framework.channels import ChannelDirection, ChannelSpec
 
 
 class MockCapability(BaseAgentCapability):
@@ -39,3 +40,20 @@ class MockBlockingCapability(BaseAgentCapability):
         except asyncio.CancelledError:
             return Success(message="mock cancelled")
         return Success(message="mock success")
+
+
+class MockStreamingCapability(BaseAgentCapability):
+    # Declares an OUTPUT channel and writes one message to it, so API tests can follow a
+    # task's channel map to an open channel.
+    name = "mock_streaming_cmd"
+    description = "Writes one message to its stdout channel for API tests."
+    authors = {"test"}
+    channels = {
+        ChannelSpec(
+            name="stdout", direction=ChannelDirection.OUTPUT, content_type="text/plain"
+        )
+    }
+
+    async def on_execute(self) -> Success:
+        await self.channels["stdout"].put(b"streamed")
+        return Success(message="mock streamed")

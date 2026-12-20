@@ -1,5 +1,6 @@
 from pydantic import BaseModel
 
+from consortium.api.models.channel_models import ChannelSpecModel
 from consortium.api.models.option_models import OptionModel
 
 
@@ -25,6 +26,7 @@ class AgentCapabilityModel(BaseModel):
     supported_oses: list[str]
     mitre_attack_techniques: list[MitreAttackTechniqueModel]
     options: dict[str, OptionModel]
+    channels: dict[str, ChannelSpecModel]
     validating_function: str | None
 
 

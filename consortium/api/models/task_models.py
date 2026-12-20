@@ -2,6 +2,7 @@ from datetime import datetime
 
 from pydantic import UUID4, BaseModel, JsonValue
 
+from consortium.api.models.channel_models import TaskChannelModel
 from consortium.api.models.enums import TaskState
 from consortium.api.models.error_models import ErrorModel
 from consortium.api.models.event_log_models import EventLogModel
@@ -18,6 +19,8 @@ class TaskModel(BaseModel):
     command: str
     arguments: dict[str, JsonValue]
     status: TaskStatusModel
+    # The channels opened for the task's capability, keyed by declared name.
+    channels: dict[str, TaskChannelModel]
     event_log: EventLogModel
     datetime_created: datetime
     datetime_started: datetime | None

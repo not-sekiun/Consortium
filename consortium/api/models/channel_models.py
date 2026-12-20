@@ -8,6 +8,21 @@ from consortium.api.models.enums import (
 )
 
 
+class ChannelSpecModel(BaseModel):
+    name: str
+    direction: ChannelDirection
+    content_type: str
+    capacity: int
+    delivery: ChannelDelivery
+
+
+# A task's handle on a channel the server opened for its capability.
+class TaskChannelModel(BaseModel):
+    channel_id: UUID4
+    direction: ChannelDirection
+    content_type: str
+
+
 class ChannelModel(BaseModel):
     channel_id: UUID4
     direction: ChannelDirection
