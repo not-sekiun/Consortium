@@ -16,13 +16,12 @@ from consortium.framework._core.utils import (
     resolve_validation_error_parameter,
 )
 from consortium.framework.agents._agent_communicator import _AgentCommunicator
-from consortium.framework.agents._channel_buffer import ChannelBuffer
-from consortium.framework.agents._resource_limits import CHANNEL_BUFFER_MEMORY_LIMIT
 from consortium.framework.agents.agent_message_models import (
     TaskLaunchMessageModel,
 )
 from consortium.framework.agents.agent_outcomes import Failure, Success
-from consortium.framework.agents.channels import Channel
+from consortium.framework.channels._channel_buffer import ChannelBuffer
+from consortium.framework.channels.channel_spec import ChannelSpec
 from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityFatalError,
     DuplicateAgentCapabilityChannelNameError,
@@ -118,7 +117,7 @@ class _BaseAgentCapabilityModel(BaseModel):
     ]
     mitre_attack_techniques: set[str]
     validating_function: Callable[[dict[str, JsonValue]], None] | None
-    channels: set[Channel]
+    channels: set[ChannelSpec]
 
 
 class BaseAgentCapability(ExtensionServicesMixin, _AgentCommunicator):
@@ -167,7 +166,7 @@ class BaseAgentCapability(ExtensionServicesMixin, _AgentCommunicator):
     ] = None
     mitre_attack_techniques: set[str] | None = None
     validating_function: Callable[[dict[str, JsonValue]], None] | None = None
-    channels: set[Channel] = None
+    channels: set[ChannelSpec] = None
     task_launch_message: TaskLaunchMessageModel | None = None
 
     def __init__(self, agent: Agent, task: Task):
@@ -185,8 +184,8 @@ class BaseAgentCapability(ExtensionServicesMixin, _AgentCommunicator):
         """
         self.environment = SimpleNamespace()
         self.channels: dict[str, ChannelBuffer] = {
-            channel_name: ChannelBuffer(maximum_memory_size=CHANNEL_BUFFER_MEMORY_LIMIT)
-            for channel_name in type(self).channels
+            channel_name: ChannelBuffer(capacity=channel_spec.capacity)
+            for channel_name, channel_spec in type(self).channels.items()
         }
         super().__init__(agent=agent, task=task)
 

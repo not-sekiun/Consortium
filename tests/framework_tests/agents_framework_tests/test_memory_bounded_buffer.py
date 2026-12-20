@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from consortium.framework.agents._memory_bounded_buffer import (
+from consortium.framework._core.memory_bounded_buffer import (
     END_OF_STREAM,
     MemoryBoundedBuffer,
 )

@@ -1,0 +1,220 @@
+import asyncio
+
+import pytest
+
+from consortium.framework.channels import (
+    END_OF_STREAM,
+    ChannelDirection,
+    ChannelInboundState,
+    ChannelOutboundState,
+    ChannelPeer,
+    ChannelSpec,
+    OpenChannel,
+)
+from consortium.framework.framework_exceptions.channels_framework_exceptions import (
+    ChannelClosedError,
+    ChannelDirectionError,
+    ChannelMessageTooLargeError,
+)
+
+pytestmark = pytest.mark.anyio
+
+# Registration, attachment and disposal belong to the channels service and are covered by
+# its tests. These exercise the two ends of a channel: the server end (`OpenChannel`) and
+# the client end (`ChannelPeer`), which the websocket handler drives.
+
+
+def _open(
+    direction: ChannelDirection,
+    capacity: int = 1024,
+) -> tuple[OpenChannel, ChannelPeer]:
+    channel = OpenChannel(
+        spec=ChannelSpec(name="test", direction=direction, capacity=capacity),
+        data={},
+    )
+    return channel, ChannelPeer(channel=channel)
+
+
+async def _assert_blocks(awaitable) -> asyncio.Task:
+    task = asyncio.ensure_future(awaitable)
+    await asyncio.sleep(0.01)
+    assert not task.done()
+    return task
+
+
+async def test_messages_reach_the_peer_whole_and_in_order():
+    channel, peer = _open(direction=ChannelDirection.OUTPUT)
+
+    await channel.put(b"first")
+    await channel.put(b"second")
+
+    assert await peer.receive() == b"first"
+    assert await peer.receive() == b"second"
+
+
+async def test_client_messages_reach_the_server_whole_and_in_order():
+    channel, peer = _open(direction=ChannelDirection.INPUT)
+
+    await peer.send(b"first")
+    await peer.send(b"second")
+
+    assert await channel.get() == b"first"
+    assert await channel.get() == b"second"
+
+
+async def test_a_bytearray_is_copied_rather_than_buffered_by_reference():
+    channel, peer = _open(direction=ChannelDirection.OUTPUT)
+    message = bytearray(b"original")
+
+    await channel.put(message)
+    message[:] = b"mutated!"
+
+    assert await peer.receive() == b"original"
+
+
+async def test_capacity_counts_message_bytes():
+    channel, peer = _open(direction=ChannelDirection.OUTPUT, capacity=8)
+
+    await asyncio.wait_for(channel.put(b"12345678"), timeout=1)
+    assert channel.outbound_buffered_bytes == 8
+    parked = await _assert_blocks(channel.put(b"9"))
+
+    assert await peer.receive() == b"12345678"
+    await asyncio.wait_for(parked, timeout=1)
+    assert channel.outbound_buffered_bytes == 1
+
+
+async def test_an_empty_message_is_valid_but_costs_one_byte():
+    channel, peer = _open(direction=ChannelDirection.OUTPUT, capacity=1)
+
+    await channel.put(b"")
+    parked = await _assert_blocks(channel.put(b""))
+
+    assert await peer.receive() == b""
+    await asyncio.wait_for(parked, timeout=1)
+    assert await peer.receive() == b""
+
+
+async def test_a_message_larger_than_the_capacity_is_rejected_even_when_empty():
+    channel, peer = _open(direction=ChannelDirection.BIDIRECTIONAL, capacity=4)
+
+    with pytest.raises(ChannelMessageTooLargeError):
+        await channel.put(b"12345")
+    with pytest.raises(ChannelMessageTooLargeError):
+        await peer.send(b"12345")
+
+    assert channel.outbound_buffered_bytes == 0
+    assert channel.inbound_buffered_bytes == 0
+
+
+@pytest.mark.parametrize(
+    ("direction", "operation"),
+    [
+        (ChannelDirection.INPUT, lambda channel, peer: channel.put(b"x")),
+        (ChannelDirection.INPUT, lambda channel, peer: channel.close()),
+        (ChannelDirection.INPUT, lambda channel, peer: peer.receive()),
+        (ChannelDirection.INPUT, lambda channel, peer: peer.wait_readable()),
+        (ChannelDirection.OUTPUT, lambda channel, peer: channel.get()),
+        (ChannelDirection.OUTPUT, lambda channel, peer: peer.send(b"x")),
+        (ChannelDirection.OUTPUT, lambda channel, peer: peer.close_inbound()),
+    ],
+)
+async def test_an_operation_on_a_direction_the_channel_lacks_is_rejected(
+    direction, operation
+):
+    channel, peer = _open(direction=direction)
+
+    with pytest.raises(ChannelDirectionError):
+        await operation(channel, peer)
+
+
+async def test_states_are_reported_only_for_the_directions_a_channel_carries():
+    output, _ = _open(direction=ChannelDirection.OUTPUT)
+    input_, _ = _open(direction=ChannelDirection.INPUT)
+
+    assert output.outbound_state is ChannelOutboundState.OPEN
+    assert output.inbound_state is None
+    assert output.inbound_buffered_bytes is None
+    assert input_.inbound_state is ChannelInboundState.OPEN
+    assert input_.outbound_state is None
+    assert input_.outbound_buffered_bytes is None
+
+
+async def test_closing_lets_the_peer_drain_then_ends_the_stream():
+    channel, peer = _open(direction=ChannelDirection.OUTPUT)
+    await channel.put(b"last words")
+
+    await channel.close()
+
+    assert channel.outbound_state is ChannelOutboundState.CLOSED
+    assert channel.has_work_left
+    assert await peer.receive() == b"last words"
+    assert channel.outbound_state is ChannelOutboundState.DRAINED
+    assert not channel.has_work_left
+    assert await peer.receive() is END_OF_STREAM
+
+
+async def test_closing_wakes_a_peer_waiting_for_a_message():
+    channel, peer = _open(direction=ChannelDirection.OUTPUT)
+    waiting = await _assert_blocks(peer.receive())
+
+    await channel.close()
+
+    assert await asyncio.wait_for(waiting, timeout=1) is END_OF_STREAM
+
+
+async def test_nothing_may_be_put_after_closing_and_closing_again_is_a_no_op():
+    channel, _ = _open(direction=ChannelDirection.OUTPUT)
+    await channel.close()
+
+    with pytest.raises(ChannelClosedError):
+        await channel.put(b"too late")
+    await channel.close()
+
+    assert channel.outbound_state is ChannelOutboundState.DRAINED
+
+
+async def test_the_client_closing_inbound_lets_the_server_drain_then_ends_the_stream():
+    channel, peer = _open(direction=ChannelDirection.INPUT)
+    await peer.send(b"last words")
+
+    await peer.close_inbound()
+
+    assert channel.inbound_state is ChannelInboundState.CLOSED
+    assert not channel.has_work_left
+    with pytest.raises(ChannelClosedError):
+        await peer.send(b"too late")
+    assert await channel.get() == b"last words"
+    assert await channel.get() is END_OF_STREAM
+
+
+async def test_a_bidirectional_channel_ends_each_direction_independently():
+    channel, peer = _open(direction=ChannelDirection.BIDIRECTIONAL)
+
+    await channel.close()
+
+    assert channel.outbound_state is ChannelOutboundState.DRAINED
+    assert channel.inbound_state is ChannelInboundState.OPEN
+    assert channel.has_work_left
+    await peer.send(b"still open")
+    assert await channel.get() == b"still open"
+
+
+async def test_waiting_until_readable_takes_nothing():
+    channel, peer = _open(direction=ChannelDirection.OUTPUT)
+    waiting = await _assert_blocks(peer.wait_readable())
+
+    await channel.put(b"message")
+
+    await asyncio.wait_for(waiting, timeout=1)
+    assert channel.outbound_buffered_bytes == len(b"message")
+    assert await peer.receive() == b"message"
+
+
+async def test_waiting_until_readable_returns_once_the_direction_ends():
+    channel, peer = _open(direction=ChannelDirection.OUTPUT)
+    waiting = await _assert_blocks(peer.wait_readable())
+
+    await channel.close()
+
+    await asyncio.wait_for(waiting, timeout=1)

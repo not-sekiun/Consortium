@@ -2,9 +2,9 @@ import asyncio
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from consortium.framework.agents._channel_buffer import ChannelBuffer
-    from consortium.framework.agents._memory_bounded_buffer import MemoryBoundedBuffer
+    from consortium.framework._core.memory_bounded_buffer import MemoryBoundedBuffer
     from consortium.framework.agents._task_messages_queue import TaskMessagesQueue
+    from consortium.framework.channels._channel_buffer import ChannelBuffer
 
 
 class TaskRuntime:

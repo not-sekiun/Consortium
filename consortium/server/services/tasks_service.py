@@ -24,7 +24,7 @@ from consortium.server.utils import (
 )
 
 if TYPE_CHECKING:
-    from consortium.framework.agents._memory_bounded_buffer import MemoryBoundedBuffer
+    from consortium.framework._core.memory_bounded_buffer import MemoryBoundedBuffer
     from consortium.server.objects.agent_objects import Agent
 
 

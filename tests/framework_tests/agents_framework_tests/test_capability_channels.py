@@ -5,12 +5,12 @@ from unittest.mock import MagicMock
 import pytest
 from loguru import logger
 
-from consortium.framework.agents._channel_buffer import ChannelBuffer
-from consortium.framework.agents._memory_bounded_buffer import END_OF_STREAM
+from consortium.framework._core.memory_bounded_buffer import END_OF_STREAM
 from consortium.framework.agents.agent_message_models import TaskLaunchMessageModel
 from consortium.framework.agents.agent_outcomes import Success
 from consortium.framework.agents.base_agent_capability import BaseAgentCapability
-from consortium.framework.agents.channels import Channel, ChannelDirection
+from consortium.framework.channels import ChannelDirection, ChannelSpec
+from consortium.framework.channels._channel_buffer import ChannelBuffer
 from consortium.server.objects.agent_objects import Agent
 from consortium.server.objects.task_objects import Task
 from consortium.server.services.task_runtime_service import TaskRuntimeService
@@ -57,7 +57,7 @@ def _make_agent() -> Agent:
 class _StreamingCapability(BaseAgentCapability):
     _services = MagicMock()
     name = "streaming_cmd"
-    channels = {Channel(name="stdout", direction=ChannelDirection.OUTPUT)}
+    channels = {ChannelSpec(name="stdout", direction=ChannelDirection.OUTPUT)}
 
     async def on_execute(self) -> Success:
         return Success(message="done")
