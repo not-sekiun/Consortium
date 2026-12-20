@@ -338,6 +338,22 @@ revoked operator's socket closes with `1008`; an idle one closes at its next mes
 - **Memory grows with channels times capacity.** Capacity is the opener's choice.
 - **Tickets are rate limited** to 20 per minute per operator, one per channel attached.
 
+### 8a. Server shutdown disposes every channel first
+
+Uvicorn reads at most one message ahead of the app: after each complete message it
+pauses reading the socket until the app calls `websocket.receive()`
+(`websockets_sansio_impl.py`), which is what turns a full INPUT buffer into TCP back
+pressure on the client. On shutdown Uvicorn delivers its `1012` disconnect through that
+same receive queue and then waits for every connection task with no graceful timeout,
+and the framework's own shutdown only runs after that wait. A read loop blocked in
+`peer.send` never calls `receive()` again, so it would never see the disconnect, and
+shutdown would hang.
+
+So every registered channel is disposed **when shutdown begins, before Uvicorn waits on
+connections**. Disposal wakes every handler through its disposal watcher, which closes
+with `4410`. The hook lives in `AppService` at the point shutdown starts; it must be the
+smallest direct mechanism available there, not a general registry of shutdown callbacks.
+
 ### 9. Content types become a specified registry
 
 `content_type` becomes a MIME type from a framework-defined registry. Each entry has a
@@ -420,7 +436,7 @@ it, and the per-channel socket stays raw.
      map in the task record and wire model; channel declarations in the capability wire
      model; disposal on capability finish (INPUT), task deletion and agent removal;
      `TaskRuntime` no longer holding channels.
-   - Server shutdown that does not hang on channel connections (open question below).
+   - Disposing every channel when server shutdown begins (section 8a).
    - `RELIABLE` only, one peer per channel, all three directions.
 2. CLI: `channels list`, `channels attach <channel_id>`, `tasks attach <task_id>`.
    Plain-text rendering, hex or save-to-file fallback.
@@ -432,13 +448,6 @@ it, and the per-channel socket stays raw.
 
 ## Open questions
 
-- **Server shutdown with a blocked client write.** Uvicorn's shutdown sends `1012` and
-  then waits for every connection task, with no graceful timeout configured, and the
-  framework's own shutdown only runs after that. The read loop sees Uvicorn's disconnect,
-  so OUTPUT connections end cleanly, but a read loop blocked in `peer.send` (hazard in
-  section 8) never reads it and shutdown hangs. Either the server disposes every channel
-  when shutdown begins, before Uvicorn drains, or Uvicorn's graceful shutdown timeout
-  becomes a server setting. To decide before phase 1.
 - Replay window size: per channel, per content type, or global?
 - How do terminal checkpoints work when the producer, not the server, owns the terminal
   state?
