@@ -166,6 +166,9 @@ class UserPermissions(StrEnum):
     # Permissions for the /api/ws/events endpoint
     USE_EVENTS_WEBSOCKET = "USE_EVENTS_WEBSOCKET"
 
+    # Permissions for the /api/ws/channels endpoints
+    USE_CHANNELS_WEBSOCKET = "USE_CHANNELS_WEBSOCKET"
+
     # Permissions for the /api/assets endpoint
     UPLOAD_ASSETS = "UPLOAD_ASSETS"
     DOWNLOAD_ASSETS = "DOWNLOAD_ASSETS"

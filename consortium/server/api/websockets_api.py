@@ -21,7 +21,6 @@ from consortium.server.server_dependencies import (
     Services,
     authenticate_websocket_connection,
     get_current_user,
-    requires,
 )
 from consortium.server.services.websocket_tickets_service import (
     TICKET_TIME_TO_LIVE_SECONDS,
@@ -61,9 +60,12 @@ _ticket_store_full_error = ServiceUnavailableError(
 # `TICKET_TIME_TO_LIVE_SECONDS`), which is orders of magnitude below the cap, while staying
 # far above legitimate demand: a client needs exactly one ticket per handshake, so only page
 # reloads and reconnect attempts spend from the budget.
+# Either websocket permission admits a caller: a ticket authenticates one handshake to any
+# websocket route, and each route checks its own permission again at the handshake.
+# `requires` checks a single permission and stacking two would demand both, hence the
+# explicit check in the route body.
 @router.post(
     "/ticket",
-    dependencies=[requires(UserPermissions.USE_EVENTS_WEBSOCKET)],
     responses={
         200: {"model": WebsocketTicketModel},
         429: {"model": TooManyRequestsError().to_pydantic_model()},
@@ -71,7 +73,11 @@ _ticket_store_full_error = ServiceUnavailableError(
     },
     tags=["Websocket Tickets"],
     summary="Issue Websocket Ticket",
-    description="Issue a short-lived, single-use ticket for the current session to connect to the events websocket.",
+    description=(
+        "Issue a short-lived, single-use ticket for the current session to connect to "
+        "the events websocket or a channel websocket. Requires `USE_EVENTS_WEBSOCKET` "
+        "or `USE_CHANNELS_WEBSOCKET`."
+    ),
 )
 @limiter.limit("20/minute")
 async def issue_websocket_ticket(
@@ -79,6 +85,16 @@ async def issue_websocket_ticket(
     user: Annotated[User, Depends(get_current_user)],
     services: Services,
 ) -> WebsocketTicketModel:
+    if not any(
+        services.authorization_service.has_permission(
+            role_id=user.role.role_id, permission=permission
+        )
+        for permission in (
+            UserPermissions.USE_EVENTS_WEBSOCKET,
+            UserPermissions.USE_CHANNELS_WEBSOCKET,
+        )
+    ):
+        raise ForbiddenError
     # The ticket is bound to the ID of the caller's own session, read off the `User` that
     # the authentication dependency resolved. The handshake path redeems the ticket back
     # into this ID and resolves it through `users_service.get_user_by_user_id`, so the

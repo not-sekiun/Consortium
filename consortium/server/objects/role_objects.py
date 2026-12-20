@@ -60,6 +60,7 @@ _OPERATOR_PERMISSIONS = _SPECTATOR_PERMISSIONS | frozenset(
         UserPermissions.UPDATE_AGENT_BY_AGENT_ID,
         UserPermissions.DELETE_AGENT_BY_AGENT_ID,
         UserPermissions.DELETE_AGENT_TASK_BY_TASK_ID,
+        UserPermissions.USE_CHANNELS_WEBSOCKET,
         UserPermissions.UPLOAD_ASSETS,
         UserPermissions.DOWNLOAD_ASSETS,
         UserPermissions.UPDATE_ASSET_BY_ASSET_ID,
