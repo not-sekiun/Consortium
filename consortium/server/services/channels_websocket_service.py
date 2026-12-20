@@ -1,5 +1,5 @@
 import asyncio
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import WebSocket, WebSocketDisconnect, status
 from loguru import logger
@@ -129,7 +129,7 @@ class _ChannelsWebsocketHandler:
             message = await peer.receive()
             if message is END_OF_STREAM:
                 raise _CloseConnection(code=status.WS_1000_NORMAL_CLOSURE)
-            await self._websocket.send_bytes(message)
+            await self._websocket.send_bytes(cast(bytes, message))
 
     async def _watch_disposal(self, peer: ChannelPeer) -> None:
         await peer.wait_disposed()
@@ -141,8 +141,9 @@ class _ChannelsWebsocketHandler:
             await self._close(code=status.WS_1000_NORMAL_CLOSURE)
             return
 
+        # Every connection task ends only by raising, and a client that disconnected
+        # cannot be sent a close.
         disconnected = False
-        close_code = None
         try:
             async with asyncio.TaskGroup() as task_group:
                 task_group.create_task(self._read_loop(peer=peer))
@@ -157,15 +158,18 @@ class _ChannelsWebsocketHandler:
         except* _ClientDisconnected, WebSocketDisconnect:
             disconnected = True
         except* _CloseConnection as close_group:
-            close_code = close_group.exceptions[0].code
-
-        if disconnected:
-            return
-        # Disposal dominates: a write loop that saw the end of the stream because the
-        # channel was disposed reports the disposal, not a drained channel.
-        if channel.is_disposed and close_code == status.WS_1000_NORMAL_CLOSURE:
-            close_code = CHANNEL_GONE_CLOSE_CODE
-        await self._close(code=close_code)
+            if not disconnected:
+                close_code = next(
+                    exc.code
+                    for exc in close_group.exceptions
+                    if isinstance(exc, _CloseConnection)
+                )
+                # Disposal dominates: a write loop that saw the end of the stream
+                # because the channel was disposed reports the disposal, not a drained
+                # channel.
+                if channel.is_disposed and close_code == status.WS_1000_NORMAL_CLOSURE:
+                    close_code = CHANNEL_GONE_CLOSE_CODE
+                await self._close(code=close_code)
 
     async def run(self) -> None:
         # Re-checked after `websocket.accept()` so a revocation that landed during the
