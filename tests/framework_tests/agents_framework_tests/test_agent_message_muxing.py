@@ -339,6 +339,7 @@ def _capability(name: str, **attributes) -> type:
             "name": name,
             "options": attributes.get("options", {}),
             "validating_function": attributes.get("validating_function"),
+            "channels": {},
             "constructed": False,
             "__init__": _construct,
         },

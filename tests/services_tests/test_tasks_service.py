@@ -15,6 +15,7 @@ from consortium.server.exceptions.service_exceptions.tasks_service_exceptions im
 )
 from consortium.server.objects.task_objects import Task
 from consortium.server.objects.task_runtime import TaskRuntime
+from consortium.server.services.channels_service import ChannelsService
 from consortium.server.services.task_runtime_service import TaskRuntimeService
 from consortium.server.services.tasks_service import TasksService
 
@@ -53,6 +54,7 @@ def _make_services() -> tuple[
     tasks_service = TasksService(
         events_service=events_service,
         task_runtime_service=task_runtime_service,
+        channels_service=ChannelsService(),
     )
     return tasks_service, task_runtime_service, events_service
 

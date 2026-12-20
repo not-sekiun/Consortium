@@ -169,6 +169,11 @@ class Task:
         self.datetime_created = utc_now()
         self.datetime_started = None
         self.datetime_completed = None
+        # A snapshot of the channels the server opened for the task's capability, keyed
+        # by the name the capability declared them under. Filled in before the task is
+        # registered and never holds live channel objects: the channels service owns
+        # those, and this only records which channel IDs belong to the task.
+        self.channels: dict[str, dict[str, str]] = {}
         self.logger = logger.bind(
             logger_name=f"Agent Task - {self}",
             logger_type=LoggerType.AGENT_TASK_LOGGER,
@@ -203,6 +208,9 @@ class Task:
             "command": self.command,
             "arguments": self.arguments,
             "status": self.status.to_json(),
+            "channels": {
+                name: dict(channel) for name, channel in self.channels.items()
+            },
             "event_log": self.event_logger.to_json(
                 limit=limit, offset=offset, include_entries=include_event_log_entries
             ),

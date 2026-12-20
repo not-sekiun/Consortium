@@ -124,6 +124,21 @@ class ChannelsService:
         """
         return self._channels[self._require_registered(channel_id=channel_id)]
 
+    def find_channel(self, channel_id: str | uuid.UUID) -> OpenChannel | None:
+        """Find an open channel by its ID.
+
+        Args:
+            channel_id: The ID of the channel.
+
+        Returns:
+            The open channel, or `None` if `channel_id` is not a valid UUID or no open
+            channel has it.
+        """
+        normalized_channel_id = canonicalize_uuid(value=channel_id)
+        if normalized_channel_id is None:
+            return None
+        return self._channels.get(normalized_channel_id)
+
     def _require_registered(self, channel_id: str | uuid.UUID) -> str:
         normalized_channel_id = canonicalize_uuid(value=channel_id)
         if normalized_channel_id is None or normalized_channel_id not in self._channels:

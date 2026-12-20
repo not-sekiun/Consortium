@@ -19,6 +19,7 @@ from consortium.framework.agents.agent_message_models import (
     TaskOutputMessageModel,
 )
 from consortium.framework.agents.agent_outcomes import Failure, Success
+from consortium.framework.channels import ChannelDirection, OpenChannel
 from consortium.framework.event_hooks import EventType
 from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityExecutionError,
@@ -70,6 +71,7 @@ from consortium.server.utils import (
 
 if TYPE_CHECKING:
     from consortium.server.services.c2_types_service import C2TypesService
+    from consortium.server.services.channels_service import ChannelsService
     from consortium.server.services.events_service import EventsService
     from consortium.server.services.listeners_service import ListenersService
     from consortium.server.services.payloads_service import PayloadsService
@@ -103,6 +105,7 @@ class Agent:
         events_service: EventsService,
         tasks_service: TasksService,
         task_runtime_service: TaskRuntimeService,
+        channels_service: ChannelsService,
         listeners_service: ListenersService,
         payloads_service: PayloadsService,
         c2_types_service: C2TypesService,
@@ -220,6 +223,7 @@ class Agent:
         self._events_service = events_service
         self._tasks_service = tasks_service
         self._task_runtime_service = task_runtime_service
+        self._channels_service = channels_service
         self._listeners_service = listeners_service
         # By default, agents are considered ACTIVE when created. `self._status` is used
         # to track the reported status of the agent while the framework may
@@ -407,10 +411,11 @@ class Agent:
         # sequence: _start_agent_capability has no suspension point, so the event loop
         # cannot interleave and no reader can observe the intermediate state. That is
         # what allows the record to be registered last, which is what makes this
-        # transactional without a rollback path. A capability that fails to construct
-        # raises before anything is stored, leaving nothing behind to undo. Nothing
-        # that can raise may be introduced after the handler is created, and no await
-        # may be introduced anywhere in this sequence.
+        # transactional with a single rollback: a capability that fails to construct
+        # has its opened channels disposed before the error propagates, and nothing
+        # else is stored by then. Nothing that can raise may be introduced after the
+        # handler is created, and no await may be introduced anywhere in this
+        # sequence.
         await self._start_agent_capability(
             agent_capability=agent_capability,
             task=task,
@@ -867,6 +872,19 @@ class Agent:
             "agent_type": self.agent_type.to_json(),
         }
 
+    def _finish_capability_channels(self, channels: dict[str, OpenChannel]) -> None:
+        # What the capability sent stays readable: its teardown closed every channel it
+        # sends on. Nothing reads what a client sends any more, so an INPUT channel is
+        # disposed and the inbound half of a BIDIRECTIONAL one loses its receiver. A
+        # channel the task's deletion already disposed is left alone.
+        for channel in channels.values():
+            if channel.is_disposed:
+                continue
+            if channel.spec.direction is ChannelDirection.INPUT:
+                self._channels_service.dispose(channel_id=channel.channel_id)
+            elif channel.spec.direction is ChannelDirection.BIDIRECTIONAL:
+                run_async_background_task(coroutine=channel._release_receiver())
+
     async def _start_agent_capability(
         self,
         agent_capability: type[BaseAgentCapability],
@@ -1076,9 +1094,12 @@ class Agent:
             self._task_runtime_service.release_handler(task_id=str(task.task_id))
 
             # Cancellation is the normal teardown path, and asking a cancelled task for its
-            # exception re-raises that cancellation, so this has to come first.
+            # exception re-raises that cancellation, so this has to come first. Teardown
+            # disposes every channel of the task itself.
             if handler.cancelled():
                 return
+
+            self._finish_capability_channels(channels=running_agent_capability.channels)
             escaped_exception = handler.exception()
             if escaped_exception is None:
                 return
@@ -1127,12 +1148,32 @@ class Agent:
                 )
             )
 
+        # One channel per declared spec, opened before the capability is constructed so
+        # its `__init__` can already use them, and owned by the server: disposal follows
+        # the task record, not the capability.
+        channels = {
+            channel_name: self._channels_service.open(spec=channel_spec, data={})
+            for channel_name, channel_spec in agent_capability.channels.items()
+        }
         # Capabilities run with the services of the profile that owns their agent type.
-        running_agent_capability = construct_bound(
-            cls=agent_capability,
-            bindings={"_services": self.agent_type.services},
-            arguments={"agent": self, "task": task},
-        )
+        try:
+            running_agent_capability = construct_bound(
+                cls=agent_capability,
+                bindings={"_services": self.agent_type.services, "_channels": channels},
+                arguments={"agent": self, "task": task},
+            )
+        except BaseException:
+            for channel in channels.values():
+                self._channels_service.dispose(channel_id=channel.channel_id)
+            raise
+        task.channels = {
+            channel_name: {
+                "channel_id": str(channel.channel_id),
+                "direction": str(channel.spec.direction),
+                "content_type": channel.spec.content_type,
+            }
+            for channel_name, channel in channels.items()
+        }
         agent_capability_task = asyncio.create_task(
             _agent_capability_task_handler(
                 agent_capability=running_agent_capability,
@@ -1144,7 +1185,6 @@ class Agent:
             handler=agent_capability_task,
             inbox=running_agent_capability._task_messages_inbox,
             outbox=running_agent_capability._task_messages_outbox,
-            channels=running_agent_capability.channels,
         )
         self._task_runtime_service.attach_task_runtime(
             task_id=task.task_id,

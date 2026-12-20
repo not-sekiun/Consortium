@@ -20,6 +20,7 @@ from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.agent_objects import Agent
 from consortium.server.objects.task_objects import Task
 from consortium.server.services.c2_types_service import C2TypesService
+from consortium.server.services.channels_service import ChannelsService
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.listeners_service import ListenersService
 from consortium.server.services.payloads_service import PayloadsService
@@ -38,6 +39,7 @@ class AgentsService:
         events_service: EventsService,
         tasks_service: TasksService,
         task_runtime_service: TaskRuntimeService,
+        channels_service: ChannelsService,
         listeners_service: ListenersService,
         payloads_service: PayloadsService,
         c2_types_service: C2TypesService,
@@ -45,6 +47,7 @@ class AgentsService:
         self._events_service = events_service
         self._tasks_service = tasks_service
         self._task_runtime_service = task_runtime_service
+        self._channels_service = channels_service
         self._listeners_service = listeners_service
         self._payloads_service = payloads_service
         self._c2_types_service = c2_types_service
@@ -161,6 +164,7 @@ class AgentsService:
             events_service=self._events_service,
             tasks_service=self._tasks_service,
             task_runtime_service=self._task_runtime_service,
+            channels_service=self._channels_service,
             listeners_service=self._listeners_service,
             payloads_service=self._payloads_service,
             c2_types_service=self._c2_types_service,

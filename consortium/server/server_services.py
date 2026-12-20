@@ -300,6 +300,7 @@ def build_server_services(
     tasks_service = TasksService(
         events_service=events_service,
         task_runtime_service=task_runtime_service,
+        channels_service=channels_service,
     )
     repository_database = RepositoryDatabase(
         session_factory=database_service.session_factory
@@ -319,6 +320,7 @@ def build_server_services(
         events_service=events_service,
         tasks_service=tasks_service,
         task_runtime_service=task_runtime_service,
+        channels_service=channels_service,
         listeners_service=listeners_service,
         payloads_service=payloads_service,
         c2_types_service=c2_types_service,

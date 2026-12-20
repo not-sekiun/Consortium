@@ -14,6 +14,7 @@ from consortium.framework.agents.agent_message_models import (
 from consortium.server.objects.agent_objects import Agent
 from consortium.server.objects.task_objects import Task, TaskState
 from consortium.server.services.agents_service import AgentsService
+from consortium.server.services.channels_service import ChannelsService
 from consortium.server.services.task_runtime_service import TaskRuntimeService
 from consortium.server.services.tasks_service import TasksService
 from tests.services_tests.conftest import RecordingEventsService
@@ -40,6 +41,7 @@ class ParkedCapability(ExtensionServicesMixin):
 
     name = "parked"
     options: dict = {}
+    channels: dict = {}
     validating_function = None
     outbox_class: type[TaskMessagesQueue] = TaskMessagesQueue
     instances: list[ParkedCapability]
@@ -50,7 +52,7 @@ class ParkedCapability(ExtensionServicesMixin):
         self.outbox = self._task_messages_outbox = self.outbox_class(
             queue_activity_notifier=agent._outbox_activity
         )
-        self.channels = {}
+        self.channels = self._channels
         self.started = asyncio.Event()
         self.cancelled = False
         type(self).instances.append(self)
@@ -91,9 +93,11 @@ class AgentHarness:
     def __init__(self) -> None:
         self.events = RecordingEventsService()
         self.task_runtime_service = TaskRuntimeService()
+        self.channels_service = ChannelsService()
         self.tasks_service = TasksService(
             events_service=self.events,
             task_runtime_service=self.task_runtime_service,
+            channels_service=self.channels_service,
         )
         self.agent_type = _AgentType()
         c2_types_service = MagicMock()
@@ -102,6 +106,7 @@ class AgentHarness:
             events_service=self.events,
             tasks_service=self.tasks_service,
             task_runtime_service=self.task_runtime_service,
+            channels_service=self.channels_service,
             listeners_service=MagicMock(),
             payloads_service=MagicMock(),
             c2_types_service=c2_types_service,

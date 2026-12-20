@@ -20,8 +20,7 @@ from consortium.framework.agents.agent_message_models import (
     TaskLaunchMessageModel,
 )
 from consortium.framework.agents.agent_outcomes import Failure, Success
-from consortium.framework.channels._channel_buffer import ChannelBuffer
-from consortium.framework.channels.channel_spec import ChannelSpec
+from consortium.framework.channels import ChannelSpec, OpenChannel
 from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityFatalError,
     DuplicateAgentCapabilityChannelNameError,
@@ -143,10 +142,10 @@ class BaseAgentCapability(ExtensionServicesMixin, _AgentCommunicator):
             capability. Resolved to MitreAttackTechnique objects at definition time.
         validating_function: Optional single-argument callable that validates the full
             resolved option set before execution.
-        channels: Byte channels this capability offers an attached client. Declared as a
-            set at the class level; converted to a name-keyed dict at definition time.
-            On an instance the same name resolves to the running buffers rather than the
-            declarations, see __init__.
+        channels: Channels this capability offers an attached client. Declared as a set
+            of `ChannelSpec`s at the class level; converted to a name-keyed dict at
+            definition time. On an instance the same name maps each channel name to the
+            `OpenChannel` the server opened for the running task, see __init__.
         task_launch_message: A copy of the incoming message captured by the most recent
             execute() call before on_launch runs. Changes or replacement messages
             returned by on_launch are not reflected in this snapshot.
@@ -168,25 +167,26 @@ class BaseAgentCapability(ExtensionServicesMixin, _AgentCommunicator):
     validating_function: Callable[[dict[str, JsonValue]], None] | None = None
     channels: set[ChannelSpec] = None
     task_launch_message: TaskLaunchMessageModel | None = None
+    # Bound by the server before `__init__` runs: one channel it opened per declared
+    # spec. Deliberately no default, so a capability constructed outside the server
+    # fails loudly instead of running without its channels.
+    _channels: dict[str, OpenChannel]
 
     def __init__(self, agent: Agent, task: Task):
         """Initialize the capability with the agent and task context for this execution.
 
-        A buffer is created for every declared channel, so `self.channels` maps a channel
-        name to the live buffer behind it rather than to the declaration the class
-        attribute of the same name holds. The buffers exist from construction, before the
-        capability has produced a byte, so a client can attach to a channel that is still
-        empty.
+        The server opens a channel for every declared spec before constructing the
+        capability, so `self.channels` maps a channel name to the `OpenChannel` behind
+        it rather than to the spec the class attribute of the same name holds. The
+        channels exist from construction, before the capability has sent a message, so a
+        client can attach to a channel that is still empty.
 
         Args:
             agent: The agent instance this capability is executing against.
             task: The task record that tracks the execution lifecycle and event stream.
         """
         self.environment = SimpleNamespace()
-        self.channels: dict[str, ChannelBuffer] = {
-            channel_name: ChannelBuffer(capacity=channel_spec.capacity)
-            for channel_name, channel_spec in type(self).channels.items()
-        }
+        self.channels: dict[str, OpenChannel] = self._channels
         super().__init__(agent=agent, task=task)
 
     @property
@@ -485,10 +485,10 @@ class BaseAgentCapability(ExtensionServicesMixin, _AgentCommunicator):
         # let buffered outbound messages flush before readers see the end of stream
         # `END_OF_STREAM`.
         #
-        # The channel buffers are shut down for the same reason and on the same terms: a
-        # pump parked in `channel.get()` is released with `END_OF_STREAM`, and whatever is
-        # still buffered stays readable so a client draining a channel sees the last bytes
-        # the capability wrote rather than losing them to teardown.
+        # Every channel the capability sends on is closed for the same reason and on the
+        # same terms: whatever is still buffered stays readable so a client draining a
+        # channel sees the last message the capability wrote rather than losing it to
+        # teardown. A channel already disposed (its task deleted) ignores the close.
         #
         # Every buffer is shut down even if an earlier one fails, so one failing does not
         # leave another's readers hanging. A failure is logged rather than raised: raising
@@ -496,12 +496,16 @@ class BaseAgentCapability(ExtensionServicesMixin, _AgentCommunicator):
         # that ran fine as ERRORED, and readers of a buffer that was not shut down hang
         # either way, so it would only trade a truthful outcome for a misleading one.
         for shutdown in (
-            self._task_messages_inbox.shutdown,
-            self._task_messages_outbox.shutdown,
-            *(channel.shutdown for channel in self.channels.values()),
+            lambda: self._task_messages_inbox.shutdown(immediate=False),
+            lambda: self._task_messages_outbox.shutdown(immediate=False),
+            *(
+                channel.close
+                for channel in self.channels.values()
+                if channel.spec.direction.has_outbound
+            ),
         ):
             try:
-                await shutdown(immediate=False)
+                await shutdown()
             except asyncio.CancelledError:
                 raise
             except Exception as cleanup_exc:

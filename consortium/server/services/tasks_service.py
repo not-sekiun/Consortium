@@ -14,6 +14,7 @@ from consortium.server.exceptions.service_exceptions.tasks_service_exceptions im
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.task_objects import Task
+from consortium.server.services.channels_service import ChannelsService
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.task_runtime_service import TaskRuntimeService
 from consortium.server.utils import (
@@ -24,7 +25,7 @@ from consortium.server.utils import (
 )
 
 if TYPE_CHECKING:
-    from consortium.framework._core.memory_bounded_buffer import MemoryBoundedBuffer
+    from consortium.framework.agents._task_messages_queue import TaskMessagesQueue
     from consortium.server.objects.agent_objects import Agent
 
 
@@ -33,9 +34,11 @@ class TasksService:
         self,
         events_service: EventsService,
         task_runtime_service: TaskRuntimeService,
+        channels_service: ChannelsService,
     ):
         self._events_service = events_service
         self._task_runtime_service = task_runtime_service
+        self._channels_service = channels_service
         self._tasks: dict[str, Task] = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
@@ -117,7 +120,7 @@ class TasksService:
         self._logger.debug("Retrieved task {}", task)
         return task
 
-    def _destroy_task_record(self, task: Task) -> list[MemoryBoundedBuffer]:
+    def _destroy_task_record(self, task: Task) -> list[TaskMessagesQueue]:
         # The only place a record is ever removed, which is what keeps a runtime from
         # outliving its record: popping both here in one synchronous block makes that
         # impossible by construction. Any new removal path has to do the same.
@@ -129,8 +132,9 @@ class TasksService:
         if deleted_task is None:
             return []
 
+        self._dispose_task_channels(task=deleted_task)
         runtime = self._task_runtime_service.pop(task_id=task_id)
-        buffers = runtime.detach() if runtime is not None else []
+        queues = runtime.detach() if runtime is not None else []
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
                 event_type=EventType.TASK_DELETED,
@@ -139,14 +143,22 @@ class TasksService:
             )
         )
         self._logger.debug("Deleted task {}", deleted_task)
-        return buffers
+        return queues
+
+    def _dispose_task_channels(self, task: Task) -> None:
+        # Some of a task's channels may already be gone: its INPUT channels are disposed
+        # when its capability finishes, and agent removal disposes every channel of the
+        # agent's tasks before their records are deleted.
+        for channel in task.channels.values():
+            if self._channels_service.find_channel(channel_id=channel["channel_id"]):
+                self._channels_service.dispose(channel_id=channel["channel_id"])
 
     @staticmethod
-    async def _shutdown_buffers(buffers: list[MemoryBoundedBuffer]) -> None:
-        # Immediate shutdown drops what is buffered and wakes readers already blocked
+    async def _shutdown_queues(queues: list[TaskMessagesQueue]) -> None:
+        # Immediate shutdown drops buffered messages and wakes readers already blocked
         # in get() so they observe end of stream instead of deleted task output.
-        for buffer in buffers:
-            await buffer.shutdown(immediate=True)
+        for queue in queues:
+            await queue.shutdown(immediate=True)
 
     @log_and_propagate_error_on_service_method
     async def delete_task_by_task_id(self, task_id: str | uuid.UUID) -> None:
@@ -171,8 +183,8 @@ class TasksService:
         # this synchronous block closes the QUEUED-to-RUNNING deletion race. Terminal
         # states are absorbing, so a task that passes this check while terminal cannot
         # start running underneath the delete.
-        buffers = self._destroy_task_record(task=task)
-        await self._shutdown_buffers(buffers=buffers)
+        queues = self._destroy_task_record(task=task)
+        await self._shutdown_queues(queues=queues)
 
     def find_task(
         self,
@@ -239,8 +251,8 @@ class TasksService:
         # AgentsService.get_agent_by_agent_id first. Leaving any runtime attached would
         # keep the removed agent alive through outbox -> _agent.
         runtimes = self._task_runtime_service.pop_all_for_agent(agent_id=agent.agent_id)
-        buffers_to_shut_down = [
-            buffer for runtime in runtimes for buffer in runtime.detach()
+        queues_to_shut_down = [
+            queue for runtime in runtimes for queue in runtime.detach()
         ]
 
         # The transition is a compare and swap, so a handler cancelled just above that
@@ -249,6 +261,9 @@ class TasksService:
         # loop. Whoever wins, the task ends up terminal.
         errored_tasks = []
         for task in self.get_all_tasks(agent_id=agent.agent_id):
+            # Every record of the agent, finished or not: a finished task's OUTPUT
+            # channels stay readable only for as long as its agent exists.
+            self._dispose_task_channels(task=task)
             if not task.status._try_transition_to_errored(
                 error=AgentCapabilityExecutionError(
                     agent_capability_name=task.command,
@@ -264,9 +279,9 @@ class TasksService:
             )
             errored_tasks.append(task)
 
-        if buffers_to_shut_down:
+        if queues_to_shut_down:
             run_async_background_task(
-                coroutine=self._shutdown_buffers(buffers=buffers_to_shut_down)
+                coroutine=self._shutdown_queues(queues=queues_to_shut_down)
             )
 
         self._logger.debug(

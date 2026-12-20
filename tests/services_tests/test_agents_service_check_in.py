@@ -20,6 +20,7 @@ async def test_the_checked_in_event_describes_this_check_in():
         events_service=events,
         tasks_service=MagicMock(),
         task_runtime_service=MagicMock(),
+        channels_service=MagicMock(),
         listeners_service=MagicMock(),
         payloads_service=MagicMock(),
         c2_types_service=MagicMock(),

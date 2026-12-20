@@ -1,171 +1,215 @@
 import asyncio
-import uuid
-from unittest.mock import MagicMock
 
 import pytest
-from loguru import logger
 
-from consortium.framework._core.memory_bounded_buffer import END_OF_STREAM
-from consortium.framework.agents.agent_message_models import TaskLaunchMessageModel
+from consortium.api.models.enums import TaskState
 from consortium.framework.agents.agent_outcomes import Success
 from consortium.framework.agents.base_agent_capability import BaseAgentCapability
-from consortium.framework.channels import ChannelDirection, ChannelSpec
-from consortium.framework.channels._channel_buffer import ChannelBuffer
+from consortium.framework.channels import (
+    END_OF_STREAM,
+    ChannelDirection,
+    ChannelInboundState,
+    ChannelOutboundState,
+    ChannelSpec,
+)
+from consortium.server.exceptions.service_exceptions.channels_service_exceptions import (
+    ChannelNotFoundError,
+)
 from consortium.server.objects.agent_objects import Agent
 from consortium.server.objects.task_objects import Task
-from consortium.server.services.task_runtime_service import TaskRuntimeService
-from consortium.server.services.tasks_service import TasksService
+from tests.framework_tests.agents_framework_tests.conftest import AgentHarness
 
 pytestmark = pytest.mark.anyio
 
-# Channels are a purely in-memory construct at this point: a capability declares them,
-# gets a buffer per declaration and the runtime holds the same buffers so teardown can
-# reach them. Nothing outside the capability writes to or reads from one yet.
+# The server opens a capability's declared channels for every task it runs, binds them
+# into the capability, records their IDs on the task and disposes them as the task
+# record goes. These run real capabilities through `Agent.submit_task` against a real
+# channels service.
+
+_TERMINAL = {TaskState.SUCCEEDED, TaskState.FAILED, TaskState.ERRORED}
 
 
-class _RecordingEventsService:
-    async def trigger_event(self, *_args, **_kwargs):
-        return None
-
-
-def _make_agent() -> Agent:
-    # A bare instance wired with only what capability construction and the record store
-    # need. A fully constructed Agent requires a configured listener, payload and agent
-    # type.
-    task_runtime_service = TaskRuntimeService()
-    tasks_service = TasksService(
-        events_service=_RecordingEventsService(),
-        task_runtime_service=task_runtime_service,
-    )
-    agent = Agent.__new__(Agent)
-    agent.agent_id = uuid.uuid4()
-    agent.name = "mock-agent"
-    agent.logger = logger
-    agent._tasks_service = tasks_service
-    agent._task_runtime_service = task_runtime_service
-    agent._outbox_activity = asyncio.Condition()
-    agent._new_task_started_event = asyncio.Event()
-    agent._get_extension_services = lambda: MagicMock()
-    # A started capability is bound with the services of its agent type.
-    agent.agent_type = MagicMock()
-    return agent
-
-
-# The server binds services to an extension when it loads it. These capabilities are
-# constructed directly, so they get a stub: construction only hands the assets and
-# artifacts services to the agent file manager, which channels never touch.
-class _StreamingCapability(BaseAgentCapability):
-    _services = MagicMock()
-    name = "streaming_cmd"
-    channels = {ChannelSpec(name="stdout", direction=ChannelDirection.OUTPUT)}
+class _ShellCapability(BaseAgentCapability):
+    name = "shell_cmd"
+    channels = {
+        ChannelSpec(name="stdout", direction=ChannelDirection.OUTPUT),
+        ChannelSpec(
+            name="stdin",
+            direction=ChannelDirection.INPUT,
+            content_type="application/octet-stream",
+        ),
+        ChannelSpec(name="tty", direction=ChannelDirection.BIDIRECTIONAL),
+    }
+    release: asyncio.Event
 
     async def on_execute(self) -> Success:
+        await self.channels["stdout"].put(b"hello")
+        await type(self).release.wait()
+        await self.channels["stdout"].put(b"goodbye")
         return Success(message="done")
 
 
 class _PlainCapability(BaseAgentCapability):
-    _services = MagicMock()
     name = "plain_cmd"
 
     async def on_execute(self) -> Success:
         return Success(message="done")
 
 
-def _make_capability(
-    capability_class: type[BaseAgentCapability],
-) -> BaseAgentCapability:
-    agent = _make_agent()
-    task = Task(agent_id=agent.agent_id, command=capability_class.name, arguments={})
-    return capability_class(agent=agent, task=task)
+class _FailingConstructionCapability(BaseAgentCapability):
+    name = "failing_cmd"
+    channels = {ChannelSpec(name="stdout", direction=ChannelDirection.OUTPUT)}
+
+    def __init__(self, agent: Agent, task: Task):
+        super().__init__(agent=agent, task=task)
+        raise RuntimeError("construction failed after the channels were bound")
 
 
-async def test_a_buffer_exists_for_every_declared_channel():
-    capability = _make_capability(_StreamingCapability)
-
-    assert list(capability.channels) == ["stdout"]
-    assert isinstance(capability.channels["stdout"], ChannelBuffer)
-
-
-async def test_a_channel_is_writable_before_the_capability_has_run():
-    # Attach-before-produce: the buffers are built during construction, so a client can
-    # be attached to a channel that has not seen a byte yet.
-    capability = _make_capability(_StreamingCapability)
-
-    await capability.channels["stdout"].put(b"early")
-
-    assert await capability.channels["stdout"].get() == b"early"
+async def _wait_until(predicate) -> None:
+    async with asyncio.timeout(2):
+        while not predicate():
+            await asyncio.sleep(0.01)
 
 
-async def test_each_running_capability_gets_its_own_buffers():
-    first = _make_capability(_StreamingCapability)
-    second = _make_capability(_StreamingCapability)
-
-    assert first.channels["stdout"] is not second.channels["stdout"]
-
-
-async def test_a_capability_declaring_no_channels_holds_none():
-    capability = _make_capability(_PlainCapability)
-
-    assert capability.channels == {}
+async def _submit_shell(harness: AgentHarness, agent: Agent) -> Task:
+    _ShellCapability.release = asyncio.Event()
+    harness.offer(_ShellCapability)
+    task = await agent.submit_task(command=_ShellCapability.name, arguments={})
+    await asyncio.sleep(0)
+    return task
 
 
-async def test_execute_shuts_down_the_channels_it_declared():
-    # How a pump parked on a channel learns the capability has finished: the same
-    # teardown that closes the inbox and outbox closes every channel.
-    capability = _make_capability(_StreamingCapability)
-    stdout = capability.channels["stdout"]
+def _channel(harness: AgentHarness, task: Task, name: str):
+    return harness.channels_service.get_channel(
+        channel_id=task.channels[name]["channel_id"]
+    )
 
-    await capability.execute(
-        task_launch_message=TaskLaunchMessageModel(
-            task_id=capability.task.task_id,
-            command=capability.name,
-            arguments={},
+
+async def _finish(task: Task) -> None:
+    _ShellCapability.release.set()
+    await _wait_until(lambda: task.status.state in _TERMINAL)
+    await asyncio.sleep(0.01)
+
+
+async def test_a_task_opens_and_records_one_channel_per_declared_spec(
+    harness: AgentHarness, agent: Agent
+):
+    task = await _submit_shell(harness=harness, agent=agent)
+
+    assert set(task.channels) == {"stdout", "stdin", "tty"}
+    assert task.channels["stdin"]["direction"] == "INPUT"
+    assert task.channels["stdin"]["content_type"] == "application/octet-stream"
+    opened = {
+        str(channel.channel_id) for channel in harness.channels_service.list_channels()
+    }
+    assert opened == {channel["channel_id"] for channel in task.channels.values()}
+    assert task.to_json()["channels"] == task.channels
+    for name, recorded in task.channels.items():
+        assert _channel(harness=harness, task=task, name=name).spec.name == name
+        assert recorded["direction"] == str(
+            _channel(harness=harness, task=task, name=name).spec.direction
         )
+
+
+async def test_the_capability_writes_to_the_channels_it_was_bound(
+    harness: AgentHarness, agent: Agent
+):
+    task = await _submit_shell(harness=harness, agent=agent)
+    peer = harness.channels_service.attach(
+        channel_id=task.channels["stdout"]["channel_id"]
     )
 
-    assert await stdout.get() is END_OF_STREAM
+    assert await asyncio.wait_for(peer.receive(), timeout=1) == b"hello"
+    await _finish(task=task)
 
 
-async def test_teardown_leaves_buffered_bytes_readable():
-    # Graceful shutdown, matching the outbox: what the capability wrote before returning
-    # is still there to be drained rather than dropped at teardown.
-    capability = _make_capability(_StreamingCapability)
-    stdout = capability.channels["stdout"]
-    await stdout.put(b"last words")
+async def test_each_task_gets_its_own_channels(harness: AgentHarness, agent: Agent):
+    first = await _submit_shell(harness=harness, agent=agent)
+    second = await _submit_shell(harness=harness, agent=agent)
 
-    await capability._shutdown_task_queues()
-
-    assert await stdout.get() == b"last words"
-    assert await stdout.get() is END_OF_STREAM
-
-
-async def test_starting_a_capability_hands_its_channels_to_the_runtime():
-    agent = _make_agent()
-    task = Task(agent_id=agent.agent_id, command="streaming_cmd", arguments={})
-    agent._tasks_service._register_task(task=task, agent=agent)
-
-    await agent._start_agent_capability(
-        agent_capability=_StreamingCapability,
-        task=task,
+    assert (
+        first.channels["stdout"]["channel_id"]
+        != second.channels["stdout"]["channel_id"]
     )
-
-    runtime = agent._task_runtime_service.get_task_runtime(task_id=task.task_id)
-    assert list(runtime.channels) == ["stdout"]
-    runtime.detach()
+    assert len(harness.channels_service.list_channels()) == 6
 
 
-async def test_detaching_a_runtime_returns_the_channel_buffers_to_shut_down():
-    agent = _make_agent()
-    task = Task(agent_id=agent.agent_id, command="streaming_cmd", arguments={})
-    agent._tasks_service._register_task(task=task, agent=agent)
-    await agent._start_agent_capability(
-        agent_capability=_StreamingCapability,
-        task=task,
-    )
-    runtime = agent._task_runtime_service.get_task_runtime(task_id=task.task_id)
-    stdout = runtime.channels["stdout"]
+async def test_a_capability_declaring_no_channels_opens_none(
+    harness: AgentHarness, agent: Agent
+):
+    harness.offer(_PlainCapability)
 
-    buffers = runtime.detach()
+    task = await agent.submit_task(command=_PlainCapability.name, arguments={})
 
-    assert stdout in buffers
-    assert runtime.channels == {}
+    assert task.channels == {}
+    assert harness.channels_service.list_channels() == []
+
+
+async def test_a_capability_that_fails_to_construct_leaves_no_channel_behind(
+    harness: AgentHarness, agent: Agent
+):
+    harness.offer(_FailingConstructionCapability)
+
+    with pytest.raises(RuntimeError):
+        await agent.submit_task(
+            command=_FailingConstructionCapability.name, arguments={}
+        )
+
+    assert harness.channels_service.list_channels() == []
+    assert harness.tasks_service.get_all_tasks() == []
+
+
+async def test_finishing_keeps_output_readable_and_ends_input(
+    harness: AgentHarness, agent: Agent
+):
+    task = await _submit_shell(harness=harness, agent=agent)
+    stdout = _channel(harness=harness, task=task, name="stdout")
+    tty = _channel(harness=harness, task=task, name="tty")
+
+    await _finish(task=task)
+
+    with pytest.raises(ChannelNotFoundError):
+        _channel(harness=harness, task=task, name="stdin")
+    assert stdout.outbound_state is ChannelOutboundState.CLOSED
+    assert tty.outbound_state is ChannelOutboundState.DRAINED
+    assert tty.inbound_state is ChannelInboundState.RECEIVER_GONE
+    peer = harness.channels_service.attach(channel_id=stdout.channel_id)
+    assert await peer.receive() == b"hello"
+    assert await peer.receive() == b"goodbye"
+    assert await peer.receive() is END_OF_STREAM
+
+
+async def test_deleting_a_task_disposes_its_channels(
+    harness: AgentHarness, agent: Agent
+):
+    task = await _submit_shell(harness=harness, agent=agent)
+    await _finish(task=task)
+
+    await harness.tasks_service.delete_task_by_task_id(task_id=task.task_id)
+
+    assert harness.channels_service.list_channels() == []
+
+
+async def test_deleting_a_queued_task_disposes_channels_its_capability_still_uses(
+    harness: AgentHarness, agent: Agent
+):
+    task = await _submit_shell(harness=harness, agent=agent)
+    stdout = _channel(harness=harness, task=task, name="stdout")
+
+    await harness.tasks_service.delete_task_by_task_id(task_id=task.task_id)
+
+    assert stdout.is_disposed
+    assert harness.channels_service.list_channels() == []
+
+
+async def test_removing_an_agent_disposes_the_channels_of_all_its_tasks(
+    harness: AgentHarness, agent: Agent
+):
+    finished = await _submit_shell(harness=harness, agent=agent)
+    await _finish(task=finished)
+    running = await _submit_shell(harness=harness, agent=agent)
+
+    agent.error_pending_tasks(error_message="agent removed")
+
+    assert harness.channels_service.list_channels() == []
+    assert running.channels and finished.channels
