@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from collections.abc import Mapping
 
@@ -44,6 +45,7 @@ class _CustomAsyncStore:
         message: str,
         data: Mapping[str, JsonValue] | None = None,
     ) -> EventLogEntry:
+        await asyncio.sleep(0)
         entry = EventLogEntry(
             sequence=len(self.entries),
             event_type=event_type,
@@ -59,6 +61,7 @@ class _CustomAsyncStore:
         message: str | None = None,
         data: Mapping[str, JsonValue] | None = None,
     ) -> CurrentProgress:
+        await asyncio.sleep(0)
         self.progress = CurrentProgress(
             percent_complete=percent_complete,
             message=message,
@@ -67,6 +70,7 @@ class _CustomAsyncStore:
         return self.progress
 
     async def clear_progress(self) -> None:
+        await asyncio.sleep(0)
         self.progress = None
 
     async def read_page(
@@ -75,7 +79,16 @@ class _CustomAsyncStore:
         offset: int | None = None,
         include_entries: bool = True,
     ) -> EventLogPage:
-        entries = tuple(self.entries[-limit:]) if include_entries and limit > 0 else ()
+        await asyncio.sleep(0)
+        if not include_entries or limit <= 0:
+            entries: tuple[EventLogEntry, ...] = ()
+        elif offset is None:
+            entries = tuple(self.entries[-limit:])
+        elif offset < 0:
+            start = max(0, len(self.entries) + offset)
+            entries = tuple(self.entries[start : start + limit])
+        else:
+            entries = tuple(self.entries[offset : offset + limit])
         return EventLogPage(
             current_progress=self.progress,
             total_count=len(self.entries),
@@ -299,7 +312,40 @@ async def test_event_logger_works_with_custom_event_log_store_implementation():
         "parent entry",
         "child entry",
     ]
+    assert [
+        entry.message for entry in await event_logger.get_events(limit=1, offset=0)
+    ] == ["parent entry"]
     model = EventLogModel.model_validate(await event_logger.to_json())
     assert model.total_count == 2
     assert model.current_progress is not None
     assert model.current_progress.percent_complete == 40.0
+
+
+async def test_in_memory_store_isolates_caller_and_returned_data_mutations():
+    event_logger = EventLogger(store=EventLog(subject_id=uuid.uuid4()))
+
+    nested_entry_list: list[JsonValue] = ["a"]
+    input_entry_data: dict[str, JsonValue] = {"nested": nested_entry_list}
+    entry = await event_logger.info(message="snapshot test", data=input_entry_data)
+    nested_entry_list.append("mutated-input")
+    returned_entry_list = entry.data["nested"]
+    assert isinstance(returned_entry_list, list)
+    returned_entry_list.append("mutated-returned")
+
+    nested_progress_list: list[JsonValue] = [1]
+    input_progress_data: dict[str, JsonValue] = {"step": nested_progress_list}
+    progress = await event_logger.update_progress(
+        percent_complete=50.0,
+        message="working",
+        data=input_progress_data,
+    )
+    nested_progress_list.append(2)
+    returned_progress_list = progress.data["step"]
+    assert isinstance(returned_progress_list, list)
+    returned_progress_list.append(3)
+
+    (stored_entry,) = await event_logger.get_events()
+    assert stored_entry.data == {"nested": ["a"]}
+    stored_progress = await event_logger.get_current_progress()
+    assert stored_progress is not None
+    assert stored_progress.data == {"step": [1]}

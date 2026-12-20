@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Mapping
 from typing import Any
 
 from pydantic import JsonValue
@@ -78,7 +79,7 @@ class EventLogger:
         self,
         event_type: EventLogEntryType,
         message: str,
-        data: dict[str, Any] | None = None,
+        data: Mapping[str, JsonValue] | None = None,
         mirror_to_logger: bool | None = None,
     ) -> EventLogEntry:
         """Log an event of any type to the event log and optionally mirror it to the
@@ -109,7 +110,7 @@ class EventLogger:
     async def success(
         self,
         message: str,
-        data: dict[str, Any] | None = None,
+        data: Mapping[str, JsonValue] | None = None,
         mirror_to_logger: bool | None = None,
     ) -> EventLogEntry:
         """Log a SUCCESS event to the event log and optionally mirror it to the
@@ -133,7 +134,7 @@ class EventLogger:
     async def failure(
         self,
         message: str,
-        data: dict[str, Any] | None = None,
+        data: Mapping[str, JsonValue] | None = None,
         mirror_to_logger: bool | None = None,
     ) -> EventLogEntry:
         """Log a FAILURE event to the event log and optionally mirror it to the
@@ -157,7 +158,7 @@ class EventLogger:
     async def info(
         self,
         message: str,
-        data: dict[str, Any] | None = None,
+        data: Mapping[str, JsonValue] | None = None,
         mirror_to_logger: bool | None = None,
     ) -> EventLogEntry:
         """Log an INFO event to the event log and optionally mirror it to the
@@ -181,7 +182,7 @@ class EventLogger:
     async def warning(
         self,
         message: str,
-        data: dict[str, Any] | None = None,
+        data: Mapping[str, JsonValue] | None = None,
         mirror_to_logger: bool | None = None,
     ) -> EventLogEntry:
         """Log a WARNING event to the event log and optionally mirror it to the
@@ -205,7 +206,7 @@ class EventLogger:
     async def artifact(
         self,
         message: str,
-        data: dict[str, Any] | None = None,
+        data: Mapping[str, JsonValue] | None = None,
         mirror_to_logger: bool | None = None,
     ) -> EventLogEntry:
         """Log an ARTIFACT event to the event log and optionally mirror it to the
@@ -232,7 +233,7 @@ class EventLogger:
     async def error(
         self,
         message: str,
-        data: dict[str, Any] | None = None,
+        data: Mapping[str, JsonValue] | None = None,
         mirror_to_logger: bool | None = None,
     ) -> EventLogEntry:
         """Log an ERROR event to the event log and optionally mirror it to the
@@ -257,7 +258,7 @@ class EventLogger:
         self,
         percent_complete: float = 0.0,
         message: str | None = None,
-        data: dict[str, Any] | None = None,
+        data: Mapping[str, JsonValue] | None = None,
     ) -> CurrentProgress:
         """Report a partial progress update on the event log.
 
@@ -271,6 +272,9 @@ class EventLogger:
 
         Returns:
             The recorded progress snapshot.
+
+        Raises:
+            ValueError: If `percent_complete` is outside the range `0.0` to `100.0`.
         """
         return await self._store.update_progress(
             percent_complete=percent_complete,
