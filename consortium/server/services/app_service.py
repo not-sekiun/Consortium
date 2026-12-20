@@ -22,6 +22,7 @@ from consortium.server.exceptions.service_exceptions.app_service_exceptions impo
     AppServiceError,
 )
 from consortium.server.models.logging_models import LoggerType
+from consortium.server.services.channels_service import ChannelsService
 from consortium.server.services.server_config_service import ServerConfigService
 from consortium.server.utils import (
     log_and_propagate_error_on_service_method,
@@ -50,6 +51,22 @@ class _HttpRegistration:
         return f"{self.owner} [{self.owner.label}]"
 
 
+# Uvicorn reads at most one message ahead of the app and delivers its shutdown
+# disconnect through that same receive queue, then waits for every connection with no
+# graceful timeout. A channel handler blocked delivering a client message into a full
+# buffer never reads that disconnect, so shutdown would hang on it. Disposing every
+# channel as shutdown begins wakes every channel handler first.
+class _UvicornServer(uvicorn.Server):
+    def __init__(self, config: uvicorn.Config, channels_service: ChannelsService):
+        super().__init__(config)
+        self._channels_service = channels_service
+
+    async def shutdown(self, sockets: list | None = None) -> None:
+        for channel in self._channels_service.list_channels():
+            self._channels_service.dispose(channel_id=channel.channel_id)
+        await super().shutdown(sockets=sockets)
+
+
 class AppService:
     """Manages the server's FastAPI application, plugin HTTP registrations, and Uvicorn lifecycle.
 
@@ -59,11 +76,16 @@ class AppService:
     attaches them to the FastAPI application in registration order.
     """
 
-    def __init__(self, server_config_service: ServerConfigService) -> None:
+    def __init__(
+        self,
+        server_config_service: ServerConfigService,
+        channels_service: ChannelsService,
+    ) -> None:
         self._server_config_service = server_config_service
+        self._channels_service = channels_service
         self._is_shutting_down = False
         self._app: FastAPI | None = None
-        self._uvicorn_server: uvicorn.Server | None = None
+        self._uvicorn_server: _UvicornServer | None = None
         self._frozen = False
         self._registrations: list[_HttpRegistration] = []
         self._logger = logger.bind(
@@ -500,7 +522,10 @@ class AppService:
             ssl_certfile=server_config.ssl_certfile,
             lifespan="on",
         )
-        self._uvicorn_server = uvicorn.Server(config)
+        self._uvicorn_server = _UvicornServer(
+            config=config,
+            channels_service=self._channels_service,
+        )
 
         async def serve_http() -> None:
             try:

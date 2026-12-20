@@ -1,9 +1,9 @@
 import asyncio
 import uuid
-from enum import StrEnum
 
 from pydantic import JsonValue
 
+from consortium.api.models.enums import ChannelInboundState, ChannelOutboundState
 from consortium.framework._core.memory_bounded_buffer import END_OF_STREAM
 from consortium.framework.channels._channel_buffer import ChannelBuffer
 from consortium.framework.channels.channel_spec import ChannelSpec
@@ -12,32 +12,6 @@ from consortium.framework.framework_exceptions.channels_framework_exceptions imp
     ChannelDirectionError,
     ChannelReceiverGoneError,
 )
-
-
-class ChannelOutboundState(StrEnum):
-    """The state of the direction a channel carries from the server to the client.
-
-    OPEN accepts messages. CLOSED accepts no more, and the peer drains what is
-    buffered. DRAINED is closed with nothing left to drain.
-    """
-
-    OPEN = "OPEN"
-    CLOSED = "CLOSED"
-    DRAINED = "DRAINED"
-
-
-class ChannelInboundState(StrEnum):
-    """The state of the direction a channel carries from the client to the server.
-
-    OPEN accepts messages. CLOSED accepts no more: the client ended its direction, and
-    the server drains what is buffered. RECEIVER_GONE means nothing on the server reads
-    the direction any more, so buffered messages were discarded and the peer may not
-    send.
-    """
-
-    OPEN = "OPEN"
-    CLOSED = "CLOSED"
-    RECEIVER_GONE = "RECEIVER_GONE"
 
 
 class OpenChannel:
@@ -154,6 +128,31 @@ class OpenChannel:
         )
         inbound_left = self.inbound_state is ChannelInboundState.OPEN
         return outbound_left or inbound_left
+
+    def to_json(self) -> dict[str, JsonValue]:
+        """Convert the channel's metadata to a JSON serializable dictionary.
+
+        Returns:
+            The channel's ID, its spec less its name, its data, the state of each
+            direction, whether a peer is attached and the bytes buffered per direction.
+        """
+        return {
+            "channel_id": str(self.channel_id),
+            "direction": str(self.spec.direction),
+            "content_type": self.spec.content_type,
+            "capacity": self.spec.capacity,
+            "delivery": str(self.spec.delivery),
+            "data": self.data,
+            "outbound_state": None
+            if self.outbound_state is None
+            else str(self.outbound_state),
+            "inbound_state": None
+            if self.inbound_state is None
+            else str(self.inbound_state),
+            "is_attached": self.is_attached,
+            "outbound_buffered_bytes": self.outbound_buffered_bytes,
+            "inbound_buffered_bytes": self.inbound_buffered_bytes,
+        }
 
     async def put(self, message: bytes | bytearray) -> None:
         """Send one message to the client.

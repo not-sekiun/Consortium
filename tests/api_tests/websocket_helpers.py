@@ -47,10 +47,13 @@ class WebSocketSession:
     used by the rest of the test suite.
     """
 
-    def __init__(self, app):
+    def __init__(self, app, path: str = "/api/ws/events"):
         self._app = app
+        self._path = path
         self._to_app: asyncio.Queue = asyncio.Queue()
         self._from_app: asyncio.Queue = asyncio.Queue()
+        # A message the handshake read past while checking for an immediate close.
+        self._stashed: dict | None = None
         self._task: asyncio.Task | None = None
         self.close_code: int | None = None
 
@@ -64,7 +67,7 @@ class WebSocketSession:
             "asgi": {"version": "3.0"},
             "http_version": "1.1",
             "scheme": "ws",
-            "path": "/api/ws/events",
+            "path": self._path,
             # Percent-encoded exactly as a real client would send it, so the handshake
             # credential carried in the query string (a websocket ticket) reaches the
             # endpoint through the same parsing a browser's handshake would go through.
@@ -125,8 +128,40 @@ class WebSocketSession:
                 self.close_code = second.get("code", 1000)
                 await asyncio.wait_for(self._task, timeout=2.0)
                 return False
+            self._stashed = second
 
         return True
+
+    async def _next_message(self) -> dict:
+        if self._stashed is not None:
+            message, self._stashed = self._stashed, None
+            return message
+        return await asyncio.wait_for(self._from_app.get(), timeout=5.0)
+
+    async def send_bytes(self, data: bytes) -> None:
+        await self._to_app.put({"type": "websocket.receive", "bytes": data})
+
+    async def send_text(self, text: str) -> None:
+        await self._to_app.put({"type": "websocket.receive", "text": text})
+
+    async def receive_bytes(self) -> bytes:
+        message = await self._next_message()
+        if message["type"] == "websocket.close":
+            raise ConnectionError(
+                f"WebSocket closed unexpectedly (code={message.get('code', 1000)})"
+            )
+        return message["bytes"]
+
+    async def wait_close_code(self) -> int:
+        # Reads past any messages still in flight and returns the server's close code.
+        while (message := await self._next_message())["type"] != "websocket.close":
+            pass
+        await self.wait_closed()
+        return message.get("code", 1000)
+
+    async def disconnect(self, code: int) -> None:
+        await self._to_app.put({"type": "websocket.disconnect", "code": code})
+        await self.wait_closed()
 
     async def send_json(self, data: dict) -> None:
         await self._to_app.put(
@@ -138,7 +173,7 @@ class WebSocketSession:
         )
 
     async def receive_json(self) -> dict:
-        msg = await asyncio.wait_for(self._from_app.get(), timeout=5.0)
+        msg = await self._next_message()
         if msg["type"] == "websocket.close":
             raise ConnectionError(
                 f"WebSocket closed unexpectedly (code={msg.get('code', 1000)})"

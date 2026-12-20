@@ -15,6 +15,8 @@ ROUTE_METHODS: dict[tuple[str, str], str] = {
         "/api/logout/user-account/{user_account_id}",
     ): "logout_user_account_by_user_account_id",
     ("POST", "/api/ws/ticket"): "issue_websocket_ticket",
+    ("GET", "/api/ws/channels"): "get_all_channels",
+    ("GET", "/api/ws/channels/{channel_id}"): "get_channel_by_channel_id",
     ("GET", "/api/server/release"): "get_server_release",
     ("GET", "/api/server/config"): "get_server_config",
     ("GET", "/api/listener-templates/all"): "get_all_listener_templates",

@@ -10,19 +10,18 @@ whole and in order. A channel says nothing about what it is for: the code that o
 tells its clients what each channel id means.
 """
 
+from consortium.api.models.enums import (
+    ChannelDelivery,
+    ChannelDirection,
+    ChannelInboundState,
+    ChannelOutboundState,
+)
 from consortium.framework._core.memory_bounded_buffer import END_OF_STREAM
 from consortium.framework.channels.channel_spec import (
     CHANNEL_BUFFER_MEMORY_LIMIT,
-    ChannelDelivery,
-    ChannelDirection,
     ChannelSpec,
 )
-from consortium.framework.channels.open_channel import (
-    ChannelInboundState,
-    ChannelOutboundState,
-    ChannelPeer,
-    OpenChannel,
-)
+from consortium.framework.channels.open_channel import ChannelPeer, OpenChannel
 
 __all__ = [
     "CHANNEL_BUFFER_MEMORY_LIMIT",

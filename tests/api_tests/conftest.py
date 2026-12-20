@@ -303,8 +303,8 @@ async def ws_factory(app):
     """
     sessions: list[WebSocketSession] = []
 
-    def _make() -> WebSocketSession:
-        ws = WebSocketSession(app)
+    def _make(path: str = "/api/ws/events") -> WebSocketSession:
+        ws = WebSocketSession(app, path=path)
         sessions.append(ws)
         return ws
 

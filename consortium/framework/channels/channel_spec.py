@@ -1,8 +1,8 @@
-from enum import StrEnum
 from typing import get_type_hints
 
 from pydantic import BaseModel, JsonValue, StrictInt, ValidationError
 
+from consortium.api.models.enums import ChannelDelivery, ChannelDirection
 from consortium.framework._core.utils import resolve_validation_error_parameter
 from consortium.framework.framework_exceptions.channels_framework_exceptions import (
     EmptyChannelSpecNameError,
@@ -13,38 +13,6 @@ from consortium.framework.framework_exceptions.channels_framework_exceptions imp
 # The default number of message bytes a channel buffers per direction before the sender
 # is back-pressured. Sized for a working set of roughly 32 messages of 64 KiB.
 CHANNEL_BUFFER_MEMORY_LIMIT = 2 * 1024 * 1024
-
-
-class ChannelDirection(StrEnum):
-    """Which way messages travel on a channel.
-
-    OUTPUT carries messages the server sends to the client. INPUT carries messages the
-    client sends to the server. BIDIRECTIONAL carries both, on one socket.
-    """
-
-    OUTPUT = "OUTPUT"
-    INPUT = "INPUT"
-    BIDIRECTIONAL = "BIDIRECTIONAL"
-
-    @property
-    def has_outbound(self) -> bool:
-        """Whether the server sends messages to the client in this direction."""
-        return self in (ChannelDirection.OUTPUT, ChannelDirection.BIDIRECTIONAL)
-
-    @property
-    def has_inbound(self) -> bool:
-        """Whether the client sends messages to the server in this direction."""
-        return self in (ChannelDirection.INPUT, ChannelDirection.BIDIRECTIONAL)
-
-
-class ChannelDelivery(StrEnum):
-    """How a channel behaves when its buffer is full.
-
-    RELIABLE blocks the sender until there is space, so no message is dropped while a
-    peer is attached.
-    """
-
-    RELIABLE = "RELIABLE"
 
 
 class _ChannelSpecParametersModel(BaseModel):

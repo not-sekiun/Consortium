@@ -14,6 +14,7 @@ from pydantic import SecretStr, ValidationError
 from starlette.staticfiles import StaticFiles
 
 from consortium.api.models.enums import State, UserPermissions
+from consortium.framework.channels import ChannelDirection, ChannelSpec
 from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
     AppConfigurationFrozenError,
     AppInvalidPathError,
@@ -33,6 +34,7 @@ from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
 from consortium.server.services.app_service import AppService
+from consortium.server.services.channels_service import ChannelsService
 from consortium.server.services.extensions.extensions_service import DiscoveryResult
 from consortium.server.services.plugin_app_service import (
     ExtensionAppService,
@@ -77,9 +79,12 @@ def server_config():
     )
 
 
-def prepared_app_service(server_config):
+def prepared_app_service(server_config, channels_service=None):
     config_service = ServerConfigService(server_config=server_config)
-    service = AppService(server_config_service=config_service)
+    service = AppService(
+        server_config_service=config_service,
+        channels_service=channels_service or ChannelsService(),
+    )
     services = SimpleNamespace(
         app_service=service,
         server_config_service=config_service,
@@ -435,12 +440,14 @@ def test_registration_requires_prepared_and_unfrozen_app(
     with pytest.raises(AppNotPreparedError):
         register(
             service=AppService(
-                server_config_service=ServerConfigService(server_config=server_config)
+                server_config_service=ServerConfigService(server_config=server_config),
+                channels_service=ChannelsService(),
             )
         )
     with pytest.raises(AppNotPreparedError):
         AppService(
-            server_config_service=ServerConfigService(server_config=server_config)
+            server_config_service=ServerConfigService(server_config=server_config),
+            channels_service=ChannelsService(),
         ).get_app()
     app_service.freeze()
     with pytest.raises(AppConfigurationFrozenError, match="server restart"):
@@ -1008,9 +1015,11 @@ async def test_serve_configuration_and_shutdown_request(
 
     uvicorn_server.serve = serve
     factory = MagicMock(return_value=uvicorn_server)
-    monkeypatch.setattr(app_module.uvicorn, "Server", factory)
+    # The server AppService runs is its own subclass of uvicorn.Server (it disposes the
+    # channels as shutdown begins), so that is what is replaced to observe the config.
+    monkeypatch.setattr(app_module, "_UvicornServer", factory)
     await app_service.serve()
-    passed_config = factory.call_args.args[0]
+    passed_config = factory.call_args.kwargs["config"]
     assert passed_config.app is app
     assert passed_config.lifespan == "on"
     assert passed_config.headers == [("Server", "custom")]
@@ -1030,7 +1039,9 @@ async def test_serve_reports_bind_failure(app_service, monkeypatch, error):
         should_exit=False,
         serve=AsyncMock(side_effect=error),
     )
-    monkeypatch.setattr(app_module.uvicorn, "Server", lambda config: uvicorn_server)
+    monkeypatch.setattr(
+        app_module, "_UvicornServer", lambda config, channels_service: uvicorn_server
+    )
     with pytest.raises(AppLifecycleError, match="HTTP server failed to start"):
         await app_service.serve()
 
@@ -1065,7 +1076,9 @@ async def test_serve_cancellation_drains_mounted_lifespans_before_returning(
             events.append("drain")
 
     uvicorn_server.serve = serve
-    monkeypatch.setattr(app_module.uvicorn, "Server", lambda config: uvicorn_server)
+    monkeypatch.setattr(
+        app_module, "_UvicornServer", lambda config, channels_service: uvicorn_server
+    )
     task = asyncio.create_task(app_service.serve())
     await asyncio.wait_for(ready.wait(), timeout=2)
     task.cancel()
@@ -1073,6 +1086,28 @@ async def test_serve_cancellation_drains_mounted_lifespans_before_returning(
         await asyncio.wait_for(task, timeout=2)
     assert events == ["enter", "drain", "exit"]
     assert app_service.is_shutting_down
+
+
+@pytest.mark.anyio
+async def test_shutting_down_disposes_every_open_channel(server_config):
+    # A real Uvicorn run: the channels must be disposed by Uvicorn's own shutdown, which
+    # is what wakes channel handlers that would otherwise never see its disconnect.
+    channels_service = ChannelsService()
+    app_service = prepared_app_service(
+        server_config=server_config, channels_service=channels_service
+    )
+    channel = channels_service.open(
+        spec=ChannelSpec(name="stdin", direction=ChannelDirection.INPUT), data={}
+    )
+    app_service.freeze()
+
+    serving = asyncio.create_task(app_service.serve())
+    await asyncio.sleep(0)
+    app_service.request_shutdown()
+    await asyncio.wait_for(serving, timeout=5)
+
+    assert channel.is_disposed
+    assert channels_service.list_channels() == []
 
 
 def test_freeze_detects_routes_added_to_included_router_later(app_service, owner):

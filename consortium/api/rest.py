@@ -29,6 +29,7 @@ from consortium.api.exceptions import (
 from consortium.api.models.agent_generator_models import AgentGeneratorModel
 from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.agent_template_models import AgentTemplateModel
+from consortium.api.models.channel_models import ChannelModel
 from consortium.api.models.listener_models import ListenerModel
 from consortium.api.models.listener_template_models import ListenerTemplateModel
 from consortium.api.models.repository_models import (
@@ -52,6 +53,7 @@ _AGENT_TEMPLATE_LIST = TypeAdapter(list[AgentTemplateModel])
 _AGENT_GENERATOR_LIST = TypeAdapter(list[AgentGeneratorModel])
 _AGENT_LIST = TypeAdapter(list[AgentModel])
 _TASK_LIST = TypeAdapter(list[TaskModel])
+_CHANNEL_LIST = TypeAdapter(list[ChannelModel])
 _USER_LIST = TypeAdapter(list[UserModel])
 _USER_ACCOUNT_LIST = TypeAdapter(list[UserAccountModel])
 _ROLE_LIST = TypeAdapter(list[RoleModel])
@@ -304,9 +306,10 @@ class RestAPI:
         await self._post(f"/logout/user-account/{user_account_id}")
 
     async def issue_websocket_ticket(self) -> WebsocketTicketModel:
-        """Issue a single-use ticket that authenticates one events websocket connection.
+        """Issue a single-use ticket that authenticates one websocket connection, to
+        the events websocket or to a channel.
 
-        Requires the `USE_EVENTS_WEBSOCKET` permission.
+        Requires the `USE_EVENTS_WEBSOCKET` or the `USE_CHANNELS_WEBSOCKET` permission.
 
         Returns:
             The ticket and how many seconds it stays redeemable.
@@ -318,6 +321,34 @@ class RestAPI:
                 holding too many unredeemed tickets; retry shortly.
         """
         return await self._request_model("POST", "/ws/ticket", WebsocketTicketModel)
+
+    async def get_all_channels(self) -> list[ChannelModel]:
+        """List every open channel with its metadata.
+
+        Requires the `USE_CHANNELS_WEBSOCKET` permission.
+
+        Returns:
+            The open channels.
+        """
+        return await self._request_model("GET", "/ws/channels", _CHANNEL_LIST)
+
+    async def get_channel_by_channel_id(self, channel_id: str) -> ChannelModel:
+        """Return the metadata of the specified open channel.
+
+        Requires the `USE_CHANNELS_WEBSOCKET` permission.
+
+        Returns:
+            The channel's direction, content type, capacity, delivery, data, the state
+            of each direction it carries, whether a peer is attached and the bytes
+            buffered per direction.
+
+        Raises:
+            RestAPIOperationError: 404 `CHANNEL_NOT_FOUND_ERROR` if no open channel has
+                the given ID.
+        """
+        return await self._request_model(
+            "GET", f"/ws/channels/{channel_id}", ChannelModel
+        )
 
     async def get_server_release(self) -> ReleaseModel:
         """Return the server's version, release codename and release date.

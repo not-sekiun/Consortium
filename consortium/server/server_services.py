@@ -22,6 +22,9 @@ from consortium.server.services.assets_service import AssetsService
 from consortium.server.services.authorization_service import AuthorizationService
 from consortium.server.services.c2_types_service import C2TypesService
 from consortium.server.services.channels_service import ChannelsService
+from consortium.server.services.channels_websocket_service import (
+    ChannelsWebsocketService,
+)
 from consortium.server.services.database_service import DatabaseService
 from consortium.server.services.event_hooks_service import EventHooksService
 from consortium.server.services.events_service import EventsService
@@ -111,6 +114,7 @@ class ServerServices:
     users_service: UsersService
     user_accounts_service: UserAccountsService
     events_websocket_service: EventsWebsocketService
+    channels_websocket_service: ChannelsWebsocketService
     websocket_tickets_service: WebsocketTicketsService
     event_hooks_service: EventHooksService
     agent_profiles_service: AgentProfilesService
@@ -240,8 +244,17 @@ def build_server_services(
         users_service=users_service,
         authorization_service=authorization_service,
     )
+    channels_service = ChannelsService()
+    channels_websocket_service = ChannelsWebsocketService(
+        channels_service=channels_service,
+        users_service=users_service,
+        authorization_service=authorization_service,
+    )
     websocket_tickets_service = WebsocketTicketsService()
-    app_service = AppService(server_config_service=server_config_service)
+    app_service = AppService(
+        server_config_service=server_config_service,
+        channels_service=channels_service,
+    )
     event_hook_kind = EventHookKind(events_service=events_service)
     agent_profile_kind = AgentProfileKind()
     listener_profile_kind = ListenerProfileKind()
@@ -295,7 +308,6 @@ def build_server_services(
         events_service=events_service,
     )
 
-    channels_service = ChannelsService()
     task_runtime_service = TaskRuntimeService()
     tasks_service = TasksService(
         events_service=events_service,
@@ -365,6 +377,7 @@ def build_server_services(
         users_service=users_service,
         user_accounts_service=user_accounts_service,
         events_websocket_service=events_websocket_service,
+        channels_websocket_service=channels_websocket_service,
         websocket_tickets_service=websocket_tickets_service,
         event_hooks_service=event_hooks_service,
         agent_profiles_service=agent_profiles_service,

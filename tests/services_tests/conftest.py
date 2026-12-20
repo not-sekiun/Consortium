@@ -12,6 +12,7 @@ from consortium.server.database.engine import create_session_factory
 from consortium.server.database.repository_database import RepositoryDatabase
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.services.app_service import AppService
+from consortium.server.services.channels_service import ChannelsService
 from consortium.server.services.event_hooks_service import EventHooksService
 from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
@@ -70,7 +71,8 @@ def make_app_service() -> AppService:
     return AppService(
         server_config_service=ServerConfigService(
             server_config=ServerConfigModel(local_host="127.0.0.1", local_port=0)
-        )
+        ),
+        channels_service=ChannelsService(),
     )
 
 
