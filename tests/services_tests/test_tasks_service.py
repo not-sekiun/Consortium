@@ -3,7 +3,7 @@ import uuid
 
 import pytest
 
-from consortium.api.models.enums import EventType, TaskState
+from consortium.api.models.enums import EventLogEntryType, EventType, TaskState
 from consortium.framework._core.utils import utc_now
 from consortium.framework.agents._task_messages_queue import (
     END_OF_STREAM,
@@ -306,6 +306,11 @@ async def test_error_pending_tasks_errors_queued_and_running_and_keeps_records()
         assert task.status.state == TaskState.ERRORED
         assert task.datetime_completed is not None
         assert task_runtime_service.get_task_runtime(task_id=task.task_id) is None
+        entries = await task.event_logger.get_events()
+        assert len(entries) == 1
+        assert entries[0].event_type is EventLogEntryType.ERROR
+        assert entries[0].message == "agent removed"
+        assert entries[0].data == {"agent_id": str(agent.agent_id)}
     assert handler.cancelled()
     assert await inbox.get(timeout=0) is END_OF_STREAM
     assert await outbox.get(timeout=0) is END_OF_STREAM
@@ -342,6 +347,7 @@ async def test_error_pending_tasks_only_touches_the_removed_agents_tasks():
         agent=removed_agent,
         error_message="agent removed",
     )
+    await asyncio.sleep(0)
 
     assert removed_task.status.state == TaskState.ERRORED
     assert surviving_task.status.state == TaskState.QUEUED
