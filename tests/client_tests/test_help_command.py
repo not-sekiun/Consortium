@@ -4,7 +4,11 @@ import pytest
 from rich.console import Console
 
 import consortium.client.commands.core_commands.help as help_module
+from consortium.api.models.c2_type_models import AgentCapabilityModel
 from consortium.client.commands.core_commands.help import HelpCommand
+from consortium.client.commands.interact_agent_interpreter_commands.agent_capability_command import (
+    construct_agent_capability_command,
+)
 from consortium.client.models.context_models import DisconnectedContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
@@ -13,6 +17,7 @@ from consortium.client.models.interpreter_signal_models import (
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.command_registry import CommandRegistry
+from tests.client_tests.wire_payloads import wire_model
 
 pytestmark = pytest.mark.anyio
 
@@ -117,3 +122,39 @@ async def test_help_for_specific_command_respects_verbose_flag(monkeypatch, caps
     assert "List all sample resources." in verbose_out
     assert "Show details for one resource." in verbose_out
     assert "--all" not in verbose_out
+
+
+async def test_help_displays_opsec_column_for_agent_capabilities(monkeypatch):
+    shell_cmd = construct_agent_capability_command(
+        agent_capability=wire_model(
+            AgentCapabilityModel,
+            name="shell",
+            description="Execute a shell command",
+            opsec_level={
+                "level": "HIGH",
+                "description": "Most EDRs log or flag this.",
+                "reason": "Spawns a child shell.",
+            },
+        )
+    )
+    custom_cmd = construct_agent_capability_command(
+        agent_capability=wire_model(
+            AgentCapabilityModel,
+            name="custom",
+            description="Custom command without OPSEC metadata",
+            opsec_level=None,
+        )
+    )
+    registry = CommandRegistry([HelpCommand, shell_cmd, custom_cmd])
+    help_command = registry.commands["help"]
+    assert isinstance(help_command, HelpCommand)
+
+    capture_console = Console(record=True, width=120, force_terminal=False)
+    monkeypatch.setattr(help_module, "console", capture_console)
+
+    await _run_help(help_command, [])
+
+    table_output = capture_console.export_text()
+    assert "OPSEC" in table_output
+    assert "HIGH" in table_output
+    assert "N/A" in table_output

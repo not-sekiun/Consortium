@@ -300,6 +300,26 @@ class TaskState(StrEnum):
     ERRORED = "ERRORED"
 
 
+class OpSecLevel(StrEnum):
+    """Expected detection footprint tiers for an agent capability.
+
+    Attributes:
+        SILENT: Pure implant-internal actions with no new host or network telemetry
+            beyond normal beaconing.
+        LOW: In-process native API calls that look like ordinary application behavior.
+        MODERATE: Common but monitored surfaces; detectable by a tuned SOC but rarely
+            alert by default.
+        HIGH: Behavior that most EDRs log or flag.
+        CRITICAL: High-fidelity detections that often alert immediately.
+    """
+
+    SILENT = "SILENT"
+    LOW = "LOW"
+    MODERATE = "MODERATE"
+    HIGH = "HIGH"
+    CRITICAL = "CRITICAL"
+
+
 # `AgentStatus` lives here rather than alongside `Agent` in `agent_objects` because it
 # is the serialized vocabulary of an agent's state, shared by the object that computes
 # it and the model that exposes it. `agent_objects` pulls in the framework and task

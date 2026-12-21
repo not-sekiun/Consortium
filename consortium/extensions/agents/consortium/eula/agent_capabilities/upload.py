@@ -5,6 +5,7 @@ import zlib
 from consortium.framework.agents import (
     BaseAgentCapability,
     Failure,
+    OpSec,
     Success,
     TaskLaunchMessageModel,
 )
@@ -86,6 +87,12 @@ class UploadCapability(BaseAgentCapability):
         ),
     }
     mitre_attack_techniques = {"T1105"}
+    opsec_level = OpSec.MODERATE(
+        reason=(
+            "Writes uploaded files or directories to disk on the target host, "
+            "which may be inspected by AV/EDR file-write monitoring."
+        )
+    )
 
     async def on_launch(
         self, task_launch_message: TaskLaunchMessageModel

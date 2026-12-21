@@ -16,7 +16,10 @@ import consortium.client.utils.listener_command_utils as listener_command_utils
 import consortium.client.utils.printer_utils as printer_utils
 from consortium.api.models.agent_generator_models import AgentGeneratorModel
 from consortium.api.models.agent_models import AgentModel
-from consortium.api.models.c2_type_models import MitreAttackTechniqueModel
+from consortium.api.models.c2_type_models import (
+    MitreAttackTechniqueModel,
+    OpSecLevelModel,
+)
 from consortium.api.models.listener_models import ListenerModel
 from consortium.api.models.task_models import TaskModel
 from consortium.client.interpreters.interact_agent_interpreter import (
@@ -190,6 +193,7 @@ def test_color_formatters_escape_unknown_and_mitre_values():
         formatter_utils.format_role_str_with_color,
         formatter_utils.format_agent_status_string_with_color,
         formatter_utils.format_agent_task_event_type_string_with_color,
+        formatter_utils.format_opsec_level_string_with_color,
     ):
         rendered = Text.from_markup(formatter(adversarial))
         assert rendered.plain == adversarial
@@ -206,6 +210,32 @@ def test_color_formatters_escape_unknown_and_mitre_values():
     )
     assert adversarial in mitre_rendered.plain
     assert "T1059" in mitre_rendered.plain
+
+    opsec_with_reason = Text.from_markup(
+        formatter_utils.format_opsec_level(
+            _model(
+                OpSecLevelModel,
+                level="HIGH",
+                description="Default tier description",
+                reason=f"Spawns shell {adversarial}",
+            )
+        )
+    )
+    assert "HIGH" in opsec_with_reason.plain
+    assert f"Spawns shell {adversarial}" in opsec_with_reason.plain
+
+    opsec_without_reason = Text.from_markup(
+        formatter_utils.format_opsec_level(
+            _model(
+                OpSecLevelModel,
+                level="SILENT",
+                description=f"Silent tier {adversarial}",
+                reason=None,
+            )
+        )
+    )
+    assert "SILENT" in opsec_without_reason.plain
+    assert f"Silent tier {adversarial}" in opsec_without_reason.plain
 
 
 def _model(model, **fields):
@@ -230,6 +260,11 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
                         "description": f"Run {adversarial}",
                         "requires_admin": False,
                         "supported_oses": ["linux"],
+                        "opsec_level": {
+                            "level": "HIGH",
+                            "description": "Most EDRs log or flag this.",
+                            "reason": f"Spawns shell :smile: {adversarial}",
+                        },
                         "mitre_attack_techniques": [
                             {
                                 "tactics": ["execution"],
@@ -242,6 +277,7 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
                         "description": "No techniques",
                         "requires_admin": False,
                         "supported_oses": ["linux"],
+                        "opsec_level": None,
                         "mitre_attack_techniques": [],
                     },
                 },
@@ -264,6 +300,12 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
         },
     )
     agent_command_utils.display_all_agents([agent])
+    agent_command_utils.display_agent_info(agent, verbose=False)
+    compact_output = terminal.export_text(clear=False)
+    assert "exec, noop" in compact_output
+    assert "Agent Capabilities Information" not in compact_output
+    assert "Agent Capabilities Description" not in compact_output
+
     agent_command_utils.display_agent_info(agent, verbose=True)
 
     agent_generator_command_utils.display_all_agent_generators(
@@ -340,6 +382,7 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
     assert f"boom {adversarial}" in plain_output
     assert f"log {adversarial}" in plain_output
     assert f"Cmd :smile: {adversarial}" in plain_output
+    assert f"Spawns shell :smile: {adversarial}" in plain_output
     assert "😄" not in plain_output
 
     # Intentionally styled renderables retain Rich ANSI styles instead of raw tags.
@@ -349,7 +392,16 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
     assert "[bold green]RUNNING[/]" not in plain_output
     assert "[bold red]ERRORED[/]" not in plain_output
     assert "[bold red]ERROR[/]" not in plain_output
-    for styled in ("ORPHANED", "N/A", "COMPLETED", "RUNNING", "ERRORED", "(EXECUTION)"):
+    assert "[bold red]HIGH[/]" not in plain_output
+    for styled in (
+        "ORPHANED",
+        "N/A",
+        "COMPLETED",
+        "RUNNING",
+        "ERRORED",
+        "(EXECUTION)",
+        "HIGH",
+    ):
         assert is_styled(styled_output, styled)
 
 
