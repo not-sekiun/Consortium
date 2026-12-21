@@ -66,9 +66,13 @@ _SERVER = (
 
 class _Engine:
     def __init__(
-        self, config_path: Path, permissions: Permissions | None = None
+        self,
+        config_path: Path,
+        permissions: Permissions | None = None,
+        session: ServerSession | None = None,
     ) -> None:
         self.permissions = permissions
+        self.session = session
         self.prompts: list[str] = []
         self.resets = 0
         self.summarized = False
@@ -145,7 +149,11 @@ async def _no_version(session: ServerSession) -> str:
 async def test_shows_the_banner_then_answers_prompts_with_the_loaded_model(tmp_path):
     engines: list[_Engine] = []
 
-    def engine_factory(config_path: Path, permissions: Permissions) -> _Engine:
+    def engine_factory(
+        config_path: Path,
+        permissions: Permissions,
+        session: ServerSession | None = None,
+    ) -> _Engine:
         engines.append(_Engine(config_path, permissions))
         return engines[-1]
 
@@ -187,7 +195,11 @@ async def test_a_summarized_conversation_is_mentioned(tmp_path):
 async def test_clear_starts_a_new_conversation(tmp_path):
     engines: list[_Engine] = []
 
-    def engine_factory(config_path: Path, permissions: Permissions) -> _Engine:
+    def engine_factory(
+        config_path: Path,
+        permissions: Permissions,
+        session: ServerSession | None = None,
+    ) -> _Engine:
         engines.append(_Engine(config_path, permissions))
         return engines[-1]
 
@@ -202,7 +214,11 @@ async def test_a_prompt_typed_while_the_model_loads_waits_for_it(tmp_path):
     waiting = threading.Event()
 
     # The model finishes loading only once the UI says it is waiting for it.
-    def engine_factory(config_path: Path, permissions: Permissions) -> _Engine:
+    def engine_factory(
+        config_path: Path,
+        permissions: Permissions,
+        session: ServerSession | None = None,
+    ) -> _Engine:
         assert waiting.wait(10)
         return _Engine(config_path, permissions)
 
@@ -353,7 +369,11 @@ async def test_unexpected_errors_name_only_their_type(tmp_path):
 async def test_a_model_that_fails_to_load_is_reported_and_prompts_are_refused(
     tmp_path,
 ):
-    def engine_factory(config_path: Path, permissions: Permissions) -> _Engine:
+    def engine_factory(
+        config_path: Path,
+        permissions: Permissions,
+        session: ServerSession | None = None,
+    ) -> _Engine:
         raise BackendUnavailableError("The 'ollama' backend is unavailable.")
 
     async def fetch(session: ServerSession) -> str:
@@ -384,7 +404,11 @@ async def test_each_prompt_for_a_model_that_failed_reports_it_once(
     # The model fails either before the first line, or while that line waits for it.
     release = threading.Event()
 
-    def engine_factory(config_path: Path, permissions: Permissions) -> _Engine:
+    def engine_factory(
+        config_path: Path,
+        permissions: Permissions,
+        session: ServerSession | None = None,
+    ) -> _Engine:
         assert release.wait(10)
         raise BackendUnavailableError("The 'ollama' backend is unavailable.")
 
@@ -401,7 +425,11 @@ async def test_each_prompt_for_a_model_that_failed_reports_it_once(
 async def test_a_model_failure_is_reported_once_when_the_first_line_is_a_command(
     tmp_path,
 ):
-    def engine_factory(config_path: Path, permissions: Permissions) -> _Engine:
+    def engine_factory(
+        config_path: Path,
+        permissions: Permissions,
+        session: ServerSession | None = None,
+    ) -> _Engine:
         raise BackendUnavailableError("The 'ollama' backend is unavailable.")
 
     ui = _ui(_config(tmp_path, _LLM), engine_factory=engine_factory)
@@ -412,7 +440,11 @@ async def test_a_model_failure_is_reported_once_when_the_first_line_is_a_command
 
 @pytest.mark.parametrize("quit_with", ["/exit\r", "\x04"])  # /exit or Ctrl-D
 async def test_quitting_does_not_report_a_model_failure(tmp_path, quit_with):
-    def engine_factory(config_path: Path, permissions: Permissions) -> _Engine:
+    def engine_factory(
+        config_path: Path,
+        permissions: Permissions,
+        session: ServerSession | None = None,
+    ) -> _Engine:
         raise BackendUnavailableError("The 'ollama' backend is unavailable.")
 
     failed = asyncio.Event()
@@ -750,7 +782,11 @@ class _ReviewingEngine(_Engine):
 async def _review(tmp_path: Path, *lines: str) -> tuple[str, list[ReviewDecision]]:
     engines: list[_ReviewingEngine] = []
 
-    def engine_factory(config_path: Path, permissions: Permissions) -> _Engine:
+    def engine_factory(
+        config_path: Path,
+        permissions: Permissions,
+        session: ServerSession | None = None,
+    ) -> _Engine:
         engines.append(_ReviewingEngine(config_path, permissions))
         return engines[-1]
 
@@ -838,7 +874,11 @@ async def test_ctrl_c_while_reviewing_interrupts_the_turn(tmp_path):
 async def test_the_engine_gets_the_sessions_permissions(tmp_path):
     engines: list[_Engine] = []
 
-    def engine_factory(config_path: Path, permissions: Permissions) -> _Engine:
+    def engine_factory(
+        config_path: Path,
+        permissions: Permissions,
+        session: ServerSession | None = None,
+    ) -> _Engine:
         engines.append(_Engine(config_path, permissions))
         return engines[-1]
 
@@ -872,7 +912,11 @@ async def test_permissions_shows_and_sets_the_mode(tmp_path):
 async def test_without_permissions_the_ui_takes_the_mode_from_the_config(tmp_path):
     engines: list[_Engine] = []
 
-    def engine_factory(config_path: Path, permissions: Permissions) -> _Engine:
+    def engine_factory(
+        config_path: Path,
+        permissions: Permissions,
+        session: ServerSession | None = None,
+    ) -> _Engine:
         engines.append(_Engine(config_path, permissions))
         return engines[-1]
 
@@ -899,3 +943,44 @@ async def test_skipped_permissions_are_shown_in_the_banner_and_status_bar(tmp_pa
     assert shown.index(warning) < shown.index("Type /help for commands.")
     assert _printed(shown, warning) >= 1  # /permissions repeats it
     assert "permissions skipped" in shown
+
+
+async def test_engine_factory_receives_the_shared_server_session(tmp_path):
+    engine_sessions: list[ServerSession | None] = []
+    version_sessions: list[ServerSession] = []
+
+    def engine_factory(
+        config_path: Path,
+        permissions: Permissions,
+        session: ServerSession | None = None,
+    ) -> _Engine:
+        engine_sessions.append(session)
+        return _Engine(config_path, permissions, session)
+
+    async def fetch_version(session: ServerSession) -> str:
+        version_sessions.append(session)
+        return "0.1.0a1 (Raiden)"
+
+    ui = _ui(
+        _config(tmp_path, _LLM + _SERVER),
+        engine_factory=engine_factory,
+        version_fetcher=fetch_version,
+    )
+    await _type(ui, "/version", "Hi", "/exit")
+    assert len(engine_sessions) == 1
+    assert engine_sessions[0] is not None
+    assert engine_sessions[0] is version_sessions[0]
+
+    no_server_sessions: list[ServerSession | None] = []
+
+    def no_server_factory(
+        config_path: Path,
+        permissions: Permissions,
+        session: ServerSession | None = None,
+    ) -> _Engine:
+        no_server_sessions.append(session)
+        return _Engine(config_path, permissions, session)
+
+    ui_without_server = _ui(_config(tmp_path, _LLM), engine_factory=no_server_factory)
+    await _type(ui_without_server, "Hi", "/exit")
+    assert no_server_sessions == [None]

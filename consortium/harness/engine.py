@@ -34,7 +34,8 @@ from consortium.harness.permissions.review import (
 )
 from consortium.harness.permissions.rules import compile_rules
 from consortium.harness.permissions.tagging import tool_policy
-from consortium.harness.simulated_tools import simulated_tools
+from consortium.harness.session import ServerSession
+from consortium.harness.tools import build_consortium_tools
 
 
 class Engine:
@@ -50,13 +51,17 @@ class Engine:
         self,
         config_path: str | Path,
         permissions: Permissions | None = None,
-        *,
+        session: ServerSession | None = None,
         tools: Sequence[BaseTool] | None = None,
     ) -> None:
         config = load_config(config_path)
         self.model = load_model(config_path=config_path)
-        # Simulated until the harness has real tools.
-        self.tools = list(simulated_tools() if tools is None else tools)
+        if tools is not None:
+            self.tools = list(tools)
+        elif session is not None:
+            self.tools = build_consortium_tools(session=session)
+        else:
+            self.tools = []
         self.permissions = (
             Permissions(config.permissions.mode) if permissions is None else permissions
         )

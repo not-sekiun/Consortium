@@ -28,14 +28,15 @@ from tests.harness_tests.fakes import (
     tool_call,
     tool_calls,
 )
+from tests.harness_tests.simulated_tools import simulated_tools
 
 
-def _engine_with(model: ScriptedModel) -> Engine:
+def _engine_with(model: ScriptedModel, tools: list[BaseTool] | None = None) -> Engine:
     with (
         patch("consortium.harness.engine.load_config", return_value=harness_config()),
         patch("consortium.harness.engine.load_model", return_value=model),
     ):
-        return Engine(config_path="config.yaml")
+        return Engine(config_path="config.yaml", tools=tools)
 
 
 def test_runs_hello_world_through_real_agent_graph() -> None:
@@ -100,7 +101,7 @@ def test_a_turn_cancelled_during_review_is_not_remembered() -> None:
         tool_call("run_shell", {"command": "touch notes.txt"}),
         "Hi again.",
     )
-    engine = _engine_with(model)
+    engine = _engine_with(model, tools=simulated_tools())
     engine.run(prompt="My name is Ada.")
     kept = engine.history
 
@@ -158,14 +159,22 @@ def test_cli_harness_ui_interrupted_exits_cancelled() -> None:
 
 
 def test_cli_harness_prompt_runs_once_with_the_default_config(capsys) -> None:
-    with patch("consortium.harness.start_harness.Engine") as engine_cls:
-        engine_cls.return_value.run.return_value = "Hello, world!"
+    with (
+        patch("consortium.harness.start_harness.Engine") as engine_cls,
+        patch(
+            "consortium.harness.start_harness.load_config",
+            return_value=harness_config(),
+        ),
+    ):
+        engine_cls.return_value.arun = AsyncMock(return_value="Hello, world!")
         exit_code = run(argv=["harness", "-p", "Say hello world."])
     assert exit_code == EXIT_OK
     engine_cls.assert_called_once_with(
-        config_path=HARNESS_CONFIG_YAML_FILE, permissions=ANY
+        config_path=HARNESS_CONFIG_YAML_FILE, permissions=ANY, session=None
     )
-    engine_cls.return_value.run.assert_called_once_with(prompt="Say hello world.")
+    engine_cls.return_value.arun.assert_awaited_once_with(
+        prompt="Say hello world.", reviewer=ANY
+    )
     assert capsys.readouterr().out == "Hello, world!\n"
 
 
@@ -174,12 +183,20 @@ def test_cli_harness_runs_with_custom_config_and_prompt(
     capsys,
 ) -> None:
     config = tmp_path / "custom.yaml"
-    with patch("consortium.harness.start_harness.Engine") as engine_cls:
-        engine_cls.return_value.run.return_value = "Pong"
+    with (
+        patch("consortium.harness.start_harness.Engine") as engine_cls,
+        patch(
+            "consortium.harness.start_harness.load_config",
+            return_value=harness_config(),
+        ),
+    ):
+        engine_cls.return_value.arun = AsyncMock(return_value="Pong")
         exit_code = run(argv=["harness", "-c", str(config), "-p", "Ping"])
     assert exit_code == EXIT_OK
-    engine_cls.assert_called_once_with(config_path=config, permissions=ANY)
-    engine_cls.return_value.run.assert_called_once_with(prompt="Ping")
+    engine_cls.assert_called_once_with(
+        config_path=config, permissions=ANY, session=None
+    )
+    engine_cls.return_value.arun.assert_awaited_once_with(prompt="Ping", reviewer=ANY)
     assert capsys.readouterr().out == "Pong\n"
 
 
@@ -196,9 +213,15 @@ def test_cli_harness_reports_errors_without_traceback(
     error: HarnessError,
     capsys,
 ) -> None:
-    with patch("consortium.harness.start_harness.Engine") as engine_cls:
+    with (
+        patch("consortium.harness.start_harness.Engine") as engine_cls,
+        patch(
+            "consortium.harness.start_harness.load_config",
+            return_value=harness_config(),
+        ),
+    ):
         if isinstance(error, AgentRunError):
-            engine_cls.return_value.run.side_effect = error
+            engine_cls.return_value.arun = AsyncMock(side_effect=error)
         else:
             engine_cls.side_effect = error
         exit_code = run(argv=["harness", "-c", "config.yaml", "-p", "Hi"])
@@ -209,8 +232,14 @@ def test_cli_harness_reports_errors_without_traceback(
 
 
 def test_cli_harness_passes_the_permission_flags() -> None:
-    with patch("consortium.harness.start_harness.Engine") as engine_cls:
-        engine_cls.return_value.run.return_value = "Done"
+    with (
+        patch("consortium.harness.start_harness.Engine") as engine_cls,
+        patch(
+            "consortium.harness.start_harness.load_config",
+            return_value=harness_config(),
+        ),
+    ):
+        engine_cls.return_value.arun = AsyncMock(return_value="Done")
         exit_code = run(
             argv=[
                 "harness",
@@ -242,10 +271,17 @@ def test_the_cli_offers_every_permission_mode() -> None:
 
 
 def _permissions_for(argv: list[str]) -> Permissions:
-    with patch("consortium.harness.start_harness.Engine") as engine_cls:
-        engine_cls.return_value.run.return_value = "Done"
+    with (
+        patch("consortium.harness.start_harness.Engine") as engine_cls,
+        patch(
+            "consortium.harness.start_harness._run_once_async",
+            new_callable=AsyncMock,
+            return_value="Done",
+        ) as run_once,
+    ):
         assert run(argv=["harness", *argv, "-p", "Go"]) == EXIT_OK
-    return engine_cls.call_args.kwargs["permissions"]
+    engine_cls.assert_not_called()
+    return run_once.call_args.kwargs["permissions"]
 
 
 def test_the_permission_mode_comes_from_the_config(tmp_path: Path) -> None:
@@ -409,7 +445,11 @@ def test_an_id_from_a_summarized_message_is_not_used_again(tmp_path: Path) -> No
         listing(), "Done.", "THE SUMMARY", listing(), "SUMMARY 2", "Again."
     )
     engine = _engine_with_history(
-        model, audit=tmp_path, summarize_at_tokens=1000, keep_tokens=100
+        model,
+        tools=simulated_tools(),
+        audit=tmp_path,
+        summarize_at_tokens=1000,
+        keep_tokens=100,
     )
     asyncio.run(engine.arun("List the files.", _approve))
     asyncio.run(engine.arun(f"Again {_LONG}{_LONG}", _approve))
