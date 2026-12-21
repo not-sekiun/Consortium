@@ -8,6 +8,7 @@ from rich.live import Live
 from rich.table import Table
 from rich.text import Text
 
+from consortium.api.exceptions import RestAPIOperationError
 from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.task_models import TaskModel
 from consortium.api.rest import RestAPI
@@ -306,7 +307,7 @@ class TaskCommand(BaseConnectedCommand):
         agent_id: str,
         agent_name: str,
         agent_tasks: list[TaskModel],
-        commands_to_required_arguments_map: dict[str, list[str]],
+        commands_to_required_arguments_map: dict[str, list[str]] | None,
         full_id: bool,
     ) -> None:
         table = Table(
@@ -319,19 +320,22 @@ class TaskCommand(BaseConnectedCommand):
         table.add_column("Status")
         table.add_column("Datetime Started")
         for agent_task in agent_tasks:
+            displayed_arguments = (
+                agent_task.arguments
+                if commands_to_required_arguments_map is None
+                else {
+                    name: value
+                    for name, value in agent_task.arguments.items()
+                    if name
+                    in commands_to_required_arguments_map.get(agent_task.command, [])
+                }
+            )
             add_table_row(
                 table,
                 create_id_cell(resource_id=agent_task.task_id, full_id=full_id),
                 str(agent_task.command),
                 format_dict_as_single_line_key_value_string(
-                    input_dict={
-                        name: value
-                        for name, value in agent_task.arguments.items()
-                        if name
-                        in commands_to_required_arguments_map.get(
-                            agent_task.command, []
-                        )
-                    }
+                    input_dict=displayed_arguments
                 ),
                 Text.from_markup(
                     format_agent_task_status_string_with_color(
@@ -410,10 +414,6 @@ class TaskCommand(BaseConnectedCommand):
 
         if parsed_args.agent_id is None:
             all_agents = await rest_api.get_all_agents()
-            if not all_agents:
-                print_info("No tasks to list. No agents found.")
-                return ContinueSignal()
-
             all_tasks = await self._get_tasks_to_list(
                 rest_api=rest_api,
                 agent_id=None,
@@ -421,6 +421,10 @@ class TaskCommand(BaseConnectedCommand):
                 display_running=parsed_args.running,
                 display_completed=parsed_args.completed,
             )
+            if not all_agents and not all_tasks:
+                print_info("No tasks to list. No agents or historical tasks found.")
+                return ContinueSignal()
+
             tasks_by_agent_id: dict[str, list[TaskModel]] = defaultdict(list)
             for task in all_tasks:
                 # Task agent IDs are UUIDs; agent IDs are strings.
@@ -428,7 +432,7 @@ class TaskCommand(BaseConnectedCommand):
 
             agents_with_no_tasks = []
             for agent in all_agents:
-                agent_tasks = tasks_by_agent_id.get(agent.agent_id, [])
+                agent_tasks = tasks_by_agent_id.pop(agent.agent_id, [])
                 if not agent_tasks:
                     agents_with_no_tasks.append(f"'{agent.name}' ({agent.agent_id})")
                 else:
@@ -444,6 +448,18 @@ class TaskCommand(BaseConnectedCommand):
                         commands_to_required_arguments_map=commands_to_required_arguments_map,
                         full_id=parsed_args.full_id,
                     )
+
+            # Also display historical tasks whose owning agents were removed or belonged
+            # to a previous server lifetime.
+            for historical_agent_id, historical_tasks in tasks_by_agent_id.items():
+                self._list_tasks(
+                    agent_id=historical_agent_id,
+                    agent_name="Disconnected / Historical Agent",
+                    agent_tasks=historical_tasks,
+                    commands_to_required_arguments_map=None,
+                    full_id=parsed_args.full_id,
+                )
+
             if agents_with_no_tasks:
                 print_info(
                     "No tasks found for the following agents with the specified "
@@ -453,26 +469,56 @@ class TaskCommand(BaseConnectedCommand):
                     )
                 )
         else:
-            agent = await rest_api.get_agent_by_agent_id(agent_id=parsed_args.agent_id)
-            commands_to_required_arguments_map = (
-                await self._compute_agent_commands_to_required_arguments_map(
-                    agent=agent,
+            try:
+                agent = await rest_api.get_agent_by_agent_id(
+                    agent_id=parsed_args.agent_id
                 )
-            )
-            agent_tasks = await self._get_tasks_to_list(
-                rest_api=rest_api,
-                agent_id=agent.agent_id,
-                display_queued=parsed_args.queued,
-                display_running=parsed_args.running,
-                display_completed=parsed_args.completed,
-            )
-            self._list_tasks(
-                agent_id=agent.agent_id,
-                agent_name=agent.name,
-                agent_tasks=agent_tasks,
-                commands_to_required_arguments_map=commands_to_required_arguments_map,
-                full_id=parsed_args.full_id,
-            )
+            except RestAPIOperationError as exc:
+                if exc.status_code != 404:
+                    raise
+                agent = None
+
+            if agent is not None:
+                commands_to_required_arguments_map = (
+                    await self._compute_agent_commands_to_required_arguments_map(
+                        agent=agent,
+                    )
+                )
+                agent_tasks = await self._get_tasks_to_list(
+                    rest_api=rest_api,
+                    agent_id=agent.agent_id,
+                    display_queued=parsed_args.queued,
+                    display_running=parsed_args.running,
+                    display_completed=parsed_args.completed,
+                )
+                self._list_tasks(
+                    agent_id=agent.agent_id,
+                    agent_name=agent.name,
+                    agent_tasks=agent_tasks,
+                    commands_to_required_arguments_map=commands_to_required_arguments_map,
+                    full_id=parsed_args.full_id,
+                )
+            else:
+                agent_tasks = await self._get_tasks_to_list(
+                    rest_api=rest_api,
+                    agent_id=parsed_args.agent_id,
+                    display_queued=parsed_args.queued,
+                    display_running=parsed_args.running,
+                    display_completed=parsed_args.completed,
+                )
+                if not agent_tasks:
+                    print_info(
+                        f"No tasks found for agent '{parsed_args.agent_id}' with the "
+                        "specified filters."
+                    )
+                    return ContinueSignal()
+                self._list_tasks(
+                    agent_id=parsed_args.agent_id,
+                    agent_name="Disconnected / Historical Agent",
+                    agent_tasks=agent_tasks,
+                    commands_to_required_arguments_map=None,
+                    full_id=parsed_args.full_id,
+                )
 
         return ContinueSignal()
 

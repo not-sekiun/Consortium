@@ -106,12 +106,21 @@ async def test_listing_all_agents_groups_tasks_and_names_agents_without_any(
     assert fake_server.calls("GET", "/tasks/all") == 1
 
 
-async def test_no_agents_means_no_task_fetch(session, fake_server, terminal):
+async def test_no_agents_still_fetches_and_displays_historical_tasks(
+    session, fake_server, terminal
+):
+    # Durable tasks survive server restarts and agent removal, so `task list` must
+    # still query `/tasks/all` when no agents are currently connected.
     _serve(fake_server, [], [])
+    empty_output = await _list_tasks(session, terminal)
+    assert "No tasks to list" in empty_output
+    assert fake_server.calls("GET", "/tasks/all") == 1
 
-    await _list_tasks(session, terminal)
-
-    assert fake_server.calls("GET", "/tasks/all") == 0
+    _serve(fake_server, [], [_task("t-hist", "old-agent", "SUCCEEDED")])
+    shown = await _list_tasks(session, terminal)
+    assert _id("t-hist") in shown
+    assert _id("old-agent") in shown
+    assert "Disconnected / Historical Agent" in shown
 
 
 _STATES = {

@@ -177,6 +177,12 @@ or `RUNNING` when a previous server run stopped or crashed are automatically mar
 `ERRORED` on the next startup with a `"Task interrupted by server restart."` event log
 entry. Once recovered, those tasks can be inspected or deleted normally.
 
+!!! warning
+    Each persistent database is owned by a **single** running server instance at a time.
+    Starting a second server against a database already in use by a live server will run
+    startup recovery and mark the running server's in-flight `QUEUED`/`RUNNING` tasks as
+    `ERRORED`.
+
 Event logs for ephemeral in-memory extensions (listeners, plugins, event hooks, and agent
 generators) are kept in memory for the current server run and mirrored to the server log
 stream.

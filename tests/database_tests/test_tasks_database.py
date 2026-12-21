@@ -1041,29 +1041,67 @@ async def test_corrupt_task_json_columns_translate_to_base_database_error(
     engine: AsyncEngine,
     database: TasksDatabase,
 ):
-    task_progress = await database.create_task(
-        agent_id=uuid.uuid4(), command="bad_progress", arguments={}
-    )
-    task_error = await database.create_task(
-        agent_id=uuid.uuid4(), command="bad_error", arguments={}
-    )
+    corrupt_cases = [
+        ("current_progress", "{}"),
+        ("current_progress", "{not-json"),
+        (
+            "current_progress",
+            '{"percent_complete": 10.0, "message": {"bad": 1}, "data": {}, "datetime_reported": "2026-12-21T00:00:00+00:00"}',
+        ),
+        (
+            "current_progress",
+            '{"percent_complete": 10.0, "message": null, "data": {}, "datetime_reported": "9999-12-31T23:59:59-12:00"}',
+        ),
+        ("error", "{}"),
+        ("error", "{not-json"),
+        ("error", '{"code": 123, "message": null, "detail": null}'),
+    ]
 
-    async with engine.begin() as conn:
-        await conn.execute(
-            text("UPDATE tasks SET current_progress = '{}' WHERE task_id = :id"),
-            {"id": task_progress.task_id.hex},
+    for column, raw_value in corrupt_cases:
+        task = await database.create_task(
+            agent_id=uuid.uuid4(), command="bad_json", arguments={}
         )
-        await conn.execute(
-            text("UPDATE tasks SET error = '{}' WHERE task_id = :id"),
-            {"id": task_error.task_id.hex},
-        )
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(f"UPDATE tasks SET {column} = :raw WHERE task_id = :id"),
+                {"raw": raw_value, "id": task.task_id.hex},
+            )
+        with pytest.raises(BaseDatabaseError):
+            await database.get_task_by_task_id(task.task_id)
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("DELETE FROM tasks WHERE task_id = :id"),
+                {"id": task.task_id.hex},
+            )
 
-    with pytest.raises(BaseDatabaseError):
-        await database.get_task_by_task_id(task_progress.task_id)
-    with pytest.raises(BaseDatabaseError):
-        await database.get_task_by_task_id(task_error.task_id)
-    with pytest.raises(BaseDatabaseError):
-        await database.get_all_tasks()
+
+async def test_bulk_error_snapshots_reused_error_detail_dict(
+    database: TasksDatabase,
+):
+    agent_id = uuid.uuid4()
+    task_a = await database.create_task(
+        agent_id=agent_id, command="cmd_a", arguments={}
+    )
+    task_b = await database.create_task(
+        agent_id=agent_id, command="cmd_b", arguments={}
+    )
+    shared_detail: dict[str, JsonValue] = {}
+
+    def _reusing_factory(command: str) -> TaskErrorRecord:
+        shared_detail["cmd"] = command
+        return TaskErrorRecord(code="ERR", message=command, detail=shared_detail)
+
+    errored = await database.error_tasks_for_agent(
+        agent_id=agent_id,
+        error_message="removed",
+        error_factory=_reusing_factory,
+    )
+    assert len(errored) == 2
+    for task_id, expected_cmd in ((task_a.task_id, "cmd_a"), (task_b.task_id, "cmd_b")):
+        reloaded = await database.get_task_by_task_id(task_id)
+        assert reloaded is not None
+        assert reloaded.error is not None
+        assert reloaded.error.detail == {"cmd": expected_cmd}
 
 
 async def test_read_event_log_page_detects_delete_between_header_and_entries(

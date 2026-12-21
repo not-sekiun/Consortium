@@ -454,12 +454,22 @@ class TasksDatabase(BaseDatabase):
 
             for row in updated_rows:
                 error_record = factory(row.command)
-                if error_record.detail is not None:
-                    _require_json_serializable(error_record.detail)
+                detail_copy = (
+                    copy.deepcopy(error_record.detail)
+                    if error_record.detail is not None
+                    else None
+                )
+                if detail_copy is not None:
+                    _require_json_serializable(detail_copy)
+                error_snapshot = TaskErrorRecord(
+                    code=error_record.code,
+                    message=error_record.message,
+                    detail=detail_copy,
+                )
                 error_updates.append(
                     {
                         "task_id": row.task_id,
-                        "error": error_record,
+                        "error": error_snapshot,
                     }
                 )
                 entry_inserts.append(
@@ -480,10 +490,10 @@ class TasksDatabase(BaseDatabase):
                         arguments=copy.deepcopy(row.arguments),
                         state=row.state,
                         error=TaskErrorRecord(
-                            code=error_record.code,
-                            message=error_record.message,
-                            detail=copy.deepcopy(error_record.detail)
-                            if error_record.detail is not None
+                            code=error_snapshot.code,
+                            message=error_snapshot.message,
+                            detail=copy.deepcopy(detail_copy)
+                            if detail_copy is not None
                             else None,
                         ),
                         current_progress=(

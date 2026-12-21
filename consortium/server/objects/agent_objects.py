@@ -88,6 +88,27 @@ if TYPE_CHECKING:
     from consortium.server.services.tasks_service import TasksService
 
 
+def _contains_database_error(exc: BaseException) -> bool:
+    """Returns True if `exc` is or wraps a database error (including inside groups)."""
+    stack: list[BaseException] = [exc]
+    seen: set[int] = set()
+    while stack:
+        current = stack.pop()
+        obj_id = id(current)
+        if obj_id in seen:
+            continue
+        seen.add(obj_id)
+        if isinstance(current, (BaseDatabaseError, TasksDatabaseError)):
+            return True
+        if isinstance(current, BaseExceptionGroup):
+            stack.extend(current.exceptions)
+        if current.__cause__ is not None:
+            stack.append(current.__cause__)
+        if current.__context__ is not None:
+            stack.append(current.__context__)
+    return False
+
+
 class _AgentParametersModel(BaseModel):
     listener_id: UUID4
     payload_id: UUID4 | None
@@ -1217,9 +1238,10 @@ class Agent:
             # the handler reports all of those outcomes. It also means the handler skipped
             # its own epilogue, so the inbox, the task's terminal state and its completion
             # event are all left to this callback.
-            # Avoid logging raw exception chains for database errors so underlying
-            # SQLAlchemy StatementError bound parameters never leak into server logs.
-            if isinstance(escaped_exception, (BaseDatabaseError, TasksDatabaseError)):
+            # Avoid logging raw exception chains (including ExceptionGroups) when a
+            # database error is anywhere in the chain so underlying SQLAlchemy
+            # StatementError bound parameters never leak into server logs.
+            if _contains_database_error(escaped_exception):
                 self.logger.critical(
                     "A database exception escaped the task handler for agent {} "
                     "capability '{}' on task {}. {}: {}",
