@@ -5,6 +5,7 @@ import zlib
 from consortium.framework.agents import (
     BaseAgentCapability,
     Failure,
+    OpSec,
     Success,
     TaskLaunchMessageModel,
 )
@@ -69,6 +70,12 @@ class DownloadCapability(BaseAgentCapability):
         ),
     }
     mitre_attack_techniques = {"T1041", "T1005", "T1560.002"}
+    opsec_level = OpSec.MODERATE(
+        reason=(
+            "Reads files from disk and transmits compressed contents over the C2 "
+            "channel, increasing outbound transfer volume."
+        )
+    )
 
     async def on_launch(
         self, task_launch_message: TaskLaunchMessageModel

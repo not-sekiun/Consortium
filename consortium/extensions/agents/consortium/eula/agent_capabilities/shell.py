@@ -1,4 +1,4 @@
-from consortium.framework.agents import BaseAgentCapability, SupportedOS
+from consortium.framework.agents import BaseAgentCapability, OpSec, SupportedOS
 from consortium.framework.options import SingleValueOption
 
 
@@ -8,6 +8,12 @@ class ShellCapability(BaseAgentCapability):
     authors = {"Sekiun (github.com/not-sekiun)"}
     supported_oses = SupportedOS.DESKTOP
     mitre_attack_techniques = {"T1059.001", "T1059.003", "T1059.004"}
+    opsec_level = OpSec.HIGH(
+        reason=(
+            "Spawns a child shell process to execute commands, which most EDRs log "
+            "and flag via process creation telemetry."
+        )
+    )
     options = {
         SingleValueOption(
             name="command",

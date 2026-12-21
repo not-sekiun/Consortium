@@ -5,7 +5,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from consortium.framework.agents import BaseAgentCapability, Failure, Success
+from consortium.framework.agents import BaseAgentCapability, Failure, OpSec, Success
 from consortium.framework.options import SingleValueOption
 
 
@@ -85,6 +85,9 @@ class LsCapability(BaseAgentCapability):
         ),
     }
     mitre_attack_techniques = {"T1083"}
+    opsec_level = OpSec.LOW(
+        reason="Enumerates directory entries using in-process native filesystem APIs."
+    )
 
     async def on_execute(self):
         output = await self.recv_from_agent()

@@ -1,4 +1,4 @@
-from consortium.framework.agents import BaseAgentCapability
+from consortium.framework.agents import BaseAgentCapability, OpSec
 from consortium.framework.options import SingleValueOption
 
 
@@ -43,3 +43,9 @@ class CpCapability(BaseAgentCapability):
         ),
     }
     mitre_attack_techniques = {"T1083"}
+    opsec_level = OpSec.MODERATE(
+        reason=(
+            "Writes copied files or directories to disk, which is commonly "
+            "monitored by endpoint telemetry and file integrity controls."
+        )
+    )
