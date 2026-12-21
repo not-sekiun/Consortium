@@ -1,4 +1,4 @@
-from consortium.framework.agents import BaseAgentCapability
+from consortium.framework.agents import BaseAgentCapability, OpSec
 from consortium.framework.options import SingleValueOption
 
 
@@ -29,3 +29,9 @@ class MvCapability(BaseAgentCapability):
         ),
     }
     mitre_attack_techniques = {"T1083"}
+    opsec_level = OpSec.MODERATE(
+        reason=(
+            "Modifies filesystem paths by moving or renaming files and directories "
+            "on disk."
+        )
+    )

@@ -307,3 +307,28 @@ async def test_completions_offer_flags_once_positional_slots_are_filled(session)
             "--help-full",
         }
         assert await _tab_completions(interpreter, "ping -t str ") == {"icmp", "tcp"}
+
+
+async def test_capability_help_displays_opsec_safety_when_declared(
+    session, fake_server, capsys
+):
+    loud = {
+        **_capability("loud", {}),
+        "opsec_level": {
+            "level": "CRITICAL",
+            "description": "High-fidelity detections that often alert immediately.",
+            "reason": "Touches LSASS process memory.",
+        },
+    }
+    unspecified = _capability("unspecified", {})
+
+    await _type(session, fake_server, [loud, unspecified], "loud --help")
+    loud_help = capsys.readouterr().out
+    assert "OPSEC Safety:" in loud_help
+    assert "CRITICAL" in loud_help
+    assert "High-fidelity detections that often alert immediately." in loud_help
+    assert "Touches LSASS process memory." in loud_help
+
+    await _type(session, fake_server, [loud, unspecified], "unspecified --help")
+    unspecified_help = capsys.readouterr().out
+    assert "OPSEC Safety:" not in unspecified_help

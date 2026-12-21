@@ -5,12 +5,16 @@ from consortium.api.models.enums import TaskState
 from consortium.framework.agents.agent_message_models import TaskLaunchMessageModel
 from consortium.framework.agents.agent_outcomes import Success
 from consortium.framework.agents.base_agent_capability import BaseAgentCapability
+from consortium.framework.agents.opsec import OpSec
 
 
 class MockCapability(BaseAgentCapability):
     name = "mock_cmd"
     description = "No-op capability that returns success immediately for API tests."
     authors = {"test"}
+    opsec_level = OpSec.SILENT(
+        reason="No-op test capability with no host or network activity."
+    )
 
     async def execute(self, task_launch_message: TaskLaunchMessageModel) -> Success:
         # Transition QUEUED -> RUNNING directly, mirroring what get_next_task_message

@@ -207,6 +207,7 @@ return Failure(task_output_message=header)  # wrap an existing message model
 | `self.supported_oses`          | `set[SupportedOS]`               | Platform restrictions                                                  |
 | `self.options`                 | `dict`                           | Name-keyed option definitions (converted from set at class definition) |
 | `self.mitre_attack_techniques` | `list`                           | Resolved MITRE ATT&CK technique objects                                |
+| `self.opsec_level`             | `OpSec \| None`                  | Declared OPSEC safety classification, or `None` if unspecified         |
 | `self.task_launch_message`     | `TaskLaunchMessageModel \| None` | Input snapshot captured by the most recent `execute()` before `on_launch()` |
 | `self.agent`                   | `Agent`                          | The agent this execution is running against                            |
 | `self.task`                    | `Task`                      | The task record for this execution, including its identity and task-scoped state       |
@@ -222,3 +223,38 @@ supported_oses = SupportedOS.DESKTOP  # {WINDOWS, LINUX, MACOS}
 supported_oses = SupportedOS.MOBILE  # {ANDROID, IOS}
 supported_oses = {SupportedOS.WINDOWS, SupportedOS.LINUX}  # explicit set
 ```
+
+## Declaring OPSEC safety
+
+Use `OpSec` on the capability class to declare its expected detection footprint. Each
+tier carries a default static description explaining what the tier means, and accepts an
+optional `reason` for capability-specific prose. Leaving `opsec_level` unset (`None`)
+means no OPSEC level is declared.
+
+```python
+from consortium.framework.agents import BaseAgentCapability, OpSec
+
+
+class DelayCapability(BaseAgentCapability):
+    name = "delay"
+    description = "Configure the delay between agent check-ins."
+    opsec_level = OpSec.SILENT
+
+
+class ShellCapability(BaseAgentCapability):
+    name = "shell"
+    description = "Execute a shell command on the agent."
+    opsec_level = OpSec.HIGH(
+        reason="Spawns a child shell process, which most EDRs log and flag."
+    )
+```
+
+Available tiers, from lowest to highest detection footprint:
+
+- `OpSec.SILENT`: Pure implant-internal actions with no new host or network telemetry
+  beyond normal beaconing.
+- `OpSec.LOW`: In-process native API calls that look like ordinary application behavior.
+- `OpSec.MODERATE`: Common but monitored surfaces; detectable by a tuned SOC but rarely
+  alert by default.
+- `OpSec.HIGH`: Behavior that most EDRs log or flag.
+- `OpSec.CRITICAL`: High-fidelity detections that often alert immediately.

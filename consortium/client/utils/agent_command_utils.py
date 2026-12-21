@@ -10,6 +10,7 @@ from consortium.client.utils.formatter_utils import (
     format_list_as_multi_line_bulleted_string,
     format_list_as_single_line_comma_separated_string,
     format_mitre_attack_technique,
+    format_opsec_level,
 )
 from consortium.client.utils.printer_utils import console, print_success
 from consortium.client.utils.ui_utils import add_table_row
@@ -99,12 +100,8 @@ def display_agent_info(
     add_table_row(
         agent_info_table,
         "Agent Capabilities",
-        format_dict_as_multi_line_key_value_string(
-            input_dict={
-                name: capability.description
-                for name, capability in agent.agent_type.agent_capabilities.items()
-            },
-            display_value_as_repr=False,
+        format_list_as_single_line_comma_separated_string(
+            sorted(agent.agent_type.agent_capabilities.keys())
         ),
     )
     add_table_row(agent_info_table, "User", str(agent.user))
@@ -178,6 +175,7 @@ def display_agent_info(
         agent_capabilities_info_table.add_column("Name")
         agent_capabilities_info_table.add_column("Admin")
         agent_capabilities_info_table.add_column("Supported OSes")
+        agent_capabilities_info_table.add_column("OPSEC Level")
         agent_capabilities_info_table.add_column("MITRE ATT&CK Techniques")
 
         agent_capabilities_description_table = Table(
@@ -190,6 +188,14 @@ def display_agent_info(
             sorted(agent.agent_type.agent_capabilities.items())
         )
         for capability_name, capability in sorted_agent_capabilities.items():
+            opsec_level_cell = (
+                Text.from_markup(
+                    format_opsec_level(opsec_level=capability.opsec_level),
+                    emoji=False,
+                )
+                if capability.opsec_level is not None
+                else Text("N/A", style="dim white")
+            )
             mitre_techniques_cell = (
                 Text.from_markup(
                     format_list_as_multi_line_bulleted_string(
@@ -212,6 +218,7 @@ def display_agent_info(
                 format_list_as_single_line_comma_separated_string(
                     capability.supported_oses
                 ),
+                opsec_level_cell,
                 mitre_techniques_cell,
             )
             add_table_row(

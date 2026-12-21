@@ -28,6 +28,7 @@ from consortium.client.repl_interface.custom_completer import CustomCompleter
 from consortium.client.repl_interface.lexer import Token, scan_tokens
 from consortium.client.utils.formatter_utils import (
     format_object_as_rich_ansi_highlight_str,
+    format_opsec_level_epilog,
     format_rich_text_as_ansi,
     format_value_type_specification_epilog,
     format_value_type_specification_with_examples_epilog,
@@ -287,12 +288,18 @@ def construct_agent_capability_command(
     invocation_name: str | None = None,
 ) -> BaseConnectedCommand[InteractAgentContext]:
     capability_name = agent_capability.name
+    opsec_epilog = (
+        format_opsec_level_epilog(opsec_level=agent_capability.opsec_level)
+        if agent_capability.opsec_level is not None
+        else ""
+    )
 
     class AgentCapabilityCommand(BaseConnectedCommand[InteractAgentContext]):
         name = invocation_name if invocation_name is not None else capability_name
         description = agent_capability.description
-        epilog = format_value_type_specification_epilog()
+        epilog = opsec_epilog + format_value_type_specification_epilog()
         group = "Agent Capability Commands"
+        opsec_level = agent_capability.opsec_level
 
         def configure_parser(self, parser: ArgumentParser) -> None:
             # Store per-instance parsing state so instances never share containers.
@@ -472,7 +479,8 @@ def construct_agent_capability_command(
                     "for specifying option value types."
                 ),
                 action=ExtendedHelpAction,
-                epilog=format_value_type_specification_with_examples_epilog(
+                epilog=opsec_epilog
+                + format_value_type_specification_with_examples_epilog(
                     example_prefix=f"{self.name} --<option>",
                 ),
             )

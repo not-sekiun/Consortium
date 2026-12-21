@@ -1,4 +1,4 @@
-from consortium.framework.agents import BaseAgentCapability
+from consortium.framework.agents import BaseAgentCapability, OpSec
 from consortium.framework.options import SingleValueOption
 
 
@@ -24,3 +24,9 @@ class CdCapability(BaseAgentCapability):
         ),
     }
     mitre_attack_techniques = {"T1083"}
+    opsec_level = OpSec.LOW(
+        reason=(
+            "Changes the implant process's current working directory via an "
+            "in-process native API call."
+        )
+    )

@@ -1,4 +1,4 @@
-from consortium.framework.agents import BaseAgentCapability
+from consortium.framework.agents import BaseAgentCapability, OpSec
 from consortium.framework.options import SingleValueOption
 
 
@@ -19,6 +19,12 @@ class DisconnectCapability(BaseAgentCapability):
             greater_than_or_equal_to=0,
         ),
     }
+    opsec_level = OpSec.SILENT(
+        reason=(
+            "Pauses C2 check-ins from within the implant process without generating "
+            "new host activity."
+        )
+    )
 
     async def on_execute(self):
         disconnect_response = (await self.recv_from_agent()).to_outcome()
