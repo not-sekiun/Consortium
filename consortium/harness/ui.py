@@ -4,7 +4,9 @@ Output scrolls in the terminal as usual. The prompt sits at the bottom, below a 
 with a status bar under it that shows the model loading, the loaded model, or why no
 model is loaded, and the permission mode. Lines starting with ``/`` are commands,
 completed as they are typed; anything else goes to the model. A tool call that needs
-approval is shown with its risk, and the prompt asks what to do with it. Until the first line is entered, the Consortium
+approval is shown with its risk, and the prompt asks what to do with it. While the model
+works, a spinner below the output says so, with how long it has taken. Until the first
+line is entered, the Consortium
 banner sits above the prompt over its twinkling starfield, and fills in the server
 details as they load; it then stays in the scrollback as last drawn.
 """
@@ -57,8 +59,7 @@ from consortium.harness.permissions.review import (
 from consortium.harness.server_version import fetch_server_version
 from consortium.harness.session import ServerSession
 from consortium.harness.terminal import TerminalSupport, detect_terminal
-
-_SPINNER_FRAMES_PER_SECOND = 10
+from consortium.harness.working import WorkingIndicator, spinner_frame
 
 _REVIEW_QUESTION = "[a]pprove, approve for the [s]ession, [e]dit or [r]eject? "
 _BYPASS_WARNING = (
@@ -75,21 +76,23 @@ _SHUTDOWN_TIMEOUT_SECONDS = 5
 
 _STYLE = Style.from_dict(
     {
-        "rule": "#555555",
+        "rule": "ansibrightblack",
         "prompt": "bold",
         "bottom-toolbar": "noreverse bg:default",
-        "status.loading": "#d7af00",
-        "status.ready": "#5faf5f",
-        "status.error": "#ff5f5f",
-        "status.hint": "#808080",
-        "hint": "#808080",
-        "marker": "#5faf5f",
-        "error": "#ff5f5f",
+        "status.loading": "ansiyellow",
+        "status.ready": "ansigreen",
+        "status.error": "ansired",
+        "status.hint": "ansibrightblack",
+        "hint": "ansibrightblack",
+        "marker": "ansigreen",
+        "error": "ansired",
         "command": "bold",
-        "warning": "#d7af00",
-        "risk.safe": "#5faf5f",
-        "risk.risky": "#d7af00",
-        "risk.forbidden": "bold #ff5f5f",
+        "warning": "ansiyellow",
+        "risk.safe": "ansigreen",
+        "risk.risky": "ansiyellow",
+        "risk.forbidden": "bold ansired",
+        "working": "ansiyellow",
+        "working.hint": "ansibrightblack",
     }
 )
 
@@ -159,6 +162,9 @@ class HarnessUI:
         # Detected now, before the UI takes over stdout.
         self._terminal = detect_terminal() if terminal is None else terminal
         self._symbols = self._terminal.symbols
+        self._working = WorkingIndicator(
+            self._symbols, _STYLE, self._terminal.colour_depth()
+        )
         # The banner is shown above the first prompt only.
         self._banner_live = True
         self._sky = banner.Sky(random.Random(), self._terminal)
@@ -436,23 +442,17 @@ class HarnessUI:
 
     async def _ask_model(self, prompt: str) -> None:
         if self._loading is not None and not self._loading.done():
-            self._print(
-                [
-                    (
-                        "class:hint",
-                        f"Waiting for the model to load{self._symbols.ellipsis}",
-                    )
-                ]
-            )
             self._prompt_waiting_for_model = True
             try:
-                await asyncio.shield(self._loading)
+                with self._working.shown("Waiting for the model to load"):
+                    await asyncio.shield(self._loading)
             finally:
                 self._prompt_waiting_for_model = False
         if self._engine is None:
             self._report_model_error()
             return
-        reply = await self._engine.arun(prompt, self._review)
+        with self._working.shown("Thinking"):
+            reply = await self._engine.arun(prompt, self._review)
         if self._engine.summarized:
             self._print(
                 [
@@ -472,6 +472,11 @@ class HarnessUI:
     # Asks what to do with a tool call the model wants to make. Ctrl-C or Ctrl-D here
     # interrupts the whole turn, as Ctrl-C does while the model answers.
     async def _review(self, item: ReviewItem) -> ReviewDecision:
+        # The question has a prompt of its own, which the indicator would draw over.
+        with self._working.paused():
+            return await self._ask_review(item)
+
+    async def _ask_review(self, item: ReviewItem) -> ReviewDecision:
         risk = item.classification.risk
         self._print(
             [
@@ -632,17 +637,17 @@ class HarnessUI:
             ("class:status.hint", f"{separator}/help{separator}Ctrl-D to quit"),
         ]
 
-    # The spinner follows the clock, so it turns at one speed however often the UI
-    # redraws.
     def _spinner_frame(self) -> str:
-        frames = self._symbols.spinner
-        return frames[int(time.monotonic() * _SPINNER_FRAMES_PER_SECOND) % len(frames)]
+        return spinner_frame(self._symbols.spinner, time.monotonic())
 
     def _error(self, message: str) -> None:
         self._print([("class:error", message)])
 
-    # Prints above the prompt when it is showing, and plainly otherwise.
+    # Prints above the prompt when it is showing, and plainly otherwise, in place of the
+    # working indicator, which comes back below it.
     def _print(self, fragments: StyleAndTextTuples) -> None:
+        self._working.clear()
+
         def write() -> None:
             print_formatted_text(FormattedText(fragments), style=_STYLE)
 

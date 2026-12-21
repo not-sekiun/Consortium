@@ -80,7 +80,7 @@ STYLE = Style.from_dict(
         "value": "bold ansicyan",
         "good": "bold ansigreen",
         "bad": "bold ansired",
-        "pending": "#d7af00",
+        "pending": "ansiyellow",
         "noun": "bold ansimagenta",
         "role.admin": "bold ansired",
         "role.operator": "bold ansigreen",

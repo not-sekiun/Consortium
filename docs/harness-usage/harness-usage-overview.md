@@ -245,6 +245,10 @@ When launched without `--prompt`, the harness opens an interactive `prompt_toolk
 - **Background model loading:** the model initializes in a worker thread while the prompt
   is already responsive. The status bar at the bottom shows loading progress, the active
   `<provider>:<model>`, or why no model could be loaded.
+- **Working indicator:** while the model answers (or a prompt waits for it to finish
+  loading), a spinner below the output shows what it is waiting for and how long it has
+  taken, for example `⠹ Thinking… 12s · Ctrl-C to interrupt`. It steps aside while a
+  tool call waits for approval, and is not drawn on a `TERM=dumb` terminal.
 - **Slash commands:** lines starting with `/` are executed as commands and tab-completed
   as you type; any other non-empty line is sent to the model.
 
