@@ -18,7 +18,6 @@ from prompt_toolkit.output.plain_text import PlainTextOutput
 from consortium.api.models.server_models import ReleaseModel
 from consortium.harness import start_harness
 from consortium.harness.banner import ServerDetails
-from consortium.harness.config import ServerConfig
 from consortium.harness.exceptions import (
     BackendUnavailableError,
     ServerRequestError,
@@ -39,8 +38,10 @@ from consortium.harness.permissions.review import (
     Reviewer,
     ReviewItem,
 )
+from consortium.harness.session import ServerSession
 from consortium.harness.terminal import TerminalSupport
 from consortium.harness.ui import HarnessUI
+from tests.harness_tests.fakes import FakeConsortiumServer, running_server
 
 pytestmark = pytest.mark.anyio
 
@@ -111,7 +112,7 @@ async def _type(ui: HarnessUI, *lines: str, output: io.StringIO | None = None) -
     return output.getvalue()
 
 
-async def _no_details(server: ServerConfig | None) -> None:
+async def _no_details(session: ServerSession) -> None:
     return None
 
 
@@ -123,19 +124,21 @@ _ASCII_TERMINAL = TerminalSupport(colour_system=None, unicode=False)
 # test says otherwise.
 def _ui(
     config_path: Path,
-    *,
     details_fetcher: Callable[
-        [ServerConfig | None], Awaitable[ServerDetails | None]
+        [ServerSession], Awaitable[ServerDetails | None]
     ] = _no_details,
     terminal: TerminalSupport = _UNICODE_TERMINAL,
     **overrides: Any,
 ) -> HarnessUI:
     return HarnessUI(
-        config_path, details_fetcher=details_fetcher, terminal=terminal, **overrides
+        config_path=config_path,
+        details_fetcher=details_fetcher,
+        terminal=terminal,
+        **overrides,
     )
 
 
-async def _no_version(server: ServerConfig) -> str:
+async def _no_version(session: ServerSession) -> str:
     raise AssertionError("The server should not be asked.")
 
 
@@ -202,10 +205,10 @@ async def test_a_prompt_typed_while_the_model_loads_waits_for_it(tmp_path):
 
 
 async def test_version_prints_the_server_version(tmp_path):
-    asked: list[ServerConfig] = []
+    asked: list[ServerSession] = []
 
-    async def fetch(server: ServerConfig) -> str:
-        asked.append(server)
+    async def fetch(session: ServerSession) -> str:
+        asked.append(session)
         return "1.2.3 (Codename)"
 
     ui = _ui(
@@ -214,9 +217,88 @@ async def test_version_prints_the_server_version(tmp_path):
     shown = await _type(ui, "/version", "/exit")
 
     assert "Server version 1.2.3 (Codename)" in shown
-    assert [(server.remote_host, server.remote_port) for server in asked] == [
-        ("127.0.0.1", 9999)
-    ]
+    assert [
+        (session.server.remote_host, session.server.remote_port) for session in asked
+    ] == [("127.0.0.1", 9999)]
+
+
+def _server_yaml(port: int) -> str:
+    return (
+        f"server:\n  remote_host: 127.0.0.1\n  remote_port: {port}\n"
+        "  username: admin\n  password: hunter2\n"
+    )
+
+
+async def test_banner_and_version_reuse_one_session_and_log_out_on_exit(tmp_path):
+    fake = FakeConsortiumServer()
+    async with running_server(fake=fake) as server:
+        ui = HarnessUI(
+            config_path=_config(tmp_path, _LLM + _server_yaml(port=server.remote_port)),
+            engine_factory=_Engine,
+            terminal=_UNICODE_TERMINAL,
+        )
+        shown = await _type(ui, "/version", "/version", "/exit")
+
+    assert "Server version 0.1.0a1 (Raiden)" in shown
+    assert fake.logins == [("admin", "hunter2")]
+    assert fake.logouts == ["token-1"]
+
+
+async def test_failed_logout_on_exit_reports_an_error_instead_of_crashing(tmp_path):
+    fake = FakeConsortiumServer()
+    fake.logout_status = 500
+    async with running_server(fake=fake) as server:
+        ui = HarnessUI(
+            config_path=_config(tmp_path, _LLM + _server_yaml(port=server.remote_port)),
+            engine_factory=_Engine,
+            terminal=_UNICODE_TERMINAL,
+        )
+        shown = await _type(ui, "/version", "/exit")
+
+    assert "Server version 0.1.0a1 (Raiden)" in shown
+    assert "Could not log out of the server cleanly:" in shown
+    assert fake.logouts == ["token-1"]
+
+
+async def test_cancelling_ui_awaits_in_flight_version_command_before_logout(tmp_path):
+    fake = FakeConsortiumServer()
+    started = asyncio.Event()
+    events: list[str] = []
+
+    async def slow_version(session: ServerSession) -> str:
+        async with session.rest_api() as rest_api:
+            await rest_api.get_server_release()
+        started.set()
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            # Yield once during command cleanup so a racing teardown would log out
+            # before this command finished unwinding.
+            await asyncio.sleep(0)
+            events.append(f"command_unwound:logouts={len(fake.logouts)}")
+            raise
+        return "unreachable"
+
+    async with running_server(fake=fake) as server:
+        ui = _ui(
+            config_path=_config(tmp_path, _LLM + _server_yaml(port=server.remote_port)),
+            engine_factory=_Engine,
+            version_fetcher=slow_version,
+        )
+        with (
+            create_pipe_input() as pipe_input,
+            create_app_session(input=pipe_input, output=PlainTextOutput(io.StringIO())),
+        ):
+            pipe_input.send_text("/version\r")
+            running = asyncio.ensure_future(ui.run())
+            await asyncio.wait_for(started.wait(), 10)
+            running.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await running
+
+    assert events == ["command_unwound:logouts=0"]
+    assert fake.logins == [("admin", "hunter2")]
+    assert fake.logouts == ["token-1"]
 
 
 async def test_version_without_a_server_section_says_how_to_add_one(tmp_path):
@@ -229,7 +311,7 @@ async def test_version_without_a_server_section_says_how_to_add_one(tmp_path):
 
 
 async def test_a_failed_server_request_is_shown_and_the_ui_continues(tmp_path):
-    async def fetch(server: ServerConfig) -> str:
+    async def fetch(session: ServerSession) -> str:
         raise ServerRequestError("Could not get the server version: refused")
 
     ui = _ui(
@@ -242,7 +324,7 @@ async def test_a_failed_server_request_is_shown_and_the_ui_continues(tmp_path):
 
 
 async def test_unexpected_errors_name_only_their_type(tmp_path):
-    async def fetch(server: ServerConfig) -> str:
+    async def fetch(session: ServerSession) -> str:
         raise RuntimeError("token=hunter2")
 
     ui = _ui(
@@ -260,7 +342,7 @@ async def test_a_model_that_fails_to_load_is_reported_and_prompts_are_refused(
     def engine_factory(config_path: Path, permissions: Permissions) -> _Engine:
         raise BackendUnavailableError("The 'ollama' backend is unavailable.")
 
-    async def fetch(server: ServerConfig) -> str:
+    async def fetch(session: ServerSession) -> str:
         return "1.2.3 (Codename)"
 
     ui = _ui(
@@ -465,10 +547,10 @@ _RELEASE = ReleaseModel(version="9.9.9", codename="Testing", datetime_released=N
 
 
 async def test_the_banner_shows_the_connected_server_details(tmp_path):
-    asked: list[ServerConfig | None] = []
+    asked: list[ServerSession] = []
 
-    async def details(server: ServerConfig | None) -> ServerDetails:
-        asked.append(server)
+    async def details(session: ServerSession) -> ServerDetails:
+        asked.append(session)
         return ServerDetails(
             release=_RELEASE,
             username="admin",
@@ -488,7 +570,7 @@ async def test_the_banner_shows_the_connected_server_details(tmp_path):
     assert "Server Release     : v9.9.9 (Testing)" in shown
     assert "Connection Status  : Connected as 'admin' (ADMIN)" in shown
     assert "Server Information : 2 active listener(s) | 5 online agent(s)" in shown
-    assert [server.username for server in asked if server] == ["admin"]
+    assert [session.server.username for session in asked] == ["admin"]
     # The banner comes first, then the hint.
     assert shown.index("[Ad astra!]") < shown.index("Type /help for commands.")
 
@@ -503,7 +585,7 @@ async def test_without_a_server_the_banner_shows_it_disconnected(tmp_path):
 
 
 async def test_a_failing_details_fetcher_shows_the_server_disconnected(tmp_path):
-    async def details(server: ServerConfig | None) -> ServerDetails:
+    async def details(session: ServerSession) -> ServerDetails:
         raise RuntimeError("token=hunter2")
 
     ui = _ui(
@@ -525,7 +607,7 @@ async def test_the_banner_fills_in_the_server_details_once_they_arrive(tmp_path)
         create_app_session(input=pipe_input, output=PlainTextOutput(output)),
     ):
         # The details arrive only once the banner has said it is connecting.
-        async def details(server: ServerConfig | None) -> ServerDetails:
+        async def details(session: ServerSession) -> ServerDetails:
             await connecting.wait()
             asyncio.get_running_loop().call_later(0.3, pipe_input.send_text, "/exit\r")
             return ServerDetails(
