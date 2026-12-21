@@ -123,6 +123,22 @@ class WebsocketsAPIReceiverError(WebsocketsAPIConnectionError):
         super().__init__(f"The websocket receiver stopped: {message}")
 
 
+class WebsocketsAPIConnectionLostError(WebsocketsAPIReceiverError):
+    """Raised when the connection to the server drops or the server closes it."""
+
+    def __init__(self):
+        super().__init__("The connection to the server was lost.")
+
+
+class WebsocketsAPIAccessRevokedError(WebsocketsAPIReceiverError):
+    """Raised when the server closes the connection because access was revoked."""
+
+    def __init__(self):
+        super().__init__(
+            "The server closed the connection because the session's access was revoked."
+        )
+
+
 class WebsocketsAPIAlreadyConnectedError(WebsocketsAPIConnectionError):
     """Raised when `connect()` is called on a client that is already connected."""
 

@@ -17,6 +17,8 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 from pydantic import SecretStr
 from rich.console import Console
+from websockets.exceptions import ConnectionClosedError
+from websockets.frames import Close
 
 import consortium.api.events as websocket_module
 import consortium.client.client_config as client_config
@@ -316,8 +318,14 @@ class FakeServerSocket:
         self.closed = True
 
     def drop(self) -> None:
-        # The server going away mid-session.
-        self.incoming.put_nowait(ConnectionResetError("server went away"))
+        # The server dying mid-session, without a close handshake.
+        self.incoming.put_nowait(ConnectionClosedError(None, None))
+
+    def revoke(self) -> None:
+        # The server closing the socket of a session whose access it revoked.
+        self.incoming.put_nowait(
+            ConnectionClosedError(Close(1008, ""), Close(1008, ""), True)
+        )
 
     def push_event(self, event_type: str, data: dict | None = None) -> None:
         self.incoming.put_nowait(
