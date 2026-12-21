@@ -10,6 +10,21 @@ class TasksServiceError(BaseServiceError):
     code = "TASKS_SERVICE_ERROR"
 
 
+class TasksDatabaseError(TasksServiceError):
+    """Raised when a tasks database operation fails."""
+
+    code = "TASKS_DATABASE_ERROR"
+
+    def __init__(self, operation: str, underlying_error: str) -> None:
+        super().__init__(
+            message=f"Failed to {operation}. {underlying_error}",
+            detail={
+                "operation": operation,
+                "underlying_error": underlying_error,
+            },
+        )
+
+
 class TaskAgentMismatchError(TasksServiceError):
     """Raised when a task is registered against an agent that does not own it."""
 

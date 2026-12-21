@@ -150,7 +150,7 @@ class ConnectedAgentsService:
         )
 
     @log_and_propagate_error_on_service_method
-    def deregister_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
+    async def deregister_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
         """Deregister an agent connected to this listener. This removes the agent from
         the system entirely.
 
@@ -162,7 +162,7 @@ class ConnectedAgentsService:
                 to this listener.
         """
         self._validate_agent_connected_to_listener(agent_id=agent_id)
-        self._agents_service.deregister_agent_by_agent_id(agent_id=agent_id)
+        await self._agents_service.deregister_agent_by_agent_id(agent_id=agent_id)
 
     @log_and_propagate_error_on_service_method
     def check_in_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
@@ -439,7 +439,7 @@ class ConnectedAgentsService:
 
         agent = self._validate_agent_connected_to_listener(agent_id=agent_id)
         # Validate the task ID corresponds to a running task before submitting
-        _ = agent.get_running_task_by_task_id(task_id=task_output_message.task_id)
+        _ = await agent.get_running_task_by_task_id(task_id=task_output_message.task_id)
         self._agents_service.check_in_agent_by_agent_id(agent_id=agent_id)
         await self._agents_service.dispatch_task_output_message(
             agent_id=agent_id,

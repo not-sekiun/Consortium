@@ -1,4 +1,3 @@
-import asyncio
 import http.server
 import json
 import logging
@@ -76,7 +75,7 @@ from consortium.server.exceptions.object_exceptions.agent_object_exceptions impo
 )
 from consortium.server.objects.task_objects import TaskState
 from tests.extension_services_helpers import make_extension_services
-from tests.framework_tests.agents_framework_tests.conftest import AgentHarness
+from tests.framework_tests.agents_framework_tests.conftest import running_harness
 
 pytestmark = pytest.mark.anyio
 
@@ -86,13 +85,20 @@ def anyio_backend():
     return "asyncio"
 
 
-async def _run_capability(capability_cls, agent_fn, **arguments):
-    harness = AgentHarness()
+@pytest.fixture
+async def harness(tmp_path):
+    async with running_harness(tmp_path=tmp_path) as harness:
+        yield harness
+
+
+async def _run_capability(harness, capability_cls, agent_fn, **arguments):
     harness.offer(capability_cls)
     agent = harness.register_agent()
-    task = await agent.submit_task(command=capability_cls.name, arguments=arguments)
-    launch = await agent.get_next_task_message_by_task_id(
-        task_id=task.task_id, timeout=5
+    task = await harness.agents_service.task_agent_by_agent_id(
+        agent_id=agent.agent_id, command=capability_cls.name, arguments=arguments
+    )
+    launch = await harness.agents_service.get_next_task_message_by_task_id(
+        agent_id=agent.agent_id, task_id=task.task_id, timeout=5
     )
 
     messages = []
@@ -111,24 +117,29 @@ async def _run_capability(capability_cls, agent_fn, **arguments):
         )
     )
     for success, message, data, payload in messages:
-        if task.status.state != TaskState.RUNNING:
+        task = await harness.tasks_service.get_task_by_task_id(task_id=task.task_id)
+        if task.state != TaskState.RUNNING:
             break
-        await agent.dispatch_task_output_message(
+        await harness.agents_service.dispatch_task_output_message(
+            agent_id=agent.agent_id,
             task_output_message=TaskOutputMessageModel(
                 task_id=task.task_id,
                 success=success,
                 message=message,
                 data=data,
                 payload=None if payload is None else Payload.from_bytes(payload),
-            )
+            ),
         )
-    async with asyncio.timeout(5):
-        while task.status.state == TaskState.RUNNING:
-            await asyncio.sleep(0.01)
-    return task
+    return await harness.wait_for_terminal(task_id=task.task_id)
+
+
+async def _events(harness, task):
+    page = await harness.tasks_service.read_event_log_page(task_id=task.task_id)
+    return page.entries
 
 
 async def test_cp_recursive_overwrite_refuses_overlapping_directories_without_data_loss(
+    harness,
     tmp_path,
 ):
     parent = tmp_path / "parent"
@@ -139,6 +150,7 @@ async def test_cp_recursive_overwrite_refuses_overlapping_directories_without_da
 
     # Same directory
     task_same = await _run_capability(
+        harness,
         CpCapability,
         cp_capability,
         source=str(child),
@@ -146,11 +158,12 @@ async def test_cp_recursive_overwrite_refuses_overlapping_directories_without_da
         recursive=True,
         overwrite=True,
     )
-    assert task_same.status.state == TaskState.FAILED
+    assert task_same.state == TaskState.FAILED
     assert important.read_bytes() == b"keep me"
 
     # Destination is an ancestor of source
     task_ancestor = await _run_capability(
+        harness,
         CpCapability,
         cp_capability,
         source=str(child),
@@ -158,11 +171,12 @@ async def test_cp_recursive_overwrite_refuses_overlapping_directories_without_da
         recursive=True,
         overwrite=True,
     )
-    assert task_ancestor.status.state == TaskState.FAILED
+    assert task_ancestor.state == TaskState.FAILED
     assert important.read_bytes() == b"keep me"
 
     # Destination is a descendant of source
     task_descendant = await _run_capability(
+        harness,
         CpCapability,
         cp_capability,
         source=str(parent),
@@ -170,11 +184,11 @@ async def test_cp_recursive_overwrite_refuses_overlapping_directories_without_da
         recursive=True,
         overwrite=True,
     )
-    assert task_descendant.status.state == TaskState.FAILED
+    assert task_descendant.state == TaskState.FAILED
     assert important.read_bytes() == b"keep me"
 
 
-async def test_cp_recursive_overwrite_replaces_existing_file(tmp_path):
+async def test_cp_recursive_overwrite_replaces_existing_file(harness, tmp_path):
     src_dir = tmp_path / "src"
     src_dir.mkdir()
     (src_dir / "note.txt").write_bytes(b"from dir")
@@ -182,6 +196,7 @@ async def test_cp_recursive_overwrite_replaces_existing_file(tmp_path):
     dest_file.write_bytes(b"old file")
 
     task = await _run_capability(
+        harness,
         CpCapability,
         cp_capability,
         source=str(src_dir),
@@ -190,16 +205,17 @@ async def test_cp_recursive_overwrite_replaces_existing_file(tmp_path):
         overwrite=True,
     )
 
-    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert task.state == TaskState.SUCCEEDED, task.error
     assert dest_file.is_dir()
     assert (dest_file / "note.txt").read_bytes() == b"from dir"
 
 
-async def test_cp_same_file_overwrite_reports_failure(tmp_path):
+async def test_cp_same_file_overwrite_reports_failure(harness, tmp_path):
     file_path = tmp_path / "same.txt"
     file_path.write_bytes(b"content")
 
     task = await _run_capability(
+        harness,
         CpCapability,
         cp_capability,
         source=str(file_path),
@@ -207,13 +223,13 @@ async def test_cp_same_file_overwrite_reports_failure(tmp_path):
         overwrite=True,
     )
 
-    assert task.status.state == TaskState.FAILED
+    assert task.state == TaskState.FAILED
     assert file_path.read_bytes() == b"content"
 
 
 @pytest.mark.parametrize("recursive", [False, True])
 async def test_rm_removes_symlink_to_directory_without_touching_target(
-    tmp_path, recursive
+    harness, tmp_path, recursive
 ):
     target = tmp_path / "target"
     target.mkdir()
@@ -235,18 +251,19 @@ async def test_rm_removes_symlink_to_directory_without_touching_target(
         )
 
     task = await _run_capability(
+        harness,
         RmCapability,
         rm_capability,
         path=str(link),
         recursive=recursive,
     )
 
-    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert task.state == TaskState.SUCCEEDED, task.error
     assert not link.exists() and not link.is_symlink()
     assert target_file.read_bytes() == b"intact"
 
 
-async def test_kill_exits_cleanly_without_site_module_and_completes_task():
+async def test_kill_exits_cleanly_without_site_module_and_completes_task(harness):
     # Verify kill_capability exits cleanly under `python -S` where site's `exit()`
     # builtin is absent (matching frozen PyInstaller executables).
     agent_dir = str(pathlib.Path(eula_agent.__file__).parent)
@@ -276,44 +293,50 @@ async def test_kill_exits_cleanly_without_site_module_and_completes_task():
             kill_capability(context)
         assert exc_info.value.code == 0
 
-    task = await _run_capability(KillCapability, _run_kill)
-    assert task.status.state == TaskState.SUCCEEDED, task.status
+    task = await _run_capability(harness, KillCapability, _run_kill)
+    assert task.state == TaskState.SUCCEEDED, task.error
 
 
-async def test_cat_and_shell_report_failure_on_broad_os_errors(tmp_path):
+async def test_cat_and_shell_report_failure_on_broad_os_errors(harness, tmp_path):
     regular_file = tmp_path / "file.txt"
     regular_file.write_text("hello", encoding="utf-8")
 
     # Traversing through a regular file triggers NotADirectoryError (not in old tuple).
     cat_task = await _run_capability(
+        harness,
         CatCapability,
         cat_capability,
         path=str(regular_file / "child"),
     )
-    assert cat_task.status.state == TaskState.FAILED
+    assert cat_task.state == TaskState.FAILED
 
     # Passing an existing directory as the shell binary triggers PermissionError/OSError.
     shell_task = await _run_capability(
+        harness,
         ShellCapability,
         shell_capability,
         command="echo hi",
         shell=str(tmp_path),
     )
-    assert shell_task.status.state == TaskState.FAILED
+    assert shell_task.state == TaskState.FAILED
 
 
-async def test_cat_reads_utf8_content_across_platforms(tmp_path):
+async def test_cat_reads_utf8_content_across_platforms(harness, tmp_path):
     utf8_text = "café — 日本語 — 🚀"
     utf8_file = tmp_path / "unicode.txt"
     utf8_file.write_text(utf8_text, encoding="utf-8")
 
-    task = await _run_capability(CatCapability, cat_capability, path=str(utf8_file))
+    task = await _run_capability(
+        harness, CatCapability, cat_capability, path=str(utf8_file)
+    )
 
-    assert task.status.state == TaskState.SUCCEEDED, task.status
-    assert any(utf8_text in entry.message for entry in await task.event_logger.get_events())
+    assert task.state == TaskState.SUCCEEDED, task.error
+    assert any(utf8_text in entry.message for entry in await _events(harness, task))
 
 
-async def test_shell_runs_compound_cd_command_without_intercepting_it(tmp_path):
+async def test_shell_runs_compound_cd_command_without_intercepting_it(
+    harness, tmp_path
+):
     sub = tmp_path / "sub"
     sub.mkdir()
     before_cwd = os.getcwd()
@@ -324,26 +347,27 @@ async def test_shell_runs_compound_cd_command_without_intercepting_it(tmp_path):
     )
 
     task = await _run_capability(
+        harness,
         ShellCapability,
         shell_capability,
         command=command,
     )
 
-    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert task.state == TaskState.SUCCEEDED, task.error
     assert os.getcwd() == before_cwd
     assert any(
-        "ran_compound" in entry.message for entry in await task.event_logger.get_events()
+        "ran_compound" in entry.message for entry in await _events(harness, task)
     )
 
 
 @pytest.mark.parametrize("bad_timeout", [0, -5])
-async def test_shell_rejects_non_positive_timeout(bad_timeout):
-    harness = AgentHarness()
+async def test_shell_rejects_non_positive_timeout(harness, bad_timeout):
     harness.offer(ShellCapability)
     agent = harness.register_agent()
 
     with pytest.raises(AgentCapabilityOptionValueValidationError):
-        await agent.submit_task(
+        await harness.agents_service.task_agent_by_agent_id(
+            agent_id=agent.agent_id,
             command="shell",
             arguments={"command": "echo hi", "timeout": bad_timeout},
         )
@@ -686,14 +710,16 @@ async def test_agent_generator_accepts_nested_url_paths_and_substitutes_in_singl
     assert "'X-Note': 'café'" in content
 
 
-async def test_open_capability_reports_success_and_failure(tmp_path, monkeypatch):
+async def test_open_capability_reports_success_and_failure(
+    harness, tmp_path, monkeypatch
+):
     # Test the real OS failure path on Windows; on POSIX xdg-open/open launches async.
     if sys.platform == "win32":
         missing = tmp_path / "does_not_exist.txt"
         failed_task = await _run_capability(
-            OpenCapability, open_capability, path=str(missing)
+            harness, OpenCapability, open_capability, path=str(missing)
         )
-        assert failed_task.status.state == TaskState.FAILED
+        assert failed_task.state == TaskState.FAILED
 
     # Intercept the OS GUI launcher so automated tests do not pop open desktop windows.
     launched = []
@@ -708,36 +734,39 @@ async def test_open_capability_reports_success_and_failure(tmp_path, monkeypatch
 
     target = tmp_path / "readme.txt"
     target.write_text("hi", encoding="utf-8")
-    ok_task = await _run_capability(OpenCapability, open_capability, path=str(target))
+    ok_task = await _run_capability(
+        harness, OpenCapability, open_capability, path=str(target)
+    )
 
-    assert ok_task.status.state == TaskState.SUCCEEDED, ok_task.status
+    assert ok_task.state == TaskState.SUCCEEDED, ok_task.error
     assert len(launched) == 1
 
 
-async def test_capability_option_nullability_rejects_none_on_concrete_defaults():
-    harness = AgentHarness()
+async def test_capability_option_nullability_rejects_none_on_concrete_defaults(harness):
     harness.offer(DelayCapability)
     harness.offer(DownloadCapability)
     agent = harness.register_agent()
 
     # delay.duration has a concrete default (1.0), so explicit None must be rejected.
     with pytest.raises(AgentCapabilityOptionValueValidationError):
-        await agent.submit_task(command="delay", arguments={"duration": None})
+        await harness.agents_service.task_agent_by_agent_id(
+            agent_id=agent.agent_id, command="delay", arguments={"duration": None}
+        )
 
     # download.name has default_value=None, so explicit None remains valid.
-    task = await agent.submit_task(
+    task = await harness.agents_service.task_agent_by_agent_id(
+        agent_id=agent.agent_id,
         command="download",
         arguments={"source": "notes.txt", "name": None},
     )
     assert task.arguments["name"] is None
-    agent.error_pending_tasks(error_message="test cleanup")
 
 
-async def test_ps_lists_current_process_and_formats_table():
-    task = await _run_capability(PsCapability, ps_capability)
+async def test_ps_lists_current_process_and_formats_table(harness):
+    task = await _run_capability(harness, PsCapability, ps_capability)
 
-    assert task.status.state == TaskState.SUCCEEDED, task.status
-    events = task.event_logger.get_events()
+    assert task.state == TaskState.SUCCEEDED, task.error
+    events = await _events(harness, task)
     final_event = events[-1]
     processes = final_event.data["processes"]
     assert isinstance(processes, list) and len(processes) > 0
@@ -758,15 +787,15 @@ async def test_ps_lists_current_process_and_formats_table():
     assert str(current_pid) in final_event.message
 
 
-async def test_ps_reports_failure_on_unsupported_platform(monkeypatch):
+async def test_ps_reports_failure_on_unsupported_platform(harness, monkeypatch):
     monkeypatch.setattr(sys, "platform", "unsupported-os")
 
-    task = await _run_capability(PsCapability, ps_capability)
+    task = await _run_capability(harness, PsCapability, ps_capability)
 
-    assert task.status.state == TaskState.FAILED
+    assert task.state == TaskState.FAILED
 
 
-async def test_ps_escapes_rich_markup_in_process_names():
+async def test_ps_escapes_rich_markup_in_process_names(harness):
     def _fake_ps_agent(context):
         context.connection.post_task_message_to_listener(
             task_id=context.task_id,
@@ -779,10 +808,10 @@ async def test_ps_escapes_rich_markup_in_process_names():
             },
         )
 
-    task = await _run_capability(PsCapability, _fake_ps_agent)
+    task = await _run_capability(harness, PsCapability, _fake_ps_agent)
 
-    assert task.status.state == TaskState.SUCCEEDED, task.status
-    final_event = task.event_logger.get_events()[-1]
+    assert task.state == TaskState.SUCCEEDED, task.error
+    final_event = (await _events(harness, task))[-1]
     assert "[bold red]proc[/bold red]" in final_event.message
 
     # Malformed process payload from the agent fails cleanly rather than raising.
@@ -794,11 +823,11 @@ async def test_ps_escapes_rich_markup_in_process_names():
             data={"processes": [{"pid": "not-an-int"}]},
         )
 
-    malformed_task = await _run_capability(PsCapability, _malformed_ps_agent)
-    assert malformed_task.status.state == TaskState.FAILED
+    malformed_task = await _run_capability(harness, PsCapability, _malformed_ps_agent)
+    assert malformed_task.state == TaskState.FAILED
 
 
-async def test_ps_filters_by_name_handler_side():
+async def test_ps_filters_by_name_handler_side(harness):
     seen_arguments = []
 
     def _fake_ps_agent(context):
@@ -816,26 +845,27 @@ async def test_ps_filters_by_name_handler_side():
             },
         )
 
-    task = await _run_capability(PsCapability, _fake_ps_agent, name="PYTHON")
+    task = await _run_capability(harness, PsCapability, _fake_ps_agent, name="PYTHON")
 
-    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert task.state == TaskState.SUCCEEDED, task.error
     assert seen_arguments == [{}]
-    final_event = task.event_logger.get_events()[-1]
+    final_event = (await _events(harness, task))[-1]
     assert [proc["pid"] for proc in final_event.data["processes"]] == [10, 30]
     assert "Python.exe" in final_event.message
     assert "my_python_worker" in final_event.message
     assert "explorer.exe" not in final_event.message
 
     # Empty string filter is rejected by option validation.
-    harness = AgentHarness()
     harness.offer(PsCapability)
     agent = harness.register_agent()
     with pytest.raises(AgentCapabilityOptionValueValidationError):
-        await agent.submit_task(command="ps", arguments={"name": ""})
+        await harness.agents_service.task_agent_by_agent_id(
+            agent_id=agent.agent_id, command="ps", arguments={"name": ""}
+        )
 
 
 @pytest.mark.parametrize("force", [False, True])
-async def test_pkill_terminates_multiple_child_processes_by_pids(force):
+async def test_pkill_terminates_multiple_child_processes_by_pids(harness, force):
     children = [
         subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(60)"],
@@ -847,13 +877,14 @@ async def test_pkill_terminates_multiple_child_processes_by_pids(force):
     try:
         pids = [child.pid for child in children]
         task = await _run_capability(
+            harness,
             PkillCapability,
             pkill_capability,
             pids=pids,
             force=force,
         )
-        assert task.status.state == TaskState.SUCCEEDED, task.status
-        final_event = task.event_logger.get_events()[-1]
+        assert task.state == TaskState.SUCCEEDED, task.error
+        final_event = (await _events(harness, task))[-1]
         assert final_event.data["killed"] == pids
         assert final_event.data["failed"] == []
         for child in children:
@@ -865,7 +896,9 @@ async def test_pkill_terminates_multiple_child_processes_by_pids(force):
                 child.wait(timeout=5)
 
 
-async def test_pkill_unions_pids_and_name_deduplicating_and_excluding_self(monkeypatch):
+async def test_pkill_unions_pids_and_name_deduplicating_and_excluding_self(
+    harness, monkeypatch
+):
     children = [
         subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(60)"],
@@ -891,13 +924,14 @@ async def test_pkill_unions_pids_and_name_deduplicating_and_excluding_self(monke
         )
 
         task = await _run_capability(
+            harness,
             PkillCapability,
             pkill_capability,
             pids=[pid_only, pid_overlap],
             name="TARGET_WORKER",
         )
-        assert task.status.state == TaskState.SUCCEEDED, task.status
-        final_event = task.event_logger.get_events()[-1]
+        assert task.state == TaskState.SUCCEEDED, task.error
+        final_event = (await _events(harness, task))[-1]
         assert final_event.data["killed"] == [pid_only, pid_overlap, name_only]
         assert final_event.data["failed"] == []
         for child in children:
@@ -909,7 +943,7 @@ async def test_pkill_unions_pids_and_name_deduplicating_and_excluding_self(monke
                 child.wait(timeout=5)
 
 
-async def test_pkill_by_name_fails_when_no_processes_match(monkeypatch):
+async def test_pkill_by_name_fails_when_no_processes_match(harness, monkeypatch):
     monkeypatch.setattr(
         eula_agent,
         "_list_processes",
@@ -917,30 +951,36 @@ async def test_pkill_by_name_fails_when_no_processes_match(monkeypatch):
     )
 
     task = await _run_capability(
+        harness,
         PkillCapability,
         pkill_capability,
         name="only_self",
     )
-    assert task.status.state == TaskState.FAILED
+    assert task.state == TaskState.FAILED
 
 
 @pytest.mark.parametrize("bad_pid", [0, -1])
-async def test_pkill_rejects_invalid_options(bad_pid):
-    harness = AgentHarness()
+async def test_pkill_rejects_invalid_options(harness, bad_pid):
     harness.offer(PkillCapability)
     agent = harness.register_agent()
 
     with pytest.raises(AgentCapabilityOptionValueValidationError):
-        await agent.submit_task(command="pkill", arguments={"pids": [bad_pid]})
+        await harness.agents_service.task_agent_by_agent_id(
+            agent_id=agent.agent_id, command="pkill", arguments={"pids": [bad_pid]}
+        )
 
     with pytest.raises(AgentCapabilityOptionValueValidationError):
-        await agent.submit_task(command="pkill", arguments={"name": ""})
+        await harness.agents_service.task_agent_by_agent_id(
+            agent_id=agent.agent_id, command="pkill", arguments={"name": ""}
+        )
 
     with pytest.raises(AgentCapabilityValidatingFunctionError):
-        await agent.submit_task(command="pkill", arguments={})
+        await harness.agents_service.task_agent_by_agent_id(
+            agent_id=agent.agent_id, command="pkill", arguments={}
+        )
 
 
-async def test_pkill_reports_partial_and_total_failures_for_bad_pids():
+async def test_pkill_reports_partial_and_total_failures_for_bad_pids(harness):
     child = subprocess.Popen(
         [sys.executable, "-c", "import time; time.sleep(60)"],
         stdout=subprocess.DEVNULL,
@@ -952,13 +992,14 @@ async def test_pkill_reports_partial_and_total_failures_for_bad_pids():
         nonexistent_pid = 2**30 + 1
         overflow_pid = 2**40
         partial_task = await _run_capability(
+            harness,
             PkillCapability,
             pkill_capability,
             pids=[child.pid, nonexistent_pid, overflow_pid],
         )
-        assert partial_task.status.state == TaskState.FAILED
+        assert partial_task.state == TaskState.FAILED
         assert child.wait(timeout=5) != 0
-        final_event = partial_task.event_logger.get_events()[-1]
+        final_event = (await _events(harness, partial_task))[-1]
         assert final_event.data["killed"] == [child.pid]
         assert [entry["pid"] for entry in final_event.data["failed"]] == [
             nonexistent_pid,

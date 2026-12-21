@@ -23,6 +23,7 @@ from consortium.server.exceptions.object_exceptions import (
 )
 from consortium.server.exceptions.service_exceptions import (
     agents_service_exceptions as svc_excs,
+    tasks_service_exceptions as tasks_svc_excs,
 )
 from consortium.server.models.union_response_models import (
     AgentTaskingValidationErrorResponse,
@@ -141,13 +142,10 @@ async def task_agent_by_agent_id(
         raise api_excs.AgentCapabilityValidatingFunctionError.from_consortium_exception(
             consortium_exception=exc
         ) from None
+    except tasks_svc_excs.TasksDatabaseError:
+        raise InternalServerError() from None
 
-    return TaskModel(
-        **task.to_json(
-            limit=event_log_pagination.limit,
-            offset=event_log_pagination.offset,
-        )
-    )
+    return TaskModel.model_validate(task.to_json())
 
 
 @router.patch(
@@ -203,3 +201,5 @@ async def delete_agent_by_agent_id(
         raise api_excs.AgentNotFoundError.from_consortium_exception(
             consortium_exception=exc
         ) from None
+    except tasks_svc_excs.TasksDatabaseError:
+        raise InternalServerError() from None

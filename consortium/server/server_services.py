@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 from consortium.server.database.repository_database import RepositoryDatabase
 from consortium.server.database.roles_database import RolesDatabase
+from consortium.server.database.tasks_database import TasksDatabase
 from consortium.server.database.user_accounts_database import UserAccountsDatabase
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.repository_models import (
@@ -381,9 +382,11 @@ def build_server_services(
     )
 
     task_runtime_service = TaskRuntimeService()
+    tasks_database = TasksDatabase(session_factory=database_service.session_factory)
     tasks_service = TasksService(
         events_service=events_service,
         task_runtime_service=task_runtime_service,
+        tasks_database=tasks_database,
     )
     repository_database = RepositoryDatabase(
         session_factory=database_service.session_factory

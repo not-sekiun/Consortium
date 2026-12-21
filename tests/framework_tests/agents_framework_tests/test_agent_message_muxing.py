@@ -4,6 +4,7 @@ import weakref
 
 import pytest
 
+from consortium.api.models.enums import TaskState
 from consortium.framework.agents._task_messages_queue import (
     END_OF_STREAM,
     TaskMessagesQueue,
@@ -27,7 +28,6 @@ from consortium.server.exceptions.service_exceptions.tasks_service_exceptions im
     TaskNotDeletableError,
 )
 from consortium.server.objects.agent_objects import Agent
-from consortium.server.objects.task_objects import TaskState
 from tests.framework_tests.agents_framework_tests.conftest import (
     AgentHarness,
     ParkedCapability,
@@ -54,12 +54,15 @@ class _GatedCapability(ParkedCapability):
             await self.outbox.put(message)
 
 
-async def _complete(capability: _GatedCapability, *buffered) -> None:
+async def _complete(
+    harness: AgentHarness,
+    capability: _GatedCapability,
+    *buffered,
+) -> None:
     capability.buffered.extend(buffered)
     capability.release.set()
-    for _ in range(10):
-        await asyncio.sleep(0)
-    assert capability.task.status.state == TaskState.SUCCEEDED
+    completed = await harness.wait_for_terminal(capability.task.task_id)
+    assert completed.state == TaskState.SUCCEEDED
 
 
 def _read(agent: Agent, mode: str, task=None, timeout: float | None = 0):
@@ -156,7 +159,7 @@ async def test_reading_a_launch_message_transitions_the_task_to_running(harness,
     task, capability = await harness.submit(agent)
     launch = TaskLaunchMessageModel(task_id=task.task_id, command=task.command)
     await capability.outbox.put(launch)
-    assert task.status.state == TaskState.QUEUED
+    assert task.state == TaskState.QUEUED
 
     result = await _read(agent, "by_id", task)
 
@@ -164,8 +167,9 @@ async def test_reading_a_launch_message_transitions_the_task_to_running(harness,
     # outbox returns, so the decode has to hand back a real launch model, not a dict.
     assert isinstance(result, TaskLaunchMessageModel)
     assert result == launch
-    assert task.status.state == TaskState.RUNNING
-    assert task.datetime_started is not None
+    refreshed = await agent.get_task_by_task_id(task_id=task.task_id)
+    assert refreshed.state == TaskState.RUNNING
+    assert refreshed.datetime_started is not None
 
 
 # --- registry ownership ---
@@ -177,17 +181,20 @@ async def test_task_getters_are_owner_and_state_scoped(harness):
     queued_task, _ = await harness.submit(first_agent)
     running_task, running = await harness.submit(first_agent)
     await harness.launch(first_agent, running_task, running)
+    running_snapshot = await first_agent.get_task_by_task_id(
+        task_id=running_task.task_id
+    )
     other_task, _ = await harness.submit(second_agent)
 
-    assert first_agent.get_all_tasks() == [queued_task, running_task]
-    assert first_agent.get_all_queued_tasks() == [queued_task]
-    assert first_agent.get_all_running_tasks() == [running_task]
+    assert await first_agent.get_all_tasks() == [queued_task, running_snapshot]
+    assert await first_agent.get_all_queued_tasks() == [queued_task]
+    assert await first_agent.get_all_running_tasks() == [running_snapshot]
     assert (
-        first_agent.get_task_by_task_id(task_id=str(queued_task.task_id).upper())
-        is queued_task
+        await first_agent.get_task_by_task_id(task_id=str(queued_task.task_id).upper())
+        == queued_task
     )
     with pytest.raises(AgentTaskNotFoundError):
-        first_agent.get_task_by_task_id(task_id=other_task.task_id)
+        await first_agent.get_task_by_task_id(task_id=other_task.task_id)
     with pytest.raises(AgentTaskNotFoundError):
         await first_agent.delete_task_by_task_id(task_id=other_task.task_id)
 
@@ -224,7 +231,7 @@ async def test_deleting_a_queued_task_cancels_its_capability_and_ends_its_queues
     await asyncio.sleep(0)
 
     with pytest.raises(AgentTaskNotFoundError):
-        agent.get_task_by_task_id(task_id=task.task_id)
+        await agent.get_task_by_task_id(task_id=task.task_id)
     assert capability.cancelled
     assert await capability.inbox.get(timeout=0) is END_OF_STREAM
     assert await capability.outbox.get(timeout=0) is END_OF_STREAM
@@ -232,7 +239,7 @@ async def test_deleting_a_queued_task_cancels_its_capability_and_ends_its_queues
 
 async def test_deleting_a_terminal_task_discards_its_buffered_output(harness, agent):
     task, capability = await harness.submit(agent, _GatedCapability)
-    await _complete(capability, input_message(task, n=1))
+    await _complete(harness, capability, input_message(task, n=1))
 
     await agent.delete_task_by_task_id(task_id=task.task_id)
 
@@ -249,15 +256,17 @@ async def test_deletion_rejects_a_running_task_but_allows_every_other_state(
 
     with pytest.raises(TaskNotDeletableError):
         await agent.delete_task_by_task_id(task_id=running_task.task_id)
-    assert agent.get_task_by_task_id(task_id=running_task.task_id) is running_task
+    reloaded_running = await agent.get_task_by_task_id(task_id=running_task.task_id)
+    assert reloaded_running.task_id == running_task.task_id
+    assert reloaded_running.state == TaskState.RUNNING
 
     queued_task, _ = await harness.submit(agent)
     await agent.delete_task_by_task_id(task_id=queued_task.task_id)
 
-    await _complete(running)
+    await _complete(harness, running)
     await agent.delete_task_by_task_id(task_id=running_task.task_id)
 
-    assert agent.get_all_tasks() == []
+    assert await agent.get_all_tasks() == []
 
 
 async def test_reader_parked_on_a_deleted_task_wakes_with_end_of_stream(harness, agent):
@@ -384,17 +393,12 @@ def _raising(exc: Exception):
             ),
             RuntimeError,
         ),
-        (
-            _capability("startup_failure", init_raises=RuntimeError("startup failed")),
-            RuntimeError,
-        ),
     ],
     ids=[
         "unknown-command",
         "missing-required-option",
         "deliberate-validation-failure",
         "unexpected-validation-error",
-        "startup-failure",
     ],
 )
 async def test_a_rejected_tasking_registers_nothing(
@@ -410,10 +414,36 @@ async def test_a_rejected_tasking_registers_nothing(
         await agent.submit_task(command=command, arguments=arguments)
 
     assert arguments == {}
-    assert agent.get_all_tasks() == []
+    assert await agent.get_all_tasks() == []
     assert await agent.get_next_task_message_any(timeout=0) is None
-    if capability is not None and command != "startup_failure":
+    if capability is not None:
         assert not capability.constructed
+
+
+async def test_a_capability_construction_failure_records_errored_task_without_runtime(
+    harness: AgentHarness, agent: Agent
+):
+    capability = _capability(
+        "startup_failure", init_raises=RuntimeError("startup failed")
+    )
+    capability.constructed = False
+    harness.offer(capability)
+
+    with pytest.raises(RuntimeError, match="startup failed"):
+        await agent.submit_task(command=capability.name, arguments={})
+
+    assert capability.constructed
+    tasks = await agent.get_all_tasks()
+    assert len(tasks) == 1
+    assert tasks[0].state == TaskState.ERRORED
+    assert tasks[0].error is not None
+    assert "startup failed" in tasks[0].error.message
+    assert tasks[0].datetime_completed is not None
+    assert tasks[0].total_count == 1
+    assert (
+        harness.task_runtime_service.get_task_runtime(task_id=tasks[0].task_id) is None
+    )
+    assert await agent.get_next_task_message_any(timeout=0) is None
 
 
 # The validating function's message and detail reach the caller (and so the API, as a
@@ -491,10 +521,12 @@ async def test_error_pending_tasks_keeps_records_and_releases_the_runtime(
 ):
     task, capability = await harness.submit(agent)
 
-    assert agent.error_pending_tasks(error_message="agent removed") == [task]
+    errored = await agent.error_pending_tasks(error_message="agent removed")
+    assert [t.task_id for t in errored] == [task.task_id]
+    assert errored[0].state == TaskState.ERRORED
     await asyncio.sleep(0)
 
-    assert agent.get_errored_task_by_task_id(task_id=task.task_id) is task
+    assert await agent.get_errored_task_by_task_id(task_id=task.task_id) == errored[0]
     assert capability.cancelled
     assert await capability.inbox.get(timeout=0) is END_OF_STREAM
     assert await capability.outbox.get(timeout=0) is END_OF_STREAM
@@ -511,20 +543,26 @@ async def test_agent_removal_keeps_records_and_tears_down_every_runtime(
     agent = harness.register_agent()
     pending_task, _ = await harness.submit(agent)
     terminal_task, terminal = await harness.submit(agent, _GatedCapability)
-    await _complete(terminal, input_message(terminal_task, buffered=True))
+    await _complete(harness, terminal, input_message(terminal_task, buffered=True))
 
     if removal == "deregister":
-        harness.agents_service.deregister_agent_by_agent_id(agent_id=agent.agent_id)
+        await harness.agents_service.deregister_agent_by_agent_id(
+            agent_id=agent.agent_id
+        )
     else:
         await harness.agents_service.delete_agent_by_agent_id(agent_id=agent.agent_id)
     await asyncio.sleep(0)
 
-    assert harness.tasks_service.find_task(task_id=pending_task.task_id) is pending_task
-    assert pending_task.status.state == TaskState.ERRORED
-    assert (
-        harness.tasks_service.find_task(task_id=terminal_task.task_id) is terminal_task
+    pending_reloaded = await harness.tasks_service.find_task(
+        task_id=pending_task.task_id
     )
-    assert terminal_task.status.state == TaskState.SUCCEEDED
+    assert pending_reloaded is not None
+    assert pending_reloaded.state == TaskState.ERRORED
+    terminal_reloaded = await harness.tasks_service.find_task(
+        task_id=terminal_task.task_id
+    )
+    assert terminal_reloaded is not None
+    assert terminal_reloaded.state == TaskState.SUCCEEDED
     assert await terminal.outbox.get(timeout=0) is END_OF_STREAM
 
 
@@ -533,13 +571,15 @@ async def test_a_removed_agent_is_not_retained_by_its_surviving_task_record(
 ):
     agent = harness.register_agent()
     task, capability = await harness.submit(agent, _GatedCapability)
-    await _complete(capability, input_message(task, buffered=True))
+    await _complete(harness, capability, input_message(task, buffered=True))
     agent_reference = weakref.ref(agent)
 
-    harness.agents_service.deregister_agent_by_agent_id(agent_id=agent.agent_id)
+    await harness.agents_service.deregister_agent_by_agent_id(agent_id=agent.agent_id)
     del agent, capability
     await asyncio.sleep(0)
     gc.collect()
 
-    assert harness.tasks_service.find_task(task_id=task.task_id) is task
+    reloaded = await harness.tasks_service.find_task(task_id=task.task_id)
+    assert reloaded is not None
+    assert reloaded.task_id == task.task_id
     assert agent_reference() is None

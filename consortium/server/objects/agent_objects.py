@@ -8,7 +8,8 @@ from loguru import logger
 from pydantic import UUID4, BaseModel, JsonValue, ValidationError, field_validator
 from pydantic_core import to_json
 
-from consortium.api.models.enums import AgentStatus
+from consortium.api.models.enums import AgentStatus, EventLogEntryType, TaskState
+from consortium.framework._core.event_logging.event_logger import EventLogger
 from consortium.framework._core.extensions import construct_bound
 from consortium.framework._core.runnables import (
     State,
@@ -24,6 +25,7 @@ from consortium.framework.agents.agent_message_models import (
     TaskOutputMessageModel,
 )
 from consortium.framework.agents.agent_outcomes import Failure, Success
+from consortium.framework.agents.base_agent_capability import AgentCapabilityPhase
 from consortium.framework.event_hooks import EventType
 from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityExecutionError,
@@ -55,6 +57,9 @@ from consortium.server.exceptions.object_exceptions.agent_object_exceptions impo
 from consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions import (
     AgentHandlerNotFoundError,
 )
+from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
+    AgentNotFoundError,
+)
 from consortium.server.exceptions.service_exceptions.listeners_service_exceptions import (
     ListenerNotFoundError,
 )
@@ -63,9 +68,10 @@ from consortium.server.exceptions.service_exceptions.repository_service_exceptio
 )
 from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
     TaskNotFoundError,
+    TasksDatabaseError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.objects.task_objects import Task, TaskState
+from consortium.server.objects.task_objects import Task, TaskErrorRecord
 from consortium.server.objects.task_runtime import TaskRuntime
 from consortium.server.utils.background_task_utils import run_async_background_task
 from consortium.server.utils.uuid_utils import normalize_uuid
@@ -254,6 +260,10 @@ class Agent:
         # woken the moment any running capability produces a message, then scans the
         # outboxes in insertion order for the first one with a pending message.
         self._outbox_activity = asyncio.Condition()
+        # Set synchronously by AgentsService when this agent is removed (deregistered or
+        # deleted) so a concurrent submit_task awaiting SQL insertion detects removal
+        # before starting a capability or attaching a runtime.
+        self._removed = False
 
     def __repr__(self) -> str:
         return (
@@ -418,27 +428,49 @@ class Agent:
                     detail=exc.detail,
                 ) from None
 
-        task = Task(
+        # Refuse submission up front if this agent has already been removed.
+        if self._removed:
+            raise AgentNotFoundError(agent_id=str(self.agent_id))
+
+        # 1. Insert the QUEUED task row in SQL first so the capability's event logger
+        #    and handler always have a persisted parent row to write against.
+        task = await self._tasks_service._create_task(
             agent_id=self.agent_id,
             command=command,
             arguments=resolved_arguments,
         )
 
-        # Starting the capability and registering its record is one synchronous
-        # sequence: _start_agent_capability has no suspension point, so the event loop
-        # cannot interleave and no reader can observe the intermediate state. That is
-        # what allows the record to be registered last, which is what makes this
-        # transactional without a rollback path. A capability that fails to construct
-        # raises before anything is stored, leaving nothing behind to undo. Nothing
-        # that can raise may be introduced after the handler is created, and no await
-        # may be introduced anywhere in this sequence.
+        # 2. Recheck `_removed` synchronously after the insert commits. If agent
+        #    teardown popped this agent while the insert was in flight, complete the
+        #    row as ERRORED (safe 0-row no-op if teardown's bulk update already did)
+        #    and refuse to start a capability or attach a runtime.
+        if self._removed:
+            removal_message = (
+                "The owning agent was removed before this task could start."
+            )
+            await self._tasks_service._complete_task(
+                task_id=task.task_id,
+                state=TaskState.ERRORED,
+                error=TaskErrorRecord.from_framework_error(
+                    error=AgentCapabilityExecutionError(
+                        agent_capability_name=agent_capability.name,
+                        error_message=removal_message,
+                    )
+                ),
+                event_type=EventLogEntryType.ERROR,
+                entry_message=removal_message,
+                entry_data={"agent_id": str(self.agent_id)},
+            )
+            raise AgentNotFoundError(agent_id=str(self.agent_id))
+
+        # 3. Start the capability (synchronously attaches runtime with no await before
+        #    attachment). If construction fails, mark the row ERRORED and re-raise.
         await self._start_agent_capability(
             agent_capability=agent_capability,
             task=task,
         )
-        self._tasks_service._register_task(task=task, agent=self)
 
-        # Signalled only once the record exists so a woken muxer always resolves it.
+        # Signalled only once the record and runtime exist so a woken muxer resolves it.
         self._new_task_started_event.set()
 
         return task
@@ -459,7 +491,7 @@ class Agent:
         once the outbox is exhausted (shut down and fully drained, or never produced), at
         which point the outbox is dropped and every subsequent read returns
         END_OF_STREAM."""
-        task = self.get_task_by_task_id(task_id=task_id)
+        task = await self.get_task_by_task_id(task_id=task_id)
 
         # A missing runtime or outbox means it was never produced, was torn down, or has
         # already been fully drained, so the stream is over.
@@ -482,30 +514,34 @@ class Agent:
             self._task_runtime_service.release_outbox(task_id=task.task_id)
             return END_OF_STREAM
 
-        # The task may have been deleted after outbox.get dequeued a message but before
-        # this coroutine resumed. Deleted records must never deliver a message.
-        if (
-            self._tasks_service.find_task(
-                task_id=task.task_id,
-                agent_id=self.agent_id,
-            )
-            is None
-        ):
-            return END_OF_STREAM
-
         # The launch message is the first thing a capability puts on its outbox. Popping
         # it is the point at which the agent has acknowledged and picked up the task, so
-        # transition it from QUEUED to RUNNING. This gate is required because
-        # dispatch_task_output_message drops any result for a task that is not RUNNING.
-        # The compare and swap only succeeds from QUEUED, so a task whose capability
-        # already completed (streamed then exited) and is only now being drained stays
-        # terminal, and a task that reached a terminal state while this coroutine was
-        # suspended in outbox.get above is not dragged back to RUNNING.
-        if (
-            isinstance(task_message, TaskLaunchMessageModel)
-            and task.status._try_transition_to_running()
-        ):
-            task.datetime_started = utc_now()
+        # transition it atomically from QUEUED to RUNNING in SQL.
+        if isinstance(task_message, TaskLaunchMessageModel):
+            running_task = await self._tasks_service._mark_task_running(
+                task_id=task.task_id
+            )
+            if running_task is None:
+                # 0 rows affected: distinguish a deleted task (END_OF_STREAM) from a
+                # fast capability that already completed before its launch message was
+                # drained (still deliver the buffered launch message).
+                current = await self._tasks_service.find_task(
+                    task_id=task.task_id,
+                    agent_id=self.agent_id,
+                )
+                if current is None:
+                    return END_OF_STREAM
+        else:
+            # Non-launch message: verify the task was not deleted while this coroutine
+            # was suspended in outbox.get(). Deleted records must never deliver output.
+            if (
+                await self._tasks_service.find_task(
+                    task_id=task.task_id,
+                    agent_id=self.agent_id,
+                )
+                is None
+            ):
+                return END_OF_STREAM
 
         return task_message
 
@@ -721,7 +757,7 @@ class Agent:
         # it rather than raising and pushing the burden of an unrecoverable condition
         # onto the caller and ultimately the remote agent.
         try:
-            task = self.get_task_by_task_id(task_id=task_output_message.task_id)
+            task = await self.get_task_by_task_id(task_id=task_output_message.task_id)
         except AgentTaskNotFoundError:
             self.logger.warning(
                 "Agent {} received a task output message for task '{}' that does not "
@@ -731,13 +767,13 @@ class Agent:
             )
             return False
 
-        if task.status.state != TaskState.RUNNING:
+        if task.state != TaskState.RUNNING:
             self.logger.warning(
                 "Agent {} received a task output message for task {} with status {} "
                 "that is not running. The message was dropped.",
                 self,
                 task,
-                task.status,
+                task.status_text,
             )
             return False
 
@@ -767,36 +803,36 @@ class Agent:
             )
             return False
 
-    def get_all_tasks(
+    async def get_all_tasks(
         self,
         state: TaskState | None = None,
     ) -> list[Task]:
-        return self._tasks_service.get_all_tasks(
+        return await self._tasks_service.get_all_tasks(
             agent_id=self.agent_id,
             status=state,
         )
 
-    def get_all_queued_tasks(self) -> list[Task]:
-        return self.get_all_tasks(state=TaskState.QUEUED)
+    async def get_all_queued_tasks(self) -> list[Task]:
+        return await self.get_all_tasks(state=TaskState.QUEUED)
 
-    def get_all_running_tasks(self) -> list[Task]:
-        return self.get_all_tasks(state=TaskState.RUNNING)
+    async def get_all_running_tasks(self) -> list[Task]:
+        return await self.get_all_tasks(state=TaskState.RUNNING)
 
-    def get_all_succeeded_tasks(self) -> list[Task]:
-        return self.get_all_tasks(state=TaskState.SUCCEEDED)
+    async def get_all_succeeded_tasks(self) -> list[Task]:
+        return await self.get_all_tasks(state=TaskState.SUCCEEDED)
 
-    def get_all_failed_tasks(self) -> list[Task]:
-        return self.get_all_tasks(state=TaskState.FAILED)
+    async def get_all_failed_tasks(self) -> list[Task]:
+        return await self.get_all_tasks(state=TaskState.FAILED)
 
-    def get_all_errored_tasks(self) -> list[Task]:
-        return self.get_all_tasks(state=TaskState.ERRORED)
+    async def get_all_errored_tasks(self) -> list[Task]:
+        return await self.get_all_tasks(state=TaskState.ERRORED)
 
-    def get_task_by_task_id(
+    async def get_task_by_task_id(
         self,
         task_id: str | uuid.UUID,
         state: TaskState | None = None,
     ) -> Task:
-        task = self._tasks_service.find_task(
+        task = await self._tasks_service.find_task(
             task_id=task_id,
             agent_id=self.agent_id,
             status=state,
@@ -805,24 +841,26 @@ class Agent:
             raise AgentTaskNotFoundError(task_id=normalize_uuid(value=task_id))
         return task
 
-    def get_queued_task_by_task_id(self, task_id: str | uuid.UUID) -> Task:
-        return self.get_task_by_task_id(task_id=task_id, state=TaskState.QUEUED)
+    async def get_queued_task_by_task_id(self, task_id: str | uuid.UUID) -> Task:
+        return await self.get_task_by_task_id(task_id=task_id, state=TaskState.QUEUED)
 
-    def get_running_task_by_task_id(self, task_id: str | uuid.UUID) -> Task:
-        return self.get_task_by_task_id(task_id=task_id, state=TaskState.RUNNING)
+    async def get_running_task_by_task_id(self, task_id: str | uuid.UUID) -> Task:
+        return await self.get_task_by_task_id(task_id=task_id, state=TaskState.RUNNING)
 
-    def get_succeeded_task_by_task_id(self, task_id: str | uuid.UUID) -> Task:
-        return self.get_task_by_task_id(task_id=task_id, state=TaskState.SUCCEEDED)
+    async def get_succeeded_task_by_task_id(self, task_id: str | uuid.UUID) -> Task:
+        return await self.get_task_by_task_id(
+            task_id=task_id, state=TaskState.SUCCEEDED
+        )
 
-    def get_failed_task_by_task_id(self, task_id: str | uuid.UUID) -> Task:
-        return self.get_task_by_task_id(task_id=task_id, state=TaskState.FAILED)
+    async def get_failed_task_by_task_id(self, task_id: str | uuid.UUID) -> Task:
+        return await self.get_task_by_task_id(task_id=task_id, state=TaskState.FAILED)
 
-    def get_errored_task_by_task_id(self, task_id: str | uuid.UUID) -> Task:
-        return self.get_task_by_task_id(task_id=task_id, state=TaskState.ERRORED)
+    async def get_errored_task_by_task_id(self, task_id: str | uuid.UUID) -> Task:
+        return await self.get_task_by_task_id(task_id=task_id, state=TaskState.ERRORED)
 
     async def delete_task_by_task_id(self, task_id: str | uuid.UUID) -> None:
         if (
-            self._tasks_service.find_task(
+            await self._tasks_service.find_task(
                 task_id=task_id,
                 agent_id=self.agent_id,
             )
@@ -838,8 +876,8 @@ class Agent:
         except TaskNotFoundError:
             raise AgentTaskNotFoundError(task_id=str(task_id)) from None
 
-    def error_pending_tasks(self, error_message: str) -> list[Task]:
-        return self._tasks_service._error_pending_tasks_for_agent(
+    async def error_pending_tasks(self, error_message: str) -> list[Task]:
+        return await self._tasks_service._error_pending_tasks_for_agent(
             agent=self,
             error_message=error_message,
         )
@@ -887,11 +925,36 @@ class Agent:
             "agent_type": self.agent_type,
         }
 
+    async def _serialize_completed_task(
+        self,
+        completed_task: Task,
+    ) -> dict[str, JsonValue]:
+        if completed_task.total_count <= 0:
+            return completed_task.to_json()
+        try:
+            page = await self._tasks_service.read_event_log_page(
+                task_id=completed_task.task_id
+            )
+            return completed_task.to_json(event_log_page=page)
+        except TaskNotFoundError, TasksDatabaseError:
+            # If the task was deleted immediately after completion or the page read
+            # failed, still emit the authoritative completed snapshot.
+            return completed_task.to_json()
+
     async def _start_agent_capability(
         self,
         agent_capability: type[BaseAgentCapability],
         task: Task,
     ) -> None:
+        task_logger = logger.bind(
+            logger_name=f"Agent Task - {task}",
+            logger_type=LoggerType.AGENT_TASK_LOGGER,
+        )
+        task_event_logger = self._tasks_service.create_event_logger_for_task(
+            task_id=task.task_id,
+            system_logger=task_logger,
+        )
+
         async def _agent_capability_task_handler(
             agent_capability: BaseAgentCapability,
             task: Task,
@@ -903,6 +966,14 @@ class Agent:
                 command=task.command,
                 arguments=task.arguments,
             )
+            final_state: TaskState
+            error_record: TaskErrorRecord | None = None
+            event_type: EventLogEntryType | None = None
+            entry_message: str | None = None
+            entry_data: dict[str, JsonValue] | None = None
+            queued_warning: str | None = None
+            fatal_exception_outcome = False
+
             try:
                 task_outcome = await agent_capability.execute(
                     task_launch_message=task_launch_message
@@ -933,61 +1004,47 @@ class Agent:
                     )
                     raise asyncio.CancelledError
 
-                # Upon returning without raising an error check the `task_outcome` to
-                # see if it is present or not and emit the final event based on that
+                # Upon returning without raising an error classify `task_outcome` so a
+                # single atomic `complete_task` transaction writes state, error,
+                # completion timestamp, and any terminal event log entry together.
                 if isinstance(task_outcome, Success):
-                    # A task reporting Success while still QUEUED means it completed
-                    # without the agent ever popping its launch message (never
-                    # transitioned through RUNNING). This is allowed for now but is
-                    # likely a capability bug, warn so it can be investigated.
-                    if task.status.state == TaskState.QUEUED:
-                        self.logger.warning(
-                            "Agent {} completed task {} to SUCCESS but the task never "
-                            "left QUEUED, its launch message was never popped so it was "
-                            "never acknowledged by the agent nor transitioned through "
-                            "RUNNING.",
-                            self,
-                            task,
-                        )
-                    task.status._transition_to_succeeded()
-                    await task.event_logger.success(
-                        message=task_outcome.message,
-                        data=task_outcome.data,
+                    final_state = TaskState.SUCCEEDED
+                    event_type = EventLogEntryType.SUCCESS
+                    entry_message = task_outcome.message
+                    entry_data = task_outcome.data
+                    queued_warning = (
+                        "Agent {} completed task {} to SUCCESS but the task never "
+                        "left QUEUED, its launch message was never popped so it was "
+                        "never acknowledged by the agent nor transitioned through "
+                        "RUNNING."
                     )
                 elif isinstance(task_outcome, Failure):
                     # Failure is the standard deliberate failure path, returned by
                     # on_execute to report a task failure to the operator.
-                    task.status._transition_to_failed(
+                    final_state = TaskState.FAILED
+                    error_record = TaskErrorRecord.from_framework_error(
                         error=AgentCapabilityExecutionError(
                             agent_capability_name=agent_capability.name,
                             error_message=task_outcome.message,
                             detail=task_outcome.data,
                         )
                     )
-                    await task.event_logger.failure(
-                        message=task_outcome.message,
-                        data=task_outcome.data,
-                    )
+                    event_type = EventLogEntryType.FAILURE
+                    entry_message = task_outcome.message
+                    entry_data = task_outcome.data
                 elif task_outcome is None:
                     # None = the capability used the log-only events pattern and
-                    # completed normally without opting in to an explicit outcome. Treat
-                    # it as a normal completion: transition to SUCCEEDED without
-                    # appending a duplicate terminal event (the capability already
-                    # logged whatever events it wanted via log_*).
-                    if task.status.state == TaskState.QUEUED:
-                        self.logger.warning(
-                            "Agent {} completed task {} normally but the task never left "
-                            "QUEUED, its launch message was never popped so it was never "
-                            "acknowledged by the agent nor transitioned through RUNNING.",
-                            self,
-                            task,
-                        )
-                    task.status._transition_to_succeeded()
+                    # completed normally without opting in to an explicit outcome.
+                    final_state = TaskState.SUCCEEDED
+                    queued_warning = (
+                        "Agent {} completed task {} normally but the task never left "
+                        "QUEUED, its launch message was never popped so it was never "
+                        "acknowledged by the agent nor transitioned through RUNNING."
+                    )
                 else:
                     # Treated as the None case: the capability returned, so it completed,
                     # and an unrecognised return value is not grounds to report a failure
-                    # that never happened. Leaving it non-terminal is not an option either,
-                    # since the task would sit in RUNNING forever over a return value.
+                    # that never happened.
                     self.logger.warning(
                         "Agent {} had a task {} that completed but returned a value "
                         "that was `{!r}` instead of `Success`, `Failure` or `None`. The "
@@ -997,50 +1054,32 @@ class Agent:
                         task,
                         task_outcome,
                     )
-                    task.status._transition_to_succeeded()
+                    final_state = TaskState.SUCCEEDED
             except AgentCapabilityLaunchSignalError as exc:
-                # Deliberately raised from on_launch to deny a task from starting, for
-                # example when a pre-launch validation check fails. This is the launch
-                # (validation) analogue of the execution error below; both are reported
-                # as ERRORED but with distinct base messages.
-                task.status._transition_to_errored(
+                final_state = TaskState.ERRORED
+                error_record = TaskErrorRecord.from_framework_error(
                     error=AgentCapabilityLaunchError(
                         agent_capability_name=agent_capability.name,
                         error_message=exc.message,
                         detail=exc.detail,
                     )
                 )
-                await task.event_logger.failure(
-                    message=exc.message,
-                    data={"detail": exc.detail},
-                )
+                event_type = EventLogEntryType.FAILURE
+                entry_message = exc.message
+                entry_data = {"detail": exc.detail}
             except AgentCapabilityExecutionSignalError as exc:
-                # Deliberately raised from on_execute to stop a running capability with a
-                # runtime error. Reported as ERRORED with the execution base message.
-                task.status._transition_to_errored(
+                final_state = TaskState.ERRORED
+                error_record = TaskErrorRecord.from_framework_error(
                     error=AgentCapabilityExecutionError(
                         agent_capability_name=agent_capability.name,
                         error_message=exc.message,
                         detail=exc.detail,
                     )
                 )
-                await task.event_logger.failure(
-                    message=exc.message,
-                    data={"detail": exc.detail},
-                )
+                event_type = EventLogEntryType.FAILURE
+                entry_message = exc.message
+                entry_data = {"detail": exc.detail}
             except AgentCapabilityFatalError as exc:
-                # An unexpected exception escaped a capability hook or its execution
-                # infrastructure and was classified by phase in execute(). Distinct from
-                # the deliberate launch/execution signal paths above: this records a
-                # framework/capability defect under its own error code, preserving the
-                # original exception's type, message, and phase, and stores the fatal error
-                # as-is on the task.
-                #
-                # A compare and swap covers the one way the transition can legitimately
-                # fail: the capability suppressed its own cancellation and then raised
-                # something else while cleaning up, so agent teardown already drove this
-                # task terminal. That is a lost race rather than an error, so log it and
-                # leave the terminal state teardown already recorded in place.
                 self.logger.error(
                     "Agent {} had capability '{}' fail fatally on task {}. {}",
                     self,
@@ -1048,20 +1087,12 @@ class Agent:
                     task.task_id,
                     str(exc),
                 )
-                if task.status._try_transition_to_errored(error=exc):
-                    await task.event_logger.error(
-                        message=str(exc),
-                        data=exc.detail,
-                    )
-                else:
-                    self.logger.error(
-                        "Agent {} could not transition task {} to ERRORED while "
-                        "handling a fatal capability exception, it had already "
-                        "reached {}.",
-                        self,
-                        task,
-                        task.status.state,
-                    )
+                fatal_exception_outcome = True
+                final_state = TaskState.ERRORED
+                error_record = TaskErrorRecord.from_framework_error(error=exc)
+                event_type = EventLogEntryType.ERROR
+                entry_message = str(exc)
+                entry_data = exc.detail
             # No catch-all: execute() classifies everything within the capability contract
             # (launch, dispatch, execution) and the deliberate paths are handled above, so
             # anything left is a bug in this handler. Catching it here could only disguise
@@ -1069,19 +1100,56 @@ class Agent:
 
             # Upon returning from the task's execution method the capability is no
             # longer running, so release its inbox (no more results will be routed to
-            # it) and update the task's completion datetime. The outbox remains in the
-            # registry so any buffered output can still be drained.
+            # it). The outbox remains in the registry so any buffered output can still
+            # be drained.
             self._task_runtime_service.release_inbox(task_id=task.task_id)
-            task.datetime_completed = utc_now()
 
-            # Finally we fire the event to notify all event handlers that a task has
-            # completed
+            completion = await self._tasks_service._complete_task(
+                task_id=task.task_id,
+                state=final_state,
+                error=error_record,
+                event_type=event_type,
+                entry_message=entry_message,
+                entry_data=entry_data,
+            )
+            if completion is None:
+                # 0 rows affected: the task was deleted or already transitioned to a
+                # terminal state (e.g. by agent teardown). Do not emit
+                # AGENT_TASK_COMPLETED.
+                if fatal_exception_outcome:
+                    self.logger.error(
+                        "Agent {} could not transition task {} to ERRORED while "
+                        "handling a fatal capability exception; it was already "
+                        "terminal or deleted.",
+                        self,
+                        task,
+                    )
+                return
+
+            if (
+                queued_warning is not None
+                and completion.previous_state == TaskState.QUEUED
+            ):
+                self.logger.warning(queued_warning, self, completion.task)
+
+            if event_type is not None and entry_message is not None:
+                task_logger.log(
+                    EventLogger._LOGURU_LEVELS[event_type],
+                    entry_message,
+                )
+
+            task_json = await self._serialize_completed_task(
+                completed_task=completion.task
+            )
             await self._events_service.trigger_event(
                 event_type=EventType.AGENT_TASK_COMPLETED,
-                message=f"Agent {self} completed task {task} with status {task.status}",
+                message=(
+                    f"Agent {self} completed task {completion.task} with status "
+                    f"{completion.task.status_text}"
+                ),
                 data={
                     "agent_id": str(self.agent_id),
-                    "task": task.to_json(),
+                    "task": task_json,
                 },
             )
 
@@ -1123,47 +1191,102 @@ class Agent:
                 agent_capability_name=agent_capability.name,
                 underlying_exception=escaped_exception,
             )
-            # A lost compare and swap means teardown already drove the task terminal. That
-            # outcome stands and the completion event belongs to whoever won.
-            if not task.status._try_transition_to_errored(error=task_handler_error):
-                return
 
-            task.datetime_completed = utc_now()
+            # Done-callbacks stay synchronous and schedule one background helper that
+            # completes the task row in SQL and emits AGENT_TASK_COMPLETED.
+            async def _complete_and_emit_handler_error() -> None:
+                try:
+                    completion = await self._tasks_service._complete_task(
+                        task_id=task.task_id,
+                        state=TaskState.ERRORED,
+                        error=TaskErrorRecord.from_framework_error(
+                            error=task_handler_error
+                        ),
+                        event_type=EventLogEntryType.ERROR,
+                        entry_message=str(task_handler_error),
+                        entry_data=task_handler_error.detail,
+                    )
+                except TasksDatabaseError as db_exc:
+                    # Catch database errors so a failing DB cannot loop from the
+                    # done-callback helper.
+                    self.logger.error(
+                        "Failed to record escaped task handler error for task {}: {}",
+                        task.task_id,
+                        db_exc,
+                    )
+                    return
 
-            # Scheduled rather than awaited since a done callback cannot await.
-            # Replaced in phase 3 by a single background helper that completes the
-            # task row and emits AGENT_TASK_COMPLETED.
-            async def _log_and_emit_handler_error() -> None:
-                await task.event_logger.error(
-                    message=str(task_handler_error),
-                    data=task_handler_error.detail,
+                # 0 rows affected means the task was deleted or already terminal:
+                # do not emit AGENT_TASK_COMPLETED.
+                if completion is None:
+                    return
+
+                task_logger.log(
+                    EventLogger._LOGURU_LEVELS[EventLogEntryType.ERROR],
+                    str(task_handler_error),
+                )
+                task_json = await self._serialize_completed_task(
+                    completed_task=completion.task
                 )
                 await self._events_service.trigger_event(
                     event_type=EventType.AGENT_TASK_COMPLETED,
                     message=(
-                        f"Agent {self} completed task {task} with status {task.status}"
+                        f"Agent {self} completed task {completion.task} with status "
+                        f"{completion.task.status_text}"
                     ),
                     data={
                         "agent_id": str(self.agent_id),
-                        "task": task.to_json(),
+                        "task": task_json,
                     },
                 )
 
-            run_async_background_task(coroutine=_log_and_emit_handler_error())
+            run_async_background_task(coroutine=_complete_and_emit_handler_error())
 
-        # Reused capabilities run with the services of this agent's handler.
-        # Imported here: the server services import this module.
+        # Capabilities run with the services of this agent's handler, plus the task's
+        # system logger and SQL-backed event logger. Imported here: the server services
+        # import this module.
         from consortium.server.server_services import AgentCapabilityServices
 
-        running_agent_capability = construct_bound(
-            cls=agent_capability,
-            bind=lambda capability: {
-                "_services": AgentCapabilityServices.for_agent_capability(
-                    services=self._agent_handler.services, agent=self
+        try:
+            running_agent_capability = construct_bound(
+                cls=agent_capability,
+                bind=lambda capability: {
+                    "_services": AgentCapabilityServices.for_agent_capability(
+                        services=self._agent_handler.services, agent=self
+                    ),
+                    "_task_logger": task_logger,
+                    "_event_logger": task_event_logger,
+                },
+                arguments={"agent": self, "task": task},
+            )
+        except Exception as exc:
+            # Construction failed after the QUEUED row was inserted: record the failure
+            # honestly as ERRORED so no orphan QUEUED row is left behind, then re-raise.
+            construction_error = AgentCapabilityFatalError(
+                agent_capability_name=agent_capability.name,
+                phase=AgentCapabilityPhase.LAUNCH,
+                underlying_exception=exc,
+            )
+            try:
+                await self._tasks_service._complete_task(
+                    task_id=task.task_id,
+                    state=TaskState.ERRORED,
+                    error=TaskErrorRecord.from_framework_error(
+                        error=construction_error
+                    ),
+                    event_type=EventLogEntryType.ERROR,
+                    entry_message=str(construction_error),
+                    entry_data=construction_error.detail,
                 )
-            },
-            arguments={"agent": self, "task": task},
-        )
+            except TasksDatabaseError as db_exc:
+                self.logger.error(
+                    "Failed to mark task {} as ERRORED after capability construction "
+                    "failure: {}",
+                    task.task_id,
+                    db_exc,
+                )
+            raise
+
         agent_capability_task = asyncio.create_task(
             _agent_capability_task_handler(
                 agent_capability=running_agent_capability,

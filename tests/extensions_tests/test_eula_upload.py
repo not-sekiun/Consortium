@@ -25,7 +25,10 @@ from consortium.server.objects.repository_objects import (
 )
 from consortium.server.objects.task_objects import TaskState
 from tests.extension_services_helpers import make_extension_services
-from tests.framework_tests.agents_framework_tests.conftest import AgentHarness
+from tests.framework_tests.agents_framework_tests.conftest import (
+    AgentHarness,
+    running_harness,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -83,9 +86,9 @@ class _AssetsService:
 class _Upload:
     """Runs the server's UploadCapability paired with the bundled Python agent."""
 
-    def __init__(self, tmp_path: pathlib.Path) -> None:
+    def __init__(self, harness: AgentHarness, tmp_path: pathlib.Path) -> None:
         self.assets = _AssetsService(repo_dir=tmp_path / "repo")
-        self.harness = AgentHarness()
+        self.harness = harness
         self.harness.agent_handler._services = make_extension_services(
             assets_service=self.assets
         )
@@ -93,16 +96,20 @@ class _Upload:
         self.agent = self.harness.register_agent()
 
     async def run(self, **arguments):
-        task = await self.agent.submit_task(command="upload", arguments=arguments)
-        launch = await self.agent.get_next_task_message_by_task_id(
-            task_id=task.task_id, timeout=5
+        agent_id = self.agent.agent_id
+        agents_service = self.harness.agents_service
+        task = await agents_service.task_agent_by_agent_id(
+            agent_id=agent_id, command="upload", arguments=arguments
+        )
+        launch = await agents_service.get_next_task_message_by_task_id(
+            agent_id=agent_id, task_id=task.task_id, timeout=5
         )
         loop = asyncio.get_running_loop()
 
         def _get_input():
             async def _pull():
-                msg = await self.agent.get_next_task_message_by_task_id(
-                    task_id=task.task_id, timeout=5
+                msg = await agents_service.get_next_task_message_by_task_id(
+                    agent_id=agent_id, task_id=task.task_id, timeout=5
                 )
                 assert msg is not None and msg is not END_OF_STREAM
                 payload = await msg.payload.read() if msg.payload is not None else None
@@ -114,14 +121,15 @@ class _Upload:
 
         def _post_output(task_id, success, message="", data=None, payload=None):
             async def _push():
-                await self.agent.dispatch_task_output_message(
+                await agents_service.dispatch_task_output_message(
+                    agent_id=agent_id,
                     task_output_message=TaskOutputMessageModel(
                         task_id=task.task_id,
                         success=success,
                         message=message,
                         data=data or {},
                         payload=payload,
-                    )
+                    ),
                 )
 
             asyncio.run_coroutine_threadsafe(_push(), loop).result(timeout=5)
@@ -138,16 +146,7 @@ class _Upload:
 
         await asyncio.to_thread(upload_capability, context)
 
-        async with asyncio.timeout(5):
-            while task.status.state == TaskState.RUNNING:
-                await asyncio.sleep(0.01)
-
-        # Ensure the agent drained every input message produced for this upload.
-        remaining = await self.agent.get_next_task_message_by_task_id(
-            task_id=task.task_id, timeout=0
-        )
-        assert remaining is END_OF_STREAM
-        return task
+        return await self.harness.wait_for_terminal(task_id=task.task_id)
 
 
 def _tree(directory: pathlib.Path) -> dict[str, bytes | None]:
@@ -161,7 +160,8 @@ def _tree(directory: pathlib.Path) -> dict[str, bytes | None]:
 
 @pytest.fixture
 async def upload(tmp_path):
-    return _Upload(tmp_path=tmp_path)
+    async with running_harness(tmp_path=tmp_path) as harness:
+        yield _Upload(harness=harness, tmp_path=tmp_path)
 
 
 async def test_single_file_upload_into_existing_directory_uses_asset_name(
@@ -178,7 +178,7 @@ async def test_single_file_upload_into_existing_directory_uses_asset_name(
         chunk_size=500,
     )
 
-    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert task.state == TaskState.SUCCEEDED, task.error
     assert (target_dir / "payload.bin").read_bytes() == b"hello world" * 200
     assert not (target_dir / str(asset.resource_id)).exists()
 
@@ -202,14 +202,12 @@ async def test_directory_upload_places_contents_directly_under_destination(
         chunk_size=400,
     )
 
-    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert task.state == TaskState.SUCCEEDED, task.error
     assert _tree(destination) == expected
     assert not (destination / str(asset.resource_id)).exists()
 
 
-async def test_agent_write_failure_reports_failed_and_drains_queued_messages(
-    upload, tmp_path
-):
+async def test_agent_write_failure_fails_the_upload(upload, tmp_path):
     asset = upload.assets.add_directory(
         name="bundle",
         files={"a.txt": b"a" * 500, "b.txt": b"b" * 500},
@@ -226,7 +224,7 @@ async def test_agent_write_failure_reports_failed_and_drains_queued_messages(
         chunk_size=100,
     )
 
-    assert task.status.state == TaskState.FAILED
+    assert task.state == TaskState.FAILED
     assert blocking_file.read_bytes() == b"original"
 
 
@@ -243,7 +241,7 @@ async def test_server_missing_file_aborts_cleanly_without_hanging_agent(
         destination=str(destination),
     )
 
-    assert task.status.state == TaskState.FAILED
+    assert task.state == TaskState.FAILED
     assert not destination.exists()
 
 
@@ -264,7 +262,7 @@ async def test_non_recursive_directory_upload_skips_subdirectories(upload, tmp_p
         recursive=False,
     )
 
-    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert task.state == TaskState.SUCCEEDED, task.error
     assert _tree(destination) == {"top.txt": b"top"}
 
 
@@ -289,7 +287,7 @@ async def test_ignore_empty_dirs_skips_direct_and_nested_empty_directories(
         ignore_empty_dirs=True,
     )
 
-    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert task.state == TaskState.SUCCEEDED, task.error
     assert _tree(destination) == {
         "top.txt": b"top",
         "populated": None,

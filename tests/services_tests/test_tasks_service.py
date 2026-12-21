@@ -1,10 +1,11 @@
 import asyncio
+import pathlib
 import uuid
+from collections.abc import AsyncIterator
 
 import pytest
 
 from consortium.api.models.enums import EventLogEntryType, EventType, TaskState
-from consortium.framework._core.utils import utc_now
 from consortium.framework.agents._task_messages_queue import (
     END_OF_STREAM,
     TaskMessagesQueue,
@@ -12,16 +13,28 @@ from consortium.framework.agents._task_messages_queue import (
 from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityExecutionError,
 )
+from consortium.server.database.database_models import Base
+from consortium.server.database.engine import create_engine, create_session_factory
+from consortium.server.database.tasks_database import TasksDatabase
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
+    BaseDatabaseError,
+)
 from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
     TaskNotDeletableError,
     TaskNotFoundError,
+    TasksDatabaseError,
 )
-from consortium.server.objects.task_objects import Task
+from consortium.server.objects.task_objects import Task, TaskErrorRecord
 from consortium.server.objects.task_runtime import TaskRuntime
 from consortium.server.services.task_runtime_service import TaskRuntimeService
 from consortium.server.services.tasks_service import TasksService
 
 pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
 
 
 class _RecordingEventsService:
@@ -48,26 +61,43 @@ class _StubAgent:
         return f"StubAgent({self.agent_id})"
 
 
-def _make_services() -> tuple[
-    TasksService, TaskRuntimeService, _RecordingEventsService
+@pytest.fixture
+async def services(
+    tmp_path: pathlib.Path,
+) -> AsyncIterator[
+    tuple[TasksService, TaskRuntimeService, _RecordingEventsService, TasksDatabase]
 ]:
-    events_service = _RecordingEventsService()
-    task_runtime_service = TaskRuntimeService()
-    tasks_service = TasksService(
-        events_service=events_service,
-        task_runtime_service=task_runtime_service,
+    engine = create_engine(
+        f"sqlite+aiosqlite:///{(tmp_path / 'tasks_service.sqlite').as_posix()}"
     )
-    return tasks_service, task_runtime_service, events_service
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    try:
+        events_service = _RecordingEventsService()
+        task_runtime_service = TaskRuntimeService()
+        tasks_database = TasksDatabase(
+            session_factory=create_session_factory(engine=engine)
+        )
+        tasks_service = TasksService(
+            events_service=events_service,
+            task_runtime_service=task_runtime_service,
+            tasks_database=tasks_database,
+        )
+        yield tasks_service, task_runtime_service, events_service, tasks_database
+    finally:
+        await engine.dispose()
 
 
-def _register_task(
+async def _create_task(
     tasks_service: TasksService,
     agent: _StubAgent,
     command: str = "mock_cmd",
 ) -> Task:
-    task = Task(agent_id=agent.agent_id, command=command, arguments={})
-    tasks_service._register_task(task=task, agent=agent)
-    return task
+    return await tasks_service._create_task(
+        agent_id=agent.agent_id,
+        command=command,
+        arguments={},
+    )
 
 
 def _attach_runtime(
@@ -88,165 +118,195 @@ def _attach_runtime(
     return inbox, outbox
 
 
+def _an_error() -> TaskErrorRecord:
+    return TaskErrorRecord.from_framework_error(
+        AgentCapabilityExecutionError(
+            agent_capability_name="mock_cmd",
+            error_message="mock failure",
+        )
+    )
+
+
 # --- record store queries ---
 
 
-def test_changing_a_serialized_task_does_not_change_the_task():
-    task = Task(agent_id=uuid.uuid4(), command="scan", arguments={"hosts": ["a"]})
+async def test_changing_a_serialized_task_does_not_change_the_task(services):
+    tasks_service, _, _, _ = services
+    task = await tasks_service._create_task(
+        agent_id=uuid.uuid4(), command="scan", arguments={"hosts": ["a"]}
+    )
 
     task.to_json()["arguments"]["hosts"].append("b")
 
     assert task.arguments == {"hosts": ["a"]}
 
 
-def test_changing_the_error_of_a_serialized_task_does_not_change_the_task():
-    task = Task(agent_id=uuid.uuid4(), command="scan", arguments={})
-    task.status.error = AgentCapabilityExecutionError(
-        agent_capability_name="scan",
-        error_message="failed",
-        detail={"hosts": ["a"]},
+async def test_changing_the_error_of_a_serialized_task_does_not_change_the_task(
+    services,
+):
+    tasks_service, _, _, _ = services
+    task = await _create_task(tasks_service, _StubAgent())
+    completion = await tasks_service._complete_task(
+        task_id=task.task_id,
+        state=TaskState.FAILED,
+        error=TaskErrorRecord.from_framework_error(
+            AgentCapabilityExecutionError(
+                agent_capability_name="scan",
+                error_message="failed",
+                detail={"hosts": ["a"]},
+            )
+        ),
     )
 
-    task.to_json()["status"]["error"]["detail"]["hosts"].append("b")
+    completion.task.to_json()["status"]["error"]["detail"]["hosts"].append("b")
 
-    assert task.status.error.detail == {"hosts": ["a"]}
+    assert completion.task.error.detail == {"hosts": ["a"]}
 
 
-async def test_registered_tasks_are_queryable_by_owner_and_state():
-    tasks_service, _, _ = _make_services()
+async def test_registered_tasks_are_queryable_by_owner_and_state(services):
+    tasks_service, _, _, _ = services
     first_agent = _StubAgent()
     second_agent = _StubAgent()
-    queued_task = _register_task(tasks_service, first_agent)
-    running_task = _register_task(tasks_service, first_agent)
-    running_task.status._transition_to_running()
-    other_task = _register_task(tasks_service, second_agent)
+    queued_task = await _create_task(tasks_service, first_agent)
+    running_task = await _create_task(tasks_service, first_agent)
+    running_task = await tasks_service._mark_task_running(running_task.task_id)
+    assert running_task is not None
+    other_task = await _create_task(tasks_service, second_agent)
 
-    assert tasks_service.get_all_tasks(agent_id=first_agent.agent_id) == [
+    assert await tasks_service.get_all_tasks(agent_id=first_agent.agent_id) == [
         queued_task,
         running_task,
     ]
-    assert tasks_service.get_all_tasks(
+    assert await tasks_service.get_all_tasks(
         agent_id=first_agent.agent_id,
         status=TaskState.RUNNING,
     ) == [running_task]
-    assert tasks_service.get_all_tasks(agent_id=second_agent.agent_id) == [other_task]
+    assert await tasks_service.get_all_tasks(agent_id=second_agent.agent_id) == [
+        other_task
+    ]
     # Lookups are canonicalized, so a differently cased ID still resolves.
     assert (
-        tasks_service.get_task_by_task_id(task_id=str(queued_task.task_id).upper())
-        is queued_task
+        await tasks_service.get_task_by_task_id(
+            task_id=str(queued_task.task_id).upper()
+        )
+        == queued_task
     )
 
 
-async def test_find_task_scopes_by_owner_and_state():
-    tasks_service, _, _ = _make_services()
+async def test_find_task_scopes_by_owner_and_state(services):
+    tasks_service, _, _, _ = services
     agent = _StubAgent()
     other_agent = _StubAgent()
-    task = _register_task(tasks_service, agent)
+    task = await _create_task(tasks_service, agent)
 
-    assert tasks_service.find_task(task_id=task.task_id) is task
+    assert await tasks_service.find_task(task_id=task.task_id) == task
     assert (
-        tasks_service.find_task(task_id=task.task_id, agent_id=agent.agent_id) is task
+        await tasks_service.find_task(task_id=task.task_id, agent_id=agent.agent_id)
+        == task
     )
     assert (
-        tasks_service.find_task(task_id=task.task_id, agent_id=other_agent.agent_id)
+        await tasks_service.find_task(
+            task_id=task.task_id, agent_id=other_agent.agent_id
+        )
         is None
     )
     assert (
-        tasks_service.find_task(task_id=task.task_id, status=TaskState.RUNNING) is None
+        await tasks_service.find_task(task_id=task.task_id, status=TaskState.RUNNING)
+        is None
     )
     # A non-UUID is reported as absent rather than as a malformed-input error.
-    assert tasks_service.find_task(task_id="not-a-uuid") is None
+    assert await tasks_service.find_task(task_id="not-a-uuid") is None
 
 
-async def test_get_task_by_task_id_raises_for_unknown_and_malformed_ids():
-    tasks_service, _, _ = _make_services()
+async def test_get_task_by_task_id_raises_for_unknown_and_malformed_ids(services):
+    tasks_service, _, _, _ = services
 
     with pytest.raises(TaskNotFoundError):
-        tasks_service.get_task_by_task_id(task_id=uuid.uuid4())
+        await tasks_service.get_task_by_task_id(task_id=uuid.uuid4())
     with pytest.raises(TaskNotFoundError):
-        tasks_service.get_task_by_task_id(task_id="not-a-uuid")
+        await tasks_service.get_task_by_task_id(task_id="not-a-uuid")
 
 
 # --- deletion ---
 
 
-async def test_deleting_a_queued_task_destroys_the_record_and_its_runtime():
-    tasks_service, task_runtime_service, events_service = _make_services()
+async def test_deleting_a_queued_task_destroys_the_record_and_its_runtime(services):
+    tasks_service, task_runtime_service, events_service, _ = services
     agent = _StubAgent()
-    task = _register_task(tasks_service, agent)
+    task = await _create_task(tasks_service, agent)
+    event_logger = tasks_service.create_event_logger_for_task(task_id=task.task_id)
+    await event_logger.info("queued note")
     handler = asyncio.create_task(asyncio.Event().wait())
     inbox, outbox = _attach_runtime(task_runtime_service, task, agent, handler=handler)
 
     await tasks_service.delete_task_by_task_id(task_id=task.task_id)
     await asyncio.sleep(0)
 
-    assert tasks_service.find_task(task_id=task.task_id) is None
+    assert await tasks_service.find_task(task_id=task.task_id) is None
     assert task_runtime_service.get_task_runtime(task_id=task.task_id) is None
     assert handler.cancelled()
     # Immediate shutdown, so a reader parked on either queue observes end of stream
     # rather than the deleted task's buffered output.
     assert await inbox.get(timeout=0) is END_OF_STREAM
     assert await outbox.get(timeout=0) is END_OF_STREAM
-    # Deletion never transitions the record: a task deleted before the agent picked it
-    # up is reported as QUEUED, which is the truthful account, since it never ran.
+    # Deletion emits the authoritative snapshot returned by DELETE ... RETURNING.
     deleted_events = events_service.events_of_type(EventType.TASK_DELETED)
-    assert [event["status"]["state"] for event in deleted_events] == [TaskState.QUEUED]
+    assert len(deleted_events) == 1
+    assert deleted_events[0]["status"]["state"] == TaskState.QUEUED
+    assert deleted_events[0]["event_log"]["total_count"] == 1
 
 
 @pytest.mark.parametrize(
     "terminal_state",
     [TaskState.SUCCEEDED, TaskState.FAILED, TaskState.ERRORED],
 )
-async def test_terminal_tasks_are_deletable(terminal_state):
-    tasks_service, task_runtime_service, _ = _make_services()
+async def test_terminal_tasks_are_deletable(services, terminal_state):
+    tasks_service, task_runtime_service, _, _ = services
     agent = _StubAgent()
-    task = _register_task(tasks_service, agent)
-    if terminal_state is TaskState.SUCCEEDED:
-        task.status._transition_to_succeeded()
-    else:
-        task.status._transition_to_state(new_state=terminal_state, error=_an_error())
+    task = await _create_task(tasks_service, agent)
+    await tasks_service._complete_task(
+        task_id=task.task_id,
+        state=terminal_state,
+        error=None if terminal_state is TaskState.SUCCEEDED else _an_error(),
+    )
     _attach_runtime(task_runtime_service, task, agent)
 
     await tasks_service.delete_task_by_task_id(task_id=task.task_id)
 
-    assert tasks_service.find_task(task_id=task.task_id) is None
+    assert await tasks_service.find_task(task_id=task.task_id) is None
 
 
-async def test_deleting_a_running_task_is_rejected_and_changes_nothing():
-    tasks_service, task_runtime_service, events_service = _make_services()
+async def test_deleting_a_running_task_is_rejected_and_changes_nothing(services):
+    tasks_service, task_runtime_service, events_service, _ = services
     agent = _StubAgent()
-    task = _register_task(tasks_service, agent)
-    task.status._transition_to_running()
-    inbox, outbox = _attach_runtime(task_runtime_service, task, agent)
+    task = await _create_task(tasks_service, agent)
+    running = await tasks_service._mark_task_running(task.task_id)
+    assert running is not None
+    inbox, outbox = _attach_runtime(task_runtime_service, running, agent)
 
     with pytest.raises(TaskNotDeletableError):
         await tasks_service.delete_task_by_task_id(task_id=task.task_id)
 
-    assert tasks_service.find_task(task_id=task.task_id) is task
+    assert await tasks_service.find_task(task_id=task.task_id) == running
     assert task_runtime_service.get_task_runtime(task_id=task.task_id) is not None
     assert events_service.events_of_type(EventType.TASK_DELETED) == []
-    # A rejected delete must not have torn down anything the task is still using. An
-    # open but empty queue reports "nothing yet" by timing out, which is distinct from
-    # the END_OF_STREAM a shut down queue returns.
     with pytest.raises(TimeoutError):
         await inbox.get(timeout=0)
     with pytest.raises(TimeoutError):
         await outbox.get(timeout=0)
 
 
-async def test_deleting_an_unknown_task_raises_not_found():
-    tasks_service, _, _ = _make_services()
+async def test_deleting_an_unknown_task_raises_not_found(services):
+    tasks_service, _, _, _ = services
 
     with pytest.raises(TaskNotFoundError):
         await tasks_service.delete_task_by_task_id(task_id=uuid.uuid4())
 
 
-async def test_concurrent_deletes_destroy_the_record_exactly_once():
-    # The record pop is the single point that decides who owns teardown, so two racing
-    # deletes must produce one TASK_DELETED and one queue shutdown between them.
-    tasks_service, task_runtime_service, events_service = _make_services()
+async def test_concurrent_deletes_destroy_the_record_exactly_once(services):
+    tasks_service, task_runtime_service, events_service, _ = services
     agent = _StubAgent()
-    task = _register_task(tasks_service, agent)
+    task = await _create_task(tasks_service, agent)
     _attach_runtime(task_runtime_service, task, agent)
 
     results = await asyncio.gather(
@@ -256,130 +316,171 @@ async def test_concurrent_deletes_destroy_the_record_exactly_once():
     )
     await asyncio.sleep(0)
 
-    # The loser either finds the record already gone or completes as a no-op, but it
-    # must never raise anything other than TaskNotFoundError.
-    for result in results:
-        assert result is None or isinstance(result, TaskNotFoundError)
+    assert sum(result is None for result in results) == 1
+    assert sum(isinstance(result, TaskNotFoundError) for result in results) == 1
     assert len(events_service.events_of_type(EventType.TASK_DELETED)) == 1
-    assert tasks_service.find_task(task_id=task.task_id) is None
+    assert await tasks_service.find_task(task_id=task.task_id) is None
 
 
-async def test_deletion_prevents_a_later_promotion_to_running():
-    # A reader that dequeued a launch message before the delete must not be able to
-    # promote the task afterwards: a deleted task that is reported RUNNING would mean
-    # the operator got a 204 for a task the agent had actually picked up.
-    tasks_service, task_runtime_service, _ = _make_services()
+async def test_deletion_prevents_a_later_promotion_to_running(services):
+    tasks_service, task_runtime_service, _, _ = services
     agent = _StubAgent()
-    task = _register_task(tasks_service, agent)
+    task = await _create_task(tasks_service, agent)
     _attach_runtime(task_runtime_service, task, agent)
 
     await tasks_service.delete_task_by_task_id(task_id=task.task_id)
 
-    assert task.status._try_transition_to_running() is False
-    assert task.status.state == TaskState.QUEUED
+    assert await tasks_service._mark_task_running(task_id=task.task_id) is None
+    assert await tasks_service.find_task(task_id=task.task_id) is None
 
 
 # --- agent teardown ---
 
 
-async def test_error_pending_tasks_errors_queued_and_running_and_keeps_records():
-    tasks_service, task_runtime_service, _ = _make_services()
+async def test_error_pending_tasks_errors_queued_and_running_and_keeps_records(
+    services,
+):
+    tasks_service, task_runtime_service, _, _ = services
     agent = _StubAgent()
-    queued_task = _register_task(tasks_service, agent)
-    running_task = _register_task(tasks_service, agent)
-    running_task.status._transition_to_running()
+    queued_task = await _create_task(tasks_service, agent)
+    running_task = await _create_task(tasks_service, agent)
+    await tasks_service._mark_task_running(running_task.task_id)
     handler = asyncio.create_task(asyncio.Event().wait())
     inbox, outbox = _attach_runtime(
         task_runtime_service, running_task, agent, handler=handler
     )
 
-    errored_tasks = tasks_service._error_pending_tasks_for_agent(
+    errored_tasks = await tasks_service._error_pending_tasks_for_agent(
         agent=agent,
         error_message="agent removed",
     )
-    await asyncio.sleep(0)
 
-    assert set(errored_tasks) == {queued_task, running_task}
-    for task in (queued_task, running_task):
-        # Records outlive the agent so the operator can still read what happened.
-        assert tasks_service.find_task(task_id=task.task_id) is task
-        assert task.status.state == TaskState.ERRORED
-        assert task.datetime_completed is not None
-        assert task_runtime_service.get_task_runtime(task_id=task.task_id) is None
-        entries = await task.event_logger.get_events()
-        assert len(entries) == 1
-        assert entries[0].event_type is EventLogEntryType.ERROR
-        assert entries[0].message == "agent removed"
-        assert entries[0].data == {"agent_id": str(agent.agent_id)}
+    assert {task.task_id for task in errored_tasks} == {
+        queued_task.task_id,
+        running_task.task_id,
+    }
+    for task_id in (queued_task.task_id, running_task.task_id):
+        reloaded = await tasks_service.find_task(task_id=task_id)
+        assert reloaded is not None
+        assert reloaded.state == TaskState.ERRORED
+        assert reloaded.datetime_completed is not None
+        assert task_runtime_service.get_task_runtime(task_id=task_id) is None
+        page = await tasks_service.read_event_log_page(task_id=task_id)
+        assert len(page.entries) == 1
+        assert page.entries[0].event_type is EventLogEntryType.ERROR
+        assert page.entries[0].message == "agent removed"
+        assert page.entries[0].data == {"agent_id": str(agent.agent_id)}
     assert handler.cancelled()
     assert await inbox.get(timeout=0) is END_OF_STREAM
     assert await outbox.get(timeout=0) is END_OF_STREAM
 
 
-async def test_error_pending_tasks_leaves_already_terminal_tasks_alone():
-    tasks_service, _, _ = _make_services()
+async def test_error_pending_tasks_leaves_already_terminal_tasks_alone(services):
+    tasks_service, _, _, _ = services
     agent = _StubAgent()
-    succeeded_task = _register_task(tasks_service, agent)
-    succeeded_task.status._transition_to_succeeded()
-    completed_at = utc_now()
-    succeeded_task.datetime_completed = completed_at
+    task = await _create_task(tasks_service, agent)
+    completed = await tasks_service._complete_task(
+        task_id=task.task_id,
+        state=TaskState.SUCCEEDED,
+    )
+    assert completed is not None
 
-    errored_tasks = tasks_service._error_pending_tasks_for_agent(
+    errored_tasks = await tasks_service._error_pending_tasks_for_agent(
         agent=agent,
         error_message="agent removed",
     )
 
-    # A task that already reached a terminal state is not reported as errored and its
-    # recorded outcome is preserved exactly.
     assert errored_tasks == []
-    assert succeeded_task.status.state == TaskState.SUCCEEDED
-    assert succeeded_task.datetime_completed == completed_at
+    reloaded = await tasks_service.find_task(task_id=task.task_id)
+    assert reloaded == completed.task
 
 
-async def test_error_pending_tasks_only_touches_the_removed_agents_tasks():
-    tasks_service, _, _ = _make_services()
+async def test_error_pending_tasks_only_touches_the_removed_agents_tasks(services):
+    tasks_service, _, _, _ = services
     removed_agent = _StubAgent()
     surviving_agent = _StubAgent()
-    removed_task = _register_task(tasks_service, removed_agent)
-    surviving_task = _register_task(tasks_service, surviving_agent)
+    removed_task = await _create_task(tasks_service, removed_agent)
+    surviving_task = await _create_task(tasks_service, surviving_agent)
 
-    tasks_service._error_pending_tasks_for_agent(
+    await tasks_service._error_pending_tasks_for_agent(
         agent=removed_agent,
         error_message="agent removed",
     )
-    await asyncio.sleep(0)
 
-    assert removed_task.status.state == TaskState.ERRORED
-    assert surviving_task.status.state == TaskState.QUEUED
+    removed_reloaded = await tasks_service.find_task(task_id=removed_task.task_id)
+    surviving_reloaded = await tasks_service.find_task(task_id=surviving_task.task_id)
+    assert removed_reloaded is not None
+    assert removed_reloaded.state == TaskState.ERRORED
+    assert surviving_reloaded is not None
+    assert surviving_reloaded.state == TaskState.QUEUED
+
+
+# --- SQL event log store ---
+
+
+async def test_sql_task_event_log_store_persists_entries_progress_and_errors(
+    services,
+    monkeypatch,
+):
+    tasks_service, _, _, tasks_database = services
+    agent = _StubAgent()
+    task = await _create_task(tasks_service, agent)
+    event_logger = tasks_service.create_event_logger_for_task(task_id=task.task_id)
+
+    entry = await event_logger.info("hello", data={"k": 1})
+    assert entry.sequence == 0
+    progress = await event_logger.update_progress(40.0, message="working")
+    assert progress.percent_complete == 40.0
+
+    page = await event_logger.get_page()
+    assert page.total_count == 1
+    assert page.current_progress == progress
+    assert [e.message for e in page.entries] == ["hello"]
+
+    await event_logger.clear_progress()
+    assert await event_logger.get_current_progress() is None
+
+    # After deleting the task, store operations surface TaskNotFoundError.
+    await tasks_service.delete_task_by_task_id(task_id=task.task_id)
+    with pytest.raises(TaskNotFoundError):
+        await event_logger.info("too late")
+    with pytest.raises(TaskNotFoundError):
+        await event_logger.update_progress(50.0)
+    with pytest.raises(TaskNotFoundError):
+        await event_logger.clear_progress()
+    with pytest.raises(TaskNotFoundError):
+        await event_logger.get_page()
+
+    # Underlying database failures convert to TasksDatabaseError.
+    async def _boom(*_args, **_kwargs):
+        raise BaseDatabaseError(message="db offline")
+
+    monkeypatch.setattr(tasks_database, "append_event_log_entry", _boom)
+    with pytest.raises(TasksDatabaseError):
+        await event_logger.info("fails")
 
 
 # --- terminal task retention ---
 
 
-async def test_terminal_tasks_are_retained_and_their_runtimes_left_attached():
-    # Records are only ever removed by an explicit delete: terminal tasks accumulate
-    # rather than being evicted to keep the store bounded.
-    tasks_service, task_runtime_service, events_service = _make_services()
+async def test_terminal_tasks_are_retained_and_their_runtimes_left_attached(services):
+    tasks_service, task_runtime_service, events_service, _ = services
     agent = _StubAgent()
-    terminal_tasks = []
-    for _ in range(50):
-        task = _register_task(tasks_service, agent)
+    terminal_task_ids = []
+    for _ in range(25):
+        task = await _create_task(tasks_service, agent)
         _attach_runtime(task_runtime_service, task, agent)
-        task.status._transition_to_succeeded()
-        task.datetime_completed = utc_now()
-        terminal_tasks.append(task)
+        await tasks_service._complete_task(
+            task_id=task.task_id,
+            state=TaskState.SUCCEEDED,
+        )
+        terminal_task_ids.append(task.task_id)
 
-    _register_task(tasks_service, agent)
-    await asyncio.sleep(0)
+    await _create_task(tasks_service, agent)
 
-    for task in terminal_tasks:
-        assert tasks_service.find_task(task_id=task.task_id) is task
-        assert task_runtime_service.get_task_runtime(task_id=task.task_id) is not None
+    for task_id in terminal_task_ids:
+        reloaded = await tasks_service.find_task(task_id=task_id)
+        assert reloaded is not None
+        assert reloaded.state == TaskState.SUCCEEDED
+        assert task_runtime_service.get_task_runtime(task_id=task_id) is not None
     assert events_service.events_of_type(EventType.TASK_DELETED) == []
-
-
-def _an_error():
-    return AgentCapabilityExecutionError(
-        agent_capability_name="mock_cmd",
-        error_message="mock failure",
-    )

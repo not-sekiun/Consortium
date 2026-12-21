@@ -60,12 +60,15 @@ async def get_all_tasks(
     agent_id: UUID4 | None = None,
     status: TaskState | None = None,
 ) -> list[TaskModel]:
-    tasks = services.tasks_service.get_all_tasks(agent_id=agent_id, status=status)
+    try:
+        tasks = await services.tasks_service.get_all_tasks(
+            agent_id=agent_id, status=status
+        )
+    except svc_excs.TasksDatabaseError:
+        raise InternalServerError() from None
     # Collection responses omit event entries so response size is bounded. The detail
     # endpoint provides limit/offset pagination for an individual task's event log.
-    return [
-        TaskModel(**task.to_json(include_event_log_entries=False)) for task in tasks
-    ]
+    return [TaskModel.model_validate(task.to_json()) for task in tasks]
 
 
 @router.get(
@@ -85,18 +88,22 @@ async def get_task_by_task_id(
     event_log_pagination: EventLogPagination,
 ) -> TaskModel:
     try:
-        task = services.tasks_service.get_task_by_task_id(task_id=task_id)
+        (
+            task,
+            event_log_page,
+        ) = await services.tasks_service.get_task_with_event_log_page(
+            task_id=task_id,
+            limit=event_log_pagination.limit,
+            offset=event_log_pagination.offset,
+        )
     except svc_excs.TaskNotFoundError as exc:
         raise api_excs.TaskNotFoundError.from_consortium_exception(
             consortium_exception=exc
         ) from None
+    except svc_excs.TasksDatabaseError:
+        raise InternalServerError() from None
 
-    return TaskModel(
-        **task.to_json(
-            limit=event_log_pagination.limit,
-            offset=event_log_pagination.offset,
-        )
-    )
+    return TaskModel.model_validate(task.to_json(event_log_page=event_log_page))
 
 
 @router.delete(
@@ -126,3 +133,5 @@ async def delete_task_by_task_id(
         raise api_excs.TaskNotDeletableError.from_consortium_exception(
             consortium_exception=exc
         ) from None
+    except svc_excs.TasksDatabaseError:
+        raise InternalServerError() from None
