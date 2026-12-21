@@ -187,7 +187,7 @@ def test_extension_launch_state_and_fresh_manifests(
         states.append(state)
         assert state.category == category
         if len(states) == 1:
-            assert "[enabled]" in items[0].label
+            assert items[0].status == "enabled"
             state.search = "one"
             state.selected_ids.add("plugins/one")
             data = json.loads(manifest.read_text(encoding="utf-8"))
@@ -197,7 +197,7 @@ def test_extension_launch_state_and_fresh_manifests(
             return "refresh", "plugins/one"
         assert state.search == "one"
         assert state.selected_ids == {"plugins/one"}
-        assert "[disabled]" in items[0].label
+        assert items[0].status == "disabled"
         return "back", None
 
     monkeypatch.setattr(widgets, "run_list_browser", browse)
@@ -218,20 +218,17 @@ def test_extension_browser_lists_extensions_wherever_they_are(
     seen = []
 
     def browse(message, items, state):
-        seen.extend((item.id, item.category, item.label) for item in items)
+        seen.extend(items)
         return "back", None
 
     monkeypatch.setattr(widgets, "run_list_browser", browse)
     assert run(argv=["extension"]) == 0
-    labels = {identifier: (category, label) for identifier, category, label in seen}
-    assert set(labels) == {"agents/mismatch", "mine/custom", "mine/typeless"}
-    assert (
-        labels["mine/custom"][0] == "plugin" and "[enabled]" in labels["mine/custom"][1]
-    )
-    assert labels["agents/mismatch"][0] == "plugin"
-    assert (
-        labels["mine/typeless"][0] == "" and "[invalid]" in labels["mine/typeless"][1]
-    )
+    states = {item.id: (item.category, item.status) for item in seen}
+    assert states == {
+        "mine/custom": ("plugin", "enabled"),
+        "agents/mismatch": ("plugin", "enabled"),
+        "mine/typeless": ("", "invalid"),
+    }
 
 
 @pytest.mark.parametrize("action", ["enable", "disable", "load", "uninstall"])
@@ -312,7 +309,7 @@ def test_extension_selected_batch(
         if action == "uninstall":
             assert items == []
         else:
-            assert all(f"[{action}d]" in item.label for item in items)
+            assert all(item.status == f"{action}d" for item in items)
         return "back", None
 
     monkeypatch.setattr(widgets, "run_list_browser", browse)
@@ -370,7 +367,7 @@ def test_invalid_extension_details(extension_environment, ui, monkeypatch, capsy
         extension_browser.run_extension_browser(context=extension_environment.context)
         == 0
     )
-    assert "[invalid]" in browser.call_args_list[0].kwargs["items"][0].label
+    assert browser.call_args_list[0].kwargs["items"][0].status == "invalid"
     assert menu.call_args.kwargs["options"] == [
         ("uninstall", "Uninstall"),
         ("back", "Back"),
@@ -557,7 +554,10 @@ def test_repository_refresh_reads_metadata_and_preserves_state(
     def browse(message, items, state):
         states.append(state)
         if len(states) == 1:
-            assert any("[tracked] report.txt" in item.label for item in items)
+            assert any(
+                item.status == "tracked" and item.label == "report.txt"
+                for item in items
+            )
             state.category = "untracked"
             state.search = "external"
             state.selected_ids.add("untracked:loose file.txt")
@@ -568,7 +568,9 @@ def test_repository_refresh_reads_metadata_and_preserves_state(
         assert state.category == "untracked" and state.search == "external"
         assert state.selected_ids == {"untracked:loose file.txt"}
         assert any("external.txt" in item.label for item in items)
-        assert any("[missing] report.txt" in item.label for item in items)
+        assert any(
+            item.status == "missing" and item.label == "report.txt" for item in items
+        )
         assert any(item.id == "untracked:external loose.txt" for item in items)
         return "back", None
 

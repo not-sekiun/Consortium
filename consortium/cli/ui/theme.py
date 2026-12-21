@@ -1,43 +1,72 @@
+import os
+
+from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.styles import Style
+
+from consortium.cli.output import STATUS_COLORS
 
 POINTER = ">"
 CHECKED = "[x]"
 UNCHECKED = "[ ]"
-HELP_SINGLE = "  (up/down to move, enter to select, ctrl-c to cancel)"
-HELP_MULTI = "  (up/down to move, space to toggle, enter to confirm)"
-HELP_CONFIRM = "  (left/right or y/n to change, enter to confirm)"
+HELP_SINGLE = (("Up/Down", "move"), ("Enter", "select"), ("Esc", "cancel"))
+HELP_MULTI = (
+    ("Up/Down", "move"),
+    ("Space", "toggle"),
+    ("Enter", "confirm"),
+    ("Esc", "cancel"),
+)
+HELP_CONFIRM = (("Y/N", "choose"), ("Enter", "confirm"), ("Esc", "cancel"))
 HELP_BROWSER = (
-    "  (up/down move, enter open, space select, / search, tab filter, "
-    "a actions, r refresh, esc back, ctrl-c cancel)"
+    ("Up/Down", "move"),
+    ("Enter", "open"),
+    ("Space", "select"),
+    ("/", "search"),
+    ("Tab", "filter"),
+    ("a", "actions"),
+    ("r", "refresh"),
+    ("Esc", "back"),
+    ("Ctrl-C", "cancel"),
 )
 
 MENU_STYLE = Style.from_dict(
     {
-        "qmark": "ansicyan bold",
-        "qtext": "bold",
+        "accent": "ansicyan bold",
         "question": "bold",
-        "pointer": "ansicyan bold",
-        "selected": "ansicyan bold",
-        "option": "",
+        "selected": "ansicyan reverse bold",
         "checked": "ansigreen bold",
-        "unchecked": "",
-        "help": "ansibrightblack",
-        "enabled": "ansigreen bold",
-        "disabled": "ansired bold",
-        "invalid": "ansired bold",
-        "tracked": "ansigreen bold",
-        "missing": "ansired bold",
-        "untracked": "ansiyellow bold",
+        "muted": "dim",
+        "key": "ansicyan",
         "danger": "ansired bold",
+        "destructive": "ansired reverse bold",
+        **{state: f"ansi{color}" for state, color in STATUS_COLORS.items()},
     },
 )
+PLAIN_STYLE = Style.from_dict({"selected": "reverse", "destructive": "reverse"})
 
 
-def extension_status_badge(enabled: bool, valid: bool = True) -> tuple[str, str]:
-    status = "invalid" if not valid else "enabled" if enabled else "disabled"
-    return (f"class:{status}", f"[{status}]")
+def menu_style() -> Style:
+    return PLAIN_STYLE if "NO_COLOR" in os.environ else MENU_STYLE
 
 
-def repository_status_badge(tracked: bool, exists: bool = True) -> tuple[str, str]:
-    status = "untracked" if not tracked else "tracked" if exists else "missing"
-    return (f"class:{status}", f"[{status}]")
+def question(message: str, *, danger: bool = False) -> FormattedText:
+    return FormattedText(
+        [
+            ("class:danger" if danger else "class:accent", "! " if danger else "? "),
+            ("class:danger" if danger else "class:question", message + " "),
+        ]
+    )
+
+
+def shortcuts(keys: tuple[tuple[str, str], ...], width: int) -> FormattedText:
+    # Wrap between shortcuts so a key always stays with its description.
+    result = FormattedText()
+    column = 0
+    for key, action in keys:
+        length = len(key) + 1 + len(action)
+        if column and column + 3 + length > width:
+            result.append(("", "\n"))
+            column = 0
+        gap = "   " if column else "  "
+        result.extend([("", gap), ("class:key", key), ("class:muted", " " + action)])
+        column += len(gap) + length
+    return result

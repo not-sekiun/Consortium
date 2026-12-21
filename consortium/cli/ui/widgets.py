@@ -1,14 +1,16 @@
+import os
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from prompt_toolkit import PromptSession
-from prompt_toolkit.application import Application
+from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import HSplit, Layout, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
+from rich.cells import cell_len, set_cell_size, split_text
 from rich.console import Console
 from rich.text import Text
 
@@ -19,20 +21,26 @@ from consortium.cli.ui.theme import (
     HELP_CONFIRM,
     HELP_MULTI,
     HELP_SINGLE,
-    MENU_STYLE,
     POINTER,
     UNCHECKED,
+    menu_style,
+    question,
+    shortcuts,
 )
 
 
 def is_interactive_tty() -> bool:
-    return sys.stdin.isatty() and sys.stdout.isatty()
+    return (
+        sys.stdin.isatty()
+        and sys.stdout.isatty()
+        and os.environ.get("TERM", "").lower() not in {"dumb", "unknown"}
+    )
 
 
 def require_interactive_tty(direct_command_hint: str) -> None:
     if not is_interactive_tty():
         raise CLIUsageError(
-            f"Interactive input requires a terminal. {direct_command_hint}",
+            f"Interactive input requires a terminal with cursor controls. {direct_command_hint}",
         )
 
 
@@ -49,7 +57,7 @@ def clamp_scroll_offset(index: int, offset: int, visible: int) -> int:
 
 def print_answer(message: str, answer: str, console: Console | None = None) -> None:
     target = stdout_console if console is None else console
-    text = Text("? ", style="green")
+    text = Text().append("> ", style="bold cyan")
     text.append(message, style="bold")
     text.append(f" {answer}", style="cyan")
     target.print(text)
@@ -58,7 +66,8 @@ def print_answer(message: str, answer: str, console: Console | None = None) -> N
 def _run_menu(
     get_text: Callable[[], FormattedText],
     key_bindings: KeyBindings,
-    height: int,
+    *,
+    wrap_lines: bool = False,
 ) -> Any:
     control = FormattedTextControl(get_text, focusable=True)
     application = Application(
@@ -67,15 +76,15 @@ def _run_menu(
                 [
                     Window(
                         content=control,
-                        height=height,
+                        dont_extend_height=True,
                         always_hide_cursor=True,
-                        wrap_lines=False,
+                        wrap_lines=wrap_lines,
                     )
                 ],
             ),
         ),
         key_bindings=key_bindings,
-        style=MENU_STYLE,
+        style=menu_style(),
         full_screen=False,
         erase_when_done=True,
         mouse_support=False,
@@ -84,6 +93,30 @@ def _run_menu(
         return application.run()
     except EOFError, KeyboardInterrupt:
         return None
+
+
+def _marker(current: bool, checked: bool | None) -> FormattedText:
+    result = FormattedText([("class:accent", f"{POINTER} " if current else "  ")])
+    if checked is not None:
+        result.append(
+            ("class:checked", CHECKED + " ")
+            if checked
+            else ("class:muted", UNCHECKED + " ")
+        )
+    return result
+
+
+def _fit(label: str, width: int) -> str:
+    label = " ".join(label.splitlines()).expandtabs()
+    length = cell_len(label)
+    if length <= width:
+        return label
+    if width <= 3:
+        return "." * max(0, width)
+    # Keep the distinguishing end of paths with a common prefix.
+    tail = width // 2 - 1
+    _, suffix = split_text(label, length - tail)
+    return set_cell_size(label, width - tail - 3) + "..." + suffix
 
 
 def _select(
@@ -100,7 +133,6 @@ def _select(
         return [] if multiple else None
     index = 0
     offset = 0
-    visible = min(max(1, max_visible), len(options))
     checked = set(range(len(options))) if preselect_all else set()
     bindings = KeyBindings()
 
@@ -141,29 +173,33 @@ def _select(
 
     def get_text() -> FormattedText:
         nonlocal offset
+        size = get_app().output.get_size()
+        footer = shortcuts(HELP_MULTI if multiple else HELP_SINGLE, size.columns)
+        visible = max(1, min(max_visible, size.rows - 2 - footer.count(("", "\n"))))
         offset = clamp_scroll_offset(index=index, offset=offset, visible=visible)
-        fragments = [("class:question", f"? {message}\n")]
+        selection = f" {len(checked)} selected" if multiple else ""
+        position = f"  {index + 1}/{len(options)}" if len(options) > visible else ""
+        fragments = question(
+            _fit(message, size.columns - len(selection + position) - 3)
+        )
+        fragments.extend([("class:checked", selection), ("class:muted", position)])
+        fragments.append(("", "\n"))
         for position in range(offset, min(offset + visible, len(options))):
-            fragments.append(
-                ("class:pointer", f"{POINTER if position == index else ' '} ")
+            current = position == index
+            fragments.extend(
+                _marker(current, position in checked if multiple else None)
             )
-            if multiple:
-                fragments.append(
-                    (
-                        "class:checked" if position in checked else "class:unchecked",
-                        f"{CHECKED if position in checked else UNCHECKED} ",
-                    )
-                )
             fragments.append(
                 (
-                    "class:selected" if position == index else "class:option",
-                    f"{options[position][1]}\n",
+                    "class:selected" if current else "",
+                    _fit(options[position][1], size.columns - (6 if multiple else 2)),
                 )
             )
-        fragments.append(("class:help", HELP_MULTI if multiple else HELP_SINGLE))
-        return FormattedText(fragments)
+            fragments.append(("", "\n"))
+        fragments.extend(footer)
+        return fragments
 
-    return _run_menu(get_text=get_text, key_bindings=bindings, height=visible + 2)
+    return _run_menu(get_text=get_text, key_bindings=bindings)
 
 
 def select_one(
@@ -227,23 +263,24 @@ def confirm(message: str, default: bool = True, danger: bool = False) -> bool | 
         event.app.exit(result=None)
 
     def get_text() -> FormattedText:
-        return FormattedText(
+        fragments = question(message, danger=danger)
+        yes_style = "class:destructive" if danger else "class:selected"
+        fragments.extend(
             [
-                ("class:danger" if danger else "class:question", f"? {message}  "),
+                ("", "\n  "),
                 (
-                    "class:selected" if value else "class:option",
+                    yes_style if value else "",
                     "[ Yes ]" if value else "  Yes  ",
                 ),
-                ("", " "),
-                (
-                    "class:option" if value else "class:selected",
-                    "  No  " if value else "[ No ]",
-                ),
-                ("class:help", f"\n{HELP_CONFIRM}"),
+                ("", "  "),
+                ("" if value else "class:selected", "  No  " if value else "[ No ]"),
+                ("", "\n"),
             ]
         )
+        fragments.extend(shortcuts(HELP_CONFIRM, get_app().output.get_size().columns))
+        return fragments
 
-    return _run_menu(get_text=get_text, key_bindings=bindings, height=2)
+    return _run_menu(get_text=get_text, key_bindings=bindings, wrap_lines=True)
 
 
 def prompt_text(
@@ -258,9 +295,9 @@ def prompt_text(
     while True:
         try:
             value = session.prompt(
-                FormattedText([("class:question", f"? {message} ")]),
+                question(message),
                 default=default,
-                style=MENU_STYLE,
+                style=menu_style(),
             )
         except EOFError, KeyboardInterrupt:
             return None
@@ -277,9 +314,9 @@ def prompt_password(message: str, confirm_password: bool = False) -> str | None:
     session = PromptSession(is_password=True)
     while True:
         try:
-            value = session.prompt(f"? {message} ", style=MENU_STYLE)
+            value = session.prompt(question(message), style=menu_style())
             if not confirm_password or value == session.prompt(
-                "? Confirm password ", style=MENU_STYLE
+                question("Confirm password"), style=menu_style()
             ):
                 return value
         except EOFError, KeyboardInterrupt:
@@ -292,6 +329,8 @@ class BrowserItem:
     id: str
     label: str
     category: str = ""
+    detail: str = ""
+    status: str = ""
 
 
 @dataclass
@@ -303,11 +342,15 @@ class BrowserState:
     offset: int = 0
 
     def filtered_items(self, items: list[BrowserItem]) -> list[BrowserItem]:
+        query = self.search.casefold()
         return [
             item
             for item in items
             if (self.category is None or item.category == self.category)
-            and self.search.casefold() in item.label.casefold()
+            and (
+                not query
+                or query in f"{item.label}  {item.detail}  {item.status}".casefold()
+            )
         ]
 
     def reconcile(self, items: list[BrowserItem]) -> list[BrowserItem]:
@@ -317,6 +360,79 @@ class BrowserState:
             self.cursor_id = filtered[0].id if filtered else None
             self.offset = 0
         return filtered
+
+
+def _browser_view(
+    message: str,
+    items: list[BrowserItem],
+    state: BrowserState,
+    width: int,
+    height: int,
+    max_visible: int,
+) -> FormattedText:
+    filtered = state.reconcile(items)
+    index = next(
+        (i for i, item in enumerate(filtered) if item.id == state.cursor_id), 0
+    )
+    footer = shortcuts(HELP_BROWSER, width)
+    visible = max(1, min(max_visible, height - 3 - footer.count(("", "\n"))))
+    state.offset = clamp_scroll_offset(index, state.offset, visible)
+    page = filtered[state.offset : state.offset + visible]
+    position = index + 1 if filtered else 0
+    count = f"  {position}/{len(filtered)}"
+    selected = f"  {len(state.selected_ids)} selected" if state.selected_ids else ""
+    title = _fit(message, width - len(count + selected) - 2)
+    category = _fit(state.category or "all", max(5, width // 3))
+    filter_label, search_label = (
+        ("  Filter  ", "    Search  ") if width >= 48 else ("  Tab ", "  / ")
+    )
+    search = _fit(
+        state.search or "-",
+        width - len(filter_label + search_label) - cell_len(category),
+    )
+    result = FormattedText(
+        [
+            ("class:accent", f"  {title}"),
+            ("class:muted", count),
+            ("class:checked", selected),
+            ("class:muted", "\n" + filter_label),
+            ("", category),
+            ("class:muted", search_label),
+            ("", search),
+            ("", "\n"),
+        ]
+    )
+
+    # Reserve the status column first. Drop secondary metadata before the name.
+    status_width = max((len(item.status) for item in filtered), default=0)
+    detail_width = max((cell_len(item.detail) for item in filtered), default=0)
+    available = min(width, 100) - 6
+    if status_width:
+        available -= status_width + 2
+    if available < detail_width + 18:
+        detail_width = 0
+    name_width = min(
+        max((cell_len(item.label) for item in filtered), default=0),
+        available - (detail_width + 2 if detail_width else 0),
+    )
+    for item in page:
+        current = item.id == state.cursor_id
+        result.extend(_marker(current, item.id in state.selected_ids))
+        name = _fit(item.label, name_width)
+        result.append(("class:selected" if current else "", name))
+        if detail_width or status_width:
+            result.append(("", " " * (name_width - cell_len(name) + 2)))
+        if detail_width:
+            result.append(("class:muted", set_cell_size(item.detail, detail_width)))
+        if status_width:
+            if detail_width:
+                result.append(("", "  "))
+            result.append((f"class:{item.status}", item.status))
+        result.append(("", "\n"))
+    if not filtered:
+        result.append(("class:muted", "  No matching items.\n"))
+    result.extend(footer)
+    return result
 
 
 def run_list_browser(
@@ -331,7 +447,6 @@ def run_list_browser(
     before reopening the browser with the same state.
     """
     require_interactive_tty(direct_command_hint="Use a direct list or details command.")
-    visible = max(1, max_visible)
     categories = [
         None,
         *dict.fromkeys(item.category for item in items if item.category),
@@ -395,52 +510,16 @@ def run_list_browser(
         event.app.exit(result=("cancel", None))
 
     def get_text() -> FormattedText:
-        filtered = state.reconcile(items=items)
-        index = next(
-            (
-                index
-                for index, item in enumerate(filtered)
-                if item.id == state.cursor_id
-            ),
-            0,
+        size = get_app().output.get_size()
+        return _browser_view(
+            message, items, state, size.columns, size.rows, max_visible
         )
-        state.offset = clamp_scroll_offset(
-            index=index, offset=state.offset, visible=visible
-        )
-        fragments = [
-            ("class:question", f"? {message}\n"),
-            (
-                "class:help",
-                f"  Filter: {state.category if state.category is not None else 'all'}  Search: {state.search}\n",
-            ),
-        ]
-        for item in filtered[state.offset : state.offset + visible]:
-            current = item.id == state.cursor_id
-            selected = item.id in state.selected_ids
-            fragments.extend(
-                [
-                    ("class:pointer", f"{POINTER if current else ' '} "),
-                    (
-                        "class:checked" if selected else "class:unchecked",
-                        f"{CHECKED if selected else UNCHECKED} ",
-                    ),
-                    (
-                        "class:selected" if current else "class:option",
-                        f"{item.label}\n",
-                    ),
-                ]
-            )
-        if not filtered:
-            fragments.append(("class:help", "  No matching items.\n"))
-        fragments.append(("class:help", HELP_BROWSER))
-        return FormattedText(fragments)
 
     state.reconcile(items=items)
     while True:
         result = _run_menu(
             get_text=get_text,
             key_bindings=bindings,
-            height=min(visible, max(1, len(items))) + 3,
         )
         if result is None:
             return ("cancel", None)

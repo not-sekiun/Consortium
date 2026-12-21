@@ -6,8 +6,6 @@ from collections.abc import Awaitable, Callable
 from typing import TypedDict
 
 from rich.filesize import decimal
-from rich.panel import Panel
-from rich.text import Text
 
 from consortium.cli.context import CLIContext
 from consortium.cli.operations import repositories
@@ -18,10 +16,9 @@ from consortium.cli.output import (
     CLIError,
     CLIOperationError,
     print_error,
-    stdout_console,
+    print_fields,
 )
 from consortium.cli.ui import widgets
-from consortium.cli.ui.theme import repository_status_badge
 from consortium.server.models.repository_models import RepositoryName
 
 type ContextFactory = Callable[[], CLIContext]
@@ -265,20 +262,22 @@ def _details(
             context=context, repository=repository, **_selector(key=key)
         ),
     )
-    lines = [
-        f"ID: {entry.resource_id or 'untracked'}",
-        f"Path: {entry.relative_path or entry.resource_id}",
-        f"Name: {entry.name}",
-        f"Status: {entry.status}",
-        f"Type: {'directory' if entry.is_directory else 'file'}",
-        f"Size: {_size(size=entry.size)}",
-        f"Created: {entry.datetime_created or 'unavailable'}",
-        f"Modified: {entry.datetime_modified or 'unavailable'}",
-        f"MD5: {entry.md5_checksum or 'unavailable'}",
-        f"Description: {entry.description}",
-        "Data: " + json.dumps(entry.data, indent=2),
-    ]
-    stdout_console.print(Panel(Text("\n".join(lines)), title=f"{repository} entry"))
+    print_fields(
+        {
+            "ID": entry.resource_id or "untracked",
+            "Path": entry.relative_path or entry.resource_id or "-",
+            "Name": entry.name,
+            "Status": entry.status,
+            "Type": "directory" if entry.is_directory else "file",
+            "Size": _size(size=entry.size),
+            "Created": entry.datetime_created or "unavailable",
+            "Modified": entry.datetime_modified or "unavailable",
+            "MD5": entry.md5_checksum or "unavailable",
+            "Description": entry.description,
+            "Data": json.dumps(entry.data, indent=2),
+        },
+        title=f"{repository} entry",
+    )
     action = widgets.select_one(
         message=entry.name,
         options=[*_entry_options(entry=entry), ("delete", "Delete"), ("back", "Back")],
@@ -384,10 +383,9 @@ def _resources(
         items = [
             widgets.BrowserItem(
                 id=_key(entry=entry),
-                label=repository_status_badge(
-                    tracked=entry.resource_id is not None, exists=entry.exists_on_disk
-                )[1]
-                + f" {entry.name}  {'dir' if entry.is_directory else 'file'}  {_size(size=entry.size)}",
+                label=entry.name,
+                detail=f"{'dir' if entry.is_directory else 'file':4}  {_size(size=entry.size)}",
+                status=entry.status,
                 category=entry.status,
             )
             for entry in entries
@@ -450,7 +448,7 @@ def run_repo_browser(
                     ),
                 )
                 label = (
-                    f"{name}: {sum(entry.status == 'tracked' for entry in entries)} tracked, "
+                    f"{name:<11} {sum(entry.status == 'tracked' for entry in entries)} tracked, "
                     f"{sum(entry.status == 'missing' for entry in entries)} missing, "
                     f"{sum(entry.status == 'untracked' for entry in entries)} untracked, "
                     + _size(size=sum(entry.size or 0 for entry in entries))
