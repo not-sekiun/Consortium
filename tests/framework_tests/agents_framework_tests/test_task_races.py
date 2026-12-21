@@ -239,3 +239,91 @@ async def test_done_callback_catches_database_errors_without_emitting_completion
         await asyncio.sleep(0)
 
     assert harness.completions() == 0
+
+
+async def test_delete_after_completion_commit_does_not_drop_completion_event(
+    harness: AgentHarness,
+    agent,
+    monkeypatch,
+):
+    class _InstantSuccess(ParkedCapability):
+        name = "instant_success"
+
+        async def on_execute(self):
+            return Success(message="done before delete")
+
+    entered_serialize = asyncio.Event()
+    resume_serialize = asyncio.Event()
+    original_read_page = harness.tasks_service.read_event_log_page
+
+    async def _pausing_read_page(**kwargs):
+        entered_serialize.set()
+        await resume_serialize.wait()
+        return await original_read_page(**kwargs)
+
+    monkeypatch.setattr(
+        harness.tasks_service, "read_event_log_page", _pausing_read_page
+    )
+
+    task, _ = await harness.submit(agent, _InstantSuccess)
+    await asyncio.wait_for(entered_serialize.wait(), timeout=2)
+
+    # Delete the now-terminal task while the handler is reading the tail page to
+    # serialize AGENT_TASK_COMPLETED. Because the handler was already detached from
+    # TaskRuntime upon commit, deletion must not cancel it or lose the event.
+    await harness.tasks_service.delete_task_by_task_id(task_id=task.task_id)
+    resume_serialize.set()
+
+    for _ in range(50):
+        if harness.completions() == 1:
+            break
+        await asyncio.sleep(0.01)
+
+    assert harness.completions() == 1
+
+
+async def test_escaped_database_error_in_handler_does_not_leak_sql_params_in_logs(
+    harness: AgentHarness,
+    agent,
+    monkeypatch,
+):
+    from loguru import logger
+    from sqlalchemy.exc import StatementError
+
+    from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
+        TasksDatabaseError,
+    )
+
+    captured: list[str] = []
+    sink_id = logger.add(lambda msg: captured.append(str(msg)), level="ERROR")
+    try:
+        secret_marker = "TOP_SECRET_SQL_BOUND_PARAM_99999"
+
+        class _DbEscapingCapability(ParkedCapability):
+            name = "db_escape"
+
+            async def execute(self, task_launch_message: TaskLaunchMessageModel):
+                self.started.set()
+                raw_stmt_error = StatementError(
+                    message="db fail",
+                    statement="INSERT INTO task_event_log_entries VALUES (?)",
+                    params={"data": secret_marker},
+                    orig=RuntimeError("boom"),
+                )
+                db_err = BaseDatabaseError(message="Failed to write entry.")
+                db_err.__cause__ = raw_stmt_error
+                svc_err = TasksDatabaseError(
+                    operation="append a task event log entry",
+                    underlying_error=db_err.message,
+                )
+                svc_err.__cause__ = db_err
+                raise svc_err
+
+        await harness.submit(agent, _DbEscapingCapability)
+        for _ in range(15):
+            await asyncio.sleep(0)
+
+        assert captured
+        assert not any(secret_marker in line for line in captured)
+    finally:
+        logger.remove(sink_id)

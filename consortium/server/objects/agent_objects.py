@@ -44,6 +44,9 @@ from consortium.framework.signal_exceptions.agent_capabilties_signal_exception i
 from consortium.framework.signal_exceptions.options_signal_exceptions import (
     OptionValueValidationError as OptionValueValidationSignalError,
 )
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
+    BaseDatabaseError,
+)
 from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
     AgentCapabilityNotFoundError,
     AgentCapabilityOptionNotFoundError,
@@ -434,11 +437,44 @@ class Agent:
 
         # 1. Insert the QUEUED task row in SQL first so the capability's event logger
         #    and handler always have a persisted parent row to write against.
-        task = await self._tasks_service._create_task(
-            agent_id=self.agent_id,
-            command=command,
-            arguments=resolved_arguments,
-        )
+        #    Pre-allocate `task_id` so if this coroutine is cancelled while SQLAlchemy
+        #    shields the commit (leaving the row committed despite CancelledError), we
+        #    can still compensate and avoid an orphaned QUEUED row.
+        task_id = uuid.uuid4()
+        try:
+            task = await self._tasks_service._create_task(
+                task_id=task_id,
+                agent_id=self.agent_id,
+                command=command,
+                arguments=resolved_arguments,
+            )
+        except asyncio.CancelledError:
+            cancel_message = "Task submission was cancelled before it could start."
+
+            async def _cleanup_cancelled_submission() -> None:
+                try:
+                    await self._tasks_service._complete_task(
+                        task_id=task_id,
+                        state=TaskState.ERRORED,
+                        error=TaskErrorRecord.from_framework_error(
+                            error=AgentCapabilityExecutionError(
+                                agent_capability_name=agent_capability.name,
+                                error_message=cancel_message,
+                            )
+                        ),
+                        event_type=EventLogEntryType.ERROR,
+                        entry_message=cancel_message,
+                        entry_data={"agent_id": str(self.agent_id)},
+                    )
+                except TasksDatabaseError as db_exc:
+                    self.logger.error(
+                        "Failed to clean up cancelled task submission {}: {}",
+                        task_id,
+                        db_exc,
+                    )
+
+            run_async_background_task(coroutine=_cleanup_cancelled_submission())
+            raise
 
         # 2. Recheck `_removed` synchronously after the insert commits. If agent
         #    teardown popped this agent while the insert was in flight, complete the
@@ -1126,6 +1162,11 @@ class Agent:
                     )
                 return
 
+            # Release the handler from TaskRuntime immediately after completion commits
+            # so a concurrent task delete (now legal on the terminal row) cannot cancel
+            # this coroutine before it finishes emitting AGENT_TASK_COMPLETED.
+            self._task_runtime_service.release_handler(task_id=str(task.task_id))
+
             if (
                 queued_warning is not None
                 and completion.previous_state == TaskState.QUEUED
@@ -1176,15 +1217,28 @@ class Agent:
             # the handler reports all of those outcomes. It also means the handler skipped
             # its own epilogue, so the inbox, the task's terminal state and its completion
             # event are all left to this callback.
-            self.logger.opt(exception=escaped_exception).critical(
-                "An unexpected exception escaped the task handler for agent {} "
-                "capability '{}' on task {}. {}: {}",
-                self,
-                agent_capability.name,
-                task.task_id,
-                type(escaped_exception).__name__,
-                escaped_exception,
-            )
+            # Avoid logging raw exception chains for database errors so underlying
+            # SQLAlchemy StatementError bound parameters never leak into server logs.
+            if isinstance(escaped_exception, (BaseDatabaseError, TasksDatabaseError)):
+                self.logger.critical(
+                    "A database exception escaped the task handler for agent {} "
+                    "capability '{}' on task {}. {}: {}",
+                    self,
+                    agent_capability.name,
+                    task.task_id,
+                    type(escaped_exception).__name__,
+                    escaped_exception,
+                )
+            else:
+                self.logger.opt(exception=escaped_exception).critical(
+                    "An unexpected exception escaped the task handler for agent {} "
+                    "capability '{}' on task {}. {}: {}",
+                    self,
+                    agent_capability.name,
+                    task.task_id,
+                    type(escaped_exception).__name__,
+                    escaped_exception,
+                )
             self._task_runtime_service.release_inbox(task_id=task.task_id)
 
             task_handler_error = AgentCapabilityTaskHandlerError(

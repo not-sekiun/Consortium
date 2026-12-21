@@ -352,6 +352,12 @@ class TasksService:
             raise TaskNotFoundError(task_id=str(parsed_task_id))
 
         deleted_task = deletion.deleted_task
+        # Pop and detach runtime synchronously immediately after the commit so a
+        # subsequent cancellation while awaiting queue shutdown cannot leave a
+        # dangling handler or skip TASK_DELETED.
+        runtime = self._task_runtime_service.pop(task_id=parsed_task_id)
+        queues = runtime.detach() if runtime is not None else []
+
         # Emit TASK_DELETED only after the DELETE ... RETURNING transaction committed,
         # carrying the authoritative deleted snapshot (task fields + total_count).
         run_async_background_task(
@@ -363,10 +369,7 @@ class TasksService:
         )
         self._logger.debug("Deleted task {}", deleted_task)
 
-        # Pop the runtime and shut down its queues after commit.
-        runtime = self._task_runtime_service.pop(task_id=parsed_task_id)
-        if runtime is not None:
-            queues = runtime.detach()
+        if queues:
             await self._shutdown_queues(queues=queues)
 
     async def find_task(
@@ -421,10 +424,12 @@ class TasksService:
         agent_id: uuid.UUID,
         command: str,
         arguments: Mapping[str, JsonValue],
+        task_id: uuid.UUID | None = None,
     ) -> Task:
         # Internal: called by Agent.submit_task after argument validation.
         try:
             task = await self._tasks_database.create_task(
+                task_id=task_id,
                 agent_id=agent_id,
                 command=command,
                 arguments=arguments,

@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from typing import Any, Self
 
 from sqlalchemy import JSON, DateTime, Dialect, Enum, ForeignKey, String, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
 
@@ -204,12 +205,26 @@ class TaskErrorJSON(TypeDecorator[TaskErrorRecord]):
     ) -> TaskErrorRecord | None:
         if value is None:
             return None
-        detail = value.get("detail")
-        return TaskErrorRecord(
-            code=value["code"],
-            message=value["message"],
-            detail=copy.deepcopy(detail) if detail is not None else None,
-        )
+        try:
+            if not isinstance(value, dict):
+                raise TypeError(
+                    f"Expected JSON object for task error, got {type(value).__name__}."
+                )
+            detail = value.get("detail")
+            if detail is not None and not isinstance(detail, dict):
+                raise TypeError(
+                    "Expected JSON object or null for task error detail, "
+                    f"got {type(detail).__name__}."
+                )
+            return TaskErrorRecord(
+                code=value["code"],
+                message=value["message"],
+                detail=copy.deepcopy(detail) if detail is not None else None,
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise SQLAlchemyError(
+                "Stored task error JSON does not match the expected schema."
+            ) from exc
 
 
 class CurrentProgressJSON(TypeDecorator[CurrentProgress]):
@@ -237,17 +252,33 @@ class CurrentProgressJSON(TypeDecorator[CurrentProgress]):
     ) -> CurrentProgress | None:
         if value is None:
             return None
-        reported = datetime.fromisoformat(value["datetime_reported"])
-        if reported.tzinfo is None:
-            reported = reported.replace(tzinfo=UTC)
-        else:
-            reported = reported.astimezone(UTC)
-        return CurrentProgress(
-            percent_complete=value["percent_complete"],
-            message=value["message"],
-            data=copy.deepcopy(value["data"]),
-            datetime_reported=reported,
-        )
+        try:
+            if not isinstance(value, dict):
+                raise TypeError(
+                    "Expected JSON object for task progress, "
+                    f"got {type(value).__name__}."
+                )
+            reported = datetime.fromisoformat(value["datetime_reported"])
+            if reported.tzinfo is None:
+                reported = reported.replace(tzinfo=UTC)
+            else:
+                reported = reported.astimezone(UTC)
+            data = value["data"]
+            if not isinstance(data, dict):
+                raise TypeError(
+                    "Expected JSON object for task progress data, "
+                    f"got {type(data).__name__}."
+                )
+            return CurrentProgress(
+                percent_complete=value["percent_complete"],
+                message=value["message"],
+                data=copy.deepcopy(data),
+                datetime_reported=reported,
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise SQLAlchemyError(
+                "Stored task progress JSON does not match the expected schema."
+            ) from exc
 
 
 class TaskDBModel(Base):
