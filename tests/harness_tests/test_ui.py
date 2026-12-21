@@ -156,6 +156,20 @@ async def test_shows_the_banner_then_answers_prompts_with_the_loaded_model(tmp_p
     assert [engine.prompts for engine in engines] == [["Say hi"]]
 
 
+async def test_a_spinner_and_timer_show_while_the_model_answers(tmp_path):
+    class _SlowEngine(_Engine):
+        async def arun(self, prompt: str, reviewer: Reviewer) -> str:
+            await asyncio.sleep(0.3)
+            return await super().arun(prompt, reviewer)
+
+    ui = _ui(_config(tmp_path, _LLM), engine_factory=_SlowEngine)
+    shown = await _type(ui, "Say hi", "/exit")
+
+    assert shown.index("Thinking… 0s · Ctrl-C to interrupt") < shown.index(
+        "reply to Say hi"
+    )
+
+
 async def test_a_summarized_conversation_is_mentioned(tmp_path):
     class _SummarizingEngine(_Engine):
         async def arun(self, prompt: str, reviewer: Reviewer) -> str:
