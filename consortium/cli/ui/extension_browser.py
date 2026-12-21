@@ -14,11 +14,12 @@ from consortium.cli.output import (
     EXIT_CANCELLED,
     EXIT_OK,
     CLIError,
+    extension_status,
     print_error,
+    print_fields,
     stdout_console,
 )
 from consortium.cli.ui import widgets
-from consortium.cli.ui.theme import extension_status_badge
 from consortium.server.models.extension_models import ExtensionType
 
 
@@ -116,17 +117,17 @@ def _open_extension(context: CLIContext, identifier: str) -> None:
         selector=identifier,
     )
     item = details.extension
-    lines = [
-        f"Identifier: {item.identifier}",
-        f"Type: {item.extension_type or 'unknown'}",
-        f"Manifest enabled: {item.enabled}",
-        f"Entry point: {item.entry_point or 'unavailable'}",
-        f"Location: {item.directory}",
-        "Dependencies: " + (", ".join(item.dependencies) or "none"),
-    ]
+    fields = {
+        "Identifier": item.identifier,
+        "Type": item.extension_type or "unknown",
+        "Manifest enabled": str(item.enabled),
+        "Entry point": item.entry_point or "unavailable",
+        "Location": str(item.directory),
+        "Dependencies": ", ".join(item.dependencies) or "none",
+    }
     if item.error:
-        lines.append("Validation error: " + item.error)
-    stdout_console.print(Panel(Text("\n".join(lines)), title="Extension details"))
+        fields["Validation error"] = item.error
+    print_fields(fields, title="Extension details")
     options = []
     if item.valid:
         options.extend(
@@ -200,10 +201,9 @@ def run_extension_browser(
         items = [
             widgets.BrowserItem(
                 id=item.identifier,
-                label=f"{item.identifier}  {item.extension_type or 'unknown'}  manifest: "
-                + extension_status_badge(enabled=bool(item.enabled), valid=item.valid)[
-                    1
-                ],
+                label=item.identifier,
+                detail=item.extension_type or "unknown",
+                status=extension_status(item.enabled, item.valid),
                 category=item.extension_type or "",
             )
             for item in discovered

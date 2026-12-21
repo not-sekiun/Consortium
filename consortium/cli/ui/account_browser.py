@@ -2,9 +2,6 @@ import asyncio
 import shlex
 from collections.abc import Awaitable, Callable
 
-from rich.panel import Panel
-from rich.text import Text
-
 from consortium.cli.context import CLIContext
 from consortium.cli.operations import (
     accounts,
@@ -16,9 +13,9 @@ from consortium.cli.output import (
     CLIError,
     CLIUsageError,
     print_error,
+    print_fields,
     print_note,
     print_warning,
-    stdout_console,
 )
 from consortium.cli.ui import widgets
 from consortium.cli.ui.widgets import BrowserItem, BrowserState
@@ -50,7 +47,8 @@ def _items(entries: list[accounts.AccountEntry]) -> list[BrowserItem]:
     return [
         BrowserItem(
             id=entry.user_account_id or entry.username,
-            label=f"{entry.username}  [{entry.role}]",
+            label=entry.username,
+            detail=entry.role,
             category=entry.role,
         )
         for entry in entries
@@ -69,15 +67,15 @@ def _details(
         ),
     )
     account = details.account
-    body = "\n".join(
-        [
-            f"Username: {account.username}",
-            f"Role: {account.role}",
-            f"ID: {account.user_account_id}",
-            "Permissions: " + (", ".join(details.permissions or []) or "none"),
-        ]
+    print_fields(
+        {
+            "Username": account.username,
+            "Role": account.role,
+            "ID": str(account.user_account_id),
+            "Permissions": ", ".join(details.permissions or []) or "none",
+        },
+        title="Account",
     )
-    stdout_console.print(Panel(Text(body), title="Account"))
     _tip(
         arguments=["show", account.username, "--permissions"],
         server_config=server_config,

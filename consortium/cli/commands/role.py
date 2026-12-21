@@ -4,7 +4,6 @@ import sys
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from rich.table import Table
 from rich.text import Text
 
 from consortium.cli.commands.common import (
@@ -24,6 +23,8 @@ from consortium.cli.output import (
     CLIUsageError,
     emit_json,
     print_error,
+    print_fields,
+    print_listing,
     print_note,
     stdout_console,
 )
@@ -265,24 +266,31 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
     command = arguments.role_command
     dry_run = getattr(arguments, "dry_run", False)
     if command == "list":
-        table = Table(show_edge=False)
-        table.add_column("Name")
-        table.add_column("Permissions")
-        table.add_column("Description")
-        table.add_column("ID")
-        for role in result:
-            table.add_row(
-                Text(role.name),
-                str(len(role.permissions)),
-                Text(role.description),
-                role.role_id,
-            )
-        stdout_console.print(table)
+        print_listing(
+            "Roles",
+            ("Name", "Permissions", "Description", "ID"),
+            [
+                (
+                    Text(role.name),
+                    Text(str(len(role.permissions))),
+                    Text(role.description),
+                    Text(role.role_id or "-", style="dim"),
+                )
+                for role in result
+            ],
+            numeric=("Permissions",),
+            min_width=80,
+            id_column="ID",
+        )
     elif command == "show":
-        stdout_console.print(Text(f"Name: {result.name}"))
-        print(f"ID: {result.role_id}")
-        stdout_console.print(Text(f"Description: {result.description or '-'}"))
-        print("Permissions: " + (", ".join(result.permissions) or "none"))
+        print_fields(
+            {
+                "Name": result.name,
+                "ID": str(result.role_id),
+                "Description": result.description or "-",
+                "Permissions": ", ".join(result.permissions) or "none",
+            }
+        )
     elif command == "create":
         prefix = "Dry run: would create" if dry_run else "Created"
         stdout_console.print(

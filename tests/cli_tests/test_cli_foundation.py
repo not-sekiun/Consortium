@@ -459,6 +459,7 @@ def test_clamp_scroll_offset(index, offset, visible, expected):
     [(False, False), (False, True), (True, False), (True, True)],
 )
 def test_interactive_tty_requirement(stdin_tty, stdout_tty, monkeypatch):
+    monkeypatch.setenv("TERM", "xterm")
     monkeypatch.setattr(sys.stdin, "isatty", lambda: stdin_tty)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: stdout_tty)
     assert widgets.is_interactive_tty() is (stdin_tty and stdout_tty)
