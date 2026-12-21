@@ -4,7 +4,6 @@ import sys
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from rich.table import Table
 from rich.text import Text
 
 from consortium.cli.commands.common import (
@@ -28,6 +27,8 @@ from consortium.cli.output import (
     CLIUsageError,
     emit_json,
     print_error,
+    print_fields,
+    print_listing,
     print_note,
     print_warning,
     stdout_console,
@@ -401,32 +402,36 @@ def _create_interactive(
     return username, role, password if password is not None else ""
 
 
-def _account_table(entries: list[Any]) -> Table:
-    table = Table(show_edge=False)
-    table.add_column("Username")
-    table.add_column("Role")
-    table.add_column("ID")
-    for entry in entries:
-        table.add_row(
-            Text(entry.username), Text(entry.role), entry.user_account_id or "-"
-        )
-    return table
-
-
 def render_result(arguments: argparse.Namespace, result: Any) -> None:
     command = arguments.account_command
     if command == "list":
         if result:
-            stdout_console.print(_account_table(entries=result))
+            print_listing(
+                "Accounts",
+                ("Username", "Role", "ID"),
+                [
+                    (
+                        Text(entry.username),
+                        Text(entry.role),
+                        Text(entry.user_account_id or "-", style="dim"),
+                    )
+                    for entry in result
+                ],
+                min_width=64,
+                id_column="ID",
+            )
         else:
             print("No user accounts.")
     elif command == "show":
         account = result.account
-        print(f"Username: {account.username}")
-        print(f"Role: {account.role}")
-        print(f"ID: {account.user_account_id}")
+        fields = {
+            "Username": account.username,
+            "Role": account.role,
+            "ID": str(account.user_account_id),
+        }
         if result.permissions is not None:
-            print("Permissions: " + (", ".join(result.permissions) or "none"))
+            fields["Permissions"] = ", ".join(result.permissions) or "none"
+        print_fields(fields)
     elif command == "create":
         prefix = "Dry run: would create" if arguments.dry_run else "Created"
         stdout_console.print(
