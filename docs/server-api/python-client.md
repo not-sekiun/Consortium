@@ -205,7 +205,10 @@ if __name__ == "__main__":
 In both modes, `connect()` starts receiving and dispatching events, and mints a fresh
 single-use ticket from `POST /api/ws/ticket` on every connection attempt so tickets are
 never reused across reconnects. `wait_until_disconnected()` returns once you call
-`disconnect()`, and raises `WebsocketsAPIReceiverError` if the connection fails.
+`disconnect()`, and raises `WebsocketsAPIReceiverError` if the connection fails: its
+subclass `WebsocketsAPIAccessRevokedError` when the server revoked the session's access,
+and `WebsocketsAPIConnectionLostError` when the connection otherwise dropped or was
+closed by the server.
 
 ## Error handling
 
@@ -227,7 +230,9 @@ All errors raised by `RestAPI` and `WebsocketsEventsAPI` inherit from
             - `WebsocketsAPIFailedToObtainTicketError`
             - `WebsocketsAPITicketRejectedError`
             - `WebsocketsAPIFailedToConnectError`
-            - `WebsocketsAPIReceiverError`
+            - `WebsocketsAPIReceiverError`: the connection failed after it was made
+                - `WebsocketsAPIConnectionLostError`: the connection dropped or the server closed it
+                - `WebsocketsAPIAccessRevokedError`: the server closed the connection because the session or its `USE_EVENTS_WEBSOCKET` permission was revoked
             - `WebsocketsAPIAlreadyConnectedError`
             - `WebsocketsAPINotConnectedError`
         - `InvalidServerWebsocketAPIResponseError`

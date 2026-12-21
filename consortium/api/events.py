@@ -26,7 +26,9 @@ from consortium.api.exceptions import (
     InvalidServerWebsocketAPIResponseError,
     RestAPIError,
     ServerWebsocketsAPIErrorResponseError,
+    WebsocketsAPIAccessRevokedError,
     WebsocketsAPIAlreadyConnectedError,
+    WebsocketsAPIConnectionLostError,
     WebsocketsAPIFailedToConnectError,
     WebsocketsAPIFailedToObtainTicketError,
     WebsocketsAPINotConnectedError,
@@ -328,11 +330,16 @@ class WebsocketsEventsAPI:
         `disconnect()`, and raises when the connection fails.
 
         Raises:
-            WebsocketsAPIReceiverError: Always, once the connection fails: the
-                socket dropped, the receiver or dispatcher stopped, a control
-                exchange was cancelled, or the server sent a frame that did not
-                validate. The underlying error, such as
-                `InvalidServerWebsocketAPIResponseError`, is its `__cause__`.
+            WebsocketsAPIAccessRevokedError: If the server closed the connection
+                because the session or its `USE_EVENTS_WEBSOCKET` permission was
+                revoked.
+            WebsocketsAPIConnectionLostError: If the connection to the server
+                dropped or the server closed it for any other reason.
+            WebsocketsAPIReceiverError: If the connection failed otherwise: the
+                receiver or dispatcher stopped, a control exchange was cancelled,
+                or the server sent a frame that did not validate. The underlying
+                error, such as `InvalidServerWebsocketAPIResponseError`, is its
+                `__cause__`.
         """
         await self._ended.wait()
         if self._failed:
@@ -628,7 +635,7 @@ class WebsocketsEventsAPI:
                         exc.add_note(f"Websocket cleanup also failed: {cleanup_error}")
                 raise
             except (ConnectionClosed, OSError) as exc:
-                error = WebsocketsAPIReceiverError(str(exc))
+                error = self._connection_failure(exc)
                 self._terminate(error)
                 try:
                     await self.disconnect()
@@ -648,6 +655,23 @@ class WebsocketsEventsAPI:
                     )
                 )
             return response
+
+    def _connection_failure(
+        self, exception: ConnectionClosed | OSError
+    ) -> WebsocketsAPIReceiverError:
+        # The close frame or OS error is framing-level detail that means nothing to an
+        # operator, so it is kept on __cause__ and in the debug log, not in the message.
+        self._logger.debug("Websocket connection failed: {!r}", exception)
+        if (
+            isinstance(exception, ConnectionClosed)
+            and exception.rcvd is not None
+            and exception.rcvd.code == _POLICY_VIOLATION_CLOSE_CODE
+        ):
+            error = WebsocketsAPIAccessRevokedError()
+        else:
+            error = WebsocketsAPIConnectionLostError()
+        error.__cause__ = exception
+        return error
 
     @staticmethod
     def _decode_message(raw_message: str | bytes) -> ServerMessageModel:
@@ -675,6 +699,8 @@ class WebsocketsEventsAPI:
                     WebsocketsAPIReceiverError("The receiver was cancelled.")
                 )
             raise
+        except (ConnectionClosed, OSError) as exc:
+            self._terminate(self._connection_failure(exc))
         except Exception as exc:
             error = WebsocketsAPIReceiverError(str(exc))
             error.__cause__ = exc
