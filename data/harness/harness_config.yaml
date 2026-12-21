@@ -32,15 +32,13 @@ permissions:
   # (paths, `**` included). Nothing here can let through a call its tool forbids, and
   # a rule that makes calls safe never matches a value that chains shell commands
   # (; & | < > ` $( or a newline). A misspelt tool or argument stops the harness.
-  rules:
-    - tool: run_shell
-      when:
-        command: { in: [git status, git diff, git log] }
-      risk: safe
-    - tool: read_file
-      when:
-        path: { glob: ["**/*.pem", "**/*.key"] }
-      risk: forbidden
+  rules: []
+  # Example rules:
+  # rules:
+  #   - tool: get_agent
+  #     risk: risky
+  #   - tool: "list_*"
+  #     risk: safe
   # Every call that runs or is refused, and every answer at the review prompt, is
   # logged as one JSON line in <folder>/audit-<date>.jsonl. The folder is relative to
   # this file's folder; null turns the log off.

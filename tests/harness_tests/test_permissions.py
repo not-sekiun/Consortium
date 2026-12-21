@@ -27,16 +27,18 @@ from consortium.harness.permissions.review import (
 )
 from consortium.harness.permissions.rules import compile_rules
 from consortium.harness.permissions.tagging import risk, tool_policy
-from consortium.harness.simulated_tools import (
-    classify_command,
-    classify_read,
-    simulated_tools,
-)
+from consortium.harness.session import ServerSession
+from consortium.harness.tools import build_consortium_tools
 from tests.harness_tests.fakes import (
     ScriptedModel,
     harness_config,
     tool_call,
     tool_calls,
+)
+from tests.harness_tests.simulated_tools import (
+    classify_command,
+    classify_read,
+    simulated_tools,
 )
 
 # The decision table, cell by cell.
@@ -250,7 +252,9 @@ def _engine(
         patch("consortium.harness.engine.load_model", return_value=model),
     ):
         return Engine(
-            config_path="config.yaml", permissions=Permissions(mode, bypass=bypass)
+            config_path="config.yaml",
+            permissions=Permissions(mode, bypass=bypass),
+            tools=simulated_tools(),
         )
 
 
@@ -814,10 +818,12 @@ def test_config_rules_apply_through_the_agent_graph():
     assert "Rule 2 of the harness config makes it forbidden." in read[1]
 
 
-def test_the_shipped_rules_fit_the_simulated_tools():
+def test_the_shipped_rules_fit_the_consortium_tools():
     from consortium.harness.config import load_config
     from consortium.harness.start_harness import HARNESS_CONFIG_YAML_FILE
 
-    rules = load_config(HARNESS_CONFIG_YAML_FILE).permissions.rules
-    assert rules
-    compile_rules(rules, simulated_tools())
+    config = load_config(HARNESS_CONFIG_YAML_FILE)
+    assert config.server is not None
+    rules = config.permissions.rules
+    compile_rules(rules, build_consortium_tools(session=ServerSession(config.server)))
+    compile_rules(rules, [])

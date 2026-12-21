@@ -31,6 +31,7 @@ from tests.harness_tests.fakes import (
     tool_call,
     tool_calls,
 )
+from tests.harness_tests.simulated_tools import simulated_tools
 
 _RISKY = Classification(Risk.RISKY, "It might change things.")
 
@@ -149,7 +150,9 @@ def _engine(
         patch("consortium.harness.engine.load_model", return_value=model),
     ):
         return Engine(
-            config_path="config.yaml", permissions=Permissions(mode, bypass=bypass)
+            config_path="config.yaml",
+            permissions=Permissions(mode, bypass=bypass),
+            tools=simulated_tools(),
         )
 
 
@@ -337,7 +340,7 @@ def test_a_relative_folder_is_under_the_config_files_folder(tmp_path):
     )
     model = ScriptedModel.replying(tool_call("run_shell", {"command": "ls"}), "Done.")
     with patch("consortium.harness.engine.load_model", return_value=model):
-        engine = Engine(config_path=config)
+        engine = Engine(config_path=config, tools=simulated_tools())
     _ask(engine)
 
     assert [event["tool"] for event in _lines(tmp_path / "audit")] == ["run_shell"]

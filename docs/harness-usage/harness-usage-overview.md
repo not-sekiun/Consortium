@@ -7,8 +7,8 @@ to the Consortium server through `consortium.api`.
 
 !!! note
     The harness is actively being developed and currently ships with an interactive shell,
-    model backend loading, and a `/version` sanity-check command wired through a LangGraph
-    `ToolNode`.
+    model backend loading, read-only Consortium server tools, and a `/version`
+    sanity-check command wired through a LangGraph `ToolNode`.
 
 ## Installing backend dependencies
 
@@ -184,8 +184,12 @@ Arguments named like secrets (`password`, `token`, `api_key` and so on) are writ
 written, the harness stops at startup. If a call's line cannot be written later, the call is
 refused rather than run without a record.
 
-The harness currently loads simulated tools (`list_files`, `read_file`, `write_file`,
-`run_shell`) that only report what they would have done.
+When a `server` section is configured, the harness exposes read-only Consortium server
+tools (`get_server_info`, `list_agents`, `get_agent`, `list_agent_tasks`, `get_task`,
+`list_listeners`, `get_listener`, `list_listener_templates`, `get_listener_template`,
+`list_agent_templates`, `get_agent_template`, `list_generators`, `get_generator`,
+`list_payloads`, `list_artifacts`, and `list_assets`), all tagged `safe` and sharing the
+run's `ServerSession`. When `server` is omitted, no server tools are loaded.
 
 ### `history` section (optional)
 

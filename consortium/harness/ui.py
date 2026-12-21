@@ -141,7 +141,9 @@ class HarnessUI:
     def __init__(
         self,
         config_path: str | Path,
-        engine_factory: Callable[[Path, Permissions], Model] = Engine,
+        engine_factory: Callable[
+            [Path, Permissions, ServerSession | None], Model
+        ] = Engine,
         version_fetcher: Callable[[ServerSession], Awaitable[str]] = (
             fetch_server_version
         ),
@@ -224,13 +226,13 @@ class HarnessUI:
         try:
             self._load_config()
             try:
-                if self._config_loaded:
-                    self._loading = asyncio.create_task(self._load_model())
                 if self._server is not None:
                     self._session = ServerSession(server=self._server)
                     self._details = asyncio.ensure_future(
                         self._details_fetcher(self._session)
                     )
+                if self._config_loaded:
+                    self._loading = asyncio.create_task(self._load_model())
                 await self._read_lines()
             finally:
                 tasks = [
@@ -421,7 +423,10 @@ class HarnessUI:
     async def _load_model(self) -> None:
         try:
             self._engine = await _in_daemon_thread(
-                self._engine_factory, self._config_path, self._permissions
+                self._engine_factory,
+                self._config_path,
+                self._permissions,
+                self._session,
             )
         except HarnessError as exc:
             self._model_error = str(exc)

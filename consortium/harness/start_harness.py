@@ -3,10 +3,13 @@ import asyncio
 import pathlib
 import sys
 
+from consortium.api.exceptions import ConsortiumAPIError
 from consortium.harness.config import load_config
 from consortium.harness.engine import Engine
 from consortium.harness.exceptions import HarnessError
 from consortium.harness.permissions.policy import Mode, Permissions
+from consortium.harness.permissions.review import reject_all
+from consortium.harness.session import ServerSession
 
 CONSORTIUM_ROOT = pathlib.Path(__file__).parents[2]
 HARNESS_CONFIG_YAML_FILE = CONSORTIUM_ROOT / "data" / "harness" / "harness_config.yaml"
@@ -74,10 +77,44 @@ def _has_terminal() -> bool:
 # Nobody is there to approve a call: one that needs approval is rejected.
 def _run_once(config_path: pathlib.Path, prompt: str, permissions: Permissions) -> int:
     try:
-        engine = Engine(config_path=config_path, permissions=permissions)
-        response = engine.run(prompt=prompt)
+        response = asyncio.run(
+            _run_once_async(
+                config_path=config_path,
+                prompt=prompt,
+                permissions=permissions,
+            )
+        )
     except HarnessError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     print(response)
     return 0
+
+
+async def _run_once_async(
+    config_path: pathlib.Path, prompt: str, permissions: Permissions
+) -> str:
+    config = load_config(config_path)
+    if config.server is None:
+        engine = Engine(
+            config_path=config_path,
+            permissions=permissions,
+            session=None,
+        )
+        return await engine.arun(prompt=prompt, reviewer=reject_all)
+    session = ServerSession(server=config.server)
+    try:
+        engine = Engine(
+            config_path=config_path,
+            permissions=permissions,
+            session=session,
+        )
+        return await engine.arun(prompt=prompt, reviewer=reject_all)
+    finally:
+        try:
+            await session.close()
+        except ConsortiumAPIError as exc:
+            print(
+                f"warning: could not log out of the server cleanly: {exc}",
+                file=sys.stderr,
+            )
