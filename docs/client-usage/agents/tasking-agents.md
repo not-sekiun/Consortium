@@ -63,6 +63,12 @@ with. The `-q/--queued`, `-r/--running`, and `-c/--completed` filters can be com
 **SUCCEEDED**, **FAILED**, or **ERRORED** state. A **RUNNING** task cannot be deleted,
 and its current status is reported instead.
 
+Task records and their event logs survive server restarts when the server is configured
+with a persistent database (see
+[Task history durability](../../server-usage/server-configuration.md#task-history-durability)).
+Any tasks that were still **QUEUED** or **RUNNING** when the server stopped are
+automatically marked **ERRORED** on the next startup.
+
 ## Interacting with a single agent
 
 `interact <agent_id>` drops you into the Interact Agent interpreter for that agent. The
