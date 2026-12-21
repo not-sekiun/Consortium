@@ -13,30 +13,20 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
 
 from consortium.api.exceptions import ConsortiumAPIError
-from consortium.api.rest import RestAPI
-from consortium.harness.config import ServerConfig
 from consortium.harness.exceptions import ServerRequestError
+from consortium.harness.session import ServerSession
 
 SERVER_VERSION_TOOL = "server_version"
 
 
-def build_server_tools(server: ServerConfig) -> list[BaseTool]:
+def build_server_tools(session: ServerSession) -> list[BaseTool]:
     """Return the tools that read from the configured Consortium server."""
 
     @tool(SERVER_VERSION_TOOL)
     async def server_version() -> str:
         """Return the Consortium server's version and release codename."""
-        rest_api = RestAPI(
-            username=server.username,
-            password=server.password,
-            remote_host=server.remote_host,
-            remote_port=server.remote_port,
-        )
-        try:
-            await rest_api.connect()
+        async with session.rest_api() as rest_api:
             release = await rest_api.get_server_release()
-        finally:
-            await rest_api.disconnect()
         return f"{release.version} ({release.codename})"
 
     return [server_version]
@@ -51,9 +41,9 @@ def build_tool_graph(tools: list[BaseTool]) -> CompiledStateGraph:
     return graph.compile()
 
 
-async def fetch_server_version(server: ServerConfig) -> str:
+async def fetch_server_version(session: ServerSession) -> str:
     """Return the server's version, as ``"<version> (<codename>)"``."""
-    graph = build_tool_graph(build_server_tools(server))
+    graph = build_tool_graph(tools=build_server_tools(session=session))
     tool_call = AIMessage(
         content="",
         tool_calls=[{"name": SERVER_VERSION_TOOL, "args": {}, "id": "server-version"}],

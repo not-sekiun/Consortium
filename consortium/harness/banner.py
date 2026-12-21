@@ -40,8 +40,7 @@ from prompt_toolkit.styles import Style
 
 from consortium.api.models.enums import State
 from consortium.api.models.server_models import ReleaseModel
-from consortium.api.rest import RestAPI
-from consortium.harness.config import ServerConfig
+from consortium.harness.session import ServerSession
 from consortium.harness.terminal import (
     RGB,
     UNICODE_SYMBOLS,
@@ -516,32 +515,24 @@ class ServerDetails:
 
 
 async def fetch_server_details(
-    server: ServerConfig | None, timeout: float = 10
+    session: ServerSession, timeout: float = 10
 ) -> ServerDetails | None:
-    """Log in and read what the banner shows. None when there is no server to read."""
-    if server is None:
-        return None
-    rest_api = RestAPI(
-        username=server.username,
-        password=server.password,
-        remote_host=server.remote_host,
-        remote_port=server.remote_port,
-    )
+    """Read what the banner shows over the shared server session.
+
+    Returns None when the server cannot be reached or rejects the request.
+    """
     try:
         async with asyncio.timeout(timeout):
-            try:
-                await rest_api.connect()
+            async with session.rest_api() as rest_api:
                 release = await rest_api.get_server_release()
                 listeners = await rest_api.get_all_listeners()
                 user = await rest_api.get_own_user_info()
                 agents = await rest_api.get_all_agents()
-            finally:
-                await rest_api.disconnect()
     except Exception:  # noqa: BLE001 - the banner only reports whether it is connected
         return None
     return ServerDetails(
         release=release,
-        username=server.username,
+        username=session.server.username,
         role=user.role.name,
         running_listeners=sum(
             listener.status.state == State.RUNNING for listener in listeners

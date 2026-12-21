@@ -39,6 +39,7 @@ from prompt_toolkit.layout import (
 from prompt_toolkit.patch_stdout import patch_stdout
 from prompt_toolkit.styles import Style, merge_styles
 
+from consortium.api.exceptions import ConsortiumAPIError
 from consortium.harness import banner
 from consortium.harness.banner import ServerDetails, fetch_server_details
 from consortium.harness.config import ServerConfig, load_config
@@ -54,6 +55,7 @@ from consortium.harness.permissions.review import (
     ReviewItem,
 )
 from consortium.harness.server_version import fetch_server_version
+from consortium.harness.session import ServerSession
 from consortium.harness.terminal import TerminalSupport, detect_terminal
 
 _SPINNER_FRAMES_PER_SECOND = 10
@@ -68,6 +70,8 @@ _BYPASS_WARNING = (
 # twinkle smoothly while it shows, then only as often as the status bar needs.
 _BANNER_REFRESH_SECONDS = 1 / banner.FRAMES_PER_SECOND
 _REFRESH_SECONDS = 0.1
+# Bound server logout on exit so an unresponsive server cannot stall shutdown.
+_SHUTDOWN_TIMEOUT_SECONDS = 5
 
 _STYLE = Style.from_dict(
     {
@@ -134,13 +138,12 @@ class HarnessUI:
     def __init__(
         self,
         config_path: str | Path,
-        *,
         engine_factory: Callable[[Path, Permissions], Model] = Engine,
-        version_fetcher: Callable[[ServerConfig], Awaitable[str]] = (
+        version_fetcher: Callable[[ServerSession], Awaitable[str]] = (
             fetch_server_version
         ),
         details_fetcher: Callable[
-            [ServerConfig | None], Awaitable[ServerDetails | None]
+            [ServerSession], Awaitable[ServerDetails | None]
         ] = fetch_server_details,
         terminal: TerminalSupport | None = None,
         permissions: Permissions | None = None,
@@ -166,6 +169,7 @@ class HarnessUI:
         self._config_loaded = False
         self._loading: asyncio.Task[None] | None = None
         self._server: ServerConfig | None = None
+        self._session: ServerSession | None = None
         self._model_label = "model"
         self._engine: Model | None = None
         self._model_error: str | None = None
@@ -213,23 +217,41 @@ class HarnessUI:
         logger.disable("consortium.api")
         try:
             self._load_config()
-            if self._config_loaded:
-                self._loading = asyncio.create_task(self._load_model())
-            self._details = asyncio.ensure_future(self._details_fetcher(self._server))
-            await self._read_lines()
-        finally:
-            tasks = [
-                task for task in (self._loading, self._details) if task is not None
-            ]
-            for task in tasks:
-                task.cancel()
-            # Settled before the REST transport logs again, so a request still
-            # winding down does not write over the terminal. Logging comes back even
-            # if this wait is itself interrupted.
             try:
-                await asyncio.gather(*tasks, return_exceptions=True)
+                if self._config_loaded:
+                    self._loading = asyncio.create_task(self._load_model())
+                if self._server is not None:
+                    self._session = ServerSession(server=self._server)
+                    self._details = asyncio.ensure_future(
+                        self._details_fetcher(self._session)
+                    )
+                await self._read_lines()
             finally:
-                logger.enable("consortium.api")
+                tasks = [
+                    task for task in (self._loading, self._details) if task is not None
+                ]
+                for task in tasks:
+                    task.cancel()
+                # Settled before the session logs out and REST logging comes
+                # back, so no request is still in flight during teardown.
+                await asyncio.gather(*tasks, return_exceptions=True)
+                await self._close_session()
+        finally:
+            logger.enable("consortium.api")
+
+    async def _close_session(self) -> None:
+        if self._session is None:
+            return
+        session, self._session = self._session, None
+        try:
+            async with asyncio.timeout(_SHUTDOWN_TIMEOUT_SECONDS):
+                await session.close()
+        except TimeoutError:
+            self._error(
+                "Timed out logging out of the server; closed the local session."
+            )
+        except ConsortiumAPIError as exc:
+            self._error(f"Could not log out of the server cleanly: {exc}")
 
     async def _read_lines(self) -> None:
         session: PromptSession[str] = PromptSession(
@@ -346,8 +368,11 @@ class HarnessUI:
         try:
             with _ctrl_c_cancels(handling):
                 await asyncio.wait([handling])
-        except asyncio.CancelledError:
+        except asyncio.CancelledError as exc:
             handling.cancel()
+            results = await asyncio.gather(handling, return_exceptions=True)
+            if results and isinstance(results[0], Exception):
+                exc.add_note(f"Active command cleanup also failed: {results[0]}")
             raise
         if handling.cancelled():
             self._print([("class:hint", "Interrupted.")])
@@ -535,7 +560,7 @@ class HarnessUI:
         return True
 
     async def _version_command(self, arguments: str) -> bool:
-        if self._server is None:
+        if self._session is None:
             if not self._config_loaded:
                 self._error("No server configured: the harness config is not loaded.")
             else:
@@ -544,7 +569,7 @@ class HarnessUI:
                     "config."
                 )
             return True
-        version = await self._version_fetcher(self._server)
+        version = await self._version_fetcher(self._session)
         self._print(
             [
                 ("class:marker", f"{self._symbols.bullet} "),

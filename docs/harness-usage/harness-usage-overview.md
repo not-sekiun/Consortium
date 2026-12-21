@@ -97,8 +97,11 @@ history:
 | `username`    | Account username used to authenticate against the server's REST API.                   |
 | `password`    | Account password (stored in memory as Pydantic `SecretStr` and never echoed in errors). |
 
-If the `server` section is omitted, the interactive UI still starts and can talk to the
-configured model, but server details in the startup banner and `/version` are unavailable.
+When configured, the harness logs in on first use and shares the REST session across
+the startup banner and server commands such as `/version`. On exit, it attempts to log
+out and closes the local HTTP session. If the `server` section is omitted, the
+interactive UI still starts and can talk to the configured model, but server details in
+the startup banner and `/version` are unavailable.
 
 ### `permissions` section (optional)
 
