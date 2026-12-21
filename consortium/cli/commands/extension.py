@@ -3,6 +3,8 @@ import pathlib
 import sys
 from typing import Any, get_args
 
+from rich.text import Text
+
 from consortium.cli.commands.common import (
     CLIArgumentParser,
     add_dry_run_option,
@@ -21,7 +23,12 @@ from consortium.cli.output import (
     CLIOperationError,
     CLIUsageError,
     emit_json,
+    extension_status,
     print_error,
+    print_fields,
+    print_listing,
+    status_text,
+    supports_layout,
 )
 from consortium.server.models.extension_models import ExtensionType
 
@@ -473,20 +480,24 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
 
     command = arguments.extension_command
     if command == "list":
+        layout = supports_layout()
+        rows = []
         for extension in result:
-            state = (
-                "invalid"
-                if not extension.valid
-                else "enabled"
-                if extension.enabled
-                else "disabled"
-            )
-            print(
-                f"{extension.identifier}  {extension.extension_type or 'unknown'}  "
-                f"manifest: {state}"
-            )
+            state = extension_status(extension.enabled, extension.valid)
+            kind = extension.extension_type or "unknown"
+            if not layout:
+                print(f"{extension.identifier}  {kind}  manifest: {state}")
+                if extension.error:
+                    print(f"  {extension.error}")
+                continue
+            identifier = Text(extension.identifier)
             if extension.error:
-                print(f"  {extension.error}")
+                identifier.append(f"\n{extension.error}", style="red not bold")
+            rows.append((identifier, Text(kind), status_text(state)))
+        if layout:
+            print_listing(
+                "Extensions", ("Identifier", "Type", "Manifest"), rows, min_width=48
+            )
     elif hasattr(result, "successes"):
         for item in result.successes:
             if command in ("enable", "disable"):
@@ -511,21 +522,18 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
             print_error(message=f"{failure.identifier}: {failure.error}")
     elif command == "show":
         extension = result["extension"]
-        state = (
-            "invalid"
-            if not extension["valid"]
-            else "enabled"
-            if extension["enabled"]
-            else "disabled"
-        )
-        print(f"Identifier: {extension['identifier']}")
-        print(f"Type: {extension['extension_type'] or 'unknown'}")
-        print(f"Manifest state: {state}")
-        print(f"Entry point: {extension['entry_point'] or 'unavailable'}")
-        print(f"Location: {extension['directory']}")
-        print("Dependencies: " + (", ".join(extension["dependencies"]) or "none"))
+        state = extension_status(extension["enabled"], extension["valid"])
+        fields = {
+            "Identifier": extension["identifier"],
+            "Type": extension["extension_type"] or "unknown",
+            "Manifest state": state,
+            "Entry point": extension["entry_point"] or "unavailable",
+            "Location": str(extension["directory"]),
+            "Dependencies": ", ".join(extension["dependencies"]) or "none",
+        }
         if extension["error"]:
-            print(f"Validation error: {extension['error']}")
+            fields["Validation error"] = extension["error"]
+        print_fields(fields)
         if "metadata" in result:
             print("Metadata:")
             for key, value in result["metadata"].items():

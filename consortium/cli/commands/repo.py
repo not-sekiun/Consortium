@@ -4,6 +4,9 @@ import pathlib
 import sys
 from typing import Any
 
+from rich.filesize import decimal
+from rich.text import Text
+
 from consortium.cli.commands.common import (
     CLIArgumentParser,
     add_dry_run_option,
@@ -21,6 +24,10 @@ from consortium.cli.output import (
     CLIUsageError,
     emit_json,
     print_error,
+    print_fields,
+    print_listing,
+    status_text,
+    supports_layout,
 )
 from consortium.server.models.repository_models import RepositoryName
 
@@ -299,10 +306,10 @@ async def execute(arguments: argparse.Namespace, context: CLIContext) -> Any:
     )
 
 
-def render_result(arguments: argparse.Namespace, result: Any) -> None:
-    if arguments.repo_command == "list":
+def _print_list(repository: str | None, result: list[Any]) -> None:
+    if not supports_layout():
         for item in result:
-            if hasattr(item, "tracked_count"):
+            if repository is None:
                 print(
                     f"{item.repository}: {item.tracked_count} tracked, {item.missing_count} missing, {item.untracked_count} untracked, {item.total_size} bytes"
                 )
@@ -312,6 +319,53 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
                 )
         if not result:
             print("No repository entries.")
+        return
+
+    if repository is None:
+        print_listing(
+            "Repositories",
+            ("Repository", "Tracked", "Missing", "Untracked", "Size"),
+            [
+                (
+                    Text(item.repository),
+                    Text(str(item.tracked_count)),
+                    Text(
+                        str(item.missing_count),
+                        style="red" if item.missing_count else "dim",
+                    ),
+                    Text(
+                        str(item.untracked_count),
+                        style="yellow" if item.untracked_count else "dim",
+                    ),
+                    Text(decimal(item.total_size)),
+                )
+                for item in result
+            ],
+            numeric=("Tracked", "Missing", "Untracked", "Size"),
+            min_width=56,
+        )
+    else:
+        print_listing(
+            f"Repository / {repository}",
+            ("Name", "Status", "Size", "ID or path"),
+            [
+                (
+                    Text(item.name),
+                    status_text(item.status),
+                    Text(decimal(item.size) if item.size is not None else "-"),
+                    Text(item.resource_id or item.relative_path, style="dim"),
+                )
+                for item in result
+            ],
+            numeric=("Size",),
+            min_width=76,
+            id_column="ID or path",
+        )
+
+
+def render_result(arguments: argparse.Namespace, result: Any) -> None:
+    if arguments.repo_command == "list":
+        _print_list(arguments.repository, result)
     elif hasattr(result, "successes"):
         for item in result.successes:
             print(
@@ -328,24 +382,27 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
     elif arguments.repo_command == "open":
         print(f"Opened a copy at {result.exported_path}")
     else:
-        print(f"{result.name} ({result.status}, {result.repository})")
-        print(
-            f"{'Path' if result.relative_path is not None else 'ID'}: {result.relative_path or result.resource_id}"
-        )
-        print(f"Type: {'directory' if result.is_directory else 'file'}")
-        print(
-            f"Size: {str(result.size) + ' bytes' if result.size is not None else 'unavailable'}"
-        )
+        fields = {
+            "Path" if result.relative_path is not None else "ID": result.relative_path
+            or result.resource_id,
+            "Type": "directory" if result.is_directory else "file",
+            "Size": f"{result.size} bytes"
+            if result.size is not None
+            else "unavailable",
+        }
         if result.description:
-            print(f"Description: {result.description}")
+            fields["Description"] = result.description
         for label, value in (
             ("Created", result.datetime_created),
             ("Modified", result.datetime_modified),
             ("MD5", result.md5_checksum),
         ):
             if value is not None:
-                print(f"{label}: {value}")
+                fields[label] = str(value)
         if result.data:
             import json
 
-            print("Data: " + json.dumps(result.data))
+            fields["Data"] = json.dumps(result.data)
+        print_fields(
+            fields, title=f"{result.name} ({result.status}, {result.repository})"
+        )
