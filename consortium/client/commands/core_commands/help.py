@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Self
 
 from rich.table import Table
+from rich.text import Text
 
 from consortium.client.models.context_models import AnyContext
 from consortium.client.models.interpreter_signal_models import (
@@ -15,7 +16,10 @@ from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import (
     BaseCommand,
 )
-from consortium.client.utils.formatter_utils import format_argparse_epilog
+from consortium.client.utils.formatter_utils import (
+    format_argparse_epilog,
+    format_opsec_level_string_with_color,
+)
 from consortium.client.utils.printer_utils import console, print_error
 from consortium.client.utils.ui_utils import add_table_row
 
@@ -161,19 +165,57 @@ class HelpCommand(BaseCommand[AnyContext]):
         # If agent capability commands exist, print them in a separate section with
         # their own style
         if agent_capability_commands is not None:
+            opsec_col_width = max(
+                len("OPSEC"),
+                max(
+                    len(str(opsec.level))
+                    if (opsec := getattr(command, "opsec_level", None)) is not None
+                    else len("N/A")
+                    for command in agent_capability_commands
+                ),
+            )
+            # An extra column adds 3 characters of padding and border.
+            capability_description_col_width = max(
+                1,
+                min(
+                    max_description_length,
+                    console.width
+                    - command_col_width
+                    - opsec_col_width
+                    - padding_width
+                    - 3,
+                ),
+            )
             table = Table(
                 title="Agent Capability Commands", title_style="italic bold red"
             )
             table.add_column("Command", width=command_col_width, style="bold red")
-            table.add_column("Description", width=description_col_width)
+            table.add_column("OPSEC", width=opsec_col_width)
+            table.add_column("Description", width=capability_description_col_width)
             for command in sorted(
                 agent_capability_commands, key=lambda command: command.name
             ):
-                add_table_row(table, command.name, command.description)
+                opsec_level = getattr(command, "opsec_level", None)
+                opsec_cell = (
+                    Text.from_markup(
+                        format_opsec_level_string_with_color(
+                            level_str=str(opsec_level.level),
+                        ),
+                        emoji=False,
+                    )
+                    if opsec_level is not None
+                    else Text("N/A", style="dim white")
+                )
+                add_table_row(table, command.name, opsec_cell, command.description)
                 subcommands = subcommands_by_command.get(command.name, [])
                 if verbose and subcommands:
                     for subcommand_name, subcommand_summary in subcommands:
-                        add_table_row(table, f"- {subcommand_name}", subcommand_summary)
+                        add_table_row(
+                            table,
+                            f"- {subcommand_name}",
+                            "",
+                            subcommand_summary,
+                        )
             console.print(table, "")
 
     async def run(

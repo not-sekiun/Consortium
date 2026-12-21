@@ -99,14 +99,24 @@ async def test_get_all_agents_returns_connected_agent(admin_client, mock_agent):
 
 
 async def test_get_agent_by_id_returns_agent(admin_client, mock_agent):
-    """GET /api/agents/{agent_id} returns the agent details."""
+    """GET /api/agents/{agent_id} returns the agent details including capability OPSEC."""
     agent_id = mock_agent["agent_id"]
+    response = await admin_client.get(f"/api/agents/{agent_id}")
     validate_response(
-        test_response=await admin_client.get(f"/api/agents/{agent_id}"),
+        test_response=response,
         expected_model=AgentModel,
         expected_status_code=200,
         validator_function=lambda r: r.json()["agent_id"] == agent_id,
     )
+    capabilities = response.json()["agent_type"]["agent_capabilities"]
+    mock_cmd_opsec = capabilities["mock_cmd"]["opsec_level"]
+    assert mock_cmd_opsec["level"] == "SILENT"
+    assert mock_cmd_opsec["description"]
+    assert (
+        mock_cmd_opsec["reason"]
+        == "No-op test capability with no host or network activity."
+    )
+    assert capabilities["mock_blocking_cmd"]["opsec_level"] is None
 
 
 async def test_task_agent_returns_task_model(admin_client, mock_agent):

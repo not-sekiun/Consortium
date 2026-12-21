@@ -3,6 +3,7 @@ from datetime import datetime
 
 from consortium.framework.agents import (
     BaseAgentCapability,
+    OpSec,
 )
 from consortium.framework.options import SingleValueOption
 
@@ -29,6 +30,12 @@ class PingCapability(BaseAgentCapability):
             greater_than=0,
         ),
     }
+    opsec_level = OpSec.SILENT(
+        reason=(
+            "Exchanges lightweight ping/pong messages over the existing C2 channel "
+            "without invoking host APIs."
+        )
+    )
 
     async def on_execute(self):
         def format_latency(seconds: float) -> str:

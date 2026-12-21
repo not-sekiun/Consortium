@@ -20,6 +20,7 @@ from consortium.framework.agents.agent_message_models import (
     TaskLaunchMessageModel,
 )
 from consortium.framework.agents.agent_outcomes import Failure, Success
+from consortium.framework.agents.opsec import OpSec
 from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityFatalError,
     DuplicateAgentCapabilityOptionNameError,
@@ -113,6 +114,7 @@ class _BaseAgentCapabilityModel(BaseModel):
         | ToggleableChoicesValueOption
     ]
     mitre_attack_techniques: set[str]
+    opsec_level: OpSec | None
     validating_function: Callable[[dict[str, JsonValue]], None] | None
 
 
@@ -137,6 +139,9 @@ class BaseAgentCapability(ExtensionServicesMixin, _AgentCommunicator):
             at the class level; converted to a name-keyed dict at definition time.
         mitre_attack_techniques: MITRE ATT&CK technique IDs associated with this
             capability. Resolved to MitreAttackTechnique objects at definition time.
+        opsec_level: Optional declarative OPSEC safety classification (`OpSec`)
+            indicating the capability's expected detection footprint, or `None` if
+            not declared.
         validating_function: Optional single-argument callable that validates the full
             resolved option set before execution.
         task_launch_message: A copy of the incoming message captured by the most recent
@@ -157,6 +162,7 @@ class BaseAgentCapability(ExtensionServicesMixin, _AgentCommunicator):
         | ToggleableChoicesValueOption
     ] = None
     mitre_attack_techniques: set[str] | None = None
+    opsec_level: OpSec | None = None
     validating_function: Callable[[dict[str, JsonValue]], None] | None = None
     task_launch_message: TaskLaunchMessageModel | None = None
 
@@ -201,6 +207,7 @@ class BaseAgentCapability(ExtensionServicesMixin, _AgentCommunicator):
                 requires_admin=cls.requires_admin,
                 supported_oses=cls.supported_oses,
                 mitre_attack_techniques=cls.mitre_attack_techniques,
+                opsec_level=cls.opsec_level,
                 validating_function=cls.validating_function,
             )
         except ValidationError as exc:
@@ -281,6 +288,7 @@ class BaseAgentCapability(ExtensionServicesMixin, _AgentCommunicator):
             f"requires_admin={self.requires_admin!r}, "
             f"supported_oses={self.supported_oses!r}, "
             f"mitre_attack_techniques={self.mitre_attack_techniques!r}, "
+            f"opsec_level={self.opsec_level!r}, "
             f"options={self.options!r}, "
             f"validating_function={self.validating_function!r}"
             f")"
@@ -475,8 +483,9 @@ class BaseAgentCapability(ExtensionServicesMixin, _AgentCommunicator):
 
         Returns:
             A dictionary containing the capability name, description, authors, options
-            (with their validation schemas), MITRE ATT&CK techniques, supported OSes,
-            admin requirement flag, and any validating function documentation.
+            (with their validation schemas), MITRE ATT&CK techniques, OPSEC safety
+            classification, supported OSes, admin requirement flag, and any validating
+            function documentation.
         """
         return {
             "name": cls.name,
@@ -495,6 +504,9 @@ class BaseAgentCapability(ExtensionServicesMixin, _AgentCommunicator):
                 }
                 for technique in cls.mitre_attack_techniques
             ],
+            "opsec_level": cls.opsec_level.to_json()
+            if cls.opsec_level is not None
+            else None,
             "options": {
                 option_name: option.to_json()
                 for option_name, option in cls.options.items()

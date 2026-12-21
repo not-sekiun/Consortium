@@ -7,7 +7,10 @@ from pydantic import ValidationError
 from rich.console import Console
 from rich.markup import escape
 
-from consortium.api.models.c2_type_models import MitreAttackTechniqueModel
+from consortium.api.models.c2_type_models import (
+    MitreAttackTechniqueModel,
+    OpSecLevelModel,
+)
 
 
 def _format_validation_error_location(location: Sequence[str | int]) -> str:
@@ -197,6 +200,49 @@ def format_mitre_attack_technique(
         f"[bold yellow]{technique_id}:[/] "
         f"[bold green]{name}[/]"
     )
+
+
+def format_opsec_level_string_with_color(
+    level_str: str,
+) -> str:
+    opsec_level_to_colored_str_map = {
+        "SILENT": "[bold cyan]SILENT[/]",
+        "LOW": "[bold green]LOW[/]",
+        "MODERATE": "[bold yellow]MODERATE[/]",
+        "HIGH": "[bold red]HIGH[/]",
+        "CRITICAL": "[bold white on red]CRITICAL[/]",
+    }
+
+    return opsec_level_to_colored_str_map.get(level_str, escape(level_str))
+
+
+def format_opsec_level(
+    opsec_level: OpSecLevelModel,
+) -> str:
+    colored_level = format_opsec_level_string_with_color(
+        level_str=str(opsec_level.level),
+    )
+    if opsec_level.reason:
+        return f"{colored_level}: {escape(opsec_level.reason)}"
+    return f"{colored_level}: [dim]{escape(opsec_level.description)}[/]"
+
+
+def format_opsec_level_epilog(
+    opsec_level: OpSecLevelModel,
+) -> str:
+    colored_level = format_rich_text_as_ansi(
+        text=format_opsec_level_string_with_color(
+            level_str=str(opsec_level.level),
+        )
+    )
+    lines = [
+        "OPSEC Safety:",
+        f"  Level: {colored_level}",
+        f"  Description: {opsec_level.description}",
+    ]
+    if opsec_level.reason:
+        lines.append(f"  Reason: {opsec_level.reason}")
+    return "\n".join(lines) + "\n\n"
 
 
 def format_size_bytes_as_human_readable_str(size_bytes: int):

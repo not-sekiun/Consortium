@@ -1,4 +1,4 @@
-from consortium.framework.agents import BaseAgentCapability
+from consortium.framework.agents import BaseAgentCapability, OpSec
 from consortium.framework.options import SingleValueOption
 
 
@@ -27,3 +27,9 @@ class DelayCapability(BaseAgentCapability):
             greater_than_or_equal_to=0,
         ),
     }
+    opsec_level = OpSec.SILENT(
+        reason=(
+            "Adjusts the implant's in-memory check-in interval and jitter with no "
+            "new host or network telemetry."
+        )
+    )

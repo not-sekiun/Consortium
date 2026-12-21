@@ -1,4 +1,4 @@
-from consortium.framework.agents import BaseAgentCapability
+from consortium.framework.agents import BaseAgentCapability, OpSec
 from consortium.framework.options import SingleValueOption
 
 
@@ -28,3 +28,9 @@ class RmCapability(BaseAgentCapability):
         ),
     }
     mitre_attack_techniques = {"T1083"}
+    opsec_level = OpSec.MODERATE(
+        reason=(
+            "Deletes files or directories from disk, generating monitored "
+            "filesystem modification events."
+        )
+    )
