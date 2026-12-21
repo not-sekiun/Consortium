@@ -14,7 +14,13 @@ from unittest.mock import AsyncMock
 import pytest
 from aiohttp import ClientConnectionError
 from websockets.datastructures import Headers
-from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
+from websockets.exceptions import (
+    ConnectionClosed,
+    ConnectionClosedError,
+    ConnectionClosedOK,
+    InvalidHandshake,
+    InvalidStatus,
+)
 from websockets.frames import Close
 from websockets.http11 import Response
 
@@ -27,6 +33,8 @@ from consortium.api.exceptions import (
     RestAPIOperationError,
     RestAPIProtocolError,
     ServerWebsocketsAPIErrorResponseError,
+    WebsocketsAPIAccessRevokedError,
+    WebsocketsAPIConnectionLostError,
     WebsocketsAPIFailedToConnectError,
     WebsocketsAPIFailedToObtainTicketError,
     WebsocketsAPINotConnectedError,
@@ -519,6 +527,47 @@ async def test_receiver_failure_wakes_pending_and_future_requests(connection, fr
         )
 
 
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        # The server died or the network dropped: no close frame at all.
+        (lambda: ConnectionClosedError(None, None), WebsocketsAPIConnectionLostError),
+        (lambda: ConnectionResetError("reset"), WebsocketsAPIConnectionLostError),
+        (
+            lambda: ConnectionClosedOK(Close(1000, ""), Close(1000, ""), True),
+            WebsocketsAPIConnectionLostError,
+        ),
+        (
+            lambda: ConnectionClosedError(Close(1001, ""), Close(1001, ""), True),
+            WebsocketsAPIConnectionLostError,
+        ),
+        # What the server closes with when the session or its permission is revoked.
+        (
+            lambda: ConnectionClosedError(Close(1008, ""), Close(1008, ""), True),
+            WebsocketsAPIAccessRevokedError,
+        ),
+    ],
+)
+@pytest.mark.parametrize("phase", ["receiving", "sending"])
+async def test_a_closed_connection_reports_why_it_closed(
+    connection, failure, expected, phase
+):
+    api, socket = connection
+    cause = failure()
+    if phase == "sending":
+        socket.send = AsyncMock(side_effect=cause)
+        with pytest.raises(expected) as raised:
+            await asyncio.wait_for(api.get_all_events(), 1)
+    else:
+        socket.incoming.put_nowait(cause)
+        with pytest.raises(expected) as raised:
+            await asyncio.wait_for(api.wait_until_disconnected(), 1)
+    assert raised.value.__cause__ is cause
+    with pytest.raises(expected):
+        await asyncio.wait_for(api.wait_until_disconnected(), 1)
+    assert not api.connected and not api.running
+
+
 async def test_cancelled_exchange_closes_before_any_later_request(connection):
     api, socket = connection
     request = asyncio.create_task(api.get_all_events())
@@ -592,7 +641,7 @@ async def test_close_after_a_failure_still_reports_the_failure(connection):
     with pytest.raises(WebsocketsAPIReceiverError):
         await asyncio.wait_for(waiter, 1)
     await api.disconnect()
-    with pytest.raises(WebsocketsAPIReceiverError, match="connection lost"):
+    with pytest.raises(WebsocketsAPIConnectionLostError):
         await api.wait_until_disconnected()
 
 

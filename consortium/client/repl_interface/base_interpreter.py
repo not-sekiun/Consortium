@@ -13,7 +13,9 @@ from consortium.api.exceptions import (
     RestAPIConnectionError,
     RestAPIError,
     RestAPIOperationError,
+    WebsocketsAPIAccessRevokedError,
     WebsocketsAPIConnectionError,
+    WebsocketsAPIConnectionLostError,
 )
 from consortium.client.client_session import ClientSession
 from consortium.client.commands.resource_management_commands import (
@@ -322,7 +324,21 @@ class BaseConnectedInterpreter(_BaseInterpreter):
         except WebsocketsAPIConnectionError as exc:
             repl_task.cancel()
             await asyncio.gather(repl_task, return_exceptions=True)
-            print_error(str(exc))
+            if isinstance(exc, WebsocketsAPIAccessRevokedError):
+                print_error(
+                    "Current session access was remotely revoked. Removing current "
+                    "session and returning to disconnected interpreter..."
+                )
+            elif isinstance(exc, WebsocketsAPIConnectionLostError):
+                print_error(
+                    "Connection to server lost. Removing current session and "
+                    "returning to disconnected interpreter..."
+                )
+            else:
+                print_error(
+                    f"{exc} Removing current session and returning to disconnected "
+                    "interpreter..."
+                )
             await self._remove_failed_session()
             return ExitClientSessionSignal()
         finally:

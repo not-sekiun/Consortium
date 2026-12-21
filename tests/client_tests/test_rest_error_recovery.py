@@ -103,19 +103,26 @@ async def test_an_interpreter_that_fails_to_enter_returns_without_prompting(
     assert (client_sessions.get_all_client_sessions() == []) is (failure == "revoked")
 
 
-async def test_a_dropped_events_websocket_removes_the_session(
-    client_sessions, fake_server
+@pytest.mark.parametrize(
+    ("failure", "reported"), [("drop", "lost"), ("revoke", "revoked")]
+)
+async def test_a_closed_events_websocket_says_why_and_removes_the_session(
+    client_sessions, fake_server, capsys, failure, reported
 ):
     session = await connect_session(client_sessions)
 
     with typed_input():
         run = asyncio.create_task(_command_interpreter(session).run())
         await asyncio.sleep(0)
-        fake_server.sockets_of("operator")[0].drop()
+        getattr(fake_server.sockets_of("operator")[0], failure)()
         signal = await asyncio.wait_for(run, 5)
 
     assert isinstance(signal, ExitClientSessionSignal)
     assert client_sessions.get_all_client_sessions() == []
+    output = capsys.readouterr().out
+    assert reported in output
+    # The websockets framing detail stays out of what the operator reads.
+    assert "close frame" not in output and "1008" not in output
 
 
 def test_bottom_toolbars_reflect_connected_and_disconnected_modes():
