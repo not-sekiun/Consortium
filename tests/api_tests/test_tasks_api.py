@@ -3,6 +3,9 @@ import asyncio
 import pytest
 
 from consortium.api.models.task_models import TaskModel
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
+    BaseDatabaseError,
+)
 from tests.api_tests.utils import validate_response
 
 pytestmark = pytest.mark.anyio
@@ -17,9 +20,15 @@ async def _submit_task(admin_client, agent_id: str, command: str) -> dict:
     return response.json()
 
 
-async def _allow_task_to_complete() -> None:
-    await asyncio.sleep(0)
-    await asyncio.sleep(0)
+async def _wait_for_terminal_task(admin_client, task_id: str) -> dict:
+    for _ in range(50):
+        response = await admin_client.get(f"/api/tasks/{task_id}")
+        assert response.status_code == 200
+        payload = response.json()
+        if payload["status"]["state"] not in {"QUEUED", "RUNNING"}:
+            return payload
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"Task {task_id} did not reach a terminal state in time.")
 
 
 async def test_get_all_tasks_with_unknown_agent_filter_returns_empty_list(client):
@@ -100,7 +109,7 @@ async def test_get_all_tasks_filters_by_agent_and_status(admin_client, mock_agen
         agent_id=agent_id,
         command="mock_cmd",
     )
-    await _allow_task_to_complete()
+    await _wait_for_terminal_task(admin_client, succeeded_task["task_id"])
 
     validate_response(
         test_response=await admin_client.get("/api/tasks/all"),
@@ -216,7 +225,7 @@ async def test_delete_terminal_task_returns_204_and_removes_record(
         agent_id=mock_agent["agent_id"],
         command="mock_cmd",
     )
-    await _allow_task_to_complete()
+    await _wait_for_terminal_task(admin_client, task["task_id"])
 
     validate_response(
         test_response=await admin_client.delete(f"/api/tasks/{task['task_id']}"),
@@ -254,3 +263,41 @@ async def test_task_remains_queryable_after_owning_agent_is_deleted(
     )
 
     await admin_client.delete(f"/api/tasks/{task['task_id']}")
+
+
+async def test_task_and_agent_task_routes_return_sanitized_500_on_database_errors(
+    admin_client,
+    mock_agent,
+    services,
+    monkeypatch,
+):
+    tasks_db = services.tasks_service._tasks_database
+
+    async def _fail(*_args, **_kwargs):
+        raise BaseDatabaseError(message="sensitive SQL detail should never leak")
+
+    monkeypatch.setattr(tasks_db, "get_all_tasks", _fail)
+    monkeypatch.setattr(tasks_db, "get_task_with_event_log_page", _fail)
+    monkeypatch.setattr(tasks_db, "delete_task_by_task_id", _fail)
+    monkeypatch.setattr(tasks_db, "create_task", _fail)
+    monkeypatch.setattr(tasks_db, "error_tasks_for_agent", _fail)
+
+    task_id = "00000000-0000-4000-8000-000000000099"
+    agent_id = mock_agent["agent_id"]
+
+    for response in (
+        await admin_client.get("/api/tasks/all"),
+        await admin_client.get(f"/api/tasks/{task_id}"),
+        await admin_client.delete(f"/api/tasks/{task_id}"),
+        await admin_client.post(
+            f"/api/agents/{agent_id}/tasks",
+            json={"command": "mock_cmd", "arguments": {}},
+        ),
+        await admin_client.delete(f"/api/agents/{agent_id}"),
+    ):
+        validate_response(
+            test_response=response,
+            expected_error_code="INTERNAL_SERVER_ERROR",
+            expected_status_code=500,
+        )
+        assert "sensitive SQL detail" not in response.text

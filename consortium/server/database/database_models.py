@@ -19,7 +19,7 @@ from consortium.framework._core.event_logging.event_log_records import (
 from consortium.server.models.repository_models import RepositoryName
 from consortium.server.objects.repository_objects import RepositoryResourceRecord
 from consortium.server.objects.role_objects import Role, RoleReference
-from consortium.server.objects.task_objects import TaskErrorRecord, TaskRecord
+from consortium.server.objects.task_objects import Task, TaskErrorRecord
 from consortium.server.objects.user_account_objects import UserAccount
 
 
@@ -291,9 +291,9 @@ class TaskDBModel(Base):
         UTCDateTime, nullable=True
     )
 
-    def to_record(self) -> TaskRecord:
+    def to_domain_model(self) -> Task:
         """Returns a detached immutable snapshot of this task row."""
-        return TaskRecord(
+        return Task(
             task_id=self.task_id,
             agent_id=self.agent_id,
             command=self.command,

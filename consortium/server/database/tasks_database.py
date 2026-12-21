@@ -28,7 +28,7 @@ from consortium.server.database.sessions import BaseDatabase
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     DatabaseReferenceNotFoundError,
 )
-from consortium.server.objects.task_objects import TaskErrorRecord, TaskRecord
+from consortium.server.objects.task_objects import Task, TaskErrorRecord
 
 _PENDING_TASK_STATES = (TaskState.QUEUED, TaskState.RUNNING)
 _TERMINAL_TASK_STATES = frozenset(
@@ -41,7 +41,7 @@ DEFAULT_STARTUP_RECOVERY_ERROR_MESSAGE = "Task interrupted by server restart."
 class TaskCompletionResult:
     """Authoritative outcome of an atomic `complete_task` transition."""
 
-    task: TaskRecord
+    task: Task
     previous_state: TaskState
     entry: EventLogEntry | None = None
 
@@ -57,8 +57,8 @@ class TaskDeletionResult:
     - Both are `None`: no task with the given ID exists.
     """
 
-    deleted_task: TaskRecord | None
-    existing_task: TaskRecord | None
+    deleted_task: Task | None
+    existing_task: Task | None
 
 
 def _require_json_serializable(value: Any) -> None:
@@ -166,7 +166,7 @@ class TasksDatabase(BaseDatabase):
         arguments: Mapping[str, JsonValue],
         task_id: uuid.UUID | None = None,
         datetime_created: datetime | None = None,
-    ) -> TaskRecord:
+    ) -> Task:
         arguments_copy = copy.deepcopy(dict(arguments))
         _require_json_serializable(arguments_copy)
         created_at = _normalize_utc(
@@ -188,7 +188,7 @@ class TasksDatabase(BaseDatabase):
             )
             session.add(row)
             await session.flush()
-            return row.to_record()
+            return row.to_domain_model()
 
     async def get_task_by_task_id(
         self,
@@ -196,7 +196,7 @@ class TasksDatabase(BaseDatabase):
         *,
         agent_id: uuid.UUID | None = None,
         status: TaskState | None = None,
-    ) -> TaskRecord | None:
+    ) -> Task | None:
         statement = select(TaskDBModel).where(TaskDBModel.task_id == task_id)
         if agent_id is not None:
             statement = statement.where(TaskDBModel.agent_id == agent_id)
@@ -205,7 +205,7 @@ class TasksDatabase(BaseDatabase):
 
         async with self._session(action="get the task by ID") as session:
             row = (await session.scalars(statement)).one_or_none()
-            return row.to_record() if row is not None else None
+            return row.to_domain_model() if row is not None else None
 
     async def get_task_with_event_log_page(
         self,
@@ -216,7 +216,7 @@ class TasksDatabase(BaseDatabase):
         limit: int = 10,
         offset: int | None = None,
         include_entries: bool = True,
-    ) -> tuple[TaskRecord, EventLogPage] | None:
+    ) -> tuple[Task, EventLogPage] | None:
         statement = select(TaskDBModel).where(TaskDBModel.task_id == task_id)
         if agent_id is not None:
             statement = statement.where(TaskDBModel.agent_id == agent_id)
@@ -234,14 +234,14 @@ class TasksDatabase(BaseDatabase):
                 offset=offset,
                 include_entries=include_entries,
             )
-            return row.to_record(), page
+            return row.to_domain_model(), page
 
     async def get_all_tasks(
         self,
         *,
         agent_id: uuid.UUID | None = None,
         status: TaskState | None = None,
-    ) -> list[TaskRecord]:
+    ) -> list[Task]:
         statement = select(TaskDBModel)
         if agent_id is not None:
             statement = statement.where(TaskDBModel.agent_id == agent_id)
@@ -254,14 +254,14 @@ class TasksDatabase(BaseDatabase):
 
         async with self._session(action="get all tasks") as session:
             rows = (await session.scalars(statement)).all()
-            return [row.to_record() for row in rows]
+            return [row.to_domain_model() for row in rows]
 
     async def mark_running(
         self,
         task_id: uuid.UUID,
         *,
         datetime_started: datetime | None = None,
-    ) -> TaskRecord | None:
+    ) -> Task | None:
         started_at = _normalize_utc(
             datetime_started if datetime_started is not None else utc_now()
         )
@@ -280,7 +280,7 @@ class TasksDatabase(BaseDatabase):
                     .returning(TaskDBModel)
                 )
             ).one_or_none()
-            return row.to_record() if row is not None else None
+            return row.to_domain_model() if row is not None else None
 
     async def complete_task(
         self,
@@ -373,7 +373,7 @@ class TasksDatabase(BaseDatabase):
                 entry = entry_row.to_event_log_entry()
 
             return TaskCompletionResult(
-                task=updated_row.to_record(),
+                task=updated_row.to_domain_model(),
                 previous_state=previous_state,
                 entry=entry,
             )
@@ -387,7 +387,7 @@ class TasksDatabase(BaseDatabase):
         error_factory: Callable[[str], TaskErrorRecord] | None,
         entry_data: Mapping[str, JsonValue],
         datetime_completed: datetime | None,
-    ) -> list[TaskRecord]:
+    ) -> list[Task]:
         payload = copy.deepcopy(dict(entry_data))
         _require_json_serializable(payload)
         completed_at = _normalize_utc(
@@ -423,7 +423,7 @@ class TasksDatabase(BaseDatabase):
 
             error_updates: list[dict[str, Any]] = []
             entry_inserts: list[dict[str, Any]] = []
-            records: list[TaskRecord] = []
+            records: list[Task] = []
 
             for row in updated_rows:
                 error_record = factory(row.command)
@@ -446,7 +446,7 @@ class TasksDatabase(BaseDatabase):
                     }
                 )
                 records.append(
-                    TaskRecord(
+                    Task(
                         task_id=row.task_id,
                         agent_id=row.agent_id,
                         command=row.command,
@@ -490,7 +490,7 @@ class TasksDatabase(BaseDatabase):
         error_factory: Callable[[str], TaskErrorRecord] | None = None,
         entry_data: Mapping[str, JsonValue] | None = None,
         datetime_completed: datetime | None = None,
-    ) -> list[TaskRecord]:
+    ) -> list[Task]:
         resolved_entry_data = (
             entry_data if entry_data is not None else {"agent_id": str(agent_id)}
         )
@@ -510,7 +510,7 @@ class TasksDatabase(BaseDatabase):
         error_factory: Callable[[str], TaskErrorRecord] | None = None,
         entry_data: Mapping[str, JsonValue] | None = None,
         datetime_completed: datetime | None = None,
-    ) -> list[TaskRecord]:
+    ) -> list[Task]:
         return await self._bulk_error_pending_tasks(
             action="recover interrupted tasks",
             agent_id=None,
@@ -649,7 +649,7 @@ class TasksDatabase(BaseDatabase):
                 ).one_or_none()
                 if deleted_row is not None:
                     return TaskDeletionResult(
-                        deleted_task=deleted_row.to_record(),
+                        deleted_task=deleted_row.to_domain_model(),
                         existing_task=None,
                     )
 
@@ -658,7 +658,7 @@ class TasksDatabase(BaseDatabase):
                     return TaskDeletionResult(
                         deleted_task=None,
                         existing_task=(
-                            existing_row.to_record()
+                            existing_row.to_domain_model()
                             if existing_row is not None
                             else None
                         ),
@@ -672,6 +672,6 @@ class TasksDatabase(BaseDatabase):
             return TaskDeletionResult(
                 deleted_task=None,
                 existing_task=(
-                    existing_row.to_record() if existing_row is not None else None
+                    existing_row.to_domain_model() if existing_row is not None else None
                 ),
             )

@@ -294,23 +294,33 @@ class BaseAgentCapability(
         """System logger for reporting this capability's execution as it runs.
 
         Returns:
-            The system logger shared with the owning task.
+            The system logger bound to this capability's task execution.
         """
-        return self.task.logger
+        bound_logger = getattr(self, "_task_logger", None)
+        if bound_logger is None:
+            raise RuntimeError(
+                f"{type(self).__name__}.logger was accessed before a logger "
+                "was bound to this capability."
+            )
+        return bound_logger
 
     @property
     def event_logger(self) -> EventLogger:
         """Event logger for reporting this capability's execution as it runs.
 
-        Shared with the owning task, so events recorded here (success, failure, info,
-        warning, error, artifact, and progress updates) appear in the task's event log
-        and are surfaced to the client. Entries are also mirrored to the task's system
-        logger.
+        Writes to the owning task's event log store and mirrors entries to the task's
+        system logger.
 
         Returns:
-            The event logger shared with the owning task.
+            The event logger bound to this capability's task execution.
         """
-        return self.task.event_logger
+        bound_event_logger: EventLogger | None = getattr(self, "_event_logger", None)
+        if bound_event_logger is None:
+            raise RuntimeError(
+                f"{type(self).__name__}.event_logger was accessed before an event "
+                "logger was bound to this capability."
+            )
+        return bound_event_logger
 
     async def on_launch(
         self,

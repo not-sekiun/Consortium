@@ -3,8 +3,8 @@ import asyncio
 import pytest
 from loguru import logger
 
+from consortium.api.models.enums import TaskState
 from consortium.framework.agents.agent_outcomes import Failure, Success
-from consortium.server.objects.task_objects import TaskState
 from tests.framework_tests.agents_framework_tests.conftest import (
     AgentHarness,
     ParkedCapability,
@@ -93,11 +93,13 @@ async def test_teardown_outcome_survives_whatever_the_capability_does(
 ):
     task, _ = await harness.submit(agent, capability)
 
-    agent.error_pending_tasks(error_message="agent removed")
+    await agent.error_pending_tasks(error_message="agent removed")
     await _settle()
 
-    assert task.status.state == TaskState.ERRORED
-    assert "agent removed" in task.status.error.message
+    reloaded = await agent.get_task_by_task_id(task_id=task.task_id)
+    assert reloaded.state == TaskState.ERRORED
+    assert reloaded.error is not None
+    assert "agent removed" in reloaded.error.message
     assert harness.completions() == 0
     assert not any(
         "AssertionError" in record["message"] for record in warnings_and_errors
@@ -120,10 +122,8 @@ async def test_deleting_a_task_stops_a_capability_that_swallows_cancellation(
     await agent.delete_task_by_task_id(task_id=task.task_id)
     await _settle()
 
-    # The record is gone and the orphaned task object is left exactly as deletion found
-    # it: never transitioned, and never announced as completed.
-    assert agent.get_all_tasks() == []
-    assert task.status.state == TaskState.QUEUED
+    # The record is gone and the capability was never announced as completed.
+    assert await agent.get_all_tasks() == []
     assert harness.completions() == 0
 
 
@@ -145,10 +145,11 @@ async def test_a_completed_capability_transitions_announces_and_stays_drainable(
     harness, agent, outcome, state
 ):
     task, _ = await harness.submit(agent, _ReturningCapability, outcome=outcome)
+    completed = await harness.wait_for_terminal(task.task_id)
     await _settle()
 
-    assert task.status.state == state
-    assert task.datetime_completed is not None
+    assert completed.state == state
+    assert completed.datetime_completed is not None
     assert harness.completions() == 1
     drained = [
         message
@@ -161,11 +162,12 @@ async def test_a_completed_capability_transitions_announces_and_stays_drainable(
 # true even though the operator deleted the record immediately after.
 async def test_completion_that_lands_before_a_delete_still_announces(harness, agent):
     task, _ = await harness.submit(agent, _ReturningCapability)
+    await harness.wait_for_terminal(task.task_id)
     await _settle()
 
     await agent.delete_task_by_task_id(task_id=task.task_id)
 
-    assert agent.get_all_tasks() == []
+    assert await agent.get_all_tasks() == []
     assert harness.completions() == 1
 
 

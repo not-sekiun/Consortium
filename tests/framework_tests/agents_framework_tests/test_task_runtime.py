@@ -3,26 +3,14 @@ import uuid
 
 import pytest
 
-from consortium.api.models.enums import TaskState
 from consortium.framework.agents._task_messages_queue import (
     END_OF_STREAM,
     TaskMessagesQueue,
 )
-from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (  # noqa: E501
-    AgentCapabilityExecutionError,
-)
-from consortium.server.objects.task_objects import TaskStatus
 from consortium.server.objects.task_runtime import TaskRuntime
 from consortium.server.services.task_runtime_service import TaskRuntimeService
 
 pytestmark = pytest.mark.anyio
-
-
-def _an_error() -> AgentCapabilityExecutionError:
-    return AgentCapabilityExecutionError(
-        agent_capability_name="stub_cmd",
-        error_message="mock failure",
-    )
 
 
 def _attached_runtime(
@@ -193,28 +181,3 @@ async def test_lookups_with_a_non_uuid_are_absent_rather_than_errors():
     assert task_runtime_service.pop(task_id="not-a-uuid") is None
     assert task_runtime_service.pop_all_for_agent(agent_id="not-a-uuid") == []
     assert not task_runtime_service.has_readable_outbox_for_agent(agent_id="not-a-uuid")
-
-
-# --- TaskStatus compare and swap ---
-
-
-# The compare and swap is private, but it is the primitive every teardown race rests on,
-# and the races themselves cannot be provoked deterministically through the public
-# paths (test_task_handler_cancellation covers them behaviourally). It performs a legal
-# transition and declines one from a terminal state, so losing a race to a concurrently
-# running handler is an ordinary outcome: a second teardown loses, and a reader holding a
-# launch it dequeued before teardown cannot drag the task back to RUNNING. The raising
-# form stays loud for callers that provably own the task.
-def test_try_transitions_perform_legal_moves_and_decline_lost_races():
-    status = TaskStatus()
-
-    assert status._try_transition_to_running() is True
-    assert status._try_transition_to_errored(error=_an_error()) is True
-    assert status.state == TaskState.ERRORED
-    assert status.error is not None
-
-    assert status._try_transition_to_running() is False
-    assert status._try_transition_to_errored(error=_an_error()) is False
-    assert status.state == TaskState.ERRORED
-    with pytest.raises(AssertionError):
-        status._transition_to_succeeded()

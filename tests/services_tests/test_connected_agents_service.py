@@ -54,6 +54,7 @@ def listener_id():
 def agents_service():
     service = MagicMock()
     for name in (
+        "deregister_agent_by_agent_id",
         "get_next_task_message_by_task_id",
         "get_next_task_message_sequential",
         "get_next_task_message_any",
@@ -73,6 +74,7 @@ def service(listener_id, agents_service):
 
 def _agent(listener_id):
     agent = MagicMock(agent_id=uuid.uuid4())
+    agent.get_running_task_by_task_id = AsyncMock()
     agent.connected_listener = (
         None if listener_id is None else SimpleNamespace(listener_id=listener_id)
     )

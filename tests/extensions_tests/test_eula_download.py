@@ -1,4 +1,3 @@
-import asyncio
 import pathlib
 import shutil
 import zlib
@@ -6,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from consortium.api.models.enums import TaskState
 from consortium.extensions.agents.consortium.eula.python.agent_source.agent import (
     download_capability,
 )
@@ -16,9 +16,11 @@ from consortium.framework.agents.agent_message_models import (
     Payload,
     TaskOutputMessageModel,
 )
-from consortium.server.objects.task_objects import TaskState
 from tests.extension_services_helpers import make_extension_services
-from tests.framework_tests.agents_framework_tests.conftest import AgentHarness
+from tests.framework_tests.agents_framework_tests.conftest import (
+    AgentHarness,
+    running_harness,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -47,8 +49,8 @@ class _Artifacts:
 class _Download:
     """Runs the server's side of a download with the messages of an agent."""
 
-    def __init__(self, tmp_path: pathlib.Path) -> None:
-        self.harness = AgentHarness()
+    def __init__(self, harness: AgentHarness, tmp_path: pathlib.Path) -> None:
+        self.harness = harness
         self.artifacts = _Artifacts(directory=tmp_path)
         self.harness.agent_handler._services = make_extension_services(
             artifacts_service=self.artifacts
@@ -57,36 +59,42 @@ class _Download:
         self.agent = self.harness.register_agent()
 
     async def run(self, agent_side, **arguments):
-        task = await self.agent.submit_task(command="download", arguments=arguments)
-        launch = await self.agent.get_next_task_message_by_task_id(
-            task_id=task.task_id, timeout=5
+        agent_id = self.agent.agent_id
+        agents_service = self.harness.agents_service
+        task = await agents_service.task_agent_by_agent_id(
+            agent_id=agent_id, command="download", arguments=arguments
+        )
+        launch = await agents_service.get_next_task_message_by_task_id(
+            agent_id=agent_id, task_id=task.task_id, timeout=5
         )
         for item in agent_side(launch.arguments):
-            if task.status.state != TaskState.RUNNING:
+            task = await self.harness.tasks_service.get_task_by_task_id(
+                task_id=task.task_id
+            )
+            if task.state != TaskState.RUNNING:
                 break
             if len(item) == 2:
                 data, payload = item
                 success, message = True, ""
             else:
                 success, message, data, payload = item
-            await self.agent.dispatch_task_output_message(
+            await agents_service.dispatch_task_output_message(
+                agent_id=agent_id,
                 task_output_message=TaskOutputMessageModel(
                     task_id=task.task_id,
                     success=success,
                     message=message,
                     data=data,
                     payload=None if payload is None else Payload.from_bytes(payload),
-                )
+                ),
             )
-        async with asyncio.timeout(5):
-            while task.status.state == TaskState.RUNNING:
-                await asyncio.sleep(0.01)
-        return task
+        return await self.harness.wait_for_terminal(task_id=task.task_id)
 
 
 @pytest.fixture
 async def download(tmp_path):
-    return _Download(tmp_path=tmp_path)
+    async with running_harness(tmp_path=tmp_path) as harness:
+        yield _Download(harness=harness, tmp_path=tmp_path)
 
 
 # The messages the bundled Python agent sends for a download.
@@ -129,7 +137,7 @@ async def test_a_directory_arrives_with_its_subdirectories(
         _python_agent, source=str(docs), recursive=True, chunk_size=1000
     )
 
-    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert task.state == TaskState.SUCCEEDED, task.error
     assert download.artifacts.name == "docs"
     assert _tree(download.artifacts.path) == _tree(docs)
 
@@ -144,7 +152,7 @@ async def test_a_file_arrives_under_its_own_name(download, tmp_path, compression
         _python_agent, source=str(source), compression_level=compression_level
     )
 
-    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert task.state == TaskState.SUCCEEDED, task.error
     assert download.artifacts.name == "notes.txt"
     assert download.artifacts.path.read_bytes() == b"notes"
 
@@ -177,7 +185,7 @@ async def test_an_agent_cannot_write_outside_the_download(
         source="docs",
     )
 
-    assert task.status.state == TaskState.FAILED
+    assert task.state == TaskState.FAILED
     assert _tree(outside) == {"server.py": b"original"}
     assert not download.artifacts.path.exists()
 
@@ -192,7 +200,7 @@ async def test_the_name_of_a_download_does_not_choose_where_it_is_written(downlo
         source="docs",
     )
 
-    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert task.state == TaskState.SUCCEEDED, task.error
     # Not the parent of the directory the download was written to.
     assert _tree(download.artifacts.path) == {"notes.txt": b""}
 
@@ -208,7 +216,7 @@ async def test_a_chunk_cannot_expand_beyond_the_chunk_size(download):
         chunk_size=1000,
     )
 
-    assert task.status.state == TaskState.FAILED
+    assert task.state == TaskState.FAILED
     assert not download.artifacts.path.exists()
 
 
@@ -221,7 +229,7 @@ async def test_directory_with_trailing_slash_preserves_directory_name(
 
     task = await download.run(_python_agent, source=f"{docs}/", recursive=True)
 
-    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert task.state == TaskState.SUCCEEDED, task.error
     assert download.artifacts.name == "docs"
     assert _tree(download.artifacts.path) == {"a.txt": b"hello"}
 
@@ -261,7 +269,7 @@ async def test_agent_aborts_cleanly_on_unreadable_file_without_trailing_messages
     assert all(msg[2].get("type") != "end_of_transfer" for msg in messages)
 
     task = await download.run(lambda arguments: messages, source=str(docs))
-    assert task.status.state == TaskState.FAILED
+    assert task.state == TaskState.FAILED
     assert not download.artifacts.path.exists()
 
 
@@ -279,7 +287,7 @@ async def test_growing_file_or_negative_size_does_not_crash_progress(
         source="growing.log",
     )
 
-    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert task.state == TaskState.SUCCEEDED, task.error
     assert download.artifacts.path.read_bytes() == b"0123456789"
 
 
@@ -320,7 +328,7 @@ async def test_growing_file_or_negative_size_does_not_crash_progress(
 async def test_malformed_agent_download_messages_fail_cleanly(download, messages):
     task = await download.run(lambda arguments: messages, source="docs")
 
-    assert task.status.state == TaskState.FAILED
+    assert task.state == TaskState.FAILED
     assert not download.artifacts.path.exists()
 
 
@@ -336,7 +344,7 @@ async def test_nested_file_creates_missing_parent_directories(download):
         source="docs",
     )
 
-    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert task.state == TaskState.SUCCEEDED, task.error
     assert _tree(download.artifacts.path) == {
         "nested": None,
         "nested/deep": None,
@@ -354,7 +362,7 @@ async def test_non_recursive_directory_download_skips_subdirectories(
 
     task = await download.run(_python_agent, source=str(docs), recursive=False)
 
-    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert task.state == TaskState.SUCCEEDED, task.error
     assert _tree(download.artifacts.path) == {"top.txt": b"top"}
 
 
@@ -375,7 +383,7 @@ async def test_ignore_empty_dirs_skips_direct_and_nested_empty_directories(
         ignore_empty_dirs=True,
     )
 
-    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert task.state == TaskState.SUCCEEDED, task.error
     assert _tree(download.artifacts.path) == {
         "top.txt": b"top",
         "populated": None,
@@ -396,6 +404,6 @@ async def test_name_option_overrides_downloaded_artifact_display_name(
         name="custom-label.txt",
     )
 
-    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert task.state == TaskState.SUCCEEDED, task.error
     assert download.artifacts.name == "custom-label.txt"
     assert download.artifacts.path.read_bytes() == b"hello"

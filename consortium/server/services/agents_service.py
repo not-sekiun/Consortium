@@ -197,7 +197,7 @@ class AgentsService:
         return agent
 
     @log_and_propagate_error_on_service_method
-    def deregister_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
+    async def deregister_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
         """Removes a registered agent from the service and emits an `AGENT_DEREGISTERED` event.
 
         Args:
@@ -207,11 +207,16 @@ class AgentsService:
             AgentNotFoundError: If no agent with the given ID is registered.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        self._tasks_service._error_pending_tasks_for_agent(
+        # Synchronously mark the agent removed and remove it from the live registry
+        # before any await so a racing submit_task sees `_removed` and cannot attach a
+        # new handler or runtime.
+        agent._removed = True
+        del self._agents[str(agent.agent_id)]
+
+        await self._tasks_service._error_pending_tasks_for_agent(
             agent=agent,
             error_message="The owning agent deregistered before this task completed.",
         )
-        del self._agents[str(agent.agent_id)]
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
@@ -238,14 +243,19 @@ class AgentsService:
             AgentNotFoundError: If no agent with the given ID is registered.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        self._tasks_service._error_pending_tasks_for_agent(
+        # Synchronously mark the agent removed and remove it from the live registry
+        # before any await so a racing submit_task sees `_removed` and cannot attach a
+        # new handler or runtime.
+        agent._removed = True
+        del self._agents[str(agent.agent_id)]
+
+        await self._tasks_service._error_pending_tasks_for_agent(
             agent=agent,
             error_message=(
                 "The owning agent was deleted by an operator before this task "
                 "completed."
             ),
         )
-        del self._agents[str(agent.agent_id)]
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(

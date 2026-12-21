@@ -422,7 +422,7 @@ async def test_a_listener_can_end_by_itself(provider, listener, run_id, result, 
 
 
 async def test_an_agent_registers_and_exchanges_a_task(
-    provider, agents, listener, run_id
+    provider, server_services, agents, listener, run_id
 ):
     agent_id = await provider.register_agent(
         run_id, hostname="WS-1", remote_ip="203.0.113.7", endpoint="203.0.113.7"
@@ -471,10 +471,13 @@ async def test_an_agent_registers_and_exchanges_a_task(
         payload=pb2.AgentPayload(filename="out.txt", content_type="text/plain"),
     )
     assert agent.datetime_last_checked_in > checked_in_before_submit
+    tasks_service = server_services.tasks_service
     async with asyncio.timeout(5):
-        while task.status.state is not TaskState.SUCCEEDED:
+        while task.state is not TaskState.SUCCEEDED:
             await asyncio.sleep(0.01)
-    log = json.dumps(await task.event_logger.to_json())
+            task = await tasks_service.get_task_by_task_id(task_id=task.task_id)
+    page = await tasks_service.read_event_log_page(task_id=task.task_id)
+    log = json.dumps(page.to_json())
     expected_digest = hashlib.sha256(TASK_PAYLOAD).hexdigest()
     for value in ("done", str(LARGE_INTEGER), expected_digest, "out.txt", "text/plain"):
         assert value in log
@@ -513,7 +516,9 @@ async def test_a_registration_that_is_not_valid_is_refused(
     assert agents.get_all_agents() == []
 
 
-async def test_task_output_that_is_not_valid_is_refused(provider, agents, run_id):
+async def test_task_output_that_is_not_valid_is_refused(
+    provider, server_services, agents, run_id
+):
     agent_id = await provider.register_agent(run_id)
     task = await agents.task_agent_by_agent_id(
         agent_id=agent_id, command="ping", arguments={}
@@ -541,7 +546,8 @@ async def test_task_output_that_is_not_valid_is_refused(provider, agents, run_id
         ),
         grpc.StatusCode.RESOURCE_EXHAUSTED,
     )
-    assert task.status.state is TaskState.RUNNING
+    task = await server_services.tasks_service.get_task_by_task_id(task_id=task.task_id)
+    assert task.state is TaskState.RUNNING
 
     await submit(run_id, agent_id, output)
 
