@@ -33,6 +33,7 @@ from consortium.server.server_dependencies import (
     authenticate_websocket_connection,
     get_current_user,
     requires,
+    requires_any,
 )
 from consortium.server.services.websocket_tickets_service import (
     TICKET_TIME_TO_LIVE_SECONDS,
@@ -77,10 +78,16 @@ _channel_not_found_error = api_excs.ChannelNotFoundError.from_consortium_excepti
 # reloads and reconnect attempts spend from the budget.
 # Either websocket permission admits a caller: a ticket authenticates one handshake to any
 # websocket route, and each route checks its own permission again at the handshake.
-# `requires` checks a single permission and stacking two would demand both, hence the
-# explicit check in the route body.
 @router.post(
     "/ticket",
+    dependencies=[
+        requires_any(
+            user_permissions=(
+                UserPermissions.USE_EVENTS_WEBSOCKET,
+                UserPermissions.USE_CHANNELS_WEBSOCKET,
+            )
+        )
+    ],
     responses={
         200: {"model": WebsocketTicketModel},
         429: {"model": TooManyRequestsError().to_pydantic_model()},
@@ -100,16 +107,6 @@ async def issue_websocket_ticket(
     user: Annotated[User, Depends(get_current_user)],
     services: Services,
 ) -> WebsocketTicketModel:
-    if not any(
-        services.authorization_service.has_permission(
-            role_id=user.role.role_id, permission=permission
-        )
-        for permission in (
-            UserPermissions.USE_EVENTS_WEBSOCKET,
-            UserPermissions.USE_CHANNELS_WEBSOCKET,
-        )
-    ):
-        raise ForbiddenError
     # The ticket is bound to the ID of the caller's own session, read off the `User` that
     # the authentication dependency resolved. The handshake path redeems the ticket back
     # into this ID and resolves it through `users_service.get_user_by_user_id`, so the

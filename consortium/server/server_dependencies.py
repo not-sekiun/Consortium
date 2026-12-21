@@ -105,23 +105,33 @@ def get_current_user(
     return services.users_service.get_user_by_access_token(access_token)
 
 
+# Admits the request if the caller's role holds any one of the given permissions. Each
+# dependency is checked independently, so stacking several `requires` on a route demands
+# all of them, while one `requires_any` demands at least one.
 class AuthorizeUserRequest:
-    def __init__(self, user_permission: UserPermissions):
-        self._user_permission = user_permission
+    def __init__(self, user_permissions: tuple[UserPermissions, ...]):
+        self._user_permissions = user_permissions
 
     def __call__(
         self,
         user: Annotated[User, Depends(get_current_user)],
         services: Services,
     ) -> None:
-        if not services.authorization_service.has_permission(
-            role_id=user.role.role_id, permission=self._user_permission
+        if not any(
+            services.authorization_service.has_permission(
+                role_id=user.role.role_id, permission=user_permission
+            )
+            for user_permission in self._user_permissions
         ):
             raise ForbiddenError
 
 
 def requires(user_permission: UserPermissions) -> params.Depends:
-    return Depends(AuthorizeUserRequest(user_permission=user_permission))
+    return Depends(AuthorizeUserRequest(user_permissions=(user_permission,)))
+
+
+def requires_any(user_permissions: tuple[UserPermissions, ...]) -> params.Depends:
+    return Depends(AuthorizeUserRequest(user_permissions=user_permissions))
 
 
 # A websocket route cannot use `get_current_user`/`AuthorizeUserRequest` above: those read
