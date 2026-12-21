@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
@@ -317,44 +318,14 @@ class TasksService:
         for queue in queues:
             await queue.shutdown(immediate=True)
 
-    @log_and_propagate_error_on_service_method
-    async def delete_task_by_task_id(self, task_id: str | uuid.UUID) -> None:
-        """Deletes a task that is not RUNNING and tears down its runtime state.
-
-        Args:
-            task_id: The ID of the task to delete.
-
-        Raises:
-            TaskNotFoundError: If no task with the given ID exists.
-            TaskNotDeletableError: If the task is currently RUNNING.
-            TasksDatabaseError: If deleting the task in the database fails.
-        """
-        parsed_task_id = _parse_uuid(value=task_id)
-        if parsed_task_id is None:
-            raise TaskNotFoundError(task_id=normalize_uuid(value=task_id))
-
-        try:
-            deletion = await self._tasks_database.delete_task_by_task_id(
-                task_id=parsed_task_id
-            )
-        except BaseDatabaseError as exc:
-            raise TasksDatabaseError(
-                operation="delete the task",
-                underlying_error=exc.message,
-            ) from exc
-
-        if deletion.deleted_task is None:
-            if deletion.existing_task is not None:
-                raise TaskNotDeletableError(
-                    task_str=str(deletion.existing_task),
-                    state=deletion.existing_task.state,
-                )
-            raise TaskNotFoundError(task_id=str(parsed_task_id))
-
-        deleted_task = deletion.deleted_task
-        # Pop and detach runtime synchronously immediately after the commit so a
-        # subsequent cancellation while awaiting queue shutdown cannot leave a
-        # dangling handler or skip TASK_DELETED.
+    async def _finalize_task_deletion(
+        self,
+        *,
+        parsed_task_id: uuid.UUID,
+        deleted_task: Task,
+    ) -> None:
+        # Pop and detach runtime synchronously before any await so a subsequent
+        # cancellation cannot leave a dangling handler or skip TASK_DELETED.
         runtime = self._task_runtime_service.pop(task_id=parsed_task_id)
         queues = runtime.detach() if runtime is not None else []
 
@@ -371,6 +342,64 @@ class TasksService:
 
         if queues:
             await self._shutdown_queues(queues=queues)
+
+    @log_and_propagate_error_on_service_method
+    async def delete_task_by_task_id(self, task_id: str | uuid.UUID) -> None:
+        """Deletes a task that is not RUNNING and tears down its runtime state.
+
+        Args:
+            task_id: The ID of the task to delete.
+
+        Raises:
+            TaskNotFoundError: If no task with the given ID exists.
+            TaskNotDeletableError: If the task is currently RUNNING.
+            TasksDatabaseError: If deleting the task in the database fails.
+        """
+        parsed_task_id = _parse_uuid(value=task_id)
+        if parsed_task_id is None:
+            raise TaskNotFoundError(task_id=normalize_uuid(value=task_id))
+
+        # Run the SQL DELETE in a shielded task so that if the caller is cancelled
+        # while SQLAlchemy is finishing its shielded commit, we still observe the
+        # committed deletion and run runtime teardown + TASK_DELETED in the background.
+        delete_task = asyncio.create_task(
+            self._tasks_database.delete_task_by_task_id(task_id=parsed_task_id)
+        )
+        try:
+            deletion = await asyncio.shield(delete_task)
+        except asyncio.CancelledError:
+
+            async def _reconcile_cancelled_delete() -> None:
+                try:
+                    committed = await delete_task
+                except BaseException:
+                    return
+                if committed.deleted_task is not None:
+                    await self._finalize_task_deletion(
+                        parsed_task_id=parsed_task_id,
+                        deleted_task=committed.deleted_task,
+                    )
+
+            run_async_background_task(coroutine=_reconcile_cancelled_delete())
+            raise
+        except BaseDatabaseError as exc:
+            raise TasksDatabaseError(
+                operation="delete the task",
+                underlying_error=exc.message,
+            ) from exc
+
+        if deletion.deleted_task is None:
+            if deletion.existing_task is not None:
+                raise TaskNotDeletableError(
+                    task_str=str(deletion.existing_task),
+                    state=deletion.existing_task.state,
+                )
+            raise TaskNotFoundError(task_id=str(parsed_task_id))
+
+        await self._finalize_task_deletion(
+            parsed_task_id=parsed_task_id,
+            deleted_task=deletion.deleted_task,
+        )
 
     async def find_task(
         self,

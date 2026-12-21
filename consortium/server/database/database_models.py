@@ -193,6 +193,21 @@ class TaskErrorJSON(TypeDecorator[TaskErrorRecord]):
     impl = JSON(none_as_null=True)
     cache_ok = True
 
+    def result_processor(self, dialect: Dialect, coltype: Any):
+        super_proc = super().result_processor(dialect, coltype)
+
+        def _process(value: Any) -> Any:
+            try:
+                return super_proc(value) if super_proc is not None else value
+            except SQLAlchemyError:
+                raise
+            except Exception as exc:
+                raise SQLAlchemyError(
+                    "Stored task error JSON could not be decoded."
+                ) from exc
+
+        return _process
+
     def process_bind_param(
         self, value: TaskErrorRecord | None, dialect: Dialect
     ) -> dict[str, Any] | None:
@@ -210,6 +225,10 @@ class TaskErrorJSON(TypeDecorator[TaskErrorRecord]):
                 raise TypeError(
                     f"Expected JSON object for task error, got {type(value).__name__}."
                 )
+            code = value["code"]
+            message = value["message"]
+            if not isinstance(code, str) or not isinstance(message, str):
+                raise TypeError("Task error 'code' and 'message' must be strings.")
             detail = value.get("detail")
             if detail is not None and not isinstance(detail, dict):
                 raise TypeError(
@@ -217,11 +236,11 @@ class TaskErrorJSON(TypeDecorator[TaskErrorRecord]):
                     f"got {type(detail).__name__}."
                 )
             return TaskErrorRecord(
-                code=value["code"],
-                message=value["message"],
+                code=code,
+                message=message,
                 detail=copy.deepcopy(detail) if detail is not None else None,
             )
-        except (KeyError, TypeError, ValueError) as exc:
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
             raise SQLAlchemyError(
                 "Stored task error JSON does not match the expected schema."
             ) from exc
@@ -232,6 +251,21 @@ class CurrentProgressJSON(TypeDecorator[CurrentProgress]):
 
     impl = JSON(none_as_null=True)
     cache_ok = True
+
+    def result_processor(self, dialect: Dialect, coltype: Any):
+        super_proc = super().result_processor(dialect, coltype)
+
+        def _process(value: Any) -> Any:
+            try:
+                return super_proc(value) if super_proc is not None else value
+            except SQLAlchemyError:
+                raise
+            except Exception as exc:
+                raise SQLAlchemyError(
+                    "Stored task progress JSON could not be decoded."
+                ) from exc
+
+        return _process
 
     def process_bind_param(
         self, value: CurrentProgress | None, dialect: Dialect
@@ -258,11 +292,22 @@ class CurrentProgressJSON(TypeDecorator[CurrentProgress]):
                     "Expected JSON object for task progress, "
                     f"got {type(value).__name__}."
                 )
-            reported = datetime.fromisoformat(value["datetime_reported"])
+            raw_reported = value["datetime_reported"]
+            if not isinstance(raw_reported, str):
+                raise TypeError("Task progress 'datetime_reported' must be a string.")
+            reported = datetime.fromisoformat(raw_reported)
             if reported.tzinfo is None:
                 reported = reported.replace(tzinfo=UTC)
             else:
                 reported = reported.astimezone(UTC)
+            percent_complete = value["percent_complete"]
+            if isinstance(percent_complete, bool) or not isinstance(
+                percent_complete, (int, float)
+            ):
+                raise TypeError("Task progress 'percent_complete' must be a number.")
+            message = value["message"]
+            if message is not None and not isinstance(message, str):
+                raise TypeError("Task progress 'message' must be a string or null.")
             data = value["data"]
             if not isinstance(data, dict):
                 raise TypeError(
@@ -270,12 +315,12 @@ class CurrentProgressJSON(TypeDecorator[CurrentProgress]):
                     f"got {type(data).__name__}."
                 )
             return CurrentProgress(
-                percent_complete=value["percent_complete"],
-                message=value["message"],
+                percent_complete=percent_complete,
+                message=message,
                 data=copy.deepcopy(data),
                 datetime_reported=reported,
             )
-        except (KeyError, TypeError, ValueError) as exc:
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
             raise SQLAlchemyError(
                 "Stored task progress JSON does not match the expected schema."
             ) from exc

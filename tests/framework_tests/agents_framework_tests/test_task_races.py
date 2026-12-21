@@ -325,5 +325,79 @@ async def test_escaped_database_error_in_handler_does_not_leak_sql_params_in_log
 
         assert captured
         assert not any(secret_marker in line for line in captured)
+
+        # Also cover ExceptionGroup wrapping a TasksDatabaseError chain.
+        captured.clear()
+
+        class _GroupedDbEscapingCapability(ParkedCapability):
+            name = "grouped_db_escape"
+
+            async def execute(self, task_launch_message: TaskLaunchMessageModel):
+                self.started.set()
+                raw_stmt_error = StatementError(
+                    message="db fail",
+                    statement="INSERT INTO task_event_log_entries VALUES (?)",
+                    params={"data": secret_marker},
+                    orig=RuntimeError("boom"),
+                )
+                db_err = BaseDatabaseError(message="Failed to write entry.")
+                db_err.__cause__ = raw_stmt_error
+                svc_err = TasksDatabaseError(
+                    operation="append a task event log entry",
+                    underlying_error=db_err.message,
+                )
+                svc_err.__cause__ = db_err
+                raise ExceptionGroup("grouped failures", [svc_err])
+
+        await harness.submit(agent, _GroupedDbEscapingCapability)
+        for _ in range(15):
+            await asyncio.sleep(0)
+
+        assert captured
+        assert not any(secret_marker in line for line in captured)
     finally:
         logger.remove(sink_id)
+
+
+async def test_cancelled_delete_after_commit_still_tears_down_runtime_and_emits_event(
+    harness: AgentHarness,
+    agent,
+    monkeypatch,
+):
+    from consortium.api.models.enums import EventType
+
+    task, capability = await harness.submit(agent)
+    original_delete = harness.tasks_database.delete_task_by_task_id
+    committed = asyncio.Event()
+    release_delete = asyncio.Event()
+
+    async def _slow_returning_delete(task_id):
+        result = await original_delete(task_id=task_id)
+        committed.set()
+        await release_delete.wait()
+        return result
+
+    monkeypatch.setattr(
+        harness.tasks_database, "delete_task_by_task_id", _slow_returning_delete
+    )
+
+    delete_caller = asyncio.create_task(
+        harness.tasks_service.delete_task_by_task_id(task_id=task.task_id)
+    )
+    await asyncio.wait_for(committed.wait(), timeout=2)
+
+    # Cancel caller after DB commit succeeded but before delete_task_by_task_id returned.
+    delete_caller.cancel()
+    release_delete.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await delete_caller
+
+    for _ in range(50):
+        if len(harness.events.events_of_type(EventType.TASK_DELETED)) == 1:
+            break
+        await asyncio.sleep(0.01)
+
+    assert len(harness.events.events_of_type(EventType.TASK_DELETED)) == 1
+    assert harness.task_runtime_service.get_task_runtime(task_id=task.task_id) is None
+    assert await capability.outbox.get(timeout=0) is END_OF_STREAM
