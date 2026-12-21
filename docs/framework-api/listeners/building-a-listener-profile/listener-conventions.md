@@ -51,7 +51,7 @@ The three [protocol obligations](listener-protocol.md) are fulfilled through
 | `drain_task_messages_sequential(agent_id)`                                     | async gen  | Yield task messages one outbox at a time                                 |
 | `drain_task_messages_any(agent_id)`                                            | async gen  | Yield muxed messages from all task outboxes                              |
 | `dispatch_task_output_message(agent_id, task_id, success, message, data, payload)` | async   | Route a result into its task-specific inbox; auto check-in               |
-| `deregister_agent_by_agent_id(agent_id)`                                        | sync       | Remove the agent from the framework entirely                             |
+| `deregister_agent_by_agent_id(agent_id)`                                        | async      | Remove the agent from the framework entirely                             |
 | `check_in_agent_by_agent_id(agent_id)`                                          | sync       | Record a manual check-in without reading or submitting task messages     |
 | `get_all_agents()`                                                              | sync       | All agents connected to this listener                                    |
 | `get_agent_by_agent_id(agent_id)`                                               | sync       | Look up a single agent; validates it belongs to this listener            |

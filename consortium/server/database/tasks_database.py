@@ -142,6 +142,19 @@ async def _read_page_for_task_row(
         )
     ).all()
 
+    if not entry_rows:
+        # Sequences are contiguous 0..last_sequence, so an empty result for an
+        # in-range slice indicates the task was deleted between the header SELECT
+        # and the entries SELECT. Re-verify the header row directly in SQL (bypassing
+        # the ORM identity map) rather than returning total_count > 0 with no entries.
+        still_present = await session.scalar(
+            select(TaskDBModel.task_id).where(TaskDBModel.task_id == task_row.task_id)
+        )
+        if still_present is None:
+            raise DatabaseReferenceNotFoundError(
+                message=f"No task has the ID '{task_row.task_id}'."
+            )
+
     return EventLogPage(
         current_progress=current_progress,
         total_count=total_count,
@@ -227,14 +240,18 @@ class TasksDatabase(BaseDatabase):
             row = (await session.scalars(statement)).one_or_none()
             if row is None:
                 return None
-            page = await _read_page_for_task_row(
-                session=session,
-                task_row=row,
-                limit=limit,
-                offset=offset,
-                include_entries=include_entries,
-            )
-            return row.to_domain_model(), page
+            task_snapshot = row.to_domain_model()
+            try:
+                page = await _read_page_for_task_row(
+                    session=session,
+                    task_row=row,
+                    limit=limit,
+                    offset=offset,
+                    include_entries=include_entries,
+                )
+            except DatabaseReferenceNotFoundError:
+                return None
+            return task_snapshot, page
 
     async def get_all_tasks(
         self,
@@ -309,8 +326,18 @@ class TasksDatabase(BaseDatabase):
                 "entry_message and entry_data require event_type to be provided."
             )
 
-        if error is not None and error.detail is not None:
-            _require_json_serializable(error.detail)
+        error_snapshot: TaskErrorRecord | None = None
+        if error is not None:
+            detail_copy = (
+                copy.deepcopy(error.detail) if error.detail is not None else None
+            )
+            if detail_copy is not None:
+                _require_json_serializable(detail_copy)
+            error_snapshot = TaskErrorRecord(
+                code=error.code,
+                message=error.message,
+                detail=detail_copy,
+            )
 
         entry_payload: dict[str, JsonValue] | None = None
         if event_type is not None:
@@ -330,7 +357,7 @@ class TasksDatabase(BaseDatabase):
 
         update_values: dict[str, Any] = {
             "state": state,
-            "error": error,
+            "error": error_snapshot,
             "datetime_completed": completed_at,
         }
         if event_type is not None:

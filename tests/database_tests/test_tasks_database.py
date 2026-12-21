@@ -980,3 +980,141 @@ async def test_sqlalchemy_errors_wrap_as_base_database_error():
         await db.read_event_log_page(task_id)
     with pytest.raises(BaseDatabaseError):
         await db.delete_task_by_task_id(task_id)
+
+
+async def test_complete_task_snapshots_error_detail_before_await(
+    database: TasksDatabase,
+    monkeypatch,
+):
+    task = await database.create_task(
+        agent_id=uuid.uuid4(), command="snap", arguments={}
+    )
+    shared_detail: dict[str, JsonValue] = {"value": "original"}
+    error = TaskErrorRecord(
+        code="ERR",
+        message="failed",
+        detail=shared_detail,
+    )
+
+    entered_tx = asyncio.Event()
+    resume_tx = asyncio.Event()
+    original_begin = database._session_factory.begin
+
+    class _PausingBegin:
+        def __init__(self) -> None:
+            self._inner = original_begin()
+
+        async def __aenter__(self):
+            session = await self._inner.__aenter__()
+            entered_tx.set()
+            await resume_tx.wait()
+            return session
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return await self._inner.__aexit__(exc_type, exc, tb)
+
+    monkeypatch.setattr(database._session_factory, "begin", lambda: _PausingBegin())
+
+    complete_future = asyncio.create_task(
+        database.complete_task(
+            task.task_id,
+            state=TaskState.FAILED,
+            error=error,
+            event_type=EventLogEntryType.FAILURE,
+            entry_message="failed",
+            entry_data=shared_detail,
+        )
+    )
+    await entered_tx.wait()
+    shared_detail["value"] = "mutated"
+    resume_tx.set()
+
+    result = await complete_future
+    assert result is not None
+    assert result.task.error is not None
+    assert result.task.error.detail == {"value": "original"}
+    assert result.entry is not None
+    assert result.entry.data == {"value": "original"}
+
+
+async def test_corrupt_task_json_columns_translate_to_base_database_error(
+    engine: AsyncEngine,
+    database: TasksDatabase,
+):
+    task_progress = await database.create_task(
+        agent_id=uuid.uuid4(), command="bad_progress", arguments={}
+    )
+    task_error = await database.create_task(
+        agent_id=uuid.uuid4(), command="bad_error", arguments={}
+    )
+
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE tasks SET current_progress = '{}' WHERE task_id = :id"),
+            {"id": task_progress.task_id.hex},
+        )
+        await conn.execute(
+            text("UPDATE tasks SET error = '{}' WHERE task_id = :id"),
+            {"id": task_error.task_id.hex},
+        )
+
+    with pytest.raises(BaseDatabaseError):
+        await database.get_task_by_task_id(task_progress.task_id)
+    with pytest.raises(BaseDatabaseError):
+        await database.get_task_by_task_id(task_error.task_id)
+    with pytest.raises(BaseDatabaseError):
+        await database.get_all_tasks()
+
+
+async def test_read_event_log_page_detects_delete_between_header_and_entries(
+    engine: AsyncEngine,
+    database: TasksDatabase,
+):
+    task = await database.create_task(
+        agent_id=uuid.uuid4(), command="vanish", arguments={}
+    )
+    await database.append_event_log_entry(
+        task.task_id, event_type=EventLogEntryType.INFO, message="only entry"
+    )
+
+    # Simulate a concurrent deletion landing between header SELECT and entries SELECT
+    # by deleting the entries and header directly once the entries query starts.
+    original_begin = database._session_factory.begin
+
+    class _DeletingAfterHeaderSession:
+        def __init__(self, inner: AsyncSession) -> None:
+            self._inner = inner
+            self._deleted = False
+
+        async def get(self, *args, **kwargs):
+            return await self._inner.get(*args, **kwargs)
+
+        async def scalar(self, *args, **kwargs):
+            return await self._inner.scalar(*args, **kwargs)
+
+        async def scalars(self, statement, *args, **kwargs):
+            result = await self._inner.scalars(statement, *args, **kwargs)
+            if not self._deleted and "task_event_log_entries" not in str(statement):
+                self._deleted = True
+                async with engine.begin() as conn:
+                    await conn.execute(
+                        text("DELETE FROM tasks WHERE task_id = :id"),
+                        {"id": task.task_id.hex},
+                    )
+            return result
+
+    class _WrappingBegin:
+        def __init__(self) -> None:
+            self._ctx = original_begin()
+
+        async def __aenter__(self):
+            return _DeletingAfterHeaderSession(await self._ctx.__aenter__())
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return await self._ctx.__aexit__(exc_type, exc, tb)
+
+    wrapped_db = TasksDatabase(
+        session_factory=Mock(begin=lambda: _WrappingBegin()),
+    )
+
+    assert await wrapped_db.get_task_with_event_log_page(task.task_id) is None
