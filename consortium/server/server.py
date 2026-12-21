@@ -407,6 +407,10 @@ class Server:
         await self._services.database_service.start()
         await self._services.authorization_service.load_roles()
         await self._prepare_user_accounts()
+        # Recover any tasks left QUEUED or RUNNING by a previous server lifetime
+        # before extensions load or clients connect, since their owning agents and
+        # in-memory runtimes no longer exist.
+        await self._services.tasks_service.recover_interrupted_tasks()
 
         # Report container networking misconfigurations up front. The server would
         # otherwise start, pass its health check, and be silently unreachable from
