@@ -3,14 +3,23 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any, Self
 
-from sqlalchemy import JSON, DateTime, Dialect, Enum, ForeignKey, String
+from sqlalchemy import JSON, DateTime, Dialect, Enum, ForeignKey, String, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
 
-from consortium.api.models.enums import UserPermissions
+from consortium.api.models.enums import (
+    EventLogEntryType,
+    TaskState,
+    UserPermissions,
+)
+from consortium.framework._core.event_logging.event_log_records import (
+    CurrentProgress,
+    EventLogEntry,
+)
 from consortium.server.models.repository_models import RepositoryName
 from consortium.server.objects.repository_objects import RepositoryResourceRecord
 from consortium.server.objects.role_objects import Role, RoleReference
+from consortium.server.objects.task_objects import TaskErrorRecord, TaskRecord
 from consortium.server.objects.user_account_objects import UserAccount
 
 
@@ -174,4 +183,178 @@ class UserAccountDBModel(Base):
             username=self.username,
             password_hash=self.password_hash,
             role=self.role.to_domain_reference(),
+        )
+
+
+class TaskErrorJSON(TypeDecorator[TaskErrorRecord]):
+    """Stores a `TaskErrorRecord` as a nullable JSON object (`SQL NULL` for None)."""
+
+    impl = JSON(none_as_null=True)
+    cache_ok = True
+
+    def process_bind_param(
+        self, value: TaskErrorRecord | None, dialect: Dialect
+    ) -> dict[str, Any] | None:
+        if value is None:
+            return None
+        return value.to_json()
+
+    def process_result_value(
+        self, value: dict[str, Any] | None, dialect: Dialect
+    ) -> TaskErrorRecord | None:
+        if value is None:
+            return None
+        detail = value.get("detail")
+        return TaskErrorRecord(
+            code=value["code"],
+            message=value["message"],
+            detail=copy.deepcopy(detail) if detail is not None else None,
+        )
+
+
+class CurrentProgressJSON(TypeDecorator[CurrentProgress]):
+    """Stores a `CurrentProgress` snapshot as a nullable JSON object (`SQL NULL` for None)."""
+
+    impl = JSON(none_as_null=True)
+    cache_ok = True
+
+    def process_bind_param(
+        self, value: CurrentProgress | None, dialect: Dialect
+    ) -> dict[str, Any] | None:
+        if value is None:
+            return None
+        if value.datetime_reported.tzinfo is None:
+            raise ValueError("Progress datetimes must be timezone-aware.")
+        return {
+            "percent_complete": value.percent_complete,
+            "message": value.message,
+            "data": copy.deepcopy(value.data),
+            "datetime_reported": value.datetime_reported.astimezone(UTC).isoformat(),
+        }
+
+    def process_result_value(
+        self, value: dict[str, Any] | None, dialect: Dialect
+    ) -> CurrentProgress | None:
+        if value is None:
+            return None
+        reported = datetime.fromisoformat(value["datetime_reported"])
+        if reported.tzinfo is None:
+            reported = reported.replace(tzinfo=UTC)
+        else:
+            reported = reported.astimezone(UTC)
+        return CurrentProgress(
+            percent_complete=value["percent_complete"],
+            message=value["message"],
+            data=copy.deepcopy(value["data"]),
+            datetime_reported=reported,
+        )
+
+
+class TaskDBModel(Base):
+    """Persisted record for an agent task and its event-log header state.
+
+    `last_sequence` starts at -1 so `total_count` is `last_sequence + 1` and every
+    entry append can increment `last_sequence` under the parent row lock without
+    scanning `task_event_log_entries`.
+
+    `datetime_started` is set atomically when transitioning `QUEUED -> RUNNING` and
+    never modified afterward, so for any pending task `datetime_started is None`
+    identifies `QUEUED` and `datetime_started is not None` identifies `RUNNING`.
+    """
+
+    __tablename__ = "tasks"
+
+    task_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    # Agents are not persisted in SQL, so `agent_id` is indexed without a foreign key.
+    agent_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    command: Mapped[str]
+    arguments: Mapped[dict[str, Any]] = mapped_column(JSON)
+    state: Mapped[TaskState] = mapped_column(
+        Enum(
+            TaskState,
+            native_enum=False,
+            validate_strings=True,
+            values_callable=lambda members: [member.value for member in members],
+        ),
+        index=True,
+    )
+    error: Mapped[TaskErrorRecord | None] = mapped_column(TaskErrorJSON, nullable=True)
+    current_progress: Mapped[CurrentProgress | None] = mapped_column(
+        CurrentProgressJSON, nullable=True
+    )
+    last_sequence: Mapped[int] = mapped_column(default=-1, server_default=text("-1"))
+    datetime_created: Mapped[datetime]
+    datetime_started: Mapped[datetime | None] = mapped_column(
+        UTCDateTime, nullable=True
+    )
+    datetime_completed: Mapped[datetime | None] = mapped_column(
+        UTCDateTime, nullable=True
+    )
+
+    def to_record(self) -> TaskRecord:
+        """Returns a detached immutable snapshot of this task row."""
+        return TaskRecord(
+            task_id=self.task_id,
+            agent_id=self.agent_id,
+            command=self.command,
+            arguments=copy.deepcopy(self.arguments),
+            state=self.state,
+            error=(
+                TaskErrorRecord(
+                    code=self.error.code,
+                    message=self.error.message,
+                    detail=copy.deepcopy(self.error.detail)
+                    if self.error.detail is not None
+                    else None,
+                )
+                if self.error is not None
+                else None
+            ),
+            current_progress=(
+                CurrentProgress(
+                    percent_complete=self.current_progress.percent_complete,
+                    message=self.current_progress.message,
+                    data=copy.deepcopy(self.current_progress.data),
+                    datetime_reported=self.current_progress.datetime_reported,
+                )
+                if self.current_progress is not None
+                else None
+            ),
+            total_count=self.last_sequence + 1,
+            datetime_created=self.datetime_created,
+            datetime_started=self.datetime_started,
+            datetime_completed=self.datetime_completed,
+        )
+
+
+class TaskEventLogEntryDBModel(Base):
+    """A single persisted event log entry belonging to a task."""
+
+    __tablename__ = "task_event_log_entries"
+
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(TaskDBModel.task_id, ondelete="CASCADE"),
+        primary_key=True,
+    )
+    sequence: Mapped[int] = mapped_column(primary_key=True)
+    event_type: Mapped[EventLogEntryType] = mapped_column(
+        Enum(
+            EventLogEntryType,
+            native_enum=False,
+            validate_strings=True,
+            values_callable=lambda members: [member.value for member in members],
+        )
+    )
+    message: Mapped[str | None] = mapped_column(nullable=True)
+    data: Mapped[dict[str, Any]] = mapped_column(JSON)
+    datetime_reported: Mapped[datetime]
+
+    def to_event_log_entry(self) -> EventLogEntry:
+        """Returns a detached snapshot of this event log entry."""
+        return EventLogEntry(
+            sequence=self.sequence,
+            event_type=self.event_type,
+            message=self.message,
+            data=copy.deepcopy(self.data),
+            datetime_reported=self.datetime_reported,
         )
