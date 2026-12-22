@@ -5,10 +5,16 @@ LangGraph interface for interacting with an LLM alongside a Consortium server. I
 both an interactive terminal UI and a one-shot CLI mode for single prompts, and connects
 to the Consortium server through `consortium.api`.
 
-!!! note
-    The harness is actively being developed and currently ships with an interactive shell,
-    model backend loading, workspace file and shell tools, connections to several
-    Consortium servers at once, and tools that read from them.
+!!! warning "Prototype — read-only on Consortium servers"
+    The agentic harness is currently a **prototype** under active development: its
+    commands, configuration, and tool surface may change without notice.
+
+    Right now, all Consortium server tools exposed to the agent are **read-only**—the
+    agent can connect to servers and inspect server info, listeners, generators,
+    payloads, artifacts, assets, agents, and tasks, but cannot yet task agents, manage
+    listeners or generators, upload or download repository resources, or modify server
+    state. Local workspace file tools and the shell tool can still modify files and run
+    commands locally, subject to your permission settings.
 
 ## Installing backend dependencies
 
