@@ -1274,3 +1274,89 @@ def test_shell_job_manager_listeners_stop_all_and_clear_finished(tmp_path, works
             await jobs.close()
 
     asyncio.run(_run())
+
+
+def test_shell_job_manager_stop_all_missing_log_prune_notify_and_orphan_retry(
+    tmp_path, workspace, monkeypatch
+):
+    """M4, M6, M7, L1, L2 regressions for ShellJobManager."""
+    long_cmd = _python(workspace, "import time; time.sleep(60)", name="long_m4.py")
+    fast_cmd = _python(workspace, "print('ok')", name="fast_m7.py")
+
+    async def _run() -> None:
+        # 1. M7: get_output releasing last reader with max_retained_finished=0 notifies listeners.
+        jobs0 = ShellJobManager(max_retained_finished=0)
+        observed_counts: list[tuple[int, int]] = []
+        jobs0.add_listener(lambda: observed_counts.append(jobs0.job_counts()))
+        run_shell0, _ = build_shell_tools(
+            root=workspace, timeout_seconds=30, jobs=jobs0
+        )
+        try:
+            j = json.loads(
+                await run_shell0.ainvoke({"command": fast_cmd, "background": True})
+            )
+            await jobs0.get_output(j["job_id"], wait_seconds=10.0)
+            assert jobs0.list_jobs() == []
+            assert observed_counts[-1] == (0, 0)
+        finally:
+            await jobs0.close()
+
+        # 2. M4 + M6 + L2: stop_all succeeds even if log file is missing; job_counts does zero stat calls.
+        jobs = ShellJobManager()
+        run_shell, _ = build_shell_tools(root=workspace, timeout_seconds=30, jobs=jobs)
+        try:
+            j1 = json.loads(
+                await run_shell.ainvoke({"command": long_cmd, "background": True})
+            )
+            internal_job = jobs._jobs[j1["job_id"]]
+            # M6: even if status flips to "stopped" before done is set, job_counts stays active.
+            internal_job.status = "stopped"
+            assert jobs.job_counts() == (1, 0)
+            internal_job.status = "running"
+
+            # L2: job_counts never calls _file_size.
+            stat_calls = 0
+            orig_file_size = shell_tool._file_size
+
+            def _counting_file_size(path: Path) -> int:
+                nonlocal stat_calls
+                stat_calls += 1
+                return orig_file_size(path)
+
+            monkeypatch.setattr(shell_tool, "_file_size", _counting_file_size)
+            assert jobs.job_counts() == (1, 0)
+            assert stat_calls == 0
+            monkeypatch.setattr(shell_tool, "_file_size", orig_file_size)
+
+            # M4: delete log file (or point to non-existent file) and call stop_all.
+            internal_job.log_path = workspace / "nonexistent-log.log"
+            stopped = await jobs.stop_all()
+            assert [s["job_id"] for s in stopped] == [j1["job_id"]]
+            assert jobs.job_counts() == (0, 1)
+
+            # L1: failed unlink during clear_finished is tracked in orphaned_logs and retried.
+            orphan = workspace / "orphan.log"
+            orphan.write_text("data", encoding="utf-8")
+            internal_job.log_path = orphan
+            real_unlink = Path.unlink
+            fail_once = True
+
+            def _flaky_unlink(self: Path, missing_ok: bool = False) -> None:
+                nonlocal fail_once
+                if self == orphan and fail_once:
+                    fail_once = False
+                    raise PermissionError("locked")
+                real_unlink(self, missing_ok=missing_ok)
+
+            monkeypatch.setattr(Path, "unlink", _flaky_unlink)
+            assert jobs.clear_finished() == 1
+            assert orphan in jobs._state.orphaned_logs
+            assert orphan.exists()
+            # Subsequent clear_finished retries and removes the orphaned log.
+            assert jobs.clear_finished() == 0
+            assert orphan not in jobs._state.orphaned_logs
+            assert not orphan.exists()
+        finally:
+            await jobs.close()
+
+    asyncio.run(_run())

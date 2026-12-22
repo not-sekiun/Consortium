@@ -2003,3 +2003,92 @@ async def test_jobs_command_completions_and_unavailable_states(tmp_path: Path) -
         assert set(_completions(ui, "/jobs output ")) == {j1["job_id"]}
     finally:
         await jobs.close()
+
+
+async def test_jobs_manage_rejects_extra_args_and_handles_narrow_and_dumb_terminals(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from prompt_toolkit.formatted_text import fragment_list_to_text
+
+    from consortium.harness.tools.shell_tool import ShellJobManager, _find_shell
+    from consortium.harness.ui.jobs_view import handle_jobs_command
+    from consortium.harness.ui.terminal import ASCII_SYMBOLS
+
+    _, shell = _find_shell()
+    jobs = ShellJobManager()
+    fast_cmd = _shell_py(
+        tmp_path,
+        "unicode_job",
+        "print('hello\\u2028world\\r日本語テスト' + 'x' * 50, flush=True)\n",
+    )
+    j1 = await jobs.start(command=fast_cmd, root=tmp_path, shell=shell)
+    await jobs.get_output(j1["job_id"], wait_seconds=10.0)
+
+    try:
+        # M5 regression: interactive `clear job-1` must error and NOT clear finished jobs.
+        emitted: list[str] = []
+        errors: list[str] = []
+        answers = iter(["clear job-1", "refresh extra", "quit extra", "q"])
+
+        async def _fake_ask(message: str, **kwargs: Any) -> str:
+            return next(answers)
+
+        await handle_jobs_command(
+            "manage",
+            manager=jobs,
+            symbols=ASCII_SYMBOLS,
+            columns=lambda: 80,
+            emit=lambda frags: emitted.append(fragment_list_to_text(frags)),
+            error=errors.append,
+            ask=_fake_ask,
+            notify_state_changed=lambda: None,
+        )
+        assert len(errors) == 3
+        assert any("takes no arguments" in e for e in errors)
+        # Job must still exist because `clear job-1` was rejected!
+        assert [j["job_id"] for j in jobs.list_jobs()] == [j1["job_id"]]
+
+        # L3 + splitlines regression: render at 20, 40, 80, 120 columns cleanly and
+        # keep U+2028 / CR escaped inline instead of splitting fake lines.
+        for width in (20, 40, 80, 120):
+            lines: list[str] = []
+            await handle_jobs_command(
+                f"output {j1['job_id']}",
+                manager=jobs,
+                symbols=ASCII_SYMBOLS,
+                columns=lambda w=width: w,
+                emit=lambda frags, target=lines: target.append(
+                    fragment_list_to_text(frags)
+                ),
+                error=errors.append,
+                ask=_fake_ask,
+                notify_state_changed=lambda: None,
+            )
+            combined = "\n".join(lines)
+            assert "\\u2028" in combined
+            assert "\\r" in combined
+            assert "\u2028" not in combined
+
+        # TERM=dumb regression: /jobs and /jobs manage work cleanly on dumb terminals.
+        monkeypatch.setenv("TERM", "dumb")
+
+        class _DumbJobsEngine(_Engine):
+            @property
+            def shell_jobs(self) -> ShellJobManager:
+                return jobs
+
+            async def close(self) -> None:
+                await jobs.close()
+
+        ui_dumb = _ui(_config(tmp_path, _LLM), engine_factory=_DumbJobsEngine)
+        dumb_inputs = iter(["/jobs\n", "/jobs manage\n", "c\n", "q\n", "/exit\n", ""])
+        monkeypatch.setattr("sys.stdin.readline", lambda: next(dumb_inputs, ""))
+        dumb_out = io.StringIO()
+        with create_app_session(output=PlainTextOutput(dumb_out)):
+            await asyncio.wait_for(ui_dumb.run(), 10)
+        text = dumb_out.getvalue()
+        assert j1["job_id"] in text
+        assert "Cleared 1 finished background job." in text
+    finally:
+        await jobs.close()

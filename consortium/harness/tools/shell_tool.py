@@ -176,6 +176,7 @@ class _CleanupState:
 
     handles: dict[str, _KillHandle] = field(default_factory=dict)
     temp_dir: Path | None = None
+    orphaned_logs: set[Path] = field(default_factory=set)
 
 
 def _kill_handle(handle: _KillHandle) -> None:
@@ -196,6 +197,10 @@ def _cleanup_state_sync(state: _CleanupState) -> None:
     for handle in list(state.handles.values()):
         _kill_handle(handle)
     state.handles.clear()
+    for log_path in list(state.orphaned_logs):
+        with contextlib.suppress(OSError):
+            log_path.unlink(missing_ok=True)
+            state.orphaned_logs.discard(log_path)
     temp_dir, state.temp_dir = state.temp_dir, None
     if temp_dir is not None:
         # On Windows, `TerminateJobObject` is asynchronous and children can hold log
@@ -248,6 +253,21 @@ class ShellJobManager:
     def running_count(self) -> int:
         return self._running_count()
 
+    def job_counts(self) -> tuple[int, int]:
+        """Return `(active_count, done_count)` without touching the filesystem.
+
+        A job counts as active until its monitor sets `job.done`, matching the
+        lifecycle boundary used by `clear_finished()` and `_prune_finished()`.
+        """
+        active = 0
+        done = 0
+        for job in self._jobs.values():
+            if job.done.is_set():
+                done += 1
+            else:
+                active += 1
+        return active, done
+
     def add_listener(self, listener: Callable[[], None]) -> None:
         """Register a callback invoked when background jobs start, finish, or clear."""
         self._listeners.add(listener)
@@ -262,7 +282,7 @@ class ShellJobManager:
                 listener()
 
     def _running_count(self) -> int:
-        return sum(1 for job in self._jobs.values() if job.status == "running")
+        return sum(1 for job in self._jobs.values() if not job.done.is_set())
 
     def _ensure_temp_dir(self) -> Path:
         if self._state.temp_dir is None:
@@ -423,37 +443,21 @@ class ShellJobManager:
                     await asyncio.wait_for(job.done.wait(), timeout=wait_seconds)
 
             output_info = _read_log_file(
-                job.log_path, offset=offset, is_running=job.status == "running"
+                job.log_path, offset=offset, is_running=not job.done.is_set()
             )
             return {**self._summary(job), **output_info}
         finally:
             job.active_readers -= 1
-            self._prune_finished()
+            if self._prune_finished() > 0:
+                self._notify_listeners()
 
     async def stop(self, job_id: str) -> dict[str, Any]:
         job = self._require_job(job_id)
         job.active_readers += 1
         try:
-            if job.status == "running":
-                job.status = "stopped"
-                job.stop_reason = "Stopped by request."
-                _kill_job_tree(job)
-                try:
-                    await asyncio.wait_for(job.done.wait(), timeout=_STOP_WAIT_SECONDS)
-                except TimeoutError:
-                    if job.monitor_task is not None and not job.monitor_task.done():
-                        job.monitor_task.cancel()
-                        current = asyncio.current_task()
-                        try:
-                            await job.monitor_task
-                        except asyncio.CancelledError:
-                            if current is not None and current.cancelling():
-                                raise
-                        except OSError:
-                            pass
-                    job.done.set()
+            await self._terminate_job(job)
             output_info = _read_log_file(
-                job.log_path, offset=None, is_running=job.status == "running"
+                job.log_path, offset=None, is_running=not job.done.is_set()
             )
             return {**self._summary(job), **output_info}
         finally:
@@ -462,18 +466,64 @@ class ShellJobManager:
             self._notify_listeners()
 
     async def stop_all(self) -> list[dict[str, Any]]:
-        """Stop all currently running background shell jobs."""
-        running_ids = [
-            job.job_id for job in self._jobs.values() if job.status == "running"
-        ]
-        if not running_ids:
+        """Stop all currently active background shell jobs without reading logs."""
+        active_jobs = [job for job in self._jobs.values() if not job.done.is_set()]
+        if not active_jobs:
             return []
-        return list(
-            await asyncio.gather(*(self.stop(job_id) for job_id in running_ids))
-        )
+        # Pin every snapshotted job synchronously before the first `await` so none
+        # can be pruned or cleared while termination coroutines are scheduled.
+        for job in active_jobs:
+            job.active_readers += 1
+
+        async def _stop_one(job: _ShellJob) -> dict[str, Any]:
+            try:
+                await self._terminate_job(job)
+                return self._summary(job)
+            finally:
+                job.active_readers -= 1
+
+        try:
+            results = await asyncio.gather(
+                *(_stop_one(job) for job in active_jobs), return_exceptions=True
+            )
+        finally:
+            self._prune_finished()
+            self._notify_listeners()
+
+        summaries: list[dict[str, Any]] = []
+        for job, result in zip(active_jobs, results, strict=True):
+            if isinstance(result, BaseException):
+                if isinstance(result, asyncio.CancelledError):
+                    raise result
+                summaries.append(self._summary(job))
+            else:
+                summaries.append(result)
+        return summaries
+
+    async def _terminate_job(self, job: _ShellJob) -> None:
+        if not job.done.is_set():
+            if job.status == "running":
+                job.status = "stopped"
+                job.stop_reason = "Stopped by request."
+            _kill_job_tree(job)
+            try:
+                await asyncio.wait_for(job.done.wait(), timeout=_STOP_WAIT_SECONDS)
+            except TimeoutError:
+                if job.monitor_task is not None and not job.monitor_task.done():
+                    job.monitor_task.cancel()
+                    current = asyncio.current_task()
+                    try:
+                        await job.monitor_task
+                    except asyncio.CancelledError:
+                        if current is not None and current.cancelling():
+                            raise
+                    except OSError:
+                        pass
+                job.done.set()
 
     def clear_finished(self) -> int:
         """Remove finished jobs without active readers and delete their logs."""
+        self._retry_orphaned_logs()
         removable = [
             job
             for job in self._jobs.values()
@@ -482,8 +532,7 @@ class ShellJobManager:
         for job in removable:
             self._jobs.pop(job.job_id, None)
             self._state.handles.pop(job.job_id, None)
-            with contextlib.suppress(OSError):
-                job.log_path.unlink(missing_ok=True)
+            self._unlink_log(job.log_path)
         if removable:
             self._notify_listeners()
         return len(removable)
@@ -521,14 +570,33 @@ class ShellJobManager:
     async def _cleanup_files_async(self) -> None:
         self._jobs.clear()
         self._state.handles.clear()
+        self._retry_orphaned_logs()
         temp_dir = self._state.temp_dir
         if temp_dir is not None:
             removed = await _rmtree_with_retry_async(temp_dir)
             if removed:
                 self._state.temp_dir = None
+                self._state.orphaned_logs.clear()
                 self._finalizer.detach()
         else:
             self._finalizer.detach()
+
+    def _unlink_log(self, log_path: Path) -> bool:
+        try:
+            log_path.unlink(missing_ok=True)
+        except OSError:
+            self._state.orphaned_logs.add(log_path)
+            return False
+        self._state.orphaned_logs.discard(log_path)
+        return True
+
+    def _retry_orphaned_logs(self) -> None:
+        for log_path in list(self._state.orphaned_logs):
+            try:
+                log_path.unlink(missing_ok=True)
+            except OSError:
+                continue
+            self._state.orphaned_logs.discard(log_path)
 
     def _require_job(self, job_id: str) -> _ShellJob:
         job = self._jobs.get(job_id)
@@ -539,7 +607,8 @@ class ShellJobManager:
             )
         return job
 
-    def _prune_finished(self) -> None:
+    def _prune_finished(self) -> int:
+        self._retry_orphaned_logs()
         finished = sorted(
             (
                 job
@@ -551,11 +620,12 @@ class ShellJobManager:
             key=lambda job: job.ended_order,
         )
         excess = len(finished) - self._max_retained_finished
-        for old in finished[: max(0, excess)]:
+        to_remove = finished[: max(0, excess)]
+        for old in to_remove:
             self._jobs.pop(old.job_id, None)
             self._state.handles.pop(old.job_id, None)
-            with contextlib.suppress(OSError):
-                old.log_path.unlink(missing_ok=True)
+            self._unlink_log(old.log_path)
+        return len(to_remove)
 
     @staticmethod
     def _summary(job: _ShellJob) -> dict[str, Any]:
