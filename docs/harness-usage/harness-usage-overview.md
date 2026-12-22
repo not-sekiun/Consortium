@@ -216,7 +216,9 @@ Each rule has:
 | Field  | Description |
 |--------|-------------|
 | `tool` | A tool name, or a pattern of names such as `mcp_*`. |
-| `when` | Optional. Tests on the call's arguments, keyed by argument name; all must match. An argument the model leaves out is tested at its default value. Each test is one of `eq` (`1` does not match `true`), `in` (a list), `prefix`, `regex` or `glob` (see below). Without `when`, the rule matches every call to the tool. |
+| `when` | Optional. Tests on the call's arguments, keyed by argument name; all must match. An argument the model leaves out is tested at its default value. Each test is one of `eq` (`1` does not match `true`), `in` (a list), `prefix`, `regex` or `glob` (see below). Without `when`, `opsec`, or `mitre`, the rule matches every call to the tool. |
+| `opsec` | Optional (`task_agent` only). Filters by the target capability's OPSEC safety level (`SILENT`, `LOW`, `MODERATE`, `HIGH`, `CRITICAL`): `level`, `in`, `min_level`, `max_level`, and/or `untagged` (`true`/`false`). |
+| `mitre` | Optional (`task_agent` only). Filters by the target capability's MITRE ATT&CK tags: `techniques` (parent IDs such as `T1059` also match sub-techniques such as `T1059.001`), `tactics` (slugs such as `discovery`, `credential-access`, `impact`), and/or `untagged` (`true`/`false`). |
 | `risk` | `safe`, `risky` or `forbidden`. |
 
 How the tests read a value:
@@ -242,6 +244,18 @@ Some limits keep the rules from weakening the checks by accident:
   forbids it.
 - A `safe` rule for `run_shell` that does not include `background: { eq: false }` also
   matches `background: true`, which removes the foreground command timeout.
+- For `task_agent` rules using `opsec` or `mitre`:
+  - Capability metadata is resolved from the connected server before approval and before
+    execution (including after a reviewer edits arguments), and the capability's OPSEC
+    level and MITRE technique IDs are shown in the approval prompt and audit log.
+  - On `risk: safe` rules, `mitre.techniques` and `mitre.tactics` require **every**
+    tagged technique (and tactic) on the capability to match so dual-tagged capabilities
+    cannot slip through, and untagged capabilities never match `opsec` level bounds. On
+    `risk: risky` or `risk: forbidden` rules, **any** matching technique or tactic
+    triggers the rule.
+  - Lookups fail closed: if the capability is unknown on the target agent or metadata
+    cannot be fetched from the server, `safe` rules do not match while `risky` and
+    `forbidden` OPSEC/MITRE rules still enforce their risk level.
 - A rule naming a tool that does not exist, or arguments that none of its tools has,
   stops the harness at startup. A pattern may match no tool, for tools that are not
   loaded yet.

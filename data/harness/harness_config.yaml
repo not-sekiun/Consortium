@@ -48,6 +48,22 @@ permissions:
   #     when:
   #       server: { eq: local }
   #     risk: safe
+  #   - tool: task_agent
+  #     opsec:
+  #       min_level: high
+  #     risk: forbidden
+  #   - tool: task_agent
+  #     mitre:
+  #       techniques: [T1003, T1055]
+  #     risk: forbidden
+  #   - tool: task_agent
+  #     when:
+  #       server: { eq: local }
+  #     opsec:
+  #       max_level: low
+  #     mitre:
+  #       tactics: [discovery]
+  #     risk: safe
   # Every call that runs or is refused, and every answer at the review prompt, is
   # logged as one JSON line in <folder>/audit-<date>.jsonl. The folder is relative to
   # this file's folder; null turns the log off.

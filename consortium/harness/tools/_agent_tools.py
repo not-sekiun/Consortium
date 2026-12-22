@@ -20,7 +20,11 @@ from consortium.api.models.event_models import EventMessageModel
 from consortium.api.models.task_models import TaskModel
 from consortium.api.rest import RestAPI
 from consortium.harness.exceptions import HarnessError
-from consortium.harness.permissions.policy import Classification, Risk
+from consortium.harness.permissions.capability import (
+    CapabilityLookupStatus,
+    CapabilityResolver,
+)
+from consortium.harness.permissions.policy import Classification, Classifier, Risk
 from consortium.harness.permissions.tagging import risk
 from consortium.harness.servers import Servers
 from consortium.harness.tools._consortium_helpers import (
@@ -49,20 +53,35 @@ _TERMINAL_TASK_STATES = frozenset(
 )
 
 
-def _classify_task_agent(args: Mapping[str, Any]) -> Classification:
-    raw_id = args.get("agent_id")
-    if not is_valid_uuid(raw_id):
-        return Classification(Risk.FORBIDDEN, "'agent_id' must be a valid UUID.")
-    command = args.get("command")
-    if not isinstance(command, str) or not command.strip():
-        return Classification(Risk.FORBIDDEN, "'command' must be a non-empty string.")
-    server = args.get("server")
-    server_name = server if isinstance(server, str) else None
-    return Classification(
-        Risk.RISKY,
-        f"It queues capability {command!r} on agent '{raw_id}'"
-        f"{server_phrase(server_name)}.",
-    )
+def _build_classify_task_agent(
+    capability_resolver: CapabilityResolver | None = None,
+) -> Classifier:
+    def _classify_task_agent(args: Mapping[str, Any]) -> Classification:
+        raw_id = args.get("agent_id")
+        if not is_valid_uuid(raw_id):
+            return Classification(Risk.FORBIDDEN, "'agent_id' must be a valid UUID.")
+        command = args.get("command")
+        if not isinstance(command, str) or not command.strip():
+            return Classification(
+                Risk.FORBIDDEN, "'command' must be a non-empty string."
+            )
+        server = args.get("server")
+        server_name = server if isinstance(server, str) else None
+        metadata_suffix = ""
+        if capability_resolver is not None and server_name:
+            lookup = capability_resolver.lookup_cached(server_name, raw_id, command)
+            if (
+                lookup.status is CapabilityLookupStatus.FOUND
+                and lookup.metadata is not None
+            ):
+                metadata_suffix = f" ({lookup.metadata.format_summary()})"
+        return Classification(
+            Risk.RISKY,
+            f"It queues capability {command!r} on agent '{raw_id}'"
+            f"{server_phrase(server_name)}{metadata_suffix}.",
+        )
+
+    return _classify_task_agent
 
 
 async def _wait_via_events(
@@ -192,7 +211,11 @@ async def _wait_via_events(
         stream.remove_listener(_on_event)
 
 
-def build_agent_tools(servers: Servers) -> list[BaseTool]:
+def build_agent_tools(
+    servers: Servers,
+    *,
+    capability_resolver: CapabilityResolver | None = None,
+) -> list[BaseTool]:
     """Return tools for inspecting, managing, and tasking agents and their tasks."""
 
     @risk(Risk.SAFE)
@@ -202,6 +225,9 @@ def build_agent_tools(servers: Servers) -> list[BaseTool]:
 
         async def _op(rest_api: RestAPI) -> list[dict[str, Any]]:
             agents = await rest_api.get_all_agents()
+            if capability_resolver is not None:
+                for agent in agents:
+                    capability_resolver.prime_from_agent(server=server, agent=agent)
             return [summarize_agent(agent=agent) for agent in agents]
 
         return await run_api(servers=servers, server=server, operation=_op)
@@ -219,6 +245,8 @@ def build_agent_tools(servers: Servers) -> list[BaseTool]:
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
             agent = await rest_api.get_agent_by_agent_id(agent_id=agent_id)
+            if capability_resolver is not None:
+                capability_resolver.prime_from_agent(server=server, agent=agent)
             return agent.model_dump(mode="json")
 
         return await run_api(
@@ -349,7 +377,7 @@ def build_agent_tools(servers: Servers) -> list[BaseTool]:
             uuids={"task_id": task_id},
         )
 
-    @risk(_classify_task_agent)
+    @risk(_build_classify_task_agent(capability_resolver))
     @tool
     async def task_agent(
         server: ServerArgument,
