@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import itertools
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -37,6 +38,7 @@ _CLOSE_TOTAL_TIMEOUT_SECONDS = 4.5
 # Hold strong references to detached cleanup tasks until they complete so asyncio
 # cannot garbage-collect them mid-flight or log unretrieved exceptions.
 _BACKGROUND_CLEANUP_TASKS: set[asyncio.Task[Any]] = set()
+_SESSION_IDS = itertools.count(1)
 
 
 type TaskEventListener = Callable[[EventMessageModel], None]
@@ -179,11 +181,17 @@ class ServerSession:
         )
         self._events_stream: TaskEventsStream | None = None
         self._events_retry_after: float = 0.0
+        self._session_id = next(_SESSION_IDS)
         self._login_generation = 0
         self._lock = asyncio.Lock()
         self._events_lock = asyncio.Lock()
         self._entered = False
         self._closed = False
+
+    @property
+    def session_id(self) -> int:
+        """Process-unique monotonic identifier for this `ServerSession` instance."""
+        return self._session_id
 
     @property
     def logged_in(self) -> bool:

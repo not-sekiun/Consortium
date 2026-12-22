@@ -226,13 +226,14 @@ class Engine:
         call_ids: Sequence[str | None] = (),
     ) -> list[HITLDecision]:
         decisions: list[HITLDecision] = []
-        approved_for_session: list[ReviewItem] = []
+        approved_for_session: list[tuple[ReviewItem, str]] = []
         actions = interrupt.value["action_requests"]
         if len(call_ids) != len(actions):
             call_ids = [None] * len(actions)
         for action, call_id in zip(actions, call_ids, strict=True):
             name, args = action["name"], action["args"]
             await self._check.prepare(name, args)
+            reviewed_context = self._check.approval_context(name, args)
             item = ReviewItem(
                 tool=name,
                 args=args,
@@ -244,16 +245,22 @@ class Engine:
             )
             decision = await reviewer(item)
             if isinstance(decision, Approve) and decision.for_session:
-                approved_for_session.append(item)
+                approved_for_session.append((item, reviewed_context))
+            elif isinstance(decision, Edit):
+                self._check.record_reviewed_edit(
+                    call_id,
+                    decision.args,
+                    self._check.approval_context(name, decision.args),
+                )
             self._record_review(call_id, item, decision)
             decisions.append(self._decision(item, decision))
         # Only once every call is reviewed: a review cancelled partway through must
         # not leave approvals behind for later turns.
-        for item in approved_for_session:
+        for item, reviewed_context in approved_for_session:
             self.permissions.approve_for_session(
                 item.tool,
                 item.args,
-                context_key=self._check.approval_context(item.tool, item.args),
+                context_key=reviewed_context,
             )
         return decisions
 

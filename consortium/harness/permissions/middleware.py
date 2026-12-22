@@ -84,6 +84,8 @@ class PermissionCheck:
         # The first verdict each call id got, the arguments it had then, and its
         # approval context fingerprint (server session + capability metadata).
         self._first: dict[str, tuple[str, Verdict, str]] = {}
+        # Reviewed edit snapshots keyed by call_id: `(edited_args_key, context_key)`.
+        self._reviewed_edits: dict[str, tuple[str, str]] = {}
 
     async def prepare(
         self,
@@ -161,11 +163,36 @@ class PermissionCheck:
             entry = self._first.get(call_id)
             return None if entry is None else entry[2]
 
+    def record_reviewed_edit(
+        self, call_id: str | None, edited_args: Mapping[str, Any], context_key: str
+    ) -> None:
+        """Record the approval context observed when a reviewer edited `call_id`."""
+        if not call_id:
+            return
+        with self._lock:
+            self._reviewed_edits[call_id] = (args_key(edited_args), context_key)
+
+    def reviewed_context(
+        self, call_id: str | None, current_args_key: str
+    ) -> str | None:
+        """The approval context observed when this call (or its edit) was reviewed."""
+        if not call_id:
+            return None
+        with self._lock:
+            edited = self._reviewed_edits.get(call_id)
+            if edited is not None and edited[0] == current_args_key:
+                return edited[1]
+            entry = self._first.get(call_id)
+            if entry is not None and entry[0] == current_args_key:
+                return entry[2]
+            return None
+
     def forget(self) -> None:
         """Start a new turn: verdicts given to earlier calls are not kept."""
         with self._lock:
             self._asked.clear()
             self._first.clear()
+            self._reviewed_edits.clear()
 
 
 class CapabilityPrefetchMiddleware(AgentMiddleware):
@@ -288,8 +315,8 @@ class PermissionGate(AgentMiddleware):
         # between review and execution.
         call_id = tool_call.get("id")
         first = self._check.first_verdict(call_id)
-        first_context = self._check.first_context(call_id)
         current_args = args_key(tool_call["args"])
+        reviewed_context = self._check.reviewed_context(call_id, current_args)
         current_context = self._check.approval_context(
             tool_call["name"], tool_call["args"]
         )
@@ -302,9 +329,8 @@ class PermissionGate(AgentMiddleware):
             verdict.decision is Decision.ASK
             and first is not None
             and first[1].decision is Decision.ASK
-            and first[0] == current_args
-            and first_context is not None
-            and current_context != first_context
+            and reviewed_context is not None
+            and current_context != reviewed_context
         )
         refused = unreviewed or stale_review or verdict.decision is Decision.DENY
         logged = self._record(tool_call=tool_call, verdict=verdict, refused=refused)
