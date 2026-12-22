@@ -31,10 +31,14 @@ permissions:
   # of which must match, with one of: eq, in, prefix, regex (searched for) or glob
   # (paths, `**` included). Nothing here can let through a call its tool forbids, and
   # a rule that makes calls safe never matches a value that chains shell commands
-  # (; & | < > ` $( or a newline). A misspelt tool or argument stops the harness.
+  # (; & | < > ` ( or a newline). A misspelt tool or argument stops the harness.
   rules: []
   # Example rules:
   # rules:
+  #   - tool: run_shell
+  #     when:
+  #       command: { in: [git status, git diff, git log] }
+  #     risk: safe
   #   - tool: get_agent
   #     risk: risky
   #   - tool: "list_*"
@@ -43,6 +47,17 @@ permissions:
   # logged as one JSON line in <folder>/audit-<date>.jsonl. The folder is relative to
   # this file's folder; null turns the log off.
   audit_log: logs
+  # A turn that makes more tool calls than this is ended, so a model stuck in a loop
+  # stops by itself.
+  max_tool_calls_per_turn: 50
+
+# The folder the agent's file tools are kept to, relative to this file's folder. Shell
+# commands start in it but can reach everything your account can, which is why they
+# always ask first unless a rule above or the mode says otherwise. Remove this section
+# to load neither the file tools nor the shell.
+workspace:
+  root: ../../workspace
+  command_timeout_seconds: 120
 
 # How long the conversation can grow. Once it reaches about `summarize_at_tokens`, the
 # model summarizes its older part and the summary replaces it, keeping the most recent

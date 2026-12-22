@@ -7,7 +7,8 @@ to the Consortium server through `consortium.api`.
 
 !!! note
     The harness is actively being developed and currently ships with an interactive shell,
-    model backend loading, read-only Consortium server tools, and a `/version`
+    model backend loading, workspace file and shell tools, read-only Consortium server
+    tools, and a `/version`
     sanity-check command wired through a LangGraph `ToolNode`.
 
 ## Installing backend dependencies
@@ -74,6 +75,11 @@ permissions:
         path: { glob: ["**/*.pem", "**/*.key"] }
       risk: forbidden
   audit_log: logs
+  max_tool_calls_per_turn: 50
+
+workspace:
+  root: ../../workspace
+  command_timeout_seconds: 120
 
 history:
   summarize_at_tokens: 24000
@@ -120,6 +126,7 @@ that. The mode then decides whether a call runs, waits for your approval, or is 
 | `mode`  | `allow_all`, `ask_risky` or `ask_all`. `--permission-mode` overrides it, and `/permissions` changes it while the harness runs. |
 | `rules` | A list of rules, checked in order before the tools' own classification. The first rule that matches a call sets its risk. |
 | `audit_log` | The folder for the audit log (see below), relative to the config file's folder unless absolute. Defaults to `logs`; `null` turns the log off. |
+| `max_tool_calls_per_turn` | End a turn that makes more tool calls than this, so a model stuck in a loop stops by itself. Refused and rejected calls count too. Defaults to 50. |
 
 Each rule has:
 
@@ -144,7 +151,7 @@ Some limits keep the rules from weakening the checks by accident:
 
 - No rule can let through a call that its tool classifies as forbidden.
 - A rule that marks calls `safe` never matches when an argument it tests holds a value
-  that could chain another shell command (`;`, `&`, `|`, `<`, `>`, a backtick, `$(` or
+  that could chain another shell command (`;`, `&`, `|`, `<`, `>`, a backtick, `(` or
   a newline). Such a call falls through to the tool's own classification. Arguments
   the rule does not test are not checked, so a `safe` rule for `run_shell` without
   `when` does make every command safe, apart from those the tool forbids.
@@ -190,6 +197,48 @@ tools (`get_server_info`, `list_agents`, `get_agent`, `list_agent_tasks`, `get_t
 `list_agent_templates`, `get_agent_template`, `list_generators`, `get_generator`,
 `list_payloads`, `list_artifacts`, and `list_assets`), all tagged `safe` and sharing the
 run's `ServerSession`. When `server` is omitted, no server tools are loaded.
+
+### `workspace` section (optional)
+
+Gives the agent file tools and a shell. Without this section it has neither.
+
+| Field | Description |
+|-------|-------------|
+| `root` | The folder the file tools are kept to, relative to the config file's folder unless absolute. Created if missing. The shipped config uses the project's `workspace/` folder. |
+| `command_timeout_seconds` | Stop a shell command that runs for longer than this. Defaults to 120. |
+
+| Tool | Description | Risk |
+|------|-------------|------|
+| `list_files` | List files and folders that match a pattern. | safe |
+| `search_files` | Find the lines that contain a text. Skips files that may hold secrets. | safe |
+| `read_file` | Read a text file, in parts if it is long. | safe, or risky for files that may hold secrets (`.env`, `*.pem`, `id_rsa` and so on) |
+| `write_file` | Create or replace a text file. | risky |
+| `edit_file` | Replace one piece of text that occurs exactly once. | risky |
+| `run_shell` | Run a command in PowerShell on Windows, or bash (else `sh`) on Linux and macOS. | risky |
+
+The file tools treat these paths as forbidden:
+
+- anything outside `root`, including through `..`, an absolute path or a link
+- the harness's own config file and audit log folder
+- for writing, anything in a `.git` folder
+- on Windows, names with a special meaning, such as `NUL` or `file.txt:stream`
+
+!!! warning
+    `root` does not confine shell commands. They start there, but can reach everything
+    your account can, the harness's config included. Read each command before approving
+    it, and only use `allow_all` in a container or virtual machine you can throw away.
+
+These limits apply to every shell command:
+
+- A few obviously destructive commands, such as deleting a drive or home folder or
+  formatting a disk, are forbidden. This catches accidents, not a determined attempt.
+- It is stopped at the timeout, after 20 MB of output, or when you press `Ctrl+C`,
+  together with the processes it started. On Linux and macOS, background processes are
+  also stopped when the command ends by itself; on Windows those keep running.
+- It cannot read input, so a command that asks a question does not hang.
+- Environment variables whose names look like secrets, such as `OPENAI_API_KEY`, are not
+  passed on.
+- Only the start and end of long output reach the model.
 
 ### `history` section (optional)
 

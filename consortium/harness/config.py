@@ -130,6 +130,22 @@ class PermissionsConfig(BaseModel):
     # The folder the permission audit log is written to, relative to the config file's
     # folder unless absolute; `null` turns the log off.
     audit_log: str | None = Field(default="logs", min_length=1)
+    # A turn that asks for more is ended, so a model stuck in a loop stops.
+    max_tool_calls_per_turn: int = Field(default=50, ge=1)
+
+
+class WorkspaceConfig(BaseModel):
+    """The folder the agent's file tools are kept to, and its shell commands start in.
+
+    Without this section the agent has neither.
+    """
+
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+
+    # Relative to the config file's folder unless absolute; created if missing.
+    root: str = Field(min_length=1)
+    # A shell command that runs for longer is stopped.
+    command_timeout_seconds: int = Field(default=120, ge=1)
 
 
 class HistoryConfig(BaseModel):
@@ -159,6 +175,7 @@ class HarnessConfig(BaseModel):
 
     llm: LLMConfig
     server: ServerConfig | None = None
+    workspace: WorkspaceConfig | None = None
     permissions: PermissionsConfig = Field(default_factory=PermissionsConfig)
     history: HistoryConfig = Field(default_factory=HistoryConfig)
 

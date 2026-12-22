@@ -5,17 +5,24 @@ from typing import Any
 from uuid import uuid4
 
 from langchain.agents import create_agent
-from langchain.agents.middleware import AgentMiddleware, SummarizationMiddleware
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    SummarizationMiddleware,
+    ToolCallLimitMiddleware,
+    ToolCallRequest,
+    ToolErrorMiddleware,
+)
 from langchain.agents.middleware.human_in_the_loop import Decision as HITLDecision
 from langchain.messages import AIMessage, AnyMessage, HumanMessage
-from langchain.tools import BaseTool
+from langchain.tools import BaseTool, ToolException
 from langchain_core.messages import BaseMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command, GraphOutput, Interrupt
 
 from consortium.harness.config import HarnessConfig, load_config
-from consortium.harness.exceptions import AgentRunError
+from consortium.harness.exceptions import AgentRunError, ModelConfigError
+from consortium.harness.file_tools import Workspace, build_file_tools
 from consortium.harness.load_model import load_model
 from consortium.harness.permissions.audit import AuditLog
 from consortium.harness.permissions.middleware import (
@@ -35,6 +42,7 @@ from consortium.harness.permissions.review import (
 from consortium.harness.permissions.rules import compile_rules
 from consortium.harness.permissions.tagging import tool_policy
 from consortium.harness.session import ServerSession
+from consortium.harness.shell_tool import build_shell_tool
 from consortium.harness.tools import build_consortium_tools
 
 
@@ -58,10 +66,10 @@ class Engine:
         self.model = load_model(config_path=config_path)
         if tools is not None:
             self.tools = list(tools)
-        elif session is not None:
-            self.tools = build_consortium_tools(session=session)
         else:
-            self.tools = []
+            self.tools = _workspace_tools(config=config, config_path=Path(config_path))
+            if session is not None:
+                self.tools += build_consortium_tools(session=session)
         self.permissions = (
             Permissions(config.permissions.mode) if permissions is None else permissions
         )
@@ -71,15 +79,28 @@ class Engine:
         # Pausing for a review needs a checkpointer; each turn has its own thread in
         # it, deleted when the turn ends. The conversation is kept in `_history`.
         self._checkpointer = InMemorySaver()
+        review, gate = permission_middleware(
+            self._check, (tool.name for tool in self.tools), self.audit
+        )
+        middleware: list[AgentMiddleware[Any, Any, Any]] = [
+            *_history_middleware(config, self.model),
+            # LangChain runs these on the model's answer from the last to the
+            # first: the gate gives the calls their ids, then the limit can end
+            # the turn before anybody is asked to review them.
+            review,
+            # Per thread, since each turn has its own; LangChain's limit per run
+            # starts again after every review.
+            ToolCallLimitMiddleware(
+                thread_limit=config.permissions.max_tool_calls_per_turn,
+                exit_behavior="end",
+            ),
+            gate,
+            ToolErrorMiddleware(_tool_error),
+        ]
         self.agent = create_agent(
             model=self.model,
             tools=self.tools,
-            middleware=[
-                *_history_middleware(config, self.model),
-                *permission_middleware(
-                    self._check, (tool.name for tool in self.tools), self.audit
-                ),
-            ],
+            middleware=middleware,
             checkpointer=self._checkpointer,
         )
         self._history: list[AnyMessage] = []
@@ -247,6 +268,36 @@ def _history_middleware(
             trim_tokens_to_summarize=None,
         )
     ]
+
+
+def _workspace_tools(config: HarnessConfig, config_path: Path) -> list[BaseTool]:
+    if config.workspace is None:
+        return []
+    root = config_path.parent / config.workspace.root
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ModelConfigError(f"Cannot use '{root}' as the workspace: {exc}") from exc
+    # The agent must not loosen its own permissions, read the server password in the
+    # config, or rewrite the record of what it did.
+    protected = [config_path]
+    audit_directory = _audit_directory(config, config_path)
+    if audit_directory is not None:
+        protected.append(audit_directory)
+    workspace = Workspace(root=root, protected=protected)
+    return [
+        *build_file_tools(workspace=workspace),
+        build_shell_tool(
+            root=workspace.root,
+            timeout_seconds=config.workspace.command_timeout_seconds,
+        ),
+    ]
+
+
+def _tool_error(error: Exception, request: ToolCallRequest) -> str | None:
+    """What the model is told when a tool fails, so it can try something else. Any
+    other error is a bug, and ends the turn."""
+    return str(error) if isinstance(error, ToolException | OSError) else None
 
 
 def _is_summary(message: BaseMessage) -> bool:
