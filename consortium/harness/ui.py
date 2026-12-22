@@ -1,47 +1,29 @@
 """The harness's interactive terminal UI.
 
-Output scrolls in the terminal as usual. The prompt sits at the bottom, below a rule,
-with a status bar under it that shows the model loading, the loaded model, or why no
-model is loaded, the connected servers, and the permission mode. Lines starting with ``/`` are commands,
-completed as they are typed; anything else goes to the model. A tool call that needs
-approval is shown with its risk, and the prompt asks what to do with it. While the model
-works, a spinner below the output says so, with how long it has taken. Until the first
-line is entered, the Consortium
-banner sits above the prompt over its twinkling starfield, and fills in the server
-details as they load; it then stays in the scrollback as last drawn.
+Output scrolls in the terminal as usual. A single persistent inline `prompt_toolkit`
+application (see `consortium.harness.terminal_app`) owns the bottom chrome: the
+horizontal rule, the active prompt or approval pane, the working spinner while a turn
+runs, and a status bar that stays visible throughout. Lines starting with ``/`` are
+commands, completed as they are typed; anything else goes to the model. A tool call
+that needs approval is shown with its risk, and an isolated pane asks what to do with
+it. Until the first line is entered, the Consortium banner sits above the prompt over
+its twinkling starfield, and fills in the server details as they load; it then stays in
+the scrollback as last drawn.
 """
 
 import asyncio
-import contextlib
 import json
 import random
-import signal
 import threading
 import time
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from types import FrameType
-from typing import Any, Protocol
+from typing import Protocol
 
-from prompt_toolkit import PromptSession, print_formatted_text
-from prompt_toolkit.application import (
-    get_app_or_none,
-    get_app_session,
-    run_in_terminal,
-)
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
-from prompt_toolkit.filters import Condition
-from prompt_toolkit.formatted_text import FormattedText, StyleAndTextTuples
-from prompt_toolkit.layout import (
-    ConditionalContainer,
-    FormattedTextControl,
-    HSplit,
-    Layout,
-    Window,
-)
-from prompt_toolkit.patch_stdout import patch_stdout
+from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.styles import Style, merge_styles
 from pydantic import SecretStr
 
@@ -69,7 +51,12 @@ from consortium.harness.reply_view import format_reply
 from consortium.harness.servers import Servers, parse_address
 from consortium.harness.session import ServerSession
 from consortium.harness.terminal import TerminalSupport, detect_terminal
-from consortium.harness.working import WorkingIndicator, spinner_frame
+from consortium.harness.terminal_app import DEFAULT_APPROVAL_GUARD_SECONDS, TerminalApp
+from consortium.harness.working import (
+    SPINNER_FRAMES_PER_SECOND,
+    WorkingIndicator,
+    spinner_frame,
+)
 
 _REVIEW_QUESTION = "[a]pprove, approve for the [s]ession, [e]dit or [r]eject? "
 _BYPASS_WARNING = (
@@ -78,9 +65,9 @@ _BYPASS_WARNING = (
 )
 
 # How often the prompt redraws on its own: often enough for the banner's stars to
-# twinkle smoothly while it shows, then only as often as the status bar needs.
+# twinkle smoothly while it shows, then only as often as the spinner needs.
 _BANNER_REFRESH_SECONDS = 1 / banner.FRAMES_PER_SECOND
-_REFRESH_SECONDS = 0.1
+_REFRESH_SECONDS = 1 / SPINNER_FRAMES_PER_SECOND
 # How long /servers waits for each server to answer.
 _SERVER_CHECK_TIMEOUT_SECONDS = 10
 
@@ -158,6 +145,9 @@ class HarnessUI:
         ] = fetch_server_details,
         terminal: TerminalSupport | None = None,
         permissions: Permissions | None = None,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        approval_guard_seconds: float = DEFAULT_APPROVAL_GUARD_SECONDS,
     ) -> None:
         self._config_path = Path(config_path)
         self._permissions = Permissions() if permissions is None else permissions
@@ -165,17 +155,15 @@ class HarnessUI:
         self._mode_from_config = permissions is None
         self._engine_factory = engine_factory
         self._details_fetcher = details_fetcher
+        self._clock = clock
 
         # Detected now, before the UI takes over stdout.
         self._terminal = detect_terminal() if terminal is None else terminal
         self._symbols = self._terminal.symbols
-        self._working = WorkingIndicator(
-            self._symbols, _STYLE, self._terminal.colour_depth()
-        )
         # The banner is shown above the first prompt only.
         self._banner_live = True
         self._sky = banner.Sky(random.Random(), self._terminal)
-        self._sky_started = time.monotonic()
+        self._sky_started = clock()
         self._details: asyncio.Future[ServerDetails | None] | None = None
         self._harness_release = banner.load_release()
 
@@ -226,6 +214,29 @@ class HarnessUI:
             "/exit", "Quit the harness. Ctrl-D also quits.", self._exit_command
         )
 
+        self._terminal_app = TerminalApp(
+            symbols=self._symbols,
+            style=merge_styles([banner.STYLE, _STYLE]),
+            colour_depth=self._terminal.colour_depth(),
+            completer=self.completer,
+            banner_text=self._banner_text,
+            is_banner_live=lambda: self._banner_live,
+            working_line=self._working_line,
+            is_working_active=self._is_working_active,
+            status_bar=self._status_bar,
+            refresh_interval=self._refresh_interval,
+            on_line=self._handle_line,
+            on_eof=self._handle_eof,
+            on_before_line=self._end_banner,
+            clock=clock,
+            approval_guard_seconds=approval_guard_seconds,
+        )
+        self._working = WorkingIndicator(
+            self._symbols,
+            clock=clock,
+            on_change=self._terminal_app.notify_state_changed,
+        )
+
     def register_command(
         self, name: str, description: str, handler: Callable[[str], Awaitable[bool]]
     ) -> None:
@@ -234,15 +245,22 @@ class HarnessUI:
             raise ValueError(f"A command name is one word starting with '/': {name!r}")
         self._commands[name] = SlashCommand(name, description, handler)
 
+    async def wait_for_input(self, after_turn: int = 0) -> int:
+        """Wait until the UI has rendered a new input-ready prompt past `after_turn`."""
+        return await self._terminal_app.wait_for_input(after_turn=after_turn)
+
     async def run(self) -> None:
         self._load_config()
         try:
             if self._servers.configs:
                 session = self._servers.open(name=next(iter(self._servers.configs)))
                 self._details = asyncio.ensure_future(self._details_fetcher(session))
+                self._details.add_done_callback(
+                    lambda _: self._terminal_app.notify_state_changed()
+                )
             if self._config_loaded:
                 self._loading = asyncio.create_task(self._load_model())
-            await self._read_lines()
+            await self._terminal_app.run()
         finally:
             tasks = [
                 task for task in (self._loading, self._details) if task is not None
@@ -255,71 +273,36 @@ class HarnessUI:
             for problem in await self._servers.close():
                 self._error(problem)
 
-    async def _read_lines(self) -> None:
-        session: PromptSession[str] = PromptSession(
-            message=self._prompt_message,
-            bottom_toolbar=self._status_bar,
-            completer=self.completer,
-            complete_while_typing=True,
-            style=merge_styles([banner.STYLE, _STYLE]),
-            color_depth=self._terminal.colour_depth(),
-        )
-        # prompt_toolkit postpones each redraw by up to 10 ms while other callbacks are
-        # ready, re-queuing it through the loop's thread-safe wakeup. On Windows that
-        # wakeup is itself a ready callback, so every redraw spun the CPU for the whole
-        # 10 ms. Nothing here competes with redraws for the loop, so draw at once.
-        session.app.max_render_postpone_time = None
-        # The banner gets a window of its own above the prompt. As part of a multi-line
-        # prompt message, prompt_toolkit would split it into one fragment per character
-        # several times a redraw, which cost more than drawing the stars. The final
-        # render as the first line is accepted stays in the scrollback, banner and all.
-        banner_window = ConditionalContainer(
-            Window(
-                FormattedTextControl(self._banner_text),
-                dont_extend_height=True,
-                wrap_lines=True,
-            ),
-            filter=Condition(lambda: self._banner_live),
-        )
-        session.layout = Layout(
-            HSplit([banner_window, session.layout.container]),
-            focused_element=session.layout.current_window,
-        )
-        session.app.layout = session.layout
-        with patch_stdout(raw=True):
-            while True:
-                line: str | None = None
-                try:
-                    line = await session.prompt_async(
-                        refresh_interval=(
-                            _BANNER_REFRESH_SECONDS
-                            if self._banner_live
-                            else _REFRESH_SECONDS
-                        )
-                    )
-                except KeyboardInterrupt:
-                    continue
-                except EOFError:
-                    self._quitting = True
-                    return
-                finally:
-                    self._end_banner(line)
-                if not await self._handle_line_until_ctrl_c(line.strip()):
-                    return
+    def _working_line(self, columns: int) -> StyleAndTextTuples:
+        return self._working.line(columns=columns)
 
-    # The first prompt has been answered (with `line`, or None when it was abandoned):
-    # the banner stays in the scrollback as drawn.
-    def _end_banner(self, line: str | None) -> None:
+    def _is_working_active(self) -> bool:
+        return self._working.active
+
+    def _is_model_loading(self) -> bool:
+        return self._engine is None and self._model_error is None
+
+    def _refresh_interval(self) -> float | None:
+        if self._banner_live:
+            return _BANNER_REFRESH_SECONDS
+        if self._working.active or self._is_model_loading():
+            return _REFRESH_SECONDS
+        return None
+
+    def _handle_eof(self) -> None:
+        self._quitting = True
+
+    # The first prompt has been answered: the banner stays in the scrollback as drawn.
+    def _end_banner(self, line: str) -> None:
         if not self._banner_live:
             return
-        self._banner_live = False
-        if line is not None and line.strip().partition(" ")[0] == "/exit":
+        if line.strip().partition(" ")[0] == "/exit":
             self._quitting = True
+            return
+        self._banner_live = False
         # While the banner was showing, a model failure was only in the status bar. A
         # line for the model reports it as its answer, so it is not printed twice.
-        going_to_model = bool(
-            line and line.strip() and not line.strip().startswith("/")
-        )
+        going_to_model = bool(line.strip() and not line.strip().startswith("/"))
         if self._model_error is not None and not going_to_model and not self._quitting:
             self._report_model_error()
 
@@ -339,11 +322,10 @@ class HarnessUI:
         return self._details.result()
 
     def _banner_text(self) -> StyleAndTextTuples:
-        app = get_app_or_none()
-        width = app.output.get_size().columns if app is not None else 80
+        width = self._terminal_app.columns
         fragments: StyleAndTextTuples = []
         if width > banner.ART_WIDTH:
-            fragments += self._sky.art_frame(time.monotonic() - self._sky_started)
+            fragments += self._sky.art_frame(self._clock() - self._sky_started)
             fragments.append(("", "\n"))
         fragments += banner.details_lines(
             self._server_details(),
@@ -359,27 +341,6 @@ class HarnessUI:
             ("class:hint", "Type /help for commands."),
         ]
         return fragments
-
-    # The prompt reads Ctrl-C as a key, and clears the line. Once a line is entered
-    # nothing reads keys, so Ctrl-C arrives as SIGINT, which `asyncio.run()` answers by
-    # cancelling the whole UI. Instead it cancels only the line's handling (a model
-    # answering, say), and the prompt comes back. Returns False when the harness should
-    # quit.
-    async def _handle_line_until_ctrl_c(self, line: str) -> bool:
-        handling = asyncio.ensure_future(self._handle_line(line))
-        try:
-            with _ctrl_c_cancels(handling):
-                await asyncio.wait([handling])
-        except asyncio.CancelledError as exc:
-            handling.cancel()
-            results = await asyncio.gather(handling, return_exceptions=True)
-            if results and isinstance(results[0], Exception):
-                exc.add_note(f"Active command cleanup also failed: {results[0]}")
-            raise
-        if handling.cancelled():
-            self._print([("class:hint", "Interrupted.")])
-            return True
-        return handling.result()
 
     # Returns False when the harness should quit.
     async def _handle_line(self, line: str) -> bool:
@@ -435,9 +396,7 @@ class HarnessUI:
             and not self._quitting
         ):
             self._report_model_error()
-        app = get_app_or_none()
-        if app is not None:
-            app.invalidate()
+        self._terminal_app.notify_state_changed()
 
     async def _ask_model(self, prompt: str) -> None:
         if self._loading is not None and not self._loading.done():
@@ -468,7 +427,7 @@ class HarnessUI:
                 *format_reply(
                     reply=reply,
                     terminal=self._terminal,
-                    columns=get_app_session().output.get_size().columns,
+                    columns=self._terminal_app.columns,
                     indent="  ",
                 ),
             ]
@@ -481,7 +440,6 @@ class HarnessUI:
     # Asks what to do with a tool call the model wants to make. Ctrl-C or Ctrl-D here
     # interrupts the whole turn, as Ctrl-C does while the model answers.
     async def _review(self, item: ReviewItem) -> ReviewDecision:
-        # The question has a prompt of its own, which the indicator would draw over.
         with self._working.paused():
             return await self._ask_review(item)
 
@@ -503,14 +461,18 @@ class HarnessUI:
                 ("", "\n"),
                 *format_arguments(
                     args=item.args,
-                    columns=get_app_session().output.get_size().columns,
+                    columns=self._terminal_app.columns,
                     gutter=self._symbols.gutter,
                 ),
                 ("", "\n"),
             ]
         )
         while True:
-            answer = (await self._ask(_REVIEW_QUESTION)).strip().lower()
+            answer = (
+                (await self._ask(_REVIEW_QUESTION, guard_typeahead=True))
+                .strip()
+                .lower()
+            )
             if answer in ("a", "approve", "y", "yes"):
                 return Approve()
             if answer in ("s", "session"):
@@ -527,7 +489,9 @@ class HarnessUI:
 
     async def _edit(self, item: ReviewItem) -> Edit | None:
         text = await self._ask(
-            "Arguments (JSON): ", default=json.dumps(dict(item.args), default=str)
+            "Arguments (JSON): ",
+            default=json.dumps(dict(item.args), default=str),
+            guard_typeahead=True,
         )
         try:
             args = json.loads(text)
@@ -553,15 +517,18 @@ class HarnessUI:
         return Edit(args)
 
     async def _ask(
-        self, message: str, default: str = "", is_password: bool = False
+        self,
+        message: str,
+        default: str = "",
+        is_password: bool = False,
+        guard_typeahead: bool = False,
     ) -> str:
-        session: PromptSession[str] = PromptSession()
-        try:
-            return await session.prompt_async(
-                message, default=default, is_password=is_password
-            )
-        except KeyboardInterrupt, EOFError:
-            raise asyncio.CancelledError from None
+        return await self._terminal_app.ask(
+            message,
+            default=default,
+            is_password=is_password,
+            guard_typeahead=guard_typeahead,
+        )
 
     async def _permissions_command(self, arguments: str) -> bool:
         if arguments:
@@ -582,6 +549,7 @@ class HarnessUI:
         )
         if self._permissions.bypass:
             self._print([("class:error", _BYPASS_WARNING)])
+        self._terminal_app.notify_state_changed()
         return True
 
     async def _clear_command(self, arguments: str) -> bool:
@@ -654,6 +622,7 @@ class HarnessUI:
             self._error("Which server? Use /connect with a name or user@host:port.")
             return True
         self._print([("class:hint", f"Connected to {name}.")])
+        self._terminal_app.notify_state_changed()
         return True
 
     async def _disconnect_command(self, arguments: str) -> bool:
@@ -662,6 +631,7 @@ class HarnessUI:
             return True
         await self._servers.disconnect(name=arguments)
         self._print([("class:hint", f"Disconnected from {arguments}.")])
+        self._terminal_app.notify_state_changed()
         return True
 
     async def _help_command(self, arguments: str) -> bool:
@@ -675,15 +645,6 @@ class HarnessUI:
             )
         self._print([("class:hint", "Anything else is sent to the model.")])
         return True
-
-    def _prompt_message(self) -> StyleAndTextTuples:
-        app = get_app_or_none()
-        width = app.output.get_size().columns if app is not None else 80
-        # One column short: a full-width line wraps in some terminals.
-        return [
-            ("class:rule", self._symbols.rule * (width - 1) + "\n"),
-            ("class:prompt", f"{self._symbols.prompt} "),
-        ]
 
     def _status_bar(self) -> StyleAndTextTuples:
         if self._engine is not None:
@@ -711,55 +672,28 @@ class HarnessUI:
             permissions = ("class:status.error", "permissions skipped")
         else:
             permissions = ("class:status.hint", self._permissions.mode.value)
+        tail = (
+            f"{separator}/help{separator}Ctrl-C to interrupt"
+            if self._terminal_app.is_busy or self._terminal_app.is_asking
+            else f"{separator}/help{separator}Ctrl-D to quit"
+        )
         return [
             *status,
             ("class:status.hint", separator),
             ("class:status.hint", ", ".join(self._servers.connected) or "no server"),
             ("class:status.hint", separator),
             permissions,
-            ("class:status.hint", f"{separator}/help{separator}Ctrl-D to quit"),
+            ("class:status.hint", tail),
         ]
 
     def _spinner_frame(self) -> str:
-        return spinner_frame(self._symbols.spinner, time.monotonic())
+        return spinner_frame(self._symbols.spinner, self._clock())
 
     def _error(self, message: str) -> None:
         self._print([("class:error", message)])
 
-    # Prints above the prompt when it is showing, and plainly otherwise, in place of the
-    # working indicator, which comes back below it.
     def _print(self, fragments: StyleAndTextTuples) -> None:
-        self._working.clear()
-
-        def write() -> None:
-            print_formatted_text(FormattedText(fragments), style=_STYLE)
-
-        app = get_app_or_none()
-        if app is not None and app.is_running:
-            run_in_terminal(write, in_executor=False)
-        else:
-            write()
-
-
-@contextlib.contextmanager
-def _ctrl_c_cancels(task: asyncio.Future[Any]) -> Iterator[None]:
-    """While in the block, Ctrl-C (SIGINT) cancels `task` instead of the main task."""
-    # Only the main thread can set a signal handler, and a handler installed outside
-    # Python cannot be put back. In either case Ctrl-C keeps its usual effect.
-    previous = signal.getsignal(signal.SIGINT)
-    if threading.current_thread() is not threading.main_thread() or previous is None:
-        yield
-        return
-    loop = asyncio.get_running_loop()
-
-    def cancel_task(signal_number: int, frame: FrameType | None) -> None:
-        loop.call_soon_threadsafe(task.cancel)
-
-    signal.signal(signal.SIGINT, cancel_task)
-    try:
-        yield
-    finally:
-        signal.signal(signal.SIGINT, previous)
+        self._terminal_app.emit(fragments)
 
 
 async def _in_daemon_thread[T](function: Callable[..., T], *arguments: object) -> T:
@@ -800,9 +734,9 @@ async def _in_daemon_thread[T](function: Callable[..., T], *arguments: object) -
             # The loop has closed: the harness has quit and nobody is waiting.
             pass
 
-    threading.Thread(target=work, name="harness-call", daemon=True).start()
+    threading.Thread(target=work, daemon=True).start()
     return await future
 
 
 def _first_line(text: str) -> str:
-    return text.splitlines()[0] if text else text
+    return text.splitlines()[0] if text else ""

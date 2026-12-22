@@ -1,26 +1,16 @@
-"""The line that shows the harness is busy while nothing else is on screen.
+"""The status line that shows the harness is busy while a turn runs.
 
-While the model answers, the prompt is gone and nothing reads the terminal, so without
-it the harness would look hung. It draws a spinner, what is being waited for and how
-long it has taken, on the line below the last output, and rubs itself out before
-anything else is printed there. It draws with the symbols and colours the terminal
-supports, and not at all on a terminal that cannot move the cursor (TERM=dumb).
+While the model answers or loads, the UI renders a spinner, what is being waited for,
+and how long it has taken above the prompt rule. This module tracks the active label,
+pause depth, and elapsed timer, and formats the line for the terminal width; the
+persistent terminal application owns all screen drawing.
 """
 
-import asyncio
 import contextlib
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 
-from prompt_toolkit import print_formatted_text
-from prompt_toolkit.application import get_app_session
-from prompt_toolkit.formatted_text import (
-    FormattedText,
-    StyleAndTextTuples,
-    fragment_list_width,
-)
-from prompt_toolkit.output import ColorDepth
-from prompt_toolkit.styles import BaseStyle
+from prompt_toolkit.formatted_text import StyleAndTextTuples, fragment_list_width
 from prompt_toolkit.utils import is_dumb_terminal
 
 from consortium.harness.terminal import Symbols
@@ -49,36 +39,41 @@ def format_elapsed(seconds: float) -> str:
 
 
 class WorkingIndicator:
-    """A spinner with a label and a timer, redrawn in place until it is stopped.
+    """Tracks a busy label and elapsed timer, and formats the working status line.
 
-    `clear()` rubs it out before other output; it comes back on its next frame unless
-    `paused()`, as while a question is asked at a prompt of its own.
+    Calling `start()` again while already running updates the label without resetting
+    the timer. `paused()` temporarily hides the line (for example while a review prompt
+    is shown) while keeping the elapsed timer running. On a dumb terminal (`TERM=dumb`)
+    the indicator stays inactive.
     """
 
     def __init__(
         self,
         symbols: Symbols,
-        style: BaseStyle,
-        colour_depth: ColorDepth | None,
         clock: Callable[[], float] = time.monotonic,
+        on_change: Callable[[], None] | None = None,
     ) -> None:
         self._symbols = symbols
-        self._style = style
-        self._colour_depth = colour_depth
         self._clock = clock
+        self._on_change = on_change
         self._label = ""
         self._started = 0.0
-        self._task: asyncio.Task[None] | None = None
+        self._running = False
         self._paused = 0
-        self._drawn = False
 
     @property
     def running(self) -> bool:
-        return self._task is not None
+        """Whether work is currently tracked (even while paused)."""
+        return self._running
+
+    @property
+    def active(self) -> bool:
+        """Whether the working status line should be rendered right now."""
+        return self._running and self._paused == 0
 
     @contextlib.contextmanager
-    def shown(self, label: str) -> Iterator[None]:
-        """Show the indicator for the block, with the time counted from its start."""
+    def shown(self, label: str) -> Generator[None]:
+        """Track work under `label` for the block, timing from its start."""
         self.start(label)
         try:
             yield
@@ -86,79 +81,51 @@ class WorkingIndicator:
             self.stop()
 
     def start(self, label: str) -> None:
-        """Start showing the indicator, or, if it is showing, change its label."""
+        """Start tracking work, or update the label while keeping the timer."""
         self._label = label
-        if self._task is not None:
-            return
-        self._started = self._clock()
         if is_dumb_terminal():
             return
-        self._task = asyncio.get_running_loop().create_task(self._animate())
+        if not self._running:
+            self._started = self._clock()
+            self._running = True
+        self._notify()
 
     def stop(self) -> None:
-        """Stop and rub out the indicator."""
-        task, self._task = self._task, None
-        if task is not None:
-            task.cancel()
-        self.clear()
+        """Stop tracking work."""
+        if not self._running:
+            return
+        self._running = False
+        self._notify()
 
     @contextlib.contextmanager
-    def paused(self) -> Iterator[None]:
-        """Hide the indicator for the block; the timer keeps counting."""
-        self.clear()
+    def paused(self) -> Generator[None]:
+        """Hide the status line for the block while the elapsed timer keeps counting."""
         self._paused += 1
+        self._notify()
         try:
             yield
         finally:
             self._paused -= 1
+            self._notify()
 
-    def clear(self) -> None:
-        """Rub the indicator out, leaving the cursor where the line began."""
-        if not self._drawn:
-            return
-        self._drawn = False
-        output = get_app_session().output
-        output.write_raw("\r")
-        output.erase_end_of_line()
-        output.show_cursor()
-        output.flush()
-
-    def line(self) -> StyleAndTextTuples:
-        """What the indicator shows now."""
-        frame = spinner_frame(self._symbols.spinner, self._clock())
-        elapsed = format_elapsed(self._clock() - self._started)
+    def line(self, columns: int | None = None) -> StyleAndTextTuples:
+        """The formatted status line right now, trimmed to fit `columns` if given."""
+        if not self.active:
+            return []
+        now = self._clock()
+        frame = spinner_frame(self._symbols.spinner, now)
+        elapsed = format_elapsed(max(0.0, now - self._started))
         separator = f" {self._symbols.separator} "
-        return [
+        fragments: StyleAndTextTuples = [
             ("class:working", f"{frame} {self._label}{self._symbols.ellipsis}"),
             ("class:working.hint", f" {elapsed}{separator}Ctrl-C to interrupt"),
         ]
-
-    async def _animate(self) -> None:
-        while True:
-            if not self._paused:
-                self._draw()
-            await asyncio.sleep(1 / SPINNER_FRAMES_PER_SECOND)
-
-    def _draw(self) -> None:
-        output = get_app_session().output
-        fragments = self.line()
-        # Kept inside the width, one column short: a line that wraps could not be
-        # rubbed out from its start.
-        columns = output.get_size().columns
-        if fragment_list_width(fragments) >= columns:
+        if columns is not None and fragment_list_width(fragments) >= columns:
             fragments = fragments[:1]
             if fragment_list_width(fragments) >= columns:
-                self.clear()
-                return
-        output.hide_cursor()
-        output.write_raw("\r")
-        print_formatted_text(
-            FormattedText(fragments),
-            end="",
-            style=self._style,
-            color_depth=self._colour_depth,
-            output=output,
-        )
-        output.erase_end_of_line()
-        output.flush()
-        self._drawn = True
+                return []
+        return fragments
+
+    def _notify(self) -> None:
+        if self._on_change is not None:
+            self._on_change()
