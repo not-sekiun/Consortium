@@ -153,6 +153,7 @@ REST API endpoint (or Events WebSocket API) they authorize.
 | `TASK_AGENT_BY_AGENT_ID`                       | Task an agent by its agent ID.                       |
 | `UPDATE_AGENT_BY_AGENT_ID`                     | Update an agent by its agent ID.                     |
 | `DELETE_AGENT_BY_AGENT_ID`                     | Delete an agent by its agent ID.                     |
+| `CANCEL_AGENT_TASK_BY_TASK_ID`                 | Cancel an agent task by its task ID.                 |
 | `DELETE_AGENT_TASK_BY_TASK_ID`                 | Delete an agent task by its task ID.                 |
 
 `READ_ALL_AGENT_TASKS` also permits filtering the task list by agent. Reading one

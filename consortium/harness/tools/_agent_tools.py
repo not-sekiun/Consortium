@@ -42,7 +42,9 @@ from consortium.harness.tools._consortium_helpers import (
     summarize_task,
 )
 
-type TaskStatusFilter = Literal["QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "ERRORED"]
+type TaskStatusFilter = Literal[
+    "QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "ERRORED", "CANCELLED"
+]
 
 _DEFAULT_WAIT_SECONDS = 30.0
 _MAX_WAIT_SECONDS = 300.0
@@ -50,7 +52,12 @@ _ZERO_WAIT_FETCH_TIMEOUT_SECONDS = 10.0
 _POLL_INTERVAL_SECONDS = 1.0
 _SAFETY_POLL_INTERVAL_SECONDS = 15.0
 _TERMINAL_TASK_STATES = frozenset(
-    {TaskState.SUCCEEDED, TaskState.FAILED, TaskState.ERRORED}
+    {
+        TaskState.SUCCEEDED,
+        TaskState.FAILED,
+        TaskState.ERRORED,
+        TaskState.CANCELLED,
+    }
 )
 
 

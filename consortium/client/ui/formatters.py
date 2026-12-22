@@ -129,6 +129,7 @@ def format_agent_task_status_string_with_color(
         "SUCCEEDED": "[bold green]SUCCEEDED[/]",
         "FAILED": "[bold red]FAILED[/]",
         "ERRORED": "[bold red]ERRORED[/]",
+        "CANCELLED": "[bold magenta]CANCELLED[/]",
     }
 
     return state_string_to_colored_state_string_map.get(status_str, escape(status_str))

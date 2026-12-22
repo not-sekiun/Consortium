@@ -48,6 +48,7 @@ class TaskCommand(BaseConnectedCommand):
           task list
           task info 123e4567-e89b-12d3-a456-426614174000
           task watch 123e4567-e89b-12d3-a456-426614174000
+          task cancel 123e4567-e89b-12d3-a456-426614174000
           task delete 123e4567-e89b-12d3-a456-426614174000
 
         Notes:
@@ -60,6 +61,7 @@ class TaskCommand(BaseConnectedCommand):
         "list": Autocomplete.AGENT_ID,
         "info": Autocomplete.AGENT_TASK_ID,
         "watch": Autocomplete.AGENT_TASK_ID,
+        "cancel": Autocomplete.AGENT_TASK_ID,
         "delete": Autocomplete.AGENT_TASK_ID,
     }
     # Help and examples for `task list`, declared as class attributes so that the
@@ -75,7 +77,7 @@ class TaskCommand(BaseConnectedCommand):
         Examples:
           task list  # If no filters are provided, list all tasks across all agents regardless of status.
           task list --running --completed
-            # Lists RUNNING plus terminal SUCCEEDED, FAILED, and ERRORED tasks.
+            # Lists RUNNING plus terminal SUCCEEDED, FAILED, ERRORED, and CANCELLED tasks.
           task list 123e4567-e89b-12d3-a456-426614174000
         """,
     )
@@ -114,7 +116,8 @@ class TaskCommand(BaseConnectedCommand):
             "-c",
             "--completed",
             help=(
-                "List only terminal tasks with status SUCCEEDED, FAILED, or ERRORED."
+                "List only terminal tasks with status SUCCEEDED, FAILED, ERRORED, "
+                "or CANCELLED."
             ),
             action="store_true",
         )
@@ -227,10 +230,32 @@ class TaskCommand(BaseConnectedCommand):
             default=None,
         )
 
+        # cancel sub-command
+        parser_cancel = subparsers.add_parser(
+            "cancel",
+            help="Cancel a queued or running task by its ID.",
+            formatter_class=RawDescriptionHelpFormatter,
+            epilog=format_argparse_epilog(
+                """
+                Examples:
+                  task cancel 123e4567-e89b-12d3-a456-426614174000
+
+                Notes:
+                  Only a QUEUED or RUNNING task can be cancelled. The task ends in the
+                  CANCELLED state and can then be deleted.
+                """,
+            ),
+        )
+        parser_cancel.add_argument(
+            "task_id",
+            help="ID of the queued or running task to cancel.",
+            type=str,
+        )
+
         # delete sub-command
         parser_delete = subparsers.add_parser(
             "delete",
-            help="Delete a queued or terminal task by its ID.",
+            help="Delete a finished task by its ID.",
             formatter_class=RawDescriptionHelpFormatter,
             epilog=format_argparse_epilog(
                 """
@@ -238,14 +263,14 @@ class TaskCommand(BaseConnectedCommand):
                   task delete 123e4567-e89b-12d3-a456-426614174000
 
                 Notes:
-                  QUEUED tasks and terminal SUCCEEDED, FAILED, or ERRORED tasks can
-                  be deleted. RUNNING tasks cannot be deleted.
+                  Only a finished task (SUCCEEDED, FAILED, ERRORED, or CANCELLED) can
+                  be deleted. Cancel a QUEUED or RUNNING task first.
                 """,
             ),
         )
         parser_delete.add_argument(
             "task_id",
-            help="ID of the queued or terminal task to delete.",
+            help="ID of the finished task to delete.",
             type=str,
         )
 
@@ -262,7 +287,7 @@ class TaskCommand(BaseConnectedCommand):
             for agent_capability in agent.capabilities.values()
         }
 
-    _COMPLETED_TASK_STATES = frozenset({"SUCCEEDED", "FAILED", "ERRORED"})
+    _COMPLETED_TASK_STATES = frozenset({"SUCCEEDED", "FAILED", "ERRORED", "CANCELLED"})
 
     @classmethod
     async def _get_tasks_to_list(
@@ -578,7 +603,7 @@ class TaskCommand(BaseConnectedCommand):
             offset=offset,
         )
 
-        if status in {"SUCCEEDED", "FAILED", "ERRORED"}:
+        if status in self._COMPLETED_TASK_STATES:
             print_info("Task is already completed. Displaying final status:\n")
             console.print(display)
         else:
@@ -590,7 +615,7 @@ class TaskCommand(BaseConnectedCommand):
                 display, console=console, refresh_per_second=1 / interval
             ) as live:
                 while True:
-                    if status in {"SUCCEEDED", "FAILED", "ERRORED"}:
+                    if status in self._COMPLETED_TASK_STATES:
                         print_info("Task completed. Stopping watch.")
                         break
 
@@ -603,6 +628,19 @@ class TaskCommand(BaseConnectedCommand):
                         offset=offset,
                     )
                     live.update(display)
+
+        return ContinueSignal()
+
+    @staticmethod
+    async def _handle_cancel_sub_command(
+        parsed_args: Namespace,
+        context: ConnectedContext,
+    ) -> InterpreterSignal:
+        rest_api = context.client_session.rest_api
+        task_id = parsed_args.task_id
+
+        await rest_api.cancel_task_by_task_id(task_id=task_id)
+        print_success(f"Cancelled task '{task_id}'")
 
         return ContinueSignal()
 
@@ -638,6 +676,11 @@ class TaskCommand(BaseConnectedCommand):
                 )
             case "watch":
                 return await self._handle_watch_sub_command(
+                    parsed_args=parsed_args,
+                    context=context,
+                )
+            case "cancel":
+                return await self._handle_cancel_sub_command(
                     parsed_args=parsed_args,
                     context=context,
                 )
