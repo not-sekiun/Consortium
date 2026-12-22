@@ -1,20 +1,11 @@
-import asyncio
-import io
-
 import pytest
-from prompt_toolkit.application import create_app_session
-from prompt_toolkit.data_structures import Size
-from prompt_toolkit.output.plain_text import PlainTextOutput
-from prompt_toolkit.styles import Style
 
-from consortium.harness.terminal import ASCII_SYMBOLS, UNICODE_SYMBOLS
-from consortium.harness.working import (
+from consortium.harness.ui.terminal import ASCII_SYMBOLS, UNICODE_SYMBOLS
+from consortium.harness.ui.working import (
     WorkingIndicator,
     format_elapsed,
     spinner_frame,
 )
-
-pytestmark = pytest.mark.anyio
 
 
 @pytest.fixture(autouse=True)
@@ -30,25 +21,16 @@ class _Clock:
         return self.now
 
 
-class _NarrowOutput(PlainTextOutput):
-    def __init__(self, stdout: io.StringIO, columns: int) -> None:
-        super().__init__(stdout)
-        self._columns = columns
-
-    def get_size(self) -> Size:
-        return Size(rows=24, columns=self._columns)
-
-
-def _indicator(clock: _Clock, symbols=UNICODE_SYMBOLS) -> WorkingIndicator:
-    return WorkingIndicator(symbols, Style([]), None, clock=clock)
+def _indicator(
+    clock: _Clock,
+    symbols=UNICODE_SYMBOLS,
+    on_change=None,
+) -> WorkingIndicator:
+    return WorkingIndicator(symbols, clock=clock, on_change=on_change)
 
 
-def _text(indicator: WorkingIndicator) -> str:
-    return "".join(text for _, text in indicator.line())
-
-
-async def _frame() -> None:
-    await asyncio.sleep(0.15)
+def _text(indicator: WorkingIndicator, columns: int | None = None) -> str:
+    return "".join(fragment[1] for fragment in indicator.line(columns=columns))
 
 
 @pytest.mark.parametrize(
@@ -66,16 +48,15 @@ def test_the_spinner_follows_the_clock():
     assert spinner_frame(frames, len(frames) / 10) == frames[0]
 
 
-async def test_the_line_shows_the_label_and_the_time_since_it_started():
+def test_the_line_shows_the_label_and_the_time_since_it_started():
     clock = _Clock()
     indicator = _indicator(clock)
-    with create_app_session(output=PlainTextOutput(io.StringIO())):
-        with indicator.shown("Thinking"):
-            clock.now += 65
-            assert "Thinking… 1m 05s · Ctrl-C to interrupt" in _text(indicator)
+    with indicator.shown("Thinking"):
+        clock.now += 65
+        assert "Thinking… 1m 05s · Ctrl-C to interrupt" in _text(indicator)
 
 
-async def test_a_terminal_without_unicode_gets_an_ascii_line():
+def test_a_terminal_without_unicode_gets_an_ascii_line():
     clock = _Clock()
     indicator = _indicator(clock, ASCII_SYMBOLS)
     indicator.start("Thinking")
@@ -87,66 +68,55 @@ async def test_a_terminal_without_unicode_gets_an_ascii_line():
     assert "Thinking... 0s | Ctrl-C to interrupt" in text
 
 
-async def test_it_is_drawn_until_stopped():
-    output = io.StringIO()
-    indicator = _indicator(_Clock())
-    with create_app_session(output=PlainTextOutput(output)):
-        with indicator.shown("Thinking"):
-            await _frame()
-            assert indicator.running
-            assert "Thinking…" in output.getvalue()
-        assert not indicator.running
-        drawn = output.getvalue()
-        await _frame()
-    assert output.getvalue() == drawn
+def test_it_is_active_until_stopped():
+    changes: list[bool] = []
+    indicator = _indicator(_Clock(), on_change=lambda: changes.append(indicator.active))
+    with indicator.shown("Thinking"):
+        assert indicator.running
+        assert indicator.active
+        assert "Thinking…" in _text(indicator)
+    assert not indicator.running
+    assert not indicator.active
+    assert _text(indicator) == ""
+    assert changes == [True, False]
 
 
-async def test_it_is_not_drawn_while_paused():
-    output = io.StringIO()
-    indicator = _indicator(_Clock())
-    with create_app_session(output=PlainTextOutput(output)):
-        with indicator.shown("Thinking"):
-            await _frame()
-            with indicator.paused():
-                paused_at = len(output.getvalue())
-                await _frame()
-                assert output.getvalue()[paused_at:] == ""
-            await _frame()
-            assert "Thinking…" in output.getvalue()[paused_at:]
-
-
-async def test_a_new_label_keeps_the_timer():
+def test_it_is_hidden_while_paused_but_keeps_counting():
     clock = _Clock()
     indicator = _indicator(clock)
-    with create_app_session(output=PlainTextOutput(io.StringIO())):
-        with indicator.shown("Waiting"):
-            clock.now += 3
-            indicator.start("Thinking")
-            assert "Thinking… 3s" in _text(indicator)
+    with indicator.shown("Thinking"):
+        assert "Thinking…" in _text(indicator)
+        with indicator.paused():
+            assert indicator.running
+            assert not indicator.active
+            assert _text(indicator) == ""
+            clock.now += 4
+        assert indicator.active
+        assert "Thinking… 4s" in _text(indicator)
 
 
-async def test_a_narrow_terminal_drops_the_hint_then_the_line():
-    output = io.StringIO()
+def test_a_new_label_keeps_the_timer():
+    clock = _Clock()
+    indicator = _indicator(clock)
+    with indicator.shown("Waiting"):
+        clock.now += 3
+        indicator.start("Thinking")
+        assert "Thinking… 3s" in _text(indicator)
+
+
+def test_a_narrow_terminal_drops_the_hint_then_the_line():
     indicator = _indicator(_Clock())
-    with create_app_session(output=_NarrowOutput(output, columns=20)):
-        with indicator.shown("Thinking"):
-            await _frame()
-    assert "Thinking…" in output.getvalue()
-    assert "Ctrl-C" not in output.getvalue()
-
-    output = io.StringIO()
-    with create_app_session(output=_NarrowOutput(output, columns=5)):
-        with indicator.shown("Thinking"):
-            await _frame()
-    assert output.getvalue() == ""
+    with indicator.shown("Thinking"):
+        narrow = _text(indicator, columns=20)
+        assert "Thinking…" in narrow
+        assert "Ctrl-C" not in narrow
+        assert _text(indicator, columns=5) == ""
 
 
-async def test_a_dumb_terminal_is_not_drawn_on(monkeypatch):
+def test_a_dumb_terminal_stays_inactive(monkeypatch):
     monkeypatch.setenv("TERM", "dumb")
-    output = io.StringIO()
     indicator = _indicator(_Clock())
-    with create_app_session(output=PlainTextOutput(output)):
-        with indicator.shown("Thinking"):
-            await _frame()
-            assert not indicator.running
-    assert output.getvalue() == ""
+    with indicator.shown("Thinking"):
+        assert not indicator.running
+        assert not indicator.active
+        assert _text(indicator) == ""
