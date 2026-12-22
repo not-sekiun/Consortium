@@ -213,3 +213,19 @@ def test_opsec_and_mitre_permission_rules_load_from_yaml(tmp_path):
     assert config.permissions.rules[1].mitre is not None
     assert config.permissions.rules[1].mitre.techniques == ["T1003", "T1059.001"]
     assert config.permissions.rules[1].mitre.tactics == ["credential-access"]
+
+
+@pytest.mark.parametrize(
+    "rule_yaml",
+    [
+        "    - tool: task_agent\n      opsec:\n      risk: safe\n",
+        "    - tool: task_agent\n      opsec: null\n      risk: safe\n",
+        "    - tool: task_agent\n      opsec: {}\n      risk: safe\n",
+        "    - tool: task_agent\n      mitre:\n      risk: safe\n",
+        "    - tool: task_agent\n      mitre: null\n      risk: safe\n",
+        "    - tool: task_agent\n      mitre: {}\n      risk: safe\n",
+    ],
+)
+def test_explicit_null_or_empty_opsec_mitre_filters_are_rejected(tmp_path, rule_yaml):
+    with pytest.raises(ModelConfigError):
+        load_config(_write(tmp_path, _LLM + "permissions:\n  rules:\n" + rule_yaml))

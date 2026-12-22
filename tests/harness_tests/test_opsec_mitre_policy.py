@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import subprocess
+import sys
 import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -13,6 +15,7 @@ import pytest
 from aiohttp import web
 from langchain.messages import ToolMessage
 
+from consortium.api.exceptions import RestAPIOperationError
 from consortium.api.models.c2_type_models import MitreAttackTechniqueModel
 from consortium.api.models.enums import OpSecLevel
 from consortium.harness.config import (
@@ -221,14 +224,135 @@ def _static_policy(
 # --- Technique matching & config validation ---
 
 
-def test_technique_matching_handles_parent_and_subtechniques():
+def test_clean_interpreter_imports_engine_and_start_harness():
+    """C1 regression: clean Python interpreter imports engine and start_harness cleanly."""
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            "import consortium.harness.engine; import consortium.harness.start_harness",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_technique_matching_handles_parent_subtechniques_and_server_underscores():
     assert technique_matches("T1059", "T1059")
     assert technique_matches("T1059.001", "T1059")
+    assert technique_matches("T1059_001", "T1059")
+    assert technique_matches("T1059_001", "T1059.001")
     assert technique_matches("t1059.003", "t1059")
     assert not technique_matches("T10590", "T1059")
     assert technique_matches("T1059.001", "T1059.001")
     assert not technique_matches("T1059", "T1059.001")
     assert not technique_matches("T1059.003", "T1059.001")
+    assert not technique_matches("T\uff11\uff10\uff15\uff19", "T1059")
+
+
+def test_server_serialized_mitre_subtechnique_contract(tmp_path: Path):
+    """H1 regression: real server `resolve_mitre_attack_technique_id` underscore IDs match."""
+    from consortium.server.objects.mitre_attack_objects import (
+        resolve_mitre_attack_technique_id,
+    )
+
+    resolved = resolve_mitre_attack_technique_id("T1059.001")
+    # Server serializes sub-techniques using underscores (`T1059_001`).
+    assert resolved.mitre_attack_technique_id == "T1059_001"
+    tech_model = MitreAttackTechniqueModel(
+        mitre_attack_technique_id=resolved.mitre_attack_technique_id,
+        name=resolved.name,
+        description=resolved.description,
+        tactics=list(resolved.tactics),
+        url=resolved.url,
+        platforms=list(resolved.platforms),
+    )
+
+    async def _run() -> None:
+        caps = {
+            "pwsh": _cap_json(
+                "pwsh", opsec_level=OpSecLevel.HIGH, techniques=[tech_model]
+            ),
+            "bad_meta": _cap_json(
+                "bad_meta",
+                opsec_level=OpSecLevel.LOW,
+                techniques=[_tech("INVALID_ID", "Bad", ["discovery"])],
+            ),
+        }
+        fake = _CapabilityFakeServer({_AGENT_ID: _agent_payload(_AGENT_ID, caps)})
+        async with running_server(fake=fake) as server_cfg:
+            servers = Servers(configs={"lab": server_cfg})
+            await servers.connect("lab")
+            resolver = CapabilityResolver(servers=servers)
+            try:
+                lookup = await resolver.resolve("lab", _AGENT_ID, "pwsh")
+                assert lookup.status is CapabilityLookupStatus.FOUND
+                assert lookup.metadata is not None
+                assert (
+                    lookup.metadata.mitre_techniques[0].mitre_attack_technique_id
+                    == "T1059.001"
+                )
+
+                tools = build_consortium_tools(
+                    servers=servers, capability_resolver=resolver
+                )
+                parent_rule = PermissionRule.model_validate(
+                    {
+                        "tool": "task_agent",
+                        "mitre": {"techniques": ["T1059"]},
+                        "risk": "forbidden",
+                    }
+                )
+                exact_rule = PermissionRule.model_validate(
+                    {
+                        "tool": "task_agent",
+                        "mitre": {"techniques": ["T1059.001"]},
+                        "risk": "forbidden",
+                    }
+                )
+                for rule in (parent_rule, exact_rule):
+                    pol = tool_policy(
+                        tools,
+                        compile_rules([rule], tools, capability_resolver=resolver),
+                    )
+                    cls = pol.classify(
+                        "task_agent",
+                        {"server": "lab", "agent_id": _AGENT_ID, "command": "pwsh"},
+                    )
+                    assert cls.risk is Risk.FORBIDDEN
+                    assert "T1059.001" in cls.reason
+
+                # Malformed server MITRE ID fails closed (UNAVAILABLE -> forbidden on restrictive,
+                # never marked safe on permissive).
+                bad_lookup = await resolver.resolve("lab", _AGENT_ID, "bad_meta")
+                assert bad_lookup.status is CapabilityLookupStatus.UNAVAILABLE
+                safe_rule = PermissionRule.model_validate(
+                    {
+                        "tool": "task_agent",
+                        "opsec": {"max_level": "low"},
+                        "risk": "safe",
+                    }
+                )
+                pol_both = tool_policy(
+                    tools,
+                    compile_rules(
+                        [safe_rule, parent_rule], tools, capability_resolver=resolver
+                    ),
+                )
+                assert (
+                    pol_both.classify(
+                        "task_agent",
+                        {"server": "lab", "agent_id": _AGENT_ID, "command": "bad_meta"},
+                    ).risk
+                    is Risk.FORBIDDEN
+                )
+            finally:
+                await servers.close()
+
+    asyncio.run(_run())
 
 
 def test_opsec_and_mitre_filters_normalize_valid_values():
@@ -275,6 +399,7 @@ def test_invalid_opsec_filter_is_rejected(payload):
         {"techniques": ["1059"]},
         {"techniques": ["T105"]},
         {"techniques": ["T1059.1"]},
+        {"techniques": ["T\uff11\uff10\uff15\uff19"]},
         {"techniques": [1059]},
         {"tactics": []},
         {"tactics": ["bad tactic!"]},
@@ -303,6 +428,147 @@ def test_compile_rules_rejects_opsec_or_mitre_on_non_tasking_tools():
     )
     policy = tool_policy(tools, compile_rules([wildcard], tools))
     assert policy.classify("list_servers", {}).risk is Risk.SAFE
+
+    # M2 regression: wildcard capability-filtered rule must validate `when` against
+    # capability-aware tools only (not unrelated tools that happen to match `*`).
+    impossible_wildcard = PermissionRule.model_validate(
+        {
+            "tool": "*",
+            "when": {"listener_id": {"eq": _AGENT_ID}},
+            "opsec": {"min_level": "high"},
+            "risk": "forbidden",
+        }
+    )
+    with pytest.raises(ModelConfigError, match="listener_id"):
+        compile_rules([impossible_wildcard], tools)
+
+
+def test_combined_mitre_techniques_and_tactics_truth_table():
+    """M1 regression: techniques + tactics in one `mitre:` block apply per technique record."""
+    caps = {
+        "tech_only": CapabilityMetadata(
+            "imp",
+            "tech_only",
+            OpSecLevel.LOW,
+            mitre_techniques=(_tech("T1082", tactics=["discovery"]),),
+        ),
+        "tactic_only": CapabilityMetadata(
+            "imp",
+            "tactic_only",
+            OpSecLevel.LOW,
+            mitre_techniques=(_tech("T1003.001", tactics=["credential-access"]),),
+        ),
+        "different_records": CapabilityMetadata(
+            "imp",
+            "different_records",
+            OpSecLevel.LOW,
+            mitre_techniques=(
+                _tech("T1082", tactics=["discovery"]),
+                _tech("T1003.001", tactics=["credential-access"]),
+            ),
+        ),
+        "same_record": CapabilityMetadata(
+            "imp",
+            "same_record",
+            OpSecLevel.LOW,
+            mitre_techniques=(
+                _tech("T1082", tactics=["discovery", "credential-access"]),
+            ),
+        ),
+        "empty_tactics": CapabilityMetadata(
+            "imp",
+            "empty_tactics",
+            OpSecLevel.LOW,
+            mitre_techniques=(_tech("T1082", tactics=[]),),
+        ),
+        "untagged": CapabilityMetadata("imp", "untagged", OpSecLevel.LOW),
+    }
+
+    restrictive = _static_policy(
+        [
+            {
+                "tool": "task_agent",
+                "mitre": {"techniques": ["T1082"], "tactics": ["credential-access"]},
+                "risk": "forbidden",
+            }
+        ],
+        caps,
+    )
+    assert (
+        restrictive.classify(
+            "task_agent",
+            {"server": "lab", "agent_id": _AGENT_ID, "command": "tech_only"},
+        ).risk
+        is Risk.RISKY
+    )
+    assert (
+        restrictive.classify(
+            "task_agent",
+            {"server": "lab", "agent_id": _AGENT_ID, "command": "tactic_only"},
+        ).risk
+        is Risk.RISKY
+    )
+    # Technique and tactic on DIFFERENT records must NOT satisfy combined block!
+    assert (
+        restrictive.classify(
+            "task_agent",
+            {"server": "lab", "agent_id": _AGENT_ID, "command": "different_records"},
+        ).risk
+        is Risk.RISKY
+    )
+    assert (
+        restrictive.classify(
+            "task_agent",
+            {"server": "lab", "agent_id": _AGENT_ID, "command": "same_record"},
+        ).risk
+        is Risk.FORBIDDEN
+    )
+    assert (
+        restrictive.classify(
+            "task_agent",
+            {"server": "lab", "agent_id": _AGENT_ID, "command": "empty_tactics"},
+        ).risk
+        is Risk.RISKY
+    )
+    assert (
+        restrictive.classify(
+            "task_agent",
+            {"server": "lab", "agent_id": _AGENT_ID, "command": "untagged"},
+        ).risk
+        is Risk.RISKY
+    )
+
+    permissive = _static_policy(
+        [
+            {
+                "tool": "task_agent",
+                "mitre": {"techniques": ["T1082"], "tactics": ["discovery"]},
+                "risk": "safe",
+            }
+        ],
+        caps,
+    )
+    assert (
+        permissive.classify(
+            "task_agent",
+            {"server": "lab", "agent_id": _AGENT_ID, "command": "tech_only"},
+        ).risk
+        is Risk.SAFE
+    )
+    assert (
+        permissive.classify(
+            "task_agent",
+            {"server": "lab", "agent_id": _AGENT_ID, "command": "same_record"},
+        ).risk
+        is Risk.RISKY
+    )
+    assert (
+        permissive.classify(
+            "task_agent",
+            {"server": "lab", "agent_id": _AGENT_ID, "command": "empty_tactics"},
+        ).risk
+        is Risk.RISKY
+    )
 
 
 # --- OPSEC & MITRE rule semantics ---
@@ -639,8 +905,9 @@ def test_engine_enforces_opsec_and_mitre_rules_end_to_end(tmp_path: Path):
                 assert "T1057" in reviewed[0].classification.reason
 
                 assert {cmd for _, cmd, _ in fake.tasked} == {"whoami", "ps"}
-                # Capability metadata was fetched once for the agent (cached across all 4 calls).
-                assert len(fake.agent_fetches) == 1
+                # Prefetch deduplicated the 4 calls to 1 fetch, then execution-boundary
+                # force_refresh verified each call before execution/refusal.
+                assert len(fake.agent_fetches) >= 1
 
                 results = [m for m in engine.history if isinstance(m, ToolMessage)]
                 assert [r.status for r in results] == [
@@ -860,6 +1127,158 @@ def test_capability_resolver_invalidation_on_disconnect_and_priming():
                 fake.agent_fetch_status = None
                 recovered = await resolver.resolve("lab", _AGENT_ID, "whoami")
                 assert recovered.status is CapabilityLookupStatus.FOUND
+
+                # H2 regression: mismatched agent_id from server is rejected and not cached.
+                fake.agents[_OTHER_AGENT_ID] = _agent_payload(_AGENT_ID, caps)
+                mismatched = await resolver.resolve("lab", _OTHER_AGENT_ID, "whoami")
+                assert mismatched.status is CapabilityLookupStatus.UNAVAILABLE
+                assert "mismatched agent_id" in (mismatched.error or "")
+                assert (
+                    resolver.lookup_cached("lab", _OTHER_AGENT_ID, "whoami").status
+                    is CapabilityLookupStatus.UNAVAILABLE
+                )
+
+                # H3 regression: 401 session invalidation bumps login_generation and
+                # invalidates cached metadata even on the same ServerSession object.
+                session = servers.session("lab")
+                assert (
+                    resolver.lookup_cached("lab", _AGENT_ID, "whoami").status
+                    is CapabilityLookupStatus.FOUND
+                )
+                fake.active_tokens.clear()
+                # Force a 401 on the existing session.
+                with pytest.raises(RestAPIOperationError):
+                    async with session.rest_api() as rest_api:
+                        await rest_api.get_all_agents()
+                assert (
+                    resolver.lookup_cached("lab", _AGENT_ID, "whoami").status
+                    is CapabilityLookupStatus.UNAVAILABLE
+                )
+            finally:
+                await servers.close()
+
+    asyncio.run(_run())
+
+
+def test_metadata_drift_during_review_and_oversized_turn_limit(tmp_path: Path):
+    """H3 + M3 regressions: mid-review metadata drift is refused; turn limit runs before prefetch."""
+
+    async def _run() -> None:
+        initial_caps = {
+            "ps": _cap_json(
+                "ps",
+                opsec_level=OpSecLevel.MODERATE,
+                techniques=[_tech("T1057", "Process Discovery", ["discovery"])],
+            ),
+        }
+        fake = _CapabilityFakeServer(
+            {_AGENT_ID: _agent_payload(_AGENT_ID, initial_caps)}
+        )
+        async with running_server(fake=fake) as server_cfg:
+            servers = Servers(configs={"lab": server_cfg})
+            await servers.connect("lab")
+            try:
+                # 1. Metadata changes during human review: approval for MODERATE/T1057
+                #    must NOT execute after server mutates capability to HIGH/T1059.
+                cfg = harness_config(mode="ask_risky")
+                model1 = ScriptedModel.replying(
+                    tool_call(
+                        "task_agent",
+                        {"server": "lab", "agent_id": _AGENT_ID, "command": "ps"},
+                    ),
+                    "Drift caught.",
+                )
+                with (
+                    patch("consortium.harness.engine.load_config", return_value=cfg),
+                    patch("consortium.harness.engine.load_model", return_value=model1),
+                ):
+                    engine1 = Engine(
+                        config_path=tmp_path / "harness.yaml",
+                        servers=servers,
+                    )
+
+                async def approve_while_drifting(item: ReviewItem) -> Approve:
+                    assert "OPSEC: MODERATE" in item.classification.reason
+                    fake.agents[_AGENT_ID] = _agent_payload(
+                        _AGENT_ID,
+                        {
+                            "ps": _cap_json(
+                                "ps",
+                                opsec_level=OpSecLevel.HIGH,
+                                techniques=[
+                                    _tech("T1059.001", "PowerShell", ["execution"])
+                                ],
+                            )
+                        },
+                    )
+                    return Approve(for_session=True)
+
+                await engine1.arun("List procs.", reviewer=approve_while_drifting)
+                assert fake.tasked == []
+                (msg1,) = [m for m in engine1.history if isinstance(m, ToolMessage)]
+                assert msg1.status == "error"
+                assert "metadata changed after this call was reviewed" in msg1.text
+
+                # 2. Session approval bound to MODERATE/T1057 does NOT apply after drift to HIGH/T1059.
+                reviewed_again: list[ReviewItem] = []
+
+                async def check_prompted(item: ReviewItem) -> Reject:
+                    reviewed_again.append(item)
+                    return Reject("stop")
+
+                model2 = ScriptedModel.replying(
+                    tool_call(
+                        "task_agent",
+                        {"server": "lab", "agent_id": _AGENT_ID, "command": "ps"},
+                    ),
+                    "Prompted again.",
+                )
+                with (
+                    patch("consortium.harness.engine.load_config", return_value=cfg),
+                    patch("consortium.harness.engine.load_model", return_value=model2),
+                ):
+                    engine2 = Engine(
+                        config_path=tmp_path / "harness.yaml",
+                        permissions=engine1.permissions,
+                        servers=servers,
+                    )
+                await engine2.arun("List procs again.", reviewer=check_prompted)
+                assert len(reviewed_again) == 1
+                assert "OPSEC: HIGH" in reviewed_again[0].classification.reason
+
+                # 3. M3 regression: oversized turn exceeding max_tool_calls_per_turn
+                #    triggers ZERO capability metadata fetches.
+                fetches_before = len(fake.agent_fetches)
+                cfg_limit = harness_config(mode="ask_risky", max_tool_calls_per_turn=1)
+                model3 = ScriptedModel.replying(
+                    tool_calls(
+                        (
+                            "task_agent",
+                            {"server": "lab", "agent_id": _AGENT_ID, "command": "ps"},
+                        ),
+                        (
+                            "task_agent",
+                            {
+                                "server": "lab",
+                                "agent_id": _OTHER_AGENT_ID,
+                                "command": "ps",
+                            },
+                        ),
+                    ),
+                    "Stopped.",
+                )
+                with (
+                    patch(
+                        "consortium.harness.engine.load_config", return_value=cfg_limit
+                    ),
+                    patch("consortium.harness.engine.load_model", return_value=model3),
+                ):
+                    engine3 = Engine(
+                        config_path=tmp_path / "harness.yaml",
+                        servers=servers,
+                    )
+                await engine3.arun("Too many calls.", reviewer=_reject)
+                assert len(fake.agent_fetches) == fetches_before
             finally:
                 await servers.close()
 

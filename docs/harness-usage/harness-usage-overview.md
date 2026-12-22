@@ -245,17 +245,22 @@ Some limits keep the rules from weakening the checks by accident:
 - A `safe` rule for `run_shell` that does not include `background: { eq: false }` also
   matches `background: true`, which removes the foreground command timeout.
 - For `task_agent` rules using `opsec` or `mitre`:
-  - Capability metadata is resolved from the connected server before approval and before
-    execution (including after a reviewer edits arguments), and the capability's OPSEC
-    level and MITRE technique IDs are shown in the approval prompt and audit log.
-  - On `risk: safe` rules, `mitre.techniques` and `mitre.tactics` require **every**
-    tagged technique (and tactic) on the capability to match so dual-tagged capabilities
-    cannot slip through, and untagged capabilities never match `opsec` level bounds. On
-    `risk: risky` or `risk: forbidden` rules, **any** matching technique or tactic
-    triggers the rule.
-  - Lookups fail closed: if the capability is unknown on the target agent or metadata
-    cannot be fetched from the server, `safe` rules do not match while `risky` and
-    `forbidden` OPSEC/MITRE rules still enforce their risk level.
+  - Capability metadata is resolved from the connected server before approval and
+    re-fetched fresh right before execution (and after a reviewer edits arguments). The
+    capability's OPSEC level and MITRE technique IDs are shown in the approval prompt and
+    audit log. If the server's capability metadata changes after review, or a server
+    disconnects/re-authenticates, prior session approvals and stale reviews no longer
+    apply and the call must be reviewed again.
+  - Within one `mitre:` block, setting both `techniques` and `tactics` requires a
+    technique record to satisfy both predicates (use separate rules to match either
+    `techniques` or `tactics`). On `risk: safe` rules, **every** tagged technique record
+    on the capability must match (and all of its tactics must be in `tactics`), and
+    untagged capabilities never match `opsec` level bounds. On `risk: risky` or
+    `risk: forbidden` rules, **any** single matching technique record triggers the rule.
+  - Lookups fail closed: if the capability is unknown on the target agent, the server
+    returns mismatched or unrecognized metadata, or metadata cannot be fetched, `safe`
+    rules do not match while `risky` and `forbidden` OPSEC/MITRE rules still enforce
+    their risk level.
 - A rule naming a tool that does not exist, or arguments that none of its tools has,
   stops the harness at startup. A pattern may match no tool, for tools that are not
   loaded yet.

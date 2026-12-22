@@ -114,8 +114,10 @@ class ArgumentMatch(BaseModel):
         return self
 
 
-_MITRE_TECHNIQUE_ID_RE = re.compile(r"^T\d{4}(?:\.\d{3})?$", re.IGNORECASE)
-_MITRE_TACTIC_RE = re.compile(r"^[a-z][a-z0-9-]*$", re.IGNORECASE)
+_MITRE_TECHNIQUE_ID_RE = re.compile(
+    r"^T[0-9]{4}(?:\.[0-9]{3})?$", re.ASCII | re.IGNORECASE
+)
+_MITRE_TACTIC_RE = re.compile(r"^[a-z][a-z0-9-]*$", re.ASCII | re.IGNORECASE)
 
 
 def _parse_opsec_level(value: Any) -> Any:
@@ -263,6 +265,18 @@ class PermissionRule(BaseModel):
     opsec: OpSecFilter | None = None
     mitre: MitreFilter | None = None
     risk: Risk = Field(strict=False)
+
+    @model_validator(mode="after")
+    def reject_null_filters(self) -> Self:
+        for field_name in ("opsec", "mitre"):
+            if (
+                field_name in self.model_fields_set
+                and getattr(self, field_name) is None
+            ):
+                raise ValueError(
+                    f"'{field_name}' cannot be null; omit it or provide filter fields."
+                )
+        return self
 
 
 class PermissionsConfig(BaseModel):

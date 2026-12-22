@@ -28,10 +28,14 @@ from consortium.harness.permissions.capability import (
     CapabilityLookupStatus,
     CapabilityMetadata,
     CapabilityResolver,
-    opsec_rank,
     technique_matches,
 )
-from consortium.harness.permissions.policy import Classification, Risk, Rule
+from consortium.harness.permissions.policy import (
+    Classification,
+    Risk,
+    Rule,
+    opsec_rank,
+)
 
 # A value holding one of these could chain a second command after the one a rule
 # expects, as in `git status; rm -rf ~`. A rule that marks calls safe never matches
@@ -79,23 +83,32 @@ def _compile(
             + "."
         )
     has_capability_filter = rule.opsec is not None or rule.mitre is not None
+    effective_tools = tools
     if has_capability_filter:
-        if tools and not any(name in CAPABILITY_METADATA_TOOLS for name in tools):
-            raise ModelConfigError(
-                f"{where}: 'opsec' and 'mitre' filters only apply to agent tasking "
-                f"tools ({', '.join(sorted(CAPABILITY_METADATA_TOOLS))})."
-            )
         if not any(fnmatchcase(name, rule.tool) for name in CAPABILITY_METADATA_TOOLS):
             raise ModelConfigError(
                 f"{where}: 'opsec' and 'mitre' filters only apply to agent tasking "
                 f"tools ({', '.join(sorted(CAPABILITY_METADATA_TOOLS))})."
             )
+        if tools:
+            effective_tools = [
+                name for name in tools if name in CAPABILITY_METADATA_TOOLS
+            ]
+            if not effective_tools:
+                raise ModelConfigError(
+                    f"{where}: 'opsec' and 'mitre' filters only apply to agent tasking "
+                    f"tools ({', '.join(sorted(CAPABILITY_METADATA_TOOLS))})."
+                )
     for argument in rule.when:
-        if tools and not any(argument in arguments[name] for name in tools):
+        if effective_tools and not any(
+            argument in arguments[name] for name in effective_tools
+        ):
             raise ModelConfigError(
                 f"{where}: no matching tool has an argument '{argument}'."
             )
-    if tools and not any(rule.when.keys() <= arguments[name].keys() for name in tools):
+    if effective_tools and not any(
+        rule.when.keys() <= arguments[name].keys() for name in effective_tools
+    ):
         raise ModelConfigError(
             f"{where}: no matching tool has all of the arguments "
             + ", ".join(f"'{argument}'" for argument in rule.when)
@@ -114,7 +127,7 @@ def _compile(
             for argument, schema in arguments[name].items()
             if isinstance(schema, Mapping) and "default" in schema
         }
-        for name in tools
+        for name in effective_tools
     }
     reason = f"Rule {number} of the harness config makes it {rule.risk}."
 
@@ -232,46 +245,48 @@ def _matches_mitre(
         return len(techniques) == 0
     if flt.untagged is False and not techniques:
         return False
-    if flt.techniques is not None:
-        if not techniques:
+    if flt.techniques is None and flt.tactics is None:
+        return True
+    if not techniques:
+        return False
+
+    allowed_tactics = None if flt.tactics is None else set(flt.tactics)
+
+    def _tech_matches_safe(tech: Any) -> bool:
+        if flt.techniques is not None and not any(
+            technique_matches(tech.mitre_attack_technique_id, pattern)
+            for pattern in flt.techniques
+        ):
             return False
-        if marks_safe:
-            # Permissive rules require every tagged technique on the capability to be
-            # allowed so dual-tagged capabilities cannot slip through.
-            if not all(
-                any(
-                    technique_matches(tech.mitre_attack_technique_id, pattern)
-                    for pattern in flt.techniques
-                )
-                for tech in techniques
-            ):
-                return False
-        else:
-            if not any(
-                technique_matches(tech.mitre_attack_technique_id, pattern)
-                for tech in techniques
-                for pattern in flt.techniques
-            ):
-                return False
-    if flt.tactics is not None:
-        if not techniques:
+        if allowed_tactics is not None and not (
+            bool(tech.tactics)
+            and all(
+                tactic.strip().lower() in allowed_tactics for tactic in tech.tactics
+            )
+        ):
             return False
-        allowed = set(flt.tactics)
-        if marks_safe:
-            if not all(
-                bool(tech.tactics)
-                and all(tactic.strip().lower() in allowed for tactic in tech.tactics)
-                for tech in techniques
-            ):
-                return False
-        else:
-            if not any(
-                tactic.strip().lower() in allowed
-                for tech in techniques
-                for tactic in tech.tactics
-            ):
-                return False
-    return True
+        return True
+
+    def _tech_matches_restrictive(tech: Any) -> bool:
+        if flt.techniques is not None and not any(
+            technique_matches(tech.mitre_attack_technique_id, pattern)
+            for pattern in flt.techniques
+        ):
+            return False
+        if allowed_tactics is not None and not any(
+            tactic.strip().lower() in allowed_tactics for tactic in tech.tactics
+        ):
+            return False
+        return True
+
+    if marks_safe:
+        # Permissive rules require every tagged technique record on the capability
+        # to satisfy all configured predicates so dual-tagged capabilities cannot
+        # slip through.
+        return all(_tech_matches_safe(tech) for tech in techniques)
+    # Restrictive rules trigger if any single technique record satisfies all
+    # configured predicates in this `mitre:` block.
+    return any(_tech_matches_restrictive(tech) for tech in techniques)
 
 
 def _test(match: ArgumentMatch, marks_safe: bool) -> _Test:
