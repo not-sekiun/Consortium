@@ -13,6 +13,21 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+from consortium.api.models.enums import OpSecLevel
+
+OPSEC_ORDER: dict[OpSecLevel, int] = {
+    OpSecLevel.SILENT: 0,
+    OpSecLevel.LOW: 1,
+    OpSecLevel.MODERATE: 2,
+    OpSecLevel.HIGH: 3,
+    OpSecLevel.CRITICAL: 4,
+}
+
+
+def opsec_rank(level: OpSecLevel) -> int:
+    """Return the numeric severity rank of an `OpSecLevel` (SILENT=0 .. CRITICAL=4)."""
+    return OPSEC_ORDER[level]
+
 
 class Risk(StrEnum):
     SAFE = "safe"

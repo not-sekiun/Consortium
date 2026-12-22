@@ -187,3 +187,29 @@ def test_invalid_history_blocks_are_rejected(tmp_path, history):
     with pytest.raises(ModelConfigError) as raised:
         load_config(_write(tmp_path, _LLM + "history:\n" + history))
     assert "history" in str(raised.value)
+
+
+def test_opsec_and_mitre_permission_rules_load_from_yaml(tmp_path):
+    config = load_config(
+        _write(
+            tmp_path,
+            _LLM
+            + "permissions:\n"
+            + "  rules:\n"
+            + "    - tool: task_agent\n"
+            + "      opsec:\n"
+            + "        min_level: high\n"
+            + "      risk: forbidden\n"
+            + "    - tool: task_agent\n"
+            + "      mitre:\n"
+            + "        techniques: [t1003, t1059.001]\n"
+            + "        tactics: [Credential-Access]\n"
+            + "      risk: forbidden\n",
+        )
+    )
+    assert len(config.permissions.rules) == 2
+    assert config.permissions.rules[0].opsec is not None
+    assert config.permissions.rules[0].opsec.min_level.value == "HIGH"
+    assert config.permissions.rules[1].mitre is not None
+    assert config.permissions.rules[1].mitre.techniques == ["T1003", "T1059.001"]
+    assert config.permissions.rules[1].mitre.tactics == ["credential-access"]

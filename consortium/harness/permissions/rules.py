@@ -15,8 +15,22 @@ from typing import Any
 
 from langchain.tools import BaseTool
 
-from consortium.harness.config import ArgumentMatch, PermissionRule
+from consortium.harness.config import (
+    ArgumentMatch,
+    MitreFilter,
+    OpSecFilter,
+    PermissionRule,
+)
 from consortium.harness.exceptions import ModelConfigError
+from consortium.harness.permissions.capability import (
+    CAPABILITY_METADATA_TOOLS,
+    CapabilityLookup,
+    CapabilityLookupStatus,
+    CapabilityMetadata,
+    CapabilityResolver,
+    opsec_rank,
+    technique_matches,
+)
 from consortium.harness.permissions.policy import Classification, Risk, Rule
 
 # A value holding one of these could chain a second command after the one a rule
@@ -34,17 +48,25 @@ type _Test = Callable[[Any], bool]
 
 
 def compile_rules(
-    rules: Sequence[PermissionRule], tools: Iterable[BaseTool]
+    rules: Sequence[PermissionRule],
+    tools: Iterable[BaseTool],
+    *,
+    capability_resolver: CapabilityResolver | None = None,
 ) -> list[Rule]:
     """Check the rules against the tools and make them ready to match calls."""
     arguments = {tool.name: dict(tool.args) for tool in tools}
     return [
-        _compile(number, rule, arguments) for number, rule in enumerate(rules, start=1)
+        _compile(number, rule, arguments, capability_resolver=capability_resolver)
+        for number, rule in enumerate(rules, start=1)
     ]
 
 
 def _compile(
-    number: int, rule: PermissionRule, arguments: dict[str, dict[str, Any]]
+    number: int,
+    rule: PermissionRule,
+    arguments: dict[str, dict[str, Any]],
+    *,
+    capability_resolver: CapabilityResolver | None = None,
 ) -> Rule:
     where = f"permissions.rules[{number}] (tool '{rule.tool}')"
     is_pattern = any(character in rule.tool for character in "*?[")
@@ -56,6 +78,18 @@ def _compile(
             + ", ".join(sorted(arguments))
             + "."
         )
+    has_capability_filter = rule.opsec is not None or rule.mitre is not None
+    if has_capability_filter:
+        if tools and not any(name in CAPABILITY_METADATA_TOOLS for name in tools):
+            raise ModelConfigError(
+                f"{where}: 'opsec' and 'mitre' filters only apply to agent tasking "
+                f"tools ({', '.join(sorted(CAPABILITY_METADATA_TOOLS))})."
+            )
+        if not any(fnmatchcase(name, rule.tool) for name in CAPABILITY_METADATA_TOOLS):
+            raise ModelConfigError(
+                f"{where}: 'opsec' and 'mitre' filters only apply to agent tasking "
+                f"tools ({', '.join(sorted(CAPABILITY_METADATA_TOOLS))})."
+            )
     for argument in rule.when:
         if tools and not any(argument in arguments[name] for name in tools):
             raise ModelConfigError(
@@ -87,6 +121,8 @@ def _compile(
     def classify(tool: str, args: Mapping[str, Any]) -> Classification | None:
         if not fnmatchcase(tool, rule.tool):
             return None
+        if has_capability_filter and tool not in CAPABILITY_METADATA_TOOLS:
+            return None
         for argument, test in tests:
             # The tool never sees an argument it does not have, whatever the model sent.
             if argument not in arguments.get(tool, {}):
@@ -98,9 +134,144 @@ def _compile(
                 return None
             if not test(value):
                 return None
+        if has_capability_filter:
+            return _classify_capability_filter(
+                args=args,
+                opsec=rule.opsec,
+                mitre=rule.mitre,
+                risk=rule.risk,
+                reason=reason,
+                marks_safe=marks_safe,
+                capability_resolver=capability_resolver,
+            )
         return Classification(rule.risk, reason)
 
     return classify
+
+
+def _classify_capability_filter(
+    *,
+    args: Mapping[str, Any],
+    opsec: OpSecFilter | None,
+    mitre: MitreFilter | None,
+    risk: Risk,
+    reason: str,
+    marks_safe: bool,
+    capability_resolver: CapabilityResolver | None,
+) -> Classification | None:
+    server = args.get("server")
+    agent_id = args.get("agent_id")
+    command = args.get("command")
+    if (
+        not isinstance(server, str)
+        or not server
+        or not isinstance(agent_id, str)
+        or not isinstance(command, str)
+        or not command.strip()
+    ):
+        return None
+
+    lookup = (
+        capability_resolver.lookup_cached(server, agent_id, command)
+        if capability_resolver is not None
+        else CapabilityLookup(
+            CapabilityLookupStatus.UNAVAILABLE,
+            error="no capability metadata resolver is configured",
+        )
+    )
+    if lookup.status is not CapabilityLookupStatus.FOUND or lookup.metadata is None:
+        # Fail closed: never weaken to `safe` when capability metadata cannot be
+        # verified, and enforce tightening (`risky`/`forbidden`) rules conservatively.
+        if marks_safe:
+            return None
+        if lookup.status is CapabilityLookupStatus.NOT_FOUND:
+            return Classification(
+                risk,
+                f"Capability {command!r} is not declared on agent '{agent_id}'; "
+                f"cannot verify OPSEC/MITRE policy. {reason}",
+            )
+        detail = f" ({lookup.error})" if lookup.error else ""
+        return Classification(
+            risk,
+            f"Could not verify capability metadata for {command!r} on agent "
+            f"'{agent_id}'{detail}; failing closed for OPSEC/MITRE policy. {reason}",
+        )
+
+    metadata = lookup.metadata
+    if opsec is not None and not _matches_opsec(opsec, metadata):
+        return None
+    if mitre is not None and not _matches_mitre(mitre, metadata, marks_safe=marks_safe):
+        return None
+    return Classification(risk, reason)
+
+
+def _matches_opsec(flt: OpSecFilter, metadata: CapabilityMetadata) -> bool:
+    level = metadata.opsec_level
+    if flt.untagged is True:
+        return level is None
+    if flt.untagged is False and level is None:
+        return False
+    if level is None:
+        return False
+    if flt.level is not None:
+        return level is flt.level
+    if flt.in_ is not None:
+        return level in flt.in_
+    if flt.min_level is not None and opsec_rank(level) < opsec_rank(flt.min_level):
+        return False
+    if flt.max_level is not None and opsec_rank(level) > opsec_rank(flt.max_level):
+        return False
+    return True
+
+
+def _matches_mitre(
+    flt: MitreFilter, metadata: CapabilityMetadata, *, marks_safe: bool
+) -> bool:
+    techniques = metadata.mitre_techniques
+    if flt.untagged is True:
+        return len(techniques) == 0
+    if flt.untagged is False and not techniques:
+        return False
+    if flt.techniques is not None:
+        if not techniques:
+            return False
+        if marks_safe:
+            # Permissive rules require every tagged technique on the capability to be
+            # allowed so dual-tagged capabilities cannot slip through.
+            if not all(
+                any(
+                    technique_matches(tech.mitre_attack_technique_id, pattern)
+                    for pattern in flt.techniques
+                )
+                for tech in techniques
+            ):
+                return False
+        else:
+            if not any(
+                technique_matches(tech.mitre_attack_technique_id, pattern)
+                for tech in techniques
+                for pattern in flt.techniques
+            ):
+                return False
+    if flt.tactics is not None:
+        if not techniques:
+            return False
+        allowed = set(flt.tactics)
+        if marks_safe:
+            if not all(
+                bool(tech.tactics)
+                and all(tactic.strip().lower() in allowed for tactic in tech.tactics)
+                for tech in techniques
+            ):
+                return False
+        else:
+            if not any(
+                tactic.strip().lower() in allowed
+                for tech in techniques
+                for tactic in tech.tactics
+            ):
+                return False
+    return True
 
 
 def _test(match: ArgumentMatch, marks_safe: bool) -> _Test:

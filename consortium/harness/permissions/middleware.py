@@ -6,6 +6,7 @@ is about to run, the reviewer's edit included, and refuses forbidden ones: the m
 gets the reason in place of the tool's result.
 """
 
+import asyncio
 import threading
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Any
@@ -21,6 +22,10 @@ from langchain.messages import AIMessage, ToolCall, ToolMessage
 from langgraph.types import Command
 
 from consortium.harness.permissions.audit import AuditLog
+from consortium.harness.permissions.capability import (
+    CAPABILITY_METADATA_TOOLS,
+    CapabilityResolver,
+)
 from consortium.harness.permissions.policy import (
     Decision,
     Permissions,
@@ -40,13 +45,36 @@ class PermissionCheck:
     """The verdicts for one agent's tool calls, from its policy and the session's
     permissions."""
 
-    def __init__(self, policy: ToolPolicy, permissions: Permissions) -> None:
+    def __init__(
+        self,
+        policy: ToolPolicy,
+        permissions: Permissions,
+        *,
+        capability_resolver: CapabilityResolver | None = None,
+    ) -> None:
         self.policy = policy
         self.permissions = permissions
+        self._capability_resolver = capability_resolver
         self._lock = threading.Lock()
         self._asked: dict[tuple[str | None, str, str], Verdict] = {}
         # The first verdict each call id got, and the arguments it had then.
         self._first: dict[str, tuple[str, Verdict]] = {}
+
+    async def prepare(self, tool: str, args: Mapping[str, Any]) -> None:
+        """Prefetch any server-side metadata needed to classify this tool call."""
+        if self._capability_resolver is None or tool not in CAPABILITY_METADATA_TOOLS:
+            return
+        server = args.get("server")
+        agent_id = args.get("agent_id")
+        command = args.get("command")
+        if (
+            isinstance(server, str)
+            and server
+            and isinstance(agent_id, str)
+            and isinstance(command, str)
+            and command.strip()
+        ):
+            await self._capability_resolver.resolve(server, agent_id, command)
 
     def check(self, tool: str, args: Mapping[str, Any]) -> Verdict:
         """The verdict now, for this call."""
@@ -137,6 +165,30 @@ class PermissionGate(AgentMiddleware):
         # The same message id, so the state replaces the message rather than adding it.
         return {"messages": [message.model_copy(update={"tool_calls": tool_calls})]}
 
+    async def aafter_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
+        update = self.after_model(state, runtime)
+        messages = update["messages"] if update is not None else state["messages"]
+        message = next(
+            (m for m in reversed(messages) if isinstance(m, AIMessage)), None
+        )
+        if message is not None and message.tool_calls:
+            seen_targets: set[tuple[str, str, str]] = set()
+            prepares: list[Awaitable[None]] = []
+            for tool_call in message.tool_calls:
+                name = tool_call["name"]
+                args = tool_call["args"]
+                server = args.get("server")
+                agent_id = args.get("agent_id")
+                if isinstance(server, str) and isinstance(agent_id, str):
+                    target_key = (name, server, agent_id)
+                    if target_key in seen_targets:
+                        continue
+                    seen_targets.add(target_key)
+                prepares.append(self._check.prepare(name, args))
+            if prepares:
+                await asyncio.gather(*prepares)
+        return update
+
     def wrap_tool_call(
         self, request: ToolCallRequest, handler: ToolCallHandler
     ) -> ToolMessage | Command[Any]:
@@ -146,6 +198,7 @@ class PermissionGate(AgentMiddleware):
     async def awrap_tool_call(
         self, request: ToolCallRequest, handler: AsyncToolCallHandler
     ) -> ToolMessage | Command[Any]:
+        await self._check.prepare(request.tool_call["name"], request.tool_call["args"])
         refusal = self._refusal(request.tool_call)
         return refusal if refusal is not None else await handler(request)
 

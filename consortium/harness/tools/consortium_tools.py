@@ -9,6 +9,7 @@ from pydantic import Field
 
 from consortium.api.rest import RestAPI
 from consortium.harness.exceptions import HarnessError
+from consortium.harness.permissions.capability import CapabilityResolver
 from consortium.harness.permissions.policy import Classification, Risk
 from consortium.harness.permissions.tagging import risk
 from consortium.harness.servers import Servers
@@ -25,7 +26,10 @@ from consortium.harness.tools.file_tools import Workspace
 
 
 def build_consortium_tools(
-    servers: Servers, workspace: Workspace | None = None
+    servers: Servers,
+    workspace: Workspace | None = None,
+    *,
+    capability_resolver: CapabilityResolver | None = None,
 ) -> list[BaseTool]:
     """Return the LangChain tools that connect to and interact with Consortium servers."""
 
@@ -116,7 +120,7 @@ def build_consortium_tools(
         disconnect_server,
         get_server_info,
         get_server_config,
-        *build_agent_tools(servers=servers),
+        *build_agent_tools(servers=servers, capability_resolver=capability_resolver),
         *build_listener_tools(servers=servers),
         *build_generator_tools(servers=servers),
         *build_repository_tools(servers=servers, workspace=workspace),
