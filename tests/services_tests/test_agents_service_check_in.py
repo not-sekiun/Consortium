@@ -28,7 +28,7 @@ def _agents_service(events_service: RecordingEventsService) -> AgentsService:
     return AgentsService(
         events_service=events_service,
         tasks_service=MagicMock(),
-        task_runtime_service=MagicMock(),
+        task_execution_service=MagicMock(),
         listeners_service=MagicMock(),
         payloads_service=MagicMock(),
         agent_handlers_service=MagicMock(),
@@ -75,7 +75,7 @@ async def test_an_agent_that_cannot_be_described_is_not_registered(details, erro
     service = AgentsService(
         events_service=RecordingEventsService(),
         tasks_service=MagicMock(),
-        task_runtime_service=MagicMock(),
+        task_execution_service=MagicMock(),
         listeners_service=MagicMock(),
         payloads_service=payloads_service,
         agent_handlers_service=agent_handlers_service,

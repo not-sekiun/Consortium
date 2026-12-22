@@ -36,7 +36,7 @@ from consortium.server.services.agent_handlers_service import AgentHandlersServi
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.listeners_service import ListenersService
 from consortium.server.services.payloads_service import PayloadsService
-from consortium.server.services.task_runtime_service import TaskRuntimeService
+from consortium.server.services.task_execution_service import TaskExecutionService
 from consortium.server.services.tasks_service import TasksService
 from consortium.server.utils.background_task_utils import run_async_background_task
 from consortium.server.utils.error_utils import (
@@ -78,14 +78,14 @@ class AgentsService:
         self,
         events_service: EventsService,
         tasks_service: TasksService,
-        task_runtime_service: TaskRuntimeService,
+        task_execution_service: TaskExecutionService,
         listeners_service: ListenersService,
         payloads_service: PayloadsService,
         agent_handlers_service: AgentHandlersService,
     ) -> None:
         self._events_service = events_service
         self._tasks_service = tasks_service
-        self._task_runtime_service = task_runtime_service
+        self._task_execution_service = task_execution_service
         self._listeners_service = listeners_service
         self._payloads_service = payloads_service
         self._agent_handlers_service = agent_handlers_service
@@ -269,9 +269,7 @@ class AgentsService:
         )
 
         agent = Agent(
-            events_service=self._events_service,
             tasks_service=self._tasks_service,
-            task_runtime_service=self._task_runtime_service,
             listeners_service=self._listeners_service,
             listener_id=listener_id,
             agent_handler=agent_handler,
@@ -305,44 +303,23 @@ class AgentsService:
 
         return agent
 
-    async def _error_tasks_of_removed_agent(
-        self, agent: Agent, error_message: str
-    ) -> None:
-        try:
-            await self._tasks_service._error_pending_tasks_for_agent(
-                agent=agent,
-                error_message=error_message,
-            )
-        except BaseException:
-            # The agent's tasks may still be unfinished in the database. Put the agent
-            # back so its removal can be retried: once it is gone nothing else can
-            # finish them. Covers cancellation, which interrupts the write the same way.
-            self._agents[str(agent.agent_id)] = agent
-            agent._removed = False
-            raise
-        # Nothing can collect these once the agent is gone.
-        agent.outboxes.clear()
-
     @log_and_propagate_error_on_service_method
     async def deregister_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
         """Removes a registered agent from the service and emits an `AGENT_DEREGISTERED` event.
+
+        The agent's unfinished tasks are stopped and end as `ERRORED` shortly after this
+        returns. Their records are kept.
 
         Args:
             agent_id: The ID of the agent to deregister.
 
         Raises:
             AgentNotFoundError: If no agent with the given ID is registered.
-            TasksDatabaseError: If the agent's unfinished tasks could not be marked as
-                errored. The agent stays registered, so the removal can be retried.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        # Synchronously mark the agent removed and remove it from the live registry
-        # before any await so a racing submit_task sees `_removed` and cannot attach a
-        # new handler or runtime.
-        agent._removed = True
         del self._agents[str(agent.agent_id)]
 
-        await self._error_tasks_of_removed_agent(
+        self._task_execution_service.stop_tasks_of_removed_agent(
             agent=agent,
             error_message="The owning agent deregistered before this task completed.",
         )
@@ -363,24 +340,19 @@ class AgentsService:
 
         Unlike `deregister_agent_by_agent_id`, which reflects an agent that has left of
         its own accord, this is an operator-initiated removal of the agent regardless of
-        whether it is still active.
+        whether it is still active. The agent's unfinished tasks are stopped and end as
+        `ERRORED` shortly after this returns. Their records are kept.
 
         Args:
             agent_id: The ID of the agent to delete.
 
         Raises:
             AgentNotFoundError: If no agent with the given ID is registered.
-            TasksDatabaseError: If the agent's unfinished tasks could not be marked as
-                errored. The agent stays registered, so the removal can be retried.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        # Synchronously mark the agent removed and remove it from the live registry
-        # before any await so a racing submit_task sees `_removed` and cannot attach a
-        # new handler or runtime.
-        agent._removed = True
         del self._agents[str(agent.agent_id)]
 
-        await self._error_tasks_of_removed_agent(
+        self._task_execution_service.stop_tasks_of_removed_agent(
             agent=agent,
             error_message=(
                 "The owning agent was deleted by an operator before this task "
@@ -452,9 +424,9 @@ class AgentsService:
                 found on the agent.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        return await agent.outboxes.get_next_task_message_by_task_id(
-            task_id=task_id, timeout=timeout
-        )
+        return await self._task_execution_service.get_outboxes(
+            agent_id=agent.agent_id
+        ).get_next_task_message_by_task_id(task_id=task_id, timeout=timeout)
 
     @log_and_propagate_error_on_service_method
     async def get_next_task_message_sequential(
@@ -482,7 +454,9 @@ class AgentsService:
                 found.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        return await agent.outboxes.get_next_task_message_sequential(timeout=timeout)
+        return await self._task_execution_service.get_outboxes(
+            agent_id=agent.agent_id
+        ).get_next_task_message_sequential(timeout=timeout)
 
     @log_and_propagate_error_on_service_method
     async def get_next_task_message_any(
@@ -510,7 +484,9 @@ class AgentsService:
                 found.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        return await agent.outboxes.get_next_task_message_any(timeout=timeout)
+        return await self._task_execution_service.get_outboxes(
+            agent_id=agent.agent_id
+        ).get_next_task_message_any(timeout=timeout)
 
     async def drain_task_messages_by_task_id(
         self,
@@ -536,9 +512,9 @@ class AgentsService:
                 found on the agent.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        async for task_message in agent.outboxes.drain_task_messages_by_task_id(
-            task_id=task_id
-        ):
+        async for task_message in self._task_execution_service.get_outboxes(
+            agent_id=agent.agent_id
+        ).drain_task_messages_by_task_id(task_id=task_id):
             yield task_message
 
     async def drain_task_messages_sequential(
@@ -562,7 +538,9 @@ class AgentsService:
                 found.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        async for task_message in agent.outboxes.drain_task_messages_sequential():
+        async for task_message in self._task_execution_service.get_outboxes(
+            agent_id=agent.agent_id
+        ).drain_task_messages_sequential():
             yield task_message
 
     async def drain_task_messages_any(
@@ -587,7 +565,9 @@ class AgentsService:
                 found.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        async for task_message in agent.outboxes.drain_task_messages_any():
+        async for task_message in self._task_execution_service.get_outboxes(
+            agent_id=agent.agent_id
+        ).drain_task_messages_any():
             yield task_message
 
     @log_and_propagate_error_on_service_method
@@ -653,7 +633,8 @@ class AgentsService:
             )
 
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        await agent.dispatch_task_output_message(
+        await self._task_execution_service.dispatch_task_output_message(
+            agent=agent,
             task_output_message=task_output_message,
         )
         self._logger.debug(
@@ -710,7 +691,8 @@ class AgentsService:
 
         The tasking is validated before any task is created. When validation rejects it
         no task is registered and no `AGENT_TASKED` event is emitted, the relevant
-        exception below is raised instead.
+        exception below is raised instead. A capability that fails to start is reported
+        through its task, which ends as `ERRORED`.
 
         Args:
             agent_id: The ID of the agent to task.
@@ -733,10 +715,13 @@ class AgentsService:
                 constraint validation.
             AgentCapabilityValidatingFunctionError: If the capability's validating
                 function rejects the resolved argument set.
+            TasksDatabaseError: If the task could not be recorded.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
 
-        task = await agent.submit_task(command=command, arguments=arguments)
+        task = await self._task_execution_service.submit_task(
+            agent=agent, command=command, arguments=arguments
+        )
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(

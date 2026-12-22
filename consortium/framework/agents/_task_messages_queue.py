@@ -99,6 +99,9 @@ class TaskMessagesQueue[T: TaskMessage]:
         # buffered messages, then `get` returns END_OF_STREAM. This is the single signal
         # the `drain_*` loops use to know a producer has finished.
         self._shutdown = False
+        # Whether the launch message has been handed to a reader, which is when an agent
+        # has picked the task up.
+        self.launch_delivered = False
         # When set (the outboxes of one agent share a condition), every put and shutdown
         # also signals it, so a reader can wait on all of an agent's outboxes at once.
         # Left None for queues that do not take part in that (for example the inbox).
@@ -214,6 +217,8 @@ class TaskMessagesQueue[T: TaskMessage]:
                 )
             # Every mutation takes the condition, so this is still the entry read above.
             self._queue.popleft()
+            if issubclass(message_type, TaskLaunchMessageModel):
+                self.launch_delivered = True
             # Recomputed rather than stored alongside the entry: it is a pure function
             # of the entry, so it cannot drift from what `put` charged, and keeping it
             # out leaves the entry the 3-tuple the entry overhead accounts for.

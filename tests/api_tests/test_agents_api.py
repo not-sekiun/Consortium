@@ -159,7 +159,9 @@ async def test_an_agent_registered_by_payload_id_gets_the_payloads_agent_type(
         )
         assert response.status_code == 200, response.text
     finally:
-        services.agents_service.deregister_agent_by_agent_id(agent_id=agent.agent_id)
+        await services.agents_service.deregister_agent_by_agent_id(
+            agent_id=agent.agent_id
+        )
         await services.payloads_service.delete_payload_by_resource_id(
             resource_id=payload.resource_id
         )
