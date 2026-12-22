@@ -179,17 +179,20 @@ class _CleanupState:
     orphaned_logs: set[Path] = field(default_factory=set)
 
 
-def _kill_handle(handle: _KillHandle) -> None:
-    """Stop a process tree at most once, isolating per-job OS errors."""
+def _kill_handle(handle: _KillHandle) -> bool:
+    """Stop a process tree at most once, returning False if OS termination failed."""
     if handle.tree_killed:
-        return
-    handle.tree_killed = True
-    with contextlib.suppress(OSError):
+        return True
+    try:
         _kill_tree(process=handle.process, job=handle.windows_job)
+    except OSError:
+        return False
+    handle.tree_killed = True
+    return True
 
 
-def _kill_job_tree(job: _ShellJob) -> None:
-    _kill_handle(job.handle)
+def _kill_job_tree(job: _ShellJob) -> bool:
+    return _kill_handle(job.handle)
 
 
 def _cleanup_state_sync(state: _CleanupState) -> None:
@@ -474,41 +477,72 @@ class ShellJobManager:
         # can be pruned or cleared while termination coroutines are scheduled.
         for job in active_jobs:
             job.active_readers += 1
+        released: set[str] = set()
 
         async def _stop_one(job: _ShellJob) -> dict[str, Any]:
             try:
                 await self._terminate_job(job)
                 return self._summary(job)
             finally:
-                job.active_readers -= 1
+                if job.job_id not in released:
+                    released.add(job.job_id)
+                    job.active_readers -= 1
 
         try:
             results = await asyncio.gather(
                 *(_stop_one(job) for job in active_jobs), return_exceptions=True
             )
         finally:
+            # Release any jobs whose coroutine was cancelled before starting.
+            for job in active_jobs:
+                if job.job_id not in released:
+                    released.add(job.job_id)
+                    job.active_readers -= 1
             self._prune_finished()
             self._notify_listeners()
 
         summaries: list[dict[str, Any]] = []
+        failed: list[str] = []
         for job, result in zip(active_jobs, results, strict=True):
             if isinstance(result, BaseException):
                 if isinstance(result, asyncio.CancelledError):
                     raise result
-                summaries.append(self._summary(job))
+                failed.append(f"{job.job_id}: {result}")
             else:
                 summaries.append(result)
+        if failed:
+            stopped_part = (
+                f"Stopped {', '.join(s['job_id'] for s in summaries)}; "
+                if summaries
+                else ""
+            )
+            raise ToolException(f"{stopped_part}failed to stop: {'; '.join(failed)}")
         return summaries
 
     async def _terminate_job(self, job: _ShellJob) -> None:
         if not job.done.is_set():
+            prev_status = job.status
+            prev_reason = job.stop_reason
             if job.status == "running":
                 job.status = "stopped"
                 job.stop_reason = "Stopped by request."
-            _kill_job_tree(job)
+            killed = _kill_job_tree(job)
+            wait_budget = _STOP_WAIT_SECONDS if killed else 0.0
             try:
-                await asyncio.wait_for(job.done.wait(), timeout=_STOP_WAIT_SECONDS)
+                if wait_budget > 0:
+                    await asyncio.wait_for(job.done.wait(), timeout=wait_budget)
             except TimeoutError:
+                pass
+            if not job.done.is_set():
+                if job.process.returncode is None:
+                    # Process is still alive; restore running state instead of
+                    # falsely reporting successful termination.
+                    job.status = prev_status
+                    job.stop_reason = prev_reason
+                    raise ToolException(
+                        f"Failed to terminate background shell job {job.job_id!r} "
+                        f"(pid {job.process.pid} is still running)."
+                    )
                 if job.monitor_task is not None and not job.monitor_task.done():
                     job.monitor_task.cancel()
                     current = asyncio.current_task()

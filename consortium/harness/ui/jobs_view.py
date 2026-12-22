@@ -307,18 +307,35 @@ def _emit_jobs_list(
         prefix_cells = (
             get_cwidth(id_col) + get_cwidth(status_col) + get_cwidth(meta_col)
         )
-        available = max(columns - prefix_cells, _MIN_WRAP_WIDTH)
-        command = _command_preview(
-            str(job.get("command", "")),
-            max_cells=min(_MAX_COMMAND_PREVIEW, available),
-        )
-        fragments: StyleAndTextTuples = [
-            ("class:command", id_col),
-            (status_style, status_col),
-            ("class:hint", meta_col),
-            ("", command),
-        ]
-        emit(fragments)
+        if prefix_cells + _MIN_WRAP_WIDTH > columns:
+            header = _command_preview(
+                f"{job_id} {status_text} {pid_text} {duration} {size_text}",
+                max_cells=max(columns, _MIN_WRAP_WIDTH),
+            )
+            emit([("class:command", header)])
+            _emit_wrapped_gutter_line(
+                _command_preview(
+                    str(job.get("command", "")),
+                    max_cells=max(columns - 4, _MIN_WRAP_WIDTH),
+                ),
+                gutter=symbols.gutter,
+                columns=columns,
+                text_style="",
+                emit=emit,
+            )
+        else:
+            available = columns - prefix_cells
+            command = _command_preview(
+                str(job.get("command", "")),
+                max_cells=min(_MAX_COMMAND_PREVIEW, available),
+            )
+            fragments: StyleAndTextTuples = [
+                ("class:command", id_col),
+                (status_style, status_col),
+                ("class:hint", meta_col),
+                ("", command),
+            ]
+            emit(fragments)
         stop_reason = job.get("stop_reason")
         if stop_reason:
             _emit_wrapped_gutter_line(

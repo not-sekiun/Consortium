@@ -2051,7 +2051,26 @@ async def test_jobs_manage_rejects_extra_args_and_handles_narrow_and_dumb_termin
 
         # L3 + splitlines regression: render at 20, 40, 80, 120 columns cleanly and
         # keep U+2028 / CR escaped inline instead of splitting fake lines.
+        from prompt_toolkit.utils import get_cwidth
+
         for width in (20, 40, 80, 120):
+            list_lines: list[str] = []
+            await handle_jobs_command(
+                "list",
+                manager=jobs,
+                symbols=ASCII_SYMBOLS,
+                columns=lambda w=width: w,
+                emit=lambda frags, target=list_lines: target.append(
+                    fragment_list_to_text(frags)
+                ),
+                error=errors.append,
+                ask=_fake_ask,
+                notify_state_changed=lambda: None,
+            )
+            # Every job row line stays within the terminal cell width (excluding the hint line).
+            for line in list_lines[:-1]:
+                assert get_cwidth(line) <= width
+
             lines: list[str] = []
             await handle_jobs_command(
                 f"output {j1['job_id']}",
