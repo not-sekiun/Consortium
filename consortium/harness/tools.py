@@ -1,10 +1,12 @@
-"""Read-only Consortium server tools exposed to the harness agent."""
+"""Consortium server tools exposed to the harness agent: connecting to the servers, and
+reading from them."""
 
 import json
-from collections.abc import Awaitable, Callable
-from typing import Any, Literal
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Annotated, Any, Literal
 
 from langchain.tools import BaseTool, tool
+from pydantic import Field
 
 from consortium.api.exceptions import ConsortiumAPIError, RestAPIOperationError
 from consortium.api.models.agent_generator_models import AgentGeneratorModel
@@ -19,19 +21,76 @@ from consortium.api.models.repository_models import (
 )
 from consortium.api.models.task_models import TaskModel
 from consortium.api.rest import RestAPI
-from consortium.harness.permissions.policy import Risk
+from consortium.harness.exceptions import HarnessError
+from consortium.harness.permissions.policy import Classification, Risk
 from consortium.harness.permissions.tagging import risk
-from consortium.harness.session import ServerSession
+from consortium.harness.servers import Servers
 
 type TaskStatusFilter = Literal["QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "ERRORED"]
 
 
-def build_consortium_tools(session: ServerSession) -> list[BaseTool]:
-    """Return the read-only LangChain tools bound to a shared Consortium server session."""
+# Every tool that reads from a server names it: with several connected, a default would
+# let a call reach another server than the one its reviewer had in mind.
+ServerArgument = Annotated[
+    str, Field(description="The name of a connected server, as list_servers gives it.")
+]
+
+
+def build_consortium_tools(servers: Servers) -> list[BaseTool]:
+    """Return the LangChain tools that connect to these servers and read from them."""
 
     @risk(Risk.SAFE)
     @tool
-    async def get_server_info() -> str:
+    async def list_servers() -> str:
+        """List the Consortium servers by name, and whether each is connected."""
+        connected = servers.connected
+        return json.dumps(
+            [
+                {"name": name, "connected": name in connected}
+                for name in servers.configs
+            ],
+            indent=2,
+        )
+
+    # The reviewer is shown where the name leads and as whom, which the model is not.
+    def classify_connect(args: Mapping[str, Any]) -> Classification:
+        name = args.get("server")
+        config = servers.configs.get(name) if isinstance(name, str) else None
+        if config is None:
+            return Classification(Risk.FORBIDDEN, "There is no server with that name.")
+        return Classification(
+            Risk.RISKY,
+            f"It logs in to {config.remote_host}:{config.remote_port} as "
+            f"{config.username!r}.",
+        )
+
+    @risk(classify_connect)
+    @tool
+    async def connect_server(
+        server: Annotated[
+            str, Field(description="The name of a server, as list_servers gives it.")
+        ],
+    ) -> str:
+        """Connect to a Consortium server, so the other tools can read from it."""
+        try:
+            await servers.connect(name=server)
+        except HarnessError as exc:
+            return _error(message=str(exc))
+        return f"Connected to {server}."
+
+    @risk(Risk.SAFE)
+    @tool
+    async def disconnect_server(server: ServerArgument) -> str:
+        """Disconnect from a Consortium server. The server itself keeps running."""
+        try:
+            await servers.disconnect(name=server)
+        except HarnessError as exc:
+            return _error(message=str(exc))
+        return f"Disconnected from {server}."
+
+    @risk(Risk.SAFE)
+    @tool
+    async def get_server_info(server: ServerArgument) -> str:
         """Return the Consortium server release and the authenticated operator's info."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
@@ -47,33 +106,34 @@ def build_consortium_tools(session: ServerSession) -> list[BaseTool]:
                 },
             }
 
-        return await _run_read(session=session, operation=_op)
+        return await _run_read(servers=servers, server=server, operation=_op)
 
     @risk(Risk.SAFE)
     @tool
-    async def list_agents() -> str:
+    async def list_agents(server: ServerArgument) -> str:
         """List all agents registered with the Consortium server (compact summaries)."""
 
         async def _op(rest_api: RestAPI) -> list[dict[str, Any]]:
             agents = await rest_api.get_all_agents()
             return [_summarize_agent(agent=agent) for agent in agents]
 
-        return await _run_read(session=session, operation=_op)
+        return await _run_read(servers=servers, server=server, operation=_op)
 
     @risk(Risk.SAFE)
     @tool
-    async def get_agent(agent_id: str) -> str:
+    async def get_agent(server: ServerArgument, agent_id: str) -> str:
         """Return full details for one agent, including capabilities and agent data."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
             agent = await rest_api.get_agent_by_agent_id(agent_id=agent_id)
             return agent.model_dump(mode="json")
 
-        return await _run_read(session=session, operation=_op)
+        return await _run_read(servers=servers, server=server, operation=_op)
 
     @risk(Risk.SAFE)
     @tool
     async def list_agent_tasks(
+        server: ServerArgument,
         agent_id: str | None = None,
         status: TaskStatusFilter | None = None,
     ) -> str:
@@ -86,11 +146,12 @@ def build_consortium_tools(session: ServerSession) -> list[BaseTool]:
             )
             return [_summarize_task(task=task) for task in tasks]
 
-        return await _run_read(session=session, operation=_op)
+        return await _run_read(servers=servers, server=server, operation=_op)
 
     @risk(Risk.SAFE)
     @tool
     async def get_task(
+        server: ServerArgument,
         task_id: str,
         limit: int | None = None,
         offset: int | None = None,
@@ -105,22 +166,23 @@ def build_consortium_tools(session: ServerSession) -> list[BaseTool]:
             )
             return task.model_dump(mode="json")
 
-        return await _run_read(session=session, operation=_op)
+        return await _run_read(servers=servers, server=server, operation=_op)
 
     @risk(Risk.SAFE)
     @tool
-    async def list_listeners() -> str:
+    async def list_listeners(server: ServerArgument) -> str:
         """List all listeners on the Consortium server (compact summaries)."""
 
         async def _op(rest_api: RestAPI) -> list[dict[str, Any]]:
             listeners = await rest_api.get_all_listeners()
             return [_summarize_listener(listener=listener) for listener in listeners]
 
-        return await _run_read(session=session, operation=_op)
+        return await _run_read(servers=servers, server=server, operation=_op)
 
     @risk(Risk.SAFE)
     @tool
     async def get_listener(
+        server: ServerArgument,
         listener_id: str,
         limit: int | None = None,
         offset: int | None = None,
@@ -135,11 +197,11 @@ def build_consortium_tools(session: ServerSession) -> list[BaseTool]:
             )
             return listener.model_dump(mode="json")
 
-        return await _run_read(session=session, operation=_op)
+        return await _run_read(servers=servers, server=server, operation=_op)
 
     @risk(Risk.SAFE)
     @tool
-    async def list_listener_templates() -> str:
+    async def list_listener_templates(server: ServerArgument) -> str:
         """List all available listener templates on the server (compact summaries)."""
 
         async def _op(rest_api: RestAPI) -> list[dict[str, Any]]:
@@ -149,11 +211,13 @@ def build_consortium_tools(session: ServerSession) -> list[BaseTool]:
                 for template in templates
             ]
 
-        return await _run_read(session=session, operation=_op)
+        return await _run_read(servers=servers, server=server, operation=_op)
 
     @risk(Risk.SAFE)
     @tool
-    async def get_listener_template(listener_template_id: str) -> str:
+    async def get_listener_template(
+        server: ServerArgument, listener_template_id: str
+    ) -> str:
         """Return full details and configurable options for one listener template."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
@@ -162,11 +226,11 @@ def build_consortium_tools(session: ServerSession) -> list[BaseTool]:
             )
             return template.model_dump(mode="json")
 
-        return await _run_read(session=session, operation=_op)
+        return await _run_read(servers=servers, server=server, operation=_op)
 
     @risk(Risk.SAFE)
     @tool
-    async def list_agent_templates() -> str:
+    async def list_agent_templates(server: ServerArgument) -> str:
         """List all available agent templates on the server (compact summaries)."""
 
         async def _op(rest_api: RestAPI) -> list[dict[str, Any]]:
@@ -175,11 +239,11 @@ def build_consortium_tools(session: ServerSession) -> list[BaseTool]:
                 _summarize_agent_template(template=template) for template in templates
             ]
 
-        return await _run_read(session=session, operation=_op)
+        return await _run_read(servers=servers, server=server, operation=_op)
 
     @risk(Risk.SAFE)
     @tool
-    async def get_agent_template(agent_template_id: str) -> str:
+    async def get_agent_template(server: ServerArgument, agent_template_id: str) -> str:
         """Return full details, options, and capabilities for one agent template."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
@@ -188,11 +252,11 @@ def build_consortium_tools(session: ServerSession) -> list[BaseTool]:
             )
             return template.model_dump(mode="json")
 
-        return await _run_read(session=session, operation=_op)
+        return await _run_read(servers=servers, server=server, operation=_op)
 
     @risk(Risk.SAFE)
     @tool
-    async def list_generators() -> str:
+    async def list_generators(server: ServerArgument) -> str:
         """List all agent generators on the Consortium server (compact summaries)."""
 
         async def _op(rest_api: RestAPI) -> list[dict[str, Any]]:
@@ -201,11 +265,12 @@ def build_consortium_tools(session: ServerSession) -> list[BaseTool]:
                 _summarize_generator(generator=generator) for generator in generators
             ]
 
-        return await _run_read(session=session, operation=_op)
+        return await _run_read(servers=servers, server=server, operation=_op)
 
     @risk(Risk.SAFE)
     @tool
     async def get_generator(
+        server: ServerArgument,
         agent_generator_id: str,
         limit: int | None = None,
         offset: int | None = None,
@@ -220,42 +285,45 @@ def build_consortium_tools(session: ServerSession) -> list[BaseTool]:
             )
             return generator.model_dump(mode="json")
 
-        return await _run_read(session=session, operation=_op)
+        return await _run_read(servers=servers, server=server, operation=_op)
 
     @risk(Risk.SAFE)
     @tool
-    async def list_payloads() -> str:
+    async def list_payloads(server: ServerArgument) -> str:
         """List all generated payloads stored on the server (compact summaries)."""
 
         async def _op(rest_api: RestAPI) -> list[dict[str, Any]]:
             payloads = await rest_api.get_all_payloads()
             return [_summarize_payload(payload=payload) for payload in payloads]
 
-        return await _run_read(session=session, operation=_op)
+        return await _run_read(servers=servers, server=server, operation=_op)
 
     @risk(Risk.SAFE)
     @tool
-    async def list_artifacts() -> str:
+    async def list_artifacts(server: ServerArgument) -> str:
         """List all artifacts collected from agents (compact summaries)."""
 
         async def _op(rest_api: RestAPI) -> list[dict[str, Any]]:
             artifacts = await rest_api.get_all_artifacts()
             return [_summarize_artifact(artifact=artifact) for artifact in artifacts]
 
-        return await _run_read(session=session, operation=_op)
+        return await _run_read(servers=servers, server=server, operation=_op)
 
     @risk(Risk.SAFE)
     @tool
-    async def list_assets() -> str:
+    async def list_assets(server: ServerArgument) -> str:
         """List all operator assets hosted on the server (compact summaries)."""
 
         async def _op(rest_api: RestAPI) -> list[dict[str, Any]]:
             assets = await rest_api.get_all_assets()
             return [_summarize_asset(asset=asset) for asset in assets]
 
-        return await _run_read(session=session, operation=_op)
+        return await _run_read(servers=servers, server=server, operation=_op)
 
     return [
+        list_servers,
+        connect_server,
+        disconnect_server,
         get_server_info,
         list_agents,
         get_agent,
@@ -276,11 +344,12 @@ def build_consortium_tools(session: ServerSession) -> list[BaseTool]:
 
 
 async def _run_read(
-    session: ServerSession,
+    servers: Servers,
+    server: str,
     operation: Callable[[RestAPI], Awaitable[Any]],
 ) -> str:
     try:
-        async with session.rest_api() as rest_api:
+        async with servers.session(name=server).rest_api() as rest_api:
             result = await operation(rest_api)
     except RestAPIOperationError as exc:
         return json.dumps(
@@ -295,10 +364,14 @@ async def _run_read(
             indent=2,
             default=str,
         )
-    except ConsortiumAPIError as exc:
-        # Transport errors name the host and username, never the password.
-        return json.dumps({"error": {"message": str(exc)}}, indent=2)
+    # Transport errors name the host and username, never the password.
+    except (ConsortiumAPIError, HarnessError) as exc:
+        return _error(message=str(exc))
     return json.dumps(result, indent=2, default=str)
+
+
+def _error(message: str) -> str:
+    return json.dumps({"error": {"message": message}}, indent=2)
 
 
 def _summarize_agent(agent: AgentModel) -> dict[str, Any]:

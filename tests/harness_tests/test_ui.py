@@ -20,7 +20,6 @@ from consortium.harness import start_harness
 from consortium.harness.banner import ServerDetails
 from consortium.harness.exceptions import (
     BackendUnavailableError,
-    ServerRequestError,
 )
 from consortium.harness.permissions.policy import (
     Classification,
@@ -38,6 +37,7 @@ from consortium.harness.permissions.review import (
     Reviewer,
     ReviewItem,
 )
+from consortium.harness.servers import Servers
 from consortium.harness.session import ServerSession
 from consortium.harness.terminal import TerminalSupport
 from consortium.harness.ui import HarnessUI
@@ -58,10 +58,17 @@ def _capable_terminal(monkeypatch):
 # can appear more than once.
 
 _LLM = "llm:\n  provider: ollama\n  model: llama3.2\n"
-_SERVER = (
-    "server:\n  remote_host: 127.0.0.1\n  remote_port: 9999\n"
-    "  username: admin\n  password: hunter2\n"
-)
+
+
+def _servers_yaml(**ports: int) -> str:
+    return "servers:\n" + "".join(
+        f"  {name}:\n    remote_host: 127.0.0.1\n    remote_port: {port}\n"
+        "    username: admin\n    password: hunter2\n"
+        for name, port in ports.items()
+    )
+
+
+_SERVER = _servers_yaml(lab=9999)
 
 
 class _Engine:
@@ -69,10 +76,10 @@ class _Engine:
         self,
         config_path: Path,
         permissions: Permissions | None = None,
-        session: ServerSession | None = None,
+        servers: Servers | None = None,
     ) -> None:
         self.permissions = permissions
-        self.session = session
+        self.servers = servers
         self.prompts: list[str] = []
         self.resets = 0
         self.summarized = False
@@ -142,17 +149,13 @@ def _ui(
     )
 
 
-async def _no_version(session: ServerSession) -> str:
-    raise AssertionError("The server should not be asked.")
-
-
 async def test_shows_the_banner_then_answers_prompts_with_the_loaded_model(tmp_path):
     engines: list[_Engine] = []
 
     def engine_factory(
         config_path: Path,
         permissions: Permissions,
-        session: ServerSession | None = None,
+        servers: Servers | None = None,
     ) -> _Engine:
         engines.append(_Engine(config_path, permissions))
         return engines[-1]
@@ -198,7 +201,7 @@ async def test_clear_starts_a_new_conversation(tmp_path):
     def engine_factory(
         config_path: Path,
         permissions: Permissions,
-        session: ServerSession | None = None,
+        servers: Servers | None = None,
     ) -> _Engine:
         engines.append(_Engine(config_path, permissions))
         return engines[-1]
@@ -217,7 +220,7 @@ async def test_a_prompt_typed_while_the_model_loads_waits_for_it(tmp_path):
     def engine_factory(
         config_path: Path,
         permissions: Permissions,
-        session: ServerSession | None = None,
+        servers: Servers | None = None,
     ) -> _Engine:
         assert waiting.wait(10)
         return _Engine(config_path, permissions)
@@ -234,70 +237,135 @@ async def test_a_prompt_typed_while_the_model_loads_waits_for_it(tmp_path):
     assert shown.index("Waiting for the model to load") < shown.index("reply to Say hi")
 
 
-async def test_version_prints_the_server_version(tmp_path):
-    asked: list[ServerSession] = []
-
-    async def fetch(session: ServerSession) -> str:
-        asked.append(session)
-        return "1.2.3 (Codename)"
-
-    ui = _ui(
-        _config(tmp_path, _LLM + _SERVER), engine_factory=_Engine, version_fetcher=fetch
-    )
-    shown = await _type(ui, "/version", "/exit")
-
-    assert "Server version 1.2.3 (Codename)" in shown
-    assert [
-        (session.server.remote_host, session.server.remote_port) for session in asked
-    ] == [("127.0.0.1", 9999)]
-
-
-def _server_yaml(port: int) -> str:
-    return (
-        f"server:\n  remote_host: 127.0.0.1\n  remote_port: {port}\n"
-        "  username: admin\n  password: hunter2\n"
-    )
-
-
-async def test_banner_and_version_reuse_one_session_and_log_out_on_exit(tmp_path):
+async def test_servers_shows_each_server_and_whether_it_is_connected(tmp_path):
     fake = FakeConsortiumServer()
     async with running_server(fake=fake) as server:
+        port = server.remote_port
+        ui = _ui(
+            _config(tmp_path, _LLM + _servers_yaml(lab=port, prod=9999)),
+            engine_factory=_Engine,
+        )
+        shown = await _type(ui, "/servers", "/exit")
+
+    assert f"lab   admin@127.0.0.1:{port}  connected, v0.1.0a1 (Raiden)" in shown
+    assert "prod  admin@127.0.0.1:9999  not connected" in shown
+    assert "hunter2" not in shown
+    assert fake.logouts == ["token-1"]
+
+
+async def test_servers_without_any_says_how_to_add_one(tmp_path):
+    ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
+    shown = await _type(ui, "/servers", "/exit")
+
+    assert "Add them under 'servers' in the harness config" in shown
+
+
+async def test_connects_and_disconnects_by_name_and_logs_out_of_the_rest(tmp_path):
+    lab, prod = FakeConsortiumServer(), FakeConsortiumServer()
+    async with running_server(fake=lab) as first, running_server(fake=prod) as second:
+        servers = _servers_yaml(lab=first.remote_port, prod=second.remote_port)
         ui = HarnessUI(
-            config_path=_config(tmp_path, _LLM + _server_yaml(port=server.remote_port)),
+            config_path=_config(tmp_path, _LLM + servers),
             engine_factory=_Engine,
             terminal=_UNICODE_TERMINAL,
         )
-        shown = await _type(ui, "/version", "/version", "/exit")
+        shown = await _type(
+            ui, "/servers", "/connect prod", "/disconnect lab", "/servers", "/exit"
+        )
 
-    assert "Server version 0.1.0a1 (Raiden)" in shown
+    assert shown.index("Connected to prod.") < shown.index("Disconnected from lab.")
+    assert len(lab.logins) == len(prod.logins) == 1
+    assert lab.logouts == prod.logouts == ["token-1"]
+
+
+async def test_the_status_bar_names_the_connected_servers(tmp_path):
+    fake = FakeConsortiumServer()
+    both = asyncio.Event()
+    output = _WatchedOutput("lab, prod", both)
+    async with running_server(fake=fake) as server:
+        port = server.remote_port
+        ui = _ui(
+            _config(tmp_path, _LLM + _servers_yaml(lab=port, prod=port)),
+            engine_factory=_Engine,
+        )
+        with (
+            create_pipe_input() as pipe_input,
+            create_app_session(input=pipe_input, output=PlainTextOutput(output)),
+        ):
+            pipe_input.send_text("/connect lab\r/connect prod\r")
+            running = asyncio.ensure_future(ui.run())
+            await asyncio.wait_for(both.wait(), 10)
+            pipe_input.send_text("/exit\r")
+            await asyncio.wait_for(running, 10)
+
+    assert "no server" in output.getvalue()
+
+
+async def test_connecting_to_an_address_asks_for_the_password_without_showing_it(
+    tmp_path,
+):
+    fake = FakeConsortiumServer()
+    async with running_server(fake=fake) as server:
+        address = f"127.0.0.1:{server.remote_port}"
+        ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
+        shown = await _type(
+            ui, f"/connect admin@{address}", "hunter2", "/servers", "/exit"
+        )
+
+    assert f"Connected to {address}." in shown
+    assert "connected, v0.1.0a1 (Raiden)" in shown
+    assert "hunter2" not in shown
     assert fake.logins == [("admin", "hunter2")]
     assert fake.logouts == ["token-1"]
+
+
+async def test_failed_server_commands_are_reported_and_the_ui_continues(tmp_path):
+    ui = _ui(_config(tmp_path, _LLM + _SERVER), engine_factory=_Engine)
+    shown = await _type(
+        ui,
+        "/connect",
+        "/connect nope",
+        "/connect admin:hunter2@host",
+        "/disconnect",
+        "/disconnect nope",
+        "Still here?",
+        "/exit",
+    )
+
+    assert "Which server? Use /connect" in shown
+    assert "No server is named 'nope'. Known servers: lab." in shown
+    assert "Leave the password out" in shown
+    assert "Which server? Use /disconnect" in shown
+    assert "Not connected to a server named 'nope'." in shown
+    assert "reply to Still here?" in shown
 
 
 async def test_failed_logout_on_exit_reports_an_error_instead_of_crashing(tmp_path):
     fake = FakeConsortiumServer()
     fake.logout_status = 500
     async with running_server(fake=fake) as server:
-        ui = HarnessUI(
-            config_path=_config(tmp_path, _LLM + _server_yaml(port=server.remote_port)),
+        ui = _ui(
+            _config(tmp_path, _LLM + _servers_yaml(lab=server.remote_port)),
             engine_factory=_Engine,
-            terminal=_UNICODE_TERMINAL,
         )
-        shown = await _type(ui, "/version", "/exit")
+        shown = await _type(ui, "/servers", "/exit")
 
-    assert "Server version 0.1.0a1 (Raiden)" in shown
-    assert "Could not log out of the server cleanly:" in shown
+    assert "Disconnected from 'lab', but could not log out cleanly:" in shown
     assert fake.logouts == ["token-1"]
 
 
-async def test_cancelling_ui_awaits_in_flight_version_command_before_logout(tmp_path):
+async def test_cancelling_the_ui_waits_for_the_running_command_before_logout(tmp_path):
     fake = FakeConsortiumServer()
+    logged_in = asyncio.Event()
     started = asyncio.Event()
     events: list[str] = []
 
-    async def slow_version(session: ServerSession) -> str:
-        async with session.rest_api() as rest_api:
-            await rest_api.get_server_release()
+    async def details(session: ServerSession) -> None:
+        async with session.rest_api():
+            logged_in.set()
+
+    async def slow(arguments: str) -> bool:
+        await logged_in.wait()
         started.set()
         try:
             await asyncio.sleep(10)
@@ -307,19 +375,20 @@ async def test_cancelling_ui_awaits_in_flight_version_command_before_logout(tmp_
             await asyncio.sleep(0)
             events.append(f"command_unwound:logouts={len(fake.logouts)}")
             raise
-        return "unreachable"
+        return True
 
     async with running_server(fake=fake) as server:
         ui = _ui(
-            config_path=_config(tmp_path, _LLM + _server_yaml(port=server.remote_port)),
+            _config(tmp_path, _LLM + _servers_yaml(lab=server.remote_port)),
             engine_factory=_Engine,
-            version_fetcher=slow_version,
+            details_fetcher=details,
         )
+        ui.register_command("/slow", "Take a while.", slow)
         with (
             create_pipe_input() as pipe_input,
             create_app_session(input=pipe_input, output=PlainTextOutput(io.StringIO())),
         ):
-            pipe_input.send_text("/version\r")
+            pipe_input.send_text("/slow\r")
             running = asyncio.ensure_future(ui.run())
             await asyncio.wait_for(started.wait(), 10)
             running.cancel()
@@ -331,36 +400,13 @@ async def test_cancelling_ui_awaits_in_flight_version_command_before_logout(tmp_
     assert fake.logouts == ["token-1"]
 
 
-async def test_version_without_a_server_section_says_how_to_add_one(tmp_path):
-    ui = _ui(
-        _config(tmp_path, _LLM), engine_factory=_Engine, version_fetcher=_no_version
-    )
-    shown = await _type(ui, "/version", "/exit")
-
-    assert "Add a 'server' section to the harness config." in shown
-
-
-async def test_a_failed_server_request_is_shown_and_the_ui_continues(tmp_path):
-    async def fetch(session: ServerSession) -> str:
-        raise ServerRequestError("Could not get the server version: refused")
-
-    ui = _ui(
-        _config(tmp_path, _LLM + _SERVER), engine_factory=_Engine, version_fetcher=fetch
-    )
-    shown = await _type(ui, "/version", "Still here?", "/exit")
-
-    assert "Could not get the server version: refused" in shown
-    assert "reply to Still here?" in shown
-
-
 async def test_unexpected_errors_name_only_their_type(tmp_path):
-    async def fetch(session: ServerSession) -> str:
+    async def broken(arguments: str) -> bool:
         raise RuntimeError("token=hunter2")
 
-    ui = _ui(
-        _config(tmp_path, _LLM + _SERVER), engine_factory=_Engine, version_fetcher=fetch
-    )
-    shown = await _type(ui, "/version", "/exit")
+    ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
+    ui.register_command("/broken", "Fail.", broken)
+    shown = await _type(ui, "/broken", "/exit")
 
     assert "Unexpected RuntimeError." in shown
     assert "hunter2" not in shown
@@ -372,24 +418,17 @@ async def test_a_model_that_fails_to_load_is_reported_and_prompts_are_refused(
     def engine_factory(
         config_path: Path,
         permissions: Permissions,
-        session: ServerSession | None = None,
+        servers: Servers | None = None,
     ) -> _Engine:
         raise BackendUnavailableError("The 'ollama' backend is unavailable.")
 
-    async def fetch(session: ServerSession) -> str:
-        return "1.2.3 (Codename)"
-
-    ui = _ui(
-        _config(tmp_path, _LLM + _SERVER),
-        engine_factory=engine_factory,
-        version_fetcher=fetch,
-    )
-    shown = await _type(ui, "Say hi", "/version", "/exit")
+    ui = _ui(_config(tmp_path, _LLM), engine_factory=engine_factory)
+    shown = await _type(ui, "Say hi", "/servers", "/exit")
 
     assert "No model loaded: The 'ollama' backend is unavailable." in shown
     assert "reply to" not in shown
     # Server commands do not need a model.
-    assert "Server version 1.2.3 (Codename)" in shown
+    assert "No servers." in shown
 
 
 def _printed(shown: str, text: str) -> int:
@@ -407,7 +446,7 @@ async def test_each_prompt_for_a_model_that_failed_reports_it_once(
     def engine_factory(
         config_path: Path,
         permissions: Permissions,
-        session: ServerSession | None = None,
+        servers: Servers | None = None,
     ) -> _Engine:
         assert release.wait(10)
         raise BackendUnavailableError("The 'ollama' backend is unavailable.")
@@ -428,7 +467,7 @@ async def test_a_model_failure_is_reported_once_when_the_first_line_is_a_command
     def engine_factory(
         config_path: Path,
         permissions: Permissions,
-        session: ServerSession | None = None,
+        servers: Servers | None = None,
     ) -> _Engine:
         raise BackendUnavailableError("The 'ollama' backend is unavailable.")
 
@@ -443,7 +482,7 @@ async def test_quitting_does_not_report_a_model_failure(tmp_path, quit_with):
     def engine_factory(
         config_path: Path,
         permissions: Permissions,
-        session: ServerSession | None = None,
+        servers: Servers | None = None,
     ) -> _Engine:
         raise BackendUnavailableError("The 'ollama' backend is unavailable.")
 
@@ -467,22 +506,19 @@ async def test_an_unreadable_config_is_reported_in_the_status_bar(tmp_path):
     ui = _ui(
         tmp_path / "missing.yaml",
         engine_factory=_Engine,
-        version_fetcher=_no_version,
     )
-    shown = await _type(ui, "/version", "/exit")
+    shown = await _type(ui, "/exit")
 
     assert "✗ No model loaded: Cannot read config file" in shown
-    assert "the harness config is not loaded" in shown
 
 
 async def test_a_terminal_without_unicode_is_shown_only_ascii(tmp_path):
     ui = _ui(
         tmp_path / "missing.yaml",
         engine_factory=_Engine,
-        version_fetcher=_no_version,
         terminal=_ASCII_TERMINAL,
     )
-    shown = await _type(ui, "/help", "/version", "/exit")
+    shown = await _type(ui, "/help", "/servers", "/exit")
 
     assert shown.isascii()
     assert "x No model loaded: Cannot read config file" in shown
@@ -493,7 +529,7 @@ async def test_help_lists_the_commands_and_unknown_commands_are_refused(tmp_path
     ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
     shown = await _type(ui, "/help", "/nope", "/exit")
 
-    for command in ("/help", "/version", "/clear", "/permissions", "/exit"):
+    for command in ("/help", "/servers", "/connect", "/disconnect", "/clear", "/exit"):
         assert command in shown
     assert "Unknown command /nope." in shown
 
@@ -698,18 +734,20 @@ def test_slash_commands_complete_with_their_descriptions(tmp_path):
 
     assert set(_completions(ui, "/")) == {
         "/help",
-        "/version",
+        "/servers",
+        "/connect",
+        "/disconnect",
         "/clear",
         "/permissions",
         "/exit",
     }
-    assert _completions(ui, "/ve") == {
-        "/version": "Print the Consortium server's version (through LangGraph)."
+    assert _completions(ui, "/se") == {
+        "/servers": "Show the Consortium servers, and which are connected."
     }
     assert _completions(ui, "/nothing") == {}
     # Only the command name completes: not plain prompts or a command's arguments.
     assert _completions(ui, "hello /") == {}
-    assert _completions(ui, "/version ") == {}
+    assert _completions(ui, "/connect ") == {}
 
 
 async def test_a_registered_command_is_completed_listed_and_run(tmp_path):
@@ -785,7 +823,7 @@ async def _review(tmp_path: Path, *lines: str) -> tuple[str, list[ReviewDecision
     def engine_factory(
         config_path: Path,
         permissions: Permissions,
-        session: ServerSession | None = None,
+        servers: Servers | None = None,
     ) -> _Engine:
         engines.append(_ReviewingEngine(config_path, permissions))
         return engines[-1]
@@ -877,7 +915,7 @@ async def test_the_engine_gets_the_sessions_permissions(tmp_path):
     def engine_factory(
         config_path: Path,
         permissions: Permissions,
-        session: ServerSession | None = None,
+        servers: Servers | None = None,
     ) -> _Engine:
         engines.append(_Engine(config_path, permissions))
         return engines[-1]
@@ -915,7 +953,7 @@ async def test_without_permissions_the_ui_takes_the_mode_from_the_config(tmp_pat
     def engine_factory(
         config_path: Path,
         permissions: Permissions,
-        session: ServerSession | None = None,
+        servers: Servers | None = None,
     ) -> _Engine:
         engines.append(_Engine(config_path, permissions))
         return engines[-1]
@@ -945,42 +983,32 @@ async def test_skipped_permissions_are_shown_in_the_banner_and_status_bar(tmp_pa
     assert "permissions skipped" in shown
 
 
-async def test_engine_factory_receives_the_shared_server_session(tmp_path):
-    engine_sessions: list[ServerSession | None] = []
-    version_sessions: list[ServerSession] = []
+async def test_the_agent_and_the_commands_share_the_connections(tmp_path):
+    engines: list[_Engine] = []
 
     def engine_factory(
         config_path: Path,
         permissions: Permissions,
-        session: ServerSession | None = None,
+        servers: Servers | None = None,
     ) -> _Engine:
-        engine_sessions.append(session)
-        return _Engine(config_path, permissions, session)
+        engines.append(_Engine(config_path, permissions, servers))
+        return engines[-1]
 
-    async def fetch_version(session: ServerSession) -> str:
-        version_sessions.append(session)
-        return "0.1.0a1 (Raiden)"
+    connected: list[list[str]] = []
 
-    ui = _ui(
-        _config(tmp_path, _LLM + _SERVER),
-        engine_factory=engine_factory,
-        version_fetcher=fetch_version,
-    )
-    await _type(ui, "/version", "Hi", "/exit")
-    assert len(engine_sessions) == 1
-    assert engine_sessions[0] is not None
-    assert engine_sessions[0] is version_sessions[0]
+    async def peek(arguments: str) -> bool:
+        connected.append(engines[0].servers.connected)
+        return True
 
-    no_server_sessions: list[ServerSession | None] = []
+    fake = FakeConsortiumServer()
+    async with running_server(fake=fake) as server:
+        ui = _ui(
+            _config(tmp_path, _LLM + _servers_yaml(lab=server.remote_port)),
+            engine_factory=engine_factory,
+        )
+        ui.register_command("/peek", "Look.", peek)
+        await _type(
+            ui, "Hi", "/connect lab", "/peek", "/disconnect lab", "/peek", "/exit"
+        )
 
-    def no_server_factory(
-        config_path: Path,
-        permissions: Permissions,
-        session: ServerSession | None = None,
-    ) -> _Engine:
-        no_server_sessions.append(session)
-        return _Engine(config_path, permissions, session)
-
-    ui_without_server = _ui(_config(tmp_path, _LLM), engine_factory=no_server_factory)
-    await _type(ui_without_server, "Hi", "/exit")
-    assert no_server_sessions == [None]
+    assert connected == [["lab"], []]

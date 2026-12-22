@@ -7,9 +7,8 @@ to the Consortium server through `consortium.api`.
 
 !!! note
     The harness is actively being developed and currently ships with an interactive shell,
-    model backend loading, workspace file and shell tools, read-only Consortium server
-    tools, and a `/version`
-    sanity-check command wired through a LangGraph `ToolNode`.
+    model backend loading, workspace file and shell tools, connections to several
+    Consortium servers at once, and tools that read from them.
 
 ## Installing backend dependencies
 
@@ -57,11 +56,12 @@ llm:
     base_url: http://localhost:11434
     temperature: 0.7
 
-server:
-  remote_host: 127.0.0.1
-  remote_port: 9999
-  username: admin
-  password: admin
+servers:
+  local:
+    remote_host: 127.0.0.1
+    remote_port: 9999
+    username: admin
+    password: admin
 
 permissions:
   mode: ask_risky
@@ -94,7 +94,10 @@ history:
 | `model`    | Non-empty model name passed to the provider integration (for example `llama3.2`, `gpt-4o-mini`, `claude-sonnet-4-5`). |
 | `options`  | Optional mapping of extra keyword arguments forwarded to LangChain's `init_chat_model`. Cannot contain `model`, `model_name`, or `model_provider`. |
 
-### `server` section (optional)
+### `servers` section (optional)
+
+The Consortium servers the harness can log in to, each under a name you choose. A name is
+one word of letters, digits, `_`, `.` and `-`. Each server has:
 
 | Field         | Description                                                                            |
 |---------------|----------------------------------------------------------------------------------------|
@@ -103,11 +106,44 @@ history:
 | `username`    | Account username used to authenticate against the server's REST API.                   |
 | `password`    | Account password (stored in memory as Pydantic `SecretStr` and never echoed in errors). |
 
-When configured, the harness logs in on first use and shares the REST session across
-the startup banner and server commands such as `/version`. On exit, it attempts to log
-out and closes the local HTTP session. If the `server` section is omitted, the
-interactive UI still starts and can talk to the configured model, but server details in
-the startup banner and `/version` are unavailable.
+The harness connects to the first server at startup and shows it in the banner. It can be
+connected to several at once:
+
+- `/servers` lists them, with the version of each one that is connected.
+- `/connect <name>` connects to one of them. `/connect user@host:port` connects to a
+  server that is not in the file: it asks for the password without showing it, and
+  forgets the server when the harness exits. The port defaults to 9999.
+- `/disconnect <name>` logs out of one. The server itself keeps running.
+
+The agent can do the same for the servers `/servers` lists, but not for any other address.
+It sees their names, not their passwords. The harness logs out of every server when it
+exits.
+
+| Tool | Description | Risk |
+|------|-------------|------|
+| `list_servers` | List the servers by name, and whether each is connected. | safe |
+| `connect_server` | Connect to a server. The approval prompt shows its address and username. | risky, or forbidden for an unknown name |
+| `disconnect_server` | Disconnect from a server. | safe |
+
+These tools read from a connected server, and are all safe: `get_server_info`,
+`list_agents`, `get_agent`, `list_agent_tasks`, `get_task`, `list_listeners`,
+`get_listener`, `list_listener_templates`, `get_listener_template`,
+`list_agent_templates`, `get_agent_template`, `list_generators`, `get_generator`,
+`list_payloads`, `list_artifacts` and `list_assets`. Each takes the server's name as its
+`server` argument, so a permission rule can treat servers differently. For example, this
+lets the agent connect to `lab` without asking:
+
+```yaml
+permissions:
+  rules:
+    - tool: connect_server
+      when:
+        server: { eq: lab }
+      risk: safe
+```
+
+In one-shot mode (`--prompt`) nobody can approve a connection, so the agent has only the
+first server unless a rule like this one allows more.
 
 ### `permissions` section (optional)
 
@@ -191,13 +227,6 @@ Arguments named like secrets (`password`, `token`, `api_key` and so on) are writ
 `[redacted]`, and text longer than 2,000 characters is cut short. If the folder cannot be
 written, the harness stops at startup. If a call's line cannot be written later, the call is
 refused rather than run without a record.
-
-When a `server` section is configured, the harness exposes read-only Consortium server
-tools (`get_server_info`, `list_agents`, `get_agent`, `list_agent_tasks`, `get_task`,
-`list_listeners`, `get_listener`, `list_listener_templates`, `get_listener_template`,
-`list_agent_templates`, `get_agent_template`, `list_generators`, `get_generator`,
-`list_payloads`, `list_artifacts`, and `list_assets`), all tagged `safe` and sharing the
-run's `ServerSession`. When `server` is omitted, no server tools are loaded.
 
 ### `workspace` section (optional)
 
@@ -298,7 +327,7 @@ When launched without `--prompt`, the harness opens an interactive `prompt_toolk
   the banner remains in scrollback as last drawn.
 - **Background model loading:** the model initializes in a worker thread while the prompt
   is already responsive. The status bar at the bottom shows loading progress, the active
-  `<provider>:<model>`, or why no model could be loaded.
+  `<provider>:<model>`, or why no model could be loaded, then the connected servers.
 - **Working indicator:** while the model answers (or a prompt waits for it to finish
   loading), a spinner below the output shows what it is waiting for and how long it has
   taken, for example `⠹ Thinking… 12s · Ctrl-C to interrupt`. It steps aside while a
@@ -309,7 +338,9 @@ When launched without `--prompt`, the harness opens an interactive `prompt_toolk
 | Command    | Description                                                                              |
 |------------|------------------------------------------------------------------------------------------|
 | `/help`    | List all registered slash commands and their descriptions.                               |
-| `/version` | Query the configured Consortium server's version and release codename through LangGraph. |
+| `/servers` | Show the Consortium servers, and which are connected. |
+| `/connect <name>` | Connect to a server: its name, or `user@host:port`. |
+| `/disconnect <name>` | Disconnect from a server. |
 | `/clear`   | Forget the conversation and start a new one.                                             |
 | `/permissions [mode]` | Show the permission mode, or set it to `allow_all`, `ask_risky` or `ask_all`. |
 | `/exit`    | Quit the harness (`Ctrl+D` also quits).                                                  |

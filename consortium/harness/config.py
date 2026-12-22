@@ -1,6 +1,6 @@
 import re
 from pathlib import Path
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 import yaml
 from pydantic import (
@@ -46,8 +46,13 @@ class LLMConfig(BaseModel):
         return value
 
 
+# One word, so it can be typed in a command, and never `user@host:port`, which names a
+# server that is not in the configuration.
+type ServerName = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
+
+
 class ServerConfig(BaseModel):
-    """The Consortium server the harness logs in to, as the REPL client does."""
+    """A Consortium server the harness can log in to, as the REPL client does."""
 
     # Not `str_strip_whitespace`: that would strip the password too, and spaces at
     # either end of a password are part of it.
@@ -174,7 +179,8 @@ class HarnessConfig(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
 
     llm: LLMConfig
-    server: ServerConfig | None = None
+    # The first is connected to at startup.
+    servers: dict[ServerName, ServerConfig] = Field(default_factory=dict)
     workspace: WorkspaceConfig | None = None
     permissions: PermissionsConfig = Field(default_factory=PermissionsConfig)
     history: HistoryConfig = Field(default_factory=HistoryConfig)

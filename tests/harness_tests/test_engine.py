@@ -170,7 +170,7 @@ def test_cli_harness_prompt_runs_once_with_the_default_config(capsys) -> None:
         exit_code = run(argv=["harness", "-p", "Say hello world."])
     assert exit_code == EXIT_OK
     engine_cls.assert_called_once_with(
-        config_path=HARNESS_CONFIG_YAML_FILE, permissions=ANY, session=None
+        config_path=HARNESS_CONFIG_YAML_FILE, permissions=ANY, servers=ANY
     )
     engine_cls.return_value.arun.assert_awaited_once_with(
         prompt="Say hello world.", reviewer=ANY
@@ -193,9 +193,7 @@ def test_cli_harness_runs_with_custom_config_and_prompt(
         engine_cls.return_value.arun = AsyncMock(return_value="Pong")
         exit_code = run(argv=["harness", "-c", str(config), "-p", "Ping"])
     assert exit_code == EXIT_OK
-    engine_cls.assert_called_once_with(
-        config_path=config, permissions=ANY, session=None
-    )
+    engine_cls.assert_called_once_with(config_path=config, permissions=ANY, servers=ANY)
     engine_cls.return_value.arun.assert_awaited_once_with(prompt="Ping", reviewer=ANY)
     assert capsys.readouterr().out == "Pong\n"
 

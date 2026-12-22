@@ -3,13 +3,12 @@ import asyncio
 import pathlib
 import sys
 
-from consortium.api.exceptions import ConsortiumAPIError
 from consortium.harness.config import load_config
 from consortium.harness.engine import Engine
 from consortium.harness.exceptions import HarnessError
 from consortium.harness.permissions.policy import Mode, Permissions
 from consortium.harness.permissions.review import reject_all
-from consortium.harness.session import ServerSession
+from consortium.harness.servers import Servers
 
 CONSORTIUM_ROOT = pathlib.Path(__file__).parents[2]
 HARNESS_CONFIG_YAML_FILE = CONSORTIUM_ROOT / "data" / "harness" / "harness_config.yaml"
@@ -94,27 +93,17 @@ def _run_once(config_path: pathlib.Path, prompt: str, permissions: Permissions) 
 async def _run_once_async(
     config_path: pathlib.Path, prompt: str, permissions: Permissions
 ) -> str:
-    config = load_config(config_path)
-    if config.server is None:
-        engine = Engine(
-            config_path=config_path,
-            permissions=permissions,
-            session=None,
-        )
-        return await engine.arun(prompt=prompt, reviewer=reject_all)
-    session = ServerSession(server=config.server)
+    configs = load_config(config_path).servers
+    servers = Servers(configs=configs)
+    if configs:
+        servers.open(name=next(iter(configs)))
     try:
         engine = Engine(
             config_path=config_path,
             permissions=permissions,
-            session=session,
+            servers=servers,
         )
         return await engine.arun(prompt=prompt, reviewer=reject_all)
     finally:
-        try:
-            await session.close()
-        except ConsortiumAPIError as exc:
-            print(
-                f"warning: could not log out of the server cleanly: {exc}",
-                file=sys.stderr,
-            )
+        for problem in await servers.close():
+            print(f"warning: {problem}", file=sys.stderr)
