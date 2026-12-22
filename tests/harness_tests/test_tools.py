@@ -20,7 +20,7 @@ from consortium.harness.permissions.policy import Mode, Permissions, Risk
 from consortium.harness.permissions.review import Approve, ReviewItem
 from consortium.harness.permissions.tagging import tool_policy
 from consortium.harness.servers import Servers
-from consortium.harness.tools import build_consortium_tools
+from consortium.harness.tools.consortium_tools import build_consortium_tools
 from tests.harness_tests.fakes import (
     FakeConsortiumServer,
     ScriptedModel,

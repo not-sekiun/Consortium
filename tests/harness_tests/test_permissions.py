@@ -10,7 +10,6 @@ from langchain.tools import tool
 
 from consortium.harness.engine import Engine
 from consortium.harness.exceptions import ModelConfigError
-from consortium.harness.file_tools import Workspace, build_file_tools
 from consortium.harness.permissions.policy import (
     Classification,
     Decision,
@@ -30,8 +29,9 @@ from consortium.harness.permissions.review import (
 from consortium.harness.permissions.rules import compile_rules
 from consortium.harness.permissions.tagging import risk, tool_policy
 from consortium.harness.servers import Servers
-from consortium.harness.shell_tool import build_shell_tool
-from consortium.harness.tools import build_consortium_tools
+from consortium.harness.tools.consortium_tools import build_consortium_tools
+from consortium.harness.tools.file_tools import Workspace, build_file_tools
+from consortium.harness.tools.shell_tool import build_shell_tool
 from tests.harness_tests.fakes import (
     ScriptedModel,
     act,

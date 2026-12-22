@@ -13,7 +13,7 @@ from collections.abc import Callable, Generator
 from prompt_toolkit.formatted_text import StyleAndTextTuples, fragment_list_width
 from prompt_toolkit.utils import is_dumb_terminal
 
-from consortium.harness.terminal import Symbols
+from consortium.harness.ui.terminal import Symbols
 
 SPINNER_FRAMES_PER_SECOND = 10
 

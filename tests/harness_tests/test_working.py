@@ -1,7 +1,7 @@
 import pytest
 
-from consortium.harness.terminal import ASCII_SYMBOLS, UNICODE_SYMBOLS
-from consortium.harness.working import (
+from consortium.harness.ui.terminal import ASCII_SYMBOLS, UNICODE_SYMBOLS
+from consortium.harness.ui.working import (
     WorkingIndicator,
     format_elapsed,
     spinner_frame,

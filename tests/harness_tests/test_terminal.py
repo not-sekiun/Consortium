@@ -2,7 +2,7 @@ import pytest
 from prompt_toolkit.output import ColorDepth
 from rich.console import Console
 
-from consortium.harness.terminal import (
+from consortium.harness.ui.terminal import (
     ASCII_SYMBOLS,
     UNICODE_SYMBOLS,
     TerminalSupport,

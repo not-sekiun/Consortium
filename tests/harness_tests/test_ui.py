@@ -17,7 +17,6 @@ from prompt_toolkit.output.plain_text import PlainTextOutput
 
 from consortium.api.models.server_models import ReleaseModel
 from consortium.harness import start_harness
-from consortium.harness.banner import ServerDetails
 from consortium.harness.exceptions import (
     BackendUnavailableError,
 )
@@ -39,8 +38,9 @@ from consortium.harness.permissions.review import (
 )
 from consortium.harness.servers import Servers
 from consortium.harness.session import ServerSession
-from consortium.harness.terminal import TerminalSupport
-from consortium.harness.ui import HarnessUI
+from consortium.harness.ui.banner import RELEASE_JSON_FILE, ServerDetails, load_release
+from consortium.harness.ui.harness_ui import HarnessUI
+from consortium.harness.ui.terminal import TerminalSupport
 from tests.harness_tests.fakes import FakeConsortiumServer, running_server
 
 pytestmark = pytest.mark.anyio
@@ -690,6 +690,13 @@ async def test_the_banner_shows_the_connected_server_details(tmp_path):
     assert shown.index("[Ad astra!]") < shown.index("Type /help for commands.")
 
 
+def test_banner_release_json_file_exists_and_loads():
+    assert RELEASE_JSON_FILE.is_file()
+    release = load_release()
+    assert release is not None
+    assert release.version
+
+
 async def test_without_a_server_the_banner_shows_it_disconnected(tmp_path):
     ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
     shown = await _type(ui, "/exit")
@@ -811,7 +818,7 @@ def test_command_names_are_one_word_starting_with_a_slash(tmp_path, name):
 
 
 async def test_a_call_raising_stop_iteration_still_wakes_its_waiter():
-    from consortium.harness.ui import _in_daemon_thread
+    from consortium.harness.ui.harness_ui import _in_daemon_thread
 
     def stops() -> None:
         raise StopIteration

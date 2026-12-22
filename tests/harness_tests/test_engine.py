@@ -132,7 +132,7 @@ def test_provider_failure_is_reported_without_exposing_credentials() -> None:
 
 def test_cli_harness_without_a_prompt_opens_the_ui_with_the_default_config() -> None:
     with (
-        patch("consortium.harness.ui.HarnessUI") as ui_cls,
+        patch("consortium.harness.ui.harness_ui.HarnessUI") as ui_cls,
         patch("consortium.harness.start_harness.Engine") as engine_cls,
         patch("consortium.harness.start_harness._has_terminal", return_value=True),
     ):
@@ -150,7 +150,7 @@ def test_cli_harness_without_a_prompt_opens_the_ui_with_the_default_config() -> 
 
 def test_cli_harness_ui_interrupted_exits_cancelled() -> None:
     with (
-        patch("consortium.harness.ui.HarnessUI") as ui_cls,
+        patch("consortium.harness.ui.harness_ui.HarnessUI") as ui_cls,
         patch("consortium.harness.start_harness._has_terminal", return_value=True),
     ):
         ui_cls.return_value.run = AsyncMock(side_effect=KeyboardInterrupt)
