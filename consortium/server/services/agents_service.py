@@ -196,6 +196,22 @@ class AgentsService:
 
         return agent
 
+    async def _error_tasks_of_removed_agent(
+        self, agent: Agent, error_message: str
+    ) -> None:
+        try:
+            await self._tasks_service._error_pending_tasks_for_agent(
+                agent=agent,
+                error_message=error_message,
+            )
+        except BaseException:
+            # The agent's tasks may still be unfinished in the database. Put the agent
+            # back so its removal can be retried: once it is gone nothing else can
+            # finish them. Covers cancellation, which interrupts the write the same way.
+            self._agents[str(agent.agent_id)] = agent
+            agent._removed = False
+            raise
+
     @log_and_propagate_error_on_service_method
     async def deregister_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
         """Removes a registered agent from the service and emits an `AGENT_DEREGISTERED` event.
@@ -205,6 +221,8 @@ class AgentsService:
 
         Raises:
             AgentNotFoundError: If no agent with the given ID is registered.
+            TasksDatabaseError: If the agent's unfinished tasks could not be marked as
+                errored. The agent stays registered, so the removal can be retried.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
         # Synchronously mark the agent removed and remove it from the live registry
@@ -213,7 +231,7 @@ class AgentsService:
         agent._removed = True
         del self._agents[str(agent.agent_id)]
 
-        await self._tasks_service._error_pending_tasks_for_agent(
+        await self._error_tasks_of_removed_agent(
             agent=agent,
             error_message="The owning agent deregistered before this task completed.",
         )
@@ -241,6 +259,8 @@ class AgentsService:
 
         Raises:
             AgentNotFoundError: If no agent with the given ID is registered.
+            TasksDatabaseError: If the agent's unfinished tasks could not be marked as
+                errored. The agent stays registered, so the removal can be retried.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
         # Synchronously mark the agent removed and remove it from the live registry
@@ -249,7 +269,7 @@ class AgentsService:
         agent._removed = True
         del self._agents[str(agent.agent_id)]
 
-        await self._tasks_service._error_pending_tasks_for_agent(
+        await self._error_tasks_of_removed_agent(
             agent=agent,
             error_message=(
                 "The owning agent was deleted by an operator before this task "

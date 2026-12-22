@@ -1,5 +1,8 @@
 import asyncio
 import sys
+from collections import deque
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 import orjson
 
@@ -84,7 +87,7 @@ class TaskMessagesQueue[T: TaskMessage]:
         maximum_memory_size: int | None = None,
         queue_activity_notifier: asyncio.Condition | None = None,
     ):
-        self._queue: asyncio.Queue[_QueueEntry] = asyncio.Queue()
+        self._queue: deque[_QueueEntry] = deque()
         if maximum_memory_size is not None and maximum_memory_size <= 0:
             raise ValueError("maximum_memory_size must be greater than 0")
         self._maximum_memory_size = maximum_memory_size
@@ -110,17 +113,17 @@ class TaskMessagesQueue[T: TaskMessage]:
             return True
         # One-time exception: if the queue is empty the message cannot fit
         # anywhere, so admit it regardless of size to avoid blocking forever.
-        return self._queue.empty()
+        return not self._queue
 
     def is_at_end_of_stream(self) -> bool:
         # True once the queue is shut down and fully drained: no more messages will ever
         # be produced (put is closed) and none remain buffered. Readers use this to know
         # an outbox can be discarded. Both reads are plain and lock free; once shut down
         # and empty the state is terminal, so observing it without the lock is safe.
-        return self._shutdown and self._queue.empty()
+        return self._shutdown and not self._queue
 
     def empty(self) -> bool:
-        return self._queue.empty()
+        return not self._queue
 
     def full(self) -> bool:
         if self._maximum_memory_size is None:
@@ -162,7 +165,7 @@ class TaskMessagesQueue[T: TaskMessage]:
                 if self._shutdown:
                     raise asyncio.QueueShutDown
 
-            self._queue.put_nowait((json_blob, payload, message_type))
+            self._queue.append((json_blob, payload, message_type))
             self._current_memory_size += size
             self._condition.notify_all()
 
@@ -183,12 +186,17 @@ class TaskMessagesQueue[T: TaskMessage]:
         self,
         # 0 means get without waiting, None means no timeout
         timeout: float | None = None,
+        # Awaited with the next message while it is still queued. If it raises or is
+        # cancelled the message stays at the front for the next reader, so work that has
+        # to succeed for the message to count as delivered belongs here. It runs holding
+        # this queue's lock, so it must not touch this queue.
+        before_dequeue: Callable[[Any], Awaitable[None]] | None = None,
     ) -> T | object:
         loop = asyncio.get_running_loop()
         deadline = None if timeout is None else loop.time() + timeout
 
         async with self._condition:
-            while self._queue.empty():
+            while not self._queue:
                 # Buffered messages are always served first (above); reaching here
                 # with an empty and shut down queue means the producer is finished
                 # and nothing more will ever arrive. END_OF_STREAM is the end of
@@ -203,7 +211,17 @@ class TaskMessagesQueue[T: TaskMessage]:
                     raise TimeoutError
                 await asyncio.wait_for(self._condition.wait(), remaining)
 
-            json_blob, payload, message_type = self._queue.get_nowait()
+            json_blob, payload, message_type = self._queue[0]
+            if before_dequeue is not None:
+                await before_dequeue(
+                    _decode_task_message(
+                        json_blob=json_blob,
+                        message_type=message_type,
+                        payload=payload,
+                    )
+                )
+            # Every mutation takes the condition, so this is still the entry read above.
+            self._queue.popleft()
             # Recomputed rather than stored alongside the entry: it is a pure function
             # of the entry, so it cannot drift from what `put` charged, and keeping it
             # out leaves the entry the 3-tuple the entry overhead accounts for.
@@ -221,17 +239,14 @@ class TaskMessagesQueue[T: TaskMessage]:
         )
 
     async def shutdown(self, immediate: bool = False) -> None:
-        # Manage our own shutdown state rather than delegating to the underlying
-        # asyncio.Queue: waiters block on `self._condition` (not the underlying
-        # queue's get/put), so they must be woken via notify_all while holding the
-        # condition lock. This is why shutdown is async.
+        # Waiters block on `self._condition`, so they must be woken via notify_all while
+        # holding the condition lock. This is why shutdown is async.
         async with self._condition:
             self._shutdown = True
             if immediate:
                 # Drop any buffered messages so consumers see end of stream at once
                 # instead of draining the backlog first.
-                while not self._queue.empty():
-                    self._queue.get_nowait()
+                self._queue.clear()
                 self._current_memory_size = 0
             self._condition.notify_all()
 

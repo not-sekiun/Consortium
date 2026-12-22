@@ -12,6 +12,10 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
 from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
     AgentNotFoundError,
 )
+from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
+    TasksDatabaseError,
+)
+from consortium.server.objects import agent_objects
 from tests.framework_tests.agents_framework_tests.conftest import (
     AgentHarness,
     ParkedCapability,
@@ -50,6 +54,21 @@ class _HandlerEscapingCapability(ParkedCapability):
         # Deliberately raises outside execute()'s classification contract so the
         # exception escapes _agent_capability_task_handler into its done-callback.
         raise RuntimeError("escaped handler defect")
+
+
+def _fail_first_calls(monkeypatch, target, name, failures, passing=0):
+    """Make `failures` calls to a database method fail, after letting `passing` through."""
+    original = getattr(target, name)
+    calls = 0
+
+    async def _flaky(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if passing < calls <= passing + failures:
+            raise BaseDatabaseError(message="database unavailable")
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(target, name, _flaky)
 
 
 # --- fast finish before routing ---
@@ -219,26 +238,96 @@ async def test_done_callback_after_delete_does_not_emit_completion(
     assert harness.completions() == 0
 
 
-async def test_done_callback_catches_database_errors_without_emitting_completion(
-    harness: AgentHarness,
-    agent,
-    monkeypatch,
+@pytest.mark.parametrize(
+    ("failures", "final_state"),
+    [
+        # The handler's own retries outlast the outage, so the real result is kept.
+        (2, TaskState.SUCCEEDED),
+        # They do not, so the task is recorded as errored rather than left RUNNING with
+        # nothing running it.
+        (6, TaskState.ERRORED),
+    ],
+)
+async def test_a_database_outage_never_strands_a_finished_task(
+    harness: AgentHarness, agent, monkeypatch, failures, final_state
 ):
-    db_attempted = asyncio.Event()
+    monkeypatch.setattr(agent_objects, "_COMPLETION_RETRY_DELAYS", (0.01,) * 3)
+    monkeypatch.setattr(agent_objects, "_COMPLETION_FALLBACK_RETRY_DELAY", 0.01)
+    _fail_first_calls(monkeypatch, harness.tasks_database, "complete_task", failures)
+    finish = asyncio.Event()
 
-    async def _failing_complete(**_kwargs):
-        db_attempted.set()
-        raise BaseDatabaseError(message="db unavailable during done callback")
+    class _FinishesWhenTold(ParkedCapability):
+        name = "finishes_when_told"
 
-    monkeypatch.setattr(harness.tasks_database, "complete_task", _failing_complete)
+        async def on_execute(self):
+            await finish.wait()
+            return Success(message="done")
 
-    await harness.submit(agent, _HandlerEscapingCapability)
-    await asyncio.wait_for(db_attempted.wait(), timeout=2)
+    task, capability = await harness.submit(agent, _FinishesWhenTold)
+    await harness.launch(agent, task, capability)
+    finish.set()
 
-    for _ in range(10):
-        await asyncio.sleep(0)
+    completed = await harness.wait_for_terminal(task.task_id)
 
-    assert harness.completions() == 0
+    assert completed.state == final_state
+    for _ in range(50):
+        if harness.completions():
+            break
+        await asyncio.sleep(0.01)
+    assert harness.completions() == 1
+    await harness.tasks_service.delete_task_by_task_id(task_id=task.task_id)
+
+
+@pytest.mark.parametrize(
+    ("operation", "delivered_before"), [("mark_running", 0), ("get_task_by_task_id", 1)]
+)
+async def test_a_message_whose_delivery_fails_is_delivered_on_the_next_poll(
+    harness: AgentHarness, agent, monkeypatch, operation, delivered_before
+):
+    task, capability = await harness.submit(agent)
+    messages = [
+        TaskLaunchMessageModel(task_id=task.task_id, command=task.command),
+        input_message(task, payload="after-launch"),
+    ]
+    for message in messages:
+        await capability.outbox.put(message)
+    for message in messages[:delivered_before]:
+        assert await agent.get_next_task_message_sequential(timeout=0) == message
+
+    with monkeypatch.context() as patch:
+        # Reading a task looks it up once before touching the outbox, so let that pass.
+        _fail_first_calls(
+            patch, harness.tasks_database, operation, 1, passing=delivered_before
+        )
+        with pytest.raises(TasksDatabaseError):
+            await agent.get_next_task_message_sequential(timeout=0)
+
+    for message in messages[delivered_before:]:
+        assert await agent.get_next_task_message_sequential(timeout=0) == message
+    assert (
+        await agent.get_task_by_task_id(task_id=task.task_id)
+    ).state == TaskState.RUNNING
+
+
+@pytest.mark.parametrize("removal", ["deregister", "delete"])
+async def test_agent_removal_that_fails_to_save_can_be_retried(
+    harness: AgentHarness, agent, monkeypatch, removal
+):
+    task, capability = await harness.submit(agent)
+    await harness.launch(agent, task, capability)
+    remove = getattr(harness.agents_service, f"{removal}_agent_by_agent_id")
+    _fail_first_calls(monkeypatch, harness.tasks_database, "error_tasks_for_agent", 1)
+
+    with pytest.raises(TasksDatabaseError):
+        await remove(agent_id=agent.agent_id)
+    assert harness.agents_service.get_agent_by_agent_id(agent_id=agent.agent_id)
+
+    await remove(agent_id=agent.agent_id)
+
+    with pytest.raises(AgentNotFoundError):
+        harness.agents_service.get_agent_by_agent_id(agent_id=agent.agent_id)
+    errored = await harness.tasks_service.get_task_by_task_id(task_id=task.task_id)
+    assert errored.state == TaskState.ERRORED
 
 
 async def test_delete_after_completion_commit_does_not_drop_completion_event(
