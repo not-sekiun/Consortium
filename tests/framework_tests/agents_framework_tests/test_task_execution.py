@@ -1,5 +1,6 @@
 import asyncio
 import random
+import uuid
 
 import pytest
 from loguru import logger
@@ -20,6 +21,8 @@ from consortium.server.exceptions.service_exceptions.agents_service_exceptions i
     AgentNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
+    TaskNotCancellableError,
+    TaskNotFoundError,
     TasksDatabaseError,
 )
 from consortium.server.objects import task_execution
@@ -358,6 +361,78 @@ async def test_a_capability_that_removes_its_own_agent_keeps_its_result(harness)
 
     completed = await harness.wait_for_terminal(task.task_id)
     assert completed.state == TaskState.SUCCEEDED
+    await harness.wait_for_completions()
+
+
+# --- cancelling ---
+
+
+@pytest.mark.parametrize("launched", [False, True], ids=["queued", "running"])
+async def test_cancelling_ends_a_task_as_cancelled(harness, agent, launched):
+    task, capability = await harness.submit(agent)
+    if launched:
+        await harness.launch(agent, task, capability)
+
+    await harness.task_execution_service.cancel_task(task_id=task.task_id)
+    cancelled = await harness.wait_for_terminal(task.task_id)
+
+    assert cancelled.state == TaskState.CANCELLED
+    assert cancelled.error is None
+    assert cancelled.datetime_completed is not None
+    page = await harness.tasks_service.read_event_log_page(task_id=task.task_id)
+    assert [entry.event_type for entry in page.entries] == [EventLogEntryType.WARNING]
+    await harness.wait_for_completions()
+    # A cancelled task is finished, so it can now be deleted.
+    await harness.tasks_service.delete_task_by_task_id(task_id=task.task_id)
+
+
+async def test_cancelling_an_unknown_task_is_not_found(harness):
+    with pytest.raises(TaskNotFoundError):
+        await harness.task_execution_service.cancel_task(task_id=uuid.uuid4())
+
+
+async def test_cancelling_a_finished_task_is_refused(harness, agent):
+    task, _ = await harness.submit(
+        agent, _ReturningCapability, outcome=Success(message="done")
+    )
+    await harness.wait_for_terminal(task.task_id)
+
+    with pytest.raises(TaskNotCancellableError):
+        await harness.task_execution_service.cancel_task(task_id=task.task_id)
+
+
+# A result the capability produced before the cancellation request stands.
+async def test_a_result_that_came_before_the_cancel_is_kept(
+    harness, agent, monkeypatch
+):
+    task, capability = await harness.submit(agent, _FinishesWhenTold)
+    paused, resume = _pause(monkeypatch, harness.tasks_database, "complete_task")
+    capability.finish.set()
+    await paused.wait()
+
+    await harness.task_execution_service.cancel_task(task_id=task.task_id)
+    resume.set()
+
+    completed = await harness.wait_for_terminal(task.task_id)
+    assert completed.state == TaskState.SUCCEEDED
+    await harness.wait_for_completions()
+
+
+# The first stop wins: a cancel after the agent was removed keeps the removal outcome.
+async def test_cancel_after_removal_keeps_the_removal_outcome(harness):
+    agent = harness.register_agent()
+    task, _ = await harness.submit(agent)
+    await harness.agents_service.deregister_agent_by_agent_id(agent_id=agent.agent_id)
+
+    # The execution is still live until its stop is applied, so cancel is accepted but
+    # the earlier removal outcome is what the task ends with.
+    try:
+        await harness.task_execution_service.cancel_task(task_id=task.task_id)
+    except TaskNotCancellableError:
+        pass
+
+    errored = await harness.wait_for_terminal(task.task_id)
+    assert errored.state == TaskState.ERRORED
     await harness.wait_for_completions()
 
 

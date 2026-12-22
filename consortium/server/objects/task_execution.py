@@ -103,6 +103,13 @@ class TaskExecution:
         self._created: asyncio.Future[Task] = asyncio.get_running_loop().create_future()
         self._stop_outcome: TaskOutcome | None = None
         self._stop_requested = asyncio.Event()
+        self._finished = False
+
+    @property
+    def is_finished(self) -> bool:
+        # True once the outcome has been saved. The task is terminal from here, so a
+        # cancellation arriving during the announcement that follows is already too late.
+        return self._finished
 
     async def wait_until_created(self) -> Task:
         # Shielded: a caller that gives up must not take the execution with it.
@@ -137,6 +144,7 @@ class TaskExecution:
         )
         outcome = await self._run_capability(task=task, task_logger=task_logger)
         completion = await self._save_outcome(outcome=outcome)
+        self._finished = True
         if completion is None:
             self.agent.logger.error(
                 "The outcome of task {} was dropped: its record no longer exists or was "

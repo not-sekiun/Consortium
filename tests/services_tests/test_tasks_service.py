@@ -203,7 +203,13 @@ async def test_get_task_by_task_id_raises_for_unknown_and_malformed_ids(services
 
 
 @pytest.mark.parametrize(
-    "state", [TaskState.SUCCEEDED, TaskState.FAILED, TaskState.ERRORED]
+    "state",
+    [
+        TaskState.SUCCEEDED,
+        TaskState.FAILED,
+        TaskState.ERRORED,
+        TaskState.CANCELLED,
+    ],
 )
 async def test_a_finished_task_can_be_deleted(services, state):
     tasks_service, events_service, _ = services
@@ -213,7 +219,9 @@ async def test_a_finished_task_can_be_deleted(services, state):
     await tasks_service._complete_task(
         task_id=task.task_id,
         state=state,
-        error=None if state is TaskState.SUCCEEDED else _an_error(),
+        error=(
+            None if state in (TaskState.SUCCEEDED, TaskState.CANCELLED) else _an_error()
+        ),
     )
 
     await tasks_service.delete_task_by_task_id(task_id=task.task_id)

@@ -53,6 +53,20 @@ class TaskNotFoundError(TasksServiceError):
         )
 
 
+class TaskNotCancellableError(TasksServiceError):
+    """Raised when task cancellation targets a task that has already finished."""
+
+    code = "TASK_NOT_CANCELLABLE_ERROR"
+
+    def __init__(self, task_str: str, state: TaskState) -> None:
+        super().__init__(
+            message=(
+                f"Failed to cancel task {task_str}. Its current state is '{state}', "
+                "and only a queued or running task can be cancelled."
+            )
+        )
+
+
 class TaskNotDeletableError(TasksServiceError):
     """Raised when task deletion targets a task that has not finished."""
 
