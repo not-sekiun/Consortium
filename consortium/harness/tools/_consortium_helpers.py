@@ -100,6 +100,21 @@ def classify_lifecycle_call(id_field: str, subject: str) -> Classifier:
     return classify
 
 
+def format_operation_error(exc: RestAPIOperationError) -> str:
+    return json.dumps(
+        {
+            "error": {
+                "status_code": exc.status_code,
+                "code": exc.code,
+                "message": exc.message,
+                "detail": exc.detail,
+            }
+        },
+        indent=2,
+        default=str,
+    )
+
+
 async def run_api(
     servers: Servers,
     server: str,
@@ -115,18 +130,7 @@ async def run_api(
         async with servers.session(name=server).rest_api() as rest_api:
             result = await operation(rest_api)
     except RestAPIOperationError as exc:
-        return json.dumps(
-            {
-                "error": {
-                    "status_code": exc.status_code,
-                    "code": exc.code,
-                    "message": exc.message,
-                    "detail": exc.detail,
-                }
-            },
-            indent=2,
-            default=str,
-        )
+        return format_operation_error(exc)
     # Transport errors name the host and username, never the password.
     except (ConsortiumAPIError, HarnessError) as exc:
         return error_json(message=str(exc))

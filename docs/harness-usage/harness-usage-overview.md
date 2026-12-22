@@ -9,11 +9,11 @@ to the Consortium server through `consortium.api`.
     The agentic harness is currently a **prototype** under active development: its
     commands, configuration, and tool surface may change without notice.
 
-    The agent can inspect and manage listeners, agent generators, agents, and
-    repository resources (including downloading resources to the workspace and
-    uploading workspace files or directories as assets), subject to your permission
-    settings. Agent tasking and user/role administration are not yet exposed as
-    harness tools.
+    The agent can inspect and manage listeners, agent generators, agents (including
+    queueing and waiting on agent tasks), and repository resources (including
+    downloading resources to the workspace and uploading workspace files or directories
+    as assets), subject to your permission settings. User and role administration are
+    not exposed as harness tools.
 
 ## Installing backend dependencies
 
@@ -134,9 +134,10 @@ exits.
 
 These tools read from a connected server, and are all **safe**: `get_server_info`,
 `get_server_config`, `list_agents`, `get_agent`, `list_agent_tasks`, `get_task`,
-`list_listeners`, `get_listener`, `list_listener_templates`, `get_listener_template`,
-`list_agent_templates`, `get_agent_template`, `list_generators`, `get_generator`,
-`list_resources` and `get_resource` (the last two take `resource: payload | artifact | asset`).
+`wait_for_task`, `list_listeners`, `get_listener`, `list_listener_templates`,
+`get_listener_template`, `list_agent_templates`, `get_agent_template`,
+`list_generators`, `get_generator`, `list_resources` and `get_resource` (the last two
+take `resource: payload | artifact | asset`).
 
 These tools modify state on a connected server, and are all **risky**:
 
@@ -144,7 +145,7 @@ These tools modify state on a connected server, and are all **risky**:
   `manage_listener` (`action: start | stop | cancel`)
 - **Agent generators:** `create_generator`, `update_generator`, `delete_generator`,
   `manage_generator` (`action: start | stop | cancel`)
-- **Agents:** `update_agent`, `delete_agent`
+- **Agents and tasks:** `update_agent`, `delete_agent`, `task_agent`, `delete_task`
 - **Repository metadata:** `update_resource`, `delete_resource`
   (`resource: payload | artifact | asset`)
 
@@ -179,9 +180,12 @@ permissions:
 
 !!! warning
     A broad rule such as `tool: "*"` with `risk: safe` now also covers mutating server
-    tools (`delete_*`, `create_*`, `manage_*`, `update_*`, `upload_asset`,
+    tools (`task_agent`, `delete_*`, `create_*`, `manage_*`, `update_*`, `upload_asset`,
     `download_resource`) on matching servers. Scope `safe` rules to specific tool names
-    and `when:` conditions.
+    and `when:` conditions. Note also that a `safe` rule on `task_agent` matching only
+    `command` (for example `command: { eq: shell }`) approves any value passed in
+    `arguments`, and the shell-metacharacter guard does not inspect nested fields inside
+    `arguments`.
 
 In one-shot mode (`--prompt`) nobody can approve a connection, so with the default
 `ask_risky` mode the agent has only the first server unless a rule like this one allows
