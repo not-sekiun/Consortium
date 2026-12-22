@@ -34,7 +34,11 @@ def anyio_backend():
 def _build(tmp_path, database=None):
     services = build_server_services(
         server_config=ServerConfigModel(
-            local_host="127.0.0.1", local_port=0, database=database
+            local_host="127.0.0.1",
+            local_port=0,
+            database=database,
+            # Keeps the extensions installed in `consortium/extensions` out.
+            disabled_extension_types="all",
         ),
         logging_config=LoggingConfigModel(),
         server_data_directory=tmp_path,
@@ -48,15 +52,8 @@ def _build(tmp_path, database=None):
 
 
 @pytest.fixture
-def server(tmp_path, monkeypatch):
-    server, services = _build(tmp_path)
-    # Keeps the extensions installed in `consortium/extensions` out of these tests.
-    _load_extensions_with(monkeypatch, services, _load_nothing)
-    return server, services
-
-
-async def _load_nothing():
-    pass
+def server(tmp_path):
+    return _build(tmp_path)
 
 
 # `serve` runs Uvicorn until a signal stops it. The tests drive the whole lifecycle
@@ -255,6 +252,23 @@ async def test_extensions_load_with_accounts_and_roles_ready_and_routes_still_op
 
 
 @pytest.mark.anyio
+async def test_startup_loads_no_extension_of_a_type_the_config_disables(
+    server, monkeypatch
+):
+    server, services = server
+    loaded = []
+
+    async def while_serving():
+        loaded.extend(services.extensions_service.get_extensions())
+
+    _serve(monkeypatch, services, while_serving=while_serving)
+
+    await server.start_server()
+
+    assert loaded == []
+
+
+@pytest.mark.anyio
 async def test_extensions_load_after_the_repositories(tmp_path, monkeypatch):
     database = f"sqlite+aiosqlite:///{(tmp_path / 'consortium.db').as_posix()}"
     first_server, first_services = _build(tmp_path, database=database)
@@ -267,7 +281,6 @@ async def test_extensions_load_after_the_repositories(tmp_path, monkeypatch):
             )
         )
 
-    _load_extensions_with(monkeypatch, first_services, _load_nothing)
     _serve(monkeypatch, first_services, while_serving=create_asset)
     await first_server.start_server()
 
