@@ -45,10 +45,13 @@ from consortium.harness.permissions.review import (
     ReviewItem,
 )
 from consortium.harness.servers import Servers, parse_address
-from consortium.harness.session import ServerSession
+from consortium.harness.session import (
+    ServerDetails,
+    ServerSession,
+    fetch_server_details,
+)
 from consortium.harness.ui import banner
 from consortium.harness.ui.arguments_view import escape_unprintable, format_arguments
-from consortium.harness.ui.banner import ServerDetails, fetch_server_details
 from consortium.harness.ui.reply_view import format_reply
 from consortium.harness.ui.terminal import TerminalSupport, detect_terminal
 from consortium.harness.ui.terminal_app import (

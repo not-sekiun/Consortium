@@ -27,7 +27,6 @@ render the stars are plain ASCII. The stars never paint a background colour. The
 redraws the art with ``Sky.art_frame(seconds)``.
 """
 
-import asyncio
 import math
 import random
 import re
@@ -38,9 +37,8 @@ from typing import NamedTuple
 from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.styles import Style
 
-from consortium.api.models.enums import State
 from consortium.api.models.server_models import ReleaseModel
-from consortium.harness.session import ServerSession
+from consortium.harness.session import ServerDetails
 from consortium.harness.ui.terminal import (
     RGB,
     UNICODE_SYMBOLS,
@@ -503,42 +501,6 @@ class Sky:
                     add("", " ")
             add("", "\n")
         return fragments
-
-
-@dataclass(frozen=True)
-class ServerDetails:
-    release: ReleaseModel
-    username: str
-    role: str
-    running_listeners: int
-    agents: int
-
-
-async def fetch_server_details(
-    session: ServerSession, timeout: float = 10
-) -> ServerDetails | None:
-    """Read what the banner shows over the shared server session.
-
-    Returns None when the server cannot be reached or rejects the request.
-    """
-    try:
-        async with asyncio.timeout(timeout):
-            async with session.rest_api() as rest_api:
-                release = await rest_api.get_server_release()
-                listeners = await rest_api.get_all_listeners()
-                user = await rest_api.get_own_user_info()
-                agents = await rest_api.get_all_agents()
-    except Exception:  # noqa: BLE001 - the banner only reports whether it is connected
-        return None
-    return ServerDetails(
-        release=release,
-        username=session.server.username,
-        role=user.role.name,
-        running_listeners=sum(
-            listener.status.state == State.RUNNING for listener in listeners
-        ),
-        agents=len(agents),
-    )
 
 
 def load_release(path: Path = RELEASE_JSON_FILE) -> ReleaseModel | None:

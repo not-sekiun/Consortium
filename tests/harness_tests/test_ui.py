@@ -37,8 +37,8 @@ from consortium.harness.permissions.review import (
     ReviewItem,
 )
 from consortium.harness.servers import Servers
-from consortium.harness.session import ServerSession
-from consortium.harness.ui.banner import RELEASE_JSON_FILE, ServerDetails, load_release
+from consortium.harness.session import ServerDetails, ServerSession
+from consortium.harness.ui.banner import RELEASE_JSON_FILE, load_release
 from consortium.harness.ui.harness_ui import HarnessUI
 from consortium.harness.ui.terminal import TerminalSupport
 from tests.harness_tests.fakes import FakeConsortiumServer, running_server
