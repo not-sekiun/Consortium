@@ -52,8 +52,8 @@ class TaskDeletionResult:
 
     Exactly one of three shapes is returned:
     - `deleted_task` is set (`existing_task` is `None`): the task was deleted.
-    - `existing_task` is set (`deleted_task` is `None`): the task exists but is
-      currently `RUNNING` and could not be deleted.
+    - `existing_task` is set (`deleted_task` is `None`): the task exists but has not
+      finished, so it could not be deleted.
     - Both are `None`: no task with the given ID exists.
     """
 
@@ -405,17 +405,15 @@ class TasksDatabase(BaseDatabase):
                 entry=entry,
             )
 
-    async def _bulk_error_pending_tasks(
+    async def recover_interrupted_tasks(
         self,
         *,
-        action: str,
-        agent_id: uuid.UUID | None,
-        error_message: str,
-        error_factory: Callable[[str], TaskErrorRecord] | None,
-        entry_data: Mapping[str, JsonValue],
-        datetime_completed: datetime | None,
+        error_message: str = DEFAULT_STARTUP_RECOVERY_ERROR_MESSAGE,
+        error_factory: Callable[[str], TaskErrorRecord] | None = None,
+        entry_data: Mapping[str, JsonValue] | None = None,
+        datetime_completed: datetime | None = None,
     ) -> list[Task]:
-        payload = copy.deepcopy(dict(entry_data))
+        payload = copy.deepcopy(dict(entry_data)) if entry_data is not None else {}
         _require_json_serializable(payload)
         completed_at = _normalize_utc(
             datetime_completed if datetime_completed is not None else utc_now()
@@ -426,16 +424,12 @@ class TasksDatabase(BaseDatabase):
             else _default_error_factory(error_message=error_message)
         )
 
-        where_clauses: list[Any] = [TaskDBModel.state.in_(_PENDING_TASK_STATES)]
-        if agent_id is not None:
-            where_clauses.append(TaskDBModel.agent_id == agent_id)
-
-        async with self._session(action=action) as session:
+        async with self._session(action="recover interrupted tasks") as session:
             updated_rows = list(
                 (
                     await session.scalars(
                         update(TaskDBModel)
-                        .where(*where_clauses)
+                        .where(TaskDBModel.state.in_(_PENDING_TASK_STATES))
                         .values(
                             state=TaskState.ERRORED,
                             datetime_completed=completed_at,
@@ -518,44 +512,6 @@ class TasksDatabase(BaseDatabase):
 
             records.sort(key=lambda record: (record.datetime_created, record.task_id))
             return records
-
-    async def error_tasks_for_agent(
-        self,
-        agent_id: uuid.UUID,
-        *,
-        error_message: str,
-        error_factory: Callable[[str], TaskErrorRecord] | None = None,
-        entry_data: Mapping[str, JsonValue] | None = None,
-        datetime_completed: datetime | None = None,
-    ) -> list[Task]:
-        resolved_entry_data = (
-            entry_data if entry_data is not None else {"agent_id": str(agent_id)}
-        )
-        return await self._bulk_error_pending_tasks(
-            action="error pending tasks for the agent",
-            agent_id=agent_id,
-            error_message=error_message,
-            error_factory=error_factory,
-            entry_data=resolved_entry_data,
-            datetime_completed=datetime_completed,
-        )
-
-    async def recover_interrupted_tasks(
-        self,
-        *,
-        error_message: str = DEFAULT_STARTUP_RECOVERY_ERROR_MESSAGE,
-        error_factory: Callable[[str], TaskErrorRecord] | None = None,
-        entry_data: Mapping[str, JsonValue] | None = None,
-        datetime_completed: datetime | None = None,
-    ) -> list[Task]:
-        return await self._bulk_error_pending_tasks(
-            action="recover interrupted tasks",
-            agent_id=None,
-            error_message=error_message,
-            error_factory=error_factory,
-            entry_data=entry_data if entry_data is not None else {},
-            datetime_completed=datetime_completed,
-        )
 
     async def append_event_log_entry(
         self,
@@ -673,37 +629,21 @@ class TasksDatabase(BaseDatabase):
 
     async def delete_task_by_task_id(self, task_id: uuid.UUID) -> TaskDeletionResult:
         async with self._session(action="delete the task") as session:
-            for _ in range(2):
-                deleted_row = (
-                    await session.scalars(
-                        delete(TaskDBModel)
-                        .where(
-                            TaskDBModel.task_id == task_id,
-                            TaskDBModel.state != TaskState.RUNNING,
-                        )
-                        .returning(TaskDBModel)
+            deleted_row = (
+                await session.scalars(
+                    delete(TaskDBModel)
+                    .where(
+                        TaskDBModel.task_id == task_id,
+                        TaskDBModel.state.in_(_TERMINAL_TASK_STATES),
                     )
-                ).one_or_none()
-                if deleted_row is not None:
-                    return TaskDeletionResult(
-                        deleted_task=deleted_row.to_domain_model(),
-                        existing_task=None,
-                    )
-
-                existing_row = await session.get(TaskDBModel, task_id)
-                if existing_row is None or existing_row.state == TaskState.RUNNING:
-                    return TaskDeletionResult(
-                        deleted_task=None,
-                        existing_task=(
-                            existing_row.to_domain_model()
-                            if existing_row is not None
-                            else None
-                        ),
-                    )
-                # Under PostgreSQL READ COMMITTED, the task could finish between the
-                # conditional DELETE and this lookup. Expire the identity-map entry
-                # and retry the conditional DELETE once.
-                session.expire(existing_row)
+                    .returning(TaskDBModel)
+                )
+            ).one_or_none()
+            if deleted_row is not None:
+                return TaskDeletionResult(
+                    deleted_task=deleted_row.to_domain_model(),
+                    existing_task=None,
+                )
 
             existing_row = await session.get(TaskDBModel, task_id)
             return TaskDeletionResult(

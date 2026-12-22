@@ -1,16 +1,11 @@
-import asyncio
 import copy
-import itertools
 import uuid
-from collections.abc import Awaitable, Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 from pydantic import JsonValue
 
-from consortium.api.models.enums import AgentStatus, EventLogEntryType, TaskState
-from consortium.framework._core.event_logging.event_logger import EventLogger
-from consortium.framework._core.extensions import construct_bound
+from consortium.api.models.enums import AgentStatus, TaskState
 from consortium.framework._core.runnables import (
     State,
 )
@@ -18,98 +13,30 @@ from consortium.framework._core.utils import (
     generate_random_human_readable_name,
     utc_now,
 )
-from consortium.framework.agents import BaseAgentCapability
-from consortium.framework.agents._resource_limits import QUEUE_MEMORY_LIMIT
-from consortium.framework.agents._task_messages_queue import TaskMessagesQueue
-from consortium.framework.agents.agent_message_models import (
-    TaskLaunchMessageModel,
-    TaskOutputMessageModel,
-)
-from consortium.framework.agents.agent_outcomes import Failure, Success
-from consortium.framework.agents.base_agent_capability import AgentCapabilityPhase
-from consortium.framework.event_hooks import EventType
-from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
-    AgentCapabilityExecutionError,
-    AgentCapabilityFatalError,
-)
 from consortium.framework.listeners import BaseListener
-from consortium.framework.signal_exceptions.agent_capabilties_signal_exception import (
-    AgentCapabilityExecutionError as AgentCapabilityExecutionSignalError,
-    AgentCapabilityLaunchError as AgentCapabilityLaunchSignalError,
-)
-from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
-    BaseDatabaseError,
-)
 from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
     AgentTaskNotFoundError,
-)
-from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
-    AgentNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.listeners_service_exceptions import (
     ListenerNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
     TaskNotFoundError,
-    TasksDatabaseError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.objects.agent_outboxes import AgentOutboxes
-from consortium.server.objects.agent_tasking import resolve_tasking
-from consortium.server.objects.task_objects import Task, TaskErrorRecord
-from consortium.server.objects.task_outcome import (
-    outcome_of_error,
-    outcome_of_result,
-)
-from consortium.server.objects.task_runtime import TaskRuntime
-from consortium.server.utils.background_task_utils import run_async_background_task
+from consortium.server.objects.task_objects import Task
 from consortium.server.utils.uuid_utils import normalize_uuid
 
 if TYPE_CHECKING:
     from consortium.framework.agents.base_agent_handler import BaseAgentHandler
-    from consortium.server.database.tasks_database import TaskCompletionResult
-    from consortium.server.services.events_service import EventsService
     from consortium.server.services.listeners_service import ListenersService
-    from consortium.server.services.task_runtime_service import TaskRuntimeService
     from consortium.server.services.tasks_service import TasksService
-
-
-# Seconds between attempts to save a task's outcome. A short database outage must not cost
-# a finished task its result.
-_COMPLETION_RETRY_DELAYS = (0.5, 1.0, 2.0, 4.0)
-# Once those run out the outcome is replaced by a generic error, which is retried at this
-# interval until it is saved: giving up would leave a RUNNING task that nothing is running
-# and that cannot be deleted.
-_COMPLETION_FALLBACK_RETRY_DELAY = 30.0
-
-
-def _contains_database_error(exc: BaseException) -> bool:
-    """Returns True if `exc` is or wraps a database error (including inside groups)."""
-    stack: list[BaseException] = [exc]
-    seen: set[int] = set()
-    while stack:
-        current = stack.pop()
-        obj_id = id(current)
-        if obj_id in seen:
-            continue
-        seen.add(obj_id)
-        if isinstance(current, (BaseDatabaseError, TasksDatabaseError)):
-            return True
-        if isinstance(current, BaseExceptionGroup):
-            stack.extend(current.exceptions)
-        if current.__cause__ is not None:
-            stack.append(current.__cause__)
-        if current.__context__ is not None:
-            stack.append(current.__context__)
-    return False
 
 
 class Agent:
     def __init__(
         self,
-        events_service: EventsService,
         tasks_service: TasksService,
-        task_runtime_service: TaskRuntimeService,
         listeners_service: ListenersService,
         listener_id: str | uuid.UUID,
         agent_handler: BaseAgentHandler,
@@ -162,9 +89,7 @@ class Agent:
         self.datetime_first_checked_in = utc_now()
         self.datetime_last_checked_in = utc_now()
 
-        self._events_service = events_service
         self._tasks_service = tasks_service
-        self._task_runtime_service = task_runtime_service
         self._listeners_service = listeners_service
         # By default, agents are considered ACTIVE when created. `self._status` is used
         # to track the reported status of the agent while the framework may
@@ -173,14 +98,6 @@ class Agent:
         # INACTIVE by the listener, the moment it is not running or deleted, the agent
         # state will be ORPHANED or UNREACHABLE respectively.
         self._status = AgentStatus.ACTIVE
-        self.outboxes = AgentOutboxes(
-            agent_id=self.agent_id,
-            tasks_service=tasks_service,
-        )
-        # Set synchronously by AgentsService when this agent is removed (deregistered or
-        # deleted) so a concurrent submit_task awaiting SQL insertion detects removal
-        # before starting a capability or attaching a runtime.
-        self._removed = False
 
     def __repr__(self) -> str:
         return (
@@ -244,173 +161,6 @@ class Agent:
             return AgentStatus.ORPHANED
 
         return self._status
-
-    async def submit_task(self, command: str, arguments: dict[str, JsonValue]) -> Task:
-        """Validate a tasking, start its capability and register the resulting task.
-
-        Args:
-            command: The name of the capability to run, matched against the capabilities
-                of this agent's handler.
-            arguments: The arguments to run the capability with, keyed by option name.
-                Omitted optional options are filled in from their declared defaults. The
-                provided dictionary is not mutated.
-
-        Returns:
-            The registered task, QUEUED with its capability started.
-
-        Raises:
-            AgentCapabilityNotFoundError: If command does not name a capability of this
-                agent's handler.
-            MissingRequiredAgentCapabilityOptionError: If a required option is absent
-                from arguments.
-            AgentCapabilityOptionNotFoundError: If arguments contains an unknown option
-                name.
-            AgentCapabilityOptionValueValidationError: If an argument value fails type or
-                constraint validation.
-            AgentCapabilityValidatingFunctionError: If the capability's validating
-                function rejects the resolved argument set.
-        """
-        # Validation runs before anything is stored, so a rejected tasking leaves nothing
-        # behind and the API can answer it with a 422.
-        agent_capability, resolved_arguments = resolve_tasking(
-            agent=self,
-            command=command,
-            arguments=arguments,
-        )
-
-        # Refuse submission up front if this agent has already been removed.
-        if self._removed:
-            raise AgentNotFoundError(agent_id=str(self.agent_id))
-
-        # 1. Insert the QUEUED task row in SQL first so the capability's event logger
-        #    and handler always have a persisted parent row to write against.
-        #    Pre-allocate `task_id` so if this coroutine is cancelled while SQLAlchemy
-        #    shields the commit (leaving the row committed despite CancelledError), we
-        #    can still compensate and avoid an orphaned QUEUED row.
-        task_id = uuid.uuid4()
-        try:
-            task = await self._tasks_service._create_task(
-                task_id=task_id,
-                agent_id=self.agent_id,
-                command=command,
-                arguments=resolved_arguments,
-            )
-        except asyncio.CancelledError:
-            cancel_message = "Task submission was cancelled before it could start."
-
-            async def _cleanup_cancelled_submission() -> None:
-                try:
-                    await self._tasks_service._complete_task(
-                        task_id=task_id,
-                        state=TaskState.ERRORED,
-                        error=TaskErrorRecord.from_framework_error(
-                            error=AgentCapabilityExecutionError(
-                                agent_capability_name=agent_capability.name,
-                                error_message=cancel_message,
-                            )
-                        ),
-                        event_type=EventLogEntryType.ERROR,
-                        entry_message=cancel_message,
-                        entry_data={"agent_id": str(self.agent_id)},
-                    )
-                except TasksDatabaseError as db_exc:
-                    self.logger.error(
-                        "Failed to clean up cancelled task submission {}: {}",
-                        task_id,
-                        db_exc,
-                    )
-
-            run_async_background_task(coroutine=_cleanup_cancelled_submission())
-            raise
-
-        # 2. Recheck `_removed` synchronously after the insert commits. If agent
-        #    teardown popped this agent while the insert was in flight, complete the
-        #    row as ERRORED (safe 0-row no-op if teardown's bulk update already did)
-        #    and refuse to start a capability or attach a runtime.
-        if self._removed:
-            removal_message = (
-                "The owning agent was removed before this task could start."
-            )
-            await self._tasks_service._complete_task(
-                task_id=task.task_id,
-                state=TaskState.ERRORED,
-                error=TaskErrorRecord.from_framework_error(
-                    error=AgentCapabilityExecutionError(
-                        agent_capability_name=agent_capability.name,
-                        error_message=removal_message,
-                    )
-                ),
-                event_type=EventLogEntryType.ERROR,
-                entry_message=removal_message,
-                entry_data={"agent_id": str(self.agent_id)},
-            )
-            raise AgentNotFoundError(agent_id=str(self.agent_id))
-
-        # 3. Start the capability (synchronously attaches runtime with no await before
-        #    attachment). If construction fails, mark the row ERRORED and re-raise.
-        await self._start_agent_capability(
-            agent_capability=agent_capability,
-            task=task,
-        )
-
-        return task
-
-    async def dispatch_task_output_message(
-        self, task_output_message: TaskOutputMessageModel
-    ) -> bool:
-        task_id = str(task_output_message.task_id)
-
-        # Results can legitimately arrive late: the task may have completed, timed out or
-        # been deleted between being tasked and the agent posting its result. These are
-        # benign lifecycle races, not caller errors, so we drop the stale result and log
-        # it rather than raising and pushing the burden of an unrecoverable condition
-        # onto the caller and ultimately the remote agent.
-        try:
-            task = await self.get_task_by_task_id(task_id=task_output_message.task_id)
-        except AgentTaskNotFoundError:
-            self.logger.warning(
-                "Agent {} received a task output message for task '{}' that does not "
-                "exist (it may have been deleted). The message was dropped.",
-                self,
-                task_id,
-            )
-            return False
-
-        if task.state != TaskState.RUNNING:
-            self.logger.warning(
-                "Agent {} received a task output message for task {} with status {} "
-                "that is not running. The message was dropped.",
-                self,
-                task,
-                task.status_text,
-            )
-            return False
-
-        # A running task should always have a live runtime with an attached inbox. If it
-        # does not, the capability finished or was torn down concurrently, so drop and
-        # log rather than dereferencing a missing entry out of the dispatch path.
-        runtime = self._task_runtime_service.get_task_runtime(task_id=task.task_id)
-        if runtime is None or runtime.inbox is None:
-            self.logger.warning(
-                "Agent {} received a task output message for a running task {} but no "
-                "inbox is tracked for it. The message was dropped.",
-                self,
-                task,
-            )
-            return False
-
-        try:
-            await runtime.inbox.put(task_message=task_output_message)
-            return True
-        except asyncio.QueueShutDown:
-            self.logger.warning(
-                "Agent {} received a task output message for a running task {} but its "
-                "capabilities inbox was marked as shutting down. The message was "
-                "dropped.",
-                self,
-                task,
-            )
-            return False
 
     async def get_all_tasks(
         self,
@@ -485,12 +235,6 @@ class Agent:
         except TaskNotFoundError:
             raise AgentTaskNotFoundError(task_id=str(task_id)) from None
 
-    async def error_pending_tasks(self, error_message: str) -> list[Task]:
-        return await self._tasks_service._error_pending_tasks_for_agent(
-            agent=self,
-            error_message=error_message,
-        )
-
     def mark_as_active(self) -> None:
         self._status = AgentStatus.ACTIVE
 
@@ -533,375 +277,3 @@ class Agent:
             "name": self.name,
             "agent_type": self.agent_type,
         }
-
-    async def _serialize_completed_task(
-        self,
-        completed_task: Task,
-    ) -> dict[str, JsonValue]:
-        if completed_task.total_count <= 0:
-            return completed_task.to_json()
-        try:
-            page = await self._tasks_service.read_event_log_page(
-                task_id=completed_task.task_id
-            )
-            return completed_task.to_json(event_log_page=page)
-        except TaskNotFoundError, TasksDatabaseError:
-            # If the task was deleted immediately after completion or the page read
-            # failed, still emit the authoritative completed snapshot.
-            return completed_task.to_json()
-
-    async def _save_completion(
-        self,
-        task_id: uuid.UUID,
-        save: Callable[[], Awaitable[TaskCompletionResult | None]],
-        retry_delays: Iterable[float],
-    ) -> TaskCompletionResult | None:
-        for delay in retry_delays:
-            try:
-                return await save()
-            except TasksDatabaseError as exc:
-                self.logger.error(
-                    "Failed to save the outcome of task {}, retrying in {}s: {}",
-                    task_id,
-                    delay,
-                    exc,
-                )
-            await asyncio.sleep(delay)
-        return await save()
-
-    async def _start_agent_capability(
-        self,
-        agent_capability: type[BaseAgentCapability],
-        task: Task,
-    ) -> None:
-        task_logger = logger.bind(
-            logger_name=f"Agent Task - {task}",
-            logger_type=LoggerType.AGENT_TASK_LOGGER,
-        )
-        task_event_logger = self._tasks_service.create_event_logger_for_task(
-            task_id=task.task_id,
-            system_logger=task_logger,
-        )
-
-        async def _agent_capability_task_handler(
-            agent_capability: BaseAgentCapability,
-            task: Task,
-        ):
-            # Strip redundant information from the task to create the initial task
-            # message
-            task_launch_message = TaskLaunchMessageModel(
-                task_id=task.task_id,
-                command=task.command,
-                arguments=task.arguments,
-            )
-            queued_warning: str | None = None
-            fatal_exception_outcome = False
-
-            try:
-                result = await agent_capability.execute(
-                    task_launch_message=task_launch_message
-                )
-
-                # execute() returning after a cancellation was requested means the
-                # capability caught its own CancelledError instead of letting it
-                # propagate. Teardown cancels the handler before it errors the task
-                # or destroys the record, so resuming here would drive a terminal
-                # transition, and fire AGENT_TASK_COMPLETED, for a task that is
-                # already terminal or already deleted. Re-assert the cancellation
-                # the capability suppressed: cancelling() is non-zero from the
-                # moment cancel() is called, whether or not the exception survived
-                # the capability body.
-                handler_async_task = asyncio.current_task()
-                if handler_async_task is not None and handler_async_task.cancelling():
-                    # Named rather than silently re-raised: the framework recovers, but
-                    # a capability that suppresses cancellation is an extension bug and
-                    # recovering quietly would leave it undiagnosable.
-                    self.logger.warning(
-                        "Agent {} had capability '{}' suppress the cancellation of "
-                        "task {} and return normally. The framework re-asserted the "
-                        "cancellation, but capabilities must let CancelledError "
-                        "propagate rather than catching it and returning.",
-                        self,
-                        agent_capability.name,
-                        task.task_id,
-                    )
-                    raise asyncio.CancelledError
-
-                outcome = outcome_of_result(
-                    capability_name=agent_capability.name,
-                    result=result,
-                )
-                if outcome.state == TaskState.SUCCEEDED:
-                    queued_warning = (
-                        "Agent {} completed task {} but the task never left QUEUED, its "
-                        "launch message was never popped so it was never acknowledged by "
-                        "the agent nor transitioned through RUNNING."
-                    )
-                if result is not None and not isinstance(result, (Success, Failure)):
-                    self.logger.warning(
-                        "Agent {} had a task {} that completed but returned a value "
-                        "that was `{!r}` instead of `Success`, `Failure` or `None`. The "
-                        "return value was ignored and the task was completed normally, "
-                        "but this should be fixed.",
-                        self,
-                        task,
-                        result,
-                    )
-            except (
-                AgentCapabilityLaunchSignalError,
-                AgentCapabilityExecutionSignalError,
-            ) as exc:
-                outcome = outcome_of_error(
-                    capability_name=agent_capability.name, exc=exc
-                )
-            except AgentCapabilityFatalError as exc:
-                self.logger.error(
-                    "Agent {} had capability '{}' fail fatally on task {}. {}",
-                    self,
-                    agent_capability.name,
-                    task.task_id,
-                    str(exc),
-                )
-                fatal_exception_outcome = True
-                outcome = outcome_of_error(
-                    capability_name=agent_capability.name, exc=exc
-                )
-            # No catch-all: execute() classifies everything within the capability contract
-            # (launch, dispatch, execution) and the deliberate paths are handled above, so
-            # anything left is a bug in this handler. Catching it here could only disguise
-            # it as a capability failure, so it propagates to the handler's done callback.
-
-            # Upon returning from the task's execution method the capability is no
-            # longer running, so release its inbox (no more results will be routed to
-            # it). The outbox remains in the registry so any buffered output can still
-            # be drained.
-            self._task_runtime_service.release_inbox(task_id=task.task_id)
-
-            completion = await self._save_completion(
-                task_id=task.task_id,
-                save=lambda: self._tasks_service._complete_task(
-                    task_id=task.task_id,
-                    state=outcome.state,
-                    error=outcome.error,
-                    event_type=outcome.event_type,
-                    entry_message=outcome.message,
-                    entry_data=outcome.data,
-                ),
-                retry_delays=_COMPLETION_RETRY_DELAYS,
-            )
-            if completion is None:
-                # 0 rows affected: the task was deleted or already transitioned to a
-                # terminal state (e.g. by agent teardown). Do not emit
-                # AGENT_TASK_COMPLETED.
-                if fatal_exception_outcome:
-                    self.logger.error(
-                        "Agent {} could not transition task {} to ERRORED while "
-                        "handling a fatal capability exception; it was already "
-                        "terminal or deleted.",
-                        self,
-                        task,
-                    )
-                return
-
-            # Release the handler from TaskRuntime immediately after completion commits
-            # so a concurrent task delete (now legal on the terminal row) cannot cancel
-            # this coroutine before it finishes emitting AGENT_TASK_COMPLETED.
-            self._task_runtime_service.release_handler(task_id=str(task.task_id))
-
-            if (
-                queued_warning is not None
-                and completion.previous_state == TaskState.QUEUED
-            ):
-                self.logger.warning(queued_warning, self, completion.task)
-
-            if outcome.event_type is not None and outcome.message is not None:
-                task_logger.log(
-                    EventLogger._LOGURU_LEVELS[outcome.event_type],
-                    outcome.message,
-                )
-
-            task_json = await self._serialize_completed_task(
-                completed_task=completion.task
-            )
-            await self._events_service.trigger_event(
-                event_type=EventType.AGENT_TASK_COMPLETED,
-                message=(
-                    f"Agent {self} completed task {completion.task} with status "
-                    f"{completion.task.status_text}"
-                ),
-                data={
-                    "agent_id": str(self.agent_id),
-                    "task": task_json,
-                },
-            )
-
-        # Nothing awaits this handler, so this callback is the only place a failure in it
-        # can be reported. Calling `exception()` is also what marks the exception as
-        # retrieved: without it asyncio reports it as "Task exception was never retrieved"
-        # at an arbitrary later point during garbage collection. Mirrors the same handling
-        # applied to fire and forget background tasks in `_log_background_task_error`.
-        def _on_agent_capability_task_done(handler: asyncio.Task) -> None:
-            # Also runs on cancellation after agent or record teardown, so a missing
-            # registry entry is a normal outcome.
-            self._task_runtime_service.release_handler(task_id=str(task.task_id))
-            self._task_runtime_service.release_outbox(task_id=str(task.task_id))
-
-            # Cancellation is the normal teardown path, and asking a cancelled task for its
-            # exception re-raises that cancellation, so this has to come first.
-            if handler.cancelled():
-                return
-            escaped_exception = handler.exception()
-            if escaped_exception is None:
-                return
-
-            # An exception reaching here escaped the handler itself, which is a framework
-            # defect: execute() classifies everything within the capability contract and
-            # the handler reports all of those outcomes. It also means the handler skipped
-            # its own epilogue, so the inbox, the task's terminal state and its completion
-            # event are all left to this callback.
-            # Avoid logging raw exception chains (including ExceptionGroups) when a
-            # database error is anywhere in the chain so underlying SQLAlchemy
-            # StatementError bound parameters never leak into server logs.
-            if _contains_database_error(escaped_exception):
-                self.logger.critical(
-                    "A database exception escaped the task handler for agent {} "
-                    "capability '{}' on task {}. {}: {}",
-                    self,
-                    agent_capability.name,
-                    task.task_id,
-                    type(escaped_exception).__name__,
-                    escaped_exception,
-                )
-            else:
-                self.logger.opt(exception=escaped_exception).critical(
-                    "An unexpected exception escaped the task handler for agent {} "
-                    "capability '{}' on task {}. {}: {}",
-                    self,
-                    agent_capability.name,
-                    task.task_id,
-                    type(escaped_exception).__name__,
-                    escaped_exception,
-                )
-            self._task_runtime_service.release_inbox(task_id=task.task_id)
-
-            outcome = outcome_of_error(
-                capability_name=agent_capability.name, exc=escaped_exception
-            )
-
-            # Done-callbacks stay synchronous and schedule one background helper that
-            # completes the task row in SQL and emits AGENT_TASK_COMPLETED.
-            async def _complete_and_emit_handler_error() -> None:
-                completion = await self._save_completion(
-                    task_id=task.task_id,
-                    save=lambda: self._tasks_service._complete_task(
-                        task_id=task.task_id,
-                        state=outcome.state,
-                        error=outcome.error,
-                        event_type=outcome.event_type,
-                        entry_message=outcome.message,
-                        entry_data=outcome.data,
-                    ),
-                    retry_delays=itertools.chain(
-                        _COMPLETION_RETRY_DELAYS,
-                        itertools.repeat(_COMPLETION_FALLBACK_RETRY_DELAY),
-                    ),
-                )
-
-                # 0 rows affected means the task was deleted or already terminal:
-                # do not emit AGENT_TASK_COMPLETED.
-                if completion is None:
-                    return
-
-                task_logger.log(
-                    EventLogger._LOGURU_LEVELS[EventLogEntryType.ERROR],
-                    outcome.message,
-                )
-                task_json = await self._serialize_completed_task(
-                    completed_task=completion.task
-                )
-                await self._events_service.trigger_event(
-                    event_type=EventType.AGENT_TASK_COMPLETED,
-                    message=(
-                        f"Agent {self} completed task {completion.task} with status "
-                        f"{completion.task.status_text}"
-                    ),
-                    data={
-                        "agent_id": str(self.agent_id),
-                        "task": task_json,
-                    },
-                )
-
-            run_async_background_task(coroutine=_complete_and_emit_handler_error())
-
-        # Capabilities run with the services of this agent's handler, plus the task's
-        # system logger and SQL-backed event logger. Imported here: the server services
-        # import this module.
-        from consortium.server.server_services import AgentCapabilityServices
-
-        inbox = TaskMessagesQueue(maximum_memory_size=QUEUE_MEMORY_LIMIT)
-        outbox = TaskMessagesQueue(
-            maximum_memory_size=QUEUE_MEMORY_LIMIT,
-            queue_activity_notifier=self.outboxes.activity,
-        )
-        try:
-            running_agent_capability = construct_bound(
-                cls=agent_capability,
-                bind=lambda capability: {
-                    "_services": AgentCapabilityServices.for_agent_capability(
-                        services=self.agent_handler.services, agent=self
-                    ),
-                    "_task_logger": task_logger,
-                    "_event_logger": task_event_logger,
-                    "_task_messages_inbox": inbox,
-                    "_task_messages_outbox": outbox,
-                },
-                arguments={"agent": self, "task": task},
-            )
-        except Exception as exc:
-            # Construction failed after the QUEUED row was inserted: record the failure
-            # honestly as ERRORED so no orphan QUEUED row is left behind, then re-raise.
-            construction_error = AgentCapabilityFatalError(
-                agent_capability_name=agent_capability.name,
-                phase=AgentCapabilityPhase.LAUNCH,
-                underlying_exception=exc,
-            )
-            try:
-                await self._tasks_service._complete_task(
-                    task_id=task.task_id,
-                    state=TaskState.ERRORED,
-                    error=TaskErrorRecord.from_framework_error(
-                        error=construction_error
-                    ),
-                    event_type=EventLogEntryType.ERROR,
-                    entry_message=str(construction_error),
-                    entry_data=construction_error.detail,
-                )
-            except TasksDatabaseError as db_exc:
-                self.logger.error(
-                    "Failed to mark task {} as ERRORED after capability construction "
-                    "failure: {}",
-                    task.task_id,
-                    db_exc,
-                )
-            raise
-
-        agent_capability_task = asyncio.create_task(
-            _agent_capability_task_handler(
-                agent_capability=running_agent_capability,
-                task=task,
-            ),
-        )
-        runtime = TaskRuntime()
-        runtime.attach(
-            handler=agent_capability_task,
-            inbox=inbox,
-            outbox=outbox,
-        )
-        self.outboxes.add(task_id=task.task_id, outbox=outbox)
-        self._task_runtime_service.attach_task_runtime(
-            task_id=task.task_id,
-            agent_id=self.agent_id,
-            task_runtime=runtime,
-        )
-
-        agent_capability_task.add_done_callback(_on_agent_capability_task_done)

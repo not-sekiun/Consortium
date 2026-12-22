@@ -1,7 +1,6 @@
-import asyncio
 import uuid
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from loguru import logger
 from pydantic import JsonValue
@@ -29,16 +28,11 @@ from consortium.server.exceptions.service_exceptions.tasks_service_exceptions im
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.task_objects import Task, TaskErrorRecord
 from consortium.server.services.events_service import EventsService
-from consortium.server.services.task_runtime_service import TaskRuntimeService
 from consortium.server.utils.background_task_utils import run_async_background_task
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
 from consortium.server.utils.uuid_utils import canonicalize_uuid, normalize_uuid
-
-if TYPE_CHECKING:
-    from consortium.framework.agents._task_messages_queue import TaskMessagesQueue
-    from consortium.server.objects.agent_objects import Agent
 
 
 def _parse_uuid(value: str | uuid.UUID) -> uuid.UUID | None:
@@ -142,11 +136,9 @@ class TasksService:
     def __init__(
         self,
         events_service: EventsService,
-        task_runtime_service: TaskRuntimeService,
         tasks_database: TasksDatabase,
     ) -> None:
         self._events_service = events_service
-        self._task_runtime_service = task_runtime_service
         self._tasks_database = tasks_database
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
@@ -311,26 +303,41 @@ class TasksService:
                 underlying_error=exc.message,
             ) from exc
 
-    @staticmethod
-    async def _shutdown_queues(queues: list[TaskMessagesQueue]) -> None:
-        # Immediate shutdown drops buffered messages and wakes readers already blocked
-        # in get() so they observe end of stream instead of deleted task output.
-        for queue in queues:
-            await queue.shutdown(immediate=True)
+    @log_and_propagate_error_on_service_method
+    async def delete_task_by_task_id(self, task_id: str | uuid.UUID) -> None:
+        """Deletes a finished task and emits a `TASK_DELETED` event.
 
-    async def _finalize_task_deletion(
-        self,
-        *,
-        parsed_task_id: uuid.UUID,
-        deleted_task: Task,
-    ) -> None:
-        # Pop and detach runtime synchronously before any await so a subsequent
-        # cancellation cannot leave a dangling handler or skip TASK_DELETED.
-        runtime = self._task_runtime_service.pop(task_id=parsed_task_id)
-        queues = runtime.detach() if runtime is not None else []
+        Args:
+            task_id: The ID of the task to delete.
 
-        # Emit TASK_DELETED only after the DELETE ... RETURNING transaction committed,
-        # carrying the authoritative deleted snapshot (task fields + total_count).
+        Raises:
+            TaskNotFoundError: If no task with the given ID exists.
+            TaskNotDeletableError: If the task is still QUEUED or RUNNING.
+            TasksDatabaseError: If deleting the task in the database fails.
+        """
+        parsed_task_id = _parse_uuid(value=task_id)
+        if parsed_task_id is None:
+            raise TaskNotFoundError(task_id=normalize_uuid(value=task_id))
+
+        try:
+            deletion = await self._tasks_database.delete_task_by_task_id(
+                task_id=parsed_task_id
+            )
+        except BaseDatabaseError as exc:
+            raise TasksDatabaseError(
+                operation="delete the task",
+                underlying_error=exc.message,
+            ) from exc
+
+        deleted_task = deletion.deleted_task
+        if deleted_task is None:
+            if deletion.existing_task is not None:
+                raise TaskNotDeletableError(
+                    task_str=str(deletion.existing_task),
+                    state=deletion.existing_task.state,
+                )
+            raise TaskNotFoundError(task_id=str(parsed_task_id))
+
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
                 event_type=EventType.TASK_DELETED,
@@ -339,67 +346,6 @@ class TasksService:
             )
         )
         self._logger.debug("Deleted task {}", deleted_task)
-
-        if queues:
-            await self._shutdown_queues(queues=queues)
-
-    @log_and_propagate_error_on_service_method
-    async def delete_task_by_task_id(self, task_id: str | uuid.UUID) -> None:
-        """Deletes a task that is not RUNNING and tears down its runtime state.
-
-        Args:
-            task_id: The ID of the task to delete.
-
-        Raises:
-            TaskNotFoundError: If no task with the given ID exists.
-            TaskNotDeletableError: If the task is currently RUNNING.
-            TasksDatabaseError: If deleting the task in the database fails.
-        """
-        parsed_task_id = _parse_uuid(value=task_id)
-        if parsed_task_id is None:
-            raise TaskNotFoundError(task_id=normalize_uuid(value=task_id))
-
-        # Run the SQL DELETE in a shielded task so that if the caller is cancelled
-        # while SQLAlchemy is finishing its shielded commit, we still observe the
-        # committed deletion and run runtime teardown + TASK_DELETED in the background.
-        delete_task = asyncio.create_task(
-            self._tasks_database.delete_task_by_task_id(task_id=parsed_task_id)
-        )
-        try:
-            deletion = await asyncio.shield(delete_task)
-        except asyncio.CancelledError:
-
-            async def _reconcile_cancelled_delete() -> None:
-                try:
-                    committed = await delete_task
-                except BaseException:
-                    return
-                if committed.deleted_task is not None:
-                    await self._finalize_task_deletion(
-                        parsed_task_id=parsed_task_id,
-                        deleted_task=committed.deleted_task,
-                    )
-
-            run_async_background_task(coroutine=_reconcile_cancelled_delete())
-            raise
-        except BaseDatabaseError as exc:
-            raise TasksDatabaseError(
-                operation="delete the task",
-                underlying_error=exc.message,
-            ) from exc
-
-        if deletion.deleted_task is None:
-            if deletion.existing_task is not None:
-                raise TaskNotDeletableError(
-                    task_str=str(deletion.existing_task),
-                    state=deletion.existing_task.state,
-                )
-            raise TaskNotFoundError(task_id=str(parsed_task_id))
-
-        await self._finalize_task_deletion(
-            parsed_task_id=parsed_task_id,
-            deleted_task=deletion.deleted_task,
-        )
 
     async def find_task(
         self,
@@ -455,7 +401,8 @@ class TasksService:
         arguments: Mapping[str, JsonValue],
         task_id: uuid.UUID | None = None,
     ) -> Task:
-        # Internal: called by Agent.submit_task after argument validation.
+        # Internal, like the two transitions below: only a TaskExecution creates and
+        # finishes tasks.
         try:
             task = await self._tasks_database.create_task(
                 task_id=task_id,
@@ -507,44 +454,6 @@ class TasksService:
                 operation="complete the task",
                 underlying_error=exc.message,
             ) from exc
-
-    @log_and_propagate_error_on_service_method
-    async def _error_pending_tasks_for_agent(
-        self,
-        agent: Agent,
-        error_message: str,
-    ) -> list[Task]:
-        # Internal: called by AgentsService when an agent is removed and exposed to
-        # callers only through Agent.error_pending_tasks.
-        # Pop and detach every runtime synchronously before the first await so no
-        # running handler can keep executing or keep the removed agent alive while SQL
-        # runs.
-        runtimes = self._task_runtime_service.pop_all_for_agent(agent_id=agent.agent_id)
-        queues_to_shut_down = [
-            queue for runtime in runtimes for queue in runtime.detach()
-        ]
-
-        try:
-            try:
-                errored_tasks = await self._tasks_database.error_tasks_for_agent(
-                    agent_id=agent.agent_id,
-                    error_message=error_message,
-                )
-            except BaseDatabaseError as exc:
-                raise TasksDatabaseError(
-                    operation="error pending tasks for the agent",
-                    underlying_error=exc.message,
-                ) from exc
-        finally:
-            if queues_to_shut_down:
-                await self._shutdown_queues(queues=queues_to_shut_down)
-
-        self._logger.debug(
-            "Marked {} pending task(s) as ERRORED because agent {} was removed",
-            len(errored_tasks),
-            agent,
-        )
-        return errored_tasks
 
     @log_and_propagate_error_on_service_method
     async def recover_interrupted_tasks(self) -> list[Task]:

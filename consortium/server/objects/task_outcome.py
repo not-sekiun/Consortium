@@ -1,3 +1,4 @@
+import uuid
 from dataclasses import dataclass
 
 from pydantic import JsonValue
@@ -104,4 +105,21 @@ def outcome_of_error(capability_name: str, exc: Exception) -> TaskOutcome:
         event_type=EventLogEntryType.ERROR,
         message=str(error),
         data=error.detail,
+    )
+
+
+def outcome_of_agent_removal(
+    capability_name: str, agent_id: uuid.UUID, error_message: str
+) -> TaskOutcome:
+    return TaskOutcome(
+        state=TaskState.ERRORED,
+        error=TaskErrorRecord.from_framework_error(
+            error=AgentCapabilityExecutionError(
+                agent_capability_name=capability_name,
+                error_message=error_message,
+            )
+        ),
+        event_type=EventLogEntryType.ERROR,
+        message=error_message,
+        data={"agent_id": str(agent_id)},
     )

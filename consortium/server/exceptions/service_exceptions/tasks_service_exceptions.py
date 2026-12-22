@@ -54,7 +54,7 @@ class TaskNotFoundError(TasksServiceError):
 
 
 class TaskNotDeletableError(TasksServiceError):
-    """Raised when task deletion targets a task that is still running."""
+    """Raised when task deletion targets a task that has not finished."""
 
     code = "TASK_NOT_DELETABLE_ERROR"
 
@@ -62,7 +62,6 @@ class TaskNotDeletableError(TasksServiceError):
         super().__init__(
             message=(
                 f"Failed to delete task {task_str}. Its current state is '{state}', "
-                "and a running task cannot be deleted. Wait for it to reach SUCCEEDED, "
-                "FAILED, or ERRORED before deleting it."
+                "and only a finished task can be deleted."
             )
         )

@@ -201,5 +201,3 @@ async def delete_agent_by_agent_id(
         raise api_excs.AgentNotFoundError.from_consortium_exception(
             consortium_exception=exc
         ) from None
-    except tasks_svc_excs.TasksDatabaseError:
-        raise InternalServerError() from None

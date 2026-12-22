@@ -1,0 +1,608 @@
+import asyncio
+import random
+
+import pytest
+from loguru import logger
+from sqlalchemy.exc import StatementError
+
+from consortium.api.models.enums import EventLogEntryType, TaskState
+from consortium.framework.agents._task_messages_queue import END_OF_STREAM
+from consortium.framework.agents.agent_message_models import TaskLaunchMessageModel
+from consortium.framework.agents.agent_outcomes import Failure, Success
+from consortium.framework.signal_exceptions.agent_capabilties_signal_exception import (
+    AgentCapabilityExecutionError,
+    AgentCapabilityLaunchError,
+)
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
+    BaseDatabaseError,
+)
+from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
+    AgentNotFoundError,
+)
+from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
+    TasksDatabaseError,
+)
+from consortium.server.objects import task_execution
+from tests.framework_tests.agents_framework_tests.conftest import (
+    AgentHarness,
+    ParkedCapability,
+    input_message,
+)
+
+pytestmark = pytest.mark.anyio
+
+# A task has to end exactly once, with a truthful outcome, whatever its capability, its
+# agent, its operator and the database do. These tests drive real executions against a
+# real database and only interfere with the timing or availability of the database.
+
+
+class _ReturningCapability(ParkedCapability):
+    outcome = None
+
+    async def on_execute(self):
+        await self.outbox.put(input_message(self.task, buffered=True))
+        return self.outcome
+
+
+class _RaisingCapability(ParkedCapability):
+    error: BaseException
+
+    async def on_execute(self):
+        raise self.error
+
+
+class _FinishesWhenTold(ParkedCapability):
+    def __init__(self, agent, task):
+        super().__init__(agent, task)
+        self.finish = asyncio.Event()
+
+    async def on_execute(self):
+        await self.finish.wait()
+        return Success(message="done")
+
+
+# Suppresses its own cancellation and reports success anyway.
+class _SwallowingCapability(ParkedCapability):
+    async def on_execute(self):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            return Success(message="swallowed the cancellation")
+
+
+# Suppresses the cancellation and then fails while cleaning up.
+class _SwallowingThenRaisingCapability(ParkedCapability):
+    async def on_execute(self):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            raise ValueError("cleanup blew up") from None
+
+
+# Does not stop at all until the test lets it.
+class _UnstoppableCapability(ParkedCapability):
+    release: asyncio.Event
+
+    async def on_execute(self):
+        while not self.release.is_set():
+            try:
+                await self.release.wait()
+            except asyncio.CancelledError:
+                continue
+
+
+def _fail_first_calls(monkeypatch, target, name, failures):
+    """Make the first `failures` calls to a database method fail."""
+    original = getattr(target, name)
+    calls = 0
+
+    async def _flaky(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls <= failures:
+            raise BaseDatabaseError(message="database unavailable")
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(target, name, _flaky)
+
+
+def _pause(monkeypatch, target, name, before=True) -> tuple[asyncio.Event, ...]:
+    """Hold the calls to a method just before or after they take effect."""
+    original = getattr(target, name)
+    paused, resume = asyncio.Event(), asyncio.Event()
+
+    async def _pausing(*args, **kwargs):
+        if not before:
+            result = await original(*args, **kwargs)
+        paused.set()
+        await resume.wait()
+        return await original(*args, **kwargs) if before else result
+
+    monkeypatch.setattr(target, name, _pausing)
+    return paused, resume
+
+
+# The real delays would make a test of a long outage take most of a minute.
+@pytest.fixture
+def quick_save_retries(monkeypatch):
+    monkeypatch.setattr(task_execution, "_SAVE_RETRY_DELAYS", (0.01,) * 3)
+    monkeypatch.setattr(task_execution, "_SAVE_FALLBACK_RETRY_DELAY", 0.01)
+
+
+@pytest.fixture
+def warnings_and_errors():
+    records = []
+    sink_id = logger.add(
+        lambda message: records.append(message.record), level="WARNING"
+    )
+    yield records
+    logger.remove(sink_id)
+
+
+# --- how a capability ends ---
+
+
+@pytest.mark.parametrize(
+    ("outcome", "state"),
+    [
+        (None, TaskState.SUCCEEDED),
+        (Success(message="done"), TaskState.SUCCEEDED),
+        (Failure(message="deliberate failure"), TaskState.FAILED),
+    ],
+    ids=["none", "success", "failure"],
+)
+async def test_what_a_capability_returns_decides_the_outcome(
+    harness, agent, outcome, state
+):
+    task, _ = await harness.submit(agent, _ReturningCapability, outcome=outcome)
+    completed = await harness.wait_for_terminal(task.task_id)
+
+    assert completed.state == state
+    assert completed.datetime_completed is not None
+    await harness.wait_for_completions()
+    # What it left on its outbox can still be collected.
+    drained = [
+        message
+        async for message in harness.outboxes(agent).drain_task_messages_by_task_id(
+            task_id=task.task_id
+        )
+    ]
+    assert drained == [input_message(task, buffered=True)]
+
+
+# The last two are not part of the capability contract: a defect, and a capability that
+# cancels itself. Neither may leave the task unfinished.
+@pytest.mark.parametrize(
+    "error",
+    [
+        AgentCapabilityLaunchError(message="it broke"),
+        AgentCapabilityExecutionError(message="it broke"),
+        RuntimeError("it broke"),
+        asyncio.CancelledError(),
+    ],
+    ids=["launch-error", "execution-error", "defect", "cancels-itself"],
+)
+async def test_a_capability_that_raises_ends_its_task_as_errored(harness, agent, error):
+    task, _ = await harness.submit(agent, _RaisingCapability, error=error)
+    errored = await harness.wait_for_terminal(task.task_id)
+
+    assert errored.state == TaskState.ERRORED
+    assert ("cancelled" if str(error) == "" else "it broke") in errored.error.message
+    assert errored.total_count == 1
+    await harness.wait_for_completions()
+    assert (
+        await harness.outboxes(agent).get_next_task_message_by_task_id(
+            task_id=task.task_id, timeout=0
+        )
+        is END_OF_STREAM
+    )
+
+
+async def test_a_capability_that_cannot_be_constructed_ends_its_task_as_errored(
+    harness, agent
+):
+    class _Unconstructable(ParkedCapability):
+        name = "unconstructable"
+
+        def __init__(self, agent, task):
+            raise RuntimeError("startup failed")
+
+    task = await harness.task(agent, _Unconstructable)
+    errored = await harness.wait_for_terminal(task.task_id)
+
+    assert errored.state == TaskState.ERRORED
+    assert "startup failed" in errored.error.message
+    assert errored.total_count == 1
+    await harness.wait_for_completions()
+    assert await harness.outboxes(agent).get_next_task_message_any(timeout=0) is None
+
+
+async def test_a_capability_runs_with_the_services_of_its_agent_handler(harness, agent):
+    handler_services = harness.agent_handler.services
+    _, capability = await harness.submit(agent)
+
+    assert capability.services.events_service is handler_services.events_service
+    # Its file manager attributes what it creates to the capability's own agent.
+    await capability.services.agent_file_manager_service.create_artifact_file(
+        content=b"artifact"
+    )
+    created_for = handler_services.artifacts_service.create_artifact_file
+    assert created_for.await_args.kwargs["agent_id"] == agent.agent_id
+
+
+# A capability can finish before its agent collects anything. The task keeps its outcome
+# and is never dragged back to RUNNING, and the agent still gets the messages.
+async def test_messages_are_delivered_after_a_fast_capability_finished(harness, agent):
+    class _FastFinish(ParkedCapability):
+        async def on_execute(self):
+            await self.outbox.put(
+                TaskLaunchMessageModel(
+                    task_id=self.task.task_id, command=self.task.command
+                )
+            )
+            await self.outbox.put(input_message(self.task, payload="after-launch"))
+
+    task, _ = await harness.submit(agent, _FastFinish)
+    completed = await harness.wait_for_terminal(task.task_id)
+
+    messages = [
+        message
+        async for message in harness.outboxes(agent).drain_task_messages_by_task_id(
+            task_id=task.task_id
+        )
+    ]
+    assert isinstance(messages[0], TaskLaunchMessageModel)
+    assert messages[1:] == [input_message(task, payload="after-launch")]
+    after = await harness.tasks_service.get_task_by_task_id(task_id=task.task_id)
+    assert after == completed
+    assert after.datetime_started is None
+
+
+# --- stopping, here by removing the agent ---
+
+
+# The stop decides the outcome however the capability reacts to it. Ignoring it is an
+# extension bug the server recovers from, so it is reported in a warning naming the task.
+@pytest.mark.parametrize(
+    ("capability", "reported"),
+    [
+        (ParkedCapability, False),
+        (_SwallowingCapability, True),
+        (_SwallowingThenRaisingCapability, False),
+        (_UnstoppableCapability, True),
+    ],
+    ids=["propagates", "swallows", "swallows-then-raises", "never-stops"],
+)
+async def test_a_stop_ends_the_task_whatever_the_capability_does(
+    harness: AgentHarness,
+    monkeypatch,
+    warnings_and_errors,
+    capability: type[ParkedCapability],
+    reported: bool,
+):
+    # The real grace period would only make the unstoppable case slow.
+    monkeypatch.setattr(task_execution, "_STOP_GRACE_PERIOD", 0.05)
+    release = asyncio.Event()
+    agent = harness.register_agent()
+    task, _ = await harness.submit(agent, capability, release=release)
+
+    await harness.agents_service.delete_agent_by_agent_id(agent_id=agent.agent_id)
+    errored = await harness.wait_for_terminal(task.task_id)
+    release.set()
+
+    assert errored.state == TaskState.ERRORED
+    assert "deleted by an operator" in errored.error.message
+    page = await harness.tasks_service.read_event_log_page(task_id=task.task_id)
+    assert [entry.event_type for entry in page.entries] == [EventLogEntryType.ERROR]
+    await harness.wait_for_completions()
+    warned = any(
+        record["level"].name == "WARNING" and str(task.task_id) in record["message"]
+        for record in warnings_and_errors
+    )
+    assert warned is reported
+
+
+@pytest.mark.parametrize("before_insert", [True, False])
+@pytest.mark.parametrize("removal", ["deregister", "delete"])
+async def test_an_agent_removed_during_submission_leaves_no_unfinished_task(
+    harness: AgentHarness, monkeypatch, before_insert: bool, removal: str
+):
+    agent = harness.register_agent()
+
+    class _Tracked(ParkedCapability):
+        name = "tracked"
+        instances = []
+
+    paused, resume = _pause(
+        monkeypatch, harness.tasks_database, "create_task", before=before_insert
+    )
+    submission = asyncio.create_task(harness.task(agent, _Tracked))
+    await paused.wait()
+
+    remove = getattr(harness.agents_service, f"{removal}_agent_by_agent_id")
+    await remove(agent_id=agent.agent_id)
+    resume.set()
+
+    task = await submission
+    errored = await harness.wait_for_terminal(task.task_id)
+    assert errored.state == TaskState.ERRORED
+    assert _Tracked.instances == []
+    await harness.wait_for_completions()
+
+
+async def test_a_result_that_came_before_the_stop_is_kept(harness, monkeypatch):
+    agent = harness.register_agent()
+    task, capability = await harness.submit(agent, _FinishesWhenTold)
+    paused, resume = _pause(monkeypatch, harness.tasks_database, "complete_task")
+    capability.finish.set()
+    await paused.wait()
+
+    await harness.agents_service.delete_agent_by_agent_id(agent_id=agent.agent_id)
+    resume.set()
+
+    completed = await harness.wait_for_terminal(task.task_id)
+    assert completed.state == TaskState.SUCCEEDED
+    await harness.wait_for_completions()
+
+
+# Such as one that tells its agent to exit. The stop and the result then arrive together.
+async def test_a_capability_that_removes_its_own_agent_keeps_its_result(harness):
+    class _RemovesItsAgent(ParkedCapability):
+        async def on_execute(self):
+            await harness.agents_service.deregister_agent_by_agent_id(
+                agent_id=self.task.agent_id
+            )
+            return Success(message="agent exited")
+
+    task, _ = await harness.submit(harness.register_agent(), _RemovesItsAgent)
+
+    completed = await harness.wait_for_terminal(task.task_id)
+    assert completed.state == TaskState.SUCCEEDED
+    await harness.wait_for_completions()
+
+
+# --- submitting ---
+
+
+async def test_a_submitter_that_gives_up_does_not_stop_the_task(
+    harness, agent, monkeypatch
+):
+    class _Instant(ParkedCapability):
+        name = "instant"
+        instances = []
+
+        async def on_execute(self):
+            return None
+
+    paused, resume = _pause(monkeypatch, harness.tasks_database, "create_task")
+    submission = asyncio.create_task(harness.task(agent, _Instant))
+    await paused.wait()
+    submission.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await submission
+    resume.set()
+
+    await harness.wait_for_completions()
+    [task] = await harness.tasks_service.get_all_tasks()
+    assert task.state == TaskState.SUCCEEDED
+
+
+async def test_a_task_that_cannot_be_recorded_is_not_run(harness, agent, monkeypatch):
+    class _Tracked(ParkedCapability):
+        name = "tracked"
+        instances = []
+
+    with monkeypatch.context() as patch:
+        _fail_first_calls(patch, harness.tasks_database, "create_task", 1)
+        with pytest.raises(TasksDatabaseError):
+            await harness.task(agent, _Tracked)
+
+    assert _Tracked.instances == []
+    assert await harness.tasks_service.get_all_tasks() == []
+    # Nothing of it is left in the way of the next task.
+    task, capability = await harness.submit(agent)
+    message = input_message(task, n=1)
+    await capability.outbox.put(message)
+    outboxes = harness.outboxes(agent)
+    assert await outboxes.get_next_task_message_sequential(timeout=0) == message
+
+
+# --- database failures ---
+
+
+# Retried a few times in quick succession, then at a longer interval for as long as it
+# takes: the result of a finished task is kept across a short and a long outage.
+@pytest.mark.parametrize("failures", [2, 5], ids=["short-outage", "long-outage"])
+async def test_a_database_outage_never_strands_a_finished_task(
+    harness: AgentHarness, agent, monkeypatch, quick_save_retries, failures
+):
+    _fail_first_calls(monkeypatch, harness.tasks_database, "complete_task", failures)
+    task, capability = await harness.submit(agent, _FinishesWhenTold)
+    await harness.launch(agent, task, capability)
+    capability.finish.set()
+
+    completed = await harness.wait_for_terminal(task.task_id)
+
+    assert completed.state == TaskState.SUCCEEDED
+    await harness.wait_for_completions()
+    await harness.tasks_service.delete_task_by_task_id(task_id=task.task_id)
+
+
+async def test_a_result_that_cannot_be_saved_ends_its_task_as_errored(
+    harness: AgentHarness, agent, quick_save_retries
+):
+    # Not representable in JSON, so the database layer refuses it every time.
+    outcome = Success(message="done", data={"value": float("nan")})
+    task, _ = await harness.submit(agent, _ReturningCapability, outcome=outcome)
+
+    errored = await harness.wait_for_terminal(task.task_id)
+
+    assert errored.state == TaskState.ERRORED
+    await harness.wait_for_completions()
+
+
+@pytest.mark.parametrize("removal", ["deregister", "delete"])
+async def test_an_agent_can_be_removed_during_a_database_outage(
+    harness: AgentHarness, monkeypatch, quick_save_retries, removal
+):
+    agent = harness.register_agent()
+    task, capability = await harness.submit(agent)
+    await harness.launch(agent, task, capability)
+    _fail_first_calls(monkeypatch, harness.tasks_database, "complete_task", 5)
+
+    remove = getattr(harness.agents_service, f"{removal}_agent_by_agent_id")
+    await remove(agent_id=agent.agent_id)
+
+    with pytest.raises(AgentNotFoundError):
+        harness.agents_service.get_agent_by_agent_id(agent_id=agent.agent_id)
+    errored = await harness.wait_for_terminal(task.task_id)
+    assert errored.state == TaskState.ERRORED
+    assert agent.name not in errored.error.message
+    await harness.wait_for_completions()
+
+
+@pytest.mark.parametrize(
+    ("operation", "delivered_before"), [("mark_running", 0), ("get_task_by_task_id", 1)]
+)
+async def test_a_message_whose_delivery_fails_is_delivered_on_the_next_poll(
+    harness: AgentHarness, agent, monkeypatch, operation, delivered_before
+):
+    task, capability = await harness.submit(agent)
+    messages = [
+        TaskLaunchMessageModel(task_id=task.task_id, command=task.command),
+        input_message(task, payload="after-launch"),
+    ]
+    for message in messages:
+        await capability.outbox.put(message)
+    outboxes = harness.outboxes(agent)
+    for message in messages[:delivered_before]:
+        assert await outboxes.get_next_task_message_sequential(timeout=0) == message
+
+    with monkeypatch.context() as patch:
+        _fail_first_calls(patch, harness.tasks_database, operation, 1)
+        with pytest.raises(TasksDatabaseError):
+            await outboxes.get_next_task_message_sequential(timeout=0)
+
+    for message in messages[delivered_before:]:
+        assert await outboxes.get_next_task_message_sequential(timeout=0) == message
+    running = await harness.tasks_service.get_task_by_task_id(task_id=task.task_id)
+    assert running.state == TaskState.RUNNING
+
+
+async def test_deleting_a_task_as_soon_as_it_finishes_keeps_its_completion_event(
+    harness: AgentHarness, agent, monkeypatch
+):
+    paused, resume = _pause(monkeypatch, harness.tasks_service, "read_event_log_page")
+    task, _ = await harness.submit(
+        agent, _ReturningCapability, outcome=Success(message="done")
+    )
+    await asyncio.wait_for(paused.wait(), timeout=2)
+
+    await harness.tasks_service.delete_task_by_task_id(task_id=task.task_id)
+    resume.set()
+
+    await harness.wait_for_completions()
+
+
+# SQLAlchemy errors carry the parameters bound to the query, which can be anything a task
+# handled, so a database error never reaches the log with its cause attached.
+@pytest.mark.parametrize("grouped", [False, True])
+async def test_a_database_error_in_a_capability_does_not_log_bound_parameters(
+    harness: AgentHarness, agent, grouped
+):
+    captured: list[str] = []
+    sink_id = logger.add(lambda message: captured.append(str(message)), level="ERROR")
+    secret = "TOP_SECRET_SQL_BOUND_PARAM_99999"
+    database_error = BaseDatabaseError(message="Failed to write entry.")
+    database_error.__cause__ = StatementError(
+        message="db fail",
+        statement="INSERT INTO task_event_log_entries VALUES (?)",
+        params={"data": secret},
+        orig=RuntimeError("boom"),
+    )
+    error: Exception = TasksDatabaseError(
+        operation="append a task event log entry",
+        underlying_error=database_error.message,
+    )
+    error.__cause__ = database_error
+    if grouped:
+        error = ExceptionGroup("grouped failures", [error])
+    try:
+        task, _ = await harness.submit(agent, _RaisingCapability, error=error)
+        await harness.wait_for_terminal(task.task_id)
+    finally:
+        logger.remove(sink_id)
+
+    assert captured
+    assert not any(secret in line for line in captured)
+
+
+# --- everything at once ---
+
+
+# Whatever order things happen in, once every agent is gone every task has ended, and each
+# one was announced exactly once.
+@pytest.mark.parametrize("seed", range(8))
+async def test_no_sequence_of_events_leaves_a_task_unfinished(
+    harness: AgentHarness, monkeypatch, quick_save_retries, seed
+):
+    rng = random.Random(seed)
+    for name in ("complete_task", "mark_running"):
+        original = getattr(harness.tasks_database, name)
+
+        async def _unreliable(*args, _original=original, **kwargs):
+            await asyncio.sleep(0)
+            if rng.random() < 0.3:
+                raise BaseDatabaseError(message="database unavailable")
+            return await _original(*args, **kwargs)
+
+        monkeypatch.setattr(harness.tasks_database, name, _unreliable)
+
+    class _SendsAndFinishes(_FinishesWhenTold):
+        name = "sends_and_finishes"
+        instances = []
+
+        async def on_execute(self):
+            await self.outbox.put(
+                TaskLaunchMessageModel(
+                    task_id=self.task.task_id, command=self.task.command
+                )
+            )
+            return await super().on_execute()
+
+    submitted = []
+    agents = [harness.register_agent() for _ in range(3)]
+    for _ in range(60):
+        action = rng.choice(["submit", "submit", "collect", "finish", "wait", "remove"])
+        if action == "submit" and agents:
+            submitted.append(
+                asyncio.create_task(harness.task(rng.choice(agents), _SendsAndFinishes))
+            )
+        elif action == "collect" and agents:
+            try:
+                await harness.outboxes(
+                    rng.choice(agents)
+                ).get_next_task_message_sequential(timeout=0)
+            except TasksDatabaseError:
+                pass
+        elif action == "finish" and _SendsAndFinishes.instances:
+            rng.choice(_SendsAndFinishes.instances).finish.set()
+        elif action == "remove" and rng.random() < 0.2 and agents:
+            removed = agents.pop(rng.randrange(len(agents)))
+            await harness.agents_service.delete_agent_by_agent_id(
+                agent_id=removed.agent_id
+            )
+        await asyncio.sleep(0)
+    results = await asyncio.gather(*submitted, return_exceptions=True)
+    for agent in agents:
+        await harness.agents_service.delete_agent_by_agent_id(agent_id=agent.agent_id)
+
+    tasks = [result for result in results if not isinstance(result, Exception)]
+    assert all(
+        isinstance(result, AgentNotFoundError)
+        for result in results
+        if isinstance(result, Exception)
+    )
+    for task in tasks:
+        await harness.wait_for_terminal(task.task_id)
+    await harness.wait_for_completions(len(tasks))

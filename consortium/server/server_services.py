@@ -66,7 +66,7 @@ from consortium.server.services.release_service import ReleaseService
 from consortium.server.services.remote_providers_service import RemoteProvidersService
 from consortium.server.services.repository_service import RepositoryService
 from consortium.server.services.server_config_service import ServerConfigService
-from consortium.server.services.task_runtime_service import TaskRuntimeService
+from consortium.server.services.task_execution_service import TaskExecutionService
 from consortium.server.services.tasks_service import TasksService
 from consortium.server.services.user_accounts_service import UserAccountsService
 from consortium.server.services.users_service import UsersService
@@ -187,8 +187,8 @@ class ServerServices:
     agent_generators_service: AgentGeneratorsService
     listener_templates_service: ListenerTemplatesService
     listeners_service: ListenersService
-    task_runtime_service: TaskRuntimeService
     tasks_service: TasksService
+    task_execution_service: TaskExecutionService
     payloads_service: PayloadsService
     agents_service: AgentsService
     assets_service: AssetsService
@@ -381,12 +381,14 @@ def build_server_services(
         events_service=events_service,
     )
 
-    task_runtime_service = TaskRuntimeService()
     tasks_database = TasksDatabase(session_factory=database_service.session_factory)
     tasks_service = TasksService(
         events_service=events_service,
-        task_runtime_service=task_runtime_service,
         tasks_database=tasks_database,
+    )
+    task_execution_service = TaskExecutionService(
+        events_service=events_service,
+        tasks_service=tasks_service,
     )
     repository_database = RepositoryDatabase(
         session_factory=database_service.session_factory
@@ -413,7 +415,7 @@ def build_server_services(
     agents_service = AgentsService(
         events_service=events_service,
         tasks_service=tasks_service,
-        task_runtime_service=task_runtime_service,
+        task_execution_service=task_execution_service,
         listeners_service=listeners_service,
         payloads_service=payloads_service,
         agent_handlers_service=agent_handlers_service,
@@ -465,8 +467,8 @@ def build_server_services(
         agent_generators_service=agent_generators_service,
         listener_templates_service=listener_templates_service,
         listeners_service=listeners_service,
-        task_runtime_service=task_runtime_service,
         tasks_service=tasks_service,
+        task_execution_service=task_execution_service,
         payloads_service=payloads_service,
         agents_service=agents_service,
         assets_service=assets_service,

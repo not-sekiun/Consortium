@@ -19,9 +19,10 @@ from consortium.server.database.database_models import Base
 from consortium.server.database.engine import create_engine, create_session_factory
 from consortium.server.database.tasks_database import TasksDatabase
 from consortium.server.objects.agent_objects import Agent
+from consortium.server.objects.agent_outboxes import AgentOutboxes
 from consortium.server.objects.task_objects import Task
 from consortium.server.services.agents_service import AgentsService
-from consortium.server.services.task_runtime_service import TaskRuntimeService
+from consortium.server.services.task_execution_service import TaskExecutionService
 from consortium.server.services.tasks_service import TasksService
 from tests.extension_services_helpers import make_extension_services
 from tests.services_tests.conftest import RecordingEventsService
@@ -35,7 +36,7 @@ def anyio_backend():
 class ParkedCapability(ExtensionServicesMixin):
     """Duck-typed stand-in for a BaseAgentCapability that parks until it is cancelled.
 
-    It carries only what Agent.submit_task and the task handler use: a name, options, a
+    It carries only what submitting and executing a task use: a name, options, a
     validating function, an inbox, an outbox and execute(), plus the `services` a real
     capability is bound with. A real BaseAgentCapability needs the assets and artifacts
     services to construct, none of which task routing touches. Its two queues are bound
@@ -87,19 +88,21 @@ class _Handler(BaseAgentHandler):
 
 
 class AgentHarness:
-    """Real task, runtime, database and agent services around one stub agent handler."""
+    """Real task, execution, database and agent services around one stub agent handler."""
 
     def __init__(self, engine: AsyncEngine) -> None:
         self.engine = engine
         self.events = RecordingEventsService()
-        self.task_runtime_service = TaskRuntimeService()
         self.tasks_database = TasksDatabase(
             session_factory=create_session_factory(engine=engine)
         )
         self.tasks_service = TasksService(
             events_service=self.events,
-            task_runtime_service=self.task_runtime_service,
             tasks_database=self.tasks_database,
+        )
+        self.task_execution_service = TaskExecutionService(
+            events_service=self.events,
+            tasks_service=self.tasks_service,
         )
         self.agent_handler = _Handler()
         self.agent_handler.capabilities = {}
@@ -115,7 +118,7 @@ class AgentHarness:
         self.agents_service = AgentsService(
             events_service=self.events,
             tasks_service=self.tasks_service,
-            task_runtime_service=self.task_runtime_service,
+            task_execution_service=self.task_execution_service,
             listeners_service=MagicMock(),
             payloads_service=MagicMock(),
             agent_handlers_service=agent_handlers_service,
@@ -140,12 +143,23 @@ class AgentHarness:
             (capability,),
             {"instances": [], **class_attributes},
         )
-        self.offer(submitted)
-        task = await agent.submit_task(command=submitted.name, arguments={})
-        # Let the capability reach its first suspension point so a test acts on a
-        # genuinely in-flight capability rather than one that has not started.
-        await asyncio.sleep(0)
-        return task, submitted.instances.pop()
+        task = await self.task(agent, submitted)
+        # A task is returned once it is recorded. Wait for its capability to start so a
+        # test acts on one that is genuinely in flight.
+        while not submitted.instances:
+            await asyncio.sleep(0)
+        started = submitted.instances.pop()
+        await started.started.wait()
+        return task, started
+
+    async def task(self, agent: Agent, capability: type) -> Task:
+        self.offer(capability)
+        return await self.agents_service.task_agent_by_agent_id(
+            agent_id=agent.agent_id, command=capability.name, arguments={}
+        )
+
+    def outboxes(self, agent: Agent) -> AgentOutboxes:
+        return self.task_execution_service.get_outboxes(agent_id=agent.agent_id)
 
     async def launch(self, agent: Agent, task: Task, capability: ParkedCapability):
         """Move a QUEUED task to RUNNING the way the server does: by delivering its
@@ -153,10 +167,10 @@ class AgentHarness:
         await capability.outbox.put(
             TaskLaunchMessageModel(task_id=task.task_id, command=task.command)
         )
-        await agent.outboxes.get_next_task_message_by_task_id(
+        await self.outboxes(agent).get_next_task_message_by_task_id(
             task_id=task.task_id, timeout=0
         )
-        refreshed = await agent.get_task_by_task_id(task_id=task.task_id)
+        refreshed = await self.tasks_service.get_task_by_task_id(task_id=task.task_id)
         assert refreshed.state == TaskState.RUNNING
 
     async def wait_for_terminal(self, task_id: uuid.UUID) -> Task:
@@ -172,6 +186,13 @@ class AgentHarness:
 
     def completions(self) -> int:
         return len(self.events.events_of_type(EventType.AGENT_TASK_COMPLETED))
+
+    async def wait_for_completions(self, count: int = 1) -> None:
+        for _ in range(200):
+            if self.completions() >= count:
+                break
+            await asyncio.sleep(0.01)
+        assert self.completions() == count
 
 
 def input_message(task: Task, **data) -> TaskInputMessageModel:
@@ -189,10 +210,13 @@ async def running_harness(tmp_path: pathlib.Path):
     try:
         yield harness
     finally:
-        # Cancel every capability still parked so no handler outlives its test.
+        # End every task still unfinished so no execution outlives its test.
         for agent in harness.agents_service.get_all_agents():
-            await agent.error_pending_tasks(error_message="test teardown")
-        await asyncio.sleep(0)
+            await harness.agents_service.delete_agent_by_agent_id(
+                agent_id=agent.agent_id
+            )
+        for task in await harness.tasks_service.get_all_tasks():
+            await harness.wait_for_terminal(task.task_id)
         await engine.dispose()
 
 

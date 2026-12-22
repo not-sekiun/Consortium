@@ -434,12 +434,9 @@ async def test_complete_task_and_append_roll_back_atomically_on_entry_insert_fai
     assert after_append.total_count == 1
     assert await _count_entries_for_task(engine=engine, task_id=task.task_id) == 1
 
-    # Failed bulk error_tasks_for_agent must also roll back every task update.
+    # A failed bulk recovery must also roll back every task update.
     with pytest.raises(BaseDatabaseError):
-        await database.error_tasks_for_agent(
-            agent_id=agent_id,
-            error_message="agent disconnected",
-        )
+        await database.recover_interrupted_tasks()
 
     after_bulk = await database.get_task_by_task_id(task.task_id)
     assert after_bulk is not None
@@ -670,7 +667,7 @@ async def test_delete_returning_distinguishes_states_and_cascades_entries(
     assert missing.deleted_task is None
     assert missing.existing_task is None
 
-    # QUEUED task with entries + progress -> deleted, snapshot authoritative, cascaded.
+    # QUEUED task -> not deleted, existing_task returned -> 409.
     queued = await database.create_task(
         agent_id=agent_id, command="queued_cmd", arguments={"k": "v"}
     )
@@ -690,10 +687,16 @@ async def test_delete_returning_distinguishes_states_and_cascades_entries(
     )
 
     queued_delete = await database.delete_task_by_task_id(queued.task_id)
+    assert queued_delete.deleted_task is None
+    assert queued_delete.existing_task is not None
+    assert queued_delete.existing_task.state == TaskState.QUEUED
+
+    # Finished, with entries and progress -> deleted, snapshot authoritative, cascaded.
+    await database.complete_task(queued.task_id, state=TaskState.SUCCEEDED)
+    queued_delete = await database.delete_task_by_task_id(queued.task_id)
     assert queued_delete.existing_task is None
     assert queued_delete.deleted_task is not None
     assert queued_delete.deleted_task.task_id == queued.task_id
-    assert queued_delete.deleted_task.state == TaskState.QUEUED
     assert queued_delete.deleted_task.total_count == 1
     assert queued_delete.deleted_task.current_progress == progress
     assert await database.get_task_by_task_id(queued.task_id) is None
@@ -730,88 +733,6 @@ async def test_delete_returning_distinguishes_states_and_cascades_entries(
     assert terminal_delete.deleted_task == completed.task
     assert await _count_entries_for_task(engine=engine, task_id=running.task_id) == 0
     assert await _count_entries_for_task(engine=engine, task_id=survivor.task_id) == 1
-
-
-async def test_error_tasks_for_agent_only_affects_pending_tasks_of_that_agent(
-    database: TasksDatabase,
-):
-    agent_a = uuid.uuid4()
-    agent_b = uuid.uuid4()
-
-    queued_a = await database.create_task(
-        agent_id=agent_a, command="download", arguments={}
-    )
-    running_a = await database.create_task(
-        agent_id=agent_a, command="upload", arguments={}
-    )
-    await database.mark_running(running_a.task_id)
-    await database.append_event_log_entry(
-        running_a.task_id, event_type=EventLogEntryType.INFO, message="in flight"
-    )
-
-    succeeded_a = await database.create_task(
-        agent_id=agent_a, command="ping", arguments={}
-    )
-    await database.complete_task(
-        succeeded_a.task_id,
-        state=TaskState.SUCCEEDED,
-        event_type=EventLogEntryType.SUCCESS,
-        entry_message="pong",
-    )
-
-    running_b = await database.create_task(
-        agent_id=agent_b, command="shell", arguments={}
-    )
-    await database.mark_running(running_b.task_id)
-
-    completed_at = datetime(2026, 12, 21, 15, 0, tzinfo=UTC)
-    errored = await database.error_tasks_for_agent(
-        agent_id=agent_a,
-        error_message="Agent was removed.",
-        datetime_completed=completed_at,
-    )
-
-    assert {t.task_id for t in errored} == {queued_a.task_id, running_a.task_id}
-    by_id = {t.task_id: t for t in errored}
-
-    assert by_id[queued_a.task_id].state == TaskState.ERRORED
-    assert by_id[queued_a.task_id].datetime_started is None
-    assert by_id[queued_a.task_id].datetime_completed == completed_at
-    queued_error = by_id[queued_a.task_id].error
-    assert queued_error is not None
-    assert "download" in queued_error.message
-    assert "Agent was removed." in queued_error.message
-    assert by_id[queued_a.task_id].total_count == 1
-
-    assert by_id[running_a.task_id].state == TaskState.ERRORED
-    assert by_id[running_a.task_id].datetime_started is not None
-    assert by_id[running_a.task_id].datetime_completed == completed_at
-    running_error = by_id[running_a.task_id].error
-    assert running_error is not None
-    assert "upload" in running_error.message
-    assert by_id[running_a.task_id].total_count == 2
-
-    running_a_page = await database.read_event_log_page(running_a.task_id)
-    assert running_a_page.total_count == 2
-    assert running_a_page.entries[-1].sequence == 1
-    assert running_a_page.entries[-1].event_type == EventLogEntryType.ERROR
-    assert running_a_page.entries[-1].message == "Agent was removed."
-    assert running_a_page.entries[-1].data == {"agent_id": str(agent_a)}
-
-    # Reload errored tasks from SQLite to confirm per-command errors persisted.
-    for task_id, expected_record in by_id.items():
-        assert await database.get_task_by_task_id(task_id) == expected_record
-
-    # Already-terminal task for agent_a and pending task for agent_b are untouched.
-    reloaded_succeeded = await database.get_task_by_task_id(succeeded_a.task_id)
-    assert reloaded_succeeded is not None
-    assert reloaded_succeeded.state == TaskState.SUCCEEDED
-    assert reloaded_succeeded.total_count == 1
-
-    reloaded_b = await database.get_task_by_task_id(running_b.task_id)
-    assert reloaded_b is not None
-    assert reloaded_b.state == TaskState.RUNNING
-    assert reloaded_b.total_count == 0
 
 
 async def test_recover_interrupted_tasks_across_restart_lifetime(
@@ -965,8 +886,6 @@ async def test_sqlalchemy_errors_wrap_as_base_database_error():
     with pytest.raises(BaseDatabaseError):
         await db.complete_task(task_id, state=TaskState.SUCCEEDED)
     with pytest.raises(BaseDatabaseError):
-        await db.error_tasks_for_agent(agent_id, error_message="err")
-    with pytest.raises(BaseDatabaseError):
         await db.recover_interrupted_tasks()
     with pytest.raises(BaseDatabaseError):
         await db.append_event_log_entry(
@@ -1091,8 +1010,7 @@ async def test_bulk_error_snapshots_reused_error_detail_dict(
         shared_detail["cmd"] = command
         return TaskErrorRecord(code="ERR", message=command, detail=shared_detail)
 
-    errored = await database.error_tasks_for_agent(
-        agent_id=agent_id,
+    errored = await database.recover_interrupted_tasks(
         error_message="removed",
         error_factory=_reusing_factory,
     )
