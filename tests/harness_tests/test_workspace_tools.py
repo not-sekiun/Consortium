@@ -1209,3 +1209,68 @@ def test_windows_job_kill_is_idempotent_and_kills_on_abrupt_parent_death(
     finally:
         if parent.poll() is None:
             parent.kill()
+
+
+def test_shell_job_manager_listeners_stop_all_and_clear_finished(tmp_path, workspace):
+    """ShellJobManager notifies listeners on lifecycle events and supports stop_all/clear_finished."""
+    long_cmd = _python(workspace, "import time; time.sleep(60)", name="long.py")
+    fast_cmd = _python(workspace, "print('quick')", name="fast.py")
+
+    async def _run() -> None:
+        jobs = ShellJobManager()
+        events = 0
+
+        def on_change() -> None:
+            nonlocal events
+            events += 1
+
+        def broken_listener() -> None:
+            raise RuntimeError("listener error must be isolated")
+
+        jobs.add_listener(on_change)
+        jobs.add_listener(broken_listener)
+        run_shell, manage = build_shell_tools(
+            root=workspace, timeout_seconds=30, jobs=jobs
+        )
+        try:
+            j1 = json.loads(
+                await run_shell.ainvoke({"command": long_cmd, "background": True})
+            )
+            j2 = json.loads(
+                await run_shell.ainvoke({"command": long_cmd, "background": True})
+            )
+            j3 = json.loads(
+                await run_shell.ainvoke({"command": fast_cmd, "background": True})
+            )
+            await manage.ainvoke(
+                {"action": "output", "job_id": j3["job_id"], "wait_seconds": 10.0}
+            )
+            assert jobs.running_count == 2
+            assert events >= 4  # 3 starts + at least 1 exit
+
+            # clear_finished removes only the finished job (j3), keeping j1 & j2 running.
+            assert jobs.clear_finished() == 1
+            assert {j["job_id"] for j in jobs.list_jobs()} == {
+                j1["job_id"],
+                j2["job_id"],
+            }
+            assert jobs.clear_finished() == 0
+
+            # stop_all stops all running jobs.
+            stopped = await jobs.stop_all()
+            assert {j["job_id"] for j in stopped} == {j1["job_id"], j2["job_id"]}
+            assert jobs.running_count == 0
+            assert await jobs.stop_all() == []
+
+            # Now clear_finished clears the 2 stopped jobs.
+            assert jobs.clear_finished() == 2
+            assert jobs.list_jobs() == []
+
+            before_remove = events
+            jobs.remove_listener(on_change)
+            await jobs.close()
+            assert events == before_remove
+        finally:
+            await jobs.close()
+
+    asyncio.run(_run())

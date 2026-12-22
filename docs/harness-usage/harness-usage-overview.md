@@ -386,7 +386,9 @@ When launched without `--prompt`, the harness opens an interactive `prompt_toolk
   the banner remains in scrollback as last drawn.
 - **Background model loading:** the model initializes in a worker thread while the prompt
   is already responsive. The status bar at the bottom shows loading progress, the active
-  `<provider>:<model>`, or why no model could be loaded, then the connected servers.
+  `<provider>:<model>`, or why no model could be loaded, then the connected servers, the
+  permission mode, and any tracked background shell jobs (`N jobs running` or
+  `N jobs done`).
 - **Working indicator:** while the model answers (or a prompt waits for it to finish
   loading), a spinner below the output shows what it is waiting for and how long it has
   taken, for example `⠹ Thinking… 12s · Ctrl-C to interrupt`. It steps aside while a
@@ -401,6 +403,7 @@ When launched without `--prompt`, the harness opens an interactive `prompt_toolk
 | `/connect <name>` | Connect to a server: its name, or `user@host:port`. |
 | `/disconnect <name>` | Disconnect from a server. |
 | `/clear`   | Forget the conversation and start a new one.                                             |
+| `/jobs [action]` | List, inspect output from, stop, or interactively manage background shell jobs (`list`, `output <id>`, `stop <id\|all>`, `clear`, `manage`). |
 | `/permissions [mode]` | Show the permission mode, or set it to `allow_all`, `ask_risky` or `ask_all`. |
 | `/exit`    | Quit the harness (`Ctrl+D` also quits).                                                  |
 

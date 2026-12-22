@@ -21,7 +21,7 @@ import subprocess
 import tempfile
 import time
 import weakref
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -228,6 +228,7 @@ class ShellJobManager:
         self._max_output_bytes = max_output_bytes
         self._jobs: dict[str, _ShellJob] = {}
         self._state = _CleanupState()
+        self._listeners: set[Callable[[], None]] = set()
         self._next_id = 1
         self._finish_seq = 0
         self._starting = 0
@@ -242,6 +243,23 @@ class ShellJobManager:
     @property
     def closed(self) -> bool:
         return self._closed
+
+    @property
+    def running_count(self) -> int:
+        return self._running_count()
+
+    def add_listener(self, listener: Callable[[], None]) -> None:
+        """Register a callback invoked when background jobs start, finish, or clear."""
+        self._listeners.add(listener)
+
+    def remove_listener(self, listener: Callable[[], None]) -> None:
+        """Unregister a previously registered change callback."""
+        self._listeners.discard(listener)
+
+    def _notify_listeners(self) -> None:
+        for listener in tuple(self._listeners):
+            with contextlib.suppress(Exception):
+                listener()
 
     def _running_count(self) -> int:
         return sum(1 for job in self._jobs.values() if job.status == "running")
@@ -315,6 +333,7 @@ class ShellJobManager:
             self._jobs[job_id] = job
             self._state.handles[job_id] = handle
             job.monitor_task = asyncio.create_task(self._monitor(job))
+            self._notify_listeners()
             return self._summary(job)
         except BaseException:
             if process is not None:
@@ -376,6 +395,7 @@ class ShellJobManager:
             job.monitor_task = None
             job.done.set()
             self._prune_finished()
+            self._notify_listeners()
 
     def list_jobs(self) -> list[dict[str, Any]]:
         return [self._summary(job) for job in self._jobs.values()]
@@ -439,6 +459,34 @@ class ShellJobManager:
         finally:
             job.active_readers -= 1
             self._prune_finished()
+            self._notify_listeners()
+
+    async def stop_all(self) -> list[dict[str, Any]]:
+        """Stop all currently running background shell jobs."""
+        running_ids = [
+            job.job_id for job in self._jobs.values() if job.status == "running"
+        ]
+        if not running_ids:
+            return []
+        return list(
+            await asyncio.gather(*(self.stop(job_id) for job_id in running_ids))
+        )
+
+    def clear_finished(self) -> int:
+        """Remove finished jobs without active readers and delete their logs."""
+        removable = [
+            job
+            for job in self._jobs.values()
+            if job.status != "running" and job.done.is_set() and job.active_readers == 0
+        ]
+        for job in removable:
+            self._jobs.pop(job.job_id, None)
+            self._state.handles.pop(job.job_id, None)
+            with contextlib.suppress(OSError):
+                job.log_path.unlink(missing_ok=True)
+        if removable:
+            self._notify_listeners()
+        return len(removable)
 
     async def close(self) -> None:
         """Stop every running background job, wait briefly for monitors, and remove logs."""
@@ -458,6 +506,7 @@ class ShellJobManager:
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
         await self._cleanup_files_async()
+        self._notify_listeners()
 
     def close_sync(self) -> None:
         """Synchronous best-effort teardown for interpreter exit."""
