@@ -168,6 +168,72 @@ async def test_get_task_by_task_id_returns_task(admin_client, mock_agent):
     )
 
 
+async def test_cancel_queued_task_ends_it_as_cancelled_and_allows_delete(
+    admin_client,
+    mock_agent,
+):
+    task = await _submit_task(
+        admin_client,
+        agent_id=mock_agent["agent_id"],
+        command="mock_blocking_cmd",
+    )
+
+    validate_response(
+        test_response=await admin_client.post(f"/api/tasks/{task['task_id']}/cancel"),
+        expected_status_code=202,
+    )
+    ended = await _wait_for_terminal_task(admin_client, task["task_id"])
+    assert ended["status"]["state"] == "CANCELLED"
+    assert ended["status"]["error"] is None
+
+    validate_response(
+        test_response=await admin_client.delete(f"/api/tasks/{task['task_id']}"),
+        expected_status_code=204,
+    )
+
+
+async def test_cancel_unknown_task_returns_404(admin_client):
+    task_id = "00000000-0000-4000-8000-0000000000aa"
+    validate_response(
+        test_response=await admin_client.post(f"/api/tasks/{task_id}/cancel"),
+        expected_error_code="TASK_NOT_FOUND_ERROR",
+        expected_status_code=404,
+    )
+
+
+async def test_cancel_finished_task_is_a_conflict(admin_client, mock_agent):
+    task = await _submit_task(
+        admin_client,
+        agent_id=mock_agent["agent_id"],
+        command="mock_cmd",
+    )
+    await _wait_for_terminal_task(admin_client, task["task_id"])
+
+    validate_response(
+        test_response=await admin_client.post(f"/api/tasks/{task['task_id']}/cancel"),
+        expected_error_code="TASK_NOT_CANCELLABLE_ERROR",
+        expected_status_code=409,
+    )
+
+    await admin_client.delete(f"/api/tasks/{task['task_id']}")
+
+
+async def test_cancel_requires_permission(admin_client, operator_client, client):
+    task_id = "00000000-0000-4000-8000-0000000000ab"
+    if client in (admin_client, operator_client):
+        validate_response(
+            test_response=await client.post(f"/api/tasks/{task_id}/cancel"),
+            expected_error_code="TASK_NOT_FOUND_ERROR",
+            expected_status_code=404,
+        )
+    else:
+        validate_response(
+            test_response=await client.post(f"/api/tasks/{task_id}/cancel"),
+            expected_error_code="FORBIDDEN_ERROR",
+            expected_status_code=403,
+        )
+
+
 async def test_deleting_an_unfinished_task_is_a_conflict(admin_client, mock_agent):
     task = await _submit_task(
         admin_client,

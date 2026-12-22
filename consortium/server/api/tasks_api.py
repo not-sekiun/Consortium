@@ -43,6 +43,14 @@ _task_not_deletable_error = api_excs.TaskNotDeletableError.from_consortium_excep
         state=TaskState.RUNNING,
     )
 )
+_task_not_cancellable_error = (
+    api_excs.TaskNotCancellableError.from_consortium_exception(
+        consortium_exception=svc_excs.TaskNotCancellableError(
+            task_str="'<command>' (<task_id>)",
+            state=TaskState.SUCCEEDED,
+        )
+    )
+)
 
 
 @router.get(
@@ -104,6 +112,37 @@ async def get_task_by_task_id(
         raise InternalServerError() from None
 
     return TaskModel.model_validate(task.to_json(event_log_page=event_log_page))
+
+
+@router.post(
+    "/{task_id}/cancel",
+    dependencies=[requires(UserPermissions.CANCEL_AGENT_TASK_BY_TASK_ID)],
+    status_code=202,
+    responses={
+        202: {},
+        404: {"model": _task_not_found_error.to_pydantic_model()},
+        409: {"model": _task_not_cancellable_error.to_pydantic_model()},
+        422: {"model": RequestValidationErrorResponse},
+    },
+    summary="Cancel Task",
+    description="Cancel the specified queued or running task.",
+)
+async def cancel_task_by_task_id(
+    task_id: UUID4,
+    services: Services,
+) -> None:
+    try:
+        await services.task_execution_service.cancel_task(task_id=task_id)
+    except svc_excs.TaskNotFoundError as exc:
+        raise api_excs.TaskNotFoundError.from_consortium_exception(
+            consortium_exception=exc
+        ) from None
+    except svc_excs.TaskNotCancellableError as exc:
+        raise api_excs.TaskNotCancellableError.from_consortium_exception(
+            consortium_exception=exc
+        ) from None
+    except svc_excs.TasksDatabaseError:
+        raise InternalServerError() from None
 
 
 @router.delete(

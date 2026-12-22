@@ -6,6 +6,10 @@ from loguru import logger
 from pydantic import JsonValue
 
 from consortium.framework.agents.agent_message_models import TaskOutputMessageModel
+from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
+    TaskNotCancellableError,
+    TaskNotFoundError,
+)
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.agent_outboxes import AgentOutboxes
 from consortium.server.objects.agent_tasking import resolve_tasking
@@ -13,7 +17,10 @@ from consortium.server.objects.task_execution import (
     TaskExecution,
     contains_database_error,
 )
-from consortium.server.objects.task_outcome import outcome_of_agent_removal
+from consortium.server.objects.task_outcome import (
+    outcome_of_agent_removal,
+    outcome_of_cancellation,
+)
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.tasks_service import TasksService
 from consortium.server.utils.uuid_utils import canonicalize_uuid
@@ -107,6 +114,39 @@ class TaskExecutionService:
             )
         finally:
             del self._executions[execution.task_id]
+
+    async def cancel_task(self, task_id: str | uuid.UUID) -> None:
+        """Cancels a queued or running task so it ends as CANCELLED.
+
+        The task's capability is stopped and the task ends shortly after this returns. A
+        result the capability produced before the cancellation request still wins.
+
+        Args:
+            task_id: The ID of the task to cancel.
+
+        Raises:
+            TaskNotFoundError: If no task with the given ID exists.
+            TaskNotCancellableError: If the task has already finished.
+            TasksDatabaseError: If looking the task up fails.
+        """
+        canonical_task_id = canonicalize_uuid(value=task_id)
+        execution = (
+            None
+            if canonical_task_id is None
+            else self._executions.get(uuid.UUID(canonical_task_id))
+        )
+        if execution is None or execution.is_finished:
+            # No cancellable execution: the task is finished (its outcome saved and only
+            # its announcement left), deleted, or never existed. A finished row is
+            # reported as not cancellable.
+            finished = await self._tasks_service.find_task(task_id=task_id)
+            if finished is not None:
+                raise TaskNotCancellableError(
+                    task_str=str(finished), state=finished.state
+                )
+            raise TaskNotFoundError(task_id=str(task_id))
+        execution.stop(outcome=outcome_of_cancellation())
+        self._logger.info("Requested cancellation of task {}", execution.task_id)
 
     def stop_tasks_of_removed_agent(self, agent: Agent, error_message: str) -> None:
         for execution in self._executions.values():

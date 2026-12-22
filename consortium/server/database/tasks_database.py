@@ -32,7 +32,12 @@ from consortium.server.objects.task_objects import Task, TaskErrorRecord
 
 _PENDING_TASK_STATES = (TaskState.QUEUED, TaskState.RUNNING)
 _TERMINAL_TASK_STATES = frozenset(
-    {TaskState.SUCCEEDED, TaskState.FAILED, TaskState.ERRORED}
+    {
+        TaskState.SUCCEEDED,
+        TaskState.FAILED,
+        TaskState.ERRORED,
+        TaskState.CANCELLED,
+    }
 )
 DEFAULT_STARTUP_RECOVERY_ERROR_MESSAGE = "Task interrupted by server restart."
 
@@ -319,8 +324,8 @@ class TasksDatabase(BaseDatabase):
             raise ValueError(
                 f"Transitioning a task to '{state}' requires an error record."
             )
-        if state == TaskState.SUCCEEDED and error is not None:
-            raise ValueError("Transitioning a task to 'SUCCEEDED' forbids an error.")
+        if state in (TaskState.SUCCEEDED, TaskState.CANCELLED) and error is not None:
+            raise ValueError(f"Transitioning a task to '{state}' forbids an error.")
         if event_type is None and (entry_message is not None or entry_data is not None):
             raise ValueError(
                 "entry_message and entry_data require event_type to be provided."

@@ -123,3 +123,13 @@ def outcome_of_agent_removal(
         message=error_message,
         data={"agent_id": str(agent_id)},
     )
+
+
+def outcome_of_cancellation() -> TaskOutcome:
+    # A cancellation is a deliberate operator action rather than a failure, so it carries
+    # no error. The warning-level entry marks that the task's work was abandoned.
+    return TaskOutcome(
+        state=TaskState.CANCELLED,
+        event_type=EventLogEntryType.WARNING,
+        message="The task was cancelled by an operator.",
+    )
