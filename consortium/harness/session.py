@@ -9,7 +9,7 @@ from typing import Self
 from consortium.api.exceptions import RestAPIOperationError
 from consortium.api.rest import RestAPI
 from consortium.harness.config import ServerConfig
-from consortium.harness.exceptions import ServerNotConnectedError
+from consortium.harness.exceptions import ServerNotConnectedError, ServerRequestError
 
 
 class ServerSession:
@@ -79,6 +79,7 @@ class ServerSession:
 
         Raises:
             ServerNotConnectedError: The session is closed.
+            ServerRequestError: The server answered the login with an error.
         """
         async with self._lock:
             if self._closed:
@@ -87,7 +88,16 @@ class ServerSession:
                     f"{self.server.remote_port}."
                 )
             if not self._rest_api.logged_in:
-                await self._rest_api.connect()
+                try:
+                    await self._rest_api.connect()
+                except RestAPIOperationError as exc:
+                    # Without its message, which could repeat the password it was sent
+                    # and would reach the model.
+                    raise ServerRequestError(
+                        f"The server at {self.server.remote_host}:"
+                        f"{self.server.remote_port} answered the login with HTTP "
+                        f"{exc.status_code}."
+                    ) from None
             try:
                 yield self._rest_api
             except RestAPIOperationError as exc:

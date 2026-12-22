@@ -46,13 +46,17 @@ from prompt_toolkit.patch_stdout import patch_stdout
 from prompt_toolkit.styles import Style, merge_styles
 from pydantic import SecretStr
 
-from consortium.api.exceptions import ConsortiumAPIError
+from consortium.api.exceptions import ConsortiumAPIError, RestAPIOperationError
 from consortium.harness import banner
-from consortium.harness.arguments_view import format_arguments
+from consortium.harness.arguments_view import escape_unprintable, format_arguments
 from consortium.harness.banner import ServerDetails, fetch_server_details
 from consortium.harness.config import ServerConfig, load_config
 from consortium.harness.engine import Engine
-from consortium.harness.exceptions import HarnessError, ServerNotConnectedError
+from consortium.harness.exceptions import (
+    HarnessError,
+    ServerNotConnectedError,
+    ServerRequestError,
+)
 from consortium.harness.permissions.policy import Decision, Mode, Permissions
 from consortium.harness.permissions.review import (
     Approve,
@@ -499,7 +503,9 @@ class HarnessUI:
                 (f"class:risk.{risk.value}", risk.value),
             ]
         )
-        self._print([("class:hint", f"  {item.classification.reason}")])
+        self._print(
+            [("class:hint", f"  {escape_unprintable(item.classification.reason)}")]
+        )
         self._print(
             [
                 ("", "\n"),
@@ -540,15 +546,16 @@ class HarnessUI:
             self._error("The arguments must be a JSON object.")
             return None
         verdict = item.recheck(args)
+        reason = escape_unprintable(verdict.classification.reason)
         if verdict.decision is Decision.DENY:
-            self._error(f"Still refused: {verdict.classification.reason}")
+            self._error(f"Still refused: {reason}")
             return None
         risk = verdict.classification.risk
         self._print(
             [
                 ("class:hint", "  Edited call: "),
                 (f"class:risk.{risk.value}", risk.value),
-                ("class:hint", f". {verdict.classification.reason}"),
+                ("class:hint", f". {reason}"),
             ]
         )
         return Edit(args)
@@ -623,6 +630,10 @@ class HarnessUI:
             return ("class:hint", "not connected")
         except TimeoutError:
             return ("class:error", "not answering")
+        except RestAPIOperationError as exc:
+            return ("class:error", f"answered with an error: {exc}")
+        except ServerRequestError as exc:
+            return ("class:error", str(exc))
         except ConsortiumAPIError as exc:
             return ("class:error", f"not answering: {exc}")
         return (
@@ -633,12 +644,10 @@ class HarnessUI:
     async def _connect_command(self, arguments: str) -> bool:
         if "@" in arguments:
             username, host, port = parse_address(address=arguments)
-            name = f"{host}:{port}"
             password = await self._ask(
-                f"Password for {username}@{name}: ", is_password=True
+                f"Password for {username}@{host}:{port}: ", is_password=True
             )
-            await self._servers.add(
-                name=name,
+            name = await self._servers.add(
                 config=ServerConfig(
                     remote_host=host,
                     remote_port=port,

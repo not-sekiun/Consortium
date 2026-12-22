@@ -103,6 +103,8 @@ class FakeConsortiumServer:
         self.release_started: asyncio.Event | None = None
         self.release_gate: asyncio.Event | None = None
         self.logout_status = 200
+        # What a login is answered with, in place of a token.
+        self.login_response: web.Response | None = None
         self.release_calls = 0
 
     def build_app(self) -> web.Application:
@@ -134,6 +136,8 @@ class FakeConsortiumServer:
         username = str(form.get("username", ""))
         password = str(form.get("password", ""))
         self.logins.append((username, password))
+        if self.login_response is not None:
+            return self.login_response
         if (username, password) != ("admin", "hunter2"):
             raise web.HTTPUnauthorized()
         token = f"token-{len(self.logins)}"

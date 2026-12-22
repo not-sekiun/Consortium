@@ -535,7 +535,9 @@ def test_a_rule_overrides_the_tools_own_risk():
     assert _risk_of(policy, "write_file", path="notes/a/b.md", content="") is Risk.SAFE
     assert _risk_of(policy, "write_file", path="src/app.py", content="") is Risk.RISKY
     classification = policy.classify("write_file", {"path": "notes/x", "content": ""})
-    assert classification.reason == "Rule 1 of the harness config makes it safe."
+    # The reviewer still sees what the tool said of the call.
+    assert classification.reason.startswith("It creates ")
+    assert classification.reason.endswith("Rule 1 of the harness config makes it safe.")
 
 
 def test_the_first_matching_rule_wins():

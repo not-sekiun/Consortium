@@ -112,7 +112,9 @@ class ToolPolicy:
                 continue
             # Once a rule has failed, the call is risky unless a later rule forbids it.
             if not failed or result.risk is Risk.FORBIDDEN:
-                return result
+                # What the tool says of the call stays: it can name what the arguments
+                # do not show, such as the address behind a server's name.
+                return Classification(result.risk, f"{own.reason} {result.reason}")
         return _unclassifiable(tool) if failed else own
 
     def _own_classification(self, tool: str, args: Mapping[str, Any]) -> Classification:

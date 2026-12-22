@@ -88,6 +88,9 @@ def _compile(
         if not fnmatchcase(tool, rule.tool):
             return None
         for argument, test in tests:
+            # The tool never sees an argument it does not have, whatever the model sent.
+            if argument not in arguments.get(tool, {}):
+                return None
             value = args.get(argument, defaults.get(tool, {}).get(argument, _MISSING))
             if value is _MISSING:
                 return None

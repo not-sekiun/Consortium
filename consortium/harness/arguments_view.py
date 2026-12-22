@@ -24,14 +24,15 @@ def format_arguments(
     The values inside an object or a list are indented under its name. Text that could
     be taken for another kind of value, such as `"5"`, is quoted.
 
-    Nothing is left out, however long. Characters that do not print are shown escaped,
-    and long lines are wrapped inside their value, so an argument cannot hide a part of
-    itself or pass for something the UI wrote.
+    Nothing is left out, however long, and no two values look the same. A line with
+    characters that do not print is quoted, with those escaped; text that ends with a
+    newline ends with an empty line. Long lines are wrapped inside their value, so an
+    argument cannot pass for something the UI wrote.
     """
     if not args:
         return [("class:hint", f"{_INDENT}No arguments.")]
     lines = _format_items(
-        items=[(_escape(str(name)), value) for name, value in args.items()],
+        items=[(_line(str(name)), value) for name, value in args.items()],
         indent=_INDENT,
         columns=columns,
         gutter=gutter,
@@ -58,7 +59,8 @@ def _format_items(
         if not _is_block(value):
             margin = len(indent) + label_width + 2
             padding = " " * (label_width - get_cwidth(label) + 2)
-            first, *rest = _wrap(line=_inline(value), width=columns - margin)
+            text = _line(value) if isinstance(value, str) else _literal(value)
+            first, *rest = _wrap(line=text, width=columns - margin)
             yield [name, ("", f"{padding}{first}")]
             for part in rest:
                 yield [("", f"{' ' * margin}{part}")]
@@ -66,14 +68,16 @@ def _format_items(
         yield [name]
         inner = indent + _INDENT
         if isinstance(value, str):
-            for line in _text_lines(value):
-                parts = _wrap(line=line, width=columns - len(inner) - 2)
+            for line in value.split("\n"):
+                parts = _wrap(
+                    line=_line(line, alone=False), width=columns - len(inner) - 2
+                )
                 # Only the start of a line is marked, to tell it from a wrapped one.
                 for mark, part in zip(_marks(gutter), parts, strict=False):
                     yield [("class:hint", f"{inner}{mark} "), ("", part)]
             continue
         yield from _format_items(
-            items=[(_escape(str(key)), item) for key, item in value.items()]
+            items=[(_line(str(key)), item) for key, item in value.items()]
             if isinstance(value, Mapping)
             else [("-", item) for item in value],
             indent=inner,
@@ -91,23 +95,26 @@ def _marks(gutter: str) -> Iterator[str]:
 # Whether a value goes under its name rather than beside it.
 def _is_block(value: Any) -> bool:
     if isinstance(value, str):
-        return len(_text_lines(value)) > 1
+        return "\n" in value
     return isinstance(value, Mapping | list | tuple) and bool(value)
 
 
-def _text_lines(text: str) -> list[str]:
-    lines = text.replace("\r\n", "\n").removesuffix("\n").split("\n")
-    return [_escape(line) for line in lines]
+def _literal(value: Any) -> str:
+    return escape_unprintable(json.dumps(value, default=str, ensure_ascii=False))
 
 
-def _inline(value: Any) -> str:
-    if not isinstance(value, str):
-        return _escape(json.dumps(value, default=str, ensure_ascii=False))
-    (line,) = _text_lines(value)
-    return f'"{line}"' if _needs_quotes(line) else line
+def _line(text: str, alone: bool = True) -> str:
+    """A line of text as it is, or quoted if that could be misread.
+
+    A line of a block is not `alone`: that it is text, and its leading spaces, show.
+    """
+    if text.isprintable() and not text.startswith('"'):
+        if not alone or not _looks_like_another_value(text):
+            return text
+    return escape_unprintable(json.dumps(text, ensure_ascii=False))
 
 
-def _needs_quotes(text: str) -> bool:
+def _looks_like_another_value(text: str) -> bool:
     if text != text.strip() or text in ("", "true", "false", "null", "[]", "{}"):
         return True
     try:
@@ -117,12 +124,10 @@ def _needs_quotes(text: str) -> bool:
     return True
 
 
-def _escape(text: str) -> str:
+def escape_unprintable(text: str) -> str:
     return "".join(
         character
         if character.isprintable()
-        else "    "
-        if character == "\t"
         else character.encode("unicode_escape").decode("ascii")
         for character in text
     )

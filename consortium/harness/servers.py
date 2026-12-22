@@ -41,6 +41,12 @@ class Servers:
         """The servers that are logged in to, by name."""
         return [name for name, session in self._sessions.items() if session.logged_in]
 
+    @property
+    def open_names(self) -> list[str]:
+        """The servers that take requests: those logged in to, and any that logs in
+        with its next request, as the one opened at startup does."""
+        return list(self._sessions)
+
     def session(self, name: str) -> ServerSession:
         """The connection to a server.
 
@@ -70,27 +76,30 @@ class Servers:
         Raises:
             ServerRequestError: There is no such server, or logging in failed.
         """
-        config = self._configs.get(name)
-        if config is None:
-            raise ServerRequestError(
-                f"No server is named {name!r}. "
-                f"Known servers: {', '.join(self._configs) or 'none'}."
-            )
         async with self._locks[name]:
+            config = self._configs.get(name)
+            if config is None:
+                raise ServerRequestError(
+                    f"No server is named {name!r}. "
+                    f"Known servers: {', '.join(self._configs) or 'none'}."
+                )
             session = self._sessions.get(name)
             if session is None:
                 self._sessions[name] = await _logged_in(name=name, config=config)
             else:
                 await _log_in(name=name, session=session)
 
-    async def add(self, name: str, config: ServerConfig) -> None:
-        """Log in to a server that is not in the configuration, and remember it for the
-        rest of the run.
+    async def add(self, config: ServerConfig) -> str:
+        """Log in to a server that is not in the configuration, remember it for the rest
+        of the run, and return its name.
 
         Raises:
             ServerRequestError: It is connected already, or logging in failed, in which
                 case it is not remembered.
         """
+        # The account is in the name because approvals and permission rules go by name,
+        # and one for a server must not carry over to another account on it.
+        name = f"{config.username}@{config.remote_host}:{config.remote_port}"
         async with self._locks[name]:
             if name in self._sessions:
                 raise ServerRequestError(
@@ -98,6 +107,7 @@ class Servers:
                 )
             self._sessions[name] = await _logged_in(name=name, config=config)
             self._configs[name] = config
+        return name
 
     async def disconnect(self, name: str) -> None:
         """Log out of a server, once the request it is answering is done.
@@ -182,7 +192,7 @@ def parse_address(address: str) -> tuple[str, str, int]:
         raise ServerRequestError(
             f"{usage} Leave the password out: it is asked for, without showing it."
         )
-    if not username or not host or parts.netloc != address:
+    if not username or not host or port == 0 or parts.netloc != address:
         raise ServerRequestError(usage)
     # An IPv6 address needs its brackets back to go in a URL.
     host = f"[{host}]" if ":" in host else host
