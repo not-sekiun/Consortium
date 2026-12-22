@@ -24,11 +24,11 @@ from consortium.harness.permissions.tagging import risk
 from consortium.harness.start_harness import HARNESS_CONFIG_YAML_FILE
 from tests.harness_tests.fakes import (
     ScriptedModel,
+    act,
     harness_config,
     tool_call,
     tool_calls,
 )
-from tests.harness_tests.simulated_tools import simulated_tools
 
 
 def _engine_with(model: ScriptedModel, tools: list[BaseTool] | None = None) -> Engine:
@@ -98,10 +98,10 @@ def test_a_failed_turn_is_not_remembered() -> None:
 def test_a_turn_cancelled_during_review_is_not_remembered() -> None:
     model = ScriptedModel.replying(
         "Hello, Ada.",
-        tool_call("run_shell", {"command": "touch notes.txt"}),
+        tool_call("act", {"command": "risky touch notes.txt"}),
         "Hi again.",
     )
-    engine = _engine_with(model, tools=simulated_tools())
+    engine = _engine_with(model, tools=[act])
     engine.run(prompt="My name is Ada.")
     kept = engine.history
 
@@ -437,7 +437,7 @@ def test_an_id_from_a_summarized_message_is_not_used_again(tmp_path: Path) -> No
     def listing() -> AIMessage:
         return AIMessage(
             content="",
-            tool_calls=[{"name": "run_shell", "args": {"command": "ls"}, "id": "x"}],
+            tool_calls=[{"name": "act", "args": {"command": "safe ls"}, "id": "x"}],
         )
 
     # The second turn summarizes away the message that held the first "x".
@@ -446,7 +446,7 @@ def test_an_id_from_a_summarized_message_is_not_used_again(tmp_path: Path) -> No
     )
     engine = _engine_with_history(
         model,
-        tools=simulated_tools(),
+        tools=[act],
         audit=tmp_path,
         summarize_at_tokens=1000,
         keep_tokens=100,

@@ -27,11 +27,11 @@ from consortium.harness.permissions.review import (
 )
 from tests.harness_tests.fakes import (
     ScriptedModel,
+    act,
     harness_config,
     tool_call,
     tool_calls,
 )
-from tests.harness_tests.simulated_tools import simulated_tools
 
 _RISKY = Classification(Risk.RISKY, "It might change things.")
 
@@ -152,7 +152,7 @@ def _engine(
         return Engine(
             config_path="config.yaml",
             permissions=Permissions(mode, bypass=bypass),
-            tools=simulated_tools(),
+            tools=[act],
         )
 
 
@@ -179,8 +179,8 @@ def test_calls_the_policy_allows_or_refuses_are_logged(tmp_path):
     engine = _engine(
         ScriptedModel.replying(
             tool_calls(
-                ("run_shell", {"command": "ls"}),
-                ("run_shell", {"command": "rm -rf /"}),
+                ("act", {"command": "safe ls"}),
+                ("act", {"command": "forbidden rm"}),
             ),
             "Done.",
         ),
@@ -195,8 +195,8 @@ def test_calls_the_policy_allows_or_refuses_are_logged(tmp_path):
         {
             "event": "call",
             "call_id": allowed["call_id"],
-            "tool": "run_shell",
-            "args": {"command": "ls"},
+            "tool": "act",
+            "args": {"command": "safe ls"},
             "risk": "safe",
             "reason": allowed["reason"],
             "mode": "ask_risky",
@@ -208,8 +208,8 @@ def test_calls_the_policy_allows_or_refuses_are_logged(tmp_path):
         {
             "event": "call",
             "call_id": refused["call_id"],
-            "tool": "run_shell",
-            "args": {"command": "rm -rf /"},
+            "tool": "act",
+            "args": {"command": "forbidden rm"},
             "risk": "forbidden",
             "reason": refused["reason"],
             "mode": "ask_risky",
@@ -223,7 +223,7 @@ def test_calls_the_policy_allows_or_refuses_are_logged(tmp_path):
 
 def test_an_approved_call_is_logged_as_reviewed_then_run(tmp_path):
     engine = _engine(
-        ScriptedModel.replying(tool_call("run_shell", {"command": "make"}), "Done."),
+        ScriptedModel.replying(tool_call("act", {"command": "risky make"}), "Done."),
         tmp_path,
     )
     _ask(engine, Approve())
@@ -245,25 +245,25 @@ def test_an_approved_call_is_logged_as_reviewed_then_run(tmp_path):
 
 def test_an_edit_is_logged_with_both_sets_of_arguments(tmp_path):
     engine = _engine(
-        ScriptedModel.replying(tool_call("run_shell", {"command": "make"}), "Done."),
+        ScriptedModel.replying(tool_call("act", {"command": "risky make"}), "Done."),
         tmp_path,
     )
-    _ask(engine, Edit({"command": "make test"}))
+    _ask(engine, Edit({"command": "risky make test"}))
 
     review, call = _lines(tmp_path)
     assert review["answer"] == "edit"
-    assert review["args"] == {"command": "make"}
-    assert review["edited_args"] == {"command": "make test"}
-    assert call["args"] == {"command": "make test"}
+    assert review["args"] == {"command": "risky make"}
+    assert review["edited_args"] == {"command": "risky make test"}
+    assert call["args"] == {"command": "risky make test"}
     assert (call["decided_by"], call["edited"]) == ("reviewer", True)
 
 
 def test_an_edit_to_a_forbidden_call_is_logged_as_refused(tmp_path):
     engine = _engine(
-        ScriptedModel.replying(tool_call("run_shell", {"command": "make"}), "Done."),
+        ScriptedModel.replying(tool_call("act", {"command": "risky make"}), "Done."),
         tmp_path,
     )
-    _ask(engine, Edit({"command": "rm -rf /"}))
+    _ask(engine, Edit({"command": "forbidden rm"}))
 
     _, call = _lines(tmp_path)
     assert (call["outcome"], call["decided_by"], call["edited"]) == (
@@ -275,7 +275,7 @@ def test_an_edit_to_a_forbidden_call_is_logged_as_refused(tmp_path):
 
 def test_a_rejected_call_is_only_logged_as_reviewed(tmp_path):
     engine = _engine(
-        ScriptedModel.replying(tool_call("run_shell", {"command": "make"}), "Done."),
+        ScriptedModel.replying(tool_call("act", {"command": "risky make"}), "Done."),
         tmp_path,
     )
     _ask(engine, Reject("Not now."))
@@ -286,7 +286,7 @@ def test_a_rejected_call_is_only_logged_as_reviewed(tmp_path):
 
 def test_without_the_ui_the_automatic_rejection_is_logged(tmp_path):
     engine = _engine(
-        ScriptedModel.replying(tool_call("run_shell", {"command": "make"}), "Done."),
+        ScriptedModel.replying(tool_call("act", {"command": "risky make"}), "Done."),
         tmp_path,
     )
     engine.run("Build it.")
@@ -297,10 +297,10 @@ def test_without_the_ui_the_automatic_rejection_is_logged(tmp_path):
 
 
 def test_a_call_approved_for_the_session_is_logged_as_such_next_time(tmp_path):
-    make = tool_call("run_shell", {"command": "make"})
+    make = tool_call("act", {"command": "risky make"})
     engine = _engine(
         ScriptedModel.replying(
-            make, "Done.", tool_call("run_shell", {"command": "make"}), "Again."
+            make, "Done.", tool_call("act", {"command": "risky make"}), "Again."
         ),
         tmp_path,
     )
@@ -317,8 +317,8 @@ def test_a_forbidden_call_the_bypass_flag_lets_through_is_logged(tmp_path):
     engine = _engine(
         ScriptedModel.replying(
             tool_calls(
-                ("run_shell", {"command": "ls"}),
-                ("run_shell", {"command": "rm -rf /"}),
+                ("act", {"command": "safe ls"}),
+                ("act", {"command": "forbidden rm"}),
             ),
             "Done.",
         ),
@@ -338,12 +338,12 @@ def test_a_relative_folder_is_under_the_config_files_folder(tmp_path):
         "llm: {provider: ollama, model: m}\npermissions: {audit_log: audit}\n",
         encoding="utf-8",
     )
-    model = ScriptedModel.replying(tool_call("run_shell", {"command": "ls"}), "Done.")
+    model = ScriptedModel.replying(tool_call("act", {"command": "safe ls"}), "Done.")
     with patch("consortium.harness.engine.load_model", return_value=model):
-        engine = Engine(config_path=config, tools=simulated_tools())
+        engine = Engine(config_path=config, tools=[act])
     _ask(engine)
 
-    assert [event["tool"] for event in _lines(tmp_path / "audit")] == ["run_shell"]
+    assert [event["tool"] for event in _lines(tmp_path / "audit")] == ["act"]
 
 
 def test_the_log_is_on_by_default_and_can_be_turned_off(tmp_path):
@@ -360,7 +360,7 @@ def test_the_log_is_on_by_default_and_can_be_turned_off(tmp_path):
 def test_a_removed_folder_is_made_again(tmp_path):
     audit = tmp_path / "audit"
     engine = _engine(
-        ScriptedModel.replying(tool_call("run_shell", {"command": "ls"}), "Done."),
+        ScriptedModel.replying(tool_call("act", {"command": "safe ls"}), "Done."),
         audit,
     )
     for path in audit.iterdir():
@@ -368,13 +368,13 @@ def test_a_removed_folder_is_made_again(tmp_path):
     audit.rmdir()
     _ask(engine)
 
-    assert [event["tool"] for event in _lines(audit)] == ["run_shell"]
+    assert [event["tool"] for event in _lines(audit)] == ["act"]
 
 
 def test_a_call_that_cannot_be_logged_is_not_run(tmp_path):
     audit = tmp_path / "audit"
     engine = _engine(
-        ScriptedModel.replying(tool_call("run_shell", {"command": "ls"}), "Done."),
+        ScriptedModel.replying(tool_call("act", {"command": "safe ls"}), "Done."),
         audit,
     )
     for path in audit.iterdir():
@@ -391,14 +391,14 @@ def test_a_call_that_cannot_be_logged_is_not_run(tmp_path):
 def test_an_id_reused_by_a_later_response_is_replaced(tmp_path):
     reused = AIMessage(
         content="",
-        tool_calls=[{"name": "run_shell", "args": {"command": "ls"}, "id": "x"}],
+        tool_calls=[{"name": "act", "args": {"command": "safe ls"}, "id": "x"}],
     )
     engine = _engine(
         ScriptedModel.replying(
             AIMessage(
                 content="",
                 tool_calls=[
-                    {"name": "run_shell", "args": {"command": "make"}, "id": "x"}
+                    {"name": "act", "args": {"command": "risky make"}, "id": "x"}
                 ],
             ),
             reused,
@@ -419,7 +419,7 @@ def test_an_id_reused_by_a_later_response_is_replaced(tmp_path):
 def test_a_call_to_an_unknown_tool_does_not_unpair_the_reviews(tmp_path):
     engine = _engine(
         ScriptedModel.replying(
-            tool_calls(("no_such_tool", {}), ("run_shell", {"command": "make"})),
+            tool_calls(("no_such_tool", {}), ("act", {"command": "risky make"})),
             "Done.",
         ),
         tmp_path,

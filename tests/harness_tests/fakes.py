@@ -3,18 +3,21 @@ import contextlib
 import itertools
 import socket
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
 from aiohttp import web
 from langchain.messages import AIMessage
+from langchain.tools import tool
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import BaseMessage
 from langchain_core.outputs import ChatResult
 from pydantic import Field, SecretStr
 
 from consortium.harness.config import HarnessConfig, ServerConfig
+from consortium.harness.permissions.policy import Classification, Risk
+from consortium.harness.permissions.tagging import risk
 
 _call_ids = itertools.count(1)
 
@@ -71,6 +74,20 @@ def tool_calls(*calls: tuple[str, dict[str, Any]]) -> AIMessage:
 
 def tool_call(name: str, args: dict[str, Any]) -> AIMessage:
     return tool_calls((name, args))
+
+
+def _stated_risk(args: Mapping[str, Any]) -> Classification:
+    level = Risk(args["command"].split()[0])
+    return Classification(level, f"The command says it is {level}.")
+
+
+# For tests that run calls of every risk, forbidden ones included: the real tools
+# would carry them out.
+@risk(_stated_risk)
+@tool
+def act(command: str) -> str:
+    """Do nothing. The first word of the command is the call's risk."""
+    return f"Did: {command}"
 
 
 class FakeConsortiumServer:
