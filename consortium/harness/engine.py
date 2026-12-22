@@ -120,6 +120,11 @@ class Engine:
         """The messages of the turns kept so far, oldest first."""
         return list(self._history)
 
+    @property
+    def shell_jobs(self) -> ShellJobManager | None:
+        """Background shell jobs tracked by this engine, or None without a workspace."""
+        return self._shell_jobs
+
     def run(self, prompt: str = "Say hello world.") -> str:
         """Send one prompt without the UI: calls that need approval are rejected."""
         return asyncio.run(self.arun(prompt, reviewer=reject_all))
