@@ -34,29 +34,18 @@ from consortium.framework.framework_exceptions.agent_capabilities_framework_exce
     AgentCapabilityLaunchError,
     AgentCapabilityTaskHandlerError,
 )
-from consortium.framework.framework_exceptions.options_framework_exceptions import (
-    OptionValueValidationError as OptionValueValidationFrameworkError,
-)
 from consortium.framework.listeners import BaseListener
 from consortium.framework.signal_exceptions.agent_capabilties_signal_exception import (
     AgentCapabilityExecutionError as AgentCapabilityExecutionSignalError,
     AgentCapabilityLaunchError as AgentCapabilityLaunchSignalError,
 )
-from consortium.framework.signal_exceptions.options_signal_exceptions import (
-    OptionValueValidationError as OptionValueValidationSignalError,
-)
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
 )
 from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
-    AgentCapabilityNotFoundError,
-    AgentCapabilityOptionNotFoundError,
-    AgentCapabilityOptionValueValidationError,
-    AgentCapabilityValidatingFunctionError,
     AgentCreationParameterTypeError,
     AgentTaskNotFoundError,
     AgentTypeResolutionError,
-    MissingRequiredAgentCapabilityOptionError,
 )
 from consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions import (
     AgentHandlerNotFoundError,
@@ -75,6 +64,7 @@ from consortium.server.exceptions.service_exceptions.tasks_service_exceptions im
     TasksDatabaseError,
 )
 from consortium.server.models.logging_models import LoggerType
+from consortium.server.objects.agent_tasking import resolve_tasking
 from consortium.server.objects.task_objects import Task, TaskErrorRecord
 from consortium.server.objects.task_runtime import TaskRuntime
 from consortium.server.utils.background_task_utils import run_async_background_task
@@ -388,80 +378,13 @@ class Agent:
             AgentCapabilityValidatingFunctionError: If the capability's validating
                 function rejects the resolved argument set.
         """
-        # Validation runs before the task is constructed, so a rejected tasking was
-        # never queued and leaves nothing behind: no task ID is minted, no record is
-        # registered and no event is emitted. Every exception documented above escapes
-        # from here, which is what lets the API answer a bad tasking with a 422 rather
-        # than a task the operator then has to inspect to discover it never ran.
-        if command not in self._agent_handler.capabilities:
-            raise AgentCapabilityNotFoundError(
-                command=command,
-                agent_str=str(self),
-                agent_type_str=self.agent_type,
-            )
-
-        agent_capability = self._agent_handler.capabilities[command]
-
-        # Check for missing required options before filling in defaults, so that a
-        # required option with default_value=None is caught rather than silently
-        # accepted. This mirrors the ordering the listener and agent template option
-        # resolution uses.
-        for option_name, option in agent_capability.options.items():
-            if option.required and option_name not in arguments:
-                raise MissingRequiredAgentCapabilityOptionError(
-                    agent_str=str(self),
-                    agent_capability_name=agent_capability.name,
-                    option_name=option_name,
-                )
-
-        # Fill in default option values for options that were not provided in the
-        # arguments dictionary. For options that do not have a default value
-        # they fill in as `None`. Copied, as a validating function or the capability may
-        # change them.
-        resolved_arguments: dict[str, JsonValue] = copy.deepcopy(arguments)
-        for option_name, option in agent_capability.options.items():
-            if option_name not in resolved_arguments:
-                resolved_arguments[option_name] = copy.deepcopy(option.default_value)
-
-        # Validate entire constructed argument set.
-        for option_name, value in resolved_arguments.items():
-            if option_name not in agent_capability.options:
-                raise AgentCapabilityOptionNotFoundError(
-                    command=agent_capability.name,
-                    option_name=option_name,
-                    agent_str=str(self),
-                    agent_type_str=self.agent_type,
-                )
-            try:
-                option = agent_capability.options[option_name]
-                # Allow `None` only for optional options without a concrete default
-                if (
-                    value is None
-                    and not option.required
-                    and option.default_value is None
-                ):
-                    continue
-                option.validate_value(value)
-            except OptionValueValidationFrameworkError as exc:
-                raise AgentCapabilityOptionValueValidationError(
-                    option_name=option_name,
-                    option_value=value,
-                    agent_str=str(self),
-                    error_message=str(exc),
-                    detail=exc.detail,
-                ) from None
-
-        # Run validation function on the entire set of arguments if one was provided.
-        if agent_capability.validating_function:
-            try:
-                agent_capability.validating_function(resolved_arguments)
-            except OptionValueValidationSignalError as exc:
-                raise AgentCapabilityValidatingFunctionError(
-                    agent_str=str(self),
-                    command=agent_capability.name,
-                    error_message=exc.message,
-                    detail=exc.detail,
-                ) from None
+        # Validation runs before anything is stored, so a rejected tasking leaves nothing
+        # behind and the API can answer it with a 422.
+        agent_capability, resolved_arguments = resolve_tasking(
+            agent=self,
+            command=command,
+            arguments=arguments,
+        )
 
         # Refuse submission up front if this agent has already been removed.
         if self._removed:
