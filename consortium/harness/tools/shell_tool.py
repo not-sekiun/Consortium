@@ -22,7 +22,7 @@ from consortium.harness.permissions.policy import Classification, Risk
 from consortium.harness.permissions.tagging import risk
 
 if os.name == "nt":
-    from consortium.harness.windows_job import WindowsJob
+    from consortium.harness.tools.windows_job import WindowsJob
 
 _MAX_OUTPUT_CHARS = 16_000
 # What a command may write before it is stopped, so it cannot fill the disk.

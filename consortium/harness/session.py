@@ -3,13 +3,27 @@
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from types import TracebackType
 from typing import Self
 
 from consortium.api.exceptions import RestAPIOperationError
+from consortium.api.models.enums import State
+from consortium.api.models.server_models import ReleaseModel
 from consortium.api.rest import RestAPI
 from consortium.harness.config import ServerConfig
 from consortium.harness.exceptions import ServerNotConnectedError, ServerRequestError
+
+
+@dataclass(frozen=True)
+class ServerDetails:
+    """Snapshot of a connected Consortium server's status and release info."""
+
+    release: ReleaseModel
+    username: str
+    role: str
+    running_listeners: int
+    agents: int
 
 
 class ServerSession:
@@ -115,3 +129,30 @@ class ServerSession:
         async with self._lock:
             self._closed = True
             await self._rest_api.disconnect()
+
+
+async def fetch_server_details(
+    session: ServerSession, timeout: float = 10
+) -> ServerDetails | None:
+    """Read release, role, listener, and agent counts over the shared server session.
+
+    Returns None when the server cannot be reached or rejects the request.
+    """
+    try:
+        async with asyncio.timeout(timeout):
+            async with session.rest_api() as rest_api:
+                release = await rest_api.get_server_release()
+                listeners = await rest_api.get_all_listeners()
+                user = await rest_api.get_own_user_info()
+                agents = await rest_api.get_all_agents()
+    except Exception:  # noqa: BLE001 - callers only report whether it is connected
+        return None
+    return ServerDetails(
+        release=release,
+        username=session.server.username,
+        role=user.role.name,
+        running_listeners=sum(
+            listener.status.state == State.RUNNING for listener in listeners
+        ),
+        agents=len(agents),
+    )

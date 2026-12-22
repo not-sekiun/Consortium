@@ -2,7 +2,7 @@ from typing import Any
 
 from prompt_toolkit.formatted_text import fragment_list_to_text
 
-from consortium.harness.arguments_view import format_arguments
+from consortium.harness.ui.arguments_view import format_arguments
 
 
 def _shown(args: dict[str, Any], columns: int = 80) -> list[str]:

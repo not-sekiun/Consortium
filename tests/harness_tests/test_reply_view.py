@@ -1,8 +1,8 @@
 import pytest
 from prompt_toolkit.formatted_text import StyleAndTextTuples, fragment_list_to_text
 
-from consortium.harness.reply_view import format_reply
-from consortium.harness.terminal import TerminalSupport
+from consortium.harness.ui.reply_view import format_reply
+from consortium.harness.ui.terminal import TerminalSupport
 
 _TERMINAL = TerminalSupport(colour_system="truecolor", unicode=True)
 

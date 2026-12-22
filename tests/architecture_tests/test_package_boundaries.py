@@ -334,6 +334,69 @@ def test_harness_boundary():
     )
 
 
+def test_harness_internal_layering():
+    """Enforce internal package boundaries inside consortium.harness:
+    - Only start_harness.py may import consortium.harness.ui (and only lazily).
+    - consortium.harness.tools may not import ui or engine.
+    - consortium.harness.permissions may not import ui, tools, or engine.
+    """
+    harness_dir = CONSORTIUM_ROOT / "harness"
+    start_harness_file = harness_dir / "start_harness.py"
+    violations: list[str] = []
+
+    for edge in _collect_imports(harness_dir):
+        rel_path, target, _ = edge
+        if not rel_path.startswith("harness/ui/") and _is_module_or_submodule(
+            target, "consortium.harness.ui"
+        ):
+            if rel_path != "harness/start_harness.py":
+                violations.append(
+                    f"Only start_harness.py may import consortium.harness.ui: "
+                    f"{_format_edge(edge)}"
+                )
+
+        if rel_path.startswith("harness/tools/") and (
+            _is_module_or_submodule(target, "consortium.harness.ui")
+            or _is_module_or_submodule(target, "consortium.harness.engine")
+        ):
+            violations.append(
+                f"consortium.harness.tools must not import ui or engine: "
+                f"{_format_edge(edge)}"
+            )
+
+        if rel_path.startswith("harness/permissions/") and (
+            _is_module_or_submodule(target, "consortium.harness.ui")
+            or _is_module_or_submodule(target, "consortium.harness.tools")
+            or _is_module_or_submodule(target, "consortium.harness.engine")
+        ):
+            violations.append(
+                f"consortium.harness.permissions must not import ui, tools, or engine: "
+                f"{_format_edge(edge)}"
+            )
+
+    # start_harness.py must not import consortium.harness.ui at module top level so
+    # one-shot `--prompt` runs never load prompt_toolkit.
+    tree = ast.parse(start_harness_file.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if _is_module_or_submodule(alias.name, "consortium.harness.ui"):
+                    violations.append(
+                        f"Top-level ui import in start_harness.py:{node.lineno}: "
+                        f"{alias.name}"
+                    )
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if _is_module_or_submodule(node.module, "consortium.harness.ui"):
+                violations.append(
+                    f"Top-level ui import in start_harness.py:{node.lineno}: "
+                    f"{node.module}"
+                )
+
+    assert not violations, "Harness internal layering violations:\n" + "\n".join(
+        violations
+    )
+
+
 def test_api_models_import_isolation():
     """Importing consortium.api and all consortium.api.models.* modules must not pull forbidden modules."""
     api_dir = CONSORTIUM_ROOT / "api"
