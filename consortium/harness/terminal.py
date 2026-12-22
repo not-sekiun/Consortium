@@ -33,6 +33,7 @@ class Symbols:
     cross: str  # marks a failure
     separator: str
     ellipsis: str
+    gutter: str  # runs down the side of a block of text
 
 
 UNICODE_SYMBOLS = Symbols(
@@ -43,6 +44,7 @@ UNICODE_SYMBOLS = Symbols(
     cross="✗",
     separator="·",
     ellipsis="…",
+    gutter="│",
 )
 ASCII_SYMBOLS = Symbols(
     rule="-",
@@ -52,6 +54,7 @@ ASCII_SYMBOLS = Symbols(
     cross="x",
     separator="|",
     ellipsis="...",
+    gutter="|",
 )
 
 

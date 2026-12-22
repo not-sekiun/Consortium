@@ -800,7 +800,7 @@ async def test_a_call_that_needs_approval_shows_its_risk_and_arguments(tmp_path)
 
     assert "run_shell needs approval: risky" in shown
     assert "A shell command can change the system." in shown
-    assert '{"command": "rm notes.txt"}' in shown
+    assert "  command  rm notes.txt" in shown.splitlines()
     assert "[a]pprove, approve for the [s]ession, [e]dit or [r]eject?" in shown
     assert decisions == [Approve()]
     assert shown.index("needs approval") < shown.index("reply to rm notes.txt")

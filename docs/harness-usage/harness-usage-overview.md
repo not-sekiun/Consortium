@@ -165,8 +165,8 @@ Some limits keep the rules from weakening the checks by accident:
 - An unknown key anywhere in the file is an error, so a misspelt `permissions:` is
   reported instead of being ignored.
 
-When a call needs approval, the UI shows it with its risk and asks you to **approve**
-it, approve it for the rest of the **session**, **edit** its arguments (the edit is
+When a call needs approval, the UI shows it with its risk and all of its arguments, and
+asks you to **approve** it, approve it for the rest of the **session**, **edit** its arguments (the edit is
 checked again, and a forbidden edit is refused) or **reject** it with a reason for the
 model. In one-shot mode (`--prompt`) nobody can approve, so such a call is rejected.
 
