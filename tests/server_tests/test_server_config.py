@@ -63,6 +63,7 @@ def test_missing_ok_server_config_uses_defaults(tmp_path):
         "ssl_keyfile": None,
         "ssl_certfile": None,
         "database": None,
+        "disabled_extension_types": (),
     }
 
 

@@ -1,8 +1,10 @@
 import argparse
+from typing import get_args
 
 from consortium.cli.commands.common import add_password_option, read_password_option
 from consortium.cli.main import format_argparse_epilog
 from consortium.cli.output import EXIT_OK, CLIUsageError
+from consortium.server.models.extension_models import ExtensionType
 
 IN_MEMORY_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
@@ -152,6 +154,17 @@ def _add_config_override_options(parser: argparse.ArgumentParser) -> None:
             "in-memory database whose data is discarded when it stops."
         ),
     )
+    overrides.add_argument(
+        "--disable-extensions",
+        action="append",
+        default=None,
+        choices=(*get_args(ExtensionType), "all"),
+        metavar="TYPE",
+        help=(
+            "A type of extension not to load: plugin, event-hook, listener, agent, or "
+            "all of them; repeat for each type (disabled_extension_types)."
+        ),
+    )
 
 
 def handle(arguments: argparse.Namespace) -> int:
@@ -160,7 +173,7 @@ def handle(arguments: argparse.Namespace) -> int:
     # A password given on the command line is checked before the sync, which can
     # install packages and restart the server; one read from standard input after.
     _check_admin_password_length(password=arguments.admin_password)
-    start_server.sync_extension_dependencies()
+    start_server.sync_extension_dependencies(arguments=arguments)
     # With --reload, the server subprocess parses these same arguments and reads the
     # password itself.
     if not arguments.reload:

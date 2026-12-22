@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import pathlib
+import sys
 from typing import Any
 
 from loguru import logger
@@ -17,6 +18,7 @@ from consortium.server.exceptions.service_exceptions.logging_service_exceptions 
     LoggingServiceError,
 )
 from consortium.server.models.logging_models import LoggerType
+from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
 from consortium.server.server_config import load_logging_config, load_server_config
 from consortium.server.server_services import build_server_services
@@ -47,15 +49,33 @@ def _server_config_overrides(arguments: argparse.Namespace) -> dict[str, Any]:
         "ssl_certfile": arguments.ssl_certfile
         and str(pathlib.Path(arguments.ssl_certfile).resolve()),
         "database": arguments.database,
+        "disabled_extension_types": arguments.disable_extensions,
     }
     return {field: value for field, value in overrides.items() if value is not None}
 
 
-def sync_extension_dependencies() -> None:
+def _load_server_config(arguments: argparse.Namespace) -> ServerConfigModel:
+    return load_server_config(
+        arguments.server_config
+        or default_server_data_directory() / SERVER_CONFIG_FILE_NAME,
+        overrides=_server_config_overrides(arguments=arguments),
+    )
+
+
+def sync_extension_dependencies(arguments: argparse.Namespace) -> None:
     # Runs before the command line reads anything from standard input (the admin
     # password): a sync that installs packages restarts the server with the same
     # arguments, and the restarted server has to be the one that reads it.
-    asyncio.run(server_extension_dependency_syncer.main())
+    try:
+        server_config = _load_server_config(arguments=arguments)
+    except ServerConfigLoadError as exc:
+        print(f"Failed to start server. {exc.message}")
+        sys.exit(1)
+    asyncio.run(
+        server_extension_dependency_syncer.main(
+            disabled_types=server_config.disabled_extension_types
+        )
+    )
 
 
 async def _start_server(arguments: argparse.Namespace) -> None:
@@ -76,18 +96,13 @@ async def _start_server(arguments: argparse.Namespace) -> None:
     # a `PathsService` instance: constructing the service logs, and logging is not
     # configured until the logging config below has been loaded (see the comment at the
     # top of paths_service.py). `build_server_services` builds the service afterwards.
-    server_data_directory = default_server_data_directory()
-    server_config_path = (
-        arguments.server_config or server_data_directory / SERVER_CONFIG_FILE_NAME
-    )
     logging_config_path = (
-        arguments.logging_config or server_data_directory / LOGGING_CONFIG_FILE_NAME
+        arguments.logging_config
+        or default_server_data_directory() / LOGGING_CONFIG_FILE_NAME
     )
 
     try:
-        server_config = load_server_config(
-            server_config_path, overrides=_server_config_overrides(arguments=arguments)
-        )
+        server_config = _load_server_config(arguments=arguments)
         logging_config = load_logging_config(logging_config_path, debug=arguments.debug)
     except (ServerConfigLoadError, LoggingConfigLoadError) as exc:
         print(f"Failed to start server. {exc.message}")
