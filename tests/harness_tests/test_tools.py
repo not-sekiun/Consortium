@@ -1,0 +1,718 @@
+import contextlib
+import json
+import socket
+import uuid
+from collections.abc import AsyncGenerator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from aiohttp import web
+from pydantic import SecretStr
+
+from consortium.cli.main import run
+from consortium.cli.output import EXIT_OK
+from consortium.harness.config import ServerConfig
+from consortium.harness.engine import Engine
+from consortium.harness.permissions.policy import Mode, Permissions, Risk
+from consortium.harness.permissions.review import Approve, ReviewItem
+from consortium.harness.permissions.tagging import tool_policy
+from consortium.harness.servers import Servers
+from consortium.harness.tools import build_consortium_tools
+from tests.harness_tests.fakes import (
+    FakeConsortiumServer,
+    ScriptedModel,
+    harness_config,
+    running_server,
+    tool_call,
+    tool_calls,
+)
+
+pytestmark = pytest.mark.anyio
+
+_NOW = datetime(2026, 12, 21, 12, 0, tzinfo=UTC).isoformat()
+_AGENT_ID = str(uuid.uuid4())
+_TASK_ID = str(uuid.uuid4())
+_LISTENER_ID = str(uuid.uuid4())
+_LISTENER_TEMPLATE_ID = str(uuid.uuid4())
+_AGENT_TEMPLATE_ID = str(uuid.uuid4())
+_GENERATOR_ID = str(uuid.uuid4())
+_PAYLOAD_ID = str(uuid.uuid4())
+_ARTIFACT_ID = str(uuid.uuid4())
+_ASSET_ID = str(uuid.uuid4())
+
+_AGENT_TYPE: dict[str, Any] = {
+    "name": "consortium/eula/python",
+    "agent_capabilities": {
+        "shell": {
+            "name": "shell",
+            "description": "Run a shell command.",
+            "authors": ["Sekiun"],
+            "requires_admin": False,
+            "supported_oses": ["linux", "windows"],
+            "mitre_attack_techniques": [],
+            "opsec_level": {
+                "level": "HIGH",
+                "description": "Spawns a child process.",
+                "reason": None,
+            },
+            "options": {},
+            "validating_function": None,
+        }
+    },
+}
+
+_LISTENER_TYPE: dict[str, Any] = {
+    "name": "consortium/http",
+    "registered_compatible_agent_types": ["consortium/eula/python"],
+}
+
+_EVENT_LOG: dict[str, Any] = {
+    "current_progress": None,
+    "total_count": 2,
+    "entries": [
+        {
+            "sequence": 1,
+            "event_type": "INFO",
+            "message": "started",
+            "data": {},
+            "datetime_reported": _NOW,
+        },
+        {
+            "sequence": 2,
+            "event_type": "INFO",
+            "message": "finished",
+            "data": {"output": "ok"},
+            "datetime_reported": _NOW,
+        },
+    ],
+}
+
+
+def _sample_agent() -> dict[str, Any]:
+    return {
+        "agent_id": _AGENT_ID,
+        "name": "workstation-1",
+        "description": "Finance laptop",
+        "endpoint": "10.0.0.5:443",
+        "agent_type": _AGENT_TYPE,
+        "user": "alice",
+        "is_admin": False,
+        "os": "linux",
+        "version": "6.8",
+        "arch": "x86_64",
+        "pid": 4242,
+        "locale": "en_US",
+        "remote_ip": "198.51.100.10",
+        "local_ip": "10.0.0.5",
+        "hostname": "ws-01",
+        "datetime_first_checked_in": _NOW,
+        "datetime_last_checked_in": _NOW,
+        "status": "ACTIVE",
+        "connected_listener": {
+            "listener_id": _LISTENER_ID,
+            "name": "http-main",
+            "listener_type": _LISTENER_TYPE,
+        },
+        "agent_data": {"beacon_interval": 5},
+    }
+
+
+def _sample_task() -> dict[str, Any]:
+    return {
+        "task_id": _TASK_ID,
+        "agent_id": _AGENT_ID,
+        "command": "shell",
+        "arguments": {"command": "whoami"},
+        "status": {"state": "SUCCEEDED", "error": None},
+        "event_log": _EVENT_LOG,
+        "datetime_created": _NOW,
+        "datetime_started": _NOW,
+        "datetime_completed": _NOW,
+    }
+
+
+def _sample_listener() -> dict[str, Any]:
+    return {
+        "listener_id": _LISTENER_ID,
+        "name": "http-main",
+        "description": "Primary HTTP listener",
+        "endpoint": "0.0.0.0:8080",
+        "listener_type": _LISTENER_TYPE,
+        "parameters": {"local_host": "0.0.0.0", "local_port": 8080},
+        "status": {"state": "RUNNING", "error": None},
+        "event_log": _EVENT_LOG,
+        "datetime_created": _NOW,
+        "connected_agents": [
+            {
+                "agent_id": _AGENT_ID,
+                "name": "workstation-1",
+                "agent_type": _AGENT_TYPE,
+            }
+        ],
+        "creating_listener_template": {
+            "listener_template_id": _LISTENER_TEMPLATE_ID,
+            "label": "consortium.listeners.http",
+            "name": "HTTP Listener",
+        },
+    }
+
+
+def _sample_listener_template() -> dict[str, Any]:
+    return {
+        "listener_template_id": _LISTENER_TEMPLATE_ID,
+        "label": "consortium.listeners.http",
+        "name": "HTTP Listener",
+        "description": "Built-in HTTP listener",
+        "version": "1.0.0",
+        "compatible_framework_version": ">=0.1.0a1",
+        "authors": ["Sekiun"],
+        "listener_type": _LISTENER_TYPE,
+        "options": {},
+        "validating_function": None,
+    }
+
+
+def _sample_agent_template() -> dict[str, Any]:
+    return {
+        "agent_template_id": _AGENT_TEMPLATE_ID,
+        "label": "consortium.agents.eula.python",
+        "name": "EULA Python Agent",
+        "description": "Built-in Python agent",
+        "version": "1.0.0",
+        "compatible_framework_version": ">=0.1.0a1",
+        "authors": ["Sekiun"],
+        "agent_type": _AGENT_TYPE,
+        "compatible_listener_types": ["consortium/http"],
+        "options": {},
+        "validating_function": None,
+    }
+
+
+def _sample_generator() -> dict[str, Any]:
+    return {
+        "agent_generator_id": _GENERATOR_ID,
+        "name": "eula-gen-1",
+        "description": "Python payload build",
+        "agent_type": _AGENT_TYPE,
+        "compatible_listener_types": ["consortium/http"],
+        "parameters": {"callback_host": "10.0.0.1"},
+        "status": {"state": "COMPLETED", "error": None},
+        "event_log": _EVENT_LOG,
+        "datetime_created": _NOW,
+        "agent_generator_build_steps": [
+            {
+                "name": "render",
+                "description": "Render template",
+                "datetime_started": _NOW,
+                "datetime_stopped": _NOW,
+                "time_elapsed_in_seconds": 0.2,
+                "status": {"state": "COMPLETED", "error": None},
+            }
+        ],
+        "creating_agent_template": {
+            "agent_template_id": _AGENT_TEMPLATE_ID,
+            "label": "consortium.agents.eula.python",
+            "name": "EULA Python Agent",
+        },
+    }
+
+
+def _sample_payload() -> dict[str, Any]:
+    return {
+        "resource_id": _PAYLOAD_ID,
+        "name": "agent.py",
+        "description": "Generated Python agent",
+        "size": 4096,
+        "exists_on_disk": True,
+        "datetime_created": _NOW,
+        "datetime_modified": _NOW,
+        "md5_checksum": "d41d8cd98f00b204e9800998ecf8427e",
+        "is_directory": False,
+        "data": {
+            "agent_template": {
+                "label": "consortium.agents.eula.python",
+                "name": "EULA Python Agent",
+            },
+            "build_parameters": {"callback_host": "10.0.0.1"},
+            "payload_data": {},
+            "resolved_agent_template": None,
+        },
+    }
+
+
+def _sample_artifact() -> dict[str, Any]:
+    return {
+        "resource_id": _ARTIFACT_ID,
+        "name": "etc-hosts.txt",
+        "description": "Downloaded hosts file",
+        "size": 512,
+        "exists_on_disk": True,
+        "datetime_created": _NOW,
+        "datetime_modified": _NOW,
+        "md5_checksum": "0cc175b9c0f1b6a831c399e269772661",
+        "is_directory": False,
+        "data": {
+            "agent": {
+                "agent_id": _AGENT_ID,
+                "name": "workstation-1",
+                "agent_type": "consortium/eula/python",
+            },
+            "resolved_agent": None,
+        },
+    }
+
+
+def _sample_asset() -> dict[str, Any]:
+    return {
+        "resource_id": _ASSET_ID,
+        "name": "tool.bin",
+        "description": "Helper binary",
+        "size": 1024,
+        "exists_on_disk": True,
+        "datetime_created": _NOW,
+        "datetime_modified": _NOW,
+        "md5_checksum": "92eb5ffee6ae2fec3ad71c777531578f",
+        "is_directory": False,
+        "data": {
+            "user_account": {"username": "admin", "role": "ADMIN"},
+            "resolved_user_account": None,
+        },
+    }
+
+
+class _ReadOnlyConsortiumServer(FakeConsortiumServer):
+    """Fake loopback server implementing every read-only REST endpoint used by tools."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.recorded_queries: dict[str, dict[str, str]] = {}
+
+    def build_app(self) -> web.Application:
+        app = super().build_app()
+        app.router.add_get("/api/agents/{agent_id}", self._agent_by_id)
+        app.router.add_get("/api/tasks/all", self._tasks)
+        app.router.add_get("/api/tasks/{task_id}", self._task_by_id)
+        app.router.add_get("/api/listeners/{listener_id}", self._listener_by_id)
+        app.router.add_get("/api/listener-templates/all", self._listener_templates)
+        app.router.add_get(
+            "/api/listener-templates/{listener_template_id}",
+            self._listener_template_by_id,
+        )
+        app.router.add_get("/api/agent-templates/all", self._agent_templates)
+        app.router.add_get(
+            "/api/agent-templates/{agent_template_id}", self._agent_template_by_id
+        )
+        app.router.add_get("/api/agent-generators/all", self._generators)
+        app.router.add_get(
+            "/api/agent-generators/{agent_generator_id}", self._generator_by_id
+        )
+        app.router.add_get("/api/payloads/all", self._payloads)
+        app.router.add_get("/api/artifacts/all", self._artifacts)
+        app.router.add_get("/api/assets/all", self._assets)
+        return app
+
+    async def _agents(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        return web.json_response([_sample_agent()])
+
+    async def _agent_by_id(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        if request.match_info["agent_id"] != _AGENT_ID:
+            return web.json_response(
+                {
+                    "error": {
+                        "code": "AGENT_NOT_FOUND_ERROR",
+                        "message": "Agent not found.",
+                        "detail": None,
+                    }
+                },
+                status=404,
+            )
+        return web.json_response(_sample_agent())
+
+    async def _tasks(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        self.recorded_queries["tasks"] = dict(request.query)
+        return web.json_response([_sample_task()])
+
+    async def _task_by_id(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        self.recorded_queries["task"] = dict(request.query)
+        return web.json_response(_sample_task())
+
+    async def _listeners(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        return web.json_response([_sample_listener()])
+
+    async def _listener_by_id(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        self.recorded_queries["listener"] = dict(request.query)
+        return web.json_response(_sample_listener())
+
+    async def _listener_templates(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        return web.json_response([_sample_listener_template()])
+
+    async def _listener_template_by_id(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        return web.json_response(_sample_listener_template())
+
+    async def _agent_templates(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        return web.json_response([_sample_agent_template()])
+
+    async def _agent_template_by_id(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        return web.json_response(_sample_agent_template())
+
+    async def _generators(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        return web.json_response([_sample_generator()])
+
+    async def _generator_by_id(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        self.recorded_queries["generator"] = dict(request.query)
+        return web.json_response(_sample_generator())
+
+    async def _payloads(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        return web.json_response([_sample_payload()])
+
+    async def _artifacts(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        return web.json_response([_sample_artifact()])
+
+    async def _assets(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        return web.json_response([_sample_asset()])
+
+
+@contextlib.asynccontextmanager
+async def _connected(server: ServerConfig) -> AsyncGenerator[Servers]:
+    """Servers with this one connected, named `lab`."""
+    servers = Servers(configs={"lab": server})
+    servers.open(name="lab")
+    try:
+        yield servers
+    finally:
+        assert await servers.close() == []
+
+
+async def test_every_read_only_tool_is_tagged_safe() -> None:
+    fake = _ReadOnlyConsortiumServer()
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            tools = build_consortium_tools(servers=servers)
+            policy = tool_policy(tools)
+            reading = [tool for tool in tools if tool.name != "connect_server"]
+            assert len(reading) == 18
+            for tool_obj in reading:
+                assert policy.classify(tool_obj.name, {}).risk is Risk.SAFE
+
+
+async def test_read_only_tools_return_expected_summaries_and_details() -> None:
+    fake = _ReadOnlyConsortiumServer()
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+
+            info = json.loads(
+                await by_name["get_server_info"].ainvoke({"server": "lab"})
+            )
+            assert info["release"]["version"] == "0.1.0a1"
+            assert info["user"]["username"] == "admin"
+            assert info["user"]["role"] == "ADMIN"
+
+            agents = json.loads(await by_name["list_agents"].ainvoke({"server": "lab"}))
+            assert len(agents) == 1
+            assert agents[0]["agent_id"] == _AGENT_ID
+            assert agents[0]["agent_type"] == "consortium/eula/python"
+            assert "agent_data" not in agents[0]
+
+            agent = json.loads(
+                await by_name["get_agent"].ainvoke(
+                    {"server": "lab", "agent_id": _AGENT_ID}
+                )
+            )
+            assert agent["agent_id"] == _AGENT_ID
+            assert agent["agent_data"] == {"beacon_interval": 5}
+            assert "shell" in agent["agent_type"]["agent_capabilities"]
+
+            tasks = json.loads(
+                await by_name["list_agent_tasks"].ainvoke(
+                    {"server": "lab", "agent_id": _AGENT_ID, "status": "SUCCEEDED"}
+                )
+            )
+            assert fake.recorded_queries["tasks"] == {
+                "agent_id": _AGENT_ID,
+                "status": "SUCCEEDED",
+            }
+            assert tasks[0]["task_id"] == _TASK_ID
+            assert tasks[0]["event_log_entries_count"] == 2
+            assert "event_log" not in tasks[0]
+
+            task = json.loads(
+                await by_name["get_task"].ainvoke(
+                    {"server": "lab", "task_id": _TASK_ID, "limit": 5, "offset": 1}
+                )
+            )
+            assert fake.recorded_queries["task"] == {"limit": "5", "offset": "1"}
+            assert len(task["event_log"]["entries"]) == 2
+
+            listeners = json.loads(
+                await by_name["list_listeners"].ainvoke({"server": "lab"})
+            )
+            assert listeners[0]["listener_id"] == _LISTENER_ID
+            assert listeners[0]["connected_agents_count"] == 1
+            assert "parameters" not in listeners[0]
+
+            listener = json.loads(
+                await by_name["get_listener"].ainvoke(
+                    {
+                        "server": "lab",
+                        "listener_id": _LISTENER_ID,
+                        "limit": 10,
+                        "offset": 0,
+                    }
+                )
+            )
+            assert fake.recorded_queries["listener"] == {"limit": "10", "offset": "0"}
+            assert listener["parameters"]["local_port"] == 8080
+
+            l_templates = json.loads(
+                await by_name["list_listener_templates"].ainvoke({"server": "lab"})
+            )
+            assert l_templates[0]["listener_template_id"] == _LISTENER_TEMPLATE_ID
+            assert "options" not in l_templates[0]
+
+            l_template = json.loads(
+                await by_name["get_listener_template"].ainvoke(
+                    {"server": "lab", "listener_template_id": _LISTENER_TEMPLATE_ID}
+                )
+            )
+            assert l_template["label"] == "consortium.listeners.http"
+            assert "options" in l_template
+
+            a_templates = json.loads(
+                await by_name["list_agent_templates"].ainvoke({"server": "lab"})
+            )
+            assert a_templates[0]["agent_template_id"] == _AGENT_TEMPLATE_ID
+            assert a_templates[0]["compatible_listener_types"] == ["consortium/http"]
+
+            a_template = json.loads(
+                await by_name["get_agent_template"].ainvoke(
+                    {"server": "lab", "agent_template_id": _AGENT_TEMPLATE_ID}
+                )
+            )
+            assert "shell" in a_template["agent_type"]["agent_capabilities"]
+
+            generators = json.loads(
+                await by_name["list_generators"].ainvoke({"server": "lab"})
+            )
+            assert generators[0]["agent_generator_id"] == _GENERATOR_ID
+            assert "agent_generator_build_steps" not in generators[0]
+
+            generator = json.loads(
+                await by_name["get_generator"].ainvoke(
+                    {
+                        "server": "lab",
+                        "agent_generator_id": _GENERATOR_ID,
+                        "limit": 3,
+                        "offset": 0,
+                    }
+                )
+            )
+            assert fake.recorded_queries["generator"] == {"limit": "3", "offset": "0"}
+            assert generator["agent_generator_build_steps"][0]["name"] == "render"
+
+            payloads = json.loads(
+                await by_name["list_payloads"].ainvoke({"server": "lab"})
+            )
+            assert payloads[0]["resource_id"] == _PAYLOAD_ID
+            assert payloads[0]["agent_template"]["name"] == "EULA Python Agent"
+
+            artifacts = json.loads(
+                await by_name["list_artifacts"].ainvoke({"server": "lab"})
+            )
+            assert artifacts[0]["resource_id"] == _ARTIFACT_ID
+            assert artifacts[0]["agent"]["agent_id"] == _AGENT_ID
+
+            assets = json.loads(await by_name["list_assets"].ainvoke({"server": "lab"}))
+            assert assets[0]["resource_id"] == _ASSET_ID
+            assert assets[0]["user_account"]["username"] == "admin"
+
+            # Every call reused the same ServerSession login.
+            assert len(fake.logins) == 1
+
+
+async def test_engine_runs_read_only_tools_and_respects_permission_modes() -> None:
+    fake = _ReadOnlyConsortiumServer()
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            # Default ask_risky runs safe read-only tools without prompting.
+            model = ScriptedModel.replying(
+                tool_calls(
+                    ("get_server_info", {"server": "lab"}),
+                    ("list_agents", {"server": "lab"}),
+                ),
+                "Found workstation-1.",
+            )
+            with (
+                patch(
+                    "consortium.harness.engine.load_config",
+                    return_value=harness_config(),
+                ),
+                patch("consortium.harness.engine.load_model", return_value=model),
+            ):
+                engine = Engine(config_path="config.yaml", servers=servers)
+
+            asked: list[ReviewItem] = []
+
+            async def reviewer(item: ReviewItem) -> Approve:
+                asked.append(item)
+                return Approve()
+
+            reply = await engine.arun("What agents are connected?", reviewer=reviewer)
+            assert reply == "Found workstation-1."
+            assert asked == []
+            assert len(fake.logins) == 1
+
+            # In ask_all mode, even SAFE read-only tools pause for review.
+            ask_all_model = ScriptedModel.replying(
+                tool_call("list_listeners", {"server": "lab"}), "One listener."
+            )
+            with (
+                patch(
+                    "consortium.harness.engine.load_config",
+                    return_value=harness_config(),
+                ),
+                patch(
+                    "consortium.harness.engine.load_model", return_value=ask_all_model
+                ),
+            ):
+                ask_all_engine = Engine(
+                    config_path="config.yaml",
+                    permissions=Permissions(Mode.ASK_ALL),
+                    servers=servers,
+                )
+
+            assert (
+                await ask_all_engine.arun("List listeners.", reviewer=reviewer)
+                == "One listener."
+            )
+            assert [item.tool for item in asked] == ["list_listeners"]
+
+
+async def test_engine_without_server_session_loads_no_tools() -> None:
+    model = ScriptedModel.replying("Hello.")
+    with (
+        patch("consortium.harness.engine.load_config", return_value=harness_config()),
+        patch("consortium.harness.engine.load_model", return_value=model),
+    ):
+        engine = Engine(config_path="config.yaml", servers=None)
+    assert engine.tools == []
+
+
+async def test_api_operation_error_returns_structured_json_without_crashing() -> None:
+    fake = _ReadOnlyConsortiumServer()
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            model = ScriptedModel.replying(
+                tool_call("get_agent", {"server": "lab", "agent_id": "missing-id"}),
+                "That agent does not exist.",
+            )
+            with (
+                patch(
+                    "consortium.harness.engine.load_config",
+                    return_value=harness_config(),
+                ),
+                patch("consortium.harness.engine.load_model", return_value=model),
+            ):
+                engine = Engine(config_path="config.yaml", servers=servers)
+
+            async def approve(item: ReviewItem) -> Approve:
+                return Approve()
+
+            reply = await engine.arun("Inspect missing-id.", reviewer=approve)
+            assert reply == "That agent does not exist."
+            tool_messages = [m for m in engine.history if m.type == "tool"]
+            payload = json.loads(tool_messages[0].text)
+            assert payload["error"]["status_code"] == 404
+            assert payload["error"]["code"] == "AGENT_NOT_FOUND_ERROR"
+
+
+async def test_transport_and_auth_errors_never_leak_password() -> None:
+    fake = _ReadOnlyConsortiumServer()
+    async with running_server(fake=fake, password="super-secret-password") as server:
+        async with _connected(server=server) as servers:
+            list_agents = {t.name: t for t in build_consortium_tools(servers=servers)}[
+                "list_agents"
+            ]
+            raw = await list_agents.ainvoke({"server": "lab"})
+            assert "super-secret-password" not in raw
+            assert "error" in json.loads(raw)
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    unreachable = ServerConfig(
+        remote_host="127.0.0.1",
+        remote_port=sock.getsockname()[1],
+        username="admin",
+        password=SecretStr("unreachable-secret"),
+    )
+    try:
+        async with _connected(server=unreachable) as servers:
+            list_agents = {t.name: t for t in build_consortium_tools(servers=servers)}[
+                "list_agents"
+            ]
+            raw = await list_agents.ainvoke({"server": "lab"})
+            assert "unreachable-secret" not in raw
+            assert "error" in json.loads(raw)
+    finally:
+        sock.close()
+
+
+def test_cli_one_shot_prompt_uses_server_tools_and_logs_out(
+    tmp_path: Path, capsys
+) -> None:
+    import asyncio
+
+    fake = _ReadOnlyConsortiumServer()
+    model = ScriptedModel.replying(
+        tool_call("list_agents", {"server": "lab"}),
+        "Connected: workstation-1.",
+    )
+
+    async def _run_with_server() -> int:
+        async with running_server(fake=fake) as server:
+            config_file = tmp_path / "harness.yaml"
+            config_file.write_text(
+                "llm:\n"
+                "  provider: ollama\n"
+                "  model: fake\n"
+                "servers:\n"
+                "  lab:\n"
+                f"    remote_host: {server.remote_host}\n"
+                f"    remote_port: {server.remote_port}\n"
+                f"    username: {server.username}\n"
+                f"    password: {server.password.get_secret_value()}\n"
+                "permissions:\n"
+                "  audit_log: null\n",
+                encoding="utf-8",
+            )
+            # Run the CLI entry point in a worker thread so asyncio.run() inside
+            # _run_once gets its own event loop while the loopback server runs here.
+            with patch("consortium.harness.engine.load_model", return_value=model):
+                return await asyncio.to_thread(
+                    run,
+                    argv=["harness", "-c", str(config_file), "-p", "List agents."],
+                )
+
+    exit_code = asyncio.run(_run_with_server())
+    assert exit_code == EXIT_OK
+    assert capsys.readouterr().out == "Connected: workstation-1.\n"
+    assert len(fake.logins) == 1
+    assert len(fake.logouts) == 1

@@ -2,9 +2,11 @@
 
 Output scrolls in the terminal as usual. The prompt sits at the bottom, below a rule,
 with a status bar under it that shows the model loading, the loaded model, or why no
-model is loaded, and the permission mode. Lines starting with ``/`` are commands,
+model is loaded, the connected servers, and the permission mode. Lines starting with ``/`` are commands,
 completed as they are typed; anything else goes to the model. A tool call that needs
-approval is shown with its risk, and the prompt asks what to do with it. Until the first line is entered, the Consortium
+approval is shown with its risk, and the prompt asks what to do with it. While the model
+works, a spinner below the output says so, with how long it has taken. Until the first
+line is entered, the Consortium
 banner sits above the prompt over its twinkling starfield, and fills in the server
 details as they load; it then stays in the scrollback as last drawn.
 """
@@ -22,9 +24,12 @@ from pathlib import Path
 from types import FrameType
 from typing import Any, Protocol
 
-from loguru import logger
 from prompt_toolkit import PromptSession, print_formatted_text
-from prompt_toolkit.application import get_app_or_none, run_in_terminal
+from prompt_toolkit.application import (
+    get_app_or_none,
+    get_app_session,
+    run_in_terminal,
+)
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
 from prompt_toolkit.filters import Condition
@@ -38,12 +43,19 @@ from prompt_toolkit.layout import (
 )
 from prompt_toolkit.patch_stdout import patch_stdout
 from prompt_toolkit.styles import Style, merge_styles
+from pydantic import SecretStr
 
+from consortium.api.exceptions import ConsortiumAPIError, RestAPIOperationError
 from consortium.harness import banner
+from consortium.harness.arguments_view import escape_unprintable, format_arguments
 from consortium.harness.banner import ServerDetails, fetch_server_details
 from consortium.harness.config import ServerConfig, load_config
 from consortium.harness.engine import Engine
-from consortium.harness.exceptions import HarnessError
+from consortium.harness.exceptions import (
+    HarnessError,
+    ServerNotConnectedError,
+    ServerRequestError,
+)
 from consortium.harness.permissions.policy import Decision, Mode, Permissions
 from consortium.harness.permissions.review import (
     Approve,
@@ -53,10 +65,11 @@ from consortium.harness.permissions.review import (
     Reviewer,
     ReviewItem,
 )
-from consortium.harness.server_version import fetch_server_version
+from consortium.harness.reply_view import format_reply
+from consortium.harness.servers import Servers, parse_address
+from consortium.harness.session import ServerSession
 from consortium.harness.terminal import TerminalSupport, detect_terminal
-
-_SPINNER_FRAMES_PER_SECOND = 10
+from consortium.harness.working import WorkingIndicator, spinner_frame
 
 _REVIEW_QUESTION = "[a]pprove, approve for the [s]ession, [e]dit or [r]eject? "
 _BYPASS_WARNING = (
@@ -68,24 +81,29 @@ _BYPASS_WARNING = (
 # twinkle smoothly while it shows, then only as often as the status bar needs.
 _BANNER_REFRESH_SECONDS = 1 / banner.FRAMES_PER_SECOND
 _REFRESH_SECONDS = 0.1
+# How long /servers waits for each server to answer.
+_SERVER_CHECK_TIMEOUT_SECONDS = 10
 
 _STYLE = Style.from_dict(
     {
-        "rule": "#555555",
+        "rule": "ansibrightblack",
         "prompt": "bold",
         "bottom-toolbar": "noreverse bg:default",
-        "status.loading": "#d7af00",
-        "status.ready": "#5faf5f",
-        "status.error": "#ff5f5f",
-        "status.hint": "#808080",
-        "hint": "#808080",
-        "marker": "#5faf5f",
-        "error": "#ff5f5f",
+        "status.loading": "ansiyellow",
+        "status.ready": "ansigreen",
+        "status.error": "ansired",
+        "status.hint": "ansibrightblack",
+        "hint": "ansibrightblack",
+        "marker": "ansigreen",
+        "error": "ansired",
         "command": "bold",
-        "warning": "#d7af00",
-        "risk.safe": "#5faf5f",
-        "risk.risky": "#d7af00",
-        "risk.forbidden": "bold #ff5f5f",
+        "warning": "ansiyellow",
+        "argument": "ansicyan",
+        "risk.safe": "ansigreen",
+        "risk.risky": "ansiyellow",
+        "risk.forbidden": "bold ansired",
+        "working": "ansiyellow",
+        "working.hint": "ansibrightblack",
     }
 )
 
@@ -134,13 +152,9 @@ class HarnessUI:
     def __init__(
         self,
         config_path: str | Path,
-        *,
-        engine_factory: Callable[[Path, Permissions], Model] = Engine,
-        version_fetcher: Callable[[ServerConfig], Awaitable[str]] = (
-            fetch_server_version
-        ),
+        engine_factory: Callable[[Path, Permissions, Servers], Model] = Engine,
         details_fetcher: Callable[
-            [ServerConfig | None], Awaitable[ServerDetails | None]
+            [ServerSession], Awaitable[ServerDetails | None]
         ] = fetch_server_details,
         terminal: TerminalSupport | None = None,
         permissions: Permissions | None = None,
@@ -150,12 +164,14 @@ class HarnessUI:
         # Without permissions from the caller, the config file sets the mode.
         self._mode_from_config = permissions is None
         self._engine_factory = engine_factory
-        self._version_fetcher = version_fetcher
         self._details_fetcher = details_fetcher
 
         # Detected now, before the UI takes over stdout.
         self._terminal = detect_terminal() if terminal is None else terminal
         self._symbols = self._terminal.symbols
+        self._working = WorkingIndicator(
+            self._symbols, _STYLE, self._terminal.colour_depth()
+        )
         # The banner is shown above the first prompt only.
         self._banner_live = True
         self._sky = banner.Sky(random.Random(), self._terminal)
@@ -165,7 +181,7 @@ class HarnessUI:
 
         self._config_loaded = False
         self._loading: asyncio.Task[None] | None = None
-        self._server: ServerConfig | None = None
+        self._servers = Servers(configs={})
         self._model_label = "model"
         self._engine: Model | None = None
         self._model_error: str | None = None
@@ -180,9 +196,19 @@ class HarnessUI:
         self.completer = SlashCommandCompleter(lambda: self._commands.values())
         self.register_command("/help", "Show the commands.", self._help_command)
         self.register_command(
-            "/version",
-            "Print the Consortium server's version (through LangGraph).",
-            self._version_command,
+            "/servers",
+            "Show the Consortium servers, and which are connected.",
+            self._servers_command,
+        )
+        self.register_command(
+            "/connect",
+            "Connect to a server: its name, or user@host:port.",
+            self._connect_command,
+        )
+        self.register_command(
+            "/disconnect",
+            "Disconnect from a server, by its name.",
+            self._disconnect_command,
         )
         self.register_command(
             "/clear",
@@ -209,13 +235,13 @@ class HarnessUI:
         self._commands[name] = SlashCommand(name, description, handler)
 
     async def run(self) -> None:
-        # The REST transport logs every request; that would write over the UI.
-        logger.disable("consortium.api")
+        self._load_config()
         try:
-            self._load_config()
+            if self._servers.configs:
+                session = self._servers.open(name=next(iter(self._servers.configs)))
+                self._details = asyncio.ensure_future(self._details_fetcher(session))
             if self._config_loaded:
                 self._loading = asyncio.create_task(self._load_model())
-            self._details = asyncio.ensure_future(self._details_fetcher(self._server))
             await self._read_lines()
         finally:
             tasks = [
@@ -223,13 +249,11 @@ class HarnessUI:
             ]
             for task in tasks:
                 task.cancel()
-            # Settled before the REST transport logs again, so a request still
-            # winding down does not write over the terminal. Logging comes back even
-            # if this wait is itself interrupted.
-            try:
-                await asyncio.gather(*tasks, return_exceptions=True)
-            finally:
-                logger.enable("consortium.api")
+            # Settled before the session logs out, so no request is still in flight
+            # during teardown.
+            await asyncio.gather(*tasks, return_exceptions=True)
+            for problem in await self._servers.close():
+                self._error(problem)
 
     async def _read_lines(self) -> None:
         session: PromptSession[str] = PromptSession(
@@ -346,8 +370,11 @@ class HarnessUI:
         try:
             with _ctrl_c_cancels(handling):
                 await asyncio.wait([handling])
-        except asyncio.CancelledError:
+        except asyncio.CancelledError as exc:
             handling.cancel()
+            results = await asyncio.gather(handling, return_exceptions=True)
+            if results and isinstance(results[0], Exception):
+                exc.add_note(f"Active command cleanup also failed: {results[0]}")
             raise
         if handling.cancelled():
             self._print([("class:hint", "Interrupted.")])
@@ -384,13 +411,16 @@ class HarnessUI:
         self._config_loaded = True
         if self._mode_from_config:
             self._permissions.mode = config.permissions.mode
-        self._server = config.server
+        self._servers = Servers(configs=config.servers)
         self._model_label = f"{config.llm.provider}:{config.llm.model}"
 
     async def _load_model(self) -> None:
         try:
             self._engine = await _in_daemon_thread(
-                self._engine_factory, self._config_path, self._permissions
+                self._engine_factory,
+                self._config_path,
+                self._permissions,
+                self._servers,
             )
         except HarnessError as exc:
             self._model_error = str(exc)
@@ -411,23 +441,17 @@ class HarnessUI:
 
     async def _ask_model(self, prompt: str) -> None:
         if self._loading is not None and not self._loading.done():
-            self._print(
-                [
-                    (
-                        "class:hint",
-                        f"Waiting for the model to load{self._symbols.ellipsis}",
-                    )
-                ]
-            )
             self._prompt_waiting_for_model = True
             try:
-                await asyncio.shield(self._loading)
+                with self._working.shown("Waiting for the model to load"):
+                    await asyncio.shield(self._loading)
             finally:
                 self._prompt_waiting_for_model = False
         if self._engine is None:
             self._report_model_error()
             return
-        reply = await self._engine.arun(prompt, self._review)
+        with self._working.shown("Thinking"):
+            reply = await self._engine.arun(prompt, self._review)
         if self._engine.summarized:
             self._print(
                 [
@@ -438,7 +462,17 @@ class HarnessUI:
                     )
                 ]
             )
-        self._print([("class:marker", f"{self._symbols.bullet} "), ("", reply)])
+        self._print(
+            [
+                ("class:marker", f"{self._symbols.bullet} "),
+                *format_reply(
+                    reply=reply,
+                    terminal=self._terminal,
+                    columns=get_app_session().output.get_size().columns,
+                    indent="  ",
+                ),
+            ]
+        )
 
     async def _exit_command(self, arguments: str) -> bool:
         self._quitting = True
@@ -447,6 +481,11 @@ class HarnessUI:
     # Asks what to do with a tool call the model wants to make. Ctrl-C or Ctrl-D here
     # interrupts the whole turn, as Ctrl-C does while the model answers.
     async def _review(self, item: ReviewItem) -> ReviewDecision:
+        # The question has a prompt of its own, which the indicator would draw over.
+        with self._working.paused():
+            return await self._ask_review(item)
+
+    async def _ask_review(self, item: ReviewItem) -> ReviewDecision:
         risk = item.classification.risk
         self._print(
             [
@@ -456,8 +495,20 @@ class HarnessUI:
                 (f"class:risk.{risk.value}", risk.value),
             ]
         )
-        self._print([("class:hint", f"  {item.classification.reason}")])
-        self._print([("", f"  {_format_args(item.args)}")])
+        self._print(
+            [("class:hint", f"  {escape_unprintable(item.classification.reason)}")]
+        )
+        self._print(
+            [
+                ("", "\n"),
+                *format_arguments(
+                    args=item.args,
+                    columns=get_app_session().output.get_size().columns,
+                    gutter=self._symbols.gutter,
+                ),
+                ("", "\n"),
+            ]
+        )
         while True:
             answer = (await self._ask(_REVIEW_QUESTION)).strip().lower()
             if answer in ("a", "approve", "y", "yes"):
@@ -487,23 +538,28 @@ class HarnessUI:
             self._error("The arguments must be a JSON object.")
             return None
         verdict = item.recheck(args)
+        reason = escape_unprintable(verdict.classification.reason)
         if verdict.decision is Decision.DENY:
-            self._error(f"Still refused: {verdict.classification.reason}")
+            self._error(f"Still refused: {reason}")
             return None
         risk = verdict.classification.risk
         self._print(
             [
                 ("class:hint", "  Edited call: "),
                 (f"class:risk.{risk.value}", risk.value),
-                ("class:hint", f". {verdict.classification.reason}"),
+                ("class:hint", f". {reason}"),
             ]
         )
         return Edit(args)
 
-    async def _ask(self, message: str, default: str = "") -> str:
+    async def _ask(
+        self, message: str, default: str = "", is_password: bool = False
+    ) -> str:
         session: PromptSession[str] = PromptSession()
         try:
-            return await session.prompt_async(message, default=default)
+            return await session.prompt_async(
+                message, default=default, is_password=is_password
+            )
         except KeyboardInterrupt, EOFError:
             raise asyncio.CancelledError from None
 
@@ -534,23 +590,78 @@ class HarnessUI:
         self._print([("class:hint", "Conversation cleared.")])
         return True
 
-    async def _version_command(self, arguments: str) -> bool:
-        if self._server is None:
-            if not self._config_loaded:
-                self._error("No server configured: the harness config is not loaded.")
-            else:
-                self._error(
-                    "No server configured. Add a 'server' section to the harness "
-                    "config."
-                )
+    async def _servers_command(self, arguments: str) -> bool:
+        configs = self._servers.configs
+        if not configs:
+            self._print(
+                [
+                    (
+                        "class:hint",
+                        "No servers. Add them under 'servers' in the harness config, "
+                        "or use /connect user@host:port.",
+                    )
+                ]
+            )
             return True
-        version = await self._version_fetcher(self._server)
-        self._print(
-            [
-                ("class:marker", f"{self._symbols.bullet} "),
-                ("", f"Server version {version}"),
-            ]
+        states = await asyncio.gather(*(self._server_state(name) for name in configs))
+        width = max(len(name) for name in configs)
+        for (name, config), state in zip(configs.items(), states, strict=True):
+            address = f"{config.username}@{config.remote_host}:{config.remote_port}"
+            self._print(
+                [("class:command", name.ljust(width + 2)), ("", f"{address}  "), state]
+            )
+        return True
+
+    # Asks a connected server for its version, which also shows that it still answers.
+    async def _server_state(self, name: str) -> tuple[str, str]:
+        try:
+            async with asyncio.timeout(_SERVER_CHECK_TIMEOUT_SECONDS):
+                async with self._servers.session(name=name).rest_api() as rest_api:
+                    release = await rest_api.get_server_release()
+        except ServerNotConnectedError:
+            return ("class:hint", "not connected")
+        except TimeoutError:
+            return ("class:error", "not answering")
+        except RestAPIOperationError as exc:
+            return ("class:error", f"answered with an error: {exc}")
+        except ServerRequestError as exc:
+            return ("class:error", str(exc))
+        except ConsortiumAPIError as exc:
+            return ("class:error", f"not answering: {exc}")
+        return (
+            "class:marker",
+            f"connected, v{release.version} ({release.codename})",
         )
+
+    async def _connect_command(self, arguments: str) -> bool:
+        if "@" in arguments:
+            username, host, port = parse_address(address=arguments)
+            password = await self._ask(
+                f"Password for {username}@{host}:{port}: ", is_password=True
+            )
+            name = await self._servers.add(
+                config=ServerConfig(
+                    remote_host=host,
+                    remote_port=port,
+                    username=username,
+                    password=SecretStr(password),
+                ),
+            )
+        elif arguments:
+            name = arguments
+            await self._servers.connect(name=name)
+        else:
+            self._error("Which server? Use /connect with a name or user@host:port.")
+            return True
+        self._print([("class:hint", f"Connected to {name}.")])
+        return True
+
+    async def _disconnect_command(self, arguments: str) -> bool:
+        if not arguments:
+            self._error("Which server? Use /disconnect with a name.")
+            return True
+        await self._servers.disconnect(name=arguments)
+        self._print([("class:hint", f"Disconnected from {arguments}.")])
         return True
 
     async def _help_command(self, arguments: str) -> bool:
@@ -603,21 +714,23 @@ class HarnessUI:
         return [
             *status,
             ("class:status.hint", separator),
+            ("class:status.hint", ", ".join(self._servers.connected) or "no server"),
+            ("class:status.hint", separator),
             permissions,
             ("class:status.hint", f"{separator}/help{separator}Ctrl-D to quit"),
         ]
 
-    # The spinner follows the clock, so it turns at one speed however often the UI
-    # redraws.
     def _spinner_frame(self) -> str:
-        frames = self._symbols.spinner
-        return frames[int(time.monotonic() * _SPINNER_FRAMES_PER_SECOND) % len(frames)]
+        return spinner_frame(self._symbols.spinner, time.monotonic())
 
     def _error(self, message: str) -> None:
         self._print([("class:error", message)])
 
-    # Prints above the prompt when it is showing, and plainly otherwise.
+    # Prints above the prompt when it is showing, and plainly otherwise, in place of the
+    # working indicator, which comes back below it.
     def _print(self, fragments: StyleAndTextTuples) -> None:
+        self._working.clear()
+
         def write() -> None:
             print_formatted_text(FormattedText(fragments), style=_STYLE)
 
@@ -693,7 +806,3 @@ async def _in_daemon_thread[T](function: Callable[..., T], *arguments: object) -
 
 def _first_line(text: str) -> str:
     return text.splitlines()[0] if text else text
-
-
-def _format_args(args: object) -> str:
-    return json.dumps(args, default=str, ensure_ascii=False)

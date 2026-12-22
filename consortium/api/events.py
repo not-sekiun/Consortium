@@ -96,8 +96,9 @@ class WebsocketsEventsAPI:
     Events are delivered to subscribed handlers (`EventHandler`): coroutine
     functions that receive an `EventMessageModel`. Handlers run one at a time,
     in the order events arrived, so a slow handler delays every event behind
-    it. An exception raised by a handler is logged and stored in
-    `callback_error` and does not stop delivery.
+    it. An exception raised by a handler is stored in `callback_error` (and
+    logged when `consortium.api` logging is enabled) and does not stop
+    delivery.
 
     Args:
         remote_host: Host of the server. Defaults to `rest_api.remote_host`.

@@ -72,7 +72,9 @@ def test_extension_types_can_be_disabled_by_name_or_all_at_once(
     assert set(config.disabled_extension_types) == expected
 
 
-@pytest.mark.parametrize("value", [["plugins"], "plugin", None])
+@pytest.mark.parametrize(
+    "value", [["plugins"], ["all", "plugins"], [13, "all"], "plugin", None]
+)
 def test_an_unknown_extension_type_cannot_be_disabled(server_config_data, value):
     with pytest.raises(ValidationError) as exc_info:
         ServerConfigModel(**server_config_data, disabled_extension_types=value)
