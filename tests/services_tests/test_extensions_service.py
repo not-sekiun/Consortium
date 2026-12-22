@@ -254,6 +254,29 @@ async def test_an_extension_loads_after_the_extension_of_another_kind_it_depends
         assert dependent.agent_type is base.agent_type
 
 
+@pytest.mark.parametrize("ignore_enabled", [False, True])
+async def test_extensions_of_a_disabled_type_are_not_even_imported(env, ignore_enabled):
+    directory = write(env, "plugin", "plugin", PLUGIN)
+    imported = directory / "imported"
+    with (directory / "plugin.py").open("a", encoding="utf-8") as module:
+        module.write(f"\nopen({str(imported)!r}, 'w').close()\n")
+    write(env, "needs_plugin", "event-hook", HOOK, dependencies={PLUGIN})
+    write(env, "listener", "listener", LISTENER)
+
+    await env.service.load_framework_extensions(
+        ignore_enabled=ignore_enabled, disabled_types=["plugin"]
+    )
+
+    # The hook is left out too, since what it depends on is missing.
+    assert labels(env) == [LISTENER]
+    assert not imported.exists()
+
+    # Only loading at startup is affected: it can still be loaded by itself.
+    await env.service.load_extension_from_directory(directory)
+    assert imported.exists()
+    assert PLUGIN in labels(env)
+
+
 async def test_extensions_in_a_cycle_and_their_dependents_are_skipped_and_the_rest_load(
     env,
 ):
