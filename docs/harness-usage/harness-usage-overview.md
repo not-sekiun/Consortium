@@ -166,9 +166,10 @@ Some limits keep the rules from weakening the checks by accident:
   reported instead of being ignored.
 
 When a call needs approval, the UI shows it with its risk and all of its arguments, and
-asks you to **approve** it, approve it for the rest of the **session**, **edit** its arguments (the edit is
-checked again, and a forbidden edit is refused) or **reject** it with a reason for the
-model. In one-shot mode (`--prompt`) nobody can approve, so such a call is rejected.
+asks you to **approve** it, approve it for the rest of the **session**, **edit** its
+arguments (the edit is checked again, and a forbidden edit is refused) or **reject** it
+with a reason for the model. In one-shot mode (`--prompt`) nobody can approve, so such a
+call is rejected.
 
 #### Audit log
 
@@ -312,6 +313,11 @@ When launched without `--prompt`, the harness opens an interactive `prompt_toolk
 | `/clear`   | Forget the conversation and start a new one.                                             |
 | `/permissions [mode]` | Show the permission mode, or set it to `allow_all`, `ask_risky` or `ask_all`. |
 | `/exit`    | Quit the harness (`Ctrl+D` also quits).                                                  |
+
+### Replies
+
+The model's replies are rendered as Markdown. In a terminal without Unicode they are shown
+as the model wrote them, and `--prompt` always prints them that way.
 
 ### Terminal adaptation
 

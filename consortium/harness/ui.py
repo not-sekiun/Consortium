@@ -61,6 +61,7 @@ from consortium.harness.permissions.review import (
     Reviewer,
     ReviewItem,
 )
+from consortium.harness.reply_view import format_reply
 from consortium.harness.server_version import fetch_server_version
 from consortium.harness.session import ServerSession
 from consortium.harness.terminal import TerminalSupport, detect_terminal
@@ -474,7 +475,17 @@ class HarnessUI:
                     )
                 ]
             )
-        self._print([("class:marker", f"{self._symbols.bullet} "), ("", reply)])
+        self._print(
+            [
+                ("class:marker", f"{self._symbols.bullet} "),
+                *format_reply(
+                    reply=reply,
+                    terminal=self._terminal,
+                    columns=get_app_session().output.get_size().columns,
+                    indent="  ",
+                ),
+            ]
+        )
 
     async def _exit_command(self, arguments: str) -> bool:
         self._quitting = True
