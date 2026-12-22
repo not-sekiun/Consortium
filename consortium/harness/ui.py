@@ -26,7 +26,11 @@ from typing import Any, Protocol
 
 from loguru import logger
 from prompt_toolkit import PromptSession, print_formatted_text
-from prompt_toolkit.application import get_app_or_none, run_in_terminal
+from prompt_toolkit.application import (
+    get_app_or_none,
+    get_app_session,
+    run_in_terminal,
+)
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
 from prompt_toolkit.filters import Condition
@@ -43,6 +47,7 @@ from prompt_toolkit.styles import Style, merge_styles
 
 from consortium.api.exceptions import ConsortiumAPIError
 from consortium.harness import banner
+from consortium.harness.arguments_view import format_arguments
 from consortium.harness.banner import ServerDetails, fetch_server_details
 from consortium.harness.config import ServerConfig, load_config
 from consortium.harness.engine import Engine
@@ -88,6 +93,7 @@ _STYLE = Style.from_dict(
         "error": "ansired",
         "command": "bold",
         "warning": "ansiyellow",
+        "argument": "ansicyan",
         "risk.safe": "ansigreen",
         "risk.risky": "ansiyellow",
         "risk.forbidden": "bold ansired",
@@ -492,7 +498,17 @@ class HarnessUI:
             ]
         )
         self._print([("class:hint", f"  {item.classification.reason}")])
-        self._print([("", f"  {_format_args(item.args)}")])
+        self._print(
+            [
+                ("", "\n"),
+                *format_arguments(
+                    args=item.args,
+                    columns=get_app_session().output.get_size().columns,
+                    gutter=self._symbols.gutter,
+                ),
+                ("", "\n"),
+            ]
+        )
         while True:
             answer = (await self._ask(_REVIEW_QUESTION)).strip().lower()
             if answer in ("a", "approve", "y", "yes"):
@@ -728,7 +744,3 @@ async def _in_daemon_thread[T](function: Callable[..., T], *arguments: object) -
 
 def _first_line(text: str) -> str:
     return text.splitlines()[0] if text else text
-
-
-def _format_args(args: object) -> str:
-    return json.dumps(args, default=str, ensure_ascii=False)
