@@ -6,6 +6,13 @@ import pytest
 from consortium.api.models.enums import EventType
 from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
     AgentCreationParameterTypeError,
+    AgentTypeResolutionError,
+)
+from consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions import (
+    AgentHandlerNotFoundError,
+)
+from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
+    ResourceNotFoundError,
 )
 from consortium.server.services.agents_service import AgentsService
 from tests.services_tests.conftest import RecordingEventsService, flush_background_tasks
@@ -42,6 +49,42 @@ async def test_the_checked_in_event_describes_this_check_in():
     [event] = events.events_of_type(EventType.AGENT_CHECKED_IN)
     assert event.data == agent.to_json()
     assert event.data["datetime_last_checked_in"] != before
+
+
+# An agent that cannot be tied to an agent type could never be tasked, so registration
+# refuses it and nothing is registered.
+@pytest.mark.parametrize(
+    ("details", "error"),
+    [
+        ({}, AgentTypeResolutionError),
+        ({"agent_type": "unknown"}, AgentTypeResolutionError),
+        ({"payload_id": uuid.uuid4()}, AgentTypeResolutionError),
+        ({"agent_type": "unknown", "pid": "abc"}, AgentCreationParameterTypeError),
+    ],
+    ids=["no-identifier", "unknown-type", "unknown-payload", "invalid-field"],
+)
+async def test_an_agent_that_cannot_be_described_is_not_registered(details, error):
+    payloads_service = MagicMock()
+    payloads_service.get_payload_by_resource_id.side_effect = ResourceNotFoundError(
+        resource_id="unknown"
+    )
+    agent_handlers_service = MagicMock()
+    agent_handlers_service.get_agent_handler_by_agent_type.side_effect = (
+        AgentHandlerNotFoundError(extension_id="unknown")
+    )
+    service = AgentsService(
+        events_service=RecordingEventsService(),
+        tasks_service=MagicMock(),
+        task_runtime_service=MagicMock(),
+        listeners_service=MagicMock(),
+        payloads_service=payloads_service,
+        agent_handlers_service=agent_handlers_service,
+    )
+
+    with pytest.raises(error):
+        service.register_agent(listener_id=uuid.uuid4(), **details)
+
+    assert service.get_all_agents() == []
 
 
 # A listener with a wire format of its own can pass text that no client could be sent.

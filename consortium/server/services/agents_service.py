@@ -1,8 +1,10 @@
 import uuid
 from collections.abc import AsyncGenerator
-from typing import Any
+from typing import Any, get_type_hints
 
 from loguru import logger
+from pydantic import UUID4, BaseModel, JsonValue, ValidationError, field_validator
+from pydantic_core import to_json
 
 from consortium.api.models.enums import EventType
 from consortium.framework._core.utils import utc_now
@@ -13,8 +15,19 @@ from consortium.framework.agents.agent_message_models import (
     TaskLaunchMessageModel,
     TaskOutputMessageModel,
 )
+from consortium.framework.agents.base_agent_handler import BaseAgentHandler
+from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
+    AgentCreationParameterTypeError,
+    AgentTypeResolutionError,
+)
+from consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions import (
+    AgentHandlerNotFoundError,
+)
 from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
     AgentNotFoundError,
+)
+from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
+    ResourceNotFoundError,
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.agent_objects import Agent
@@ -30,6 +43,34 @@ from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
 from consortium.server.utils.uuid_utils import normalize_uuid
+
+
+class _AgentParametersModel(BaseModel):
+    listener_id: UUID4
+    payload_id: UUID4 | None
+    agent_type: str | None
+    name: str | None
+    description: str
+    endpoint: str
+    user: str | None
+    is_admin: bool | None
+    os: str | None
+    version: str | None
+    arch: str | None
+    pid: int | None
+    locale: str | None
+    remote_ip: str | None
+    local_ip: str | None
+    hostname: str | None
+    agent_data: dict[str, JsonValue]
+
+    # Half of a surrogate pair passes for a string, but an agent with one could not be sent
+    # to any client.
+    @field_validator("*")
+    @classmethod
+    def _require_encodable(cls, value: Any) -> Any:
+        to_json(value)
+        return value
 
 
 class AgentsService:
@@ -58,6 +99,37 @@ class AgentsService:
 
     def __repr__(self) -> str:
         return "AgentsService()"
+
+    # An agent cannot be tasked without the handler of its agent type, so one that does not
+    # identify its type is not allowed to exist.
+    def _resolve_agent_handler(
+        self,
+        payload_id: str | uuid.UUID | None,
+        agent_type: str | None,
+    ) -> BaseAgentHandler:
+        if payload_id is None and agent_type is None:
+            raise AgentTypeResolutionError._due_to_no_identifier_provided()
+        if payload_id is not None:
+            payload_id = normalize_uuid(value=payload_id)
+            try:
+                payload = self._payloads_service.get_payload_by_resource_id(
+                    resource_id=payload_id
+                )
+            except ResourceNotFoundError:
+                raise AgentTypeResolutionError._due_to_payload_not_found_error(
+                    payload_id=payload_id,
+                ) from None
+            # An agent type given alongside the payload takes precedence over it.
+            if agent_type is None:
+                agent_type = payload.agent_type
+        try:
+            return self._agent_handlers_service.get_agent_handler_by_agent_type(
+                agent_type=agent_type,
+            )
+        except AgentHandlerNotFoundError:
+            raise AgentTypeResolutionError._due_to_agent_type_not_found_error(
+                agent_type_name=agent_type,
+            ) from None
 
     @log_and_propagate_error_on_service_method
     def register_agent(
@@ -157,16 +229,53 @@ class AgentsService:
             hostname = registration_message.hostname
             agent_data = registration_message.agent_data
 
+        if agent_data is None:
+            agent_data = {}
+
+        try:
+            _AgentParametersModel(
+                listener_id=listener_id,
+                payload_id=payload_id,
+                agent_type=agent_type,
+                name=name,
+                description=description,
+                endpoint=endpoint,
+                user=user,
+                is_admin=is_admin,
+                os=os,
+                version=version,
+                arch=arch,
+                pid=pid,
+                locale=locale,
+                remote_ip=remote_ip,
+                local_ip=local_ip,
+                hostname=hostname,
+                agent_data=agent_data,
+            )
+        except ValidationError as exc:
+            raise AgentCreationParameterTypeError(
+                parameter_name=str(exc.errors()[0]["loc"][0]),
+                parameter_type=get_type_hints(_AgentParametersModel)[
+                    exc.errors()[0]["loc"][0]
+                ],
+            ) from None
+
+        # Check if the provided listener ID corresponds to an existing listener. This
+        # will raise `ListenerNotFoundError` if it does not.
+        self._listeners_service.get_listener_by_listener_id(listener_id=listener_id)
+        agent_handler = self._resolve_agent_handler(
+            payload_id=payload_id,
+            agent_type=agent_type,
+        )
+
         agent = Agent(
             events_service=self._events_service,
             tasks_service=self._tasks_service,
             task_runtime_service=self._task_runtime_service,
             listeners_service=self._listeners_service,
-            payloads_service=self._payloads_service,
-            agent_handlers_service=self._agent_handlers_service,
             listener_id=listener_id,
-            payload_id=payload_id,
-            agent_type=agent_type,
+            agent_handler=agent_handler,
+            payload_id=None if payload_id is None else normalize_uuid(value=payload_id),
             name=name,
             description=description,
             endpoint=endpoint,

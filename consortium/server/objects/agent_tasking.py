@@ -30,14 +30,14 @@ def resolve_tasking(
     command: str,
     arguments: dict[str, JsonValue],
 ) -> tuple[type[BaseAgentCapability], dict[str, JsonValue]]:
-    if command not in agent._agent_handler.capabilities:
+    if command not in agent.agent_handler.capabilities:
         raise AgentCapabilityNotFoundError(
             command=command,
             agent_str=str(agent),
             agent_type_str=agent.agent_type,
         )
 
-    agent_capability = agent._agent_handler.capabilities[command]
+    agent_capability = agent.agent_handler.capabilities[command]
 
     # Check for missing required options before filling in defaults, so that a
     # required option with default_value=None is caught rather than silently
