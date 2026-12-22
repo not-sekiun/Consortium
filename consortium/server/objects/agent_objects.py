@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 from pydantic import JsonValue
 
-from consortium.api.models.enums import AgentStatus, TaskState
+from consortium.api.models.enums import AgentStatus
 from consortium.framework._core.runnables import (
     State,
 )
@@ -14,29 +14,19 @@ from consortium.framework._core.utils import (
     utc_now,
 )
 from consortium.framework.listeners import BaseListener
-from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
-    AgentTaskNotFoundError,
-)
 from consortium.server.exceptions.service_exceptions.listeners_service_exceptions import (
     ListenerNotFoundError,
 )
-from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
-    TaskNotFoundError,
-)
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.objects.task_objects import Task
-from consortium.server.utils.uuid_utils import normalize_uuid
 
 if TYPE_CHECKING:
     from consortium.framework.agents.base_agent_handler import BaseAgentHandler
     from consortium.server.services.listeners_service import ListenersService
-    from consortium.server.services.tasks_service import TasksService
 
 
 class Agent:
     def __init__(
         self,
-        tasks_service: TasksService,
         listeners_service: ListenersService,
         listener_id: str | uuid.UUID,
         agent_handler: BaseAgentHandler,
@@ -89,7 +79,6 @@ class Agent:
         self.datetime_first_checked_in = utc_now()
         self.datetime_last_checked_in = utc_now()
 
-        self._tasks_service = tasks_service
         self._listeners_service = listeners_service
         # By default, agents are considered ACTIVE when created. `self._status` is used
         # to track the reported status of the agent while the framework may
@@ -161,79 +150,6 @@ class Agent:
             return AgentStatus.ORPHANED
 
         return self._status
-
-    async def get_all_tasks(
-        self,
-        state: TaskState | None = None,
-    ) -> list[Task]:
-        return await self._tasks_service.get_all_tasks(
-            agent_id=self.agent_id,
-            status=state,
-        )
-
-    async def get_all_queued_tasks(self) -> list[Task]:
-        return await self.get_all_tasks(state=TaskState.QUEUED)
-
-    async def get_all_running_tasks(self) -> list[Task]:
-        return await self.get_all_tasks(state=TaskState.RUNNING)
-
-    async def get_all_succeeded_tasks(self) -> list[Task]:
-        return await self.get_all_tasks(state=TaskState.SUCCEEDED)
-
-    async def get_all_failed_tasks(self) -> list[Task]:
-        return await self.get_all_tasks(state=TaskState.FAILED)
-
-    async def get_all_errored_tasks(self) -> list[Task]:
-        return await self.get_all_tasks(state=TaskState.ERRORED)
-
-    async def get_task_by_task_id(
-        self,
-        task_id: str | uuid.UUID,
-        state: TaskState | None = None,
-    ) -> Task:
-        task = await self._tasks_service.find_task(
-            task_id=task_id,
-            agent_id=self.agent_id,
-            status=state,
-        )
-        if task is None:
-            raise AgentTaskNotFoundError(task_id=normalize_uuid(value=task_id))
-        return task
-
-    async def get_queued_task_by_task_id(self, task_id: str | uuid.UUID) -> Task:
-        return await self.get_task_by_task_id(task_id=task_id, state=TaskState.QUEUED)
-
-    async def get_running_task_by_task_id(self, task_id: str | uuid.UUID) -> Task:
-        return await self.get_task_by_task_id(task_id=task_id, state=TaskState.RUNNING)
-
-    async def get_succeeded_task_by_task_id(self, task_id: str | uuid.UUID) -> Task:
-        return await self.get_task_by_task_id(
-            task_id=task_id, state=TaskState.SUCCEEDED
-        )
-
-    async def get_failed_task_by_task_id(self, task_id: str | uuid.UUID) -> Task:
-        return await self.get_task_by_task_id(task_id=task_id, state=TaskState.FAILED)
-
-    async def get_errored_task_by_task_id(self, task_id: str | uuid.UUID) -> Task:
-        return await self.get_task_by_task_id(task_id=task_id, state=TaskState.ERRORED)
-
-    async def delete_task_by_task_id(self, task_id: str | uuid.UUID) -> None:
-        if (
-            await self._tasks_service.find_task(
-                task_id=task_id,
-                agent_id=self.agent_id,
-            )
-            is None
-        ):
-            raise AgentTaskNotFoundError(task_id=str(task_id))
-        try:
-            # Only a vanished record is translated. TaskNotDeletableError propagates as
-            # itself: the task provably belongs to this agent, having just resolved
-            # through the agent scoped lookup above, so reporting it as not found would
-            # describe a running task as a missing one.
-            await self._tasks_service.delete_task_by_task_id(task_id=task_id)
-        except TaskNotFoundError:
-            raise AgentTaskNotFoundError(task_id=str(task_id)) from None
 
     def mark_as_active(self) -> None:
         self._status = AgentStatus.ACTIVE

@@ -119,7 +119,7 @@ class TaskExecutionService:
     # A task counts as running from the moment its agent collected the launch message
     # until its capability is done.
     def _find_running(
-        self, agent_id: uuid.UUID, task_id: str | uuid.UUID
+        self, agent: Agent, task_id: str | uuid.UUID
     ) -> TaskExecution | None:
         canonical_task_id = canonicalize_uuid(value=task_id)
         if canonical_task_id is None:
@@ -127,11 +127,14 @@ class TaskExecutionService:
         execution = self._executions.get(uuid.UUID(canonical_task_id))
         if (
             execution is None
-            or execution.agent.agent_id != agent_id
+            or execution.agent is not agent
             or not execution.outbox.launch_delivered
         ):
             return None
         return execution
+
+    def is_task_running(self, agent: Agent, task_id: str | uuid.UUID) -> bool:
+        return self._find_running(agent=agent, task_id=task_id) is not None
 
     async def dispatch_task_output_message(
         self,
@@ -141,9 +144,7 @@ class TaskExecutionService:
         # Results can arrive late: the task may have finished or been deleted between
         # being tasked and the agent posting its result. That is a benign lifecycle race
         # rather than a caller error, so the result is logged and dropped.
-        execution = self._find_running(
-            agent_id=agent.agent_id, task_id=task_output_message.task_id
-        )
+        execution = self._find_running(agent=agent, task_id=task_output_message.task_id)
         try:
             if execution is None:
                 raise asyncio.QueueShutDown

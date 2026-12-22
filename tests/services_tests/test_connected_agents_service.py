@@ -6,6 +6,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from consortium.framework.agents.agent_message_models import TaskOutputMessageModel
+from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
+    AgentTaskNotFoundError,
+)
 from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
     AgentNotFoundError,
 )
@@ -74,7 +77,6 @@ def service(listener_id, agents_service):
 
 def _agent(listener_id):
     agent = MagicMock(agent_id=uuid.uuid4())
-    agent.get_running_task_by_task_id = AsyncMock()
     agent.connected_listener = (
         None if listener_id is None else SimpleNamespace(listener_id=listener_id)
     )
@@ -155,8 +157,7 @@ async def test_task_output_can_be_given_as_fields(service, agents_service, liste
         data={"key": "val"},
     )
 
-    # Output is only accepted for a task the agent is running, and checks the agent in.
-    agent.get_running_task_by_task_id.assert_called_once_with(task_id=_TASK_ID)
+    # Output checks the agent in.
     agents_service.check_in_agent_by_agent_id.assert_called_with(
         agent_id=agent.agent_id
     )
@@ -192,3 +193,19 @@ async def test_a_result_given_as_fields_is_cleaned_like_a_whole_message(
     assert output.task_id == _TASK_ID
     assert output.data == {"name": "caf?.txt"}
     assert await output.payload.read() == b"content"
+
+
+async def test_output_for_a_task_the_agent_is_not_running_is_refused(
+    service, agents_service, listener_id
+):
+    agent = _agent(listener_id)
+    agents_service.get_agent_by_agent_id.return_value = agent
+    agents_service.is_task_running.return_value = False
+
+    with pytest.raises(AgentTaskNotFoundError):
+        await service.dispatch_task_output_message(
+            agent_id=agent.agent_id, task_output_message=_OUTPUT
+        )
+
+    agents_service.check_in_agent_by_agent_id.assert_not_called()
+    agents_service.dispatch_task_output_message.assert_not_called()

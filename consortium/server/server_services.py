@@ -414,7 +414,6 @@ def build_server_services(
     )
     agents_service = AgentsService(
         events_service=events_service,
-        tasks_service=tasks_service,
         task_execution_service=task_execution_service,
         listeners_service=listeners_service,
         payloads_service=payloads_service,

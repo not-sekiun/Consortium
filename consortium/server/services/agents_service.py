@@ -37,7 +37,6 @@ from consortium.server.services.events_service import EventsService
 from consortium.server.services.listeners_service import ListenersService
 from consortium.server.services.payloads_service import PayloadsService
 from consortium.server.services.task_execution_service import TaskExecutionService
-from consortium.server.services.tasks_service import TasksService
 from consortium.server.utils.background_task_utils import run_async_background_task
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
@@ -77,14 +76,12 @@ class AgentsService:
     def __init__(
         self,
         events_service: EventsService,
-        tasks_service: TasksService,
         task_execution_service: TaskExecutionService,
         listeners_service: ListenersService,
         payloads_service: PayloadsService,
         agent_handlers_service: AgentHandlersService,
     ) -> None:
         self._events_service = events_service
-        self._tasks_service = tasks_service
         self._task_execution_service = task_execution_service
         self._listeners_service = listeners_service
         self._payloads_service = payloads_service
@@ -269,7 +266,6 @@ class AgentsService:
         )
 
         agent = Agent(
-            tasks_service=self._tasks_service,
             listeners_service=self._listeners_service,
             listener_id=listener_id,
             agent_handler=agent_handler,
@@ -569,6 +565,30 @@ class AgentsService:
             agent_id=agent.agent_id
         ).drain_task_messages_any():
             yield task_message
+
+    @log_and_propagate_error_on_service_method
+    def is_task_running(
+        self,
+        agent_id: str | uuid.UUID,
+        task_id: str | uuid.UUID,
+    ) -> bool:
+        """Returns whether an agent is running a task and can report results for it.
+
+        Args:
+            agent_id: The ID of the agent.
+            task_id: The ID of the task.
+
+        Returns:
+            Whether the agent has collected the task and the task has not finished. False
+            for a task that does not exist or belongs to another agent.
+
+        Raises:
+            AgentNotFoundError: If no agent with the given ID is registered.
+        """
+        agent = self.get_agent_by_agent_id(agent_id=agent_id)
+        return self._task_execution_service.is_task_running(
+            agent=agent, task_id=task_id
+        )
 
     @log_and_propagate_error_on_service_method
     async def dispatch_task_output_message(
