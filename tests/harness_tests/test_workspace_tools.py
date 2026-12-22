@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 from langchain.messages import AIMessage, ToolMessage
+from langchain.tools import ToolException
 from pydantic import ValidationError
 
 from consortium.harness.config import PermissionRule
@@ -1356,6 +1357,66 @@ def test_shell_job_manager_stop_all_missing_log_prune_notify_and_orphan_retry(
             assert jobs.clear_finished() == 0
             assert orphan not in jobs._state.orphaned_logs
             assert not orphan.exists()
+        finally:
+            await jobs.close()
+
+    asyncio.run(_run())
+
+
+def test_shell_job_manager_stop_all_cancel_and_kill_failure_do_not_corrupt_state(
+    tmp_path, workspace, monkeypatch
+):
+    """Round-2 regressions: cancelled stop_all releases readers; failed kill keeps live job running."""
+    long_cmd = _python(workspace, "import time; time.sleep(60)", name="long_r2.py")
+
+    async def _run() -> None:
+        jobs = ShellJobManager()
+        run_shell, _ = build_shell_tools(root=workspace, timeout_seconds=30, jobs=jobs)
+        try:
+            j1 = json.loads(
+                await run_shell.ainvoke({"command": long_cmd, "background": True})
+            )
+            internal = jobs._jobs[j1["job_id"]]
+
+            # 1. Cancelling stop_all immediately before gathered coroutines run must not leak active_readers.
+            orig_gather = asyncio.gather
+
+            def _cancel_before_start(*coros, **kwargs):
+                for c in coros:
+                    c.close()
+                raise asyncio.CancelledError
+
+            monkeypatch.setattr(asyncio, "gather", _cancel_before_start)
+            with pytest.raises(asyncio.CancelledError):
+                await jobs.stop_all()
+            assert internal.active_readers == 0
+            monkeypatch.setattr(asyncio, "gather", orig_gather)
+
+            # 2. Failed OS termination keeps live job running and raises ToolException instead of faking done.
+            orig_kill_tree = shell_tool._kill_tree
+
+            def _failing_kill_tree(*, process, job):
+                raise PermissionError("access denied")
+
+            monkeypatch.setattr(shell_tool, "_kill_tree", _failing_kill_tree)
+            with pytest.raises(ToolException, match="Failed to terminate"):
+                await jobs.stop(j1["job_id"])
+            assert internal.status == "running"
+            assert not internal.done.is_set()
+            assert not internal.handle.tree_killed
+            assert jobs.job_counts() == (1, 0)
+
+            with pytest.raises(ToolException, match="failed to stop"):
+                await jobs.stop_all()
+            assert internal.status == "running"
+            assert not internal.done.is_set()
+
+            # Restoring _kill_tree lets retry succeed cleanly.
+            monkeypatch.setattr(shell_tool, "_kill_tree", orig_kill_tree)
+            stopped = await jobs.stop_all()
+            assert [s["job_id"] for s in stopped] == [j1["job_id"]]
+            assert jobs.job_counts() == (0, 1)
+            assert jobs.clear_finished() == 1
         finally:
             await jobs.close()
 
