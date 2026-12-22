@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -29,7 +29,12 @@ from consortium.harness.permissions.middleware import (
     PermissionCheck,
     permission_middleware,
 )
-from consortium.harness.permissions.policy import Decision, Permissions
+from consortium.harness.permissions.policy import (
+    Decision,
+    Permissions,
+    Verdict,
+    args_key,
+)
 from consortium.harness.permissions.review import (
     Approve,
     Edit,
@@ -234,11 +239,21 @@ class Engine:
             name, args = action["name"], action["args"]
             await self._check.prepare(name, args)
             reviewed_context = self._check.approval_context(name, args)
+            recheck_contexts: dict[str, str] = {}
+
+            def _recheck(
+                edited: Mapping[str, Any],
+                name: str = name,
+                contexts: dict[str, str] = recheck_contexts,
+            ) -> Verdict:
+                contexts[args_key(edited)] = self._check.approval_context(name, edited)
+                return self._check.check(name, edited)
+
             item = ReviewItem(
                 tool=name,
                 args=args,
                 classification=self._check.policy.classify(name, args),
-                recheck=lambda edited, name=name: self._check.check(name, edited),
+                recheck=_recheck,
                 prepare=lambda edited, name=name: self._check.prepare(
                     name, edited, force_refresh=True
                 ),
@@ -247,11 +262,11 @@ class Engine:
             if isinstance(decision, Approve) and decision.for_session:
                 approved_for_session.append((item, reviewed_context))
             elif isinstance(decision, Edit):
-                self._check.record_reviewed_edit(
-                    call_id,
-                    decision.args,
+                edited_context = recheck_contexts.get(
+                    args_key(decision.args),
                     self._check.approval_context(name, decision.args),
                 )
+                self._check.record_reviewed_edit(call_id, decision.args, edited_context)
             self._record_review(call_id, item, decision)
             decisions.append(self._decision(item, decision))
         # Only once every call is reviewed: a review cancelled partway through must

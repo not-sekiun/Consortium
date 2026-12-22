@@ -1352,7 +1352,7 @@ def test_round2_session_id_monotonic_edit_drift_and_batch_approval_binding(
                     assert item.prepare is not None
                     await item.prepare(edited)
                     assert item.recheck(edited).decision is Decision.ASK
-                    # Mutate `whoami` AFTER edit recheck, BEFORE execution!
+                    # Mutate `whoami` AFTER edit recheck AND refresh cache before returning Edit!
                     fake.agents[_AGENT_ID] = _agent_payload(
                         _AGENT_ID,
                         {
@@ -1366,6 +1366,7 @@ def test_round2_session_id_monotonic_edit_drift_and_batch_approval_binding(
                             ),
                         },
                     )
+                    await item.prepare(edited)
                     return Edit(edited)
 
                 await engine1.arun("Run edited.", reviewer=edit_then_drift)
