@@ -1,6 +1,6 @@
 import re
 from pathlib import Path
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 import yaml
 from pydantic import (
@@ -46,8 +46,13 @@ class LLMConfig(BaseModel):
         return value
 
 
+# One word, so it can be typed in a command, and never `user@host:port`, which names a
+# server that is not in the configuration.
+type ServerName = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
+
+
 class ServerConfig(BaseModel):
-    """The Consortium server the harness logs in to, as the REPL client does."""
+    """A Consortium server the harness can log in to, as the REPL client does."""
 
     # Not `str_strip_whitespace`: that would strip the password too, and spaces at
     # either end of a password are part of it.
@@ -130,6 +135,22 @@ class PermissionsConfig(BaseModel):
     # The folder the permission audit log is written to, relative to the config file's
     # folder unless absolute; `null` turns the log off.
     audit_log: str | None = Field(default="logs", min_length=1)
+    # A turn that asks for more is ended, so a model stuck in a loop stops.
+    max_tool_calls_per_turn: int = Field(default=50, ge=1)
+
+
+class WorkspaceConfig(BaseModel):
+    """The folder the agent's file tools are kept to, and its shell commands start in.
+
+    Without this section the agent has neither.
+    """
+
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+
+    # Relative to the config file's folder unless absolute; created if missing.
+    root: str = Field(min_length=1)
+    # A shell command that runs for longer is stopped.
+    command_timeout_seconds: int = Field(default=120, ge=1)
 
 
 class HistoryConfig(BaseModel):
@@ -158,7 +179,9 @@ class HarnessConfig(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
 
     llm: LLMConfig
-    server: ServerConfig | None = None
+    # The first is connected to at startup.
+    servers: dict[ServerName, ServerConfig] = Field(default_factory=dict)
+    workspace: WorkspaceConfig | None = None
     permissions: PermissionsConfig = Field(default_factory=PermissionsConfig)
     history: HistoryConfig = Field(default_factory=HistoryConfig)
 

@@ -224,6 +224,24 @@ def test_syncer_keeps_extensions_of_a_disabled_type_but_does_not_install_them(
     assert failures == []
 
 
+@pytest.mark.parametrize("name", ["manifest.json", "pyproject.toml"])
+def test_syncer_reports_a_file_that_is_not_utf8(tmp_path, name):
+    member = _write_sync_extension(
+        tmp_path=tmp_path,
+        category="plugins",
+        manifest={"entry_point": "module:Extension", "enabled": True, "type": "plugin"},
+    )
+    (tmp_path / member / name).write_bytes(b"\xff")
+
+    members, _, failures = syncer._discover_extensions(
+        extensions_path=tmp_path / "extensions",
+        consortium_root_path=tmp_path,
+        disabled_types=[],
+    )
+    assert members == {}
+    assert [failure.member for failure in failures] == [member]
+
+
 def test_syncer_rejects_invalid_and_typeless_manifests(extension_case, tmp_path):
     category, expected_type, _, _ = extension_case
 

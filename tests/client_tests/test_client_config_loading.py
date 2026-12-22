@@ -115,6 +115,12 @@ def test_startup_preserves_logging_defaults_and_debug_override(startup, debug):
     assert logger.add.call_args_list[0].kwargs["colorize"] is True
 
 
+def test_startup_enables_api_logging(startup):
+    startup.start()
+
+    startup.logger.enable.assert_called_once_with("consortium.api")
+
+
 def test_alias_config_preserves_scopes_and_global_precedence(alias_file):
     alias_file.write_text(
         json.dumps(

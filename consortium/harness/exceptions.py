@@ -16,3 +16,7 @@ class AgentRunError(HarnessError):
 
 class ServerRequestError(HarnessError):
     """A request to the Consortium server failed."""
+
+
+class ServerNotConnectedError(HarnessError):
+    """A request named a server that the harness is not connected to."""
