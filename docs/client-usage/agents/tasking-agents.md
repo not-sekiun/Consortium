@@ -45,7 +45,8 @@ Everything to do with an agent's tasks is a sub-command of `task`:
 | `task list [agent_id]`   | List tasks                                   |
 | `task info <task_id>`    | Show details of a task                       |
 | `task watch <task_id>`   | Continuously watch a task until it completes |
-| `task delete <task_id>`  | Delete a queued or terminal task             |
+| `task cancel <task_id>`  | Cancel a queued or running task              |
+| `task delete <task_id>`  | Delete a finished task                       |
 
 Sub-command names, agent IDs, and task IDs all tab complete, and each sub-command
 carries its own help:
@@ -59,9 +60,14 @@ task info --help     # show the arguments and examples for one sub-command
 it to one. Inside the interact context it defaults to the agent you are interacting
 with. The `-q/--queued`, `-r/--running`, and `-c/--completed` filters can be combined.
 
-`task delete <task_id>` removes a task that is **QUEUED** or in a terminal
-**SUCCEEDED**, **FAILED**, or **ERRORED** state. A **RUNNING** task cannot be deleted,
-and its current status is reported instead.
+`task cancel <task_id>` stops a **QUEUED** or **RUNNING** task. The task ends in the
+terminal **CANCELLED** state, which carries no error; a result its capability produced
+before the cancellation request still stands. A task that has already finished cannot
+be cancelled, and its current status is reported instead.
+
+`task delete <task_id>` removes a task that is in a terminal **SUCCEEDED**, **FAILED**,
+**ERRORED**, or **CANCELLED** state. A **QUEUED** or **RUNNING** task cannot be deleted;
+cancel it first, and its current status is reported instead.
 
 Task records and their event logs survive server restarts when the server is configured
 with a persistent database (see
