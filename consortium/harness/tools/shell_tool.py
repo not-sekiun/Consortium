@@ -875,9 +875,13 @@ def _kill_tree(process: asyncio.subprocess.Process, job: Any) -> None:
         return
     try:
         os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError, PermissionError:
-        # Nothing is left in the group; macOS reports that as a permission error.
+    except ProcessLookupError:
         pass
+    except PermissionError:
+        # macOS reports EPERM when the process group is already gone; if the
+        # process is still alive, surface the error so callers do not mark it stopped.
+        if process.returncode is None:
+            raise
 
 
 def _read_output(output: IO[bytes]) -> str:
