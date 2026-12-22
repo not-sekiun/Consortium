@@ -13,7 +13,7 @@ shooting stars pass behind it.
 
 The stars take their colours from the terminal's own theme: its white (the default
 foreground), blue and yellow. How finely their brightness can vary depends on the
-terminal's support (see ``consortium.harness.terminal``):
+terminal's support (see ``consortium.harness.ui.terminal``):
 
 - true colour: each star blends smoothly from the theme's background to its colour;
 - 256 colours: the same blend, in a few steps, each snapped to the palette;
@@ -41,7 +41,7 @@ from prompt_toolkit.styles import Style
 from consortium.api.models.enums import State
 from consortium.api.models.server_models import ReleaseModel
 from consortium.harness.session import ServerSession
-from consortium.harness.terminal import (
+from consortium.harness.ui.terminal import (
     RGB,
     UNICODE_SYMBOLS,
     Symbols,
@@ -49,7 +49,7 @@ from consortium.harness.terminal import (
     TerminalTheme,
 )
 
-RELEASE_JSON_FILE = Path(__file__).parents[2] / "data" / "release.json"
+RELEASE_JSON_FILE = Path(__file__).parents[3] / "data" / "release.json"
 
 # The lettering, set four columns in from the left. The sky (added by Sky) runs four
 # columns past it on the right, and "[Ad astra!]" sits right-aligned under it.

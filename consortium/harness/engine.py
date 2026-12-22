@@ -22,7 +22,6 @@ from langgraph.types import Command, GraphOutput, Interrupt
 
 from consortium.harness.config import HarnessConfig, load_config
 from consortium.harness.exceptions import AgentRunError, ModelConfigError
-from consortium.harness.file_tools import Workspace, build_file_tools
 from consortium.harness.load_model import load_model
 from consortium.harness.permissions.audit import AuditLog
 from consortium.harness.permissions.middleware import (
@@ -42,8 +41,9 @@ from consortium.harness.permissions.review import (
 from consortium.harness.permissions.rules import compile_rules
 from consortium.harness.permissions.tagging import tool_policy
 from consortium.harness.servers import Servers
-from consortium.harness.shell_tool import build_shell_tool
-from consortium.harness.tools import build_consortium_tools
+from consortium.harness.tools.consortium_tools import build_consortium_tools
+from consortium.harness.tools.file_tools import Workspace, build_file_tools
+from consortium.harness.tools.shell_tool import build_shell_tool
 
 
 class Engine:

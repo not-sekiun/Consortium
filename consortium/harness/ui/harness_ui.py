@@ -1,7 +1,7 @@
 """The harness's interactive terminal UI.
 
 Output scrolls in the terminal as usual. A single persistent inline `prompt_toolkit`
-application (see `consortium.harness.terminal_app`) owns the bottom chrome: the
+application (see `consortium.harness.ui.terminal_app`) owns the bottom chrome: the
 horizontal rule, the active prompt or approval pane, the working spinner while a turn
 runs, and a status bar that stays visible throughout. Lines starting with ``/`` are
 commands, completed as they are typed; anything else goes to the model. A tool call
@@ -28,9 +28,6 @@ from prompt_toolkit.styles import Style, merge_styles
 from pydantic import SecretStr
 
 from consortium.api.exceptions import ConsortiumAPIError, RestAPIOperationError
-from consortium.harness import banner
-from consortium.harness.arguments_view import escape_unprintable, format_arguments
-from consortium.harness.banner import ServerDetails, fetch_server_details
 from consortium.harness.config import ServerConfig, load_config
 from consortium.harness.engine import Engine
 from consortium.harness.exceptions import (
@@ -47,12 +44,18 @@ from consortium.harness.permissions.review import (
     Reviewer,
     ReviewItem,
 )
-from consortium.harness.reply_view import format_reply
 from consortium.harness.servers import Servers, parse_address
 from consortium.harness.session import ServerSession
-from consortium.harness.terminal import TerminalSupport, detect_terminal
-from consortium.harness.terminal_app import DEFAULT_APPROVAL_GUARD_SECONDS, TerminalApp
-from consortium.harness.working import (
+from consortium.harness.ui import banner
+from consortium.harness.ui.arguments_view import escape_unprintable, format_arguments
+from consortium.harness.ui.banner import ServerDetails, fetch_server_details
+from consortium.harness.ui.reply_view import format_reply
+from consortium.harness.ui.terminal import TerminalSupport, detect_terminal
+from consortium.harness.ui.terminal_app import (
+    DEFAULT_APPROVAL_GUARD_SECONDS,
+    TerminalApp,
+)
+from consortium.harness.ui.working import (
     SPINNER_FRAMES_PER_SECOND,
     WorkingIndicator,
     spinner_frame,

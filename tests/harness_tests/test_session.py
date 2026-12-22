@@ -5,10 +5,10 @@ import pytest
 from pydantic import SecretStr
 
 from consortium.api.exceptions import RestAPIConnectionError, RestAPIOperationError
-from consortium.harness.banner import fetch_server_details
 from consortium.harness.config import ServerConfig
 from consortium.harness.exceptions import ServerNotConnectedError
 from consortium.harness.session import ServerSession
+from consortium.harness.ui.banner import fetch_server_details
 from tests.harness_tests.fakes import FakeConsortiumServer, running_server
 
 pytestmark = pytest.mark.anyio

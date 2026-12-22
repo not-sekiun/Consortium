@@ -8,7 +8,7 @@ from rich.console import Console
 from rich.markdown import Heading, Markdown
 from rich.theme import Theme
 
-from consortium.harness.terminal import TerminalSupport
+from consortium.harness.ui.terminal import TerminalSupport
 
 _MIN_COLUMNS = 20
 

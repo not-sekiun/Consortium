@@ -58,7 +58,7 @@ def _run_interactive(config_path: pathlib.Path, permissions: Permissions) -> int
         return 2
 
     # Imported here so the one-shot path does not load prompt_toolkit or LangGraph.
-    from consortium.harness.ui import HarnessUI
+    from consortium.harness.ui.harness_ui import HarnessUI
 
     try:
         asyncio.run(HarnessUI(config_path=config_path, permissions=permissions).run())
