@@ -1,4 +1,4 @@
-"""Managed Consortium server session shared across a harness run."""
+"""Managed session with one Consortium server, shared across a harness run."""
 
 import asyncio
 from collections.abc import AsyncGenerator
@@ -9,6 +9,7 @@ from typing import Self
 from consortium.api.exceptions import RestAPIOperationError
 from consortium.api.rest import RestAPI
 from consortium.harness.config import ServerConfig
+from consortium.harness.exceptions import ServerNotConnectedError
 
 
 class ServerSession:
@@ -33,6 +34,14 @@ class ServerSession:
         self._lock = asyncio.Lock()
         self._entered = False
         self._closed = False
+
+    @property
+    def logged_in(self) -> bool:
+        return self._rest_api.logged_in
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
 
     async def __aenter__(self) -> Self:
         if self._closed:
@@ -67,10 +76,16 @@ class ServerSession:
         in-flight request. If a request fails with `401 UNAUTHORIZED_ERROR`,
         the stale local session is discarded so a later request can log in
         again.
+
+        Raises:
+            ServerNotConnectedError: The session is closed.
         """
         async with self._lock:
             if self._closed:
-                raise RuntimeError("ServerSession is closed.")
+                raise ServerNotConnectedError(
+                    f"Disconnected from {self.server.remote_host}:"
+                    f"{self.server.remote_port}."
+                )
             if not self._rest_api.logged_in:
                 await self._rest_api.connect()
             try:

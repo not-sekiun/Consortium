@@ -1,6 +1,8 @@
+import contextlib
 import json
 import socket
 import uuid
+from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -17,7 +19,7 @@ from consortium.harness.engine import Engine
 from consortium.harness.permissions.policy import Mode, Permissions, Risk
 from consortium.harness.permissions.review import Approve, ReviewItem
 from consortium.harness.permissions.tagging import tool_policy
-from consortium.harness.session import ServerSession
+from consortium.harness.servers import Servers
 from consortium.harness.tools import build_consortium_tools
 from tests.harness_tests.fakes import (
     FakeConsortiumServer,
@@ -388,36 +390,52 @@ class _ReadOnlyConsortiumServer(FakeConsortiumServer):
         return web.json_response([_sample_asset()])
 
 
+@contextlib.asynccontextmanager
+async def _connected(server: ServerConfig) -> AsyncGenerator[Servers]:
+    """Servers with this one connected, named `lab`."""
+    servers = Servers(configs={"lab": server})
+    servers.open(name="lab")
+    try:
+        yield servers
+    finally:
+        assert await servers.close() == []
+
+
 async def test_every_read_only_tool_is_tagged_safe() -> None:
     fake = _ReadOnlyConsortiumServer()
     async with running_server(fake=fake) as server:
-        async with ServerSession(server=server) as session:
-            tools = build_consortium_tools(session=session)
+        async with _connected(server=server) as servers:
+            tools = build_consortium_tools(servers=servers)
             policy = tool_policy(tools)
-            assert len(tools) == 16
-            for tool_obj in tools:
+            reading = [tool for tool in tools if tool.name != "connect_server"]
+            assert len(reading) == 18
+            for tool_obj in reading:
                 assert policy.classify(tool_obj.name, {}).risk is Risk.SAFE
 
 
 async def test_read_only_tools_return_expected_summaries_and_details() -> None:
     fake = _ReadOnlyConsortiumServer()
     async with running_server(fake=fake) as server:
-        async with ServerSession(server=server) as session:
-            by_name = {t.name: t for t in build_consortium_tools(session=session)}
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
 
-            info = json.loads(await by_name["get_server_info"].ainvoke({}))
+            info = json.loads(
+                await by_name["get_server_info"].ainvoke({"server": "lab"})
+            )
             assert info["release"]["version"] == "0.1.0a1"
             assert info["user"]["username"] == "admin"
             assert info["user"]["role"] == "ADMIN"
 
-            agents = json.loads(await by_name["list_agents"].ainvoke({}))
+            agents = json.loads(await by_name["list_agents"].ainvoke({"server": "lab"}))
             assert len(agents) == 1
             assert agents[0]["agent_id"] == _AGENT_ID
             assert agents[0]["agent_type"] == "consortium/eula/python"
             assert "agent_data" not in agents[0]
 
             agent = json.loads(
-                await by_name["get_agent"].ainvoke({"agent_id": _AGENT_ID})
+                await by_name["get_agent"].ainvoke(
+                    {"server": "lab", "agent_id": _AGENT_ID}
+                )
             )
             assert agent["agent_id"] == _AGENT_ID
             assert agent["agent_data"] == {"beacon_interval": 5}
@@ -425,7 +443,7 @@ async def test_read_only_tools_return_expected_summaries_and_details() -> None:
 
             tasks = json.loads(
                 await by_name["list_agent_tasks"].ainvoke(
-                    {"agent_id": _AGENT_ID, "status": "SUCCEEDED"}
+                    {"server": "lab", "agent_id": _AGENT_ID, "status": "SUCCEEDED"}
                 )
             )
             assert fake.recorded_queries["tasks"] == {
@@ -438,71 +456,91 @@ async def test_read_only_tools_return_expected_summaries_and_details() -> None:
 
             task = json.loads(
                 await by_name["get_task"].ainvoke(
-                    {"task_id": _TASK_ID, "limit": 5, "offset": 1}
+                    {"server": "lab", "task_id": _TASK_ID, "limit": 5, "offset": 1}
                 )
             )
             assert fake.recorded_queries["task"] == {"limit": "5", "offset": "1"}
             assert len(task["event_log"]["entries"]) == 2
 
-            listeners = json.loads(await by_name["list_listeners"].ainvoke({}))
+            listeners = json.loads(
+                await by_name["list_listeners"].ainvoke({"server": "lab"})
+            )
             assert listeners[0]["listener_id"] == _LISTENER_ID
             assert listeners[0]["connected_agents_count"] == 1
             assert "parameters" not in listeners[0]
 
             listener = json.loads(
                 await by_name["get_listener"].ainvoke(
-                    {"listener_id": _LISTENER_ID, "limit": 10, "offset": 0}
+                    {
+                        "server": "lab",
+                        "listener_id": _LISTENER_ID,
+                        "limit": 10,
+                        "offset": 0,
+                    }
                 )
             )
             assert fake.recorded_queries["listener"] == {"limit": "10", "offset": "0"}
             assert listener["parameters"]["local_port"] == 8080
 
             l_templates = json.loads(
-                await by_name["list_listener_templates"].ainvoke({})
+                await by_name["list_listener_templates"].ainvoke({"server": "lab"})
             )
             assert l_templates[0]["listener_template_id"] == _LISTENER_TEMPLATE_ID
             assert "options" not in l_templates[0]
 
             l_template = json.loads(
                 await by_name["get_listener_template"].ainvoke(
-                    {"listener_template_id": _LISTENER_TEMPLATE_ID}
+                    {"server": "lab", "listener_template_id": _LISTENER_TEMPLATE_ID}
                 )
             )
             assert l_template["label"] == "consortium.listeners.http"
             assert "options" in l_template
 
-            a_templates = json.loads(await by_name["list_agent_templates"].ainvoke({}))
+            a_templates = json.loads(
+                await by_name["list_agent_templates"].ainvoke({"server": "lab"})
+            )
             assert a_templates[0]["agent_template_id"] == _AGENT_TEMPLATE_ID
             assert a_templates[0]["compatible_listener_types"] == ["consortium/http"]
 
             a_template = json.loads(
                 await by_name["get_agent_template"].ainvoke(
-                    {"agent_template_id": _AGENT_TEMPLATE_ID}
+                    {"server": "lab", "agent_template_id": _AGENT_TEMPLATE_ID}
                 )
             )
             assert "shell" in a_template["agent_type"]["agent_capabilities"]
 
-            generators = json.loads(await by_name["list_generators"].ainvoke({}))
+            generators = json.loads(
+                await by_name["list_generators"].ainvoke({"server": "lab"})
+            )
             assert generators[0]["agent_generator_id"] == _GENERATOR_ID
             assert "agent_generator_build_steps" not in generators[0]
 
             generator = json.loads(
                 await by_name["get_generator"].ainvoke(
-                    {"agent_generator_id": _GENERATOR_ID, "limit": 3, "offset": 0}
+                    {
+                        "server": "lab",
+                        "agent_generator_id": _GENERATOR_ID,
+                        "limit": 3,
+                        "offset": 0,
+                    }
                 )
             )
             assert fake.recorded_queries["generator"] == {"limit": "3", "offset": "0"}
             assert generator["agent_generator_build_steps"][0]["name"] == "render"
 
-            payloads = json.loads(await by_name["list_payloads"].ainvoke({}))
+            payloads = json.loads(
+                await by_name["list_payloads"].ainvoke({"server": "lab"})
+            )
             assert payloads[0]["resource_id"] == _PAYLOAD_ID
             assert payloads[0]["agent_template"]["name"] == "EULA Python Agent"
 
-            artifacts = json.loads(await by_name["list_artifacts"].ainvoke({}))
+            artifacts = json.loads(
+                await by_name["list_artifacts"].ainvoke({"server": "lab"})
+            )
             assert artifacts[0]["resource_id"] == _ARTIFACT_ID
             assert artifacts[0]["agent"]["agent_id"] == _AGENT_ID
 
-            assets = json.loads(await by_name["list_assets"].ainvoke({}))
+            assets = json.loads(await by_name["list_assets"].ainvoke({"server": "lab"}))
             assert assets[0]["resource_id"] == _ASSET_ID
             assert assets[0]["user_account"]["username"] == "admin"
 
@@ -513,10 +551,13 @@ async def test_read_only_tools_return_expected_summaries_and_details() -> None:
 async def test_engine_runs_read_only_tools_and_respects_permission_modes() -> None:
     fake = _ReadOnlyConsortiumServer()
     async with running_server(fake=fake) as server:
-        async with ServerSession(server=server) as session:
+        async with _connected(server=server) as servers:
             # Default ask_risky runs safe read-only tools without prompting.
             model = ScriptedModel.replying(
-                tool_calls(("get_server_info", {}), ("list_agents", {})),
+                tool_calls(
+                    ("get_server_info", {"server": "lab"}),
+                    ("list_agents", {"server": "lab"}),
+                ),
                 "Found workstation-1.",
             )
             with (
@@ -526,7 +567,7 @@ async def test_engine_runs_read_only_tools_and_respects_permission_modes() -> No
                 ),
                 patch("consortium.harness.engine.load_model", return_value=model),
             ):
-                engine = Engine(config_path="config.yaml", session=session)
+                engine = Engine(config_path="config.yaml", servers=servers)
 
             asked: list[ReviewItem] = []
 
@@ -541,7 +582,7 @@ async def test_engine_runs_read_only_tools_and_respects_permission_modes() -> No
 
             # In ask_all mode, even SAFE read-only tools pause for review.
             ask_all_model = ScriptedModel.replying(
-                tool_call("list_listeners", {}), "One listener."
+                tool_call("list_listeners", {"server": "lab"}), "One listener."
             )
             with (
                 patch(
@@ -555,7 +596,7 @@ async def test_engine_runs_read_only_tools_and_respects_permission_modes() -> No
                 ask_all_engine = Engine(
                     config_path="config.yaml",
                     permissions=Permissions(Mode.ASK_ALL),
-                    session=session,
+                    servers=servers,
                 )
 
             assert (
@@ -571,16 +612,16 @@ async def test_engine_without_server_session_loads_no_tools() -> None:
         patch("consortium.harness.engine.load_config", return_value=harness_config()),
         patch("consortium.harness.engine.load_model", return_value=model),
     ):
-        engine = Engine(config_path="config.yaml", session=None)
+        engine = Engine(config_path="config.yaml", servers=None)
     assert engine.tools == []
 
 
 async def test_api_operation_error_returns_structured_json_without_crashing() -> None:
     fake = _ReadOnlyConsortiumServer()
     async with running_server(fake=fake) as server:
-        async with ServerSession(server=server) as session:
+        async with _connected(server=server) as servers:
             model = ScriptedModel.replying(
-                tool_call("get_agent", {"agent_id": "missing-id"}),
+                tool_call("get_agent", {"server": "lab", "agent_id": "missing-id"}),
                 "That agent does not exist.",
             )
             with (
@@ -590,7 +631,7 @@ async def test_api_operation_error_returns_structured_json_without_crashing() ->
                 ),
                 patch("consortium.harness.engine.load_model", return_value=model),
             ):
-                engine = Engine(config_path="config.yaml", session=session)
+                engine = Engine(config_path="config.yaml", servers=servers)
 
             async def approve(item: ReviewItem) -> Approve:
                 return Approve()
@@ -606,11 +647,11 @@ async def test_api_operation_error_returns_structured_json_without_crashing() ->
 async def test_transport_and_auth_errors_never_leak_password() -> None:
     fake = _ReadOnlyConsortiumServer()
     async with running_server(fake=fake, password="super-secret-password") as server:
-        async with ServerSession(server=server) as session:
-            list_agents = {t.name: t for t in build_consortium_tools(session=session)}[
+        async with _connected(server=server) as servers:
+            list_agents = {t.name: t for t in build_consortium_tools(servers=servers)}[
                 "list_agents"
             ]
-            raw = await list_agents.ainvoke({})
+            raw = await list_agents.ainvoke({"server": "lab"})
             assert "super-secret-password" not in raw
             assert "error" in json.loads(raw)
 
@@ -623,11 +664,11 @@ async def test_transport_and_auth_errors_never_leak_password() -> None:
         password=SecretStr("unreachable-secret"),
     )
     try:
-        async with ServerSession(server=unreachable) as session:
-            list_agents = {t.name: t for t in build_consortium_tools(session=session)}[
+        async with _connected(server=unreachable) as servers:
+            list_agents = {t.name: t for t in build_consortium_tools(servers=servers)}[
                 "list_agents"
             ]
-            raw = await list_agents.ainvoke({})
+            raw = await list_agents.ainvoke({"server": "lab"})
             assert "unreachable-secret" not in raw
             assert "error" in json.loads(raw)
     finally:
@@ -641,7 +682,7 @@ def test_cli_one_shot_prompt_uses_server_tools_and_logs_out(
 
     fake = _ReadOnlyConsortiumServer()
     model = ScriptedModel.replying(
-        tool_call("list_agents", {}),
+        tool_call("list_agents", {"server": "lab"}),
         "Connected: workstation-1.",
     )
 
@@ -652,11 +693,12 @@ def test_cli_one_shot_prompt_uses_server_tools_and_logs_out(
                 "llm:\n"
                 "  provider: ollama\n"
                 "  model: fake\n"
-                "server:\n"
-                f"  remote_host: {server.remote_host}\n"
-                f"  remote_port: {server.remote_port}\n"
-                f"  username: {server.username}\n"
-                f"  password: {server.password.get_secret_value()}\n"
+                "servers:\n"
+                "  lab:\n"
+                f"    remote_host: {server.remote_host}\n"
+                f"    remote_port: {server.remote_port}\n"
+                f"    username: {server.username}\n"
+                f"    password: {server.password.get_secret_value()}\n"
                 "permissions:\n"
                 "  audit_log: null\n",
                 encoding="utf-8",

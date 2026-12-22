@@ -2,7 +2,7 @@
 
 Output scrolls in the terminal as usual. The prompt sits at the bottom, below a rule,
 with a status bar under it that shows the model loading, the loaded model, or why no
-model is loaded, and the permission mode. Lines starting with ``/`` are commands,
+model is loaded, the connected servers, and the permission mode. Lines starting with ``/`` are commands,
 completed as they are typed; anything else goes to the model. A tool call that needs
 approval is shown with its risk, and the prompt asks what to do with it. While the model
 works, a spinner below the output says so, with how long it has taken. Until the first
@@ -44,6 +44,7 @@ from prompt_toolkit.layout import (
 )
 from prompt_toolkit.patch_stdout import patch_stdout
 from prompt_toolkit.styles import Style, merge_styles
+from pydantic import SecretStr
 
 from consortium.api.exceptions import ConsortiumAPIError
 from consortium.harness import banner
@@ -51,7 +52,7 @@ from consortium.harness.arguments_view import format_arguments
 from consortium.harness.banner import ServerDetails, fetch_server_details
 from consortium.harness.config import ServerConfig, load_config
 from consortium.harness.engine import Engine
-from consortium.harness.exceptions import HarnessError
+from consortium.harness.exceptions import HarnessError, ServerNotConnectedError
 from consortium.harness.permissions.policy import Decision, Mode, Permissions
 from consortium.harness.permissions.review import (
     Approve,
@@ -62,7 +63,7 @@ from consortium.harness.permissions.review import (
     ReviewItem,
 )
 from consortium.harness.reply_view import format_reply
-from consortium.harness.server_version import fetch_server_version
+from consortium.harness.servers import Servers, parse_address
 from consortium.harness.session import ServerSession
 from consortium.harness.terminal import TerminalSupport, detect_terminal
 from consortium.harness.working import WorkingIndicator, spinner_frame
@@ -77,8 +78,8 @@ _BYPASS_WARNING = (
 # twinkle smoothly while it shows, then only as often as the status bar needs.
 _BANNER_REFRESH_SECONDS = 1 / banner.FRAMES_PER_SECOND
 _REFRESH_SECONDS = 0.1
-# Bound server logout on exit so an unresponsive server cannot stall shutdown.
-_SHUTDOWN_TIMEOUT_SECONDS = 5
+# How long /servers waits for each server to answer.
+_SERVER_CHECK_TIMEOUT_SECONDS = 10
 
 _STYLE = Style.from_dict(
     {
@@ -148,12 +149,7 @@ class HarnessUI:
     def __init__(
         self,
         config_path: str | Path,
-        engine_factory: Callable[
-            [Path, Permissions, ServerSession | None], Model
-        ] = Engine,
-        version_fetcher: Callable[[ServerSession], Awaitable[str]] = (
-            fetch_server_version
-        ),
+        engine_factory: Callable[[Path, Permissions, Servers], Model] = Engine,
         details_fetcher: Callable[
             [ServerSession], Awaitable[ServerDetails | None]
         ] = fetch_server_details,
@@ -165,7 +161,6 @@ class HarnessUI:
         # Without permissions from the caller, the config file sets the mode.
         self._mode_from_config = permissions is None
         self._engine_factory = engine_factory
-        self._version_fetcher = version_fetcher
         self._details_fetcher = details_fetcher
 
         # Detected now, before the UI takes over stdout.
@@ -183,8 +178,7 @@ class HarnessUI:
 
         self._config_loaded = False
         self._loading: asyncio.Task[None] | None = None
-        self._server: ServerConfig | None = None
-        self._session: ServerSession | None = None
+        self._servers = Servers(configs={})
         self._model_label = "model"
         self._engine: Model | None = None
         self._model_error: str | None = None
@@ -199,9 +193,19 @@ class HarnessUI:
         self.completer = SlashCommandCompleter(lambda: self._commands.values())
         self.register_command("/help", "Show the commands.", self._help_command)
         self.register_command(
-            "/version",
-            "Print the Consortium server's version (through LangGraph).",
-            self._version_command,
+            "/servers",
+            "Show the Consortium servers, and which are connected.",
+            self._servers_command,
+        )
+        self.register_command(
+            "/connect",
+            "Connect to a server: its name, or user@host:port.",
+            self._connect_command,
+        )
+        self.register_command(
+            "/disconnect",
+            "Disconnect from a server, by its name.",
+            self._disconnect_command,
         )
         self.register_command(
             "/clear",
@@ -233,10 +237,10 @@ class HarnessUI:
         try:
             self._load_config()
             try:
-                if self._server is not None:
-                    self._session = ServerSession(server=self._server)
+                if self._servers.configs:
+                    session = self._servers.open(name=next(iter(self._servers.configs)))
                     self._details = asyncio.ensure_future(
-                        self._details_fetcher(self._session)
+                        self._details_fetcher(session)
                     )
                 if self._config_loaded:
                     self._loading = asyncio.create_task(self._load_model())
@@ -250,23 +254,10 @@ class HarnessUI:
                 # Settled before the session logs out and REST logging comes
                 # back, so no request is still in flight during teardown.
                 await asyncio.gather(*tasks, return_exceptions=True)
-                await self._close_session()
+                for problem in await self._servers.close():
+                    self._error(problem)
         finally:
             logger.enable("consortium.api")
-
-    async def _close_session(self) -> None:
-        if self._session is None:
-            return
-        session, self._session = self._session, None
-        try:
-            async with asyncio.timeout(_SHUTDOWN_TIMEOUT_SECONDS):
-                await session.close()
-        except TimeoutError:
-            self._error(
-                "Timed out logging out of the server; closed the local session."
-            )
-        except ConsortiumAPIError as exc:
-            self._error(f"Could not log out of the server cleanly: {exc}")
 
     async def _read_lines(self) -> None:
         session: PromptSession[str] = PromptSession(
@@ -424,7 +415,7 @@ class HarnessUI:
         self._config_loaded = True
         if self._mode_from_config:
             self._permissions.mode = config.permissions.mode
-        self._server = config.server
+        self._servers = Servers(configs=config.servers)
         self._model_label = f"{config.llm.provider}:{config.llm.model}"
 
     async def _load_model(self) -> None:
@@ -433,7 +424,7 @@ class HarnessUI:
                 self._engine_factory,
                 self._config_path,
                 self._permissions,
-                self._session,
+                self._servers,
             )
         except HarnessError as exc:
             self._model_error = str(exc)
@@ -562,10 +553,14 @@ class HarnessUI:
         )
         return Edit(args)
 
-    async def _ask(self, message: str, default: str = "") -> str:
+    async def _ask(
+        self, message: str, default: str = "", is_password: bool = False
+    ) -> str:
         session: PromptSession[str] = PromptSession()
         try:
-            return await session.prompt_async(message, default=default)
+            return await session.prompt_async(
+                message, default=default, is_password=is_password
+            )
         except KeyboardInterrupt, EOFError:
             raise asyncio.CancelledError from None
 
@@ -596,23 +591,76 @@ class HarnessUI:
         self._print([("class:hint", "Conversation cleared.")])
         return True
 
-    async def _version_command(self, arguments: str) -> bool:
-        if self._session is None:
-            if not self._config_loaded:
-                self._error("No server configured: the harness config is not loaded.")
-            else:
-                self._error(
-                    "No server configured. Add a 'server' section to the harness "
-                    "config."
-                )
+    async def _servers_command(self, arguments: str) -> bool:
+        configs = self._servers.configs
+        if not configs:
+            self._print(
+                [
+                    (
+                        "class:hint",
+                        "No servers. Add them under 'servers' in the harness config, "
+                        "or use /connect user@host:port.",
+                    )
+                ]
+            )
             return True
-        version = await self._version_fetcher(self._session)
-        self._print(
-            [
-                ("class:marker", f"{self._symbols.bullet} "),
-                ("", f"Server version {version}"),
-            ]
+        states = await asyncio.gather(*(self._server_state(name) for name in configs))
+        width = max(len(name) for name in configs)
+        for (name, config), state in zip(configs.items(), states, strict=True):
+            address = f"{config.username}@{config.remote_host}:{config.remote_port}"
+            self._print(
+                [("class:command", name.ljust(width + 2)), ("", f"{address}  "), state]
+            )
+        return True
+
+    # Asks a connected server for its version, which also shows that it still answers.
+    async def _server_state(self, name: str) -> tuple[str, str]:
+        try:
+            async with asyncio.timeout(_SERVER_CHECK_TIMEOUT_SECONDS):
+                async with self._servers.session(name=name).rest_api() as rest_api:
+                    release = await rest_api.get_server_release()
+        except ServerNotConnectedError:
+            return ("class:hint", "not connected")
+        except TimeoutError:
+            return ("class:error", "not answering")
+        except ConsortiumAPIError as exc:
+            return ("class:error", f"not answering: {exc}")
+        return (
+            "class:marker",
+            f"connected, v{release.version} ({release.codename})",
         )
+
+    async def _connect_command(self, arguments: str) -> bool:
+        if "@" in arguments:
+            username, host, port = parse_address(address=arguments)
+            name = f"{host}:{port}"
+            password = await self._ask(
+                f"Password for {username}@{name}: ", is_password=True
+            )
+            await self._servers.add(
+                name=name,
+                config=ServerConfig(
+                    remote_host=host,
+                    remote_port=port,
+                    username=username,
+                    password=SecretStr(password),
+                ),
+            )
+        elif arguments:
+            name = arguments
+            await self._servers.connect(name=name)
+        else:
+            self._error("Which server? Use /connect with a name or user@host:port.")
+            return True
+        self._print([("class:hint", f"Connected to {name}.")])
+        return True
+
+    async def _disconnect_command(self, arguments: str) -> bool:
+        if not arguments:
+            self._error("Which server? Use /disconnect with a name.")
+            return True
+        await self._servers.disconnect(name=arguments)
+        self._print([("class:hint", f"Disconnected from {arguments}.")])
         return True
 
     async def _help_command(self, arguments: str) -> bool:
@@ -664,6 +712,8 @@ class HarnessUI:
             permissions = ("class:status.hint", self._permissions.mode.value)
         return [
             *status,
+            ("class:status.hint", separator),
+            ("class:status.hint", ", ".join(self._servers.connected) or "no server"),
             ("class:status.hint", separator),
             permissions,
             ("class:status.hint", f"{separator}/help{separator}Ctrl-D to quit"),

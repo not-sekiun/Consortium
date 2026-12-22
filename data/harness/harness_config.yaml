@@ -11,13 +11,16 @@ llm:
     base_url: http://localhost:11434
     temperature: 0.7
 
-# The Consortium server the harness logs in to (the /version command uses it). These
-# match the REPL client's defaults in data/client/client_config.json.
-server:
-  remote_host: 127.0.0.1
-  remote_port: 9999
-  username: admin
-  password: admin
+# The Consortium servers the harness can log in to, each under a name you choose. It
+# connects to the first at startup, and to the others with /connect <name>, or when the
+# agent asks to and you approve. The agent sees the names, never the passwords. This one
+# matches the REPL client's defaults in data/client/client_config.json.
+servers:
+  local:
+    remote_host: 127.0.0.1
+    remote_port: 9999
+    username: admin
+    password: admin
 
 # How much the harness asks before the agent's tool calls run. Each call is safe, risky
 # or forbidden; the tools decide that themselves, from each call's arguments, and the
@@ -41,7 +44,9 @@ permissions:
   #     risk: safe
   #   - tool: get_agent
   #     risk: risky
-  #   - tool: "list_*"
+  #   - tool: connect_server
+  #     when:
+  #       server: { eq: local }
   #     risk: safe
   # Every call that runs or is refused, and every answer at the review prompt, is
   # logged as one JSON line in <folder>/audit-<date>.jsonl. The folder is relative to

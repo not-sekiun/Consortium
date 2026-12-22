@@ -29,7 +29,7 @@ from consortium.harness.permissions.review import (
 )
 from consortium.harness.permissions.rules import compile_rules
 from consortium.harness.permissions.tagging import risk, tool_policy
-from consortium.harness.session import ServerSession
+from consortium.harness.servers import Servers
 from consortium.harness.shell_tool import build_shell_tool
 from consortium.harness.tools import build_consortium_tools
 from tests.harness_tests.fakes import (
@@ -778,7 +778,7 @@ def test_the_shipped_rules_fit_the_consortium_tools():
     from consortium.harness.start_harness import HARNESS_CONFIG_YAML_FILE
 
     config = load_config(HARNESS_CONFIG_YAML_FILE)
-    assert config.server is not None
+    assert config.servers
     rules = config.permissions.rules
-    compile_rules(rules, build_consortium_tools(session=ServerSession(config.server)))
+    compile_rules(rules, build_consortium_tools(servers=Servers(config.servers)))
     compile_rules(rules, [])

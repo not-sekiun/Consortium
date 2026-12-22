@@ -41,7 +41,7 @@ from consortium.harness.permissions.review import (
 )
 from consortium.harness.permissions.rules import compile_rules
 from consortium.harness.permissions.tagging import tool_policy
-from consortium.harness.session import ServerSession
+from consortium.harness.servers import Servers
 from consortium.harness.shell_tool import build_shell_tool
 from consortium.harness.tools import build_consortium_tools
 
@@ -59,7 +59,7 @@ class Engine:
         self,
         config_path: str | Path,
         permissions: Permissions | None = None,
-        session: ServerSession | None = None,
+        servers: Servers | None = None,
         tools: Sequence[BaseTool] | None = None,
     ) -> None:
         config = load_config(config_path)
@@ -68,8 +68,8 @@ class Engine:
             self.tools = list(tools)
         else:
             self.tools = _workspace_tools(config=config, config_path=Path(config_path))
-            if session is not None:
-                self.tools += build_consortium_tools(session=session)
+            if servers is not None:
+                self.tools += build_consortium_tools(servers=servers)
         self.permissions = (
             Permissions(config.permissions.mode) if permissions is None else permissions
         )
