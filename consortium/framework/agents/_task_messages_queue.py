@@ -99,11 +99,9 @@ class TaskMessagesQueue[T: TaskMessage]:
         # buffered messages, then `get` returns END_OF_STREAM. This is the single signal
         # the `drain_*` loops use to know a producer has finished.
         self._shutdown = False
-        # When set (the outbox queues are constructed with the owning agent's shared
-        # outbox activity condition), every successful put also signals it. That
-        # lets Agent.get_next_task_message_any wait across all of an agent's capability
-        # outboxes at once and wake as soon as any of them receives a message. Left None
-        # for queues that do not participate in that fan-in (for example the inbox).
+        # When set (the outboxes of one agent share a condition), every put and shutdown
+        # also signals it, so a reader can wait on all of an agent's outboxes at once.
+        # Left None for queues that do not take part in that (for example the inbox).
         self._queue_activity_notifier = queue_activity_notifier
 
     def _can_fit(self, size: int) -> bool:
@@ -169,15 +167,9 @@ class TaskMessagesQueue[T: TaskMessage]:
             self._current_memory_size += size
             self._condition.notify_all()
 
-        # Signal the agent wide outbox activity after releasing our own condition so a
-        # get_next_task_message_any waiter can wake and re-scan for this message. Doing
-        # it here (outside `self._condition`) means this queue's lock and the agent's
-        # `_outbox_activity` are never held at the same time: put takes `self._condition`,
-        # releases it, then takes `_outbox_activity`; the waiter only ever holds
-        # `_outbox_activity` and never while touching this queue. With the two locks
-        # never overlapping no lock ordering cycle can form. The message is already
-        # enqueued, so a waiter that scans between the release and this notify finds it
-        # directly.
+        # Signalled after releasing our own condition, so the two locks are never held at
+        # the same time and no lock ordering cycle can form. The message is already
+        # queued, so a reader that looks between the release and this notify finds it.
         if self._queue_activity_notifier is not None:
             async with self._queue_activity_notifier:
                 self._queue_activity_notifier.notify_all()
@@ -250,14 +242,8 @@ class TaskMessagesQueue[T: TaskMessage]:
                 self._current_memory_size = 0
             self._condition.notify_all()
 
-        # Shutdown is a state change the agent wide fan-in must observe, exactly like a
-        # put. A get_next_task_message_any waiter parked on `_outbox_activity` is not woken
-        # by the queue-local notify above, so without this it would sleep until an
-        # unrelated outbox put (or its own timeout) even though this outbox has now reached
-        # end of stream. Waking it lets it re-scan, see is_at_end_of_stream, and prune this
-        # outbox. Done after releasing `self._condition` so this queue's lock and the
-        # agent's `_outbox_activity` are never held at once, preserving the lock ordering
-        # that put relies on.
+        # A shared reader has to notice the end of this stream just like a put, or it would
+        # sleep until some other outbox wakes it. After our own condition, as in `put`.
         if self._queue_activity_notifier is not None:
             async with self._queue_activity_notifier:
                 self._queue_activity_notifier.notify_all()

@@ -320,6 +320,8 @@ class AgentsService:
             self._agents[str(agent.agent_id)] = agent
             agent._removed = False
             raise
+        # Nothing can collect these once the agent is gone.
+        agent.outboxes.clear()
 
     @log_and_propagate_error_on_service_method
     async def deregister_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
@@ -450,7 +452,7 @@ class AgentsService:
                 found on the agent.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        return await agent.get_next_task_message_by_task_id(
+        return await agent.outboxes.get_next_task_message_by_task_id(
             task_id=task_id, timeout=timeout
         )
 
@@ -480,7 +482,7 @@ class AgentsService:
                 found.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        return await agent.get_next_task_message_sequential(timeout=timeout)
+        return await agent.outboxes.get_next_task_message_sequential(timeout=timeout)
 
     @log_and_propagate_error_on_service_method
     async def get_next_task_message_any(
@@ -508,7 +510,7 @@ class AgentsService:
                 found.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        return await agent.get_next_task_message_any(timeout=timeout)
+        return await agent.outboxes.get_next_task_message_any(timeout=timeout)
 
     async def drain_task_messages_by_task_id(
         self,
@@ -534,7 +536,9 @@ class AgentsService:
                 found on the agent.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        async for task_message in agent.drain_task_messages_by_task_id(task_id=task_id):
+        async for task_message in agent.outboxes.drain_task_messages_by_task_id(
+            task_id=task_id
+        ):
             yield task_message
 
     async def drain_task_messages_sequential(
@@ -558,7 +562,7 @@ class AgentsService:
                 found.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        async for task_message in agent.drain_task_messages_sequential():
+        async for task_message in agent.outboxes.drain_task_messages_sequential():
             yield task_message
 
     async def drain_task_messages_any(
@@ -583,7 +587,7 @@ class AgentsService:
                 found.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        async for task_message in agent.drain_task_messages_any():
+        async for task_message in agent.outboxes.drain_task_messages_any():
             yield task_message
 
     @log_and_propagate_error_on_service_method

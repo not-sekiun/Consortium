@@ -103,17 +103,6 @@ async def test_runtime_is_exhausted_only_once_every_reference_is_released():
     await asyncio.gather(handler, return_exceptions=True)
 
 
-async def test_has_readable_outbox_follows_the_outbox_lifecycle():
-    runtime, _inbox, outbox = _attached_runtime()
-
-    assert runtime.has_readable_outbox()
-    await outbox.shutdown(immediate=True)
-    # Shut down and drained: nothing further can arrive, so it is no longer readable.
-    assert not runtime.has_readable_outbox()
-    runtime.release_outbox()
-    assert not runtime.has_readable_outbox()
-
-
 # --- TaskRuntimeService ownership ---
 
 
@@ -135,18 +124,6 @@ async def test_runtimes_are_scoped_and_ordered_per_agent():
             agent_id=agent_id,
             task_runtime=runtime,
         )
-
-    # Insertion order is the sequential muxer's ordering policy: the earliest tasked
-    # runtime with a readable outbox is served first.
-    assert task_runtime_service.first_readable_task_id_for_agent(
-        agent_id=first_agent_id
-    ) == str(first_task_id)
-    assert [
-        task_id
-        for task_id, _outbox in task_runtime_service.readable_outboxes_for_agent(
-            agent_id=first_agent_id
-        )
-    ] == [str(first_task_id), str(second_task_id)]
 
     popped = task_runtime_service.pop_all_for_agent(agent_id=first_agent_id)
 
@@ -180,4 +157,3 @@ async def test_lookups_with_a_non_uuid_are_absent_rather_than_errors():
     assert task_runtime_service.get_task_runtime(task_id="not-a-uuid") is None
     assert task_runtime_service.pop(task_id="not-a-uuid") is None
     assert task_runtime_service.pop_all_for_agent(agent_id="not-a-uuid") == []
-    assert not task_runtime_service.has_readable_outbox_for_agent(agent_id="not-a-uuid")

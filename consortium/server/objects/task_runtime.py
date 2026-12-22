@@ -33,9 +33,6 @@ class TaskRuntime:
         self._inbox = inbox
         self._outbox = outbox
 
-    def has_readable_outbox(self) -> bool:
-        return self._outbox is not None and not self._outbox.is_at_end_of_stream()
-
     def is_exhausted(self) -> bool:
         return self._handler is None and self._inbox is None and self._outbox is None
 
