@@ -106,6 +106,9 @@ def fuzz_server(
             remote_host_whitelist=[],
             remote_host_blacklist=[],
             server_header=None,
+            # Only the extensions the tests load themselves: the ones installed in
+            # `consortium/extensions` could contact outside services.
+            disabled_extension_types="all",
         ),
         logging_config=logging_config,
         server_data_directory=server_data_directory,

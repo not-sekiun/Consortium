@@ -190,10 +190,37 @@ def test_syncer_discovers_manifests(extension_case, tmp_path, enabled):
         tmp_path=tmp_path, category=category, manifest=manifest
     )
 
-    members, failures = syncer._discover_extensions(
-        extensions_path=tmp_path / "extensions", consortium_root_path=tmp_path
+    members, _, failures = syncer._discover_extensions(
+        extensions_path=tmp_path / "extensions",
+        consortium_root_path=tmp_path,
+        disabled_types=[],
     )
     assert members == ({"test-extension": member} if enabled else {})
+    assert failures == []
+
+
+def test_syncer_keeps_extensions_of_a_disabled_type_but_does_not_install_them(
+    extension_case, tmp_path
+):
+    category, extension_type, _, _ = extension_case
+    member = _write_sync_extension(
+        tmp_path=tmp_path,
+        category=category,
+        manifest={
+            "entry_point": "module:Extension",
+            "enabled": True,
+            "type": extension_type,
+        },
+    )
+
+    members, not_installed, failures = syncer._discover_extensions(
+        extensions_path=tmp_path / "extensions",
+        consortium_root_path=tmp_path,
+        disabled_types=[extension_type],
+    )
+    # Still in the workspace, so `pyproject.toml` and `uv.lock` do not change.
+    assert members == {"test-extension": member}
+    assert not_installed == {"test-extension"}
     assert failures == []
 
 
@@ -218,8 +245,10 @@ def test_syncer_rejects_invalid_and_typeless_manifests(extension_case, tmp_path)
         member = _write_sync_extension(
             tmp_path=root, category=category, manifest=manifest
         )
-        members, failures = syncer._discover_extensions(
-            extensions_path=root / "extensions", consortium_root_path=root
+        members, _, failures = syncer._discover_extensions(
+            extensions_path=root / "extensions",
+            consortium_root_path=root,
+            disabled_types=[],
         )
         assert members == {}
         assert len(failures) == 1
@@ -236,8 +265,10 @@ def test_syncer_finds_extensions_in_any_folder_by_manifest_type(tmp_path, catego
         category=category,
         manifest={"entry_point": "module:Extension", "enabled": True, "type": "plugin"},
     )
-    members, failures = syncer._discover_extensions(
-        extensions_path=tmp_path / "extensions", consortium_root_path=tmp_path
+    members, _, failures = syncer._discover_extensions(
+        extensions_path=tmp_path / "extensions",
+        consortium_root_path=tmp_path,
+        disabled_types=[],
     )
     assert members == {"test-extension": member}
     assert failures == []
@@ -249,8 +280,10 @@ def test_syncer_rejects_an_unknown_type(tmp_path):
         category="other",
         manifest={"entry_point": "module:Extension", "enabled": True, "type": "bad"},
     )
-    members, failures = syncer._discover_extensions(
-        extensions_path=tmp_path / "extensions", consortium_root_path=tmp_path
+    members, _, failures = syncer._discover_extensions(
+        extensions_path=tmp_path / "extensions",
+        consortium_root_path=tmp_path,
+        disabled_types=[],
     )
     assert members == {}
     assert len(failures) == 1
@@ -270,7 +303,7 @@ def test_syncer_aborts_instead_of_syncing_when_extensions_cannot_be_scanned(
     lock = MagicMock(side_effect=AssertionError("must not sync a partial scan"))
     monkeypatch.setattr(syncer, "_lock_with_degradation", lock)
 
-    result = asyncio.run(syncer._sync_extension_dependencies())
+    result = asyncio.run(syncer._sync_extension_dependencies(disabled_types=[]))
 
     assert result is syncer._ExtensionDependencySyncResult.FAILURE
     assert "startup aborted" in output.getvalue()

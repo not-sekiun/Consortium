@@ -65,7 +65,8 @@ type of extension it is:
   `.py`) relative to the extension directory. Each type has a conventional entry point
   class name, listed in the table above.
 - `enabled` controls whether the loader picks the extension up. Set it to `false` to
-  leave an extension in place but unloaded.
+  leave an extension in place but unloaded. The server configuration can also
+  [disable whole types of extension](../server-usage/server-configuration.md#disabling-extensions).
 - `type` is required: `plugin`, `event-hook`, `listener` or `agent`. It, not the folder,
   decides what kind of extension the loader treats it as. A manifest without a `type`, or
   with an unknown one, is not loaded.
@@ -229,7 +230,8 @@ Third-party extension dependencies are handled in two distinct layers:
    root `pyproject.toml`, locks the workspace with `uv`, and runs
    `uv sync --all-packages --inexact` whenever `uv.lock` changes (restarting the server
    once new packages are installed). Disabled extensions are skipped and excluded from the
-   workspace.
+   workspace. Those of a type the server configuration disables stay in the workspace,
+   but their dependencies are not installed.
 2. **Extension load-time validation:** When the extension loader loads an extension, it
    reads `[project].dependencies` and verifies that each declared package is already
    importable in the server's environment and that its installed version satisfies the

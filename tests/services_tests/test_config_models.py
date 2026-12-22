@@ -56,6 +56,29 @@ def test_tls_config_paths_reject_missing_files_and_directories(
     assert error["type"] == "path_not_file"
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ([], set()),
+        (["plugin", "event-hook"], {"plugin", "event-hook"}),
+        ("all", {"plugin", "event-hook", "listener", "agent"}),
+        (["plugin", "all"], {"plugin", "event-hook", "listener", "agent"}),
+    ],
+)
+def test_extension_types_can_be_disabled_by_name_or_all_at_once(
+    server_config_data, value, expected
+):
+    config = ServerConfigModel(**server_config_data, disabled_extension_types=value)
+    assert set(config.disabled_extension_types) == expected
+
+
+@pytest.mark.parametrize("value", [["plugins"], "plugin", None])
+def test_an_unknown_extension_type_cannot_be_disabled(server_config_data, value):
+    with pytest.raises(ValidationError) as exc_info:
+        ServerConfigModel(**server_config_data, disabled_extension_types=value)
+    assert exc_info.value.errors()[0]["loc"][0] == "disabled_extension_types"
+
+
 def test_log_config_path_allows_new_parents_and_time_template(tmp_path, monkeypatch):
     project_root = Path(__file__).parents[2]
     relative_path = str(

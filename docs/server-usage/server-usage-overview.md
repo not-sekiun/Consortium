@@ -53,6 +53,7 @@ Each option replaces the matching field of `server_config.json` for this run:
 | `--ssl-keyfile <path>`   | `ssl_keyfile`           | TLS private key file (relative paths are resolved against the current working directory).             |
 | `--ssl-certfile <path>`  | `ssl_certfile`          | TLS certificate file (relative paths are resolved against the current working directory).             |
 | `-db`, `--database [URL]`| `database`              | SQLAlchemy async database URL; overrides `CONSORTIUM_DATABASE_URL`. With no URL, uses an in-memory database. |
+| `--disable-extensions <type>` | `disabled_extension_types` | Extension type not to load (`plugin`, `event-hook`, `listener`, `agent` or `all`); repeat for each type. |
 
 ### In-memory database account
 
