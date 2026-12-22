@@ -294,26 +294,28 @@ async def test_sequential_muxer_advances_when_its_selected_task_is_deleted(
     assert await asyncio.wait_for(reader, timeout=1) == message
 
 
-# An outbox that holds the reader between dequeuing a message and returning it, so a
-# deletion can land in exactly that window.
+# An outbox that holds the reader between selecting a message and confirming its
+# delivery, so a deletion can land in exactly that window.
 class _PausingTaskMessagesQueue(TaskMessagesQueue):
     def __init__(self, queue_activity_notifier: asyncio.Condition):
         super().__init__(queue_activity_notifier=queue_activity_notifier)
-        self.message_dequeued = asyncio.Event()
+        self.message_selected = asyncio.Event()
         self.resume_reader = asyncio.Event()
 
-    async def get(self, timeout: float | None = None):
-        message = await super().get(timeout=timeout)
-        self.message_dequeued.set()
-        await self.resume_reader.wait()
-        return message
+    async def get(self, timeout, before_dequeue):
+        async def _pause_then_confirm(message):
+            self.message_selected.set()
+            await self.resume_reader.wait()
+            await before_dequeue(message)
+
+        return await super().get(timeout=timeout, before_dequeue=_pause_then_confirm)
 
 
-# A message already dequeued when its task is deleted belongs to a task that no longer
+# A message already selected when its task is deleted belongs to a task that no longer
 # exists, so it is never handed out: the by-id reader sees end of stream and the any
 # muxer moves on to the next task.
 @pytest.mark.parametrize("mode", ["by_id", "any"])
-async def test_a_message_dequeued_before_its_task_is_deleted_is_not_returned(
+async def test_a_message_selected_before_its_task_is_deleted_is_not_returned(
     harness, agent, mode
 ):
     task, capability = await harness.submit(
@@ -324,10 +326,15 @@ async def test_a_message_dequeued_before_its_task_is_deleted_is_not_returned(
     other_message = input_message(other_task, n=2)
     await other.outbox.put(other_message)
     reader = asyncio.create_task(_read(agent, mode, task, timeout=None))
-    await capability.outbox.message_dequeued.wait()
+    await asyncio.wait_for(capability.outbox.message_selected.wait(), timeout=1)
 
-    await agent.delete_task_by_task_id(task_id=task.task_id)
+    # Deletion removes the record, then waits for the reader to let go of the outbox
+    # before shutting it down.
+    deletion = asyncio.create_task(agent.delete_task_by_task_id(task_id=task.task_id))
+    while await harness.tasks_service.find_task(task_id=task.task_id) is not None:
+        await asyncio.sleep(0)
     capability.outbox.resume_reader.set()
+    await deletion
 
     expected = END_OF_STREAM if mode == "by_id" else other_message
     assert await asyncio.wait_for(reader, timeout=1) == expected

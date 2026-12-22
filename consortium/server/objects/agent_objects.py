@@ -1,7 +1,8 @@
 import asyncio
 import copy
+import itertools
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
 from typing import TYPE_CHECKING, Any, get_type_hints
 
 from loguru import logger
@@ -80,12 +81,22 @@ from consortium.server.utils.background_task_utils import run_async_background_t
 from consortium.server.utils.uuid_utils import normalize_uuid
 
 if TYPE_CHECKING:
+    from consortium.server.database.tasks_database import TaskCompletionResult
     from consortium.server.services.agent_handlers_service import AgentHandlersService
     from consortium.server.services.events_service import EventsService
     from consortium.server.services.listeners_service import ListenersService
     from consortium.server.services.payloads_service import PayloadsService
     from consortium.server.services.task_runtime_service import TaskRuntimeService
     from consortium.server.services.tasks_service import TasksService
+
+
+# Seconds between attempts to save a task's outcome. A short database outage must not cost
+# a finished task its result.
+_COMPLETION_RETRY_DELAYS = (0.5, 1.0, 2.0, 4.0)
+# Once those run out the outcome is replaced by a generic error, which is retried at this
+# interval until it is saved: giving up would leave a RUNNING task that nothing is running
+# and that cannot be deleted.
+_COMPLETION_FALLBACK_RETRY_DELAY = 30.0
 
 
 def _contains_database_error(exc: BaseException) -> bool:
@@ -557,8 +568,33 @@ class Agent:
             return END_OF_STREAM
         outbox = runtime.outbox
 
+        # Runs while the message is still on the outbox, so a failed query leaves it there
+        # for the agent's next poll instead of losing it.
+        async def _confirm_delivery(
+            task_message: TaskLaunchMessageModel | TaskInputMessageModel,
+        ) -> None:
+            # The launch message is the first thing a capability puts on its outbox.
+            # Collecting it is the point at which the agent has picked up the task, so
+            # transition it atomically from QUEUED to RUNNING in SQL.
+            if (
+                isinstance(task_message, TaskLaunchMessageModel)
+                and await self._tasks_service._mark_task_running(task_id=task.task_id)
+                is not None
+            ):
+                return
+            # Either not a launch message, or a launch for a task that is no longer
+            # QUEUED: a fast capability can complete before its launch message is
+            # drained, and that message is still delivered. Only a task deleted while
+            # this coroutine was suspended must never deliver output.
+            await self.get_task_by_task_id(task_id=task.task_id)
+
         try:
-            task_message = await outbox.get(timeout=timeout)
+            task_message = await outbox.get(
+                timeout=timeout,
+                before_dequeue=_confirm_delivery,
+            )
+        except AgentTaskNotFoundError:
+            return END_OF_STREAM
         except TimeoutError:
             # A timeout means "nothing available yet". We surface it as `None` (distinct
             # from END_OF_STREAM) so callers can tell a transient miss they should poll
@@ -570,35 +606,6 @@ class Agent:
             # drop it. Subsequent reads for this task return END_OF_STREAM.
             self._task_runtime_service.release_outbox(task_id=task.task_id)
             return END_OF_STREAM
-
-        # The launch message is the first thing a capability puts on its outbox. Popping
-        # it is the point at which the agent has acknowledged and picked up the task, so
-        # transition it atomically from QUEUED to RUNNING in SQL.
-        if isinstance(task_message, TaskLaunchMessageModel):
-            running_task = await self._tasks_service._mark_task_running(
-                task_id=task.task_id
-            )
-            if running_task is None:
-                # 0 rows affected: distinguish a deleted task (END_OF_STREAM) from a
-                # fast capability that already completed before its launch message was
-                # drained (still deliver the buffered launch message).
-                current = await self._tasks_service.find_task(
-                    task_id=task.task_id,
-                    agent_id=self.agent_id,
-                )
-                if current is None:
-                    return END_OF_STREAM
-        else:
-            # Non-launch message: verify the task was not deleted while this coroutine
-            # was suspended in outbox.get(). Deleted records must never deliver output.
-            if (
-                await self._tasks_service.find_task(
-                    task_id=task.task_id,
-                    agent_id=self.agent_id,
-                )
-                is None
-            ):
-                return END_OF_STREAM
 
         return task_message
 
@@ -998,6 +1005,25 @@ class Agent:
             # failed, still emit the authoritative completed snapshot.
             return completed_task.to_json()
 
+    async def _save_completion(
+        self,
+        task_id: uuid.UUID,
+        save: Callable[[], Awaitable[TaskCompletionResult | None]],
+        retry_delays: Iterable[float],
+    ) -> TaskCompletionResult | None:
+        for delay in retry_delays:
+            try:
+                return await save()
+            except TasksDatabaseError as exc:
+                self.logger.error(
+                    "Failed to save the outcome of task {}, retrying in {}s: {}",
+                    task_id,
+                    delay,
+                    exc,
+                )
+            await asyncio.sleep(delay)
+        return await save()
+
     async def _start_agent_capability(
         self,
         agent_capability: type[BaseAgentCapability],
@@ -1161,13 +1187,17 @@ class Agent:
             # be drained.
             self._task_runtime_service.release_inbox(task_id=task.task_id)
 
-            completion = await self._tasks_service._complete_task(
+            completion = await self._save_completion(
                 task_id=task.task_id,
-                state=final_state,
-                error=error_record,
-                event_type=event_type,
-                entry_message=entry_message,
-                entry_data=entry_data,
+                save=lambda: self._tasks_service._complete_task(
+                    task_id=task.task_id,
+                    state=final_state,
+                    error=error_record,
+                    event_type=event_type,
+                    entry_message=entry_message,
+                    entry_data=entry_data,
+                ),
+                retry_delays=_COMPLETION_RETRY_DELAYS,
             )
             if completion is None:
                 # 0 rows affected: the task was deleted or already transitioned to a
@@ -1271,8 +1301,9 @@ class Agent:
             # Done-callbacks stay synchronous and schedule one background helper that
             # completes the task row in SQL and emits AGENT_TASK_COMPLETED.
             async def _complete_and_emit_handler_error() -> None:
-                try:
-                    completion = await self._tasks_service._complete_task(
+                completion = await self._save_completion(
+                    task_id=task.task_id,
+                    save=lambda: self._tasks_service._complete_task(
                         task_id=task.task_id,
                         state=TaskState.ERRORED,
                         error=TaskErrorRecord.from_framework_error(
@@ -1281,16 +1312,12 @@ class Agent:
                         event_type=EventLogEntryType.ERROR,
                         entry_message=str(task_handler_error),
                         entry_data=task_handler_error.detail,
-                    )
-                except TasksDatabaseError as db_exc:
-                    # Catch database errors so a failing DB cannot loop from the
-                    # done-callback helper.
-                    self.logger.error(
-                        "Failed to record escaped task handler error for task {}: {}",
-                        task.task_id,
-                        db_exc,
-                    )
-                    return
+                    ),
+                    retry_delays=itertools.chain(
+                        _COMPLETION_RETRY_DELAYS,
+                        itertools.repeat(_COMPLETION_FALLBACK_RETRY_DELAY),
+                    ),
+                )
 
                 # 0 rows affected means the task was deleted or already terminal:
                 # do not emit AGENT_TASK_COMPLETED.
