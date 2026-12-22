@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import contextlib
 import hashlib
 import io
@@ -19,6 +20,7 @@ from aiohttp import web
 
 from consortium.api.exceptions import InvalidRestAPIPathParameterError, RestAPIError
 from consortium.api.rest import RestAPI
+from consortium.harness import session as harness_session
 from consortium.harness.config import PermissionRule, ServerConfig
 from consortium.harness.engine import Engine
 from consortium.harness.permissions.audit import AuditLog
@@ -32,7 +34,7 @@ from consortium.harness.permissions.review import Approve, ReviewItem
 from consortium.harness.permissions.rules import compile_rules
 from consortium.harness.permissions.tagging import tool_policy
 from consortium.harness.servers import Servers
-from consortium.harness.tools import _repository_tools, file_tools
+from consortium.harness.tools import _agent_tools, _repository_tools, file_tools
 from consortium.harness.tools.consortium_tools import build_consortium_tools
 from consortium.harness.tools.file_tools import Workspace
 from tests.harness_tests.fakes import (
@@ -46,6 +48,7 @@ pytestmark = pytest.mark.anyio
 
 _NOW = datetime(2026, 12, 22, 12, 0, tzinfo=UTC).isoformat()
 _AGENT_ID = str(uuid.uuid4())
+_TASK_ID = str(uuid.uuid4())
 _LISTENER_ID = str(uuid.uuid4())
 _LISTENER_TEMPLATE_ID = str(uuid.uuid4())
 _AGENT_TEMPLATE_ID = str(uuid.uuid4())
@@ -224,6 +227,22 @@ def _sample_asset(**overrides: Any) -> dict[str, Any]:
     return base
 
 
+def _sample_task(**overrides: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "task_id": _TASK_ID,
+        "agent_id": _AGENT_ID,
+        "command": "shell",
+        "arguments": {"command": "whoami"},
+        "status": {"state": "QUEUED", "error": None},
+        "event_log": _EVENT_LOG,
+        "datetime_created": _NOW,
+        "datetime_started": None,
+        "datetime_completed": None,
+    }
+    base.update(overrides)
+    return base
+
+
 class _FullConsortiumServer(FakeConsortiumServer):
     """Fake loopback server covering all harness-exposed REST endpoints."""
 
@@ -236,6 +255,10 @@ class _FullConsortiumServer(FakeConsortiumServer):
             f"asset:{_ASSET_ID}": b"asset-body",
         }
         self.uploaded_assets: list[dict[str, Any]] = []
+        self.task_responses: list[dict[str, Any] | tuple[int, dict[str, Any]]] = []
+        self.task_queries: list[dict[str, str]] = []
+        self.delete_task_error: tuple[int, dict[str, Any]] | None = None
+        self.task_agent_error: tuple[int, dict[str, Any]] | None = None
 
     def build_app(self) -> web.Application:
         app = super().build_app()
@@ -273,9 +296,12 @@ class _FullConsortiumServer(FakeConsortiumServer):
             "/api/agent-generators/{agent_generator_id}/cancel", self._cancel_generator
         )
 
-        # Agents
+        # Agents and tasks
+        app.router.add_post("/api/agents/{agent_id}/tasks", self._task_agent)
         app.router.add_patch("/api/agents/{agent_id}", self._update_agent)
         app.router.add_delete("/api/agents/{agent_id}", self._delete_agent)
+        app.router.add_get("/api/tasks/{task_id}", self._get_task)
+        app.router.add_delete("/api/tasks/{task_id}", self._delete_task)
 
         # Repository: payloads, artifacts, assets
         app.router.add_get("/api/payloads/download/{resource_id}", self._dl_payload)
@@ -380,6 +406,45 @@ class _FullConsortiumServer(FakeConsortiumServer):
         self._check_auth(request)
         self.calls.append(("POST", request.path, None))
         return web.Response(status=202)
+
+    async def _task_agent(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        body = await request.json()
+        self.calls.append(("POST", request.path, body))
+        if self.task_agent_error is not None:
+            status, payload = self.task_agent_error
+            return web.json_response(payload, status=status)
+        return web.json_response(
+            _sample_task(
+                agent_id=request.match_info["agent_id"],
+                command=body["command"],
+                arguments=body.get("arguments", {}),
+            )
+        )
+
+    async def _get_task(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        self.task_queries.append(dict(request.query))
+        self.calls.append(("GET", request.path, dict(request.query)))
+        if self.task_responses:
+            nxt = (
+                self.task_responses.pop(0)
+                if len(self.task_responses) > 1
+                else self.task_responses[0]
+            )
+            if isinstance(nxt, tuple):
+                status, payload = nxt
+                return web.json_response(payload, status=status)
+            return web.json_response(nxt)
+        return web.json_response(_sample_task())
+
+    async def _delete_task(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        self.calls.append(("DELETE", request.path, None))
+        if self.delete_task_error is not None:
+            status, payload = self.delete_task_error
+            return web.json_response(payload, status=status)
+        return web.Response(status=204)
 
     async def _update_agent(self, request: web.Request) -> web.Response:
         self._check_auth(request)
@@ -519,10 +584,8 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
         async with _connected(server=server) as servers:
             by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
 
-            # Agent tasking, IAM, transfer (no workspace), and old split names excluded.
+            # IAM, transfer (no workspace), and old split names excluded.
             for omitted in (
-                "task_agent",
-                "delete_task",
                 "list_users",
                 "create_user_account",
                 "list_roles",
@@ -1199,8 +1262,14 @@ async def test_engine_wires_workspace_into_consortium_tools_and_enforces_review(
                 )
 
             tool_names = {t.name for t in engine.tools}
-            assert {"download_resource", "upload_asset"} <= tool_names
-            assert len(engine.tools) == 39
+            assert {
+                "download_resource",
+                "upload_asset",
+                "task_agent",
+                "wait_for_task",
+                "delete_task",
+            } <= tool_names
+            assert len(engine.tools) == 42
 
             reviewed: list[str] = []
 
@@ -1254,8 +1323,14 @@ async def test_crafted_ids_are_forbidden_even_under_safe_rules(
                 ("get_agent", {"server": "lab", "agent_id": bad_id}),
                 ("update_agent", {"server": "lab", "agent_id": bad_id, "name": "x"}),
                 ("delete_agent", {"server": "lab", "agent_id": bad_id}),
+                (
+                    "task_agent",
+                    {"server": "lab", "agent_id": bad_id, "command": "whoami"},
+                ),
                 ("list_agent_tasks", {"server": "lab", "agent_id": bad_id}),
                 ("get_task", {"server": "lab", "task_id": bad_id}),
+                ("wait_for_task", {"server": "lab", "task_id": bad_id}),
+                ("delete_task", {"server": "lab", "task_id": bad_id}),
                 ("get_listener", {"server": "lab", "listener_id": bad_id}),
                 (
                     "get_listener_template",
@@ -1847,3 +1922,1285 @@ def test_audit_redacts_nested_option_keys_and_bearer_values(tmp_path: Path) -> N
     assert opts["note"] == "Basic HTTP listener"
     assert opts["author"] == "ada"
     assert opts["monkey"] == "visible"
+
+
+async def test_task_agent_and_delete_task_happy_and_error_paths() -> None:
+    fake = _FullConsortiumServer()
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+
+            queued = json.loads(
+                await by_name["task_agent"].ainvoke(
+                    {
+                        "server": "lab",
+                        "agent_id": _AGENT_ID,
+                        "command": "shell",
+                        "arguments": {"command": "id"},
+                    }
+                )
+            )
+            assert queued["task_id"] == _TASK_ID
+            assert queued["command"] == "shell"
+            assert queued["arguments"] == {"command": "id"}
+            assert queued["status"]["state"] == "QUEUED"
+            assert fake.calls[-1] == (
+                "POST",
+                f"/api/agents/{_AGENT_ID}/tasks",
+                {"command": "shell", "arguments": {"command": "id"}},
+            )
+
+            # Omitting `arguments` sends an empty dict.
+            queued_no_args = json.loads(
+                await by_name["task_agent"].ainvoke(
+                    {"server": "lab", "agent_id": _AGENT_ID, "command": "pwd"}
+                )
+            )
+            assert queued_no_args["command"] == "pwd"
+            assert fake.calls[-1] == (
+                "POST",
+                f"/api/agents/{_AGENT_ID}/tasks",
+                {"command": "pwd", "arguments": {}},
+            )
+
+            # Whitespace-only command is rejected directly without hitting the server.
+            calls_before = len(fake.calls)
+            blank = json.loads(
+                await by_name["task_agent"].ainvoke(
+                    {"server": "lab", "agent_id": _AGENT_ID, "command": "   "}
+                )
+            )
+            assert "error" in blank
+            assert len(fake.calls) == calls_before
+
+            # Server-side capability validation error is returned as structured JSON.
+            fake.task_agent_error = (
+                422,
+                {
+                    "error": {
+                        "code": "AGENT_CAPABILITY_NOT_FOUND_ERROR",
+                        "message": "Unknown capability 'bogus'.",
+                        "detail": None,
+                    }
+                },
+            )
+            err = json.loads(
+                await by_name["task_agent"].ainvoke(
+                    {"server": "lab", "agent_id": _AGENT_ID, "command": "bogus"}
+                )
+            )
+            assert err["error"]["status_code"] == 422
+            assert err["error"]["code"] == "AGENT_CAPABILITY_NOT_FOUND_ERROR"
+
+            # Deleting a deletable task returns deleted=True.
+            deleted = json.loads(
+                await by_name["delete_task"].ainvoke(
+                    {"server": "lab", "task_id": _TASK_ID}
+                )
+            )
+            assert deleted == {"deleted": True, "task_id": _TASK_ID}
+            assert fake.calls[-1] == ("DELETE", f"/api/tasks/{_TASK_ID}", None)
+
+            # Deleting a RUNNING task surfaces 409 TASK_NOT_DELETABLE_ERROR cleanly.
+            fake.delete_task_error = (
+                409,
+                {
+                    "error": {
+                        "code": "TASK_NOT_DELETABLE_ERROR",
+                        "message": "Cannot delete a running task.",
+                        "detail": None,
+                    }
+                },
+            )
+            not_deletable = json.loads(
+                await by_name["delete_task"].ainvoke(
+                    {"server": "lab", "task_id": _TASK_ID}
+                )
+            )
+            assert not_deletable["error"]["status_code"] == 409
+            assert not_deletable["error"]["code"] == "TASK_NOT_DELETABLE_ERROR"
+
+
+async def test_task_agent_classification_and_command_permission_rules() -> None:
+    fake = _FullConsortiumServer()
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            tools = build_consortium_tools(servers=servers)
+            plain_policy = tool_policy(tools)
+
+            # Valid task_agent is risky with a descriptive reason; blank command is forbidden.
+            cls = plain_policy.classify(
+                "task_agent",
+                {"server": "lab", "agent_id": _AGENT_ID, "command": "whoami"},
+            )
+            assert cls.risk is Risk.RISKY
+            assert "whoami" in cls.reason
+            assert _AGENT_ID in cls.reason
+
+            for bad_cmd in ("", "   "):
+                assert (
+                    plain_policy.classify(
+                        "task_agent",
+                        {"server": "lab", "agent_id": _AGENT_ID, "command": bad_cmd},
+                    ).risk
+                    is Risk.FORBIDDEN
+                )
+
+            # Permission rules can allowlist specific commands on a server.
+            rule = PermissionRule.model_validate(
+                {
+                    "tool": "task_agent",
+                    "when": {
+                        "server": {"eq": "lab"},
+                        "command": {"in": ["pwd", "whoami"]},
+                    },
+                    "risk": "safe",
+                }
+            )
+            rule_policy = tool_policy(tools, compile_rules([rule], tools))
+            assert (
+                rule_policy.classify(
+                    "task_agent",
+                    {"server": "lab", "agent_id": _AGENT_ID, "command": "whoami"},
+                ).risk
+                is Risk.SAFE
+            )
+            assert (
+                rule_policy.classify(
+                    "task_agent",
+                    {"server": "lab", "agent_id": _AGENT_ID, "command": "shell"},
+                ).risk
+                is Risk.RISKY
+            )
+            # Even under a broad safe rule, empty commands stay forbidden.
+            broad = PermissionRule.model_validate(
+                {"tool": "*", "when": {"server": {"eq": "lab"}}, "risk": "safe"}
+            )
+            broad_policy = tool_policy(tools, compile_rules([broad], tools))
+            assert (
+                broad_policy.classify(
+                    "task_agent",
+                    {"server": "lab", "agent_id": _AGENT_ID, "command": "   "},
+                ).risk
+                is Risk.FORBIDDEN
+            )
+
+
+async def test_wait_for_task_polls_until_terminal_and_forwards_pagination() -> None:
+    fake = _FullConsortiumServer()
+    fake.task_responses = [
+        _sample_task(status={"state": "QUEUED", "error": None}),
+        _sample_task(status={"state": "RUNNING", "error": None}),
+        _sample_task(
+            status={"state": "SUCCEEDED", "error": None},
+            datetime_started=_NOW,
+            datetime_completed=_NOW,
+            event_log={
+                "current_progress": None,
+                "total_count": 1,
+                "entries": [
+                    {
+                        "sequence": 1,
+                        "event_type": "SUCCESS",
+                        "message": "alice",
+                        "datetime_reported": _NOW,
+                        "data": {},
+                    }
+                ],
+            },
+        ),
+    ]
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+            with patch.object(_agent_tools, "_POLL_INTERVAL_SECONDS", 0.01):
+                result = json.loads(
+                    await by_name["wait_for_task"].ainvoke(
+                        {
+                            "server": "lab",
+                            "task_id": _TASK_ID,
+                            "timeout_seconds": 5.0,
+                            "limit": 25,
+                            "offset": 0,
+                        }
+                    )
+                )
+            assert result["timed_out"] is False
+            assert result["status"]["state"] == "SUCCEEDED"
+            assert result["event_log"]["entries"][0]["message"] == "alice"
+            assert len(fake.task_queries) == 3
+            assert all(q == {"limit": "25", "offset": "0"} for q in fake.task_queries)
+
+
+@pytest.mark.parametrize("terminal_state", ["SUCCEEDED", "FAILED", "ERRORED"])
+async def test_wait_for_task_returns_immediately_on_terminal_states(
+    terminal_state: str,
+) -> None:
+    fake = _FullConsortiumServer()
+    fake.task_responses = [
+        _sample_task(status={"state": terminal_state, "error": None})
+    ]
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+            result = json.loads(
+                await by_name["wait_for_task"].ainvoke(
+                    {"server": "lab", "task_id": _TASK_ID, "timeout_seconds": 5.0}
+                )
+            )
+            assert result["timed_out"] is False
+            assert result["status"]["state"] == terminal_state
+            assert len(fake.task_queries) == 1
+
+
+async def test_wait_for_task_times_out_and_handles_mid_wait_errors() -> None:
+    fake = _FullConsortiumServer()
+    fake.task_responses = [_sample_task(status={"state": "RUNNING", "error": None})]
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+
+            # Zero timeout performs exactly one fetch and returns timed_out=True.
+            immediate = json.loads(
+                await by_name["wait_for_task"].ainvoke(
+                    {"server": "lab", "task_id": _TASK_ID, "timeout_seconds": 0}
+                )
+            )
+            assert immediate["timed_out"] is True
+            assert immediate["status"]["state"] == "RUNNING"
+            assert len(fake.task_queries) == 1
+
+            # Short timeout polls and then returns timed_out=True cleanly.
+            with patch.object(_agent_tools, "_POLL_INTERVAL_SECONDS", 0.01):
+                timed_out = json.loads(
+                    await by_name["wait_for_task"].ainvoke(
+                        {"server": "lab", "task_id": _TASK_ID, "timeout_seconds": 0.05}
+                    )
+                )
+            assert timed_out["timed_out"] is True
+            assert timed_out["status"]["state"] == "RUNNING"
+            assert len(fake.task_queries) >= 2
+
+            # Mid-wait 404 returns a structured error immediately without retrying.
+            fake.task_queries.clear()
+            fake.task_responses = [
+                _sample_task(status={"state": "QUEUED", "error": None}),
+                (
+                    404,
+                    {
+                        "error": {
+                            "code": "TASK_NOT_FOUND_ERROR",
+                            "message": "Task was deleted.",
+                            "detail": None,
+                        }
+                    },
+                ),
+            ]
+            with patch.object(_agent_tools, "_POLL_INTERVAL_SECONDS", 0.01):
+                missing = json.loads(
+                    await by_name["wait_for_task"].ainvoke(
+                        {"server": "lab", "task_id": _TASK_ID, "timeout_seconds": 5.0}
+                    )
+                )
+            assert missing["error"]["status_code"] == 404
+            assert missing["error"]["code"] == "TASK_NOT_FOUND_ERROR"
+            assert len(fake.task_queries) == 2
+
+
+async def test_wait_for_task_releases_session_lock_between_polls() -> None:
+    fake = _FullConsortiumServer()
+    fake.task_responses = [_sample_task(status={"state": "QUEUED", "error": None})]
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+            with patch.object(_agent_tools, "_POLL_INTERVAL_SECONDS", 0.2):
+                wait_task = asyncio.create_task(
+                    by_name["wait_for_task"].ainvoke(
+                        {"server": "lab", "task_id": _TASK_ID, "timeout_seconds": 0.5}
+                    )
+                )
+                # Give wait_for_task a moment to finish its first poll and enter sleep.
+                await asyncio.sleep(0.05)
+                # Another call on the same server must not be blocked behind the sleep.
+                cfg = json.loads(
+                    await asyncio.wait_for(
+                        by_name["get_server_config"].ainvoke({"server": "lab"}),
+                        timeout=0.15,
+                    )
+                )
+                assert cfg["local_port"] == 9999
+                result = json.loads(await wait_task)
+                assert result["timed_out"] is True
+
+
+class _EventsConsortiumServer(_FullConsortiumServer):
+    """Fake server that also serves `/api/ws/ticket` and `/api/ws/events`."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tickets_issued = 0
+        self.ticket_error: tuple[int, dict[str, Any]] | None = None
+        self.ticket_errors_queue: list[tuple[int, dict[str, Any]] | None] = []
+        self.sockets: list[web.WebSocketResponse] = []
+        self.subscribed_events: set[str] = set()
+        self.subscribed_event = asyncio.Event()
+        self.on_get_task_hook: Any = None
+        self.hang_subscribe = False
+        self.ws_handshake_delay = 0.0
+        self.task_responses_by_id: dict[
+            str, list[dict[str, Any] | tuple[int, dict[str, Any]]]
+        ] = {}
+
+    def build_app(self) -> web.Application:
+        app = super().build_app()
+        app.router.add_post("/api/ws/ticket", self._issue_ticket)
+        app.router.add_get("/api/ws/events", self._ws_events)
+        return app
+
+    async def _issue_ticket(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        if self.ticket_errors_queue:
+            queued = self.ticket_errors_queue.pop(0)
+            if queued is not None:
+                status, payload = queued
+                return web.json_response(payload, status=status)
+        if self.ticket_error is not None:
+            status, payload = self.ticket_error
+            return web.json_response(payload, status=status)
+        self.tickets_issued += 1
+        return web.json_response(
+            {"ticket": f"ticket-{self.tickets_issued}", "time_to_live_seconds": 60}
+        )
+
+    async def _ws_events(self, request: web.Request) -> web.WebSocketResponse:
+        if self.ws_handshake_delay > 0:
+            await asyncio.sleep(self.ws_handshake_delay)
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        self.sockets.append(ws)
+        try:
+            async for msg in ws:
+                if msg.type != web.WSMsgType.TEXT:
+                    continue
+                payload = json.loads(msg.data)
+                action = payload.get("action")
+                if action == "subscribe":
+                    if self.hang_subscribe:
+                        # Intentionally never send a reply to simulate a wedged server.
+                        continue
+                    self.subscribed_events.update(payload.get("events", []))
+                    self.subscribed_event.set()
+                    await ws.send_json(
+                        {
+                            "type": "response",
+                            "success": True,
+                            "message": "Subscribed.",
+                            "data": None,
+                        }
+                    )
+                elif action == "unsubscribe":
+                    for ev in payload.get("events", []):
+                        self.subscribed_events.discard(ev)
+                    await ws.send_json(
+                        {
+                            "type": "response",
+                            "success": True,
+                            "message": "Unsubscribed.",
+                            "data": None,
+                        }
+                    )
+        finally:
+            if ws in self.sockets:
+                self.sockets.remove(ws)
+        return ws
+
+    async def _get_task(self, request: web.Request) -> web.Response:
+        if self.on_get_task_hook is not None:
+            await self.on_get_task_hook(request)
+        tid = request.match_info["task_id"]
+        if tid in self.task_responses_by_id and self.task_responses_by_id[tid]:
+            self._check_auth(request)
+            self.task_queries.append(dict(request.query))
+            self.calls.append(("GET", request.path, dict(request.query)))
+            q = self.task_responses_by_id[tid]
+            nxt = q.pop(0) if len(q) > 1 else q[0]
+            if isinstance(nxt, tuple):
+                status, payload = nxt
+                return web.json_response(payload, status=status)
+            return web.json_response(nxt)
+        return await super()._get_task(request)
+
+    async def emit(self, event_type: str, data: dict[str, Any]) -> None:
+        frame = {
+            "type": "event",
+            "event_type": event_type,
+            "message": f"Test {event_type}",
+            "data": data,
+            "datetime_occurred": _NOW,
+        }
+        for ws in list(self.sockets):
+            if not ws.closed:
+                await ws.send_json(frame)
+
+    async def drop_all_sockets(self, *, code: int = 1000) -> None:
+        for ws in list(self.sockets):
+            if not ws.closed:
+                await ws.close(code=code)
+
+
+async def test_wait_for_task_uses_events_websocket_without_polling() -> None:
+    fake = _EventsConsortiumServer()
+    completed_task = _sample_task(
+        status={"state": "SUCCEEDED", "error": None},
+        datetime_started=_NOW,
+        datetime_completed=_NOW,
+        event_log={
+            "current_progress": None,
+            "total_count": 1,
+            "entries": [
+                {
+                    "sequence": 1,
+                    "event_type": "SUCCESS",
+                    "message": "done-via-ws",
+                    "datetime_reported": _NOW,
+                    "data": {},
+                }
+            ],
+        },
+    )
+    fake.task_responses = [
+        _sample_task(status={"state": "RUNNING", "error": None}),
+        completed_task,
+    ]
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+            # A huge poll interval proves completion came from the WebSocket event.
+            with patch.object(_agent_tools, "_POLL_INTERVAL_SECONDS", 60.0):
+                wait_coro = asyncio.create_task(
+                    by_name["wait_for_task"].ainvoke(
+                        {
+                            "server": "lab",
+                            "task_id": _TASK_ID,
+                            "timeout_seconds": 5.0,
+                            "limit": 10,
+                            "offset": 0,
+                        }
+                    )
+                )
+                await asyncio.wait_for(fake.subscribed_event.wait(), timeout=2.0)
+                await asyncio.sleep(0.05)
+
+                # Event for a different task must be ignored.
+                other_id = str(uuid.uuid4())
+                await fake.emit(
+                    "AGENT_TASK_COMPLETED",
+                    {"agent_id": _AGENT_ID, "task": _sample_task(task_id=other_id)},
+                )
+                await asyncio.sleep(0.05)
+                assert not wait_coro.done()
+
+                # Matching event wakes wait_for_task immediately.
+                await fake.emit(
+                    "AGENT_TASK_COMPLETED",
+                    {"agent_id": _AGENT_ID, "task": completed_task},
+                )
+                result = json.loads(await asyncio.wait_for(wait_coro, timeout=2.0))
+
+            assert result["timed_out"] is False
+            assert result["status"]["state"] == "SUCCEEDED"
+            assert result["event_log"]["entries"][0]["message"] == "done-via-ws"
+            # Exactly two REST calls: initial check + final paginated fetch.
+            assert len(fake.task_queries) == 2
+            assert fake.tickets_issued == 1
+
+            # A second wait_for_task reuses the same WebSocket without minting a new ticket.
+            fake.task_responses = [completed_task]
+            second = json.loads(
+                await by_name["wait_for_task"].ainvoke(
+                    {"server": "lab", "task_id": _TASK_ID, "timeout_seconds": 5.0}
+                )
+            )
+            assert second["timed_out"] is False
+            assert fake.tickets_issued == 1
+
+
+@pytest.mark.parametrize(
+    ("event_type", "payload_fn", "final_response", "expected_key"),
+    [
+        (
+            "TASK_DELETED",
+            lambda: _sample_task(),
+            (
+                404,
+                {
+                    "error": {
+                        "code": "TASK_NOT_FOUND_ERROR",
+                        "message": "Deleted.",
+                        "detail": None,
+                    }
+                },
+            ),
+            "error",
+        ),
+        (
+            "AGENT_DELETED",
+            lambda: _sample_agent(),
+            _sample_task(status={"state": "ERRORED", "error": None}),
+            "status",
+        ),
+        (
+            "AGENT_DEREGISTERED",
+            lambda: _sample_agent(),
+            _sample_task(status={"state": "ERRORED", "error": None}),
+            "status",
+        ),
+    ],
+)
+async def test_wait_for_task_wakes_on_task_or_agent_removal_events(
+    event_type: str,
+    payload_fn: Any,
+    final_response: Any,
+    expected_key: str,
+) -> None:
+    fake = _EventsConsortiumServer()
+    fake.task_responses = [
+        _sample_task(status={"state": "QUEUED", "error": None}),
+        final_response,
+    ]
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+            with patch.object(_agent_tools, "_POLL_INTERVAL_SECONDS", 60.0):
+                wait_coro = asyncio.create_task(
+                    by_name["wait_for_task"].ainvoke(
+                        {"server": "lab", "task_id": _TASK_ID, "timeout_seconds": 5.0}
+                    )
+                )
+                await asyncio.wait_for(fake.subscribed_event.wait(), timeout=2.0)
+                await asyncio.sleep(0.05)
+                await fake.emit(event_type, payload_fn())
+                result = json.loads(await asyncio.wait_for(wait_coro, timeout=2.0))
+
+            assert expected_key in result
+            if expected_key == "error":
+                assert result["error"]["code"] == "TASK_NOT_FOUND_ERROR"
+            else:
+                assert result["timed_out"] is False
+                assert result["status"]["state"] == "ERRORED"
+
+
+async def test_wait_for_task_falls_back_to_polling_on_ws_drop_and_403() -> None:
+    # 1. Mid-wait WebSocket drop falls back to REST polling and still succeeds.
+    fake = _EventsConsortiumServer()
+    fake.task_responses = [
+        _sample_task(status={"state": "QUEUED", "error": None}),
+        _sample_task(status={"state": "RUNNING", "error": None}),
+        _sample_task(status={"state": "SUCCEEDED", "error": None}),
+    ]
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+            with patch.object(_agent_tools, "_POLL_INTERVAL_SECONDS", 0.01):
+                wait_coro = asyncio.create_task(
+                    by_name["wait_for_task"].ainvoke(
+                        {"server": "lab", "task_id": _TASK_ID, "timeout_seconds": 5.0}
+                    )
+                )
+                await asyncio.wait_for(fake.subscribed_event.wait(), timeout=2.0)
+                await asyncio.sleep(0.05)
+                await fake.drop_all_sockets()
+                result = json.loads(await asyncio.wait_for(wait_coro, timeout=2.0))
+            assert result["timed_out"] is False
+            assert result["status"]["state"] == "SUCCEEDED"
+
+    # 2. Missing USE_EVENTS_WEBSOCKET (403 on ticket) falls back cleanly to polling.
+    fake_no_ws = _EventsConsortiumServer()
+    fake_no_ws.ticket_error = (
+        403,
+        {
+            "error": {
+                "code": "FORBIDDEN_ERROR",
+                "message": "Missing USE_EVENTS_WEBSOCKET.",
+                "detail": None,
+            }
+        },
+    )
+    fake_no_ws.task_responses = [
+        _sample_task(status={"state": "QUEUED", "error": None}),
+        _sample_task(status={"state": "SUCCEEDED", "error": None}),
+    ]
+    async with running_server(fake=fake_no_ws) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+            with patch.object(_agent_tools, "_POLL_INTERVAL_SECONDS", 0.01):
+                result = json.loads(
+                    await by_name["wait_for_task"].ainvoke(
+                        {"server": "lab", "task_id": _TASK_ID, "timeout_seconds": 5.0}
+                    )
+                )
+            assert result["timed_out"] is False
+            assert result["status"]["state"] == "SUCCEEDED"
+
+
+async def test_wait_for_task_catches_completion_arriving_during_initial_fetch() -> None:
+    fake = _EventsConsortiumServer()
+    completed = _sample_task(status={"state": "SUCCEEDED", "error": None})
+    fake.task_responses = [
+        _sample_task(status={"state": "QUEUED", "error": None}),
+        completed,
+    ]
+    emitted = False
+
+    async def _emit_during_first_get(_request: web.Request) -> None:
+        nonlocal emitted
+        if not emitted:
+            emitted = True
+            await fake.emit(
+                "AGENT_TASK_COMPLETED",
+                {"agent_id": _AGENT_ID, "task": completed},
+            )
+
+    fake.on_get_task_hook = _emit_during_first_get
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+            with patch.object(_agent_tools, "_POLL_INTERVAL_SECONDS", 60.0):
+                result = json.loads(
+                    await asyncio.wait_for(
+                        by_name["wait_for_task"].ainvoke(
+                            {
+                                "server": "lab",
+                                "task_id": _TASK_ID,
+                                "timeout_seconds": 5.0,
+                            }
+                        ),
+                        timeout=2.0,
+                    )
+                )
+            assert result["timed_out"] is False
+            assert result["status"]["state"] == "SUCCEEDED"
+            assert len(fake.task_queries) == 2
+
+
+async def test_wait_for_task_bounds_hung_subscribe_and_sets_cooldown() -> None:
+    fake = _EventsConsortiumServer()
+    fake.hang_subscribe = True
+    fake.task_responses = [_sample_task(status={"state": "RUNNING", "error": None})]
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+            with patch.object(_agent_tools, "_POLL_INTERVAL_SECONDS", 0.05):
+                start = time.monotonic()
+                result = json.loads(
+                    await asyncio.wait_for(
+                        by_name["wait_for_task"].ainvoke(
+                            {
+                                "server": "lab",
+                                "task_id": _TASK_ID,
+                                "timeout_seconds": 0.3,
+                            }
+                        ),
+                        timeout=1.5,
+                    )
+                )
+                elapsed = time.monotonic() - start
+
+            assert result["timed_out"] is True
+            assert result["status"]["state"] == "RUNNING"
+            assert elapsed < 1.0
+            assert fake.tickets_issued == 1
+
+            # Second call is in WS failure cooldown and skips minting another ticket.
+            fake.task_responses = [
+                _sample_task(status={"state": "SUCCEEDED", "error": None})
+            ]
+            second = json.loads(
+                await asyncio.wait_for(
+                    by_name["wait_for_task"].ainvoke(
+                        {"server": "lab", "task_id": _TASK_ID, "timeout_seconds": 0.3}
+                    ),
+                    timeout=1.0,
+                )
+            )
+            assert second["timed_out"] is False
+            assert fake.tickets_issued == 1
+
+
+async def test_wait_for_task_bounds_hung_rest_fetch() -> None:
+    fake = _EventsConsortiumServer()
+    fake.ticket_error = (403, {"error": {"code": "FORBIDDEN_ERROR", "message": "no"}})
+
+    async def _hang_get(_request: web.Request) -> None:
+        await asyncio.sleep(5.0)
+
+    fake.on_get_task_hook = _hang_get
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+            start = time.monotonic()
+            result = json.loads(
+                await asyncio.wait_for(
+                    by_name["wait_for_task"].ainvoke(
+                        {"server": "lab", "task_id": _TASK_ID, "timeout_seconds": 0.25}
+                    ),
+                    timeout=1.5,
+                )
+            )
+            elapsed = time.monotonic() - start
+            assert "error" in result
+            assert "Timed out" in result["error"]["message"]
+            assert elapsed < 1.0
+
+
+async def test_wait_for_task_concurrent_waiters_cancellation_and_cleanup() -> None:
+    task_a = str(uuid.uuid4())
+    task_b = str(uuid.uuid4())
+    fake = _EventsConsortiumServer()
+    fake.task_responses_by_id[task_a] = [
+        _sample_task(task_id=task_a, status={"state": "RUNNING", "error": None}),
+        _sample_task(task_id=task_a, status={"state": "SUCCEEDED", "error": None}),
+    ]
+    fake.task_responses_by_id[task_b] = [
+        _sample_task(task_id=task_b, status={"state": "RUNNING", "error": None}),
+        _sample_task(task_id=task_b, status={"state": "SUCCEEDED", "error": None}),
+    ]
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+            with patch.object(_agent_tools, "_POLL_INTERVAL_SECONDS", 60.0):
+                wait_a = asyncio.create_task(
+                    by_name["wait_for_task"].ainvoke(
+                        {"server": "lab", "task_id": task_a, "timeout_seconds": 5.0}
+                    )
+                )
+                wait_b = asyncio.create_task(
+                    by_name["wait_for_task"].ainvoke(
+                        {"server": "lab", "task_id": task_b, "timeout_seconds": 5.0}
+                    )
+                )
+                await asyncio.wait_for(fake.subscribed_event.wait(), timeout=2.0)
+                await asyncio.sleep(0.05)
+
+                stream = servers.session("lab")._events_stream
+                assert stream is not None
+                assert len(stream._listeners) == 2
+
+                # Cancelling waiter A must not drop the shared socket or disturb waiter B.
+                wait_a.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await wait_a
+                assert stream.active
+                assert len(stream._listeners) == 1
+
+                # Waiter B still receives its event immediately on the same socket.
+                await fake.emit(
+                    "AGENT_TASK_COMPLETED",
+                    {
+                        "agent_id": _AGENT_ID,
+                        "task": _sample_task(
+                            task_id=task_b,
+                            status={"state": "SUCCEEDED", "error": None},
+                        ),
+                    },
+                )
+                res_b = json.loads(await asyncio.wait_for(wait_b, timeout=2.0))
+                assert res_b["timed_out"] is False
+                assert res_b["status"]["state"] == "SUCCEEDED"
+                assert len(stream._listeners) == 0
+                assert fake.tickets_issued == 1
+
+
+async def test_wait_for_task_drop_and_reconnect_does_not_strand_earlier_waiter() -> (
+    None
+):
+    task_a = str(uuid.uuid4())
+    task_b = str(uuid.uuid4())
+    fake = _EventsConsortiumServer()
+    fake.task_responses_by_id[task_a] = [
+        _sample_task(task_id=task_a, status={"state": "RUNNING", "error": None}),
+        _sample_task(task_id=task_a, status={"state": "SUCCEEDED", "error": None}),
+    ]
+    fake.task_responses_by_id[task_b] = [
+        _sample_task(task_id=task_b, status={"state": "SUCCEEDED", "error": None}),
+    ]
+    a_attached = asyncio.Event()
+    release_a = asyncio.Event()
+
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+            session = servers.session("lab")
+            orig_rest_api = session.rest_api
+            paused_once = False
+
+            @contextlib.asynccontextmanager
+            async def _pause_a_before_fetch() -> AsyncGenerator[RestAPI]:
+                nonlocal paused_once
+                # Pause waiter A right after it acquired its stream and before it takes
+                # `session._lock` for the initial GET, so waiter B can reconnect first.
+                if (
+                    not paused_once
+                    and session._events_stream is not None
+                    and len(session._events_stream._listeners) == 1
+                ):
+                    paused_once = True
+                    a_attached.set()
+                    await release_a.wait()
+                async with orig_rest_api() as api:
+                    yield api
+
+            try:
+                with (
+                    patch.object(
+                        session, "rest_api", side_effect=_pause_a_before_fetch
+                    ),
+                    patch.object(_agent_tools, "_POLL_INTERVAL_SECONDS", 0.02),
+                ):
+                    wait_a = asyncio.create_task(
+                        by_name["wait_for_task"].ainvoke(
+                            {"server": "lab", "task_id": task_a, "timeout_seconds": 4.0}
+                        )
+                    )
+                    await asyncio.wait_for(a_attached.wait(), timeout=2.0)
+
+                    # Socket drops while waiter A is paused; waiter B reconnects first.
+                    await fake.drop_all_sockets()
+                    await asyncio.sleep(0.05)
+                    res_b = json.loads(
+                        await asyncio.wait_for(
+                            by_name["wait_for_task"].ainvoke(
+                                {
+                                    "server": "lab",
+                                    "task_id": task_b,
+                                    "timeout_seconds": 2.0,
+                                }
+                            ),
+                            timeout=2.0,
+                        )
+                    )
+                    assert res_b["timed_out"] is False
+                    assert fake.tickets_issued == 2
+
+                    # Release waiter A: its old stream is ended, so it falls back
+                    # promptly instead of waiting 4s on waiter B's reconnected socket.
+                    start = time.monotonic()
+                    release_a.set()
+                    res_a = json.loads(await asyncio.wait_for(wait_a, timeout=1.5))
+                    elapsed = time.monotonic() - start
+                    assert res_a["timed_out"] is False
+                    assert res_a["status"]["state"] == "SUCCEEDED"
+                    assert elapsed < 1.0
+            finally:
+                release_a.set()
+
+
+async def test_wait_for_task_ws_timeout_safety_poll_and_nonblocking_handshake() -> None:
+    fake = _EventsConsortiumServer()
+    fake.ws_handshake_delay = 0.25
+    fake.task_responses = [_sample_task(status={"state": "RUNNING", "error": None})]
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+            # 1. Slow WS handshake must not block concurrent REST calls on the server.
+            with patch.object(_agent_tools, "_POLL_INTERVAL_SECONDS", 60.0):
+                wait_coro = asyncio.create_task(
+                    by_name["wait_for_task"].ainvoke(
+                        {"server": "lab", "task_id": _TASK_ID, "timeout_seconds": 0.6}
+                    )
+                )
+                await asyncio.sleep(0.05)
+                cfg = json.loads(
+                    await asyncio.wait_for(
+                        by_name["get_server_config"].ainvoke({"server": "lab"}),
+                        timeout=0.15,
+                    )
+                )
+                assert cfg["local_port"] == 9999
+                # 2. Timeout on the WebSocket path returns timed_out=True without polling.
+                timed_out = json.loads(await asyncio.wait_for(wait_coro, timeout=2.0))
+                assert timed_out["timed_out"] is True
+                assert timed_out["status"]["state"] == "RUNNING"
+                assert len(fake.task_queries) == 1
+
+            # 3. Safety poll catches completion even if no WS event was emitted.
+            fake.task_queries.clear()
+            fake.task_responses = [
+                _sample_task(status={"state": "RUNNING", "error": None}),
+                _sample_task(status={"state": "SUCCEEDED", "error": None}),
+            ]
+            with (
+                patch.object(_agent_tools, "_SAFETY_POLL_INTERVAL_SECONDS", 0.05),
+                patch.object(_agent_tools, "_POLL_INTERVAL_SECONDS", 60.0),
+            ):
+                recovered = json.loads(
+                    await asyncio.wait_for(
+                        by_name["wait_for_task"].ainvoke(
+                            {
+                                "server": "lab",
+                                "task_id": _TASK_ID,
+                                "timeout_seconds": 2.0,
+                            }
+                        ),
+                        timeout=1.5,
+                    )
+                )
+            assert recovered["timed_out"] is False
+            assert recovered["status"]["state"] == "SUCCEEDED"
+            assert len(fake.task_queries) == 2
+
+
+async def test_session_close_is_bounded_with_slow_ws_close_and_slow_logout() -> None:
+    fake = _EventsConsortiumServer()
+    fake.task_responses = [_sample_task(status={"state": "RUNNING", "error": None})]
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+            wait_coro = asyncio.create_task(
+                by_name["wait_for_task"].ainvoke(
+                    {"server": "lab", "task_id": _TASK_ID, "timeout_seconds": 5.0}
+                )
+            )
+            await asyncio.wait_for(fake.subscribed_event.wait(), timeout=2.0)
+            session = servers.session("lab")
+            for _ in range(50):
+                if session._events_stream is not None:
+                    break
+                await asyncio.sleep(0.01)
+            stream = session._events_stream
+            assert stream is not None
+
+            # Simulate complete_cleanup ignoring cancellation for 10s on WS close and
+            # an 8s hung REST logout.
+            async def _uninterruptible_ws_disconnect() -> None:
+                stream.events_api._terminate(Exception("closing"), failed=False)
+                try:
+                    await asyncio.sleep(10.0)
+                except asyncio.CancelledError:
+                    await asyncio.sleep(0.05)
+
+            async def _slow_rest_disconnect() -> None:
+                await asyncio.sleep(8.0)
+
+            with (
+                patch.object(
+                    stream.events_api,
+                    "disconnect",
+                    side_effect=_uninterruptible_ws_disconnect,
+                ),
+                patch.object(
+                    session._rest_api,
+                    "disconnect",
+                    side_effect=_slow_rest_disconnect,
+                ),
+                patch.object(
+                    harness_session, "_EVENTS_DISCONNECT_TIMEOUT_SECONDS", 0.15
+                ),
+                patch.object(harness_session, "_CLOSE_TOTAL_TIMEOUT_SECONDS", 0.35),
+            ):
+                start = time.monotonic()
+                with pytest.raises(TimeoutError):
+                    await session.close()
+                elapsed = time.monotonic() - start
+
+            assert elapsed < 0.8
+            # Waiter woke up promptly when the session closed.
+            res = json.loads(await asyncio.wait_for(wait_coro, timeout=1.5))
+            assert "error" in res
+
+
+async def test_wait_for_task_401_on_ticket_and_mid_wait_recovers_on_next_call() -> None:
+    fake = _EventsConsortiumServer()
+    unauth = (
+        401,
+        {
+            "error": {
+                "code": "UNAUTHORIZED_ERROR",
+                "message": "Session expired.",
+                "detail": None,
+            }
+        },
+    )
+    fake.ticket_errors_queue = [unauth]
+    fake.task_responses = [_sample_task(status={"state": "SUCCEEDED", "error": None})]
+
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+            # 1. 401 while minting ticket returns 401 and discards stale session.
+            first = json.loads(
+                await by_name["wait_for_task"].ainvoke(
+                    {"server": "lab", "task_id": _TASK_ID, "timeout_seconds": 2.0}
+                )
+            )
+            assert first["error"]["status_code"] == 401
+            assert first["error"]["code"] == "UNAUTHORIZED_ERROR"
+            assert not servers.session("lab").logged_in
+
+            # Next call logs in fresh (not stuck in WS cooldown) and succeeds.
+            second = json.loads(
+                await by_name["wait_for_task"].ainvoke(
+                    {"server": "lab", "task_id": _TASK_ID, "timeout_seconds": 2.0}
+                )
+            )
+            assert second["timed_out"] is False
+            assert second["status"]["state"] == "SUCCEEDED"
+            assert fake.tickets_issued == 1
+
+            # 2. Mid-wait revocation (WS 1008 + 401 on fallback fetch) discards stale
+            # session and recovers on the next call.
+            fake.task_responses = [
+                _sample_task(status={"state": "RUNNING", "error": None}),
+                unauth,
+                _sample_task(status={"state": "SUCCEEDED", "error": None}),
+            ]
+            wait_coro = asyncio.create_task(
+                by_name["wait_for_task"].ainvoke(
+                    {"server": "lab", "task_id": _TASK_ID, "timeout_seconds": 5.0}
+                )
+            )
+            await asyncio.sleep(0.05)
+            await fake.drop_all_sockets(code=1008)
+            revoked = json.loads(await asyncio.wait_for(wait_coro, timeout=2.0))
+            assert revoked["error"]["status_code"] == 401
+            assert not servers.session("lab").logged_in
+
+            recovered = json.loads(
+                await by_name["wait_for_task"].ainvoke(
+                    {"server": "lab", "task_id": _TASK_ID, "timeout_seconds": 2.0}
+                )
+            )
+            assert recovered["timed_out"] is False
+            assert recovered["status"]["state"] == "SUCCEEDED"
+
+
+async def test_wait_for_task_bounds_silent_ws_that_ignores_close_frames() -> None:
+    """Finding A: a server that ignores both subscribe and WS close must not stall 10s."""
+    # Stand up a raw TCP server that completes the WS upgrade handshake and then
+    # silently ignores every frame (including WebSocket close frames).
+    blackhole_writers: list[asyncio.StreamWriter] = []
+
+    async def _silent_ws_server(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        blackhole_writers.append(writer)
+        try:
+            raw_headers = await reader.readuntil(b"\r\n\r\n")
+            key = ""
+            for line in raw_headers.decode("latin-1").splitlines():
+                if line.lower().startswith("sec-websocket-key:"):
+                    key = line.split(":", 1)[1].strip()
+            accept = base64.b64encode(
+                hashlib.sha1(
+                    (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")
+                ).digest()
+            ).decode("ascii")
+            writer.write(
+                (
+                    "HTTP/1.1 101 Switching Protocols\r\n"
+                    "Upgrade: websocket\r\n"
+                    "Connection: Upgrade\r\n"
+                    f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
+                ).encode("ascii")
+            )
+            await writer.drain()
+            # Read and drop everything forever without answering subscribe or close.
+            while await reader.read(4096):
+                pass
+        except asyncio.IncompleteReadError, ConnectionError, asyncio.CancelledError:
+            pass
+
+    tcp_server = await asyncio.start_server(_silent_ws_server, "127.0.0.1", 0)
+    ws_port = tcp_server.sockets[0].getsockname()[1]
+
+    fake = _EventsConsortiumServer()
+    fake.task_responses = [_sample_task(status={"state": "RUNNING", "error": None})]
+    try:
+        async with running_server(fake=fake) as server:
+            async with _connected(server=server) as servers:
+                by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+                orig_ws_cls = harness_session.WebsocketsEventsAPI
+
+                def _ws_to_blackhole(remote_host: str, remote_port: int) -> Any:
+                    return orig_ws_cls(remote_host="127.0.0.1", remote_port=ws_port)
+
+                with (
+                    patch.object(
+                        harness_session,
+                        "WebsocketsEventsAPI",
+                        side_effect=_ws_to_blackhole,
+                    ),
+                    patch.object(_agent_tools, "_POLL_INTERVAL_SECONDS", 0.05),
+                ):
+                    start = time.monotonic()
+                    result = json.loads(
+                        await asyncio.wait_for(
+                            by_name["wait_for_task"].ainvoke(
+                                {
+                                    "server": "lab",
+                                    "task_id": _TASK_ID,
+                                    "timeout_seconds": 0.4,
+                                }
+                            ),
+                            timeout=2.0,
+                        )
+                    )
+                    elapsed = time.monotonic() - start
+
+                assert result["timed_out"] is True
+                assert result["status"]["state"] == "RUNNING"
+                # Must finish near 0.4s, never 10s+.
+                assert elapsed < 1.2
+    finally:
+        for w in blackhole_writers:
+            w.close()
+        tcp_server.close()
+        await tcp_server.wait_closed()
+
+
+async def test_stream_publish_does_not_block_on_busy_lock_or_leak_on_cancel() -> None:
+    """Finding B & E: publishing stream never waits on _lock; busy lock does not set cooldown."""
+    fake = _EventsConsortiumServer()
+    fake.ws_handshake_delay = 0.2
+    fake.task_responses = [_sample_task(status={"state": "SUCCEEDED", "error": None})]
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            session = servers.session("lab")
+            # 1. Start WS setup; once ticket is minted and handshake is sleeping,
+            # acquire session._lock for 1.5s. Stream publish must not block on it.
+            setup_coro = asyncio.create_task(session.task_events_stream(timeout=1.0))
+            for _ in range(50):
+                if fake.tickets_issued == 1:
+                    break
+                await asyncio.sleep(0.01)
+            assert fake.tickets_issued == 1
+
+            async with session._lock:
+                start = time.monotonic()
+                stream = await asyncio.wait_for(setup_coro, timeout=0.8)
+                elapsed = time.monotonic() - start
+                assert stream.active
+                assert elapsed < 0.6
+
+            # 2. Cancelling a setup in progress must not leak a connected socket.
+            await harness_session._disconnect_events_bounded(
+                stream.events_api, timeout=1.0
+            )
+            session._events_stream = None
+            fake.ws_handshake_delay = 0.15
+            cancel_coro = asyncio.create_task(session.task_events_stream(timeout=2.0))
+            await asyncio.sleep(0.05)
+            cancel_coro.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await cancel_coro
+            assert session._events_stream is None
+            # Wait past ws_handshake_delay so any leaked handshake would have completed.
+            await asyncio.sleep(0.2)
+            assert fake.sockets == []
+
+            # 3. Timing out while waiting behind a busy _lock must NOT set cooldown.
+            fake.ws_handshake_delay = 0.0
+            async with session._lock:
+                with pytest.raises(harness_session.WebsocketsAPIFailedToConnectError):
+                    await session.task_events_stream(timeout=0.05)
+            assert session._events_retry_after == 0.0
+            recovered_stream = await session.task_events_stream(timeout=1.0)
+            assert recovered_stream.active
+
+
+async def test_close_shares_single_deadline_when_session_lock_is_busy() -> None:
+    """Finding C: time spent waiting for _lock counts against close()'s total budget."""
+    fake = _EventsConsortiumServer()
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            session = servers.session("lab")
+            stream = await session.task_events_stream(timeout=1.0)
+            assert stream.active
+
+            async def _slow_ws_disconnect() -> None:
+                stream.events_api._terminate(Exception("closing"), failed=False)
+                await asyncio.sleep(5.0)
+
+            async def _slow_rest_logout() -> None:
+                try:
+                    await asyncio.sleep(5.0)
+                finally:
+                    await session._rest_api._discard_session()
+
+            lock_acquired = asyncio.Event()
+
+            async def _hold_lock_briefly() -> None:
+                async with session._lock:
+                    lock_acquired.set()
+                    await asyncio.sleep(0.3)
+
+            holder = asyncio.create_task(_hold_lock_briefly())
+            await lock_acquired.wait()
+
+            with (
+                patch.object(
+                    stream.events_api, "disconnect", side_effect=_slow_ws_disconnect
+                ),
+                patch.object(
+                    session._rest_api, "disconnect", side_effect=_slow_rest_logout
+                ),
+                patch.object(harness_session, "_CLOSE_TOTAL_TIMEOUT_SECONDS", 0.45),
+                patch.object(
+                    harness_session, "_EVENTS_DISCONNECT_TIMEOUT_SECONDS", 0.3
+                ),
+            ):
+                start = time.monotonic()
+                with pytest.raises(TimeoutError):
+                    await session.close()
+                elapsed = time.monotonic() - start
+
+            await holder
+            # Total time (0.3s lock wait + WS + REST) stays inside the 0.45s budget.
+            assert elapsed < 0.75
+            assert not session.logged_in
+
+
+async def test_401_near_deadline_still_discards_stale_login() -> None:
+    """Finding D: a 401 near the waiter deadline must still clear logged_in."""
+    fake = _EventsConsortiumServer()
+    unauth = (
+        401,
+        {
+            "error": {
+                "code": "UNAUTHORIZED_ERROR",
+                "message": "Expired.",
+                "detail": None,
+            }
+        },
+    )
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+            session = servers.session("lab")
+            stream = await session.task_events_stream(timeout=1.0)
+            assert session.logged_in
+
+            # Even if WS disconnect is slow, 401 cleanup schedules it in background and
+            # immediately clears the stale REST login before returning.
+            async def _slow_ws_disconnect() -> None:
+                await asyncio.sleep(5.0)
+
+            fake.task_responses = [unauth]
+            with patch.object(
+                stream.events_api, "disconnect", side_effect=_slow_ws_disconnect
+            ):
+                res = json.loads(
+                    await asyncio.wait_for(
+                        by_name["wait_for_task"].ainvoke(
+                            {
+                                "server": "lab",
+                                "task_id": _TASK_ID,
+                                "timeout_seconds": 0.25,
+                            }
+                        ),
+                        timeout=1.0,
+                    )
+                )
+
+            assert res["error"]["status_code"] == 401
+            assert not session.logged_in
