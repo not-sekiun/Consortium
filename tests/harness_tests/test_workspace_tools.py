@@ -1417,6 +1417,31 @@ def test_shell_job_manager_stop_all_cancel_and_kill_failure_do_not_corrupt_state
             assert [s["job_id"] for s in stopped] == [j1["job_id"]]
             assert jobs.job_counts() == (0, 1)
             assert jobs.clear_finished() == 1
+
+            # 3. POSIX PermissionError on a still-live process must propagate (not mark tree_killed).
+            class _DummyProc:
+                def __init__(self, returncode: int | None) -> None:
+                    self.pid = 99999
+                    self.returncode = returncode
+
+            monkeypatch.setattr(shell_tool.os, "name", "posix")
+            monkeypatch.setattr(
+                shell_tool.os,
+                "killpg",
+                lambda pid, sig: (_ for _ in ()).throw(PermissionError("eperm")),
+                raising=False,
+            )
+            monkeypatch.setattr(shell_tool.signal, "SIGKILL", 9, raising=False)
+            live_handle = shell_tool._KillHandle(
+                process=_DummyProc(None), windows_job=None
+            )
+            assert shell_tool._kill_handle(live_handle) is False
+            assert live_handle.tree_killed is False
+            dead_handle = shell_tool._KillHandle(
+                process=_DummyProc(0), windows_job=None
+            )
+            assert shell_tool._kill_handle(dead_handle) is True
+            assert dead_handle.tree_killed is True
         finally:
             await jobs.close()
 
