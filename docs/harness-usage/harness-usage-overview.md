@@ -5,16 +5,15 @@ LangGraph interface for interacting with an LLM alongside a Consortium server. I
 both an interactive terminal UI and a one-shot CLI mode for single prompts, and connects
 to the Consortium server through `consortium.api`.
 
-!!! warning "Prototype — read-only on Consortium servers"
+!!! warning "Prototype"
     The agentic harness is currently a **prototype** under active development: its
     commands, configuration, and tool surface may change without notice.
 
-    Right now, all Consortium server tools exposed to the agent are **read-only**—the
-    agent can connect to servers and inspect server info, listeners, generators,
-    payloads, artifacts, assets, agents, and tasks, but cannot yet task agents, manage
-    listeners or generators, upload or download repository resources, or modify server
-    state. Local workspace file tools and the shell tool can still modify files and run
-    commands locally, subject to your permission settings.
+    The agent can inspect and manage listeners, agent generators, agents, and
+    repository resources (including downloading resources to the workspace and
+    uploading workspace files or directories as assets), subject to your permission
+    settings. Agent tasking and user/role administration are not yet exposed as
+    harness tools.
 
 ## Installing backend dependencies
 
@@ -133,13 +132,36 @@ exits.
 | `connect_server` | Connect to a server. The approval prompt shows its address and username. | risky, or forbidden for an unknown name |
 | `disconnect_server` | Disconnect from a server. | safe |
 
-These tools read from a connected server, and are all safe: `get_server_info`,
-`list_agents`, `get_agent`, `list_agent_tasks`, `get_task`, `list_listeners`,
-`get_listener`, `list_listener_templates`, `get_listener_template`,
+These tools read from a connected server, and are all **safe**: `get_server_info`,
+`get_server_config`, `list_agents`, `get_agent`, `list_agent_tasks`, `get_task`,
+`list_listeners`, `get_listener`, `list_listener_templates`, `get_listener_template`,
 `list_agent_templates`, `get_agent_template`, `list_generators`, `get_generator`,
-`list_payloads`, `list_artifacts` and `list_assets`. Each takes the server's name as its
-`server` argument, so a permission rule can treat servers differently. For example, this
-lets the agent connect to `lab` without asking:
+`list_resources` and `get_resource` (the last two take `resource: payload | artifact | asset`).
+
+These tools modify state on a connected server, and are all **risky**:
+
+- **Listeners:** `create_listener`, `update_listener`, `delete_listener`,
+  `manage_listener` (`action: start | stop | cancel`)
+- **Agent generators:** `create_generator`, `update_generator`, `delete_generator`,
+  `manage_generator` (`action: start | stop | cancel`)
+- **Agents:** `update_agent`, `delete_agent`
+- **Repository metadata:** `update_resource`, `delete_resource`
+  (`resource: payload | artifact | asset`)
+
+When a `workspace` section is configured, the agent also gets two repository transfer
+tools: `download_resource` (`resource: payload | artifact | asset`) and `upload_asset`.
+They are **risky** for valid workspace paths and **forbidden** for any path the
+workspace file tools forbid (paths outside `root`, links, protected harness files,
+`.git`, and hard links on downloads). Transfers are capped at 500 MiB and 600 seconds
+and serialize with other calls on that server while in flight. `upload_asset` packs a
+local directory into a ZIP archive automatically (up to 10,000 entries and 500 MiB)
+while skipping links, hard-linked files, `.git`, and protected paths, and refuses to
+bundle potential secret files inside a directory upload.
+
+Every server tool except `list_servers` takes the server's name as its `server`
+argument, so a permission rule can treat servers or resource types differently. For
+example, this lets the agent connect to `lab` and start listeners on `lab` without
+asking:
 
 ```yaml
 permissions:
@@ -148,7 +170,18 @@ permissions:
       when:
         server: { eq: lab }
       risk: safe
+    - tool: manage_listener
+      when:
+        server: { eq: lab }
+        action: { eq: start }
+      risk: safe
 ```
+
+!!! warning
+    A broad rule such as `tool: "*"` with `risk: safe` now also covers mutating server
+    tools (`delete_*`, `create_*`, `manage_*`, `update_*`, `upload_asset`,
+    `download_resource`) on matching servers. Scope `safe` rules to specific tool names
+    and `when:` conditions.
 
 In one-shot mode (`--prompt`) nobody can approve a connection, so with the default
 `ask_risky` mode the agent has only the first server unless a rule like this one allows

@@ -1,0 +1,281 @@
+"""Shared helpers and summary formatters for Consortium server tools."""
+
+import json
+import re
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Annotated, Any, Literal, TypeGuard
+
+from pydantic import Field
+
+from consortium.api.exceptions import ConsortiumAPIError, RestAPIOperationError
+from consortium.api.models.agent_generator_models import AgentGeneratorModel
+from consortium.api.models.agent_models import AgentModel
+from consortium.api.models.agent_template_models import AgentTemplateModel
+from consortium.api.models.listener_models import ListenerModel
+from consortium.api.models.listener_template_models import ListenerTemplateModel
+from consortium.api.models.repository_models import (
+    ArtifactModel,
+    AssetModel,
+    PayloadModel,
+)
+from consortium.api.models.task_models import TaskModel
+from consortium.api.rest import RestAPI
+from consortium.harness.exceptions import HarnessError
+from consortium.harness.permissions.policy import Classification, Classifier, Risk
+from consortium.harness.servers import Servers
+
+# Every tool that acts on a server names it: with several connected, a default would
+# let a call reach another server than the one its reviewer had in mind.
+ServerArgument = Annotated[
+    str, Field(description="The name of a connected server, as list_servers gives it.")
+]
+
+EventLogLimit = Annotated[int, Field(ge=1, le=1000)]
+
+type LifecycleAction = Literal["start", "stop", "cancel"]
+
+_LIFECYCLE_VERBS: dict[str, str] = {
+    "start": "starts",
+    "stop": "gracefully stops",
+    "cancel": "immediately aborts",
+}
+
+# Lowercase-only canonical UUID: the server emits lowercase UUIDs, and rejecting
+# uppercase hex prevents evading exact-match permission rules by changing case.
+_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+# Canonical hyphenated UUID check: keeps path-traversal strings (`../`, `#`, `?`) from
+# ever passing classification or reaching REST path templates.
+def is_valid_uuid(value: Any) -> TypeGuard[str]:
+    return isinstance(value, str) and bool(_UUID_RE.fullmatch(value))
+
+
+# Build a classifier that forbids non-UUID IDs (so refusals are audited and cannot be
+# loosened by permission rules) and gives reviewers a concrete description of the call.
+def classify_id_call(
+    id_field: str,
+    level: Risk,
+    describe: Callable[[str | None, str], str],
+    *,
+    optional: bool = False,
+) -> Classifier:
+    def classify(args: Mapping[str, Any]) -> Classification:
+        raw_id = args.get(id_field)
+        server = args.get("server")
+        server_name = server if isinstance(server, str) else None
+        if raw_id is None:
+            if optional:
+                return Classification(level, describe(server_name, ""))
+            return Classification(Risk.FORBIDDEN, f"'{id_field}' must be a valid UUID.")
+        if not is_valid_uuid(raw_id):
+            return Classification(Risk.FORBIDDEN, f"'{id_field}' must be a valid UUID.")
+        return Classification(level, describe(server_name, raw_id))
+
+    return classify
+
+
+def server_phrase(server: str | None) -> str:
+    return f" on server {server!r}" if server else ""
+
+
+# Classify `manage_listener` and `manage_generator` calls on both the UUID and action.
+def classify_lifecycle_call(id_field: str, subject: str) -> Classifier:
+    def classify(args: Mapping[str, Any]) -> Classification:
+        raw_id = args.get(id_field)
+        if not is_valid_uuid(raw_id):
+            return Classification(Risk.FORBIDDEN, f"'{id_field}' must be a valid UUID.")
+        action = args.get("action")
+        verb = _LIFECYCLE_VERBS.get(action) if isinstance(action, str) else None
+        if verb is None:
+            return Classification(
+                Risk.FORBIDDEN, "'action' must be 'start', 'stop', or 'cancel'."
+            )
+        server = args.get("server")
+        server_name = server if isinstance(server, str) else None
+        return Classification(
+            Risk.RISKY, f"It {verb} {subject} '{raw_id}'{server_phrase(server_name)}."
+        )
+
+    return classify
+
+
+async def run_api(
+    servers: Servers,
+    server: str,
+    operation: Callable[[RestAPI], Awaitable[Any]],
+    *,
+    uuids: Mapping[str, str | None] | None = None,
+) -> str:
+    if uuids:
+        for field, value in uuids.items():
+            if value is not None and not is_valid_uuid(value):
+                return error_json(f"'{field}' must be a valid UUID.")
+    try:
+        async with servers.session(name=server).rest_api() as rest_api:
+            result = await operation(rest_api)
+    except RestAPIOperationError as exc:
+        return json.dumps(
+            {
+                "error": {
+                    "status_code": exc.status_code,
+                    "code": exc.code,
+                    "message": exc.message,
+                    "detail": exc.detail,
+                }
+            },
+            indent=2,
+            default=str,
+        )
+    # Transport errors name the host and username, never the password.
+    except (ConsortiumAPIError, HarnessError) as exc:
+        return error_json(message=str(exc))
+    return json.dumps(result, indent=2, default=str)
+
+
+def error_json(message: str) -> str:
+    return json.dumps({"error": {"message": message}}, indent=2)
+
+
+# Keep only explicitly supplied (`not None`) fields for a PATCH body.
+def build_patch_payload(**fields: Any) -> dict[str, Any]:
+    return {key: value for key, value in fields.items() if value is not None}
+
+
+def summarize_agent(agent: AgentModel) -> dict[str, Any]:
+    return {
+        "agent_id": agent.agent_id,
+        "name": agent.name,
+        "description": agent.description,
+        "agent_type": agent.agent_type.name,
+        "status": agent.status.value,
+        "user": agent.user,
+        "is_admin": agent.is_admin,
+        "os": agent.os,
+        "version": agent.version,
+        "arch": agent.arch,
+        "hostname": agent.hostname,
+        "remote_ip": agent.remote_ip,
+        "local_ip": agent.local_ip,
+        "connected_listener": (
+            None
+            if agent.connected_listener is None
+            else agent.connected_listener.model_dump(mode="json")
+        ),
+        "datetime_last_checked_in": agent.datetime_last_checked_in,
+    }
+
+
+def summarize_task(task: TaskModel) -> dict[str, Any]:
+    return {
+        "task_id": str(task.task_id),
+        "agent_id": str(task.agent_id),
+        "command": task.command,
+        "arguments": task.arguments,
+        "status": task.status.model_dump(mode="json"),
+        "datetime_created": task.datetime_created.isoformat(),
+        "datetime_started": (
+            None if task.datetime_started is None else task.datetime_started.isoformat()
+        ),
+        "datetime_completed": (
+            None
+            if task.datetime_completed is None
+            else task.datetime_completed.isoformat()
+        ),
+        "event_log_entries_count": task.event_log.total_count,
+    }
+
+
+def summarize_listener(listener: ListenerModel) -> dict[str, Any]:
+    return {
+        "listener_id": listener.listener_id,
+        "name": listener.name,
+        "description": listener.description,
+        "endpoint": listener.endpoint,
+        "listener_type": listener.listener_type.name,
+        "status": listener.status.model_dump(mode="json"),
+        "connected_agents_count": len(listener.connected_agents),
+        "datetime_created": listener.datetime_created,
+    }
+
+
+def summarize_listener_template(template: ListenerTemplateModel) -> dict[str, Any]:
+    return {
+        "listener_template_id": template.listener_template_id,
+        "label": template.label,
+        "name": template.name,
+        "description": template.description,
+        "version": template.version,
+        "listener_type": template.listener_type.name,
+    }
+
+
+def summarize_agent_template(template: AgentTemplateModel) -> dict[str, Any]:
+    return {
+        "agent_template_id": template.agent_template_id,
+        "label": template.label,
+        "name": template.name,
+        "description": template.description,
+        "version": template.version,
+        "agent_type": template.agent_type.name,
+        "compatible_listener_types": sorted(template.compatible_listener_types),
+    }
+
+
+def summarize_generator(generator: AgentGeneratorModel) -> dict[str, Any]:
+    return {
+        "agent_generator_id": generator.agent_generator_id,
+        "name": generator.name,
+        "description": generator.description,
+        "agent_type": generator.agent_type.name,
+        "compatible_listener_types": sorted(generator.compatible_listener_types),
+        "status": generator.status.model_dump(mode="json"),
+        "datetime_created": generator.datetime_created,
+    }
+
+
+def summarize_payload(payload: PayloadModel) -> dict[str, Any]:
+    return {
+        "resource_id": str(payload.resource_id),
+        "name": payload.name,
+        "description": payload.description,
+        "size": payload.size,
+        "exists_on_disk": payload.exists_on_disk,
+        "md5_checksum": payload.md5_checksum,
+        "datetime_created": payload.datetime_created.isoformat(),
+        "agent_template": payload.data.agent_template.model_dump(mode="json"),
+    }
+
+
+def summarize_artifact(artifact: ArtifactModel) -> dict[str, Any]:
+    return {
+        "resource_id": str(artifact.resource_id),
+        "name": artifact.name,
+        "description": artifact.description,
+        "size": artifact.size,
+        "exists_on_disk": artifact.exists_on_disk,
+        "md5_checksum": artifact.md5_checksum,
+        "datetime_created": artifact.datetime_created.isoformat(),
+        "agent": (
+            None
+            if artifact.data.agent is None
+            else artifact.data.agent.model_dump(mode="json")
+        ),
+    }
+
+
+def summarize_asset(asset: AssetModel) -> dict[str, Any]:
+    return {
+        "resource_id": str(asset.resource_id),
+        "name": asset.name,
+        "description": asset.description,
+        "size": asset.size,
+        "exists_on_disk": asset.exists_on_disk,
+        "md5_checksum": asset.md5_checksum,
+        "datetime_created": asset.datetime_created.isoformat(),
+        "user_account": (
+            None
+            if asset.data.user_account is None
+            else asset.data.user_account.model_dump(mode="json")
+        ),
+    }

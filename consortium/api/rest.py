@@ -7,10 +7,12 @@ Every method returns the wire model the matching route declares in
 
 import functools
 import time
+import urllib.parse
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from types import TracebackType
 from typing import IO, Any, Literal, NoReturn, Self
+from uuid import UUID
 
 import aiohttp
 from loguru import logger
@@ -19,6 +21,7 @@ from pydantic import JsonValue, SecretStr, TypeAdapter, ValidationError
 from consortium.api._lifecycle import complete_cleanup
 from consortium.api.exceptions import (
     InvalidRestAPICredentialsError,
+    InvalidRestAPIPathParameterError,
     InvalidServerRestAPILoginResponseError,
     RestAPIAlreadyLoggedInError,
     RestAPIConnectionError,
@@ -65,6 +68,17 @@ def _type_adapter[T](response_type: type[T]) -> TypeAdapter[T]:
     return TypeAdapter(response_type)
 
 
+def _path_segment(value: str | UUID, name: str) -> str:
+    segment = str(value)
+    if (
+        not segment
+        or segment in (".", "..")
+        or any(character in segment for character in ("/", "\\", "?", "#", "%"))
+    ):
+        raise InvalidRestAPIPathParameterError(name=name)
+    return urllib.parse.quote(segment, safe="")
+
+
 _HTTP_RESPONSE_LOG_FORMATS = {
     category: f"<bold><blue>{{}}</></> {{}} <bold><{color}>{{}} {{}}</></> {{}} {{}}"
     for category, color in (
@@ -108,6 +122,9 @@ class RestAPI:
 
     Raises:
         RestAPINotLoggedInError: The client is not logged in.
+        InvalidRestAPIPathParameterError: A path parameter (such as a resource
+            ID) is empty, `.`/`..`, or contains path-traversal or delimiter
+            characters (`/`, `\\`, `?`, `#`, `%`).
         RestAPIConnectionError: The transport failed or timed out.
         RestAPIProtocolError: The response was not valid for the call.
         RestAPIOperationError: The server answered with an error. It carries
@@ -288,7 +305,7 @@ class RestAPI:
             RestAPIOperationError: 404 `USER_NOT_FOUND_ERROR` if no session has that
                 ID.
         """
-        await self._post(f"/logout/user/{user_id}")
+        await self._post(f"/logout/user/{_path_segment(user_id, 'user_id')}")
 
     async def logout_user_account_by_user_account_id(
         self, user_account_id: str
@@ -301,7 +318,9 @@ class RestAPI:
             RestAPIOperationError: 404 `USER_ACCOUNT_NOT_FOUND_ERROR` if no user
                 account has that ID.
         """
-        await self._post(f"/logout/user-account/{user_account_id}")
+        await self._post(
+            f"/logout/user-account/{_path_segment(user_account_id, 'user_account_id')}"
+        )
 
     async def issue_websocket_ticket(self) -> WebsocketTicketModel:
         """Issue a single-use ticket that authenticates one events websocket connection.
@@ -368,7 +387,7 @@ class RestAPI:
         """
         return await self._request_model(
             "GET",
-            f"/listener-templates/{listener_template_id}",
+            f"/listener-templates/{_path_segment(listener_template_id, 'listener_template_id')}",
             ListenerTemplateModel,
         )
 
@@ -416,7 +435,7 @@ class RestAPI:
         # named `name` or `description` without colliding.
         return await self._request_model(
             "POST",
-            f"/listener-templates/{listener_template_id}",
+            f"/listener-templates/{_path_segment(listener_template_id, 'listener_template_id')}",
             ListenerModel,
             json={
                 "options": listener_template_option_values,
@@ -461,7 +480,7 @@ class RestAPI:
         """
         return await self._request_model(
             "GET",
-            f"/listeners/{listener_id}",
+            f"/listeners/{_path_segment(listener_id, 'listener_id')}",
             ListenerModel,
             params=self._build_event_log_params(limit, offset),
         )
@@ -499,7 +518,7 @@ class RestAPI:
         """
         return await self._request_model(
             "PATCH",
-            f"/listeners/{listener_id}",
+            f"/listeners/{_path_segment(listener_id, 'listener_id')}",
             ListenerModel,
             json=new_listener_attributes,
         )
@@ -515,7 +534,7 @@ class RestAPI:
             RestAPIOperationError: 409 `LISTENER_ALREADY_RUNNING_ERROR` if the listener
                 is running.
         """
-        await self._delete(f"/listeners/{listener_id}")
+        await self._delete(f"/listeners/{_path_segment(listener_id, 'listener_id')}")
 
     async def start_listener_by_listener_id(self, listener_id: str) -> ListenerModel:
         """Request startup of a listener.
@@ -541,7 +560,9 @@ class RestAPI:
                 hook fails unexpectedly, leaving it in the FATAL state.
         """
         return await self._request_model(
-            "POST", f"/listeners/{listener_id}/start", ListenerModel
+            "POST",
+            f"/listeners/{_path_segment(listener_id, 'listener_id')}/start",
+            ListenerModel,
         )
 
     async def stop_listener_by_listener_id(self, listener_id: str) -> ListenerModel:
@@ -567,7 +588,9 @@ class RestAPI:
                 hook fails unexpectedly, leaving it in the FATAL state.
         """
         return await self._request_model(
-            "POST", f"/listeners/{listener_id}/stop", ListenerModel
+            "POST",
+            f"/listeners/{_path_segment(listener_id, 'listener_id')}/stop",
+            ListenerModel,
         )
 
     async def cancel_listener_by_listener_id(self, listener_id: str) -> ListenerModel:
@@ -591,7 +614,9 @@ class RestAPI:
                 hook fails unexpectedly, leaving it in the FATAL state.
         """
         return await self._request_model(
-            "POST", f"/listeners/{listener_id}/cancel", ListenerModel
+            "POST",
+            f"/listeners/{_path_segment(listener_id, 'listener_id')}/cancel",
+            ListenerModel,
         )
 
     async def get_all_agent_templates(self) -> list[AgentTemplateModel]:
@@ -619,7 +644,9 @@ class RestAPI:
                 does not exist.
         """
         return await self._request_model(
-            "GET", f"/agent-templates/{agent_template_id}", AgentTemplateModel
+            "GET",
+            f"/agent-templates/{_path_segment(agent_template_id, 'agent_template_id')}",
+            AgentTemplateModel,
         )
 
     async def create_agent_generator_through_agent_template_by_agent_template_id(
@@ -666,7 +693,7 @@ class RestAPI:
         # named `name` or `description` without colliding.
         return await self._request_model(
             "POST",
-            f"/agent-templates/{agent_template_id}",
+            f"/agent-templates/{_path_segment(agent_template_id, 'agent_template_id')}",
             AgentGeneratorModel,
             json={
                 "options": agent_template_option_values,
@@ -714,7 +741,7 @@ class RestAPI:
         """
         return await self._request_model(
             "GET",
-            f"/agent-generators/{agent_generator_id}",
+            f"/agent-generators/{_path_segment(agent_generator_id, 'agent_generator_id')}",
             AgentGeneratorModel,
             params=self._build_event_log_params(limit, offset),
         )
@@ -752,7 +779,7 @@ class RestAPI:
         """
         return await self._request_model(
             "PATCH",
-            f"/agent-generators/{agent_generator_id}",
+            f"/agent-generators/{_path_segment(agent_generator_id, 'agent_generator_id')}",
             AgentGeneratorModel,
             json=new_agent_generator_attributes,
         )
@@ -771,7 +798,9 @@ class RestAPI:
             RestAPIOperationError: 409 `AGENT_GENERATOR_ALREADY_RUNNING_ERROR` if the
                 agent generator is running.
         """
-        await self._delete(f"/agent-generators/{agent_generator_id}")
+        await self._delete(
+            f"/agent-generators/{_path_segment(agent_generator_id, 'agent_generator_id')}"
+        )
 
     async def start_agent_generator_by_agent_generator_id(
         self,
@@ -796,7 +825,9 @@ class RestAPI:
             RestAPIOperationError: 500 `INTERNAL_SERVER_ERROR` if the generator's
                 startup hook fails unexpectedly, leaving it in the FATAL state.
         """
-        await self._post(f"/agent-generators/{agent_generator_id}/start")
+        await self._post(
+            f"/agent-generators/{_path_segment(agent_generator_id, 'agent_generator_id')}/start"
+        )
 
     async def stop_agent_generator_by_agent_generator_id(
         self,
@@ -821,7 +852,9 @@ class RestAPI:
             RestAPIOperationError: 500 `INTERNAL_SERVER_ERROR` if the generator's stop
                 hook fails unexpectedly, leaving it in the FATAL state.
         """
-        await self._post(f"/agent-generators/{agent_generator_id}/stop")
+        await self._post(
+            f"/agent-generators/{_path_segment(agent_generator_id, 'agent_generator_id')}/stop"
+        )
 
     async def cancel_agent_generator_by_agent_generator_id(
         self,
@@ -843,7 +876,9 @@ class RestAPI:
             RestAPIOperationError: 500 `INTERNAL_SERVER_ERROR` if the generator's cancel
                 hook fails unexpectedly, leaving it in the FATAL state.
         """
-        await self._post(f"/agent-generators/{agent_generator_id}/cancel")
+        await self._post(
+            f"/agent-generators/{_path_segment(agent_generator_id, 'agent_generator_id')}/cancel"
+        )
 
     async def get_all_agents(self) -> list[AgentModel]:
         """List every registered agent.
@@ -864,7 +899,9 @@ class RestAPI:
             RestAPIOperationError: 404 `AGENT_NOT_FOUND_ERROR` if no agent has the
                 given ID.
         """
-        return await self._request_model("GET", f"/agents/{agent_id}", AgentModel)
+        return await self._request_model(
+            "GET", f"/agents/{_path_segment(agent_id, 'agent_id')}", AgentModel
+        )
 
     async def update_agent_by_agent_id(
         self,
@@ -888,7 +925,10 @@ class RestAPI:
                 given ID.
         """
         return await self._request_model(
-            "PATCH", f"/agents/{agent_id}", AgentModel, json=new_agent_attributes
+            "PATCH",
+            f"/agents/{_path_segment(agent_id, 'agent_id')}",
+            AgentModel,
+            json=new_agent_attributes,
         )
 
     async def delete_agent_by_agent_id(self, agent_id: str) -> None:
@@ -902,7 +942,7 @@ class RestAPI:
             RestAPIOperationError: 404 `AGENT_NOT_FOUND_ERROR` if no agent has the
                 given ID.
         """
-        await self._delete(f"/agents/{agent_id}")
+        await self._delete(f"/agents/{_path_segment(agent_id, 'agent_id')}")
 
     async def task_agent_by_agent_id(
         self,
@@ -941,7 +981,7 @@ class RestAPI:
         """
         return await self._request_model(
             "POST",
-            f"/agents/{agent_id}/tasks",
+            f"/agents/{_path_segment(agent_id, 'agent_id')}/tasks",
             TaskModel,
             json={"command": command, "arguments": arguments},
         )
@@ -1000,7 +1040,7 @@ class RestAPI:
         """
         return await self._request_model(
             "GET",
-            f"/tasks/{task_id}",
+            f"/tasks/{_path_segment(task_id, 'task_id')}",
             TaskModel,
             params=self._build_event_log_params(limit, offset),
         )
@@ -1016,7 +1056,7 @@ class RestAPI:
             RestAPIOperationError: 409 `TASK_NOT_DELETABLE_ERROR` if the task is
                 `RUNNING`.
         """
-        await self._delete(f"/tasks/{task_id}")
+        await self._delete(f"/tasks/{_path_segment(task_id, 'task_id')}")
 
     async def get_user_info_by_user_id(self, user_id: str) -> UserModel:
         """Return the specified live user session.
@@ -1027,7 +1067,9 @@ class RestAPI:
             RestAPIOperationError: 404 `USER_NOT_FOUND_ERROR` if no session has that
                 ID.
         """
-        return await self._request_model("GET", f"/users/{user_id}", UserModel)
+        return await self._request_model(
+            "GET", f"/users/{_path_segment(user_id, 'user_id')}", UserModel
+        )
 
     async def get_own_user_info(self) -> UserModel:
         """Return the current session as a user.
@@ -1081,7 +1123,7 @@ class RestAPI:
         """
         return await self._request_model(
             "PATCH",
-            f"/users/{user_id}",
+            f"/users/{_path_segment(user_id, 'user_id')}",
             UserModel,
             json={"display_name": display_name},
         )
@@ -1118,7 +1160,9 @@ class RestAPI:
                 account has that ID.
         """
         return await self._request_model(
-            "GET", f"/user-accounts/{user_account_id}", UserAccountModel
+            "GET",
+            f"/user-accounts/{_path_segment(user_account_id, 'user_account_id')}",
+            UserAccountModel,
         )
 
     async def create_user_account(
@@ -1259,7 +1303,7 @@ class RestAPI:
             payload["role_id"] = role_id
         return await self._request_model(
             "PATCH",
-            f"/user-accounts/{user_account_id}",
+            f"/user-accounts/{_path_segment(user_account_id, 'user_account_id')}",
             UserAccountModel,
             json=payload,
         )
@@ -1275,7 +1319,9 @@ class RestAPI:
             RestAPIOperationError: 404 `USER_ACCOUNT_NOT_FOUND_ERROR` if no user
                 account has that ID.
         """
-        await self._delete(f"/user-accounts/{user_account_id}")
+        await self._delete(
+            f"/user-accounts/{_path_segment(user_account_id, 'user_account_id')}"
+        )
 
     async def get_all_roles(self) -> list[RoleModel]:
         """List every role and the permissions it grants.
@@ -1323,7 +1369,9 @@ class RestAPI:
         Raises:
             RestAPIOperationError: 404 `ROLE_NOT_FOUND_ERROR` if no role has that ID.
         """
-        return await self._request_model("GET", f"/roles/{role_id}", RoleModel)
+        return await self._request_model(
+            "GET", f"/roles/{_path_segment(role_id, 'role_id')}", RoleModel
+        )
 
     async def update_role_by_role_id(
         self,
@@ -1361,7 +1409,10 @@ class RestAPI:
         if permissions is not None:
             payload["permissions"] = list(permissions)
         return await self._request_model(
-            "PATCH", f"/roles/{role_id}", RoleModel, json=payload
+            "PATCH",
+            f"/roles/{_path_segment(role_id, 'role_id')}",
+            RoleModel,
+            json=payload,
         )
 
     async def delete_role_by_role_id(self, role_id: str) -> None:
@@ -1374,7 +1425,7 @@ class RestAPI:
             RestAPIOperationError: 409 `ROLE_IN_USE_ERROR` if user accounts still
                 hold the role.
         """
-        await self._delete(f"/roles/{role_id}")
+        await self._delete(f"/roles/{_path_segment(role_id, 'role_id')}")
 
     async def get_all_assets(self) -> list[AssetModel]:
         """List metadata for every asset (a file or directory an operator uploaded).
@@ -1399,7 +1450,9 @@ class RestAPI:
             RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` if no asset has the
                 given ID.
         """
-        return await self._request_model("GET", f"/assets/{resource_id}", AssetModel)
+        return await self._request_model(
+            "GET", f"/assets/{_path_segment(resource_id, 'resource_id')}", AssetModel
+        )
 
     async def update_asset_by_resource_id(
         self,
@@ -1424,7 +1477,7 @@ class RestAPI:
         """
         return await self._request_model(
             "PATCH",
-            f"/assets/{resource_id}",
+            f"/assets/{_path_segment(resource_id, 'resource_id')}",
             AssetModel,
             json=new_asset_attributes,
         )
@@ -1438,7 +1491,7 @@ class RestAPI:
             RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` if no asset has the
                 given ID.
         """
-        await self._delete(f"/assets/{resource_id}")
+        await self._delete(f"/assets/{_path_segment(resource_id, 'resource_id')}")
 
     def download_asset_by_resource_id(
         self,
@@ -1466,7 +1519,7 @@ class RestAPI:
                 content no longer exists in the server's repository directory.
         """
         return self._stream_download_response(
-            path=f"/assets/download/{resource_id}",
+            path=f"/assets/download/{_path_segment(resource_id, 'resource_id')}",
             maximum_chunk_size=maximum_chunk_size,
         )
 
@@ -1562,7 +1615,9 @@ class RestAPI:
                 given ID.
         """
         return await self._request_model(
-            "GET", f"/artifacts/{resource_id}", ArtifactModel
+            "GET",
+            f"/artifacts/{_path_segment(resource_id, 'resource_id')}",
+            ArtifactModel,
         )
 
     async def update_artifact_by_resource_id(
@@ -1588,7 +1643,7 @@ class RestAPI:
         """
         return await self._request_model(
             "PATCH",
-            f"/artifacts/{resource_id}",
+            f"/artifacts/{_path_segment(resource_id, 'resource_id')}",
             ArtifactModel,
             json=new_artifact_attributes,
         )
@@ -1602,7 +1657,7 @@ class RestAPI:
             RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` if no artifact has the
                 given ID.
         """
-        await self._delete(f"/artifacts/{resource_id}")
+        await self._delete(f"/artifacts/{_path_segment(resource_id, 'resource_id')}")
 
     def download_artifact_by_resource_id(
         self,
@@ -1630,7 +1685,7 @@ class RestAPI:
                 content no longer exists in the server's repository directory.
         """
         return self._stream_download_response(
-            path=f"/artifacts/download/{resource_id}",
+            path=f"/artifacts/download/{_path_segment(resource_id, 'resource_id')}",
             maximum_chunk_size=maximum_chunk_size,
         )
 
@@ -1659,7 +1714,9 @@ class RestAPI:
                 given ID.
         """
         return await self._request_model(
-            "GET", f"/payloads/{resource_id}", PayloadModel
+            "GET",
+            f"/payloads/{_path_segment(resource_id, 'resource_id')}",
+            PayloadModel,
         )
 
     async def update_payload_by_resource_id(
@@ -1685,7 +1742,7 @@ class RestAPI:
         """
         return await self._request_model(
             "PATCH",
-            f"/payloads/{resource_id}",
+            f"/payloads/{_path_segment(resource_id, 'resource_id')}",
             PayloadModel,
             json=new_payload_attributes,
         )
@@ -1699,7 +1756,7 @@ class RestAPI:
             RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` if no payload has the
                 given ID.
         """
-        await self._delete(f"/payloads/{resource_id}")
+        await self._delete(f"/payloads/{_path_segment(resource_id, 'resource_id')}")
 
     def download_payload_by_resource_id(
         self,
@@ -1727,7 +1784,7 @@ class RestAPI:
                 content no longer exists in the server's repository directory.
         """
         return self._stream_download_response(
-            path=f"/payloads/download/{resource_id}",
+            path=f"/payloads/download/{_path_segment(resource_id, 'resource_id')}",
             maximum_chunk_size=maximum_chunk_size,
         )
 

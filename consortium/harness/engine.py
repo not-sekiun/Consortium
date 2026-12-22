@@ -67,9 +67,12 @@ class Engine:
         if tools is not None:
             self.tools = list(tools)
         else:
-            self.tools = _workspace_tools(config=config, config_path=Path(config_path))
+            workspace = _workspace(config=config, config_path=Path(config_path))
+            self.tools = _workspace_tools(config=config, workspace=workspace)
             if servers is not None:
-                self.tools += build_consortium_tools(servers=servers)
+                self.tools += build_consortium_tools(
+                    servers=servers, workspace=workspace
+                )
         self.permissions = (
             Permissions(config.permissions.mode) if permissions is None else permissions
         )
@@ -270,9 +273,9 @@ def _history_middleware(
     ]
 
 
-def _workspace_tools(config: HarnessConfig, config_path: Path) -> list[BaseTool]:
+def _workspace(config: HarnessConfig, config_path: Path) -> Workspace | None:
     if config.workspace is None:
-        return []
+        return None
     root = config_path.parent / config.workspace.root
     try:
         root.mkdir(parents=True, exist_ok=True)
@@ -284,7 +287,15 @@ def _workspace_tools(config: HarnessConfig, config_path: Path) -> list[BaseTool]
     audit_directory = _audit_directory(config, config_path)
     if audit_directory is not None:
         protected.append(audit_directory)
-    workspace = Workspace(root=root, protected=protected)
+    return Workspace(root=root, protected=protected)
+
+
+def _workspace_tools(
+    config: HarnessConfig, workspace: Workspace | None
+) -> list[BaseTool]:
+    if workspace is None:
+        return []
+    assert config.workspace is not None
     return [
         *build_file_tools(workspace=workspace),
         build_shell_tool(
