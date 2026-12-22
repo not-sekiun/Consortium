@@ -271,8 +271,13 @@ class HarnessUI:
             # Settled before the session logs out, so no request is still in flight
             # during teardown.
             await asyncio.gather(*tasks, return_exceptions=True)
-            for problem in await self._servers.close():
-                self._error(problem)
+            try:
+                close_engine = getattr(self._engine, "close", None)
+                if close_engine is not None:
+                    await close_engine()
+            finally:
+                for problem in await self._servers.close():
+                    self._error(problem)
 
     def _working_line(self, columns: int) -> StyleAndTextTuples:
         return self._working.line(columns=columns)

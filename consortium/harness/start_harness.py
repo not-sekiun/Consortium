@@ -97,6 +97,7 @@ async def _run_once_async(
     servers = Servers(configs=configs)
     if configs:
         servers.open(name=next(iter(configs)))
+    engine: Engine | None = None
     try:
         engine = Engine(
             config_path=config_path,
@@ -105,5 +106,9 @@ async def _run_once_async(
         )
         return await engine.arun(prompt=prompt, reviewer=reject_all)
     finally:
-        for problem in await servers.close():
-            print(f"warning: {problem}", file=sys.stderr)
+        try:
+            if engine is not None:
+                await engine.close()
+        finally:
+            for problem in await servers.close():
+                print(f"warning: {problem}", file=sys.stderr)
