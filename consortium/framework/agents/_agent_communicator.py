@@ -4,8 +4,10 @@ from typing import Any
 
 from pydantic import JsonValue
 
-from consortium.framework.agents._resource_limits import QUEUE_MEMORY_LIMIT
-from consortium.framework.agents._task_messages_queue import END_OF_STREAM
+from consortium.framework.agents._task_messages_queue import (
+    END_OF_STREAM,
+    TaskMessagesQueue,
+)
 from consortium.framework.agents.agent_message_models import (
     Payload,
     TaskInputMessageModel,
@@ -22,29 +24,16 @@ if typing.TYPE_CHECKING:
 
 
 class _AgentCommunicator:
-    def __init__(self, agent: Agent, task: Task):
-        from consortium.framework.agents._task_messages_queue import TaskMessagesQueue
-        # Importing here to avoid circular import
+    # Bound by the server before `__init__` runs, so that it can read from and shut down
+    # both queues whatever state the capability is in.
+    _task_messages_inbox: TaskMessagesQueue[TaskOutputMessageModel]
+    _task_messages_outbox: TaskMessagesQueue[
+        TaskLaunchMessageModel | TaskInputMessageModel
+    ]
 
+    def __init__(self, agent: Agent, task: Task):
         self.agent = agent
         self.task = task
-
-        # Both directions get the same budget. It bounds one task, not the server: every
-        # task holds one of each, so what is resident overall is the number of running
-        # tasks times twice this.
-        self._task_messages_inbox = TaskMessagesQueue[TaskOutputMessageModel](
-            maximum_memory_size=QUEUE_MEMORY_LIMIT
-        )
-        # The outbox is constructed with the owning agent so every put also signals the
-        # agent's shared outbox activity condition, letting Agent.get_next_task_message_any
-        # wait across all capability outboxes at once. The inbox does not participate in
-        # that fan-in so it is left without an agent reference.
-        self._task_messages_outbox = TaskMessagesQueue[
-            TaskLaunchMessageModel | TaskInputMessageModel
-        ](
-            maximum_memory_size=QUEUE_MEMORY_LIMIT,
-            queue_activity_notifier=agent._outbox_activity,
-        )
 
     async def send_to_agent(
         self,

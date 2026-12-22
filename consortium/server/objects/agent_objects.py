@@ -2,7 +2,7 @@ import asyncio
 import copy
 import itertools
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
@@ -18,8 +18,9 @@ from consortium.framework._core.utils import (
     generate_random_human_readable_name,
     utc_now,
 )
-from consortium.framework.agents import BaseAgentCapability, TaskInputMessageModel
-from consortium.framework.agents._task_messages_queue import END_OF_STREAM
+from consortium.framework.agents import BaseAgentCapability
+from consortium.framework.agents._resource_limits import QUEUE_MEMORY_LIMIT
+from consortium.framework.agents._task_messages_queue import TaskMessagesQueue
 from consortium.framework.agents.agent_message_models import (
     TaskLaunchMessageModel,
     TaskOutputMessageModel,
@@ -53,6 +54,7 @@ from consortium.server.exceptions.service_exceptions.tasks_service_exceptions im
     TasksDatabaseError,
 )
 from consortium.server.models.logging_models import LoggerType
+from consortium.server.objects.agent_outboxes import AgentOutboxes
 from consortium.server.objects.agent_tasking import resolve_tasking
 from consortium.server.objects.task_objects import Task, TaskErrorRecord
 from consortium.server.objects.task_outcome import (
@@ -171,17 +173,10 @@ class Agent:
         # INACTIVE by the listener, the moment it is not running or deleted, the agent
         # state will be ORPHANED or UNREACHABLE respectively.
         self._status = AgentStatus.ACTIVE
-        # Fired when a new task is started (specifically after its runtime is attached
-        # to the registry). This is used specifically and only to wake up
-        # self.get_next_task_message_sequential() when it is called with a timeout of
-        # `None` while there are no readable outboxes since it will block indefinitely
-        # until the first valid task message can be pulled out
-        self._new_task_started_event = asyncio.Event()
-        # Shared across all of this agent's capability outboxes: every successful put on
-        # an outbox notifies this condition. get_next_task_message_any waits on it to be
-        # woken the moment any running capability produces a message, then scans the
-        # outboxes in insertion order for the first one with a pending message.
-        self._outbox_activity = asyncio.Condition()
+        self.outboxes = AgentOutboxes(
+            agent_id=self.agent_id,
+            tasks_service=tasks_service,
+        )
         # Set synchronously by AgentsService when this agent is removed (deregistered or
         # deleted) so a concurrent submit_task awaiting SQL insertion detects removal
         # before starting a capability or attaching a runtime.
@@ -358,277 +353,7 @@ class Agent:
             task=task,
         )
 
-        # Signalled only once the record and runtime exist so a woken muxer resolves it.
-        self._new_task_started_event.set()
-
         return task
-
-    async def get_next_task_message_by_task_id(
-        self,
-        task_id: str | uuid.UUID,
-        timeout: float | None = None,
-    ) -> TaskLaunchMessageModel | TaskInputMessageModel | None | object:
-        """Get the next task message produced by the capability for the specified task.
-
-        Reads follow the registered runtime's outbox lifecycle, not the capability's: a
-        capability may stream messages and then exit, and those buffered messages must
-        remain readable until drained.
-
-        Returns the next task message, or `None` when `timeout` elapses with nothing
-        available (a transient "nothing yet, poll again" signal). Returns END_OF_STREAM
-        once the outbox is exhausted (shut down and fully drained, or never produced), at
-        which point the outbox is dropped and every subsequent read returns
-        END_OF_STREAM."""
-        task = await self.get_task_by_task_id(task_id=task_id)
-
-        # A missing runtime or outbox means it was never produced, was torn down, or has
-        # already been fully drained, so the stream is over.
-        runtime = self._task_runtime_service.get_task_runtime(task_id=task.task_id)
-        if runtime is None or runtime.outbox is None:
-            return END_OF_STREAM
-        outbox = runtime.outbox
-
-        # Runs while the message is still on the outbox, so a failed query leaves it there
-        # for the agent's next poll instead of losing it.
-        async def _confirm_delivery(
-            task_message: TaskLaunchMessageModel | TaskInputMessageModel,
-        ) -> None:
-            # The launch message is the first thing a capability puts on its outbox.
-            # Collecting it is the point at which the agent has picked up the task, so
-            # transition it atomically from QUEUED to RUNNING in SQL.
-            if (
-                isinstance(task_message, TaskLaunchMessageModel)
-                and await self._tasks_service._mark_task_running(task_id=task.task_id)
-                is not None
-            ):
-                return
-            # Either not a launch message, or a launch for a task that is no longer
-            # QUEUED: a fast capability can complete before its launch message is
-            # drained, and that message is still delivered. Only a task deleted while
-            # this coroutine was suspended must never deliver output.
-            await self.get_task_by_task_id(task_id=task.task_id)
-
-        try:
-            task_message = await outbox.get(
-                timeout=timeout,
-                before_dequeue=_confirm_delivery,
-            )
-        except AgentTaskNotFoundError:
-            return END_OF_STREAM
-        except TimeoutError:
-            # A timeout means "nothing available yet". We surface it as `None` (distinct
-            # from END_OF_STREAM) so callers can tell a transient miss they should poll
-            # again from an exhausted stream they should move on from.
-            return None
-
-        if task_message is END_OF_STREAM:
-            # End of stream: the capability finished and the outbox is fully drained, so
-            # drop it. Subsequent reads for this task return END_OF_STREAM.
-            self._task_runtime_service.release_outbox(task_id=task.task_id)
-            return END_OF_STREAM
-
-        return task_message
-
-    async def _wait_for_a_readable_outbox(
-        self, timeout: float | None
-    ) -> tuple[bool, float | None]:
-        # Block until there is at least one outbox to read from, returning
-        # (ready, remaining_timeout). An outbox is readable while its capability is
-        # running and remains readable after the capability exits until its buffered
-        # messages are drained, so this waits on tracked outboxes (not running
-        # capabilities). `timeout` is the total budget for producing the next message,
-        # so the time spent waiting for an outbox to appear is deducted from it and the
-        # remainder is handed back for the caller to spend waiting on a message.
-        if self._task_runtime_service.has_readable_outbox_for_agent(
-            agent_id=self.agent_id
-        ):
-            return True, timeout
-
-        # Always reset the event before waiting on it: it may still be set from an
-        # earlier task that has since finished and been drained. Without clearing, a
-        # stale set would let us fall through with no outboxes to read. This is safe
-        # because we only reach here with no tracked outboxes and there is no await
-        # between the emptiness check and the clear.
-        self._new_task_started_event.clear()
-
-        if timeout is None:
-            await self._new_task_started_event.wait()
-            return True, None
-
-        start_time = asyncio.get_running_loop().time()
-        try:
-            await asyncio.wait_for(self._new_task_started_event.wait(), timeout=timeout)
-        except TimeoutError:
-            return False, 0.0
-        remaining = timeout - (asyncio.get_running_loop().time() - start_time)
-        return True, max(remaining, 0.0)
-
-    async def get_next_task_message_sequential(
-        self, timeout: float | None = None
-    ) -> TaskInputMessageModel | TaskLaunchMessageModel | None:
-        """Get the next task message from the earliest tasked outbox, draining it
-        completely (including any messages a streamed-and-exited capability left behind)
-        before moving on to the next one.
-
-        End of stream is a per-outbox concept, but the set of outboxes this muxes over
-        has no collective end (a new task can always start), so this never surfaces
-        END_OF_STREAM: when the earliest outbox is exhausted it is dropped and this
-        transparently advances to the next one. Returns the next message, or `None` when
-        `timeout` elapses with nothing produced."""
-        loop = asyncio.get_running_loop()
-        deadline = None if timeout is None else loop.time() + timeout
-
-        while True:
-            # Clamp to 0.0 rather than early-returning on an exhausted budget: a
-            # timeout of 0 must still get one non-blocking poll of the earliest outbox
-            # below, and the budget is ultimately enforced by the waits it feeds.
-            remaining = None if deadline is None else max(deadline - loop.time(), 0.0)
-
-            ready, remaining = await self._wait_for_a_readable_outbox(timeout=remaining)
-            if not ready:
-                return None
-
-            # The registry maintains insertion order per agent, so this is the earliest
-            # tasked live runtime with a readable outbox.
-            task_id = self._task_runtime_service.first_readable_task_id_for_agent(
-                agent_id=self.agent_id
-            )
-            if task_id is None:
-                continue
-            try:
-                task_message = await self.get_next_task_message_by_task_id(
-                    task_id=task_id, timeout=remaining
-                )
-            except AgentTaskNotFoundError:
-                # The muxer selected this task itself. Deletion between selection and
-                # read is a benign lifecycle race, so advance to the next record.
-                continue
-            if task_message is END_OF_STREAM:
-                # Earliest outbox exhausted and released; advance to the next one. A
-                # shut down, drained outbox returns END_OF_STREAM immediately, so this is
-                # instantaneous and the loop stays bounded by the number of outboxes;
-                # the budget is enforced by the reads above.
-                continue
-            # A message, or `None` if the budget elapsed with nothing produced.
-            return task_message
-
-    def _first_outbox_with_pending_message(self) -> str | None:
-        # Scan tracked outboxes in insertion order and return the task ID of the first
-        # one with a message waiting, or None if none do. Insertion order gives a stable,
-        # fair-enough policy that favours the earliest tasked capabilities. Outboxes that
-        # have reached end of stream (a finished capability, fully drained) are dropped as
-        # we pass them so they do not accumulate. `empty()` and the end of stream check
-        # are plain reads (no outbox lock), so this is a cheap best-effort probe: an
-        # outbox reported as ready may be raced empty by another reader before we pull
-        # from it, which the caller handles.
-        ended_task_ids: list[str] = []
-        found_task_id: str | None = None
-        for task_id, outbox in self._task_runtime_service.readable_outboxes_for_agent(
-            agent_id=self.agent_id
-        ):
-            if not outbox.empty():
-                found_task_id = task_id
-                break
-            if outbox.is_at_end_of_stream():
-                ended_task_ids.append(task_id)
-        for task_id in ended_task_ids:
-            self._task_runtime_service.release_outbox(task_id=task_id)
-        return found_task_id
-
-    async def get_next_task_message_any(
-        self, timeout: float | None = None
-    ) -> TaskLaunchMessageModel | TaskInputMessageModel | None:
-        """Get the first available task message from any tasked outbox.
-
-        Waits across every tracked outbox at once and returns the first available
-        message, interleaving (muxing) messages in the order they are produced. A
-        capability that streams messages and then exits still has its buffered tail
-        drained here, since reads follow the outbox lifecycle, not the capability's.
-        `timeout` is the total budget until the next message and spans both waiting for a
-        capability to start and waiting for one to produce a message; None waits
-        indefinitely and 0 polls without blocking. If every outbox drains to end of
-        stream while waiting, it keeps blocking until a new task starts."""
-        loop = asyncio.get_running_loop()
-        deadline = None if timeout is None else loop.time() + timeout
-
-        # Outer loop: repeats only if the outbox we picked was raced empty (or drained to
-        # end of stream) between scanning and pulling, in which case we wait again.
-        while True:
-            task_id: str | None = None
-
-            # Wait for any outbox to have a message. The shared _outbox_activity
-            # condition is notified on every successful outbox put, so a wake means some
-            # outbox may now be readable. A finished outbox with no buffered messages
-            # produces no notify and is skipped (and pruned) by the scan, so once every
-            # outbox has drained to end of stream we block here until a newly started
-            # task produces its first message.
-            async with self._outbox_activity:
-                while True:
-                    task_id = self._first_outbox_with_pending_message()
-                    if task_id is not None:
-                        break
-                    remaining = None if deadline is None else deadline - loop.time()
-                    if remaining is not None and remaining <= 0:
-                        return None
-                    try:
-                        await asyncio.wait_for(self._outbox_activity.wait(), remaining)
-                    except TimeoutError:
-                        return None
-
-            # The activity lock is released before reading so it is never held while
-            # touching an outbox. The outbox likewise notifies the activity condition
-            # only after releasing its own lock, so the two locks are never held at the
-            # same time by anyone and no lock ordering cycle can form. A non-blocking
-            # read cannot deadlock here regardless.
-            try:
-                task_message = await self.get_next_task_message_by_task_id(
-                    task_id=task_id, timeout=0
-                )
-            except AgentTaskNotFoundError:
-                # The muxer selected this task itself, so disappearance here is a
-                # lifecycle race rather than invalid caller input.
-                continue
-            if task_message is not None and task_message is not END_OF_STREAM:
-                return task_message
-            # `None` (the message was taken by another reader) or END_OF_STREAM (the
-            # outbox drained to end of stream) between the scan and the read. Loop and
-            # wait for the next one.
-
-    async def drain_task_messages_by_task_id(
-        self, task_id: str | uuid.UUID
-    ) -> AsyncGenerator[TaskLaunchMessageModel | TaskInputMessageModel]:
-        """Infinitely loop and drain task messages from a task until it completes"""
-        while True:
-            task_message = await self.get_next_task_message_by_task_id(
-                task_id=task_id, timeout=None
-            )
-            # With timeout=None the read only ever returns a message or END_OF_STREAM
-            # (never a `None` timeout), so end of stream is the sole terminating signal.
-            if task_message is END_OF_STREAM:
-                break
-            yield task_message
-
-    async def drain_task_messages_sequential(
-        self,
-    ) -> AsyncGenerator[TaskLaunchMessageModel | TaskInputMessageModel]:
-        """Infinitely loop and drain task messages from the earliest running agent
-        capability until it completes, then drain the next one and so on."""
-        while True:
-            task_message = await self.get_next_task_message_sequential(timeout=None)
-            if task_message is None:
-                continue
-            yield task_message
-
-    async def drain_task_messages_any(
-        self,
-    ) -> AsyncGenerator[TaskLaunchMessageModel | TaskInputMessageModel]:
-        """Infinitely loop and drain task messages from any running agent in the order
-        of their availability"""
-        while True:
-            task_message = await self.get_next_task_message_any(timeout=None)
-            if task_message is None:
-                continue
-            yield task_message
 
     async def dispatch_task_output_message(
         self, task_output_message: TaskOutputMessageModel
@@ -1019,6 +744,7 @@ class Agent:
             # Also runs on cancellation after agent or record teardown, so a missing
             # registry entry is a normal outcome.
             self._task_runtime_service.release_handler(task_id=str(task.task_id))
+            self._task_runtime_service.release_outbox(task_id=str(task.task_id))
 
             # Cancellation is the normal teardown path, and asking a cancelled task for its
             # exception re-raises that cancellation, so this has to come first.
@@ -1112,6 +838,11 @@ class Agent:
         # import this module.
         from consortium.server.server_services import AgentCapabilityServices
 
+        inbox = TaskMessagesQueue(maximum_memory_size=QUEUE_MEMORY_LIMIT)
+        outbox = TaskMessagesQueue(
+            maximum_memory_size=QUEUE_MEMORY_LIMIT,
+            queue_activity_notifier=self.outboxes.activity,
+        )
         try:
             running_agent_capability = construct_bound(
                 cls=agent_capability,
@@ -1121,6 +852,8 @@ class Agent:
                     ),
                     "_task_logger": task_logger,
                     "_event_logger": task_event_logger,
+                    "_task_messages_inbox": inbox,
+                    "_task_messages_outbox": outbox,
                 },
                 arguments={"agent": self, "task": task},
             )
@@ -1161,9 +894,10 @@ class Agent:
         runtime = TaskRuntime()
         runtime.attach(
             handler=agent_capability_task,
-            inbox=running_agent_capability._task_messages_inbox,
-            outbox=running_agent_capability._task_messages_outbox,
+            inbox=inbox,
+            outbox=outbox,
         )
+        self.outboxes.add(task_id=task.task_id, outbox=outbox)
         self._task_runtime_service.attach_task_runtime(
             task_id=task.task_id,
             agent_id=self.agent_id,

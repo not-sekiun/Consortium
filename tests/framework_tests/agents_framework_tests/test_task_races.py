@@ -56,15 +56,15 @@ class _HandlerEscapingCapability(ParkedCapability):
         raise RuntimeError("escaped handler defect")
 
 
-def _fail_first_calls(monkeypatch, target, name, failures, passing=0):
-    """Make `failures` calls to a database method fail, after letting `passing` through."""
+def _fail_first_calls(monkeypatch, target, name, failures):
+    """Make the first `failures` calls to a database method fail."""
     original = getattr(target, name)
     calls = 0
 
     async def _flaky(*args, **kwargs):
         nonlocal calls
         calls += 1
-        if passing < calls <= passing + failures:
+        if calls <= failures:
             raise BaseDatabaseError(message="database unavailable")
         return await original(*args, **kwargs)
 
@@ -85,19 +85,21 @@ async def test_fast_capability_delivers_buffered_launch_message_after_completion
 
     # QUEUED -> RUNNING affects 0 rows because the task is already terminal; routing
     # checks existence and still delivers the buffered launch message and follow-up.
-    first = await agent.get_next_task_message_by_task_id(
+    first = await agent.outboxes.get_next_task_message_by_task_id(
         task_id=task.task_id, timeout=1
     )
     assert isinstance(first, TaskLaunchMessageModel)
     assert first.task_id == task.task_id
 
-    second = await agent.get_next_task_message_by_task_id(
+    second = await agent.outboxes.get_next_task_message_by_task_id(
         task_id=task.task_id, timeout=1
     )
     assert second == input_message(task, payload="after-launch")
 
     assert (
-        await agent.get_next_task_message_by_task_id(task_id=task.task_id, timeout=1)
+        await agent.outboxes.get_next_task_message_by_task_id(
+            task_id=task.task_id, timeout=1
+        )
         is END_OF_STREAM
     )
 
@@ -128,7 +130,7 @@ async def test_routing_returns_end_of_stream_when_task_is_deleted_before_mark_ru
         harness.tasks_service, "_mark_task_running", _delete_then_mark_running
     )
 
-    result = await agent.get_next_task_message_by_task_id(
+    result = await agent.outboxes.get_next_task_message_by_task_id(
         task_id=task.task_id, timeout=0
     )
     assert result is END_OF_STREAM
@@ -292,18 +294,19 @@ async def test_a_message_whose_delivery_fails_is_delivered_on_the_next_poll(
     for message in messages:
         await capability.outbox.put(message)
     for message in messages[:delivered_before]:
-        assert await agent.get_next_task_message_sequential(timeout=0) == message
+        assert (
+            await agent.outboxes.get_next_task_message_sequential(timeout=0) == message
+        )
 
     with monkeypatch.context() as patch:
-        # Reading a task looks it up once before touching the outbox, so let that pass.
-        _fail_first_calls(
-            patch, harness.tasks_database, operation, 1, passing=delivered_before
-        )
+        _fail_first_calls(patch, harness.tasks_database, operation, 1)
         with pytest.raises(TasksDatabaseError):
-            await agent.get_next_task_message_sequential(timeout=0)
+            await agent.outboxes.get_next_task_message_sequential(timeout=0)
 
     for message in messages[delivered_before:]:
-        assert await agent.get_next_task_message_sequential(timeout=0) == message
+        assert (
+            await agent.outboxes.get_next_task_message_sequential(timeout=0) == message
+        )
     assert (
         await agent.get_task_by_task_id(task_id=task.task_id)
     ).state == TaskState.RUNNING

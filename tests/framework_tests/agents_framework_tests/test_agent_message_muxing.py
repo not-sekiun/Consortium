@@ -5,10 +5,7 @@ import weakref
 import pytest
 
 from consortium.api.models.enums import TaskState
-from consortium.framework.agents._task_messages_queue import (
-    END_OF_STREAM,
-    TaskMessagesQueue,
-)
+from consortium.framework.agents._task_messages_queue import END_OF_STREAM
 from consortium.framework.agents.agent_message_models import (
     TaskLaunchMessageModel,
     TaskOutputMessageModel,
@@ -67,20 +64,20 @@ async def _complete(
 
 def _read(agent: Agent, mode: str, task=None, timeout: float | None = 0):
     if mode == "by_id":
-        return agent.get_next_task_message_by_task_id(
+        return agent.outboxes.get_next_task_message_by_task_id(
             task_id=task.task_id, timeout=timeout
         )
     if mode == "sequential":
-        return agent.get_next_task_message_sequential(timeout=timeout)
-    return agent.get_next_task_message_any(timeout=timeout)
+        return agent.outboxes.get_next_task_message_sequential(timeout=timeout)
+    return agent.outboxes.get_next_task_message_any(timeout=timeout)
 
 
 def _drain(agent: Agent, mode: str, task):
     if mode == "by_id":
-        return agent.drain_task_messages_by_task_id(task_id=task.task_id)
+        return agent.outboxes.drain_task_messages_by_task_id(task_id=task.task_id)
     if mode == "sequential":
-        return agent.drain_task_messages_sequential()
-    return agent.drain_task_messages_any()
+        return agent.outboxes.drain_task_messages_sequential()
+    return agent.outboxes.drain_task_messages_any()
 
 
 _MODES = ["by_id", "sequential", "any"]
@@ -243,7 +240,9 @@ async def test_deleting_a_terminal_task_discards_its_buffered_output(harness, ag
 
     await agent.delete_task_by_task_id(task_id=task.task_id)
 
-    assert await capability.outbox.get(timeout=0) is END_OF_STREAM
+    assert await _read(agent, "any") is None
+    with pytest.raises(AgentTaskNotFoundError):
+        await _read(agent, "by_id", task)
 
 
 # RUNNING is the single rejected state, which is what lets queued and terminal deletion
@@ -294,46 +293,46 @@ async def test_sequential_muxer_advances_when_its_selected_task_is_deleted(
     assert await asyncio.wait_for(reader, timeout=1) == message
 
 
-# An outbox that holds the reader between selecting a message and confirming its
-# delivery, so a deletion can land in exactly that window.
-class _PausingTaskMessagesQueue(TaskMessagesQueue):
-    def __init__(self, queue_activity_notifier: asyncio.Condition):
-        super().__init__(queue_activity_notifier=queue_activity_notifier)
-        self.message_selected = asyncio.Event()
-        self.resume_reader = asyncio.Event()
-
-    async def get(self, timeout, before_dequeue):
-        async def _pause_then_confirm(message):
-            self.message_selected.set()
-            await self.resume_reader.wait()
-            await before_dequeue(message)
-
-        return await super().get(timeout=timeout, before_dequeue=_pause_then_confirm)
-
-
 # A message already selected when its task is deleted belongs to a task that no longer
 # exists, so it is never handed out: the by-id reader sees end of stream and the any
 # muxer moves on to the next task.
-@pytest.mark.parametrize("mode", ["by_id", "any"])
+@pytest.mark.parametrize(("mode", "lookups_before"), [("by_id", 1), ("any", 0)])
 async def test_a_message_selected_before_its_task_is_deleted_is_not_returned(
-    harness, agent, mode
+    harness, agent, monkeypatch, mode, lookups_before
 ):
-    task, capability = await harness.submit(
-        agent, outbox_class=_PausingTaskMessagesQueue
-    )
+    task, capability = await harness.submit(agent)
     await capability.outbox.put(input_message(task, n=1))
     other_task, other = await harness.submit(agent)
     other_message = input_message(other_task, n=2)
     await other.outbox.put(other_message)
+
+    # Holds the reader between selecting a message and confirming its delivery, so the
+    # deletion lands in exactly that window. Reading by ID looks the task up once first.
+    message_selected = asyncio.Event()
+    resume_reader = asyncio.Event()
+    find_task = harness.tasks_database.get_task_by_task_id
+    lookups = 0
+
+    async def _pausing_find_task(**kwargs):
+        nonlocal lookups
+        lookups += 1
+        if lookups == lookups_before + 1:
+            message_selected.set()
+            await resume_reader.wait()
+        return await find_task(**kwargs)
+
+    monkeypatch.setattr(
+        harness.tasks_database, "get_task_by_task_id", _pausing_find_task
+    )
     reader = asyncio.create_task(_read(agent, mode, task, timeout=None))
-    await asyncio.wait_for(capability.outbox.message_selected.wait(), timeout=1)
+    await asyncio.wait_for(message_selected.wait(), timeout=1)
 
     # Deletion removes the record, then waits for the reader to let go of the outbox
     # before shutting it down.
     deletion = asyncio.create_task(agent.delete_task_by_task_id(task_id=task.task_id))
     while await harness.tasks_service.find_task(task_id=task.task_id) is not None:
         await asyncio.sleep(0)
-    capability.outbox.resume_reader.set()
+    resume_reader.set()
     await deletion
 
     expected = END_OF_STREAM if mode == "by_id" else other_message
@@ -422,7 +421,7 @@ async def test_a_rejected_tasking_registers_nothing(
 
     assert arguments == {}
     assert await agent.get_all_tasks() == []
-    assert await agent.get_next_task_message_any(timeout=0) is None
+    assert await agent.outboxes.get_next_task_message_any(timeout=0) is None
     if capability is not None:
         assert not capability.constructed
 
@@ -450,7 +449,7 @@ async def test_a_capability_construction_failure_records_errored_task_without_ru
     assert (
         harness.task_runtime_service.get_task_runtime(task_id=tasks[0].task_id) is None
     )
-    assert await agent.get_next_task_message_any(timeout=0) is None
+    assert await agent.outboxes.get_next_task_message_any(timeout=0) is None
 
 
 # The validating function's message and detail reach the caller (and so the API, as a
@@ -570,7 +569,7 @@ async def test_agent_removal_keeps_records_and_tears_down_every_runtime(
     )
     assert terminal_reloaded is not None
     assert terminal_reloaded.state == TaskState.SUCCEEDED
-    assert await terminal.outbox.get(timeout=0) is END_OF_STREAM
+    assert await _read(agent, "any") is None
 
 
 async def test_a_removed_agent_is_not_retained_by_its_surviving_task_record(

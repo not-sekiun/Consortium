@@ -38,9 +38,8 @@ class ParkedCapability(ExtensionServicesMixin):
     It carries only what Agent.submit_task and the task handler use: a name, options, a
     validating function, an inbox, an outbox and execute(), plus the `services` a real
     capability is bound with. A real BaseAgentCapability needs the assets and artifacts
-    services to construct, none of which task routing touches. The outbox is wired to
-    `agent._outbox_activity` exactly as the framework's `_AgentCommunicator` does,
-    since that shared condition is how get_next_task_message_any() is woken.
+    services to construct, none of which task routing touches. Its two queues are bound
+    onto it by the server, exactly as they are for a real capability.
 
     Each instance appends itself to its class's `instances`, which the harness gives
     every submitted capability class fresh, so a test gets back the instance behind
@@ -50,15 +49,12 @@ class ParkedCapability(ExtensionServicesMixin):
     name = "parked"
     options: dict = {}
     validating_function = None
-    outbox_class: type[TaskMessagesQueue] = TaskMessagesQueue
     instances: list[ParkedCapability]
 
     def __init__(self, agent: Agent, task: Task):
         self.task = task
-        self.inbox = self._task_messages_inbox = TaskMessagesQueue()
-        self.outbox = self._task_messages_outbox = self.outbox_class(
-            queue_activity_notifier=agent._outbox_activity
-        )
+        self.inbox: TaskMessagesQueue = self._task_messages_inbox
+        self.outbox: TaskMessagesQueue = self._task_messages_outbox
         self.started = asyncio.Event()
         self.cancelled = False
         type(self).instances.append(self)
@@ -157,7 +153,9 @@ class AgentHarness:
         await capability.outbox.put(
             TaskLaunchMessageModel(task_id=task.task_id, command=task.command)
         )
-        await agent.get_next_task_message_by_task_id(task_id=task.task_id, timeout=0)
+        await agent.outboxes.get_next_task_message_by_task_id(
+            task_id=task.task_id, timeout=0
+        )
         refreshed = await agent.get_task_by_task_id(task_id=task.task_id)
         assert refreshed.state == TaskState.RUNNING
 

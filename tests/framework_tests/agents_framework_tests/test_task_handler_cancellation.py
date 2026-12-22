@@ -153,7 +153,9 @@ async def test_a_completed_capability_transitions_announces_and_stays_drainable(
     assert harness.completions() == 1
     drained = [
         message
-        async for message in agent.drain_task_messages_by_task_id(task_id=task.task_id)
+        async for message in agent.outboxes.drain_task_messages_by_task_id(
+            task_id=task.task_id
+        )
     ]
     assert drained == [input_message(task, buffered=True)]
 

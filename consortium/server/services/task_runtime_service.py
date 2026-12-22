@@ -1,14 +1,10 @@
 import uuid
-from typing import TYPE_CHECKING
 
 from loguru import logger
 
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.task_runtime import TaskRuntime
 from consortium.server.utils.uuid_utils import canonicalize_uuid
-
-if TYPE_CHECKING:
-    from consortium.framework.agents._task_messages_queue import TaskMessagesQueue
 
 
 class TaskRuntimeService:
@@ -17,8 +13,7 @@ class TaskRuntimeService:
     # TasksService, which owns task records that outlive their agent.
     def __init__(self):
         self._runtimes: dict[str, TaskRuntime] = {}
-        # A dict acts as an ordered set. The first task ID for an agent is its earliest
-        # live runtime, which preserves the sequential muxer's ordering policy.
+        # A dict acts as an ordered set.
         self._agent_task_ids: dict[str, dict[str, None]] = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
@@ -94,54 +89,6 @@ class TaskRuntimeService:
             )
         return runtimes
 
-    def first_readable_task_id_for_agent(self, agent_id: str | uuid.UUID) -> str | None:
-        normalized_agent_id = canonicalize_uuid(value=agent_id)
-        if normalized_agent_id is None:
-            return None
-
-        for task_id in list(self._agent_task_ids.get(normalized_agent_id, {})):
-            runtime = self._runtimes.get(task_id)
-            if runtime is None:
-                self._discard_agent_task_id(
-                    agent_id=normalized_agent_id,
-                    task_id=task_id,
-                )
-                continue
-            if runtime.has_readable_outbox():
-                return task_id
-            if runtime.outbox is not None:
-                self.release_outbox(task_id=task_id)
-        return None
-
-    def readable_outboxes_for_agent(
-        self, agent_id: str | uuid.UUID
-    ) -> list[tuple[str, TaskMessagesQueue]]:
-        normalized_agent_id = canonicalize_uuid(value=agent_id)
-        if normalized_agent_id is None:
-            return []
-
-        readable_outboxes = []
-        for task_id in list(self._agent_task_ids.get(normalized_agent_id, {})):
-            runtime = self._runtimes.get(task_id)
-            if runtime is None:
-                self._discard_agent_task_id(
-                    agent_id=normalized_agent_id,
-                    task_id=task_id,
-                )
-                continue
-
-            outbox = runtime.outbox
-            if outbox is None:
-                continue
-            if not runtime.has_readable_outbox():
-                self.release_outbox(task_id=task_id)
-                continue
-            readable_outboxes.append((task_id, outbox))
-        return readable_outboxes
-
-    def has_readable_outbox_for_agent(self, agent_id: str | uuid.UUID) -> bool:
-        return self.first_readable_task_id_for_agent(agent_id=agent_id) is not None
-
     def release_handler(self, task_id: str | uuid.UUID) -> None:
         runtime = self.get_task_runtime(task_id=task_id)
         if runtime is None:
@@ -170,11 +117,3 @@ class TaskRuntimeService:
     ) -> None:
         if runtime.is_exhausted():
             self.pop(task_id=task_id)
-
-    def _discard_agent_task_id(self, agent_id: str, task_id: str) -> None:
-        task_ids = self._agent_task_ids.get(agent_id)
-        if task_ids is None:
-            return
-        task_ids.pop(task_id, None)
-        if not task_ids:
-            self._agent_task_ids.pop(agent_id, None)
