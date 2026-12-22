@@ -57,7 +57,7 @@ uses that type's capabilities to dispatch tasks.
 
 `compatible_listener_types` on the agent template is a set of listener type `name`
 strings. `C2TypesService` reads this set across loaded agent profiles to resolve
-compatibility between listener types and agent types—for example, powering
+compatibility between listener types and agent types, for example powering
 `ListenerType.registered_compatible_agent_types` on listeners and listener templates
 returned by the server.
 

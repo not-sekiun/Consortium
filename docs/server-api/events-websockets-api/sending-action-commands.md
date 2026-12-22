@@ -48,7 +48,7 @@ Key behaviors:
 | `events` | List of unique event type strings. Required for `subscribe`/`unsubscribe`, must be omitted for all others. |
 
 !!! note
-    When `events` is not required, **omit the field entirely** — do not pass an empty list.
+    When `events` is not required, **omit the field entirely**: do not pass an empty list.
 
 | Action                    | Description                                          | `events` required? |
 |---------------------------|------------------------------------------------------|--------------------|

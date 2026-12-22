@@ -175,7 +175,7 @@ The shape to copy: consume the header before the loop, then `recv` at the top of
 
 !!! tip "Persisting artifacts versus logging artifact events"
     `self.event_logger.artifact(...)` only records an `ARTIFACT` entry in the task's
-    event log—it does not save a file into the artifacts repository. Call
+    event log: it does not save a file into the artifacts repository. Call
     `self.agent_file_manager_service.add_artifact_file(...)`,
     `create_artifact_file(...)`, or `add_artifact_directory(...)` to persist the
     downloaded content as an artifact attributed to the agent.

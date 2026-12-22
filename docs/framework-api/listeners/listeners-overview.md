@@ -44,7 +44,7 @@ class ListenerType(BaseListenerType):
 ```
 
 `C2TypesService` inspects `compatible_listener_types` across all loaded agent profiles
-to resolve compatibility between listener types and agent types—for example, exposing
+to resolve compatibility between listener types and agent types, for example exposing
 compatible agent type names on each listener and listener template as
 `listener_type.registered_compatible_agent_types`. Creating an agent generator does not
 select a listener or check `compatible_listener_types`. Agent registration via
