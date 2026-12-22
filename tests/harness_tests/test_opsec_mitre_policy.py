@@ -31,7 +31,7 @@ from consortium.harness.permissions.capability import (
     CapabilityResolver,
     technique_matches,
 )
-from consortium.harness.permissions.policy import Risk
+from consortium.harness.permissions.policy import Decision, Risk
 from consortium.harness.permissions.review import Approve, Edit, Reject, ReviewItem
 from consortium.harness.permissions.rules import compile_rules
 from consortium.harness.permissions.tagging import tool_policy
@@ -1287,3 +1287,159 @@ def test_metadata_drift_during_review_and_oversized_turn_limit(tmp_path: Path):
 
 async def _reject(item: ReviewItem) -> Reject:
     return Reject("rejected")
+
+
+def test_round2_session_id_monotonic_edit_drift_and_batch_approval_binding(
+    tmp_path: Path,
+):
+    """Round-2 regressions: monotonic session_id, post-edit metadata drift, per-item batch context."""
+
+    async def _run() -> None:
+        caps = {
+            "ps": _cap_json(
+                "ps",
+                opsec_level=OpSecLevel.MODERATE,
+                techniques=[_tech("T1057", "Process Discovery", ["discovery"])],
+            ),
+            "whoami": _cap_json(
+                "whoami",
+                opsec_level=OpSecLevel.LOW,
+                techniques=[_tech("T1033", "User Discovery", ["discovery"])],
+            ),
+        }
+        fake = _CapabilityFakeServer({_AGENT_ID: _agent_payload(_AGENT_ID, caps)})
+        async with running_server(fake=fake) as server_cfg:
+            servers = Servers(configs={"lab": server_cfg})
+            await servers.connect("lab")
+            resolver = CapabilityResolver(servers=servers)
+            try:
+                # 1. Disconnect + reconnect yields strictly distinct session_id and approval context.
+                await resolver.resolve("lab", _AGENT_ID, "ps")
+                ctx1 = resolver.approval_context("lab", _AGENT_ID, "ps")
+                sess1_id = servers.session("lab").session_id
+                await servers.disconnect("lab")
+                await servers.connect("lab")
+                await resolver.resolve("lab", _AGENT_ID, "ps")
+                ctx2 = resolver.approval_context("lab", _AGENT_ID, "ps")
+                sess2_id = servers.session("lab").session_id
+                assert sess2_id > sess1_id
+                assert ctx1 != ctx2
+
+                # 2. Metadata drift AFTER an edit review is caught by stale_review.
+                cfg = harness_config(mode="ask_risky")
+                model1 = ScriptedModel.replying(
+                    tool_call(
+                        "task_agent",
+                        {"server": "lab", "agent_id": _AGENT_ID, "command": "ps"},
+                    ),
+                    "Edit drift caught.",
+                )
+                with (
+                    patch("consortium.harness.engine.load_config", return_value=cfg),
+                    patch("consortium.harness.engine.load_model", return_value=model1),
+                ):
+                    engine1 = Engine(
+                        config_path=tmp_path / "harness.yaml",
+                        servers=servers,
+                    )
+
+                async def edit_then_drift(item: ReviewItem) -> Edit:
+                    edited = {
+                        "server": "lab",
+                        "agent_id": _AGENT_ID,
+                        "command": "whoami",
+                    }
+                    assert item.prepare is not None
+                    await item.prepare(edited)
+                    assert item.recheck(edited).decision is Decision.ASK
+                    # Mutate `whoami` AFTER edit recheck, BEFORE execution!
+                    fake.agents[_AGENT_ID] = _agent_payload(
+                        _AGENT_ID,
+                        {
+                            **caps,
+                            "whoami": _cap_json(
+                                "whoami",
+                                opsec_level=OpSecLevel.HIGH,
+                                techniques=[
+                                    _tech("T1059.001", "PowerShell", ["execution"])
+                                ],
+                            ),
+                        },
+                    )
+                    return Edit(edited)
+
+                await engine1.arun("Run edited.", reviewer=edit_then_drift)
+                assert fake.tasked == []
+                (msg1,) = [m for m in engine1.history if isinstance(m, ToolMessage)]
+                assert msg1.status == "error"
+                assert "metadata changed after this call was reviewed" in msg1.text
+
+                # 3. Per-item batch session approval binds to the context seen for item 1,
+                #    NOT mutated metadata loaded during item 2's review.
+                fake.agents[_AGENT_ID] = _agent_payload(_AGENT_ID, caps)
+                model2 = ScriptedModel.replying(
+                    tool_calls(
+                        (
+                            "task_agent",
+                            {"server": "lab", "agent_id": _AGENT_ID, "command": "ps"},
+                        ),
+                        (
+                            "task_agent",
+                            {
+                                "server": "lab",
+                                "agent_id": _AGENT_ID,
+                                "command": "whoami",
+                            },
+                        ),
+                    ),
+                    "Batch done.",
+                )
+                with (
+                    patch("consortium.harness.engine.load_config", return_value=cfg),
+                    patch("consortium.harness.engine.load_model", return_value=model2),
+                ):
+                    engine2 = Engine(
+                        config_path=tmp_path / "harness.yaml",
+                        servers=servers,
+                    )
+
+                seen_count = 0
+
+                async def batch_reviewer(item: ReviewItem) -> Approve | Reject:
+                    nonlocal seen_count
+                    seen_count += 1
+                    if seen_count == 1:
+                        return Approve(for_session=True)
+                    # During item 2 review, server mutates item 1 (`ps`) to HIGH and
+                    # an edit prepares the mutated agent cache before batch finishes.
+                    fake.agents[_AGENT_ID] = _agent_payload(
+                        _AGENT_ID,
+                        {
+                            **caps,
+                            "ps": _cap_json(
+                                "ps",
+                                opsec_level=OpSecLevel.HIGH,
+                                techniques=[
+                                    _tech("T1059.001", "PowerShell", ["execution"])
+                                ],
+                            ),
+                        },
+                    )
+                    assert item.prepare is not None
+                    await item.prepare(item.args)
+                    return Reject("stop item 2")
+
+                await engine2.arun("Two calls.", reviewer=batch_reviewer)
+                # Item 1's session approval was bound to MODERATE/T1057 (seen during item 1),
+                # NOT HIGH/T1059.001 (loaded during item 2), so checking `ps` now still asks!
+                assert (
+                    engine2._check.check(
+                        "task_agent",
+                        {"server": "lab", "agent_id": _AGENT_ID, "command": "ps"},
+                    ).decision
+                    is Decision.ASK
+                )
+            finally:
+                await servers.close()
+
+    asyncio.run(_run())

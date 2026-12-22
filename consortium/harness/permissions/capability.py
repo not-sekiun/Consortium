@@ -295,7 +295,7 @@ class CapabilityResolver:
             except ServerNotConnectedError:
                 session_tag = "disconnected"
             else:
-                session_tag = f"sess:{id(session)}:{session.login_generation}"
+                session_tag = f"sess:{session.session_id}:{session.login_generation}"
         if (
             lookup.status is CapabilityLookupStatus.FOUND
             and lookup.metadata is not None
