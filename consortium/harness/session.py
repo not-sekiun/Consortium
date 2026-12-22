@@ -179,6 +179,7 @@ class ServerSession:
         )
         self._events_stream: TaskEventsStream | None = None
         self._events_retry_after: float = 0.0
+        self._login_generation = 0
         self._lock = asyncio.Lock()
         self._events_lock = asyncio.Lock()
         self._entered = False
@@ -187,6 +188,11 @@ class ServerSession:
     @property
     def logged_in(self) -> bool:
         return self._rest_api.logged_in
+
+    @property
+    def login_generation(self) -> int:
+        """Monotonic counter incremented on each login and 401 session discard."""
+        return self._login_generation
 
     @property
     def closed(self) -> bool:
@@ -247,10 +253,12 @@ class ServerSession:
                         f"{self.server.remote_port} answered the login with HTTP "
                         f"{exc.status_code}."
                     ) from None
+                self._login_generation += 1
             try:
                 yield self._rest_api
             except RestAPIOperationError as exc:
                 if exc.status_code == 401 and exc.code == "UNAUTHORIZED_ERROR":
+                    self._login_generation += 1
                     stream, self._events_stream = self._events_stream, None
                     self._events_retry_after = 0.0
                     # Fire-and-forget WS cleanup synchronously so a slow/cancelled WS

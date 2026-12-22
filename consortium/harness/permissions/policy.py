@@ -174,7 +174,7 @@ class Permissions:
         self._lock = threading.Lock()
         self._mode = mode
         self._bypass = bypass
-        self._approved: set[tuple[str, str]] = set()
+        self._approved: set[tuple[str, str, str]] = set()
 
     @property
     def mode(self) -> Mode:
@@ -190,16 +190,23 @@ class Permissions:
     def bypass(self) -> bool:
         return self._bypass
 
-    def approve_for_session(self, tool: str, args: Mapping[str, Any]) -> None:
+    def approve_for_session(
+        self, tool: str, args: Mapping[str, Any], *, context_key: str = ""
+    ) -> None:
         with self._lock:
-            self._approved.add((tool, args_key(args)))
+            self._approved.add((tool, args_key(args), context_key))
 
     def verdict(
-        self, tool: str, args: Mapping[str, Any], classification: Classification
+        self,
+        tool: str,
+        args: Mapping[str, Any],
+        classification: Classification,
+        *,
+        context_key: str = "",
     ) -> Verdict:
         with self._lock:
             mode = self._mode
-            approved = (tool, args_key(args)) in self._approved
+            approved = (tool, args_key(args), context_key) in self._approved
         if approved and classification.risk is not Risk.FORBIDDEN:
             return Verdict(classification, Decision.ALLOW, approved_for_session=True)
         return Verdict(

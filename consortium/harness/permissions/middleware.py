@@ -41,6 +41,30 @@ type AsyncToolCallHandler = Callable[
 ]
 
 
+_MAX_CONCURRENT_PREFETCH = 4
+
+
+def _capability_target(
+    tool: str, args: Mapping[str, Any]
+) -> tuple[str, str, str] | None:
+    """Return validated `(server, agent_id, command)` for capability-aware tools."""
+    if tool not in CAPABILITY_METADATA_TOOLS:
+        return None
+    server = args.get("server")
+    agent_id = args.get("agent_id")
+    command = args.get("command")
+    if (
+        isinstance(server, str)
+        and server
+        and isinstance(agent_id, str)
+        and agent_id
+        and isinstance(command, str)
+        and command.strip()
+    ):
+        return server, agent_id, command
+    return None
+
+
 class PermissionCheck:
     """The verdicts for one agent's tool calls, from its policy and the session's
     permissions."""
@@ -57,28 +81,46 @@ class PermissionCheck:
         self._capability_resolver = capability_resolver
         self._lock = threading.Lock()
         self._asked: dict[tuple[str | None, str, str], Verdict] = {}
-        # The first verdict each call id got, and the arguments it had then.
-        self._first: dict[str, tuple[str, Verdict]] = {}
+        # The first verdict each call id got, the arguments it had then, and its
+        # approval context fingerprint (server session + capability metadata).
+        self._first: dict[str, tuple[str, Verdict, str]] = {}
 
-    async def prepare(self, tool: str, args: Mapping[str, Any]) -> None:
+    async def prepare(
+        self,
+        tool: str,
+        args: Mapping[str, Any],
+        *,
+        force_refresh: bool = False,
+    ) -> None:
         """Prefetch any server-side metadata needed to classify this tool call."""
-        if self._capability_resolver is None or tool not in CAPABILITY_METADATA_TOOLS:
+        if self._capability_resolver is None:
             return
-        server = args.get("server")
-        agent_id = args.get("agent_id")
-        command = args.get("command")
-        if (
-            isinstance(server, str)
-            and server
-            and isinstance(agent_id, str)
-            and isinstance(command, str)
-            and command.strip()
-        ):
-            await self._capability_resolver.resolve(server, agent_id, command)
+        target = _capability_target(tool, args)
+        if target is None:
+            return
+        server, agent_id, command = target
+        await self._capability_resolver.resolve(
+            server, agent_id, command, force_refresh=force_refresh
+        )
+
+    def approval_context(self, tool: str, args: Mapping[str, Any]) -> str:
+        """Context key binding session approvals and review snapshots to metadata."""
+        if self._capability_resolver is None:
+            return ""
+        target = _capability_target(tool, args)
+        if target is None:
+            return ""
+        server, agent_id, command = target
+        return self._capability_resolver.approval_context(server, agent_id, command)
 
     def check(self, tool: str, args: Mapping[str, Any]) -> Verdict:
         """The verdict now, for this call."""
-        return self.permissions.verdict(tool, args, self.policy.classify(tool, args))
+        return self.permissions.verdict(
+            tool,
+            args,
+            self.policy.classify(tool, args),
+            context_key=self.approval_context(tool, args),
+        )
 
     def verdict_for(self, tool_call: ToolCall) -> Verdict:
         """The verdict for a call the model made, the same each time it is asked.
@@ -96,7 +138,10 @@ class PermissionCheck:
                 )
                 call_id = tool_call.get("id")
                 if call_id:
-                    self._first.setdefault(call_id, (key[2], verdict))
+                    context = self.approval_context(
+                        tool_call["name"], tool_call["args"]
+                    )
+                    self._first.setdefault(call_id, (key[2], verdict, context))
             return verdict
 
     def first_verdict(self, call_id: str | None) -> tuple[str, Verdict] | None:
@@ -105,13 +150,67 @@ class PermissionCheck:
         if not call_id:
             return None
         with self._lock:
-            return self._first.get(call_id)
+            entry = self._first.get(call_id)
+            return None if entry is None else (entry[0], entry[1])
+
+    def first_context(self, call_id: str | None) -> str | None:
+        """The approval context fingerprint recorded when the model made the call."""
+        if not call_id:
+            return None
+        with self._lock:
+            entry = self._first.get(call_id)
+            return None if entry is None else entry[2]
 
     def forget(self) -> None:
         """Start a new turn: verdicts given to earlier calls are not kept."""
         with self._lock:
             self._asked.clear()
             self._first.clear()
+
+
+class CapabilityPrefetchMiddleware(AgentMiddleware):
+    """Prefetches capability metadata after per-turn tool-call limits pass.
+
+    Placed between `HumanInTheLoopMiddleware` and `ToolCallLimitMiddleware` so turns
+    ended by the tool-call limit never trigger network fetches, and pending
+    `task_agent` calls are deduplicated and bounded before review classification.
+    """
+
+    def __init__(self, check: PermissionCheck) -> None:
+        super().__init__()
+        self._check = check
+
+    async def aafter_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
+        messages = state["messages"]
+        if not messages or not isinstance(messages[-1], AIMessage):
+            return None
+        message = messages[-1]
+        if not message.tool_calls:
+            return None
+        seen_agents: set[tuple[str, str]] = set()
+        targets: list[tuple[str, Mapping[str, Any]]] = []
+        for tool_call in message.tool_calls:
+            name = tool_call["name"]
+            args = tool_call["args"]
+            target = _capability_target(name, args)
+            if target is None:
+                continue
+            server, agent_id, _ = target
+            agent_key = (server, agent_id)
+            if agent_key in seen_agents:
+                continue
+            seen_agents.add(agent_key)
+            targets.append((name, args))
+        if not targets:
+            return None
+        semaphore = asyncio.Semaphore(_MAX_CONCURRENT_PREFETCH)
+
+        async def _bounded_prepare(name: str, args: Mapping[str, Any]) -> None:
+            async with semaphore:
+                await self._check.prepare(name, args)
+
+        await asyncio.gather(*(_bounded_prepare(name, args) for name, args in targets))
+        return None
 
 
 class PermissionGate(AgentMiddleware):
@@ -165,30 +264,6 @@ class PermissionGate(AgentMiddleware):
         # The same message id, so the state replaces the message rather than adding it.
         return {"messages": [message.model_copy(update={"tool_calls": tool_calls})]}
 
-    async def aafter_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
-        update = self.after_model(state, runtime)
-        messages = update["messages"] if update is not None else state["messages"]
-        message = next(
-            (m for m in reversed(messages) if isinstance(m, AIMessage)), None
-        )
-        if message is not None and message.tool_calls:
-            seen_targets: set[tuple[str, str, str]] = set()
-            prepares: list[Awaitable[None]] = []
-            for tool_call in message.tool_calls:
-                name = tool_call["name"]
-                args = tool_call["args"]
-                server = args.get("server")
-                agent_id = args.get("agent_id")
-                if isinstance(server, str) and isinstance(agent_id, str):
-                    target_key = (name, server, agent_id)
-                    if target_key in seen_targets:
-                        continue
-                    seen_targets.add(target_key)
-                prepares.append(self._check.prepare(name, args))
-            if prepares:
-                await asyncio.gather(*prepares)
-        return update
-
     def wrap_tool_call(
         self, request: ToolCallRequest, handler: ToolCallHandler
     ) -> ToolMessage | Command[Any]:
@@ -198,21 +273,40 @@ class PermissionGate(AgentMiddleware):
     async def awrap_tool_call(
         self, request: ToolCallRequest, handler: AsyncToolCallHandler
     ) -> ToolMessage | Command[Any]:
-        await self._check.prepare(request.tool_call["name"], request.tool_call["args"])
+        await self._check.prepare(
+            request.tool_call["name"],
+            request.tool_call["args"],
+            force_refresh=True,
+        )
         refusal = self._refusal(request.tool_call)
         return refusal if refusal is not None else await handler(request)
 
     def _refusal(self, tool_call: ToolCall) -> ToolMessage | None:
         verdict = self._check.check(tool_call["name"], tool_call["args"])
         # Something else in the same turn can make a call riskier after it was let
-        # through without a review.
-        first = self._check.first_verdict(tool_call.get("id"))
+        # through without a review, or server-side capability metadata can change
+        # between review and execution.
+        call_id = tool_call.get("id")
+        first = self._check.first_verdict(call_id)
+        first_context = self._check.first_context(call_id)
+        current_args = args_key(tool_call["args"])
+        current_context = self._check.approval_context(
+            tool_call["name"], tool_call["args"]
+        )
         unreviewed = (
             verdict.decision is Decision.ASK
             and first is not None
             and first[1].decision is Decision.ALLOW
         )
-        refused = unreviewed or verdict.decision is Decision.DENY
+        stale_review = (
+            verdict.decision is Decision.ASK
+            and first is not None
+            and first[1].decision is Decision.ASK
+            and first[0] == current_args
+            and first_context is not None
+            and current_context != first_context
+        )
+        refused = unreviewed or stale_review or verdict.decision is Decision.DENY
         logged = self._record(tool_call=tool_call, verdict=verdict, refused=refused)
         if unreviewed:
             return _refused(
@@ -220,6 +314,13 @@ class PermissionGate(AgentMiddleware):
                 "This call needs approval now, though it did not when you made it: "
                 f"{verdict.classification.reason} The tool was not run. Make the call "
                 "again to have it reviewed.",
+            )
+        if stale_review:
+            return _refused(
+                tool_call,
+                "The target capability's metadata changed after this call was "
+                f"reviewed: {verdict.classification.reason} The tool was not run. "
+                "Make the call again to have it reviewed.",
             )
         if verdict.decision is Decision.DENY:
             return _refused(
@@ -280,7 +381,7 @@ def _refused(tool_call: ToolCall, reason: str) -> ToolMessage:
 def permission_middleware(
     check: PermissionCheck, tool_names: Iterable[str], audit: AuditLog | None = None
 ) -> list[AgentMiddleware]:
-    """The middleware to give `create_agent`, in this order: review, then the gate."""
+    """The middleware to give `create_agent`: review, capability prefetch, then gate."""
 
     def needs_review(request: ToolCallRequest) -> bool:
         return check.verdict_for(request.tool_call).decision is Decision.ASK
@@ -298,4 +399,4 @@ def permission_middleware(
             for name in tool_names
         }
     )
-    return [review, PermissionGate(check, audit)]
+    return [review, CapabilityPrefetchMiddleware(check), PermissionGate(check, audit)]

@@ -105,15 +105,16 @@ class Engine:
         # Pausing for a review needs a checkpointer; each turn has its own thread in
         # it, deleted when the turn ends. The conversation is kept in `_history`.
         self._checkpointer = InMemorySaver()
-        review, gate = permission_middleware(
+        review, prefetch, gate = permission_middleware(
             self._check, (tool.name for tool in self.tools), self.audit
         )
         middleware: list[AgentMiddleware[Any, Any, Any]] = [
             *_history_middleware(config, self.model),
             # LangChain runs these on the model's answer from the last to the
-            # first: the gate gives the calls their ids, then the limit can end
-            # the turn before anybody is asked to review them.
+            # first: the gate gives the calls their ids locally, then the limit
+            # can end an oversized turn before capability prefetch or review runs.
             review,
+            prefetch,
             # Per thread, since each turn has its own; LangChain's limit per run
             # starts again after every review.
             ToolCallLimitMiddleware(
@@ -237,7 +238,9 @@ class Engine:
                 args=args,
                 classification=self._check.policy.classify(name, args),
                 recheck=lambda edited, name=name: self._check.check(name, edited),
-                prepare=lambda edited, name=name: self._check.prepare(name, edited),
+                prepare=lambda edited, name=name: self._check.prepare(
+                    name, edited, force_refresh=True
+                ),
             )
             decision = await reviewer(item)
             if isinstance(decision, Approve) and decision.for_session:
@@ -247,7 +250,11 @@ class Engine:
         # Only once every call is reviewed: a review cancelled partway through must
         # not leave approvals behind for later turns.
         for item in approved_for_session:
-            self.permissions.approve_for_session(item.tool, item.args)
+            self.permissions.approve_for_session(
+                item.tool,
+                item.args,
+                context_key=self._check.approval_context(item.tool, item.args),
+            )
         return decisions
 
     def _record_review(

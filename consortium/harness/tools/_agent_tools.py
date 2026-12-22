@@ -246,7 +246,9 @@ def build_agent_tools(
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
             agent = await rest_api.get_agent_by_agent_id(agent_id=agent_id)
             if capability_resolver is not None:
-                capability_resolver.prime_from_agent(server=server, agent=agent)
+                capability_resolver.prime_from_agent(
+                    server=server, agent=agent, expected_agent_id=agent_id
+                )
             return agent.model_dump(mode="json")
 
         return await run_api(
