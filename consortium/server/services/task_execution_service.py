@@ -9,7 +9,10 @@ from consortium.framework.agents.agent_message_models import TaskOutputMessageMo
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.agent_outboxes import AgentOutboxes
 from consortium.server.objects.agent_tasking import resolve_tasking
-from consortium.server.objects.task_execution import TaskExecution
+from consortium.server.objects.task_execution import (
+    TaskExecution,
+    contains_database_error,
+)
 from consortium.server.objects.task_outcome import outcome_of_agent_removal
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.tasks_service import TasksService
@@ -91,8 +94,12 @@ class TaskExecutionService:
         try:
             await execution.run()
         except Exception as exc:
-            # The outcome is saved by now, so only its announcement can have failed.
-            self._logger.opt(exception=exc).critical(
+            # The outcome is saved by now, so only its announcement can have failed. A
+            # database error carries the parameters bound to the query, so its chain is
+            # kept off the log.
+            self._logger.opt(
+                exception=None if contains_database_error(exc) else exc
+            ).critical(
                 "Failed to announce the completion of task {}. {}: {}",
                 execution.task_id,
                 type(exc).__name__,

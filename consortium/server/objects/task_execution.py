@@ -54,7 +54,7 @@ _SAVE_RETRY_DELAYS = (0.5, 1.0, 2.0, 4.0)
 _SAVE_FALLBACK_RETRY_DELAY = 30.0
 
 
-def _contains_database_error(exc: BaseException) -> bool:
+def contains_database_error(exc: BaseException) -> bool:
     # Whether `exc` is or wraps a database error, including inside groups.
     stack: list[BaseException] = [exc]
     seen: set[int] = set()
@@ -237,6 +237,12 @@ class TaskExecution:
                 self._report_ignored_cancellation(
                     task=task, capability_run=capability_run
                 )
+                # A capability still running here ignored its cancellation and may raise
+                # long after its task has ended. That error is ignored, but it is still
+                # retrieved and redacted so it never surfaces as an unretrieved-task
+                # exception carrying its chain.
+                if not capability_run.done():
+                    capability_run.add_done_callback(self._log_abandoned_capability)
                 return self._stop_outcome
         finally:
             stop_requested.cancel()
@@ -301,6 +307,24 @@ class TaskExecution:
                 task.task_id,
             )
 
+    def _log_abandoned_capability(self, capability_run: asyncio.Task) -> None:
+        if capability_run.cancelled():
+            return
+        exc = capability_run.exception()
+        if exc is None:
+            return
+        self.agent.logger.opt(
+            exception=None if contains_database_error(exc) else exc
+        ).error(
+            "Agent {} had capability '{}' raise after task {} was stopped. The error "
+            "was ignored. {}: {}",
+            self.agent,
+            self.capability_name,
+            self.task_id,
+            type(exc).__name__,
+            exc,
+        )
+
     def _outcome_of_error(self, task: Task, exc: Exception) -> TaskOutcome:
         if isinstance(exc, AgentCapabilityFatalError):
             self.agent.logger.error(
@@ -318,7 +342,7 @@ class TaskExecution:
             # capability contract, so it is a defect. The traceback is left out when a
             # database error is involved: it can carry the parameters bound to the query.
             self.agent.logger.opt(
-                exception=None if _contains_database_error(exc) else exc
+                exception=None if contains_database_error(exc) else exc
             ).critical(
                 "An unexpected exception escaped agent {} capability '{}' on task {}. "
                 "{}: {}",
