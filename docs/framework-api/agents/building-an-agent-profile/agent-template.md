@@ -59,7 +59,7 @@ and not loaded.
 
 `compatible_listener_types` is a set of `ListenerType.name` strings. It declares which
 listener families the generated agent can connect through. `C2TypesService` inspects
-this set across all loaded agent profiles to answer compatibility lookups—for example,
+this set across all loaded agent profiles to answer compatibility lookups, for example
 computing `ListenerType.registered_compatible_agent_types` on listeners and listener
 templates returned by the server.
 
