@@ -9,9 +9,11 @@ from unittest.mock import patch
 import pytest
 from langchain.messages import AIMessage, ToolMessage
 
+from consortium.harness.config import PermissionRule
 from consortium.harness.engine import Engine
 from consortium.harness.permissions.policy import Mode, Permissions, Risk
 from consortium.harness.permissions.review import Approve, ReviewItem
+from consortium.harness.permissions.rules import compile_rules
 from consortium.harness.permissions.tagging import tool_policy
 from tests.harness_tests.fakes import ScriptedModel, tool_call, tool_calls
 
@@ -161,6 +163,116 @@ def test_a_link_does_not_lead_out_of_the_workspace(tmp_path, workspace):
     assert "needle" not in _call(tmp_path, "search_files", text="needle").text
 
 
+def _link_folder(link: Path, target: Path) -> None:
+    if os.name == "nt":
+        # A junction, which needs no privilege.
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+def test_folder_links_are_not_searched_even_when_they_loop(tmp_path, workspace):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("needle", encoding="utf-8")
+    (workspace / "a.txt").write_text("needle", encoding="utf-8")
+    _link_folder(workspace / "out", outside)
+    _link_folder(workspace / "loop", workspace)
+
+    found = _call(tmp_path, "search_files", text="needle").text
+    assert found == "a.txt:1: needle"
+
+
+def test_a_link_cannot_carry_a_permission_rule_to_another_folder(tmp_path, workspace):
+    (workspace / "notes").mkdir()
+    (workspace / "src").mkdir()
+    _link_folder(workspace / "notes" / "link", workspace / "src")
+    engine = _engine(tmp_path, "Unused.")
+    rule = PermissionRule.model_validate(
+        {"tool": "*", "when": {"path": {"glob": "notes/**"}}, "risk": "safe"}
+    )
+    policy = tool_policy(engine.tools, compile_rules([rule], engine.tools))
+
+    direct = policy.classify("write_file", {"path": "notes/a.py", "content": ""})
+    linked = policy.classify("write_file", {"path": "notes/link/a.py", "content": ""})
+    assert direct.risk is Risk.SAFE
+    assert linked.risk is Risk.FORBIDDEN
+    assert str(workspace / "src" / "a.py") in linked.reason
+    # An argument the tool does not have cannot make the rule match.
+    shell = policy.classify("run_shell", {"command": "ls", "path": "notes/a"})
+    assert shell.risk is Risk.RISKY
+
+
+def test_hard_links_do_not_reach_the_harnesss_own_files(tmp_path, workspace):
+    engine = _engine(tmp_path, "Unused.")
+    policy = tool_policy(engine.tools)
+    log = workspace / "logs" / "audit-old.jsonl"
+    log.write_text("{}", encoding="utf-8")
+    other = tmp_path / "other.txt"
+    other.write_text("x", encoding="utf-8")
+    os.link(tmp_path / "harness.yaml", workspace / "config.txt")
+    os.link(log, workspace / "log.txt")
+    os.link(other, workspace / "other.txt")
+
+    def risk(tool: str, path: str) -> Risk:
+        return policy.classify(tool, {"path": path}).risk
+
+    assert risk("read_file", "config.txt") is Risk.FORBIDDEN
+    assert risk("read_file", "log.txt") is Risk.FORBIDDEN
+    assert risk("read_file", "other.txt") is Risk.SAFE
+    assert risk("write_file", "other.txt") is Risk.FORBIDDEN
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows has network paths")
+@pytest.mark.parametrize("path", [r"\\host\share\x", "//host/share/x", r"\\?\C:\x"])
+def test_a_network_path_is_refused_without_looking_it_up(
+    tmp_path, workspace, monkeypatch, path
+):
+    policy = tool_policy(_engine(tmp_path, "Unused.").tools)
+
+    # The file system is the boundary here: a real lookup would contact the host.
+    def lookup(*args: Any, **kwargs: Any) -> Path:
+        raise AssertionError("looked up")
+
+    monkeypatch.setattr(Path, "resolve", lookup)
+    for tool, args in (
+        ("read_file", {"path": path}),
+        ("write_file", {"path": path, "content": ""}),
+        ("list_files", {"directory": path}),
+    ):
+        assert policy.classify(tool, args).risk is Risk.FORBIDDEN
+
+
+def test_a_call_that_became_riskier_after_it_was_let_through_is_refused(
+    tmp_path, workspace
+):
+    # The read is let through when the model asks, but not by the time the write next to
+    # it has been reviewed.
+    (workspace / "a.txt").write_text("needle", encoding="utf-8")
+    engine = _engine(
+        tmp_path,
+        tool_calls(
+            ("write_file", {"path": "b.txt", "content": ""}),
+            ("read_file", {"path": "a.txt"}),
+        ),
+        "Done.",
+        mode=Mode.ASK_RISKY,
+    )
+    permissions = engine.permissions
+
+    async def reviewer(item: ReviewItem) -> Approve:
+        permissions.mode = Mode.ASK_ALL
+        return Approve()
+
+    asyncio.run(engine.arun("Go.", reviewer=reviewer))
+    write, read = _results(engine)
+    assert write.status == "success"
+    assert read.status == "error"
+    assert "needs approval now" in read.text
+
+
 # What the file tools do.
 
 
@@ -188,6 +300,20 @@ def test_an_edit_that_is_not_unique_changes_nothing(tmp_path, workspace, old_tex
     result = _call(tmp_path, "edit_file", path="a.txt", old_text=old_text, new_text="x")
     assert result.status == "error"
     assert (workspace / "a.txt").read_bytes() == b"same same"
+
+
+def test_an_edit_whose_matches_overlap_is_not_unique(tmp_path, workspace):
+    (workspace / "a.txt").write_text("aaa", encoding="utf-8")
+    result = _call(tmp_path, "edit_file", path="a.txt", old_text="aa", new_text="b")
+    assert result.status == "error"
+    assert (workspace / "a.txt").read_text(encoding="utf-8") == "aaa"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no named pipes in folders")
+def test_writing_to_a_pipe_is_an_error_instead_of_blocking(tmp_path, workspace):
+    os.mkfifo(workspace / "pipe")
+    result = _call(tmp_path, "write_file", path="pipe", content="x")
+    assert result.status == "error"
 
 
 def test_edits_made_in_parallel_are_all_kept(tmp_path, workspace):
@@ -359,7 +485,6 @@ def test_cancelling_the_turn_stops_the_command_with_its_children(tmp_path, works
     assert not _still_beating(workspace)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="Windows keeps no tree once it ends")
 def test_background_processes_end_with_the_command(tmp_path, workspace):
     code = (
         _PARENT + "import time, os\nwhile not os.path.exists('beat'): time.sleep(0.05)"

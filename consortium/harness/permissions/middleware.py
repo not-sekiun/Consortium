@@ -151,7 +151,23 @@ class PermissionGate(AgentMiddleware):
 
     def _refusal(self, tool_call: ToolCall) -> ToolMessage | None:
         verdict = self._check.check(tool_call["name"], tool_call["args"])
-        logged = self._record(tool_call, verdict)
+        # Something else in the same turn can make a call riskier after it was let
+        # through without a review.
+        first = self._check.first_verdict(tool_call.get("id"))
+        unreviewed = (
+            verdict.decision is Decision.ASK
+            and first is not None
+            and first[1].decision is Decision.ALLOW
+        )
+        refused = unreviewed or verdict.decision is Decision.DENY
+        logged = self._record(tool_call=tool_call, verdict=verdict, refused=refused)
+        if unreviewed:
+            return _refused(
+                tool_call,
+                "This call needs approval now, though it did not when you made it: "
+                f"{verdict.classification.reason} The tool was not run. Make the call "
+                "again to have it reviewed.",
+            )
         if verdict.decision is Decision.DENY:
             return _refused(
                 tool_call,
@@ -168,13 +184,13 @@ class PermissionGate(AgentMiddleware):
             )
         return None
 
-    def _record(self, tool_call: ToolCall, verdict: Verdict) -> bool:
+    def _record(self, tool_call: ToolCall, verdict: Verdict, refused: bool) -> bool:
         """Write the call to the audit log, with what let it run or refused it."""
         first = self._check.first_verdict(tool_call.get("id"))
         reviewed = first is not None and first[1].decision is Decision.ASK
         permissions = self._check.permissions
         risk = verdict.classification.risk
-        if verdict.decision is Decision.DENY:
+        if refused:
             decided_by = "policy"
         elif reviewed:
             decided_by = "reviewer"
@@ -193,7 +209,7 @@ class PermissionGate(AgentMiddleware):
             args=tool_call["args"],
             classification=verdict.classification,
             permissions=permissions,
-            outcome="refused" if verdict.decision is Decision.DENY else "allowed",
+            outcome="refused" if refused else "allowed",
             decided_by=decided_by,
             edited=first is not None and first[0] != args_key(tool_call["args"]),
         )

@@ -3,6 +3,7 @@ import json
 from unittest.mock import patch
 
 import pytest
+from aiohttp import web
 
 from consortium.harness import servers as servers_module
 from consortium.harness.engine import Engine
@@ -67,22 +68,43 @@ async def test_a_failed_login_leaves_the_server_disconnected():
         with pytest.raises(ServerRequestError, match="Could not connect") as raised:
             await servers.connect(name="lab")
         with pytest.raises(ServerRequestError):
-            await servers.add(name="other", config=server)
+            await servers.add(config=server)
 
     assert "wrong-password" not in str(raised.value)
     assert servers.connected == []
     assert list(servers.configs) == ["lab"]
 
 
+async def test_the_password_does_not_follow_a_redirect_or_come_back_in_an_error():
+    lab, other = FakeConsortiumServer(), FakeConsortiumServer()
+    async with running_server(fake=lab) as server, running_server(fake=other) as second:
+        servers = Servers(configs={"lab": server})
+        lab.login_response = web.Response(
+            status=307,
+            headers={"Location": f"http://127.0.0.1:{second.remote_port}/api/login"},
+        )
+        with pytest.raises(ServerRequestError):
+            await servers.connect(name="lab")
+        assert other.logins == []
+
+        error = {"code": "BAD", "message": "got hunter2", "detail": "hunter2"}
+        lab.login_response = web.json_response({"error": error}, status=500)
+        with pytest.raises(ServerRequestError, match="HTTP 500") as raised:
+            await servers.connect(name="lab")
+        assert "hunter2" not in str(raised.value)
+
+
 async def test_an_added_server_can_be_reconnected_by_name_but_not_replaced():
     fake = FakeConsortiumServer()
     async with running_server(fake=fake) as server:
         servers = Servers(configs={})
-        await servers.add(name="lab", config=server)
+        name = await servers.add(config=server)
+        # With the account, so an approval for it does not cover another account.
+        assert name == f"admin@127.0.0.1:{server.remote_port}"
         with pytest.raises(ServerRequestError, match="Already connected"):
-            await servers.add(name="lab", config=server)
-        await servers.disconnect(name="lab")
-        await servers.connect(name="lab")
+            await servers.add(config=server)
+        await servers.disconnect(name=name)
+        await servers.connect(name=name)
         assert await servers.close() == []
 
 
@@ -126,7 +148,14 @@ def test_addresses_are_read(address, parsed):
 
 @pytest.mark.parametrize(
     "address",
-    ["admin@", "@host", "admin@host:port", "admin@host:99999", "admin@host/path"],
+    [
+        "admin@",
+        "@host",
+        "admin@host:port",
+        "admin@host:0",
+        "admin@host:99999",
+        "admin@host/path",
+    ],
 )
 def test_malformed_addresses_are_refused(address):
     with pytest.raises(ServerRequestError, match="user@host:port"):
@@ -187,11 +216,16 @@ async def test_the_agent_asks_to_connect_and_an_approval_covers_only_that_server
 async def test_the_agent_sees_names_but_no_addresses_or_logins():
     fake = FakeConsortiumServer()
     async with running_server(fake=fake) as server:
-        servers = Servers(configs={"lab": server})
+        servers = Servers(configs={"lab": server, "prod": server})
+        # It logs in with the first request, so the agent need not ask to connect.
+        servers.open(name="lab")
         engine = _engine(servers, ("list_servers", {}))
         await engine.arun("Which servers?", reviewer=reject_all)
 
-    assert json.loads(_results(engine)[0]) == [{"name": "lab", "connected": False}]
+    assert json.loads(_results(engine)[0]) == [
+        {"name": "lab", "connected": True},
+        {"name": "prod", "connected": False},
+    ]
 
 
 async def test_an_unknown_server_is_refused_without_asking():

@@ -43,7 +43,8 @@ def build_consortium_tools(servers: Servers) -> list[BaseTool]:
     @tool
     async def list_servers() -> str:
         """List the Consortium servers by name, and whether each is connected."""
-        connected = servers.connected
+        # One that logs in with its next request needs no connect_server, nor approval.
+        connected = servers.open_names
         return json.dumps(
             [
                 {"name": name, "connected": name in connected}

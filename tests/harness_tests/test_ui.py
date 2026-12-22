@@ -312,7 +312,7 @@ async def test_connecting_to_an_address_asks_for_the_password_without_showing_it
             ui, f"/connect admin@{address}", "hunter2", "/servers", "/exit"
         )
 
-    assert f"Connected to {address}." in shown
+    assert f"Connected to admin@{address}." in shown
     assert "connected, v0.1.0a1 (Raiden)" in shown
     assert "hunter2" not in shown
     assert fake.logins == [("admin", "hunter2")]

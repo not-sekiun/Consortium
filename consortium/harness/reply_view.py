@@ -15,6 +15,10 @@ _MIN_COLUMNS = 20
 # No background of its own, which would show as a box on most colour themes.
 _THEME = Theme({"markdown.code": "bold cyan"})
 
+# Control characters other than a tab or newline: some start terminal sequences, and
+# prompt_toolkit gives others a meaning of its own.
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
 # The spaces rich fills each line up with, which would wrap in a narrowed terminal.
 _PADDING = re.compile(r" +((?:\x1b\[[0-9;]*m)*)$", re.MULTILINE)
 
@@ -36,11 +40,11 @@ def format_reply(
     A terminal without Unicode is shown the Markdown as it is, since rendering it draws
     with symbols such a terminal lacks.
     """
+    reply = _CONTROL.sub("?", reply.replace("\r\n", "\n"))
     if not terminal.unicode:
         return [("", reply)]
-    # What is rendered is read back as escape sequences: none may come from the model.
     markdown = _ReplyMarkdown(
-        reply.replace("\x1b", "?").replace("\x9b", "?"),
+        reply,
         code_theme="ansi_dark",
         # Shows where a link leads, beside its text, instead of hiding it in the text.
         hyperlinks=False,

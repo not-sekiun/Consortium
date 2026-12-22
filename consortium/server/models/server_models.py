@@ -30,7 +30,10 @@ class ServerConfigModel(BaseModel):
     @classmethod
     def _expand_all_extension_types(cls, value: Any) -> Any:
         if value == "all" or (isinstance(value, list) and "all" in value):
-            return get_args(ExtensionType)
+            # The other items stay, so a misspelt one is still reported.
+            others = [] if value == "all" else [item for item in value if item != "all"]
+            every_type = get_args(ExtensionType)
+            return [*every_type, *(item for item in others if item not in every_type)]
         return value
 
     @field_validator(

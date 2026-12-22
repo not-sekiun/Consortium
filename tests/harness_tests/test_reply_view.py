@@ -71,3 +71,12 @@ def test_without_colour_or_unicode_the_reply_is_still_readable():
     ]
     ascii_only = TerminalSupport(colour_system="standard", unicode=False)
     assert _format("- **a**", ascii_only) == [("", "- **a**")]
+
+
+@pytest.mark.parametrize("unicode", [True, False])
+def test_control_characters_are_replaced(unicode):
+    # \x01 and \x02 make prompt_toolkit write what is between them as it is.
+    terminal = TerminalSupport(colour_system=None, unicode=unicode)
+    shown = _format("a\x01\x1b]0;title\x07\x02b\x9bc", terminal=terminal)
+    assert fragment_list_to_text(shown) == "a??]0;title??b?c"
+    assert "ZeroWidthEscape" not in str(shown)

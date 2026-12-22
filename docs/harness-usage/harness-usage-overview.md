@@ -97,7 +97,8 @@ history:
 ### `servers` section (optional)
 
 The Consortium servers the harness can log in to, each under a name you choose. A name is
-one word of letters, digits, `_`, `.` and `-`. Each server has:
+one word of letters, digits, `_`, `.` and `-`, starting with a letter or digit. Each
+server has:
 
 | Field         | Description                                                                            |
 |---------------|----------------------------------------------------------------------------------------|
@@ -111,8 +112,9 @@ connected to several at once:
 
 - `/servers` lists them, with the version of each one that is connected.
 - `/connect <name>` connects to one of them. `/connect user@host:port` connects to a
-  server that is not in the file: it asks for the password without showing it, and
-  forgets the server when the harness exits. The port defaults to 9999.
+  server that is not in the file, under that address as its name: it asks for the
+  password without showing it, and forgets the server when the harness exits. The port
+  defaults to 9999.
 - `/disconnect <name>` logs out of one. The server itself keeps running.
 
 The agent can do the same for the servers `/servers` lists, but not for any other address.
@@ -142,8 +144,9 @@ permissions:
       risk: safe
 ```
 
-In one-shot mode (`--prompt`) nobody can approve a connection, so the agent has only the
-first server unless a rule like this one allows more.
+In one-shot mode (`--prompt`) nobody can approve a connection, so with the default
+`ask_risky` mode the agent has only the first server unless a rule like this one allows
+more.
 
 ### `permissions` section (optional)
 
@@ -249,9 +252,11 @@ Gives the agent file tools and a shell. Without this section it has neither.
 The file tools treat these paths as forbidden:
 
 - anything outside `root`, including through `..`, an absolute path or a link
+- a path that goes through a link inside `root`: the agent is told the real path instead
 - the harness's own config file and audit log folder
-- for writing, anything in a `.git` folder
-- on Windows, names with a special meaning, such as `NUL` or `file.txt:stream`
+- for writing, anything in a `.git` folder and any file with more than one hard link
+- on Windows, names with a special meaning, such as `NUL` or `file.txt:stream`, and
+  network paths such as `\\host\share`
 
 !!! warning
     `root` does not confine shell commands. They start there, but can reach everything
@@ -263,8 +268,9 @@ These limits apply to every shell command:
 - A few obviously destructive commands, such as deleting a drive or home folder or
   formatting a disk, are forbidden. This catches accidents, not a determined attempt.
 - It is stopped at the timeout, after 20 MB of output, or when you press `Ctrl+C`,
-  together with the processes it started. On Linux and macOS, background processes are
-  also stopped when the command ends by itself; on Windows those keep running.
+  together with the processes it started. Background processes are also stopped when the
+  command ends by itself. On Linux and macOS, a program that starts a session of its own
+  (with `setsid`, for example) is not stopped.
 - It cannot read input, so a command that asks a question does not hang.
 - Environment variables whose names look like secrets, such as `OPENAI_API_KEY`, are not
   passed on.

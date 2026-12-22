@@ -1755,7 +1755,11 @@ class RestAPI:
         response: aiohttp.ClientResponse | None = None
         try:
             assert self._session is not None
-            async with self._session.request(method, url, **kwargs) as response:
+            # The server's API does not redirect, and following one could send the
+            # password to another host.
+            async with self._session.request(
+                method, url, allow_redirects=False, **kwargs
+            ) as response:
                 if response.status >= 400:
                     await self._raise_for_api_error(response=response)
                 if not 200 <= response.status < 300:

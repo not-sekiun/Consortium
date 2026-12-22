@@ -21,13 +21,18 @@ from langchain.tools import BaseTool, tool
 from consortium.harness.permissions.policy import Classification, Risk
 from consortium.harness.permissions.tagging import risk
 
+if os.name == "nt":
+    from consortium.harness.windows_job import WindowsJob
+
 _MAX_OUTPUT_CHARS = 16_000
 # What a command may write before it is stopped, so it cannot fill the disk.
 _MAX_OUTPUT_BYTES = 20 * 1024 * 1024
 _POLL_SECONDS = 0.1
 
 _SECRET_VARIABLE = re.compile(
-    r"key|token|secret|passw|credential|database_url", re.IGNORECASE
+    r"key|token|secret|passw|_pwd|credential|cookie|authorization|auth_config"
+    r"|database_url",
+    re.IGNORECASE,
 )
 
 # A safety net for obvious disasters, not a boundary: a command can be written in ways
@@ -100,13 +105,16 @@ def build_shell_tool(root: Path, timeout_seconds: int) -> BaseTool:
                 # A console of its own on Windows, so it cannot disturb the UI's.
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
+            job = None
             try:
+                if os.name == "nt":
+                    job = WindowsJob(process.pid)
                 stopped = await _wait(
                     process=process, output=output, timeout_seconds=timeout_seconds
                 )
             finally:
                 # Also when Ctrl-C cancels the call.
-                _kill_tree(process)
+                _kill_tree(process=process, job=job)
             await process.wait()
             status = stopped or f"Exit code: {process.returncode}"
             return f"{status}\n{_read_output(output)}"
@@ -158,17 +166,13 @@ async def _wait(
 
 
 # Not async, so that a second Ctrl-C cannot interrupt it halfway.
-def _kill_tree(process: asyncio.subprocess.Process) -> None:
+def _kill_tree(process: asyncio.subprocess.Process, job: WindowsJob | None) -> None:
     if os.name == "nt":
-        # Windows finds children through their parent, so once the shell has ended
-        # there is no tree left to stop.
-        if process.returncode is None:
-            subprocess.run(
-                ["taskkill", "/T", "/F", "/PID", str(process.pid)],
-                capture_output=True,
-                check=False,
-                creationflags=subprocess.CREATE_NO_WINDOW,
-            )
+        if job is not None:
+            job.kill()
+        elif process.returncode is None:
+            # It could not be put in a job, just after it started.
+            process.kill()
         return
     try:
         os.killpg(process.pid, signal.SIGKILL)

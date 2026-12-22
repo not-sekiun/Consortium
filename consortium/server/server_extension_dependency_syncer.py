@@ -144,7 +144,7 @@ def _load_extension_manifest(
     try:
         with manifest_path.open("r", encoding="utf-8") as f:
             raw_manifest = json.load(f)
-    except (json.JSONDecodeError, OSError) as exc:
+    except (ValueError, OSError) as exc:
         return _ExtensionSyncFailure(
             member=member,
             reason="Could not read manifest.json",
@@ -176,7 +176,7 @@ def _load_extension_pyproject_name(
     try:
         with pyproject_path.open("r", encoding="utf-8") as f:
             data = tomlkit.parse(f.read())
-    except (ParseError, OSError) as exc:
+    except (ParseError, UnicodeDecodeError, OSError) as exc:
         return _ExtensionSyncFailure(
             member=member,
             reason="Could not parse pyproject.toml",

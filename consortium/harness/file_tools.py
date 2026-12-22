@@ -6,6 +6,7 @@ import time
 from collections.abc import Iterator, Mapping, Sequence
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePath
+from stat import S_ISREG
 from typing import Annotated, Any
 
 from langchain.tools import BaseTool, ToolException, tool
@@ -49,6 +50,8 @@ _SKIPPED_DIRECTORIES = frozenset(
     {".git", ".venv", "node_modules", "__pycache__", ".worktrees"}
 )
 
+_NETWORK_PREFIXES = ("\\\\", "//", "\\/", "/\\")
+
 type PositiveInt = Annotated[int, Field(ge=1)]
 
 
@@ -56,7 +59,9 @@ class Workspace:
     """The folder the file tools work in, and how risky a call on a path in it is.
 
     A path that leads out of the folder, through `..`, an absolute path or a link, is
-    forbidden, and so are the harness's own files given as `protected`.
+    forbidden, and so are the harness's own files given as `protected`. A link inside
+    the folder is refused too, with the path it leads to, so that the reviewer and the
+    permission rules always see the real path.
     """
 
     def __init__(self, root: Path, protected: Sequence[Path]) -> None:
@@ -67,26 +72,30 @@ class Workspace:
         return (self.root / path).resolve()
 
     def classify_read(self, args: Mapping[str, Any]) -> Classification:
-        path = self.resolve(args["path"])
-        refusal = self._refusal(args["path"], path)
-        if refusal is not None:
-            return refusal
+        path = self._locate(args["path"])
+        if isinstance(path, Classification):
+            return path
         if _may_hold_secrets(path):
             return Classification(Risk.RISKY, f"'{path.name}' may hold secrets.")
         return Classification(Risk.SAFE, "It only reads a file in the workspace.")
 
     def classify_walk(self, args: Mapping[str, Any]) -> Classification:
         directory = args.get("directory", ".")
-        refusal = self._refusal(directory, self.resolve(directory))
-        if refusal is not None:
-            return refusal
+        path = self._locate(directory)
+        if isinstance(path, Classification):
+            return path
         return Classification(Risk.SAFE, "It only reads the workspace.")
 
     def classify_write(self, args: Mapping[str, Any]) -> Classification:
-        path = self.resolve(args["path"])
-        refusal = self._refusal(args["path"], path)
-        if refusal is not None:
-            return refusal
+        path = self._locate(args["path"])
+        if isinstance(path, Classification):
+            return path
+        if path.is_file() and path.stat().st_nlink > 1:
+            return Classification(
+                Risk.FORBIDDEN,
+                f"'{path}' is a hard link: the same file can have another name outside "
+                "the workspace.",
+            )
         if any(part.lower() == ".git" for part in path.relative_to(self.root).parts):
             return Classification(
                 Risk.FORBIDDEN, "Files in '.git' can make git run other programs."
@@ -102,11 +111,15 @@ class Workspace:
         if not base.is_dir():
             raise ToolException(f"'{directory}' is not a folder.")
         deadline = time.monotonic() + _MAX_WALK_SECONDS
-        # Links to folders, Windows junctions included, are not followed.
+        # `os.walk` does not follow links to folders, except for Windows junctions.
         for folder, subfolders, files in os.walk(base):
             entries = sorted([*subfolders, *files])
             subfolders[:] = sorted(
-                name for name in subfolders if name not in _SKIPPED_DIRECTORIES
+                name
+                for name in subfolders
+                if name not in _SKIPPED_DIRECTORIES
+                and not os.path.isjunction(os.path.join(folder, name))
+                and not self._is_protected(Path(folder, name))
             )
             for name in entries:
                 if time.monotonic() > deadline:
@@ -122,25 +135,52 @@ class Workspace:
                     continue
                 yield path.relative_to(self.root).as_posix(), target
 
-    def _refusal(self, given: str, path: Path) -> Classification | None:
+    def _locate(self, given: str) -> Path | Classification:
+        """The real path, or why a call on it is refused."""
+        # Before anything looks the path up: that alone would connect to the host in
+        # `\\host\share`, and log in to it with the user's Windows account.
+        if os.name == "nt" and os.path.splitdrive(given)[0][:2] in _NETWORK_PREFIXES:
+            return Classification(
+                Risk.FORBIDDEN, f"'{given}' is a network or device path."
+            )
         # Device names, `file:stream` and trailing dots name something other than
         # they appear to, so the checks on names would miss them.
         if os.name == "nt" and os.path.isreserved(given):
             return Classification(
                 Risk.FORBIDDEN, f"Windows gives '{given}' a special meaning."
             )
+        path = self.resolve(given)
         if not path.is_relative_to(self.root):
             return Classification(
                 Risk.FORBIDDEN, f"'{path}' is outside the workspace '{self.root}'."
             )
-        if self._is_protected(path):
+        for entry in (path, *path.parents):
+            if self._is_protected(entry):
+                return Classification(
+                    Risk.FORBIDDEN, f"'{path}' is part of the harness's own settings."
+                )
+            if entry == self.root:
+                break
+        if path != Path(os.path.normpath(self.root / given)):
             return Classification(
-                Risk.FORBIDDEN, f"'{path}' is part of the harness's own settings."
+                Risk.FORBIDDEN,
+                f"'{given}' goes through a link. Use the path it leads to: '{path}'.",
             )
-        return None
+        return path
 
     def _is_protected(self, path: Path) -> bool:
-        return any(path.is_relative_to(protected) for protected in self._protected)
+        if any(path.is_relative_to(protected) for protected in self._protected):
+            return True
+        # The same file by another name: a hard link, or other capitals on a file
+        # system that ignores case.
+        try:
+            found = path.stat()
+        except OSError:
+            return False
+        others = [entry for entry in self._protected if entry.exists()]
+        if S_ISREG(found.st_mode) and found.st_nlink > 1:
+            others += [file for entry in others for file in entry.rglob("*")]
+        return any(os.path.samestat(found, other.stat()) for other in others)
 
 
 def build_file_tools(workspace: Workspace) -> list[BaseTool]:
@@ -242,6 +282,9 @@ def build_file_tools(workspace: Workspace) -> list[BaseTool]:
         Missing parent folders are created. Use edit_file to change part of a file.
         """
         target = workspace.resolve(path)
+        # Writing to a pipe could block for ever.
+        if target.exists() and not target.is_file():
+            raise ToolException(f"'{path}' is not a file.")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content.encode("utf-8"))
         return f"Wrote {len(content)} characters to {path}."
@@ -260,11 +303,13 @@ def build_file_tools(workspace: Workspace) -> list[BaseTool]:
         if "\r\n" in content:
             old_text = old_text.replace("\r\n", "\n").replace("\n", "\r\n")
             new_text = new_text.replace("\r\n", "\n").replace("\n", "\r\n")
-        count = content.count(old_text) if old_text else 0
-        if count != 1:
+        first = content.find(old_text) if old_text else -1
+        # Not `count()`, which misses occurrences that overlap.
+        if first == -1 or content.find(old_text, first + 1) != -1:
             raise ToolException(
-                f"old_text must occur exactly once in '{path}', but it occurs {count} "
-                "times. Nothing was changed."
+                f"old_text must occur exactly once in '{path}', but it "
+                f"{'does not occur' if first == -1 else 'occurs more than once'}. "
+                "Nothing was changed."
             )
         target.write_bytes(content.replace(old_text, new_text).encode("utf-8"))
         return f"Edited {path}."
