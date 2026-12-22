@@ -12,7 +12,6 @@ the scrollback as last drawn.
 """
 
 import asyncio
-import json
 import random
 import threading
 import time
@@ -35,11 +34,8 @@ from consortium.harness.exceptions import (
     ServerNotConnectedError,
     ServerRequestError,
 )
-from consortium.harness.permissions.policy import Decision, Mode, Permissions
+from consortium.harness.permissions.policy import Mode, Permissions
 from consortium.harness.permissions.review import (
-    Approve,
-    Edit,
-    Reject,
     ReviewDecision,
     Reviewer,
     ReviewItem,
@@ -51,8 +47,8 @@ from consortium.harness.session import (
     fetch_server_details,
 )
 from consortium.harness.ui import banner
-from consortium.harness.ui.arguments_view import escape_unprintable, format_arguments
 from consortium.harness.ui.reply_view import format_reply
+from consortium.harness.ui.review_prompt import ask_review
 from consortium.harness.ui.terminal import TerminalSupport, detect_terminal
 from consortium.harness.ui.terminal_app import (
     DEFAULT_APPROVAL_GUARD_SECONDS,
@@ -64,7 +60,6 @@ from consortium.harness.ui.working import (
     spinner_frame,
 )
 
-_REVIEW_QUESTION = "[a]pprove, approve for the [s]ession, [e]dit or [r]eject? "
 _BYPASS_WARNING = (
     "--dangerously-skip-permissions: every tool call runs without asking, forbidden "
     "ones included."
@@ -450,77 +445,14 @@ class HarnessUI:
             return await self._ask_review(item)
 
     async def _ask_review(self, item: ReviewItem) -> ReviewDecision:
-        risk = item.classification.risk
-        self._print(
-            [
-                ("class:warning", f"{self._symbols.bullet} "),
-                ("class:command", item.tool),
-                ("", " needs approval: "),
-                (f"class:risk.{risk.value}", risk.value),
-            ]
+        return await ask_review(
+            item,
+            symbols=self._symbols,
+            columns=lambda: self._terminal_app.columns,
+            emit=self._print,
+            error=self._error,
+            ask=self._ask,
         )
-        self._print(
-            [("class:hint", f"  {escape_unprintable(item.classification.reason)}")]
-        )
-        self._print(
-            [
-                ("", "\n"),
-                *format_arguments(
-                    args=item.args,
-                    columns=self._terminal_app.columns,
-                    gutter=self._symbols.gutter,
-                ),
-                ("", "\n"),
-            ]
-        )
-        while True:
-            answer = (
-                (await self._ask(_REVIEW_QUESTION, guard_typeahead=True))
-                .strip()
-                .lower()
-            )
-            if answer in ("a", "approve", "y", "yes"):
-                return Approve()
-            if answer in ("s", "session"):
-                return Approve(for_session=True)
-            if answer in ("e", "edit"):
-                edit = await self._edit(item)
-                if edit is not None:
-                    return edit
-            elif answer in ("r", "reject", "n", "no"):
-                reason = await self._ask("Reason for the model (optional): ")
-                return Reject(reason.strip())
-            else:
-                self._error("Answer a, s, e or r.")
-
-    async def _edit(self, item: ReviewItem) -> Edit | None:
-        text = await self._ask(
-            "Arguments (JSON): ",
-            default=json.dumps(dict(item.args), default=str),
-            guard_typeahead=True,
-        )
-        try:
-            args = json.loads(text)
-        except json.JSONDecodeError:
-            self._error("That is not valid JSON.")
-            return None
-        if not isinstance(args, dict):
-            self._error("The arguments must be a JSON object.")
-            return None
-        verdict = item.recheck(args)
-        reason = escape_unprintable(verdict.classification.reason)
-        if verdict.decision is Decision.DENY:
-            self._error(f"Still refused: {reason}")
-            return None
-        risk = verdict.classification.risk
-        self._print(
-            [
-                ("class:hint", "  Edited call: "),
-                (f"class:risk.{risk.value}", risk.value),
-                ("class:hint", f". {reason}"),
-            ]
-        )
-        return Edit(args)
 
     async def _ask(
         self,
