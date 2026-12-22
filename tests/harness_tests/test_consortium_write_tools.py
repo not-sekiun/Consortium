@@ -1268,8 +1268,9 @@ async def test_engine_wires_workspace_into_consortium_tools_and_enforces_review(
                 "task_agent",
                 "wait_for_task",
                 "delete_task",
+                "manage_shell_job",
             } <= tool_names
-            assert len(engine.tools) == 42
+            assert len(engine.tools) == 43
 
             reviewed: list[str] = []
 

@@ -74,6 +74,7 @@ permissions:
     - tool: run_shell
       when:
         command: { in: [git status, git diff, git log] }
+        background: { eq: false }
       risk: safe
     - tool: read_file
       when:
@@ -239,6 +240,8 @@ Some limits keep the rules from weakening the checks by accident:
   `when` does make every command safe, apart from those the tool forbids.
 - If a rule fails while matching a call, the call counts as risky, unless a later rule
   forbids it.
+- A `safe` rule for `run_shell` that does not include `background: { eq: false }` also
+  matches `background: true`, which removes the foreground command timeout.
 - A rule naming a tool that does not exist, or arguments that none of its tools has,
   stops the harness at startup. A pattern may match no tool, for tools that are not
   loaded yet.
@@ -290,7 +293,8 @@ Gives the agent file tools and a shell. Without this section it has neither.
 | `read_file` | Read a text file, in parts if it is long. | safe, or risky for files that may hold secrets (`.env`, `*.pem`, `id_rsa` and so on) |
 | `write_file` | Create or replace a text file. | risky |
 | `edit_file` | Replace one piece of text that occurs exactly once. | risky |
-| `run_shell` | Run a command in PowerShell on Windows, or bash (else `sh`) on Linux and macOS. | risky |
+| `run_shell` | Run a command in PowerShell on Windows, or bash (else `sh`) on Linux and macOS. Set `background: true` to launch long-running programs in the background and get a `job_id`. | risky |
+| `manage_shell_job` | List background shell jobs (`list`), read status and incremental output (`output`), or stop a job and its child processes (`stop`). | safe |
 
 The file tools treat these paths as forbidden:
 
@@ -310,9 +314,15 @@ These limits apply to every shell command:
 
 - A few obviously destructive commands, such as deleting a drive or home folder or
   formatting a disk, are forbidden. This catches accidents, not a determined attempt.
-- It is stopped at the timeout, after 20 MB of output, or when you press `Ctrl+C`,
-  together with the processes it started. Background processes are also stopped when the
-  command ends by itself. On Linux and macOS, a program that starts a session of its own
+- Foreground commands (`background: false`) are stopped at the timeout, after 20 MB
+  of output, or when you press `Ctrl+C`, together with the processes they started.
+  Background jobs (`background: true`) keep running across turns (up to 10 concurrent
+  jobs, each capped at 20 MB of output) until stopped with `manage_shell_job` or when
+  the harness exits cleanly (on Windows, job objects also terminate them if the harness
+  exits abruptly; on Linux and macOS, abrupt termination such as `SIGKILL`, `SIGTERM`,
+  or `SIGHUP` can leave detached sessions running). Run background programs directly rather than detaching them with
+  `Start-Process` or `&` so the harness can capture output and terminate the full
+  process tree cleanly. On Linux and macOS, a program that starts a session of its own
   (with `setsid`, for example) is not stopped.
 - It cannot read input, so a command that asks a question does not hang.
 - Environment variables whose names look like secrets, such as `OPENAI_API_KEY`, are not

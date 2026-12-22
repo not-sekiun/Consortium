@@ -1820,3 +1820,38 @@ async def test_second_ctrl_c_during_flush_still_resets_turn_state(tmp_path):
         assert not ui._terminal_app.is_busy
         pipe_input.send_text("/exit\r")
         await asyncio.wait_for(running, 10)
+
+
+async def test_ui_closes_engine_and_still_closes_servers_if_engine_close_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closed = 0
+
+    class _ClosingEngine(_Engine):
+        async def close(self) -> None:
+            nonlocal closed
+            closed += 1
+
+    ui = _ui(_config(tmp_path, _LLM), engine_factory=_ClosingEngine)
+    await _type(ui, "/exit")
+    assert closed == 1
+
+    # Even if engine.close() raises, servers.close() still runs on teardown.
+    class _FailingCloseEngine(_Engine):
+        async def close(self) -> None:
+            raise RuntimeError("engine close boom")
+
+    servers_closed = False
+    ui2 = _ui(_config(tmp_path, _LLM), engine_factory=_FailingCloseEngine)
+    orig_servers_close = Servers.close
+
+    async def _track_servers_close(self: Servers) -> list[str]:
+        nonlocal servers_closed
+        servers_closed = True
+        return await orig_servers_close(self)
+
+    monkeypatch.setattr(Servers, "close", _track_servers_close)
+    with pytest.raises(RuntimeError, match="engine close boom"):
+        await _type(ui2, "/exit")
+    assert servers_closed is True

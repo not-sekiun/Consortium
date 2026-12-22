@@ -43,7 +43,7 @@ from consortium.harness.permissions.tagging import tool_policy
 from consortium.harness.servers import Servers
 from consortium.harness.tools.consortium_tools import build_consortium_tools
 from consortium.harness.tools.file_tools import Workspace, build_file_tools
-from consortium.harness.tools.shell_tool import build_shell_tool
+from consortium.harness.tools.shell_tool import ShellJobManager, build_shell_tools
 
 
 class Engine:
@@ -64,11 +64,16 @@ class Engine:
     ) -> None:
         config = load_config(config_path)
         self.model = load_model(config_path=config_path)
+        self._shell_jobs: ShellJobManager | None = None
         if tools is not None:
             self.tools = list(tools)
         else:
             workspace = _workspace(config=config, config_path=Path(config_path))
-            self.tools = _workspace_tools(config=config, workspace=workspace)
+            if workspace is not None:
+                self._shell_jobs = ShellJobManager()
+            self.tools = _workspace_tools(
+                config=config, workspace=workspace, shell_jobs=self._shell_jobs
+            )
             if servers is not None:
                 self.tools += build_consortium_tools(
                     servers=servers, workspace=workspace
@@ -151,6 +156,11 @@ class Engine:
         """Forget the conversation: the next prompt starts a new one."""
         self._history = []
         self.summarized = False
+
+    async def close(self) -> None:
+        """Stop any running background shell jobs owned by this engine."""
+        if self._shell_jobs is not None:
+            await self._shell_jobs.close()
 
     async def _invoke(self, request: Any, config: RunnableConfig) -> GraphOutput:
         try:
@@ -291,16 +301,19 @@ def _workspace(config: HarnessConfig, config_path: Path) -> Workspace | None:
 
 
 def _workspace_tools(
-    config: HarnessConfig, workspace: Workspace | None
+    config: HarnessConfig,
+    workspace: Workspace | None,
+    shell_jobs: ShellJobManager | None = None,
 ) -> list[BaseTool]:
     if workspace is None:
         return []
     assert config.workspace is not None
     return [
         *build_file_tools(workspace=workspace),
-        build_shell_tool(
+        *build_shell_tools(
             root=workspace.root,
             timeout_seconds=config.workspace.command_timeout_seconds,
+            jobs=shell_jobs,
         ),
     ]
 
