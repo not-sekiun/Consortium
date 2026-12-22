@@ -31,8 +31,6 @@ from consortium.framework.event_hooks import EventType
 from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityExecutionError,
     AgentCapabilityFatalError,
-    AgentCapabilityLaunchError,
-    AgentCapabilityTaskHandlerError,
 )
 from consortium.framework.listeners import BaseListener
 from consortium.framework.signal_exceptions.agent_capabilties_signal_exception import (
@@ -66,6 +64,10 @@ from consortium.server.exceptions.service_exceptions.tasks_service_exceptions im
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.agent_tasking import resolve_tasking
 from consortium.server.objects.task_objects import Task, TaskErrorRecord
+from consortium.server.objects.task_outcome import (
+    outcome_of_error,
+    outcome_of_result,
+)
 from consortium.server.objects.task_runtime import TaskRuntime
 from consortium.server.utils.background_task_utils import run_async_background_task
 from consortium.server.utils.uuid_utils import normalize_uuid
@@ -972,16 +974,11 @@ class Agent:
                 command=task.command,
                 arguments=task.arguments,
             )
-            final_state: TaskState
-            error_record: TaskErrorRecord | None = None
-            event_type: EventLogEntryType | None = None
-            entry_message: str | None = None
-            entry_data: dict[str, JsonValue] | None = None
             queued_warning: str | None = None
             fatal_exception_outcome = False
 
             try:
-                task_outcome = await agent_capability.execute(
+                result = await agent_capability.execute(
                     task_launch_message=task_launch_message
                 )
 
@@ -1010,47 +1007,17 @@ class Agent:
                     )
                     raise asyncio.CancelledError
 
-                # Upon returning without raising an error classify `task_outcome` so a
-                # single atomic `complete_task` transaction writes state, error,
-                # completion timestamp, and any terminal event log entry together.
-                if isinstance(task_outcome, Success):
-                    final_state = TaskState.SUCCEEDED
-                    event_type = EventLogEntryType.SUCCESS
-                    entry_message = task_outcome.message
-                    entry_data = task_outcome.data
+                outcome = outcome_of_result(
+                    capability_name=agent_capability.name,
+                    result=result,
+                )
+                if outcome.state == TaskState.SUCCEEDED:
                     queued_warning = (
-                        "Agent {} completed task {} to SUCCESS but the task never "
-                        "left QUEUED, its launch message was never popped so it was "
-                        "never acknowledged by the agent nor transitioned through "
-                        "RUNNING."
+                        "Agent {} completed task {} but the task never left QUEUED, its "
+                        "launch message was never popped so it was never acknowledged by "
+                        "the agent nor transitioned through RUNNING."
                     )
-                elif isinstance(task_outcome, Failure):
-                    # Failure is the standard deliberate failure path, returned by
-                    # on_execute to report a task failure to the operator.
-                    final_state = TaskState.FAILED
-                    error_record = TaskErrorRecord.from_framework_error(
-                        error=AgentCapabilityExecutionError(
-                            agent_capability_name=agent_capability.name,
-                            error_message=task_outcome.message,
-                            detail=task_outcome.data,
-                        )
-                    )
-                    event_type = EventLogEntryType.FAILURE
-                    entry_message = task_outcome.message
-                    entry_data = task_outcome.data
-                elif task_outcome is None:
-                    # None = the capability used the log-only events pattern and
-                    # completed normally without opting in to an explicit outcome.
-                    final_state = TaskState.SUCCEEDED
-                    queued_warning = (
-                        "Agent {} completed task {} normally but the task never left "
-                        "QUEUED, its launch message was never popped so it was never "
-                        "acknowledged by the agent nor transitioned through RUNNING."
-                    )
-                else:
-                    # Treated as the None case: the capability returned, so it completed,
-                    # and an unrecognised return value is not grounds to report a failure
-                    # that never happened.
+                if result is not None and not isinstance(result, (Success, Failure)):
                     self.logger.warning(
                         "Agent {} had a task {} that completed but returned a value "
                         "that was `{!r}` instead of `Success`, `Failure` or `None`. The "
@@ -1058,33 +1025,15 @@ class Agent:
                         "but this should be fixed.",
                         self,
                         task,
-                        task_outcome,
+                        result,
                     )
-                    final_state = TaskState.SUCCEEDED
-            except AgentCapabilityLaunchSignalError as exc:
-                final_state = TaskState.ERRORED
-                error_record = TaskErrorRecord.from_framework_error(
-                    error=AgentCapabilityLaunchError(
-                        agent_capability_name=agent_capability.name,
-                        error_message=exc.message,
-                        detail=exc.detail,
-                    )
+            except (
+                AgentCapabilityLaunchSignalError,
+                AgentCapabilityExecutionSignalError,
+            ) as exc:
+                outcome = outcome_of_error(
+                    capability_name=agent_capability.name, exc=exc
                 )
-                event_type = EventLogEntryType.FAILURE
-                entry_message = exc.message
-                entry_data = {"detail": exc.detail}
-            except AgentCapabilityExecutionSignalError as exc:
-                final_state = TaskState.ERRORED
-                error_record = TaskErrorRecord.from_framework_error(
-                    error=AgentCapabilityExecutionError(
-                        agent_capability_name=agent_capability.name,
-                        error_message=exc.message,
-                        detail=exc.detail,
-                    )
-                )
-                event_type = EventLogEntryType.FAILURE
-                entry_message = exc.message
-                entry_data = {"detail": exc.detail}
             except AgentCapabilityFatalError as exc:
                 self.logger.error(
                     "Agent {} had capability '{}' fail fatally on task {}. {}",
@@ -1094,11 +1043,9 @@ class Agent:
                     str(exc),
                 )
                 fatal_exception_outcome = True
-                final_state = TaskState.ERRORED
-                error_record = TaskErrorRecord.from_framework_error(error=exc)
-                event_type = EventLogEntryType.ERROR
-                entry_message = str(exc)
-                entry_data = exc.detail
+                outcome = outcome_of_error(
+                    capability_name=agent_capability.name, exc=exc
+                )
             # No catch-all: execute() classifies everything within the capability contract
             # (launch, dispatch, execution) and the deliberate paths are handled above, so
             # anything left is a bug in this handler. Catching it here could only disguise
@@ -1114,11 +1061,11 @@ class Agent:
                 task_id=task.task_id,
                 save=lambda: self._tasks_service._complete_task(
                     task_id=task.task_id,
-                    state=final_state,
-                    error=error_record,
-                    event_type=event_type,
-                    entry_message=entry_message,
-                    entry_data=entry_data,
+                    state=outcome.state,
+                    error=outcome.error,
+                    event_type=outcome.event_type,
+                    entry_message=outcome.message,
+                    entry_data=outcome.data,
                 ),
                 retry_delays=_COMPLETION_RETRY_DELAYS,
             )
@@ -1147,10 +1094,10 @@ class Agent:
             ):
                 self.logger.warning(queued_warning, self, completion.task)
 
-            if event_type is not None and entry_message is not None:
+            if outcome.event_type is not None and outcome.message is not None:
                 task_logger.log(
-                    EventLogger._LOGURU_LEVELS[event_type],
-                    entry_message,
+                    EventLogger._LOGURU_LEVELS[outcome.event_type],
+                    outcome.message,
                 )
 
             task_json = await self._serialize_completed_task(
@@ -1216,9 +1163,8 @@ class Agent:
                 )
             self._task_runtime_service.release_inbox(task_id=task.task_id)
 
-            task_handler_error = AgentCapabilityTaskHandlerError(
-                agent_capability_name=agent_capability.name,
-                underlying_exception=escaped_exception,
+            outcome = outcome_of_error(
+                capability_name=agent_capability.name, exc=escaped_exception
             )
 
             # Done-callbacks stay synchronous and schedule one background helper that
@@ -1228,13 +1174,11 @@ class Agent:
                     task_id=task.task_id,
                     save=lambda: self._tasks_service._complete_task(
                         task_id=task.task_id,
-                        state=TaskState.ERRORED,
-                        error=TaskErrorRecord.from_framework_error(
-                            error=task_handler_error
-                        ),
-                        event_type=EventLogEntryType.ERROR,
-                        entry_message=str(task_handler_error),
-                        entry_data=task_handler_error.detail,
+                        state=outcome.state,
+                        error=outcome.error,
+                        event_type=outcome.event_type,
+                        entry_message=outcome.message,
+                        entry_data=outcome.data,
                     ),
                     retry_delays=itertools.chain(
                         _COMPLETION_RETRY_DELAYS,
@@ -1249,7 +1193,7 @@ class Agent:
 
                 task_logger.log(
                     EventLogger._LOGURU_LEVELS[EventLogEntryType.ERROR],
-                    str(task_handler_error),
+                    outcome.message,
                 )
                 task_json = await self._serialize_completed_task(
                     completed_task=completion.task
