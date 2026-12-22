@@ -117,7 +117,6 @@ class AgentHarness:
         )
         self.agents_service = AgentsService(
             events_service=self.events,
-            tasks_service=self.tasks_service,
             task_execution_service=self.task_execution_service,
             listeners_service=MagicMock(),
             payloads_service=MagicMock(),
