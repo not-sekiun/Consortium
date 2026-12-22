@@ -13,6 +13,7 @@ from typing import Any
 from langchain.tools import ToolException
 from prompt_toolkit.completion import Completion
 from prompt_toolkit.formatted_text import StyleAndTextTuples
+from prompt_toolkit.utils import get_cwidth
 
 from consortium.harness.tools.shell_tool import ShellJobManager
 from consortium.harness.ui.arguments_view import escape_unprintable
@@ -21,6 +22,7 @@ from consortium.harness.ui.terminal import Symbols
 
 _MANAGE_QUESTION = "[o]utput <id>, [s]top <id|all>, [c]lear, [r]efresh or [q]uit? "
 _MAX_COMMAND_PREVIEW = 60
+_MIN_WRAP_WIDTH = 12
 
 _SUBCOMMANDS: tuple[tuple[str, str], ...] = (
     ("list", "List all tracked background shell jobs."),
@@ -73,7 +75,7 @@ def jobs_completions(
     for job in candidates:
         job_id = str(job["job_id"])
         if job_id.startswith(prefix):
-            preview = _command_preview(str(job.get("command", "")), max_len=40)
+            preview = _command_preview(str(job.get("command", "")), max_cells=40)
             yield Completion(
                 job_id,
                 start_position=-len(prefix),
@@ -84,19 +86,21 @@ def jobs_completions(
 def status_bar_jobs_fragment(
     manager: ShellJobManager | None,
 ) -> tuple[str, str] | None:
-    """Return a compact status-bar fragment for tracked background jobs, or None."""
+    """Return a compact status-bar fragment for tracked background jobs, or None.
+
+    Uses `manager.job_counts()` so status-bar redraws perform zero filesystem I/O and
+    stay consistent with `clear_finished()` completion state.
+    """
     if manager is None:
         return None
-    jobs = manager.list_jobs()
-    if not jobs:
+    active, done = manager.job_counts()
+    if active == 0 and done == 0:
         return None
-    running = sum(1 for job in jobs if job["status"] == "running")
-    if running > 0:
-        noun = "job" if running == 1 else "jobs"
-        return ("class:status.jobs", f"{running} {noun} running")
-    finished = len(jobs)
-    noun = "job" if finished == 1 else "jobs"
-    return ("class:status.hint", f"{finished} {noun} done")
+    if active > 0:
+        noun = "job" if active == 1 else "jobs"
+        return ("class:status.jobs", f"{active} {noun} running")
+    noun = "job" if done == 1 else "jobs"
+    return ("class:status.hint", f"{done} {noun} done")
 
 
 async def handle_jobs_command(
@@ -104,6 +108,7 @@ async def handle_jobs_command(
     *,
     manager: ShellJobManager,
     symbols: Symbols,
+    columns: Callable[[], int] = lambda: 80,
     emit: Callable[[StyleAndTextTuples], None],
     error: Callable[[str], None],
     ask: AskCallback,
@@ -115,7 +120,9 @@ async def handle_jobs_command(
         if len(tokens) > 1:
             error("Usage: /jobs [list | output <id> | stop <id|all> | clear | manage]")
             return
-        _emit_jobs_list(manager.list_jobs(), symbols=symbols, emit=emit)
+        _emit_jobs_list(
+            manager.list_jobs(), symbols=symbols, columns=columns(), emit=emit
+        )
         return
 
     subcommand = tokens[0].lower()
@@ -129,6 +136,7 @@ async def handle_jobs_command(
             rest[0],
             manager=manager,
             symbols=symbols,
+            columns=columns(),
             emit=emit,
             error=error,
         )
@@ -166,6 +174,7 @@ async def handle_jobs_command(
         await _manage_interactive(
             manager=manager,
             symbols=symbols,
+            columns=columns,
             emit=emit,
             error=error,
             ask=ask,
@@ -183,12 +192,19 @@ async def _manage_interactive(
     *,
     manager: ShellJobManager,
     symbols: Symbols,
+    columns: Callable[[], int],
     emit: Callable[[StyleAndTextTuples], None],
     error: Callable[[str], None],
     ask: AskCallback,
     notify_state_changed: Callable[[], None],
 ) -> None:
-    _emit_jobs_list(manager.list_jobs(), symbols=symbols, emit=emit, show_hint=False)
+    _emit_jobs_list(
+        manager.list_jobs(),
+        symbols=symbols,
+        columns=columns(),
+        emit=emit,
+        show_hint=False,
+    )
     while True:
         answer = (await ask(_MANAGE_QUESTION)).strip()
         if not answer:
@@ -197,10 +213,20 @@ async def _manage_interactive(
         verb = parts[0].lower()
         rest = parts[1:]
         if verb in ("q", "quit", "exit"):
+            if rest:
+                error(f"'{verb}' takes no arguments.")
+                continue
             return
         if verb in ("r", "refresh", "l", "list"):
+            if rest:
+                error(f"'{verb}' takes no arguments.")
+                continue
             _emit_jobs_list(
-                manager.list_jobs(), symbols=symbols, emit=emit, show_hint=False
+                manager.list_jobs(),
+                symbols=symbols,
+                columns=columns(),
+                emit=emit,
+                show_hint=False,
             )
             continue
         if verb in ("o", "output", "show", "log", "logs"):
@@ -211,6 +237,7 @@ async def _manage_interactive(
                 rest[0],
                 manager=manager,
                 symbols=symbols,
+                columns=columns(),
                 emit=emit,
                 error=error,
             )
@@ -229,6 +256,9 @@ async def _manage_interactive(
             )
             continue
         if verb in ("c", "clear", "prune"):
+            if rest:
+                error(f"'{verb}' takes no arguments (it clears all finished jobs).")
+                continue
             _clear_finished(
                 manager=manager,
                 emit=emit,
@@ -242,6 +272,7 @@ def _emit_jobs_list(
     jobs: Sequence[Mapping[str, Any]],
     *,
     symbols: Symbols,
+    columns: int,
     emit: Callable[[StyleAndTextTuples], None],
     show_hint: bool = True,
 ) -> None:
@@ -257,11 +288,11 @@ def _emit_jobs_list(
         )
         return
 
-    id_width = max(len(str(job["job_id"])) for job in jobs)
+    id_width = max(get_cwidth(str(job["job_id"])) for job in jobs)
     status_entries = [_format_status(job) for job in jobs]
-    status_width = max(len(text) for _, text in status_entries)
+    status_width = max(get_cwidth(text) for _, text in status_entries)
     size_entries = [_format_bytes(int(job.get("output_bytes", 0))) for job in jobs]
-    size_width = max(len(text) for text in size_entries)
+    size_width = max(get_cwidth(text) for text in size_entries)
 
     for job, (status_style, status_text), size_text in zip(
         jobs, status_entries, size_entries, strict=True
@@ -270,23 +301,32 @@ def _emit_jobs_list(
         pid = job.get("pid")
         pid_text = f"pid {pid}" if pid is not None else "pid ?"
         duration = _format_duration(job.get("started_at"), job.get("ended_at"))
-        command = _command_preview(str(job.get("command", "")))
+        id_col = _pad_right(job_id, id_width + 2)
+        status_col = _pad_right(status_text, status_width + 2)
+        meta_col = f"{pid_text}  {duration}  {_pad_left(size_text, size_width)}  "
+        prefix_cells = (
+            get_cwidth(id_col) + get_cwidth(status_col) + get_cwidth(meta_col)
+        )
+        available = max(columns - prefix_cells, _MIN_WRAP_WIDTH)
+        command = _command_preview(
+            str(job.get("command", "")),
+            max_cells=min(_MAX_COMMAND_PREVIEW, available),
+        )
         fragments: StyleAndTextTuples = [
-            ("class:command", job_id.ljust(id_width + 2)),
-            (status_style, status_text.ljust(status_width + 2)),
-            ("class:hint", f"{pid_text}  {duration}  {size_text.rjust(size_width)}  "),
+            ("class:command", id_col),
+            (status_style, status_col),
+            ("class:hint", meta_col),
             ("", command),
         ]
         emit(fragments)
         stop_reason = job.get("stop_reason")
         if stop_reason:
-            emit(
-                [
-                    (
-                        "class:hint",
-                        f"  {symbols.gutter} {escape_unprintable(str(stop_reason))}",
-                    )
-                ]
+            _emit_wrapped_gutter_line(
+                escape_unprintable(str(stop_reason)),
+                gutter=symbols.gutter,
+                columns=columns,
+                text_style="class:hint",
+                emit=emit,
             )
 
     if show_hint:
@@ -306,6 +346,7 @@ async def _show_job_output(
     *,
     manager: ShellJobManager,
     symbols: Symbols,
+    columns: int,
     emit: Callable[[StyleAndTextTuples], None],
     error: Callable[[str], None],
 ) -> None:
@@ -347,8 +388,19 @@ async def _show_job_output(
         emit([("class:hint", "  (no output yet)")])
         return
 
-    for line in output.splitlines():
-        emit([("class:hint", f"  {symbols.gutter} "), ("", escape_unprintable(line))])
+    # Split strictly on LF / CRLF so bare CR or Unicode line separators stay escaped
+    # inline instead of fabricating fake line boundaries.
+    lines = output.replace("\r\n", "\n").split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    for line in lines:
+        _emit_wrapped_gutter_line(
+            escape_unprintable(line),
+            gutter=symbols.gutter,
+            columns=columns,
+            text_style="",
+            emit=emit,
+        )
     if result.get("truncated"):
         emit([("class:hint", "  (middle of output cut for display)")])
 
@@ -363,7 +415,11 @@ async def _stop_jobs(
     notify_state_changed: Callable[[], None],
 ) -> None:
     if target.lower() == "all":
-        stopped = await manager.stop_all()
+        try:
+            stopped = await manager.stop_all()
+        except ToolException as exc:
+            error(str(exc))
+            return
         notify_state_changed()
         if not stopped:
             emit([("class:hint", "No running background jobs to stop.")])
@@ -456,8 +512,60 @@ def _format_duration(started_at: Any, ended_at: Any) -> str:
     return f"{hours}h{minutes:02d}m"
 
 
-def _command_preview(command: str, max_len: int = _MAX_COMMAND_PREVIEW) -> str:
+def _pad_right(text: str, target_cells: int) -> str:
+    return text + " " * max(0, target_cells - get_cwidth(text))
+
+
+def _pad_left(text: str, target_cells: int) -> str:
+    return " " * max(0, target_cells - get_cwidth(text)) + text
+
+
+def _command_preview(command: str, max_cells: int = _MAX_COMMAND_PREVIEW) -> str:
     collapsed = " ".join(escape_unprintable(command).split())
-    if len(collapsed) <= max_len:
+    if get_cwidth(collapsed) <= max_cells:
         return collapsed
-    return collapsed[: max_len - 3] + "..."
+    budget = max(max_cells - 3, 1)
+    out: list[str] = []
+    used = 0
+    for ch in collapsed:
+        w = max(get_cwidth(ch), 0)
+        if used + w > budget:
+            break
+        out.append(ch)
+        used += w
+    return "".join(out) + "..."
+
+
+def _emit_wrapped_gutter_line(
+    text: str,
+    *,
+    gutter: str,
+    columns: int,
+    text_style: str,
+    emit: Callable[[StyleAndTextTuples], None],
+) -> None:
+    gutter_cells = 2 + get_cwidth(gutter) + 1
+    width = max(columns - gutter_cells, _MIN_WRAP_WIDTH)
+    parts = _wrap_cells(text, width)
+    for index, part in enumerate(parts):
+        prefix = f"  {gutter} " if index == 0 else f"  {' ' * get_cwidth(gutter)} "
+        emit([("class:hint", prefix), (text_style, part)])
+
+
+def _wrap_cells(text: str, width: int) -> list[str]:
+    if not text:
+        return [""]
+    parts: list[str] = []
+    current: list[str] = []
+    used = 0
+    for ch in text:
+        w = max(get_cwidth(ch), 0)
+        if current and used + w > width:
+            parts.append("".join(current))
+            current = [ch]
+            used = w
+        else:
+            current.append(ch)
+            used += w
+    parts.append("".join(current))
+    return parts

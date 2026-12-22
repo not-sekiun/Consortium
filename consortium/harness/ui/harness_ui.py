@@ -550,6 +550,7 @@ class HarnessUI:
             arguments,
             manager=manager,
             symbols=self._symbols,
+            columns=lambda: self._terminal_app.columns,
             emit=self._print,
             error=self._error,
             ask=self._ask,
@@ -712,11 +713,11 @@ class HarnessUI:
         )
         return [
             *status,
+            *jobs_part,
             ("class:status.hint", separator),
             ("class:status.hint", ", ".join(self._servers.connected) or "no server"),
             ("class:status.hint", separator),
             permissions,
-            *jobs_part,
             ("class:status.hint", tail),
         ]
 
