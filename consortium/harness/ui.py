@@ -24,7 +24,6 @@ from pathlib import Path
 from types import FrameType
 from typing import Any, Protocol
 
-from loguru import logger
 from prompt_toolkit import PromptSession, print_formatted_text
 from prompt_toolkit.application import (
     get_app_or_none,
@@ -236,32 +235,25 @@ class HarnessUI:
         self._commands[name] = SlashCommand(name, description, handler)
 
     async def run(self) -> None:
-        # The REST transport logs every request; that would write over the UI.
-        logger.disable("consortium.api")
+        self._load_config()
         try:
-            self._load_config()
-            try:
-                if self._servers.configs:
-                    session = self._servers.open(name=next(iter(self._servers.configs)))
-                    self._details = asyncio.ensure_future(
-                        self._details_fetcher(session)
-                    )
-                if self._config_loaded:
-                    self._loading = asyncio.create_task(self._load_model())
-                await self._read_lines()
-            finally:
-                tasks = [
-                    task for task in (self._loading, self._details) if task is not None
-                ]
-                for task in tasks:
-                    task.cancel()
-                # Settled before the session logs out and REST logging comes
-                # back, so no request is still in flight during teardown.
-                await asyncio.gather(*tasks, return_exceptions=True)
-                for problem in await self._servers.close():
-                    self._error(problem)
+            if self._servers.configs:
+                session = self._servers.open(name=next(iter(self._servers.configs)))
+                self._details = asyncio.ensure_future(self._details_fetcher(session))
+            if self._config_loaded:
+                self._loading = asyncio.create_task(self._load_model())
+            await self._read_lines()
         finally:
-            logger.enable("consortium.api")
+            tasks = [
+                task for task in (self._loading, self._details) if task is not None
+            ]
+            for task in tasks:
+                task.cancel()
+            # Settled before the session logs out, so no request is still in flight
+            # during teardown.
+            await asyncio.gather(*tasks, return_exceptions=True)
+            for problem in await self._servers.close():
+                self._error(problem)
 
     async def _read_lines(self) -> None:
         session: PromptSession[str] = PromptSession(
