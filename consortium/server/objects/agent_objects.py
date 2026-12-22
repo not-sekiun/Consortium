@@ -3,11 +3,10 @@ import copy
 import itertools
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
-from typing import TYPE_CHECKING, Any, get_type_hints
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
-from pydantic import UUID4, BaseModel, JsonValue, ValidationError, field_validator
-from pydantic_core import to_json
+from pydantic import JsonValue
 
 from consortium.api.models.enums import AgentStatus, EventLogEntryType, TaskState
 from consortium.framework._core.event_logging.event_logger import EventLogger
@@ -41,21 +40,13 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
     BaseDatabaseError,
 )
 from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
-    AgentCreationParameterTypeError,
     AgentTaskNotFoundError,
-    AgentTypeResolutionError,
-)
-from consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions import (
-    AgentHandlerNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
     AgentNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.listeners_service_exceptions import (
     ListenerNotFoundError,
-)
-from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
-    ResourceNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
     TaskNotFoundError,
@@ -73,11 +64,10 @@ from consortium.server.utils.background_task_utils import run_async_background_t
 from consortium.server.utils.uuid_utils import normalize_uuid
 
 if TYPE_CHECKING:
+    from consortium.framework.agents.base_agent_handler import BaseAgentHandler
     from consortium.server.database.tasks_database import TaskCompletionResult
-    from consortium.server.services.agent_handlers_service import AgentHandlersService
     from consortium.server.services.events_service import EventsService
     from consortium.server.services.listeners_service import ListenersService
-    from consortium.server.services.payloads_service import PayloadsService
     from consortium.server.services.task_runtime_service import TaskRuntimeService
     from consortium.server.services.tasks_service import TasksService
 
@@ -112,34 +102,6 @@ def _contains_database_error(exc: BaseException) -> bool:
     return False
 
 
-class _AgentParametersModel(BaseModel):
-    listener_id: UUID4
-    payload_id: UUID4 | None
-    agent_type: str | None
-    name: str | None
-    description: str
-    endpoint: str
-    user: str | None
-    is_admin: bool | None
-    os: str | None
-    version: str | None
-    arch: str | None
-    pid: int | None
-    locale: str | None
-    remote_ip: str | None
-    local_ip: str | None
-    hostname: str | None
-    agent_data: dict[str, JsonValue]
-
-    # Half of a surrogate pair passes for a string, but an agent with one could not be sent
-    # to any client.
-    @field_validator("*")
-    @classmethod
-    def _require_encodable(cls, value: Any) -> Any:
-        to_json(value)
-        return value
-
-
 class Agent:
     def __init__(
         self,
@@ -147,11 +109,9 @@ class Agent:
         tasks_service: TasksService,
         task_runtime_service: TaskRuntimeService,
         listeners_service: ListenersService,
-        payloads_service: PayloadsService,
-        agent_handlers_service: AgentHandlersService,
         listener_id: str | uuid.UUID,
-        payload_id: str | uuid.UUID | None = None,
-        agent_type: str | None = None,
+        agent_handler: BaseAgentHandler,
+        payload_id: str | None = None,
         name: str | None = None,
         description: str = "",
         endpoint: str = "",
@@ -167,81 +127,16 @@ class Agent:
         hostname: str | None = None,
         agent_data: dict[str, Any] | None = None,
     ):
-        if agent_data is None:
-            agent_data = {}
-
-        try:
-            _AgentParametersModel(
-                listener_id=listener_id,
-                payload_id=payload_id,
-                agent_type=agent_type,
-                name=name,
-                description=description,
-                endpoint=endpoint,
-                user=user,
-                is_admin=is_admin,
-                os=os,
-                version=version,
-                arch=arch,
-                pid=pid,
-                locale=locale,
-                remote_ip=remote_ip,
-                local_ip=local_ip,
-                hostname=hostname,
-                agent_data=agent_data,
-            )
-        except ValidationError as exc:
-            raise AgentCreationParameterTypeError(
-                parameter_name=str(exc.errors()[0]["loc"][0]),
-                parameter_type=get_type_hints(_AgentParametersModel)[
-                    exc.errors()[0]["loc"][0]
-                ],
-            ) from None
-
-        # Check if the provided listener ID corresponds to an existing listener. This
-        # will raise `ListenerNotFoundError` if it does not.
-        listeners_service.get_listener_by_listener_id(listener_id=listener_id)
         # Store the listener ID privately we reference the listener via a property to
         # always get the latest state of the listener.
         self._listener_id = listener_id
 
         self.agent_id = uuid.uuid4()
 
-        # An agent must have an agent type to be able to be tasked and receive results.
-        # if no agent type identifier is provided via either the payload ID or the agent
-        # type name then we cannot resolve the agent type and must not allow the agent
-        # to exist.
-        if payload_id is None and agent_type is None:
-            raise AgentTypeResolutionError._due_to_no_identifier_provided()
-        # The payload records the agent type of the template that built it.
-        if payload_id is not None:
-            payload_id = normalize_uuid(value=payload_id)
-
-            try:
-                payload = payloads_service.get_payload_by_resource_id(
-                    resource_id=payload_id
-                )
-            except ResourceNotFoundError:
-                raise AgentTypeResolutionError._due_to_payload_not_found_error(
-                    payload_id=payload_id,
-                ) from None
-            # An agent type given alongside the payload takes precedence over it.
-            if agent_type is None:
-                agent_type = payload.agent_type
         # The handler is kept for the life of the agent, so the agent can still be tasked
         # if its handler is unloaded.
-        try:
-            self._agent_handler = (
-                agent_handlers_service.get_agent_handler_by_agent_type(
-                    agent_type=agent_type,
-                )
-            )
-        except AgentHandlerNotFoundError:
-            raise AgentTypeResolutionError._due_to_agent_type_not_found_error(
-                agent_type_name=agent_type,
-            ) from None
-
-        self.agent_type = agent_type
+        self.agent_handler = agent_handler
+        self.agent_type = agent_handler.agent_type
         self.payload_id = payload_id
         self.name = generate_random_human_readable_name() if name is None else name
         self.description = description
@@ -256,7 +151,7 @@ class Agent:
         self.remote_ip = remote_ip
         self.local_ip = local_ip
         self.hostname = hostname
-        self.agent_data = agent_data
+        self.agent_data = {} if agent_data is None else agent_data
 
         self.logger = logger.bind(
             logger_name=f"Agent {self}",
@@ -886,7 +781,7 @@ class Agent:
             "agent_type": self.agent_type,
             "capabilities": {
                 name: capability.to_json()
-                for name, capability in self._agent_handler.capabilities.items()
+                for name, capability in self.agent_handler.capabilities.items()
             },
             "user": self.user,
             "is_admin": self.is_admin,
@@ -1222,7 +1117,7 @@ class Agent:
                 cls=agent_capability,
                 bind=lambda capability: {
                     "_services": AgentCapabilityServices.for_agent_capability(
-                        services=self._agent_handler.services, agent=self
+                        services=self.agent_handler.services, agent=self
                     ),
                     "_task_logger": task_logger,
                     "_event_logger": task_event_logger,
