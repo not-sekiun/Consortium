@@ -69,7 +69,7 @@ def kind():
 
 async def _load(registry, kind, extension):
     await registry.reserve(kind, extension, validate_extension_dependencies)
-    await registry.commit(extension.label)
+    await registry.commit(extension.label, extension)
     return extension
 
 
@@ -116,7 +116,7 @@ async def test_a_reserved_extension_is_not_visible_until_it_is_committed(
 
     assert registry.get_extensions() == []
     assert not registry.is_registered(extension)
-    await registry.commit("pending")
+    await registry.commit("pending", extension)
     assert registry.get_extensions() == [extension]
 
 
@@ -131,7 +131,7 @@ async def test_a_released_label_can_be_reserved_again(registry, kind):
 
 async def test_committing_what_is_not_reserved_is_refused(registry):
     with pytest.raises(RuntimeError):
-        await registry.commit("pending")
+        await registry.commit("pending", _extension("pending"))
 
 
 async def test_the_label_of_a_committed_extension_is_a_duplicate_in_any_kind(
@@ -159,7 +159,7 @@ async def test_the_same_extension_cannot_be_registered_twice(registry, kind):
     renamed = SimpleNamespace(**{**vars(extension), "label": "twice"})
 
     with pytest.raises(ExtensionAlreadyRegisteredError):
-        await registry.reserve(kind, renamed, validate_extension_dependencies)
+        registry.ensure_not_registered(kind, renamed)
 
 
 async def test_a_refused_reservation_changes_nothing(registry, kind):
@@ -175,13 +175,14 @@ async def test_a_refused_reservation_changes_nothing(registry, kind):
 async def test_dependencies_are_checked_against_committed_extensions_of_any_kind(
     registry, kind
 ):
-    await registry.reserve(kind, _extension("base"), validate_extension_dependencies)
+    base = _extension("base")
+    await registry.reserve(kind, base, validate_extension_dependencies)
     # A dependency that is only reserved is not loaded yet.
     with pytest.raises(ExtensionDependencyNotFoundError):
         await registry.reserve(
             _OtherKind(), _extension("top", "base"), validate_extension_dependencies
         )
-    await registry.commit("base")
+    await registry.commit("base", base)
 
     await _load(registry, _OtherKind(), _extension("top", "base"))
 
@@ -323,7 +324,7 @@ async def test_a_closed_registry_refuses_to_commit_and_keeps_the_reservation(
     await registry.close()
 
     with pytest.raises(ExtensionsServiceShuttingDownError):
-        await registry.commit("pending")
+        await registry.commit("pending", pending)
 
     # Nothing was committed, and the label is still held until its owner releases it.
     assert registry.get_extensions() == []
@@ -353,14 +354,18 @@ async def _assert_settles(waiter: asyncio.Task) -> None:
         await waiter
 
 
-@pytest.mark.parametrize("operation", ["commit", "release"])
+@pytest.mark.parametrize(
+    ("operation", "arguments"),
+    [("commit", ("pending", _extension("pending"))), ("release", ("pending",))],
+    ids=["commit", "release"],
+)
 async def test_a_blocked_waiter_is_woken_when_a_reservation_ends(
-    registry, kind, operation
+    registry, kind, operation, arguments
 ):
     await registry.reserve(kind, _extension("pending"), validate_extension_dependencies)
     waiter = await _start_waiter(registry)
 
-    await getattr(registry, operation)("pending")
+    await getattr(registry, operation)(*arguments)
 
     await _assert_settles(waiter)
 
@@ -428,7 +433,7 @@ async def test_of_concurrent_reservations_of_a_label_only_one_succeeds(registry,
         for result in results
         if result is not None
     )
-    await registry.commit("same")
+    await registry.commit("same", _extension("same"))
     assert len(registry.get_extensions()) == 1
 
 

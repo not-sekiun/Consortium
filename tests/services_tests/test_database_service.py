@@ -328,9 +328,9 @@ async def test_a_plugin_database_is_bound_automatically(tmp_path, binding):
     services = _build_services(tmp_path=tmp_path)
 
     if binding == "loader":
-        ((_, plugin),) = services.extensions_service.discover_extensions(
+        plugin = await services.extensions_service.load_extension_from_directory(
             directory=Plugin.root_directory
-        ).found
+        )
     else:
         plugin = Plugin()
         await services.extensions_service.load_extension(

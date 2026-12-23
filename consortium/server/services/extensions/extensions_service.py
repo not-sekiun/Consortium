@@ -1,4 +1,5 @@
 import asyncio
+import functools
 import pathlib
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, field
@@ -44,6 +45,7 @@ from consortium.server.services.extensions.extension_load_order import (
     validate_extension_dependencies,
 )
 from consortium.server.services.extensions.extension_loader_service import (
+    DiscoveredExtension,
     ExtensionLoaderService,
     read_extension_manifest,
 )
@@ -66,8 +68,8 @@ from consortium.server.utils import (
 # the API.
 @dataclass
 class DiscoveryResult:
-    # The extensions that were instantiated, each with its kind, in directory order.
-    found: list[tuple[ExtensionKind, Any]] = field(default_factory=list)
+    # The extensions that were imported, in directory order. None is created yet.
+    found: list[DiscoveredExtension] = field(default_factory=list)
     # The root directories of the extensions that are disabled, each by its manifest or
     # by its type.
     disabled: list[pathlib.Path] = field(default_factory=list)
@@ -178,11 +180,11 @@ class ExtensionsService:
         ignore_enabled: bool = False,
         disabled_types: Collection[ExtensionType] = (),
     ) -> DiscoveryResult:
-        """Instantiates every extension under a directory without registering it.
+        """Imports every extension under a directory without creating or registering it.
 
         The directory is walked once. Each extension's kind is the `type` its manifest
         declares, and it is imported by that kind's loader. A disabled extension (as
-        `enabled: false` in its `manifest.json` says) is not instantiated unless
+        `enabled: false` in its `manifest.json` says) is not imported unless
         `ignore_enabled` is `True`. One extension failing to import does not stop
         the others: it is returned in `errored`.
 
@@ -194,9 +196,9 @@ class ExtensionsService:
                 manifests and `ignore_enabled` say.
 
         Returns:
-            The extensions found with their kinds, the directories of the disabled
-            ones, and the directory and error of each one that failed to import. The
-            error is an `Extension*Error`.
+            The extensions found, the directories of the disabled ones, and the
+            directory and error of each one that failed to import. The error is an
+            `Extension*Error`.
 
         Raises:
             ExtensionDiscoveryFileSystemError: If the recursive scan of `directory`
@@ -234,14 +236,14 @@ class ExtensionsService:
                 if kind.manifest_type in disabled_types:
                     result.disabled.append(extension_directory)
                     continue
-                loaded = self._loaders[kind].get_extension_from_directory(
+                discovered = self._loaders[kind].discover_extension(
                     directory=extension_directory,
                     ignore_enabled_extension_flag=ignore_enabled,
                 )
-                if loaded is None:
+                if discovered is None:
                     result.disabled.append(extension_directory)
                 else:
-                    result.found.append((kind, loaded))
+                    result.found.append(discovered)
             except (
                 ExtensionLoadingError,
                 ExtensionConfigurationError,
@@ -334,13 +336,19 @@ class ExtensionsService:
         self._registry.ensure_open()
         if kind is None:
             kind = self._find_kind_of_extension(directory=directory)
-        loaded = self._get_loader(kind).get_extension_from_directory(
+        loader = self._get_loader(kind)
+        discovered = loader.discover_extension(
             directory=directory,
             ignore_enabled_extension_flag=ignore_enabled,
         )
-        if loaded is None:
+        if discovered is None:
             return None
-        return await self._register_and_start(kind=kind, loaded=loaded, timeout=timeout)
+        return await self._register_and_start(
+            kind=kind,
+            extension=discovered,
+            create=functools.partial(loader.create_extension, discovered=discovered),
+            timeout=timeout,
+        )
 
     @log_and_propagate_error_on_service_method
     async def load_extension[EntryT: ExtensionMetadata, LoadedT](
@@ -376,33 +384,47 @@ class ExtensionsService:
         """
         self._registry.ensure_open()
         self._get_loader(kind)
+        self._registry.ensure_not_registered(kind=kind, loaded=loaded)
         # Bound to the object the author wrote (a profile's template), on the instance
         # as the loader does, so other instances of the class are left alone. Services
         # a caller bound already (a test's fakes) are kept.
         entry = kind.get_entry(loaded)
         if isinstance(entry, ExtensionServicesMixin) and entry._services is None:
             entry._services = self._get_extension_services(entry.label)
-        return await self._register_and_start(kind=kind, loaded=loaded, timeout=timeout)
+        return await self._register_and_start(
+            kind=kind, extension=loaded, create=lambda: loaded, timeout=timeout
+        )
 
     async def _register_and_start(
-        self, kind: ExtensionKind, loaded: Any, timeout: float | None
+        self,
+        kind: ExtensionKind,
+        extension: Any,
+        create: Callable[[], Any],
+        timeout: float | None,
     ) -> Any:
-        await self._register(kind=kind, loaded=loaded)
+        loaded = await self._register(kind=kind, extension=extension, create=create)
         await self._start_if_autostart(loaded=loaded, timeout=timeout)
         self._logger.info("Loaded {}: {}", kind.manifest_type, loaded)
         self._logger.debug("Loaded {}: {!r}", kind.manifest_type, loaded)
         return loaded
 
-    async def _register(self, kind: ExtensionKind, loaded: Any) -> None:
-        # Reserve, set up with the registry's lock released, then commit. Whatever goes
-        # wrong in between (an error, or the caller being cancelled) gives the label
-        # back, so a failed load never leaves a reservation behind.
+    # `extension` is what the label is reserved for: a `DiscoveredExtension`, or the
+    # extension itself if the caller created it. `create` returns the extension.
+    async def _register(
+        self, kind: ExtensionKind, extension: Any, create: Callable[[], Any]
+    ) -> Any:
+        # Reserve, create and set up with the registry's lock released, then commit. The
+        # extension is created only once its label is reserved, so the `__init__` of one
+        # that is skipped never runs. Whatever goes wrong in between (an error, or the
+        # caller being cancelled) gives the label back, so a failed load never leaves a
+        # reservation behind.
         await self._registry.reserve(
             kind=kind,
-            loaded=loaded,
+            extension=extension,
             validate_dependencies=validate_extension_dependencies,
         )
         try:
+            loaded = create()
             await kind.on_register(
                 loaded,
                 # The service starts the extension itself, after it is committed.
@@ -410,10 +432,10 @@ class ExtensionsService:
                 registered=self._registry.get_extensions(kind),
             )
         except BaseException:
-            await self._registry.release(loaded.label)
+            await self._registry.release(extension.label)
             raise
         try:
-            await self._registry.commit(loaded.label)
+            await self._registry.commit(label=extension.label, loaded=loaded)
         except ExtensionsServiceShuttingDownError:
             # Shutdown began, and its wait for this load ran out or it carried on
             # regardless: it has not seen this extension, and will not tear it down. So
@@ -432,6 +454,7 @@ class ExtensionsService:
                 name=f"tear down refused load of {loaded.label}",
             )
             raise
+        return loaded
 
     async def _run_shutdown_cleanup(
         self, cleanup: Awaitable[None], name: str, wait: bool = True
@@ -647,8 +670,9 @@ class ExtensionsService:
         Every extension is discovered once and put in one dependency order across all
         kinds, so an extension of one kind can depend on one of another. Then:
 
-        1. Each extension is registered, in order: its label reserved, its kind's
-           `on_register` run, then committed.
+        1. Each extension is registered, in order: its label reserved, the extension
+           created, its kind's `on_register` run, then committed. One skipped before
+           this is never created.
         2. Each runnable that has `autostart` set (a plugin) is started, in order. A
            plugin that fails to start stays registered, and so do the extensions that
            depend on it.
@@ -676,7 +700,8 @@ class ExtensionsService:
                 shutdown to tear down.
             ExtensionDiscoveryFileSystemError: If the initial recursive scan of the
                 directory fails at the filesystem level.
-            Exception: The error of an extension whose kind aborts startup for it.
+            Exception: The error of an extension that failed after it registered HTTP
+                routes or mounts, or because it could not register them.
         """
         # Refused as a whole, not logged as one failure per extension.
         self._registry.ensure_open()
@@ -699,30 +724,33 @@ class ExtensionsService:
         for _, error in discovered.errored:
             self._logger.error("- {}", str(error))
 
-        kind_by_extension_id = {id(loaded): kind for kind, loaded in discovered.found}
         ordered, unresolved = resolve_extension_load_order(
-            extensions=[loaded for _, loaded in discovered.found],
+            extensions=discovered.found,
             already_loaded_extensions=self._registry.get_extensions(),
             # Independent extensions load in the order of the kinds.
-            get_priority=lambda loaded: self._kind_priorities[
-                kind_by_extension_id[id(loaded)]
-            ],
+            get_priority=lambda extension: self._kind_priorities[extension.kind],
         )
         for _, error in unresolved:
             self._logger.error("- {}", error)
 
         # Stage 1: register in dependency order.
         registered: list[tuple[ExtensionKind, Any]] = []
-        for loaded in ordered:
-            kind = kind_by_extension_id[id(loaded)]
+        for extension in ordered:
+            kind = extension.kind
             try:
-                await self._register(kind=kind, loaded=loaded)
+                loaded = await self._register(
+                    kind=kind,
+                    extension=extension,
+                    create=functools.partial(
+                        self._loaders[kind].create_extension, discovered=extension
+                    ),
+                )
             except ExtensionsServiceShuttingDownError:
                 # Shutdown began during the batch: nothing more may load, so this is
                 # not one extension failing to load but the batch being refused.
                 raise
             except Exception as exc:
-                self._handle_startup_failure(kind=kind, loaded=loaded, exc=exc)
+                self._handle_startup_failure(kind=kind, extension=extension, exc=exc)
                 continue
             registered.append((kind, loaded))
             self._logger.success("- Loaded {}: {}", kind.manifest_type, loaded)
@@ -745,7 +773,7 @@ class ExtensionsService:
                 raise
             except Exception as exc:
                 self._handle_startup_failure(
-                    kind=kind, loaded=loaded, exc=exc, action="start"
+                    kind=kind, extension=loaded, exc=exc, action="start"
                 )
                 continue
             started += 1
@@ -780,12 +808,12 @@ class ExtensionsService:
     def _handle_startup_failure(
         self,
         kind: ExtensionKind,
-        loaded: Any,
+        extension: Any,
         exc: Exception,
         action: str = "load",
     ) -> None:
         # Raises when the failure must abort startup, otherwise logs it.
-        if self._http_startup_failed(label=loaded.label, exc=exc):
+        if self._http_startup_failed(label=extension.label, exc=exc):
             raise exc
         if is_domain_error(exc):
             self._logger.error("- {}", str(exc))
@@ -794,7 +822,7 @@ class ExtensionsService:
                 "- Failed to {} the {} {}. An unhandled exception occurred: {}: {}",
                 action,
                 kind.manifest_type,
-                loaded,
+                extension,
                 type(exc).__name__,
                 str(exc),
             )

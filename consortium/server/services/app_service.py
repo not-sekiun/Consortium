@@ -436,7 +436,7 @@ class AppService:
 
         Raises:
             AppLifecycleError: If any mounted application's lifespan raises during
-                startup or teardown.
+                startup. An error it raises during teardown propagates unchanged.
         """
         async with AsyncExitStack() as stack:
             try:
