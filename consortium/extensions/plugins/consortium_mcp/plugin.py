@@ -37,19 +37,18 @@ class _DeferredMCPApp:
     async def _dispatch_api(self, scope: Scope, receive: Receive, send: Send) -> None:
         # ASGITransport defaults to loopback; host policy must see the MCP caller.
         scope["client"] = get_http_request().scope["client"]
-        await self.app_service.get_app()(scope, receive, send)
+        await self.app_service.call_api(scope, receive, send)
 
     @asynccontextmanager
     async def lifespan(self, mounted_app: _DeferredMCPApp) -> AsyncGenerator[None]:
-        # AppService enters this after freeze, when parent OpenAPI is final.
-        parent_app = self.app_service.get_app()
+        # Entered after every extension has loaded, when the API schema is complete.
         client = httpx2.AsyncClient(
             transport=httpx2.ASGITransport(app=self._dispatch_api),
             base_url="http://fastapi",
             event_hooks={"request": [_forward_authorization]},
         )
         mcp = FastMCP.from_openapi(
-            openapi_spec=parent_app.openapi(),
+            openapi_spec=self.app_service.get_openapi_schema(),
             client=client,
             name="consortium-mcp",
             route_maps=[

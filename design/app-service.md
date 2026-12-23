@@ -1,6 +1,6 @@
 # App service redesign
 
-**Status:** approved. Delivery steps 1 to 3 are done; step 4 is not.
+**Status:** approved and built. All four delivery steps are done.
 **Covers:** how the server accepts HTTP and WebSocket requests, and how extensions add their
 own endpoints.
 
@@ -122,7 +122,8 @@ flowchart LR
 checks. `AppService` keeps only what extensions registered.
 
 **Why:** each part can be understood and tested alone. `get_app()` is replaced by the two
-things its only user, the MCP plugin, needs: the API schema and a way to call the API (7).
+things its only user, the MCP plugin, needs: the API schema (`get_openapi_schema()`) and a way
+to call the API (`call_api()`) (7).
 This is a cleaner interface, not a security barrier: extensions are trusted code running in
 the server's process.
 
@@ -173,7 +174,7 @@ exit in reverse order, and extensions are torn down as today.
 | Extension authors | WebSockets on `auth="required"` endpoints need a ticket, as `/api/ws/events` does. |
 | Extension authors | The same path cannot be registered twice, even by one extension. Combine the routers instead. |
 | Extension authors | In `include_router()` routes, `request.app` is no longer the server's app. Use `self.services`. |
-| Extension authors | `get_app()` is replaced, and `is_shutting_down` is removed (nothing uses it). |
+| Extension authors | `get_app()` is replaced by `get_openapi_schema()` and `call_api()`, and `is_shutting_down` is removed (nothing uses it). |
 | API clients | Nothing: the API schema is unchanged. |
 
 ## Evidence
@@ -207,7 +208,7 @@ today's code.
 1. Host lists apply to WebSockets. **Done** in `ed19cf1b`.
 2. The dispatcher replaces the login and running middleware for extension endpoints. **Done.**
 3. The new startup and shutdown order, with isolated lifespans. **Done.**
-4. The extension interface, the MCP plugin and the docs.
+4. The extension interface, the MCP plugin and the docs. **Done.**
 
 **Not included:** unloading and reloading extensions that serve HTTP while the server runs.
 That is a separate roadmap item. The path table and per-extension lifespans are its first two
