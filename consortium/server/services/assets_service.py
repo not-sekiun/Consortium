@@ -74,6 +74,7 @@ class AssetsService:
             )
         )
         user_account_reference = PersistentUserAccountReferenceModel(
+            user_account_id=str(user_account.user_account_id),
             username=user_account.username,
             role=user_account.role.name,
         )
