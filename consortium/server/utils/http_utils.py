@@ -1,6 +1,6 @@
 import pathlib
-import shutil
 import tempfile
+import zipfile
 from typing import TYPE_CHECKING
 
 import jwt
@@ -164,20 +164,18 @@ def use_route_name_as_operation_id(route: APIRoute) -> str:
 def create_repository_download_response(
     resource: Asset | Artifact | Payload,
 ) -> FileResponse:
-    # Checked before any content is touched. Without this a resource whose file or
-    # directory was removed from the repository directory out of band fails deeper
-    # in: `shutil.make_archive` raises while packing a directory that is not there,
-    # and `FileResponse` raises inside Starlette once the response is already being
-    # sent, past the point where the route could report anything at all.
+    # Checked before any content is touched, because its file or directory can have been
+    # removed from the repository directory out of band. Without this a missing directory
+    # would be sent as an empty archive, and a missing file would only fail once the
+    # response is already being sent, too late for the route to report anything.
     if not resource.exists_on_disk:
         raise UnsyncedRepositoryResourceError(
             resource_id=str(resource.resource_id),
         )
 
-    # A resource's name is operator supplied and reaches both a filesystem join
-    # inside the temporary directory below and the `Content-Disposition` header, so a
-    # name carrying path separators or `..` would otherwise escape that directory and
-    # name the download outside of it. A resource is only ever served as a single
+    # A resource's name is operator supplied and reaches the `Content-Disposition` header,
+    # so a name carrying path separators or `..` could otherwise make a client save the
+    # download outside of the directory it chose. A resource is only ever served as a single
     # file, so only the last component of the name can mean anything here, and a name
     # with no usable last component falls back to the resource ID. Windows path
     # semantics are used regardless of the host platform because they treat both
@@ -189,16 +187,18 @@ def create_repository_download_response(
 
     if resource.is_directory:
         temp_dir = tempfile.TemporaryDirectory()
-        # `make_archive` returns the path it actually wrote, which is the base name
-        # with the format's extension appended. That is taken rather than rebuilt
-        # here, because rebuilding it with `with_suffix` replaces a trailing dotted
-        # segment instead of appending one, and so points at a file that was never
-        # written for any directory whose name contains a period.
-        archive_file_path = shutil.make_archive(
-            base_name=str(pathlib.Path(temp_dir.name, download_name).resolve()),
-            format="zip",
-            root_dir=resource.path,
-        )
+        archive_file_path = pathlib.Path(temp_dir.name, "archive.zip")
+        # A zip archive cannot hold a date before 1980 and files unpacked from a tar
+        # archive can have one, so dates it cannot hold are moved to the nearest it can.
+        with zipfile.ZipFile(
+            archive_file_path,
+            mode="w",
+            compression=zipfile.ZIP_DEFLATED,
+            strict_timestamps=False,
+        ) as archive:
+            for path in resource.path.rglob("*"):
+                if path.is_dir() or path.is_file():
+                    archive.write(path, arcname=path.relative_to(resource.path))
         return FileResponse(
             path=archive_file_path,
             # A directory is only ever sent as an archive of itself, so the archive's

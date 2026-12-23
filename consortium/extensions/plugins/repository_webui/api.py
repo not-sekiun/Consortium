@@ -634,7 +634,12 @@ def build_api_app(services: ExtensionServices, auth: ExtensionHttpAuth) -> FastA
 
         try:
             with zipfile.ZipFile(
-                archive_path, mode="w", compression=zipfile.ZIP_DEFLATED
+                archive_path,
+                mode="w",
+                compression=zipfile.ZIP_DEFLATED,
+                # A zip archive cannot hold a date before 1980, which a file on disk can
+                # have.
+                strict_timestamps=False,
             ) as zf:
                 for resource in resources:
                     base_name = sanitize_filename(

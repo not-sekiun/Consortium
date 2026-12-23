@@ -1,6 +1,7 @@
 import io
 import tarfile
 import uuid
+import zipfile
 
 import pytest
 
@@ -73,6 +74,32 @@ async def test_download_directory_asset_is_served_as_a_named_archive(admin_clien
     response = await admin_client.get(f"/api/assets/download/{asset_id}")
     assert response.status_code == 200
     assert 'filename="collection.v2.zip"' in response.headers["content-disposition"]
+
+    await admin_client.delete(f"/api/assets/{asset_id}")
+
+
+async def test_download_directory_asset_holding_files_dated_before_1980(admin_client):
+    # A tar archive can hold any date, and a zip archive only those from 1980 on.
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w:gz") as tar_file:
+        directory = tarfile.TarInfo("empty")
+        directory.type = tarfile.DIRTYPE
+        tar_file.addfile(directory)
+        file = tarfile.TarInfo("nested/inner.txt")
+        file.size = len(b"inner")
+        tar_file.addfile(file, io.BytesIO(b"inner"))
+    upload_response = await admin_client.post(
+        "/api/assets/upload",
+        data={"is_directory": "true"},
+        files={"file": ("build.tar.gz", archive.getvalue(), "application/gzip")},
+    )
+    asset_id = upload_response.json()["resource_id"]
+
+    response = await admin_client.get(f"/api/assets/download/{asset_id}")
+    assert response.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(response.content)) as zip_file:
+        assert set(zip_file.namelist()) == {"empty/", "nested/", "nested/inner.txt"}
+        assert zip_file.read("nested/inner.txt") == b"inner"
 
     await admin_client.delete(f"/api/assets/{asset_id}")
 
