@@ -1,4 +1,5 @@
 import hashlib
+import os
 import pathlib
 import shutil
 import zipfile
@@ -7,6 +8,7 @@ import zlib
 import pytest
 
 from consortium.client.utils.repository_resource_command_utils import (
+    archive_directory_to_file,
     compute_directory_zip_md5_candidates,
     download_resource_stream_to_file,
     verify_downloaded_resource_checksum,
@@ -230,3 +232,23 @@ async def test_verify_downloaded_resource_checksum_handles_zlib_error(
     assert res.matched is False
     assert res.error is not None
     assert "corrupt deflate stream" in res.error
+
+
+@pytest.mark.anyio
+async def test_a_directory_holding_files_dated_before_1980_can_be_archived(
+    tmp_path: pathlib.Path,
+):
+    # 1980 is the earliest date a zip archive can hold.
+    directory_path = tmp_path / "build"
+    directory_path.mkdir()
+    file_path = directory_path / "inner.txt"
+    file_path.write_bytes(b"inner")
+    os.utime(file_path, (0, 0))
+    archive_file_path = tmp_path / "build.zip"
+
+    await archive_directory_to_file(
+        directory_path=directory_path, output_archive_file_path=archive_file_path
+    )
+
+    with zipfile.ZipFile(archive_file_path) as archive_file:
+        assert archive_file.read("inner.txt") == b"inner"
