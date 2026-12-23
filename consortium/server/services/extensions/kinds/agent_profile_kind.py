@@ -60,7 +60,7 @@ class AgentProfileKind(ExtensionKind[BaseAgentTemplate, AgentProfile]):
         if not isinstance(entry.agent_type, str):
             entry.agent_type = construct_bound(
                 cls=entry.agent_type,
-                bindings={"_services": entry._services},
+                bind=lambda agent_type: {"_services": entry._services},
                 arguments={},
             )
         return AgentProfile(

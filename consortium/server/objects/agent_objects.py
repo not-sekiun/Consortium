@@ -1128,9 +1128,16 @@ class Agent:
             )
 
         # Capabilities run with the services of the profile that owns their agent type.
+        # Imported here: the server services import this module.
+        from consortium.server.server_services import AgentCapabilityServices
+
         running_agent_capability = construct_bound(
             cls=agent_capability,
-            bindings={"_services": self.agent_type.services},
+            bind=lambda capability: {
+                "_services": AgentCapabilityServices.for_agent_capability(
+                    services=self.agent_type.services, agent=self
+                )
+            },
             arguments={"agent": self, "task": task},
         )
         agent_capability_task = asyncio.create_task(

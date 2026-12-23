@@ -42,13 +42,14 @@ from consortium.server.objects.mitre_attack_objects import (
     # MitreAttackTechniqueID,
     resolve_mitre_attack_technique_id,
 )
-from consortium.server.services.agent_file_manager_service import (
-    AgentFileManagerService,
-)
 
 if TYPE_CHECKING:
     from consortium.server.objects.agent_objects import Agent
     from consortium.server.objects.task_objects import Task
+
+    # Used by the quoted services type argument in the class bases, which ruff does
+    # not read.
+    from consortium.server.server_services import AgentCapabilityServices  # noqa: F401
 
 
 class SupportedOS(StrEnum):
@@ -118,7 +119,9 @@ class _BaseAgentCapabilityModel(BaseModel):
     validating_function: Callable[[dict[str, JsonValue]], None] | None
 
 
-class BaseAgentCapability(ExtensionServicesMixin, _AgentCommunicator):
+class BaseAgentCapability(
+    ExtensionServicesMixin["AgentCapabilityServices"], _AgentCommunicator
+):
     """Base class for all agent capabilities that define executable commands.
 
     Subclasses declare capability metadata as class attributes (name, description,
@@ -175,15 +178,6 @@ class BaseAgentCapability(ExtensionServicesMixin, _AgentCommunicator):
         """
         self.environment = SimpleNamespace()
         super().__init__(agent=agent, task=task)
-
-    @property
-    def agent_file_manager_service(self) -> AgentFileManagerService:
-        """This capability's agent's facade over the assets and artifacts services."""
-        return AgentFileManagerService(
-            agent=self.agent,
-            assets_service=self.services.assets_service,
-            artifacts_service=self.services.artifacts_service,
-        )
 
     def __init_subclass__(cls, **kwargs):
         if not hasattr(cls, "name"):

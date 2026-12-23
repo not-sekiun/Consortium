@@ -20,6 +20,7 @@ from consortium.server.exceptions.service_exceptions.agent_generators_service_ex
     AgentGeneratorAlreadyExistsError,
 )
 from consortium.server.services.agent_generators_service import AgentGeneratorsService
+from tests.extension_services_helpers import make_extension_services
 from tests.services_tests.conftest import (
     RecordingEventsService,
     flush_background_tasks,
@@ -167,7 +168,7 @@ def _make_agent_template(
 ) -> BaseAgentTemplate:
     template = template_cls()
     template.agent_type = template.agent_type()
-    template._services = SimpleNamespace(payloads_service=MagicMock())
+    template._services = make_extension_services()
     return template
 
 

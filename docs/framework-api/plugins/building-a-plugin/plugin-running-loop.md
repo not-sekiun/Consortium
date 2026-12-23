@@ -50,8 +50,8 @@ async def on_running(self) -> None:
 
 ## Accessing services
 
-`self.services` is a namespace that exposes every framework service as an attribute.
-The getters below are synchronous:
+`self.services` (`PluginServices`) exposes every framework service as an attribute,
+plus this plugin's `app_service`. The getters below are synchronous:
 
 ```python
 agents = self.services.agents_service.get_all_agents()

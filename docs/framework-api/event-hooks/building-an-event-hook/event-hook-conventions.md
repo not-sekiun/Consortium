@@ -27,7 +27,9 @@ def _format_summary(counts: dict) -> str:
 
 ## Using services
 
-`self.services` exposes every framework service as an attribute, identical to plugins:
+`self.services` (`ExtensionServices`) exposes every framework service as an attribute.
+It has the services every extension object gets, without the extras of other kinds (a
+plugin's `app_service`, for example):
 
 ```python
 # Enrich event data with a live lookup
@@ -57,7 +59,7 @@ await self.services.listeners_service.start_listener_by_listener_id(
 | `self.event_types`            | `frozenset[EventType]` | Events declared in the class body            |
 | `self.subscribed_event_types` | `frozenset[EventType]` | Events subscribed to right now, read-only    |
 | `self.environment`            | `SimpleNamespace`      | Mutable runtime state namespace              |
-| `self.services`               | `SimpleNamespace`      | Framework services namespace                 |
+| `self.services`               | `ExtensionServices`    | Framework services                           |
 | `self.logger`                 | `loguru.Logger`        | Hook-scoped logger                           |
 | `self.root_directory`         | `pathlib.Path`         | Path to this hook's source directory         |
 

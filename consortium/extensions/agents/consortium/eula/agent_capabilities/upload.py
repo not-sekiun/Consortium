@@ -100,7 +100,7 @@ class UploadCapability(BaseAgentCapability):
         source_asset_id = task_launch_message.arguments["source_asset"]
 
         try:
-            asset = self.agent_file_manager_service.get_asset_by_asset_id(
+            asset = self.services.agent_file_manager_service.get_asset_by_asset_id(
                 asset_id=source_asset_id
             )
         except ResourceNotFoundError:
@@ -127,7 +127,7 @@ class UploadCapability(BaseAgentCapability):
         compression_level = self.task_launch_message.arguments["compression_level"]
 
         try:
-            asset = self.agent_file_manager_service.get_asset_by_asset_id(
+            asset = self.services.agent_file_manager_service.get_asset_by_asset_id(
                 asset_id=source_asset_id
             )
         except ResourceNotFoundError:

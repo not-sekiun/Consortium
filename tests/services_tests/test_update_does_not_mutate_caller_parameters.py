@@ -15,6 +15,7 @@ from consortium.framework.listeners import (
 from consortium.framework.options import SingleValueOption
 from consortium.server.services.agent_generators_service import AgentGeneratorsService
 from consortium.server.services.listeners_service import ListenersService
+from tests.extension_services_helpers import make_extension_services
 
 # Both update methods back-fill the parameters the caller left out. They used to write
 # those back into the caller's dict, silently expanding a partial update into the full
@@ -92,6 +93,7 @@ class _ListenerTemplate(BaseListenerTemplate):
 @pytest.mark.anyio
 async def test_updating_a_generator_leaves_the_caller_parameters_alone():
     template = _AgentTemplate()
+    template._services = make_extension_services()
     # The profile loader instantiates the declared type onto the loaded template, which
     # is the shape the generator's to_json() expects.
     template.agent_type = _AgentType()
@@ -118,7 +120,7 @@ async def test_updating_a_generator_leaves_the_caller_parameters_alone():
 @pytest.mark.anyio
 async def test_updating_a_listener_leaves_the_caller_parameters_alone():
     template = _ListenerTemplate()
-    template._services = MagicMock()
+    template._services = make_extension_services()
     template.listener_type = _ListenerType()
     template.listener_type._services = template._services
     listener = template.create_listener(parameters={"host": "127.0.0.1"})

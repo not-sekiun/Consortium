@@ -48,8 +48,7 @@ Every plugin instance has these attributes:
 | `self.status`                | `Status`          | Current lifecycle status, with `.state` for the state string |
 | `self.stop_event`            | `asyncio.Event`   | Set when `stop()` is called                                  |
 | `self.environment`           | `SimpleNamespace` | Mutable runtime state namespace                              |
-| `self.services`              | `SimpleNamespace`       | Framework services namespace                                 |
-| `self.app_service`           | `PluginAppService`      | Server-bound HTTP route/mount registration service           |
+| `self.services`              | `PluginServices`        | Framework services, plus `app_service` (`PluginAppService`): this plugin's HTTP route/mount registration service |
 | `self.logger`                | `loguru.Logger`         | Plugin-scoped logger                                         |
 | `self.root_directory`        | `pathlib.Path`          | Path to this plugin's source directory                       |
 
