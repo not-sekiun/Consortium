@@ -140,32 +140,10 @@ class PluginHttpAuth:
         return Depends(_authorize)
 
 
-class ExtensionAppService:
-    """The extension-facing view of the server's HTTP application.
-
-    Available to extensions as `self.services.app_service`. It exposes no control over
-    the server's HTTP lifecycle: its only use is `for_plugin`, which is how a plugin's
-    `self.app_service` is made.
-    """
-
-    def __init__(self, app_service: AppService) -> None:
-        self._app_service = app_service
-
-    def __str__(self) -> str:
-        return "Extension App Service"
-
-    def __repr__(self) -> str:
-        return "ExtensionAppService()"
-
-    def for_plugin(self, plugin: BasePlugin) -> PluginAppService:
-        """Returns the facade that registers HTTP endpoints owned by `plugin`."""
-        return PluginAppService(plugin=plugin, app_service=self._app_service)
-
-
 class PluginAppService:
     """A plugin's facade for registering HTTP endpoints on the Consortium server.
 
-    Available to a plugin as `self.app_service`. Call `include_router()` or `mount()`
+    Available to a plugin as `self.services.app_service`. Call `include_router()` or `mount()`
     during `on_setup()`; once startup plugins finish loading, the server freezes HTTP
     configuration and rejects further registrations.
 
@@ -183,11 +161,13 @@ class PluginAppService:
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
 
+    # Named by the plugin's class level label, not the plugin itself: the service is
+    # built before the plugin's `__init__` creates the `plugin_id` its str reads.
     def __str__(self) -> str:
-        return f"Plugin App Service ({self._plugin})"
+        return f"Plugin App Service ({self._plugin.label})"
 
     def __repr__(self) -> str:
-        return f"PluginAppService(plugin={self._plugin!r})"
+        return f"PluginAppService(plugin={self._plugin.label!r})"
 
     @property
     def auth(self) -> PluginHttpAuth:

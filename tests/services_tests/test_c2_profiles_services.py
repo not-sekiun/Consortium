@@ -42,6 +42,7 @@ from consortium.server.services.extensions.kinds.listener_profile_kind import (
 )
 from consortium.server.services.listener_profiles_service import ListenerProfilesService
 from consortium.server.services.release_service import ReleaseService
+from tests.extension_services_helpers import make_extension_services
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
 
 pytestmark = pytest.mark.anyio
@@ -81,7 +82,6 @@ def c2(extension_directory):
         consortium_root=extension_directory.parent,
         extensions_directory=extension_directory,
     )
-    extension_services = SimpleNamespace()
     agent_kind = AgentProfileKind()
     listener_kind = ListenerProfileKind()
     registry = ExtensionRegistry()
@@ -100,9 +100,11 @@ def c2(extension_directory):
         listener_profile_kind=listener_kind,
         agent_profile_kind=agent_kind,
     )
-    extension_services.c2_types_service = c2_types
-    # A listener lists its connected agents when serialized; there are none here.
-    extension_services.agents_service = SimpleNamespace(get_all_agents=lambda: [])
+    extension_services = make_extension_services(
+        c2_types_service=c2_types,
+        # A listener lists its connected agents when serialized; there are none here.
+        agents_service=SimpleNamespace(get_all_agents=lambda: []),
+    )
     return SimpleNamespace(
         types=c2_types,
         agents=AgentProfilesService(

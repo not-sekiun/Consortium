@@ -1,4 +1,3 @@
-import functools
 import pathlib
 import types
 import uuid
@@ -31,14 +30,18 @@ from consortium.framework.framework_exceptions.plugins_framework_exceptions impo
 from consortium.server.models.logging_models import LoggerType
 
 if TYPE_CHECKING:
-    from consortium.server.services.plugin_app_service import PluginAppService
+    # Used by the quoted services type argument in the class bases, which ruff does
+    # not read.
+    from consortium.server.server_services import PluginServices  # noqa: F401
 
 
 class _PluginMetadataModel(ExtensionMetadataModel):
     autostart: bool = True
 
 
-class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, RunnableLifeCycle):
+class BasePlugin(
+    ExtensionServicesMixin["PluginServices"], ExtensionMetadata, RunnableLifeCycle
+):
     """Base class for implementing custom server plugins in the Consortium framework.
 
     Plugins run as long-lived background extensions alongside the server, performing
@@ -97,17 +100,6 @@ class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, RunnableLifeCycle):
             system_logger=self.logger,
         )
         super().__init__()
-
-    # Cached so `auth.get_current_user` is the same callable on every access: FastAPI
-    # dedupes dependencies and matches `dependency_overrides` by the callable.
-    @functools.cached_property
-    def app_service(self) -> PluginAppService:
-        """This plugin's facade for registering HTTP routers, mounts, and auth helpers.
-
-        The same facade is returned on every access, so its `auth` dependencies can be
-        used in several places and overridden in `dependency_overrides`.
-        """
-        return self.services.app_service.for_plugin(plugin=self)
 
     def __init_subclass__(cls, **kwargs):
         cls.root_directory = pathlib.Path(

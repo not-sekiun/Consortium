@@ -43,24 +43,9 @@ FRAMEWORK_TO_SERVER_ALLOWLIST: frozenset[tuple[str, str, bool]] = frozenset(
             True,
         ),
         (
-            "framework/agents/base_agent_capability.py",
-            "consortium.server.services.agent_file_manager_service",
-            False,
-        ),
-        (
             "framework/agents/base_agent_generator.py",
             "consortium.server.models.logging_models",
             False,
-        ),
-        (
-            "framework/agents/base_agent_generator.py",
-            "consortium.server.services.agent_templates_payloads_service",
-            False,
-        ),
-        (
-            "framework/agents/base_agent_generator.py",
-            "consortium.server.services.agent_templates_payloads_service",
-            True,
         ),
         (
             "framework/agents/base_agent_generator.py",
@@ -84,11 +69,6 @@ FRAMEWORK_TO_SERVER_ALLOWLIST: frozenset[tuple[str, str, bool]] = frozenset(
         ),
         (
             "framework/listeners/base_listener.py",
-            "consortium.server.services.connected_agents_service",
-            False,
-        ),
-        (
-            "framework/listeners/base_listener.py",
             "consortium.server.utils",
             False,
         ),
@@ -98,8 +78,33 @@ FRAMEWORK_TO_SERVER_ALLOWLIST: frozenset[tuple[str, str, bool]] = frozenset(
             False,
         ),
         (
+            "framework/agents/base_agent_capability.py",
+            "consortium.server.server_services",
+            True,
+        ),
+        (
+            "framework/agents/base_agent_generator.py",
+            "consortium.server.server_services",
+            True,
+        ),
+        (
+            "framework/agents/base_agent_template.py",
+            "consortium.server.server_services",
+            False,
+        ),
+        (
+            "framework/listeners/base_listener.py",
+            "consortium.server.server_services",
+            True,
+        ),
+        (
+            "framework/listeners/base_listener_template.py",
+            "consortium.server.server_services",
+            False,
+        ),
+        (
             "framework/plugins/base_plugin.py",
-            "consortium.server.services.plugin_app_service",
+            "consortium.server.server_services",
             True,
         ),
     }

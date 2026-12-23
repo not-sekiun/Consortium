@@ -47,7 +47,7 @@ class ListenerProfileKind(ExtensionKind[BaseListenerTemplate, ListenerProfile]):
         # class writes here.
         listener_type = construct_bound(
             cls=entry.listener_type,
-            bindings={"_services": entry._services},
+            bind=lambda listener_type: {"_services": entry._services},
             arguments={},
         )
         entry.listener_type = listener_type

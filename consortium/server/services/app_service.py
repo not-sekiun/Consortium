@@ -54,7 +54,7 @@ class AppService:
     """Manages the server's FastAPI application, plugin HTTP registrations, and Uvicorn lifecycle.
 
     Plugins normally interact with this service through the plugin-bound
-    `PluginAppService` facade (`self.app_service`). Registrations made via
+    `PluginAppService` facade (`self.services.app_service`). Registrations made via
     `include_router()` and `mount()` are validated and buffered until `freeze()`
     attaches them to the FastAPI application in registration order.
     """
