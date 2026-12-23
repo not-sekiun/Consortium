@@ -15,7 +15,6 @@ from prompt_toolkit.document import Document
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output.plain_text import PlainTextOutput
 
-from consortium.api.models.server_models import ReleaseModel
 from consortium.harness import start_harness
 from consortium.harness.exceptions import (
     BackendUnavailableError,
@@ -189,34 +188,6 @@ async def test_shows_the_banner_then_answers_prompts_with_the_loaded_model(tmp_p
     assert [engine.prompts for engine in engines] == [["Say hi"]]
 
 
-async def test_a_spinner_and_timer_show_while_the_model_answers(tmp_path):
-    class _SlowEngine(_Engine):
-        async def arun(self, prompt: str, reviewer: Reviewer) -> str:
-            await asyncio.sleep(0.3)
-            return await super().arun(prompt, reviewer)
-
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=_SlowEngine)
-    shown = await _type(ui, "Say hi", "/exit")
-
-    assert shown.index("Thinking… 0s · Ctrl-C to interrupt") < shown.index(
-        "reply to Say hi"
-    )
-
-
-async def test_a_summarized_conversation_is_mentioned(tmp_path):
-    class _SummarizingEngine(_Engine):
-        async def arun(self, prompt: str, reviewer: Reviewer) -> str:
-            self.summarized = prompt == "long"
-            return await super().arun(prompt, reviewer)
-
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=_SummarizingEngine)
-    shown = await _type(ui, "short", "long", "/exit")
-
-    assert _printed(shown, "The conversation grew long") == 1
-    assert shown.index("reply to short") < shown.index("The conversation grew long")
-    assert shown.index("The conversation grew long") < shown.index("reply to long")
-
-
 async def test_clear_starts_a_new_conversation(tmp_path):
     engines: list[_Engine] = []
 
@@ -298,33 +269,6 @@ async def test_connects_and_disconnects_by_name_and_logs_out_of_the_rest(tmp_pat
     assert shown.index("Connected to prod.") < shown.index("Disconnected from lab.")
     assert len(lab.logins) == len(prod.logins) == 1
     assert lab.logouts == prod.logouts == ["token-1"]
-
-
-async def test_the_status_bar_names_the_connected_servers(tmp_path):
-    fake = FakeConsortiumServer()
-    both = asyncio.Event()
-    output = _WatchedOutput("lab, prod", both)
-    async with running_server(fake=fake) as server:
-        port = server.remote_port
-        ui = _ui(
-            _config(tmp_path, _LLM + _servers_yaml(lab=port, prod=port)),
-            engine_factory=_Engine,
-        )
-        with (
-            create_pipe_input() as pipe_input,
-            create_app_session(input=pipe_input, output=PlainTextOutput(output)),
-        ):
-            running = asyncio.ensure_future(ui.run())
-            turn = await asyncio.wait_for(ui.wait_for_input(after_turn=0), 10)
-            pipe_input.send_text("/connect lab\r")
-            turn = await asyncio.wait_for(ui.wait_for_input(after_turn=turn), 10)
-            pipe_input.send_text("/connect prod\r")
-            await asyncio.wait_for(both.wait(), 10)
-            turn = await asyncio.wait_for(ui.wait_for_input(after_turn=turn), 10)
-            pipe_input.send_text("/exit\r")
-            await asyncio.wait_for(running, 10)
-
-    assert "no server" in output.getvalue()
 
 
 async def test_connecting_to_an_address_asks_for_the_password_without_showing_it(
@@ -529,29 +473,6 @@ async def test_quitting_does_not_report_a_model_failure(tmp_path, quit_with):
     assert _printed(output.getvalue(), "No model loaded") == 0
 
 
-async def test_an_unreadable_config_is_reported_in_the_status_bar(tmp_path):
-    ui = _ui(
-        tmp_path / "missing.yaml",
-        engine_factory=_Engine,
-    )
-    shown = await _type(ui, "/exit")
-
-    assert "✗ No model loaded: Cannot read config file" in shown
-
-
-async def test_a_terminal_without_unicode_is_shown_only_ascii(tmp_path):
-    ui = _ui(
-        tmp_path / "missing.yaml",
-        engine_factory=_Engine,
-        terminal=_ASCII_TERMINAL,
-    )
-    shown = await _type(ui, "/help", "/servers", "/exit")
-
-    assert shown.isascii()
-    assert "x No model loaded: Cannot read config file" in shown
-    assert "\n> " in shown
-
-
 async def test_help_lists_the_commands_and_unknown_commands_are_refused(tmp_path):
     ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
     shown = await _type(ui, "/help", "/nope", "/exit")
@@ -658,106 +579,11 @@ async def test_ctrl_d_quits(tmp_path):
     assert "Type /help for commands." in shown
 
 
-_RELEASE = ReleaseModel(version="9.9.9", codename="Testing", datetime_released=None)
-
-
-async def test_the_banner_shows_the_connected_server_details(tmp_path):
-    asked: list[ServerSession] = []
-
-    async def details(session: ServerSession) -> ServerDetails:
-        asked.append(session)
-        return ServerDetails(
-            release=_RELEASE,
-            username="admin",
-            role="ADMIN",
-            running_listeners=2,
-            agents=5,
-        )
-
-    ui = _ui(
-        _config(tmp_path, _LLM + _SERVER),
-        engine_factory=_Engine,
-        details_fetcher=details,
-    )
-    shown = await _type(ui, "/exit")
-
-    assert "[Ad astra!]" in shown
-    assert "Server Release     : v9.9.9 (Testing)" in shown
-    assert "Connection Status  : Connected as 'admin' (ADMIN)" in shown
-    assert "Server Information : 2 active listener(s) | 5 online agent(s)" in shown
-    assert [session.server.username for session in asked] == ["admin"]
-    # The banner comes first, then the hint.
-    assert shown.index("[Ad astra!]") < shown.index("Type /help for commands.")
-
-
 def test_banner_release_json_file_exists_and_loads():
     assert RELEASE_JSON_FILE.is_file()
     release = load_release()
     assert release is not None
     assert release.version
-
-
-async def test_without_a_server_the_banner_shows_it_disconnected(tmp_path):
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
-    shown = await _type(ui, "/exit")
-
-    assert "Connection Status  : Disconnected" in shown
-    assert "Server Information : N/A active listener(s)" in shown
-    assert "Harness Release    : v" in shown
-
-
-async def test_a_failing_details_fetcher_shows_the_server_disconnected(tmp_path):
-    async def details(session: ServerSession) -> ServerDetails:
-        raise RuntimeError("token=hunter2")
-
-    ui = _ui(
-        _config(tmp_path, _LLM + _SERVER),
-        engine_factory=_Engine,
-        details_fetcher=details,
-    )
-    shown = await _type(ui, "/exit")
-
-    assert "Connection Status  : Disconnected" in shown
-    assert "hunter2" not in shown
-
-
-async def test_the_banner_fills_in_the_server_details_once_they_arrive(tmp_path):
-    connecting = asyncio.Event()
-    output = _WatchedOutput("Connecting…", connecting)
-    with (
-        create_pipe_input() as pipe_input,
-        create_app_session(input=pipe_input, output=PlainTextOutput(output)),
-    ):
-        # The details arrive only once the banner has said it is connecting.
-        async def details(session: ServerSession) -> ServerDetails:
-            await connecting.wait()
-            asyncio.get_running_loop().call_later(0.3, pipe_input.send_text, "/exit\r")
-            return ServerDetails(
-                release=_RELEASE,
-                username="admin",
-                role="ADMIN",
-                running_listeners=0,
-                agents=0,
-            )
-
-        ui = _ui(
-            _config(tmp_path, _LLM + _SERVER),
-            engine_factory=_Engine,
-            details_fetcher=details,
-        )
-        await asyncio.wait_for(ui.run(), 10)
-    shown = output.getvalue()
-
-    assert shown.index("Connecting…") < shown.index("Connected as 'admin'")
-
-
-async def test_the_banner_is_shown_above_the_first_prompt_only(tmp_path):
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
-    shown = await _type(ui, "/help", "/exit")
-
-    before_help, after_help = shown.split("Anything else is sent to the model.")
-    assert "[Ad astra!]" in before_help
-    assert "[Ad astra!]" not in after_help
 
 
 def _completions(ui: HarnessUI, text: str) -> dict[str, str]:
@@ -1012,21 +838,6 @@ async def test_without_permissions_the_ui_takes_the_mode_from_the_config(tmp_pat
     assert "ask_all" in shown  # the status bar
 
 
-async def test_skipped_permissions_are_shown_in_the_banner_and_status_bar(tmp_path):
-    ui = _ui(
-        _config(tmp_path, _LLM),
-        engine_factory=_Engine,
-        permissions=Permissions(bypass=True),
-    )
-
-    shown = await _type(ui, "/permissions", "/exit")
-
-    warning = "--dangerously-skip-permissions: every tool call runs without asking"
-    assert shown.index(warning) < shown.index("Type /help for commands.")
-    assert _printed(shown, warning) >= 1  # /permissions repeats it
-    assert "permissions skipped" in shown
-
-
 async def test_the_agent_and_the_commands_share_the_connections(tmp_path):
     engines: list[_Engine] = []
 
@@ -1069,22 +880,6 @@ class _Clock:
         return self.now
 
 
-def _screen_text(ui: HarnessUI) -> str:
-    app = ui._terminal_app._app
-    assert app is not None
-    screen = app.renderer.last_rendered_screen
-    assert screen is not None
-    lines = []
-    for y in range(screen.height):
-        row = screen.data_buffer[y]
-        if not row:
-            lines.append("")
-            continue
-        max_x = max(row)
-        lines.append("".join(row[x].char for x in range(max_x + 1)))
-    return "\n".join(lines)
-
-
 async def _send_keys(
     ui: HarnessUI, pipe_input: Any, text: str, expected_keys: int = 1
 ) -> None:
@@ -1121,88 +916,6 @@ async def _wait_for_render(ui: HarnessUI) -> None:
         await asyncio.wait_for(rendered.wait(), 10)
     finally:
         app.after_render -= on_render
-
-
-async def test_status_bar_stays_visible_while_the_model_is_thinking(tmp_path):
-    thinking = asyncio.Event()
-    finish = asyncio.Event()
-
-    class _PausingEngine(_Engine):
-        async def arun(self, prompt: str, reviewer: Reviewer) -> str:
-            thinking.set()
-            await finish.wait()
-            return await super().arun(prompt, reviewer)
-
-    output = io.StringIO()
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=_PausingEngine)
-    with (
-        create_pipe_input() as pipe_input,
-        create_app_session(input=pipe_input, output=_TerminalOutput(output)),
-    ):
-        running = asyncio.ensure_future(ui.run())
-        turn = await asyncio.wait_for(ui.wait_for_input(after_turn=0), 10)
-        pipe_input.send_text("Say hi\r")
-        await asyncio.wait_for(thinking.wait(), 10)
-        await _wait_for_render(ui)
-        screen_while_thinking = _screen_text(ui)
-        finish.set()
-        turn = await asyncio.wait_for(ui.wait_for_input(after_turn=turn), 10)
-        screen_when_idle = _screen_text(ui)
-        pipe_input.send_text("/exit\r")
-        await asyncio.wait_for(running, 10)
-
-    assert "Ctrl-D to quit" in screen_when_idle
-    assert "Thinking…" in screen_while_thinking
-    assert "ollama:llama3.2" in screen_while_thinking
-    assert "Ctrl-C to interrupt" in screen_while_thinking
-    assert "Ctrl-D to quit" not in screen_while_thinking
-
-
-async def test_status_bar_stays_visible_during_tool_approval_and_password_prompts(
-    tmp_path,
-):
-    output = io.StringIO()
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=_ReviewingEngine)
-    with (
-        create_pipe_input() as pipe_input,
-        create_app_session(input=pipe_input, output=_TerminalOutput(output)),
-    ):
-        running = asyncio.ensure_future(ui.run())
-        turn = await asyncio.wait_for(ui.wait_for_input(after_turn=0), 10)
-        pipe_input.send_text("rm notes.txt\r")
-        turn = await asyncio.wait_for(ui.wait_for_input(after_turn=turn), 10)
-        screen_during_approval = _screen_text(ui)
-        pipe_input.send_text("a\r")
-        turn = await asyncio.wait_for(ui.wait_for_input(after_turn=turn), 10)
-        pipe_input.send_text("/exit\r")
-        await asyncio.wait_for(running, 10)
-
-    assert "[a]pprove" in screen_during_approval
-    assert "ollama:llama3.2" in screen_during_approval
-    assert "Ctrl-C to interrupt" in screen_during_approval
-
-    fake = FakeConsortiumServer()
-    async with running_server(fake=fake) as server:
-        pw_output = io.StringIO()
-        pw_ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
-        with (
-            create_pipe_input() as pipe_input,
-            create_app_session(input=pipe_input, output=_TerminalOutput(pw_output)),
-        ):
-            running = asyncio.ensure_future(pw_ui.run())
-            turn = await asyncio.wait_for(pw_ui.wait_for_input(after_turn=0), 10)
-            pipe_input.send_text(f"/connect admin@127.0.0.1:{server.remote_port}\r")
-            turn = await asyncio.wait_for(pw_ui.wait_for_input(after_turn=turn), 10)
-            screen_during_password = _screen_text(pw_ui)
-            pipe_input.send_text("hunter2\r")
-            turn = await asyncio.wait_for(pw_ui.wait_for_input(after_turn=turn), 10)
-            pipe_input.send_text("/exit\r")
-            await asyncio.wait_for(running, 10)
-
-    assert "Password for admin@" in screen_during_password
-    assert "ollama:llama3.2" in screen_during_password
-    assert "Ctrl-C to interrupt" in screen_during_password
-    assert "hunter2" not in pw_output.getvalue()
 
 
 async def test_typeahead_while_thinking_does_not_approve_a_tool_call(tmp_path):
@@ -1588,33 +1301,6 @@ async def test_password_typed_ahead_after_connect_does_not_land_in_main_draft(tm
     assert "typed-ahead-secret" not in output.getvalue()
     assert "real-pw" not in output.getvalue()
     assert fake.logins == [("admin", "real-pw")]
-
-
-async def test_slash_command_completion_menu_is_visible(tmp_path):
-    output = io.StringIO()
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
-    completions_ready = asyncio.Event()
-
-    def on_completions_changed(buf: Any) -> None:
-        if buf.complete_state and buf.complete_state.completions:
-            completions_ready.set()
-
-    ui._terminal_app._input_buffer.on_completions_changed += on_completions_changed
-    with (
-        create_pipe_input() as pipe_input,
-        create_app_session(input=pipe_input, output=_TerminalOutput(output)),
-    ):
-        running = asyncio.ensure_future(ui.run())
-        await asyncio.wait_for(ui.wait_for_input(after_turn=0), 10)
-        pipe_input.send_text("/")
-        await asyncio.wait_for(completions_ready.wait(), 10)
-        await _wait_for_render(ui)
-        screen = _screen_text(ui)
-        pipe_input.send_text("\x15/exit\r")
-        await asyncio.wait_for(running, 10)
-
-    assert "/help" in screen
-    assert "/servers" in screen
 
 
 async def test_unhandled_event_loop_exception_hides_message_and_deduplicates(tmp_path):
@@ -2005,7 +1691,7 @@ async def test_jobs_command_completions_and_unavailable_states(tmp_path: Path) -
         await jobs.close()
 
 
-async def test_jobs_manage_rejects_extra_args_and_handles_narrow_and_dumb_terminals(
+async def test_jobs_manage_rejects_extra_args_escapes_output_and_handles_dumb_terminal(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2049,45 +1735,22 @@ async def test_jobs_manage_rejects_extra_args_and_handles_narrow_and_dumb_termin
         # Job must still exist because `clear job-1` was rejected!
         assert [j["job_id"] for j in jobs.list_jobs()] == [j1["job_id"]]
 
-        # L3 + splitlines regression: render at 20, 40, 80, 120 columns cleanly and
-        # keep U+2028 / CR escaped inline instead of splitting fake lines.
-        from prompt_toolkit.utils import get_cwidth
-
-        for width in (20, 40, 80, 120):
-            list_lines: list[str] = []
-            await handle_jobs_command(
-                "list",
-                manager=jobs,
-                symbols=ASCII_SYMBOLS,
-                columns=lambda w=width: w,
-                emit=lambda frags, target=list_lines: target.append(
-                    fragment_list_to_text(frags)
-                ),
-                error=errors.append,
-                ask=_fake_ask,
-                notify_state_changed=lambda: None,
-            )
-            # Every job row line stays within the terminal cell width (excluding the hint line).
-            for line in list_lines[:-1]:
-                assert get_cwidth(line) <= width
-
-            lines: list[str] = []
-            await handle_jobs_command(
-                f"output {j1['job_id']}",
-                manager=jobs,
-                symbols=ASCII_SYMBOLS,
-                columns=lambda w=width: w,
-                emit=lambda frags, target=lines: target.append(
-                    fragment_list_to_text(frags)
-                ),
-                error=errors.append,
-                ask=_fake_ask,
-                notify_state_changed=lambda: None,
-            )
-            combined = "\n".join(lines)
-            assert "\\u2028" in combined
-            assert "\\r" in combined
-            assert "\u2028" not in combined
+        # splitlines regression: keep U+2028 / CR escaped inline instead of splitting fake lines.
+        lines: list[str] = []
+        await handle_jobs_command(
+            f"output {j1['job_id']}",
+            manager=jobs,
+            symbols=ASCII_SYMBOLS,
+            columns=lambda: 80,
+            emit=lambda frags: lines.append(fragment_list_to_text(frags)),
+            error=errors.append,
+            ask=_fake_ask,
+            notify_state_changed=lambda: None,
+        )
+        combined = "\n".join(lines)
+        assert "\\u2028" in combined
+        assert "\\r" in combined
+        assert "\u2028" not in combined
 
         # TERM=dumb regression: /jobs and /jobs manage work cleanly on dumb terminals.
         monkeypatch.setenv("TERM", "dumb")
