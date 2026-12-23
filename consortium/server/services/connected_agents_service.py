@@ -11,9 +11,6 @@ from consortium.framework.agents.agent_message_models import (
     TaskLaunchMessageModel,
     TaskOutputMessageModel,
 )
-from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
-    AgentTaskNotFoundError,
-)
 from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
     AgentNotFoundError,
 )
@@ -391,10 +388,10 @@ class ConnectedAgentsService:
         message: str = "",
         data: dict[str, Any] | None = None,
         payload: Payload | bytes | bytearray | None = None,
-    ) -> None:
-        """Submit a result from an agent connected to this listener. This method validates
-        that the task exists and is running, performs an automatic check-in, and
-        submits the result.
+    ) -> bool:
+        """Submit a result from an agent connected to this listener. This method
+        performs an automatic check-in and routes the result into the task's inbox if
+        the task is running.
 
         Give the agent's reported result either as a whole `task_output_message` or as
         individual fields.
@@ -413,17 +410,18 @@ class ConnectedAgentsService:
             data: The result data.
             payload: An optional binary payload associated with the result.
 
+        Returns:
+            `True` if the output message was delivered to a running task, or `False` if
+            it was logged and dropped because the task is not running (for example
+            completed, cancelled, or unknown).
+
         Raises:
             ValueError: Raised if neither `task_output_message` nor both of `task_id`
                 and `success` were given, or if a field is invalid, for example when
                 `data` is not JSON or `payload` is not a supported binary type.
             AgentNotFoundError: Raised if the agent does not exist or is not connected
                 to this listener.
-            AgentTaskNotFoundError: Raised if the task ID does not correspond to a
-                running task for this agent.
         """
-        # Assembled here rather than deeper down so that the running-task check below
-        # sees the same task ID that will be dispatched, whichever way it was supplied.
         if task_output_message is None:
             if task_id is None or success is None:
                 raise ValueError(
@@ -441,12 +439,8 @@ class ConnectedAgentsService:
             )
 
         self._validate_agent_connected_to_listener(agent_id=agent_id)
-        if not self._agents_service.is_task_running(
-            agent_id=agent_id, task_id=task_output_message.task_id
-        ):
-            raise AgentTaskNotFoundError(task_id=str(task_output_message.task_id))
         self._agents_service.check_in_agent_by_agent_id(agent_id=agent_id)
-        await self._agents_service.dispatch_task_output_message(
+        return await self._agents_service.dispatch_task_output_message(
             agent_id=agent_id,
             task_output_message=task_output_message,
         )

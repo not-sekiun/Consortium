@@ -180,14 +180,11 @@ class TaskExecutionService:
             return None
         return execution
 
-    def is_task_running(self, agent: Agent, task_id: str | uuid.UUID) -> bool:
-        return self._find_running(agent=agent, task_id=task_id) is not None
-
     async def dispatch_task_output_message(
         self,
         agent: Agent,
         task_output_message: TaskOutputMessageModel,
-    ) -> None:
+    ) -> bool:
         # Results can arrive late: the task may have finished or been deleted between
         # being tasked and the agent posting its result. That is a benign lifecycle race
         # rather than a caller error, so the result is logged and dropped.
@@ -196,6 +193,7 @@ class TaskExecutionService:
             if execution is None:
                 raise asyncio.QueueShutDown
             await execution.inbox.put(task_message=task_output_message)
+            return True
         except asyncio.QueueShutDown:
             self._logger.warning(
                 "Agent {} sent a task output message for task {}, which it is not "
@@ -203,3 +201,4 @@ class TaskExecutionService:
                 agent,
                 task_output_message.task_id,
             )
+            return False
