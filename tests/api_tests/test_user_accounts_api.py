@@ -498,9 +498,10 @@ async def test_overlong_passwords_are_rejected_and_change_nothing(
 
 
 async def test_a_password_beside_an_invalid_field_is_not_echoed(admin_client, account):
-    # Errors that are not about the password itself can still echo it: a missing field
-    # reports the whole object as its `input`, and a body that is not an object at all
-    # (a list, or the object sent double-encoded as a JSON string) is the `input`.
+    # Pydantic's errors carry the value they rejected, which holds the password even when
+    # the error is not about it: a missing field rejects the whole object, and a body that
+    # is not an object at all (a list, or the object double-encoded as a JSON string) is
+    # rejected whole.
     secret = "SUPER_SECRET_PASSWORD"
     own_password = {"old_password": secret, "new_password": secret}
     requests = [
@@ -518,3 +519,20 @@ async def test_a_password_beside_an_invalid_field_is_not_echoed(admin_client, ac
         response = await admin_client.request(method, path, json=body)
         assert response.status_code == 422, (method, path, response.text)
         assert secret not in response.text, (method, path, response.text)
+
+
+@pytest.mark.parametrize("username", ["NaN", "Infinity", '["\\ud800"]'])
+async def test_a_rejected_value_that_json_cannot_represent_returns_422(
+    admin_client, username
+):
+    # Python reads each of these from a request body but cannot write it to a response.
+    response = await admin_client.post(
+        "/api/user-accounts",
+        content=f'{{"username": {username}, "password": "p", "role_id": "r"}}',
+        headers={"Content-Type": "application/json"},
+    )
+    validate_response(
+        test_response=response,
+        expected_error_code="UNPROCESSABLE_ENTITY_ERROR",
+        expected_status_code=422,
+    )
