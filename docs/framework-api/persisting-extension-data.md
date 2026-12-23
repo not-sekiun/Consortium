@@ -1,14 +1,16 @@
 # Persisting Extension Data
 
-Every extension (listener profiles, agent profiles, plugins and event hooks) has a
-persistent JSON key/value store at `self.services.extension_database_service`, an
-`ExtensionDatabaseService`. The server scopes it to a namespace fixed to the extension's
-[label](framework-api-overview.md#label), so an extension can only read and modify its
-own entries. Stored data persists across server restarts and extension unloads.
+Every extension has a JSON key/value store at `self.services.extension_database_service`, an
+`ExtensionDatabaseService`. Its collection methods operate within the namespace
+defined by the extension's [label](framework-api-overview.md#label).
+
+Entries survive extension unloads. They survive server restarts only when the server
+uses a [persistent database](../server-usage/server-configuration.md#database).
+An in-memory database loses its entries when the server exits.
 
 The objects an extension creates share its namespace, so they all see the same data:
 
-| Extension      | Objects with `self.services.extension_database_service`                                          |
+| Extension      | Objects with `self.services.extension_database_service`                        |
 |----------------|--------------------------------------------------------------------------------|
 | Listener       | The listener template, its listener type and every listener created from it    |
 | Agent          | The agent template, its agent type, every agent generator and build step, and every capability the agent type runs |

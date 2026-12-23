@@ -8,10 +8,12 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx2
 import jwt
 import pytest
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, WebSocket
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import SecretStr, ValidationError
 from starlette.staticfiles import StaticFiles
+from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from consortium.api.models.enums import State, UserPermissions
 from consortium.framework.event_hooks import BaseEventHook
@@ -349,6 +351,47 @@ async def test_mount_auth_does_not_skip_host_or_shutdown_guards(
     async with make_client(app=app_service.get_app()) as client:
         response = await client.get("/ui/hello")
         assert response.status_code == (503 if restriction == "shutdown" else 403)
+
+
+@pytest.mark.parametrize(
+    ("restriction", "allowed_host", "refused_host"),
+    [
+        ({"remote_host_whitelist": ("192.0.2.1",)}, "192.0.2.1", "192.0.2.2"),
+        ({"remote_host_blacklist": ("192.0.2.1",)}, "192.0.2.2", "192.0.2.1"),
+    ],
+    ids=["whitelist", "blacklist"],
+)
+def test_host_lists_apply_to_websockets(
+    server_config, owner, restriction, allowed_host, refused_host
+):
+    app_service = prepared_app_service(
+        server_config=server_config.model_copy(update=restriction)
+    )
+    child = FastAPI()
+    connected = []
+
+    @child.websocket("/ws")
+    async def websocket_endpoint(websocket: WebSocket):
+        connected.append(websocket.client.host)
+        await websocket.accept()
+        await websocket.send_text("hello")
+        await websocket.close()
+
+    app_service.mount(path="/ui", app=child, extension_label=owner.label, auth="public")
+    app_service.freeze()
+    app = app_service.get_app()
+
+    with TestClient(app, client=(allowed_host, 50000)).websocket_connect(
+        "/ui/ws"
+    ) as websocket:
+        assert websocket.receive_text() == "hello"
+    with (
+        pytest.raises(WebSocketDisconnect),
+        TestClient(app, client=(refused_host, 50000)).websocket_connect("/ui/ws"),
+    ):
+        pass
+
+    assert connected == [allowed_host]
 
 
 @pytest.mark.anyio

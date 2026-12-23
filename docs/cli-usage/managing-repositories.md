@@ -17,8 +17,10 @@ open the browser directly on that repository.
 
 !!! warning
     `repo` edits the repository files and SQL metadata directly. A running server does not
-    see the changes in its in-memory index until it restarts. Pass `-s` / `--server-config`
-    if your database URL is defined in a non-default server configuration file.
+    see the changes in its in-memory index until it restarts. Like
+    [`account`](managing-accounts.md#which-database-is-used), `repo` requires a
+    persistent database. `CONSORTIUM_DATABASE_URL` takes precedence over the file
+    selected with `-s` / `--server-config`.
 
 ## Entries
 
@@ -29,6 +31,11 @@ Every file or directory in a repository has one of three statuses:
 | `tracked`   | Recorded in the SQL database and present on disk.                    |
 | `missing`   | Recorded in the SQL database, but its file is gone from disk.        |
 | `untracked` | Present on disk, but not recorded in the SQL database.               |
+
+`repo list` and `repo show` leave missing entries intact. At startup the server
+logs a warning for each missing entry, drops it from the index and attempts to
+delete its SQL record. When restoring a backup, restore both the database and
+the repository directories before starting the server.
 
 Resources are stored on disk under their bare resource ID, with no extension. A resource's
 name, extension included, lives only in its metadata, and is the name it is served,

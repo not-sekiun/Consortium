@@ -51,7 +51,8 @@ package, use `--group harness`.
 ## Configuration
 
 By default, the harness reads its YAML configuration from
-`data/harness/harness_config.yaml`.
+`data/harness/harness_config.yaml`. The example adds two permission rules to the
+shipped configuration, which starts with `rules: []`.
 
 ```yaml title="data/harness/harness_config.yaml"
 llm:
@@ -102,19 +103,20 @@ history:
 
 ### `servers` section (optional)
 
-The Consortium servers the harness can log in to, each under a name you choose. A name is
-one word of letters, digits, `_`, `.` and `-`, starting with a letter or digit. Each
-server has:
+Give each configured server a name starting with an ASCII letter or digit. The
+remaining characters can be ASCII letters, digits, `_`, `.` or `-`. Each server
+entry requires all four fields.
 
 | Field         | Description                                                                            |
 |---------------|----------------------------------------------------------------------------------------|
-| `remote_host` | Consortium server hostname or IP address (defaults match `data/client/client_config.json`). |
+| `remote_host` | Consortium server hostname or IP address. |
 | `remote_port` | Consortium server port (`1`–`65535`).                                                  |
 | `username`    | Account username used to authenticate against the server's REST API.                   |
 | `password`    | Account password (stored in memory as Pydantic `SecretStr` and never echoed in errors). |
 
-The harness connects to the first server at startup and shows it in the banner. It can be
-connected to several at once:
+At startup the harness opens a session for the first configured server. It logs in
+on the first request, which in the interactive UI is normally the banner's request
+for server details. Several sessions can be open at once.
 
 - `/servers` lists them, with the version of each one that is connected.
 - `/connect <name>` connects to one of them. `/connect user@host:port` connects to a
@@ -123,9 +125,9 @@ connected to several at once:
   defaults to 9999.
 - `/disconnect <name>` logs out of one. The server itself keeps running.
 
-The agent can do the same for the servers `/servers` lists, but not for any other address.
-It sees their names, not their passwords. The harness logs out of every server when it
-exits.
+The server tools can connect only to servers listed by `/servers`. They identify
+servers by name and do not return their passwords. On exit the harness attempts
+to log out of every connected server.
 
 | Tool | Description | Risk |
 |------|-------------|------|
@@ -207,7 +209,7 @@ that. The mode then decides whether a call runs, waits for your approval, or is 
 | Field   | Description |
 |---------|-------------|
 | `mode`  | `allow_all`, `ask_risky` or `ask_all`. `--permission-mode` overrides it, and `/permissions` changes it while the harness runs. |
-| `rules` | A list of rules, checked in order before the tools' own classification. The first rule that matches a call sets its risk. |
+| `rules` | The tool checks the call first. If it forbids the call, rules cannot change that. Otherwise the first matching rule sets the risk. With no match, the tool's classification stands. |
 | `audit_log` | The folder for the audit log (see below), relative to the config file's folder unless absolute. Defaults to `logs`; `null` turns the log off. |
 | `max_tool_calls_per_turn` | End a turn that makes more tool calls than this, so a model stuck in a loop stops by itself. Refused and rejected calls count too. Defaults to 50. |
 
@@ -237,7 +239,7 @@ Some limits keep the rules from weakening the checks by accident:
 - No rule can let through a call that its tool classifies as forbidden.
 - A rule that marks calls `safe` never matches when an argument it tests holds a value
   that could chain another shell command (`;`, `&`, `|`, `<`, `>`, a backtick, `(` or
-  a newline). Such a call falls through to the tool's own classification. Arguments
+  a newline). The harness skips that rule and continues checking later rules. Arguments
   the rule does not test are not checked, so a `safe` rule for `run_shell` without
   `when` does make every command safe, apart from those the tool forbids.
 - If a rule fails while matching a call, the call counts as risky, unless a later rule
@@ -250,7 +252,8 @@ Some limits keep the rules from weakening the checks by accident:
     capability's OPSEC level and MITRE technique IDs are shown in the approval prompt and
     audit log. If the server's capability metadata changes after review, or a server
     disconnects/re-authenticates, prior session approvals and stale reviews no longer
-    apply and the call must be reviewed again.
+    apply. If the current policy requires approval, the harness refuses the stale
+    call and a new call needs review.
   - Within one `mitre:` block, setting both `techniques` and `tactics` requires a
     technique record to satisfy both predicates (use separate rules to match either
     `techniques` or `tactics`). On `risk: safe` rules, **every** tagged technique record
@@ -261,19 +264,32 @@ Some limits keep the rules from weakening the checks by accident:
     returns mismatched or unrecognized metadata, or metadata cannot be fetched, `safe`
     rules do not match while `risky` and `forbidden` OPSEC/MITRE rules still enforce
     their risk level.
-- A rule naming a tool that does not exist, or arguments that none of its tools has,
-  stops the harness at startup. A pattern may match no tool, for tools that are not
-  loaded yet.
+- A rule naming an unknown tool prevents the model from loading. A pattern may
+  match no tools yet. If it matches any, at least one must accept all the
+  arguments in `when` together.
 - Nothing in the file can turn off the checks: only the `--dangerously-skip-permissions`
   flag does.
-- An unknown key anywhere in the file is an error, so a misspelt `permissions:` is
-  reported instead of being ignored.
+- Unknown configuration fields, including a misspelt `permissions:`, are errors.
+  The `llm.options` mapping accepts provider-specific keys.
 
-When a call needs approval, the UI shows it with its risk and all of its arguments, and
-asks you to **approve** it, approve it for the rest of the **session**, **edit** its
-arguments (the edit is checked again, and a forbidden edit is refused) or **reject** it
-with a reason for the model. In one-shot mode (`--prompt`) nobody can approve, so such a
-call is rejected.
+#### Reviewing a call
+
+The review prompt shows the tool, its arguments, the risk and the reason for that
+classification. It ignores buffered keystrokes and waits for a brief pause in typing
+before accepting an answer. In one-shot mode (`--prompt`) calls that need approval
+are rejected.
+
+| Choice | Effect |
+|--------|--------|
+| **Approve** | Allow this call once. |
+| **Session** | Remember this exact tool and argument combination for the current harness run. A forbidden call is still refused. |
+| **Edit** | Submit revised arguments as a JSON object. The harness checks them again. A forbidden edit returns you to the review prompt. |
+| **Reject** | Decline the call and optionally give the model a reason. |
+
+Changing permission mode or clearing the conversation leaves session approvals in
+place. For `task_agent`, an approval also depends on the server session and the
+capability metadata reviewed. If a group of calls is awaiting review, cancelling
+partway through discards new session approvals from that group.
 
 #### Audit log
 
@@ -291,10 +307,13 @@ reason. There are two kinds of line:
   `approve_for_session`, `edit` (with `edited_args`) or `reject` (with your `message`).
   A rejected call has no `call` line, since it never runs.
 
-Arguments named like secrets (`password`, `token`, `api_key` and so on) are written as
-`[redacted]`, and text longer than 2,000 characters is cut short. If the folder cannot be
-written, the harness stops at startup. If a call's line cannot be written later, the call is
-refused rather than run without a record.
+The log replaces arguments named like secrets (`password`, `token`, `api_key` and so
+on) and recognized sensitive headers and bearer tokens with `[redacted]`. It checks
+nested arguments too. Text longer than 2,000 characters is truncated. Keep secrets
+out of free text such as rejection messages, which are logged without redaction.
+
+If the log folder is unwritable, the model fails to load. If the harness cannot
+write a call's record later, it refuses the call.
 
 ### `workspace` section (optional)
 
@@ -303,7 +322,7 @@ Gives the agent file tools and a shell. Without this section it has neither.
 | Field | Description |
 |-------|-------------|
 | `root` | The folder the file tools are kept to, relative to the config file's folder unless absolute. Created if missing. The shipped config uses the project's `workspace/` folder. |
-| `command_timeout_seconds` | Stop a shell command that runs for longer than this. Defaults to 120. |
+| `command_timeout_seconds` | Time limit for foreground commands in seconds. Defaults to 120. Background jobs have no time limit. |
 
 | Tool | Description | Risk |
 |------|-------------|------|
@@ -333,20 +352,27 @@ These limits apply to every shell command:
 
 - A few obviously destructive commands, such as deleting a drive or home folder or
   formatting a disk, are forbidden. This catches accidents, not a determined attempt.
-- Foreground commands (`background: false`) are stopped at the timeout, after 20 MB
-  of output, or when you press `Ctrl+C`, together with the processes they started.
-  Background jobs (`background: true`) keep running across turns (up to 10 concurrent
-  jobs, each capped at 20 MB of output) until stopped with `manage_shell_job` or when
-  the harness exits cleanly (on Windows, job objects also terminate them if the harness
-  exits abruptly; on Linux and macOS, abrupt termination such as `SIGKILL`, `SIGTERM`,
-  or `SIGHUP` can leave detached sessions running). Run background programs directly rather than detaching them with
-  `Start-Process` or `&` so the harness can capture output and terminate the full
-  process tree cleanly. On Linux and macOS, a program that starts a session of its own
-  (with `setsid`, for example) is not stopped.
-- It cannot read input, so a command that asks a question does not hang.
+- The harness stops a running command if it detects more than 20 MiB of combined
+  output. Foreground commands also stop at the configured timeout or on `Ctrl+C`.
+- Commands receive no input on standard input.
 - Environment variables whose names look like secrets, such as `OPENAI_API_KEY`, are not
   passed on.
-- Only the start and end of long output reach the model.
+- Long foreground output is shortened to its start and end.
+
+#### Background jobs
+
+Up to 10 jobs can run at once. They continue across turns, including after `/clear`.
+The status bar shows the running count while any jobs are active, then the number of
+finished jobs still available. The harness retains the 20 most recently finished
+jobs and their temporary logs, skipping logs still being read during cleanup.
+
+`/jobs clear` removes finished jobs and their logs. `/jobs stop all` requests that
+all running jobs stop. On a clean exit the harness stops background jobs and cleans
+up temporary logs, including at the end of a one-shot prompt.
+
+On Windows, job objects also terminate the processes if the harness exits abruptly.
+On Linux and macOS, abrupt termination can leave child processes running. Processes
+that start a separate session can also survive a stop request.
 
 ### `history` section (optional)
 
@@ -398,16 +424,19 @@ the harness during startup or shutdown exits with code `130`.
 
 ## Interactive UI and slash commands
 
-When launched without `--prompt`, the harness opens an interactive `prompt_toolkit` UI:
+Without `--prompt`, both standard input and standard output must be terminals.
+The interactive UI keeps the prompt open while the model replies. You can draft the
+next message, but `Enter` cannot submit it until the current turn finishes. During
+slash commands the main prompt is read-only. Passwords and review answers use a
+separate prompt.
 
 - **Startup banner:** displays the Consortium banner over a twinkling starfield alongside
   harness and server details loaded in the background. Once you submit your first line,
   the banner remains in scrollback as last drawn.
 - **Background model loading:** the model initializes in a worker thread while the prompt
   is already responsive. The status bar at the bottom shows loading progress, the active
-  `<provider>:<model>`, or why no model could be loaded, then the connected servers, the
-  permission mode, and any tracked background shell jobs (`N jobs running` or
-  `N jobs done`).
+  `<provider>:<model>`, or why no model could be loaded. It also shows the
+  [background job count](#background-jobs), connected servers and permission mode.
 - **Working indicator:** while the model answers (or a prompt waits for it to finish
   loading), a spinner below the output shows what it is waiting for and how long it has
   taken, for example `⠹ Thinking… 12s · Ctrl-C to interrupt`. It steps aside while a
@@ -421,10 +450,10 @@ When launched without `--prompt`, the harness opens an interactive `prompt_toolk
 | `/servers` | Show the Consortium servers, and which are connected. |
 | `/connect <name>` | Connect to a server: its name, or `user@host:port`. |
 | `/disconnect <name>` | Disconnect from a server. |
-| `/clear`   | Forget the conversation and start a new one.                                             |
+| `/clear`   | Clear conversation history. Connections, session approvals and background jobs remain active. |
 | `/jobs [action]` | List, inspect output from, stop, or interactively manage background shell jobs (`list`, `output <id>`, `stop <id\|all>`, `clear`, `manage`). |
 | `/permissions [mode]` | Show the permission mode, or set it to `allow_all`, `ask_risky` or `ask_all`. |
-| `/exit`    | Quit the harness (`Ctrl+D` also quits).                                                  |
+| `/exit`    | Quit the harness. `Ctrl+D` also quits at an empty, idle prompt. |
 
 ### Replies
 
@@ -432,6 +461,10 @@ The model's replies are rendered as Markdown. In a terminal without Unicode they
 as the model wrote them, and `--prompt` always prints them that way.
 
 ### Terminal adaptation
+
+With `TERM=dumb` the harness uses a plain line prompt. It cancels calls that require
+interactive approval and commands that need a password prompt because it cannot
+safely handle those inputs on this terminal.
 
 Before taking over stdout, the harness detects colour depth, Unicode support, and (on
 256-colour and true-colour terminals) the terminal's own foreground/background palette so
