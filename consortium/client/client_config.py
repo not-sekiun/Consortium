@@ -72,6 +72,9 @@ def load_client_config(
     config = _load_json_config(
         path or CLIENT_CONFIG_JSON_FILE, ClientConfig, "client configuration"
     )
+    # Relative to the project root in the file, but to the working directory in a flag.
+    if config.tls_ca_file is not None:
+        config.tls_ca_file = str(CONSORTIUM_ROOT / config.tls_ca_file)
     if not overrides:
         return config
     try:

@@ -2,5 +2,7 @@
     "username": "admin",
     "password": "admin",
     "remote_host": "127.0.0.1",
-    "remote_port": 9999
+    "remote_port": 9999,
+    "use_tls": false,
+    "tls_ca_file": null
 }

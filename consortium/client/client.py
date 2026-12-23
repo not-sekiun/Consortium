@@ -68,6 +68,8 @@ class Client:
                 password=self._client_config.password,
                 remote_host=self._client_config.remote_host,
                 remote_port=self._client_config.remote_port,
+                use_tls=self._client_config.use_tls,
+                tls_ca_file=self._client_config.tls_ca_file,
             )
         except (BaseClientSessionError, ConsortiumAPIError) as exc:
             print_error(

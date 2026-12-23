@@ -68,6 +68,19 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
         default=None,
         help="Server port to connect to (remote_port).",
     )
+    overrides.add_argument(
+        "--tls",
+        action="store_true",
+        default=None,
+        help="Connect over HTTPS and WSS (use_tls).",
+    )
+    overrides.add_argument(
+        "--tls-ca-file",
+        default=None,
+        metavar="PATH",
+        help="PEM file of the certificates to trust, such as the server's own "
+        "self-signed one (tls_ca_file).",
+    )
 
     client_parser.set_defaults(handler=handle)
 

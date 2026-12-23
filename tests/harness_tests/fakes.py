@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import itertools
 import socket
+import ssl
 import uuid
 from collections.abc import AsyncGenerator, Mapping
 from datetime import UTC, datetime
@@ -18,6 +19,7 @@ from pydantic import Field, SecretStr
 from consortium.harness.config import HarnessConfig, ServerConfig
 from consortium.harness.permissions.policy import Classification, Risk
 from consortium.harness.permissions.tagging import risk
+from tests.tls_helpers import TLS_CERTIFICATE, TLS_KEY
 
 _call_ids = itertools.count(1)
 
@@ -209,12 +211,17 @@ async def running_server(
     sock: socket.socket | None = None,
     username: str = "admin",
     password: str = "hunter2",
+    use_tls: bool = False,
 ) -> AsyncGenerator[ServerConfig]:
     runner = web.AppRunner(fake.build_app())
     await runner.setup()
+    ssl_context = None
+    if use_tls:
+        ssl_context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        ssl_context.load_cert_chain(certfile=TLS_CERTIFICATE, keyfile=TLS_KEY)
     site: web.BaseSite
     if sock is None:
-        site = web.TCPSite(runner, "127.0.0.1", 0)
+        site = web.TCPSite(runner, "127.0.0.1", 0, ssl_context=ssl_context)
     else:
         site = web.SockSite(runner, sock)
     await site.start()
@@ -225,6 +232,8 @@ async def running_server(
             remote_port=bound_port,
             username=username,
             password=SecretStr(password),
+            use_tls=use_tls,
+            tls_ca_file=TLS_CERTIFICATE if use_tls else None,
         )
     finally:
         await runner.cleanup()

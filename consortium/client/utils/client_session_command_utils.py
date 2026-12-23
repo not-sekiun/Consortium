@@ -149,6 +149,7 @@ async def display_client_session_info(
     )
     add_table_row(table, "Remote Host", client_session.remote_host)
     add_table_row(table, "Remote Port", str(client_session.remote_port))
+    add_table_row(table, "TLS", str(client_session.use_tls))
     add_table_row(
         table,
         "Role",

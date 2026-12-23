@@ -60,6 +60,8 @@ def _make_transport(monkeypatch):
         password=config.password,
         remote_host=config.remote_host,
         remote_port=config.remote_port,
+        use_tls=config.use_tls,
+        tls_ca_file=config.tls_ca_file,
     )
     return client_session.rest_api, session, response
 
@@ -86,6 +88,8 @@ def test_stored_passwords_are_masked(password):
         password=config.password,
         remote_host="localhost",
         remote_port=9999,
+        use_tls=False,
+        tls_ca_file=None,
     )
 
     for obj in (rest_api, config, client_session):

@@ -63,6 +63,15 @@ def test_server_fields_are_trimmed_but_the_password_is_kept_as_written(tmp_path)
     assert server.password.get_secret_value() == " pass word "
 
 
+def test_a_relative_ca_file_is_found_from_the_config_folder(tmp_path):
+    text = _servers(
+        "remote_host: h, remote_port: 9999, username: u, password: p, "
+        "use_tls: true, tls_ca_file: ca.pem"
+    )
+    server = load_config(_write(tmp_path, text)).servers["lab"]
+    assert (server.use_tls, server.tls_ca_file) == (True, str(tmp_path / "ca.pem"))
+
+
 def test_the_permissions_block_is_optional(tmp_path):
     permissions = load_config(_write(tmp_path, _LLM)).permissions
     assert (permissions.mode, permissions.rules) == (Mode.ASK_RISKY, [])

@@ -59,6 +59,8 @@ class ClientSessionsService:
         password: SecretStr,
         remote_host: str,
         remote_port: int,
+        use_tls: bool,
+        tls_ca_file: str | None,
     ) -> ClientSession:
         # Importing here to avoid circular imports.
         from consortium.client.client_session import ClientSession
@@ -68,6 +70,8 @@ class ClientSessionsService:
             password=password,
             remote_host=remote_host,
             remote_port=remote_port,
+            use_tls=use_tls,
+            tls_ca_file=tls_ca_file,
         )
         self._logger.debug(
             f"Created client session: {client_session!r}",

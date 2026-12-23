@@ -95,6 +95,7 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
                   session connect -c path/to/client_config.json  # Connect using a custom configuration file.
                   session connect -u username  # Override the username from the default configuration file.
                   session connect -u username -p password -rh server.com -rp 1234  # Connect through manually provided connection details.
+                  session connect -u username -p password -rh server.com -rp 1234 --tls  # Connect to a server that uses TLS.
 
                 Connection flags override values from the configuration file. When all
                 four connection flags are supplied, the default configuration file is
@@ -123,6 +124,19 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
             "--remote-port",
             help="Remote port of the Consortium server to connect to.",
             type=int,
+        )
+        parser_connect.add_argument(
+            "--tls",
+            help="Connect over HTTPS and WSS.",
+            action="store_true",
+        )
+        parser_connect.add_argument(
+            "--tls-ca-file",
+            help=(
+                "PEM file of the certificates to trust, such as the server's own "
+                "self-signed one."
+            ),
+            metavar="PATH",
         )
         parser_connect.add_argument(
             "-u", "--username", help="Username of the account to login as."
@@ -246,12 +260,16 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
         password: SecretStr,
         remote_host: str,
         remote_port: int,
+        use_tls: bool,
+        tls_ca_file: str | None,
     ) -> ClientSession:
         return await client_sessions_service.create_client_session(
             username=username,
             password=password,
             remote_host=remote_host,
             remote_port=remote_port,
+            use_tls=use_tls,
+            tls_ca_file=tls_ca_file,
         )
 
     async def _handle_connect_sub_command(
@@ -293,7 +311,11 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
             return ContinueSignal()
 
         try:
-            client_session = await self._connect(**connection_details)
+            client_session = await self._connect(
+                **connection_details,
+                use_tls=parsed_args.tls or config_data.get("use_tls", False),
+                tls_ca_file=parsed_args.tls_ca_file or config_data.get("tls_ca_file"),
+            )
         except (BaseClientSessionError, ConsortiumAPIError) as exc:
             print_error(
                 f"Failed to login to server at "

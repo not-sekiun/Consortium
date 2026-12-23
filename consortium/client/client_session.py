@@ -23,6 +23,8 @@ class ClientSession:
         password: SecretStr,
         remote_host: str,
         remote_port: int,
+        use_tls: bool,
+        tls_ca_file: str | None,
     ):
         self.client_session_id = uuid.uuid4()
         self.name = ""
@@ -31,6 +33,8 @@ class ClientSession:
         self.password = password
         self.remote_host = remote_host
         self.remote_port = remote_port
+        self.use_tls = use_tls
+        self.tls_ca_file = tls_ca_file
         self.connected = False
         self.datetime_connected = None
 
@@ -42,10 +46,14 @@ class ClientSession:
             password=self.password.get_secret_value(),
             remote_host=self.remote_host,
             remote_port=self.remote_port,
+            use_tls=self.use_tls,
+            tls_ca_file=self.tls_ca_file,
         )
         self.websockets_api = WebsocketsEventsAPI(
             remote_host=self.remote_host,
             remote_port=self.remote_port,
+            use_tls=self.use_tls,
+            tls_ca_file=self.tls_ca_file,
         )
         self.completion_store = CompletionStore(
             rest_api=self.rest_api,
@@ -63,6 +71,8 @@ class ClientSession:
             f"password={self.password!r}, "
             f"remote_host={self.remote_host!r}, "
             f"remote_port={self.remote_port!r}, "
+            f"use_tls={self.use_tls!r}, "
+            f"tls_ca_file={self.tls_ca_file!r}, "
             f"connected={self.connected!r}"
             f")"
         )

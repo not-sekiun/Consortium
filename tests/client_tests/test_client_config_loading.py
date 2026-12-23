@@ -243,6 +243,9 @@ def test_startup_applies_command_line_overrides(startup):
         "10.0.0.5",
         "--port",
         "1234",
+        "--tls",
+        "--tls-ca-file",
+        "ca.pem",
     )
 
     config = startup.client_factory.call_args.kwargs["client_config"]
@@ -251,7 +254,24 @@ def test_startup_applies_command_line_overrides(startup):
         "10.0.0.5",
         1234,
     )
+    assert (config.use_tls, config.tls_ca_file) == (True, "ca.pem")
     assert config.password.get_secret_value() == "alice-secret"
+
+
+def test_a_relative_ca_file_in_the_config_is_found_from_the_project_root(startup):
+    config = json.loads(startup.client_config.read_text(encoding="utf-8"))
+    startup.client_config.write_text(
+        json.dumps(config | {"use_tls": True, "tls_ca_file": "data/client/ca.pem"}),
+        encoding="utf-8",
+    )
+
+    startup.start()
+
+    config = startup.client_factory.call_args.kwargs["client_config"]
+    assert config.use_tls
+    assert config.tls_ca_file == str(
+        start_client_module.CONSORTIUM_ROOT / "data" / "client" / "ca.pem"
+    )
 
 
 def test_client_command_reads_a_bare_password_from_stdin(monkeypatch):

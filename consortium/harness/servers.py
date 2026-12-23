@@ -98,8 +98,10 @@ class Servers:
                 case it is not remembered.
         """
         # The account is in the name because approvals and permission rules go by name,
-        # and one for a server must not carry over to another account on it.
-        name = f"{config.username}@{config.remote_host}:{config.remote_port}"
+        # and one for a server must not carry over to another account on it, nor from
+        # an encrypted connection to an unencrypted one.
+        scheme = "https://" if config.use_tls else ""
+        name = f"{scheme}{config.username}@{config.remote_host}:{config.remote_port}"
         async with self._locks[name]:
             if name in self._sessions:
                 raise ServerRequestError(
@@ -176,13 +178,16 @@ async def _log_in(name: str, session: ServerSession) -> None:
         raise ServerRequestError(f"Could not connect to {name!r}: {exc}") from exc
 
 
-def parse_address(address: str) -> tuple[str, str, int]:
-    """The username, host and port of a `user@host[:port]` address.
+def parse_address(address: str) -> tuple[str, str, int, bool]:
+    """The username, host, port and whether to use TLS of a `[https://]user@host[:port]`
+    address.
 
     Raises:
         ServerRequestError: It is not one, or it has a password in it.
     """
-    usage = "Give the server as user@host:port."
+    usage = "Give the server as user@host:port, or https://user@host:port for TLS."
+    use_tls = address.startswith("https://")
+    address = address.removeprefix("https://")
     try:
         parts = urlsplit(f"//{address}")
         username, host, port = parts.username, parts.hostname, parts.port
@@ -196,4 +201,4 @@ def parse_address(address: str) -> tuple[str, str, int]:
         raise ServerRequestError(usage)
     # An IPv6 address needs its brackets back to go in a URL.
     host = f"[{host}]" if ":" in host else host
-    return username, host, _DEFAULT_PORT if port is None else port
+    return username, host, _DEFAULT_PORT if port is None else port, use_tls
