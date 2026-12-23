@@ -2,9 +2,12 @@ import json
 from http.client import responses
 from typing import TYPE_CHECKING
 
-from fastapi import Request, Response
+from fastapi import Request, Response, status
 from fastapi.responses import JSONResponse
 from loguru import logger
+from starlette.requests import HTTPConnection
+from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.websockets import WebSocketClose
 
 from consortium.api.models.enums import State
 from consortium.framework._core.runnables import RunnableLifeCycle
@@ -115,20 +118,38 @@ async def check_if_request_is_authenticated(request: Request, call_next) -> Resp
 
 # This middleware checks the remote host address against the remote host whitelist or
 # blacklist. If the host is not on the whitelist or is on the blacklist, the server will
-# respond with an empty 403 Forbidden response
-async def check_if_remote_host_is_allowed(request: Request, call_next) -> Response:
-    # Note: an empty whitelist does not mean that no one is on the whitelist, rather it
-    # means that everyone is permitted.
-    server_config = request.app.state.services.server_config_service.server_config
-    if server_config.remote_host_whitelist and (
-        request.client.host not in server_config.remote_host_whitelist
-    ):
-        return Response(status_code=403)
-    if server_config.remote_host_blacklist and (
-        request.client.host in server_config.remote_host_blacklist
-    ):
-        return Response(status_code=403)
-    return await call_next(request)
+# respond with an empty 403 Forbidden response, or refuse the handshake of a websocket.
+#
+# A plain ASGI middleware, unlike the others: `BaseHTTPMiddleware` passes websockets
+# through without calling its dispatch function.
+class RemoteHostMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "lifespan" or self._is_allowed(HTTPConnection(scope)):
+            await self._app(scope, receive, send)
+        elif scope["type"] == "websocket":
+            await WebSocketClose(code=status.WS_1008_POLICY_VIOLATION)(
+                scope, receive, send
+            )
+        else:
+            await Response(status_code=403)(scope, receive, send)
+
+    @staticmethod
+    def _is_allowed(connection: HTTPConnection) -> bool:
+        # Note: an empty whitelist does not mean that no one is on the whitelist, rather
+        # it means that everyone is permitted.
+        server_config = (
+            connection.app.state.services.server_config_service.server_config
+        )
+        host = connection.client.host
+        if (
+            server_config.remote_host_whitelist
+            and host not in server_config.remote_host_whitelist
+        ):
+            return False
+        return host not in server_config.remote_host_blacklist
 
 
 # This middleware logs the requests to and responses from the framework's REST API along

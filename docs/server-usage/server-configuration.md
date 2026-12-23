@@ -31,8 +31,8 @@ should bind to.
 |-------------------------|---------------------------------------------------------------------------------------|---------------|
 | `local_host`            | The local host IP address that the server will bind to.                               | `"0.0.0.0"`   |
 | `local_port`            | The local host port that the server will bind to.                                     | `9999`        |
-| `remote_host_whitelist` | A list of remote IP addresses that are allowed to connect to the server.              | `[]`          |
-| `remote_host_blacklist` | A list of remote IP addresses that are not allowed to connect to the server.          | `[]`          |
+| `remote_host_whitelist` | Remote IP addresses allowed to connect, over HTTP and WebSockets. Empty allows all.   | `[]`          |
+| `remote_host_blacklist` | Remote IP addresses refused a connection, over HTTP and WebSockets.                   | `[]`          |
 | `server_header`         | The value sent in the HTTP header `Server` whenever the server responds to a request. | `null`        |
 | `ssl_keyfile`           | Path to the TLS private key file.                                                     | `null`        |
 | `ssl_certfile`          | Path to the TLS certificate file.                                                     | `null`        |

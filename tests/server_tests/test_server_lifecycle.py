@@ -334,8 +334,8 @@ async def test_a_route_conflict_aborts_startup_before_the_start_event_and_shuts_
 async def test_a_failure_loading_the_extensions_aborts_startup_and_shuts_down(
     server, monkeypatch
 ):
-    # What makes the extensions service raise (a plugin that registered HTTP routes and
-    # then failed to start, for example) is covered with the extensions service. Here it
+    # What makes the extensions service raise (an extensions directory that cannot be
+    # scanned, for example) is covered with the extensions service. Here it
     # is that the error reaches the caller, the start is not announced, and the server
     # still shuts down.
     server, services = server
