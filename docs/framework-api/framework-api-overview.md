@@ -223,22 +223,18 @@ required by `uv` and enforced by the startup dependency syncer).
 
 Third-party extension dependencies are handled in two distinct layers:
 
-1. **Server startup dependency preflight:** Before booting the server, Consortium runs
-   its startup dependency syncer (`consortium/server/server_extension_dependency_syncer.py`),
-   which scans enabled extensions for `pyproject.toml` files, validates their `[project]`
-   metadata (`name` and literal `version`), reconciles `tool.uv.workspace.members` in the
-   root `pyproject.toml`, locks the workspace with `uv`, and runs
-   `uv sync --all-packages --inexact` whenever `uv.lock` changes (restarting the server
-   once new packages are installed). Disabled extensions are skipped and excluded from the
-   workspace. Those of a type the server configuration disables stay in the workspace,
-   but their dependencies are not installed.
-2. **Extension load-time validation:** When the extension loader loads an extension, it
-   reads `[project].dependencies` and verifies that each declared package is already
-   importable in the server's environment and that its installed version satisfies the
-   specifier. The loader itself only validates; it does not install packages. If a
-   dependency is missing or incompatible (for example, if the extension failed startup
-   preflight or was added without syncing), that extension is skipped and the framework
-   logs the reason.
+1. **Server startup.** Consortium validates extension project metadata, updates
+   `tool.uv.workspace.members` in the root `pyproject.toml` and locks the workspace.
+   It checks the installed environment even when `uv.lock` is unchanged. If packages
+   need updating, it runs an inexact sync, verifies the result and restarts the server.
+   Extensions disabled in their manifests are excluded from the workspace. Extensions
+   of a [disabled type](../server-usage/server-configuration.md#disabling-extensions)
+   stay in the workspace but are skipped during installation. Previously installed
+   packages remain in place.
+2. **Extension loading.** The loader checks each entry in `[project].dependencies`
+   against installed package metadata without importing the dependency. If a package
+   is missing or its version fails the requirement, the loader skips the extension
+   and logs the reason.
 
 When developing an extension manually inside the `uv` workspace, you can also manage its
 dependencies ahead of a server restart:
