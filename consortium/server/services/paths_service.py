@@ -7,7 +7,7 @@ from consortium.server.exceptions.service_exceptions.paths_service_exceptions im
     ConsortiumReleaseFileSystemError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.utils import wrap_filesystem_errors
+from consortium.server.utils.filesystem_utils import wrap_filesystem_errors
 
 # Startup needs the default config file paths *before* logging is configured, because
 # the logging configuration is one of those files. Constructing `PathsService` logs

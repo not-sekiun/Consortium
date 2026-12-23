@@ -30,7 +30,10 @@ from consortium.server.objects.repository_objects import (
     RepositoryFile,
 )
 from consortium.server.services.repository_service import RepositoryService
-from consortium.server.utils import rmtree_clearing_readonly, unlink_clearing_readonly
+from consortium.server.utils.filesystem_utils import (
+    rmtree_clearing_readonly,
+    unlink_clearing_readonly,
+)
 
 PROTECTED_NAMES = {".gitkeep"}
 type Resource = RepositoryFile | RepositoryDirectory

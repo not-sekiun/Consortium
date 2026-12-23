@@ -19,8 +19,7 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     ExtensionLabelNotFoundError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.server_dependencies import get_websocket_user
-from consortium.server.utils import get_logged_in_user
+from consortium.server.utils.http_utils import get_logged_in_user, get_websocket_user
 
 if TYPE_CHECKING:
     from consortium.server.server_services import ServerServices

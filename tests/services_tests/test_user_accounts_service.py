@@ -7,7 +7,6 @@ import pytest
 from argon2 import PasswordHasher
 
 from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
-from consortium.server import passwords
 from consortium.server.database.database_models import RoleDBModel
 from consortium.server.database.engine import create_session_factory
 from consortium.server.database.user_accounts_database import UserAccountsDatabase
@@ -31,6 +30,7 @@ from consortium.server.services.events_service import EventsService
 from consortium.server.services.logging_service import LoggingService
 from consortium.server.services.user_accounts_service import UserAccountsService
 from consortium.server.services.users_service import UsersService
+from consortium.server.utils import password_utils
 from tests.database_helpers import create_in_memory_test_engine
 
 pytestmark = pytest.mark.anyio
@@ -681,7 +681,7 @@ async def test_an_unknown_username_still_runs_the_dummy_verify(
     service: UserAccountsService, monkeypatch
 ):
     calls: list[str] = []
-    real_verify_dummy = passwords.verify_dummy
+    real_verify_dummy = password_utils.verify_dummy
 
     async def spy(password: str) -> None:
         calls.append(password)
@@ -703,7 +703,7 @@ async def test_a_password_changed_during_verification_fails_the_login(
     service: UserAccountsService, monkeypatch
 ):
     created = await _operator(service)
-    real_verify = passwords.verify_password
+    real_verify = password_utils.verify_password
 
     async def verify_then_change_password(password_hash: str, password: str) -> bool:
         matched = await real_verify(password_hash, password)
@@ -764,18 +764,18 @@ async def test_login_upgrades_a_hash_made_with_weaker_parameters(
     created = await _operator(service)
     session = users_service.create_user(user_account=created)
     monkeypatch.setattr(
-        passwords,
+        password_utils,
         "_hasher",
         PasswordHasher(time_cost=2, memory_cost=16, parallelism=1),
     )
-    assert passwords.needs_rehash(created.password_hash)
+    assert password_utils.needs_rehash(created.password_hash)
 
     authenticated = await service.authenticate_user_account_credentials(
         username="operator", password="password"
     )
 
     assert authenticated.password_hash != created.password_hash
-    assert not passwords.needs_rehash(authenticated.password_hash)
+    assert not password_utils.needs_rehash(authenticated.password_hash)
     assert await service.password_matches(authenticated, "password")
     assert (
         await service.get_user_account_by_user_account_id(

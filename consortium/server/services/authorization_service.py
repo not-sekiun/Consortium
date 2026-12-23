@@ -18,11 +18,10 @@ from consortium.server.exceptions.service_exceptions.authorization_service_excep
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.role_objects import Role
-from consortium.server.utils import (
-    canonicalize_uuid,
+from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
-    normalize_uuid,
 )
+from consortium.server.utils.uuid_utils import canonicalize_uuid, normalize_uuid
 
 
 class AuthorizationService:

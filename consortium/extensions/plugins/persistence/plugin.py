@@ -6,7 +6,7 @@ from typing import Any
 
 from consortium.api.models.enums import EventType, State
 from consortium.framework.plugins import BasePlugin
-from consortium.server.utils import atomic_write_bytes
+from consortium.server.utils.filesystem_utils import atomic_write_bytes
 
 PERSISTENCE_FILE_NAME = "persistence.json"
 

@@ -7,10 +7,10 @@ from starlette.types import ASGIApp, Lifespan, Receive, Scope, Send
 from consortium.api.models.enums import UserPermissions
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.user_objects import User
-from consortium.server.utils import (
-    get_logged_in_user,
+from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
+from consortium.server.utils.http_utils import get_logged_in_user
 
 if TYPE_CHECKING:
     from consortium.server.services.app_service import AppService

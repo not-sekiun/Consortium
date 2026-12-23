@@ -8,7 +8,9 @@ from loguru import logger
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.payload_objects import Payload
 from consortium.server.services.payloads_service import PayloadsService
-from consortium.server.utils import log_and_propagate_error_on_service_method
+from consortium.server.utils.error_utils import (
+    log_and_propagate_error_on_service_method,
+)
 
 
 class AgentTemplatesPayloadsService:

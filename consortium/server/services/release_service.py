@@ -11,7 +11,8 @@ from consortium.server.exceptions.service_exceptions.release_service_exceptions 
     ReleaseFileSystemError,
 )
 from consortium.server.models.server_models import ReleaseFileModel
-from consortium.server.utils import format_validation_error, wrap_filesystem_errors
+from consortium.server.utils.error_utils import format_validation_error
+from consortium.server.utils.filesystem_utils import wrap_filesystem_errors
 
 
 class ReleaseService:
