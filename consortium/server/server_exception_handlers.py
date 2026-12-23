@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError as FastAPIRequestValidationError
 from fastapi.responses import JSONResponse, Response
 from loguru import logger
+from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from consortium.server.exceptions.api_exceptions.base_api_exception import (
@@ -40,7 +41,10 @@ def _is_secret_key(key: object) -> bool:
 
 
 def _without_secrets(value: Any) -> Any:
-    # Drops every password-named key, at any depth, from a value an error echoes.
+    # Drops every password-named key, at any depth, from a value an error echoes. An
+    # uploaded file cannot be sent back as JSON, so only its filename is echoed.
+    if isinstance(value, UploadFile):
+        return value.filename
     if isinstance(value, Mapping):
         return {
             key: _without_secrets(item)

@@ -139,6 +139,29 @@ async def test_upload_asset_with_malformed_multipart_returns_400_and_is_document
     )
 
 
+@pytest.mark.parametrize("extra_file_fields", [(), ("is_directory",)])
+async def test_upload_asset_with_an_invalid_form_returns_422(
+    admin_client, extra_file_fields
+):
+    """The rejected form holds a file, which the error body names but cannot contain."""
+    response = await admin_client.post(
+        "/api/assets/upload",
+        files={
+            field: ("test.txt", io.BytesIO(b"file content"), "text/plain")
+            for field in ("file", *extra_file_fields)
+        },
+    )
+    validate_response(
+        test_response=response,
+        expected_error_code="UNPROCESSABLE_ENTITY_ERROR",
+        expected_status_code=422,
+    )
+    (error,) = response.json()["error"]["detail"]["validation_errors"]
+    assert error["loc"] == ["body", "is_directory"]
+    assert "test.txt" in response.text
+    assert "file content" not in response.text
+
+
 def _tar_bytes(mode: str, entries: dict[str, bytes]) -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode=mode) as tf:
