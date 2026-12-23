@@ -15,10 +15,14 @@ from consortium.framework._core.runnables import RunnableLifeCycle
 from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     ExtensionConfigurationError,
 )
+from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
+    AppServiceError,
+)
 from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
     ExtensionDependencyError,
     ExtensionDiscoveryFileSystemError,
     ExtensionLoadingError,
+    ExtensionRequiresServerRestartError,
     ExtensionsServiceShuttingDownError,
     ExtensionStillStartingError,
     InternalExtensionError,
@@ -29,6 +33,7 @@ from consortium.server.models.extension_models import (
     ExtensionType,
 )
 from consortium.server.models.logging_models import LoggerType
+from consortium.server.services.app_service import AppService
 from consortium.server.services.extensions.extension_discovery import (
     MANIFEST_FILE_NAME,
     find_extension_manifests,
@@ -89,10 +94,12 @@ class ExtensionsService:
         registry: ExtensionRegistry,
         release_service: ReleaseService,
         paths_service: PathsService,
+        app_service: AppService,
         get_extension_services: Callable[[str], Any],
         extensions_directory: pathlib.Path,
     ) -> None:
         self._extensions_directory = extensions_directory
+        self._app_service = app_service
         self._get_extension_services = get_extension_services
         self._kinds = list(kinds)
         # The position of a kind in `kinds`: the lower, the earlier it loads.
@@ -374,9 +381,7 @@ class ExtensionsService:
         # a caller bound already (a test's fakes) are kept.
         entry = kind.get_entry(loaded)
         if isinstance(entry, ExtensionServicesMixin) and entry._services is None:
-            entry._services = kind.bind_services(
-                entry=entry, services=self._get_extension_services(entry.label)
-            )
+            entry._services = self._get_extension_services(entry.label)
         return await self._register_and_start(kind=kind, loaded=loaded, timeout=timeout)
 
     async def _register_and_start(
@@ -504,8 +509,10 @@ class ExtensionsService:
             ExtensionUnloadInProgressError: If it is already being unloaded.
             ExtensionStillStartingError: If it is a runnable that is still starting
                 after `timeout` seconds and `force` is not set. Nothing is changed.
+            ExtensionRequiresServerRestartError: If it registered HTTP routes or
+                mounts. Nothing is changed.
             ExtensionUnloadingError: Whatever its kind refuses the unload with (a
-                plugin that holds HTTP routes, that does not stop in time, that fails
+                plugin that does not stop in time, that fails
                 to tear down, an event hook still handling an event after `timeout`,
                 ...). The extension stays loaded, and an event hook subscribed.
         """
@@ -514,6 +521,9 @@ class ExtensionsService:
             await self._wait_for_start_before_unload(
                 loaded=loaded, force=force, timeout=timeout
             )
+            # Routes cannot be detached from the running HTTP app.
+            if self._app_service.has_registrations(extension_label=label):
+                raise ExtensionRequiresServerRestartError(label=label)
             await kind.on_unregister(
                 loaded,
                 {"timeout": timeout, "force_unload": force, "logger": self._logger},
@@ -647,9 +657,9 @@ class ExtensionsService:
         and per-extension failures are logged rather than raised, so one bad
         extension does not abort loading the rest. An extension in a dependency cycle is
         skipped with the extensions that depend on it, and one whose dependency failed
-        to register fails to register too. The exception is a failure its kind says
-        must abort startup (`ExtensionKind.aborts_startup`: a plugin with HTTP
-        contributions), which is raised in either stage.
+        to register fails to register too. The exception is a failure to register or
+        start an extension that has registered HTTP routes or mounts, or that failed to
+        register them, which is raised in either stage.
 
         Args:
             directory: The directory to load from. Defaults to the framework extensions
@@ -751,6 +761,22 @@ class ExtensionsService:
             len(discovered.errored) + len(unresolved) + len(ordered) - len(registered),
         )
 
+    # A failure aborts startup when the extension has registered HTTP routes or mounts (a
+    # half-configured app would otherwise be served), or when an `AppServiceError` is
+    # anywhere in the chain of causes and contexts of `exc`, since that is a failure to
+    # register them.
+    def _http_startup_failed(self, label: str, exc: Exception) -> bool:
+        if self._app_service.has_registrations(extension_label=label):
+            return True
+        cause = exc
+        seen = set()
+        while cause is not None and id(cause) not in seen:
+            if isinstance(cause, AppServiceError):
+                return True
+            seen.add(id(cause))
+            cause = cause.__cause__ or cause.__context__
+        return False
+
     def _handle_startup_failure(
         self,
         kind: ExtensionKind,
@@ -758,8 +784,8 @@ class ExtensionsService:
         exc: Exception,
         action: str = "load",
     ) -> None:
-        # Raises when the kind says the failure must abort startup, otherwise logs it.
-        if kind.aborts_startup(loaded, exc):
+        # Raises when the failure must abort startup, otherwise logs it.
+        if self._http_startup_failed(label=loaded.label, exc=exc):
             raise exc
         if is_domain_error(exc):
             self._logger.error("- {}", str(exc))

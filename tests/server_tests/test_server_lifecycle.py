@@ -211,7 +211,7 @@ async def test_routes_are_frozen_before_the_server_start_event(server, monkeypat
     def add_route_on_start(event):
         try:
             services.app_service.include_router(
-                APIRouter(), owner=_ParkedPlugin(), prefix="/late"
+                APIRouter(), extension_label=_ParkedPlugin.label, prefix="/late"
             )
         except AppConfigurationFrozenError as exc:
             errors.append(exc)
@@ -239,7 +239,7 @@ async def test_extensions_load_with_accounts_and_roles_ready_and_routes_still_op
         seen["roles"] = len(await services.authorization_service.get_all_roles())
         # Raises once the routes are frozen.
         services.app_service.include_router(
-            APIRouter(), owner=_ParkedPlugin(), prefix="/early"
+            APIRouter(), extension_label=_ParkedPlugin.label, prefix="/early"
         )
 
     _load_extensions_with(monkeypatch, services, on_load)
@@ -313,7 +313,9 @@ async def test_a_route_conflict_aborts_startup_before_the_start_event_and_shuts_
     async def register_conflicting_routes():
         router = APIRouter()
         router.add_api_route("/hello", lambda: None)
-        services.app_service.include_router(router, owner=_ParkedPlugin(), prefix="/ui")
+        services.app_service.include_router(
+            router, extension_label=_ParkedPlugin.label, prefix="/ui"
+        )
         # A route added straight onto the app after the plugin registered is only
         # caught when the routes are frozen.
         services.app_service.get_app().add_api_route("/ui/hello", lambda: None)

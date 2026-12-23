@@ -25,7 +25,6 @@ from consortium.server.services.extensions.kinds.listener_profile_kind import (
     ListenerProfileKind,
 )
 from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
-from tests.services_tests.conftest import make_app_service
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
 
 _EXTENSION_CASES = [
@@ -91,9 +90,7 @@ def _make_loader(kind_class, tmp_path):
     release_service = MagicMock()
     release_service.release.version = "0.1.0"
     if kind_class is PluginKind:
-        kind = PluginKind(
-            app_service=make_app_service(),
-        )
+        kind = PluginKind()
     elif kind_class is EventHookKind:
         kind = EventHookKind(events_service=MagicMock())
     else:

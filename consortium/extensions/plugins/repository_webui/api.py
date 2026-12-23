@@ -43,7 +43,7 @@ from consortium.server.exceptions.service_exceptions.repository_service_exceptio
 )
 from consortium.server.objects.user_objects import User
 from consortium.server.server_services import ExtensionServices
-from consortium.server.services.plugin_app_service import PluginHttpAuth
+from consortium.server.services.extension_app_service import ExtensionHttpAuth
 
 RepositoryKind = Literal["assets", "artifacts", "payloads"]
 
@@ -252,7 +252,7 @@ def _deduplicate_name(name: str, used_names: set[str], *, is_directory: bool) ->
         index += 1
 
 
-def build_api_app(services: ExtensionServices, auth: PluginHttpAuth) -> FastAPI:
+def build_api_app(services: ExtensionServices, auth: ExtensionHttpAuth) -> FastAPI:
     """Construct the authenticated FastAPI sub-application for the Repository Web UI."""
     app = FastAPI(
         title="Consortium Repository Web UI API",

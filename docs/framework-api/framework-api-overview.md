@@ -304,9 +304,10 @@ order, then loads them in two stages:
    registered, and so do the extensions that depend on it.
 
 An extension that cannot be discovered, resolved or registered is logged and skipped,
-together with what depends on it; the others still load. One exception: a plugin that
-fails after registering HTTP routes, or fails to register them, aborts the server's
-startup, since the server would otherwise serve a half-configured app.
+together with what depends on it; the others still load. One exception: an
+extension whose setup or start fails after it registered HTTP routes, or because it could
+not register them, aborts the server's startup, since the server would otherwise serve a
+half-configured app.
 
 At shutdown the server first emits `STOP_SERVER` and stops the running listeners and
 agent generators, then shuts the extensions down:

@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 
 import packaging.requirements as requirements
 import pytest
+from fastapi import APIRouter, FastAPI
 from loguru import logger
 
 from consortium.api.models.enums import State
@@ -14,6 +15,7 @@ from consortium.server.exceptions.service_exceptions.app_service_exceptions impo
     AppServiceError,
 )
 from consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions import (
+    EventHookSetupError,
     EventHookTeardownError,
 )
 from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
@@ -25,6 +27,7 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     ExtensionDiscoveryFileSystemError,
     ExtensionHasDependentsError,
     ExtensionLabelNotFoundError,
+    ExtensionRequiresServerRestartError,
     ExtensionsServiceShuttingDownError,
     ExtensionStillStartingError,
     ExtensionSymbolNotFoundError,
@@ -39,6 +42,7 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
     PluginTeardownError,
 )
 from consortium.server.services.events_service import EventsService
+from consortium.server.services.extension_app_service import ExtensionAppService
 from consortium.server.services.extensions import extensions_service
 from consortium.server.services.extensions.extension_load_order import (
     resolve_extension_load_order,
@@ -94,7 +98,7 @@ def env(extension_directory):
     app_service = make_app_service()
     events_service = EventsService()
     kinds = SimpleNamespace(
-        plugin=PluginKind(app_service=app_service),
+        plugin=PluginKind(),
         event_hook=EventHookKind(events_service=events_service),
         listener=ListenerProfileKind(),
         agent=AgentProfileKind(),
@@ -110,8 +114,15 @@ def env(extension_directory):
         paths_service=make_mock_paths_service(
             consortium_root=extension_directory.parent
         ),
+        app_service=app_service,
         get_extension_services=lambda extension_label: make_extension_services(
-            events_service=events_service
+            events_service=events_service,
+            extension_app_service=ExtensionAppService(
+                extension_label=extension_label,
+                app_service=app_service,
+                users_service=MagicMock(),
+                authorization_service=MagicMock(),
+            ),
         ),
         extensions_directory=extension_directory,
     )
@@ -886,16 +897,15 @@ async def test_an_extension_whose_dependency_failed_to_set_up_is_not_loaded(env)
 # --- Failures that abort startup ---
 
 
-def _http_owner(env, monkeypatch):
-    monkeypatch.setattr(env.app, "has_registered_owner", lambda plugin_id: True)
+def _register_routes(env, label):
+    env.app.attach_app(app=FastAPI())
+    env.app.include_router(APIRouter(), extension_label=label, prefix="/fake")
 
 
-async def test_a_plugin_with_an_http_owner_that_fails_to_set_up_aborts_startup(
-    env, monkeypatch
-):
+async def test_an_extension_with_http_routes_that_fails_to_set_up_aborts_startup(env):
     write(env, "plugin", "plugin", "fake.plugin")
     recorder.failures[("setup", "fake.plugin")] = RuntimeError("boom")
-    _http_owner(env, monkeypatch)
+    _register_routes(env, label="fake.plugin")
 
     with pytest.raises(PluginSetupError):
         await env.service.load_framework_extensions()
@@ -904,18 +914,61 @@ async def test_a_plugin_with_an_http_owner_that_fails_to_set_up_aborts_startup(
     assert registry_is_idle(env)
 
 
-async def test_a_plugin_with_an_http_owner_that_fails_to_start_aborts_startup(
-    env, monkeypatch
-):
+async def test_an_extension_with_http_routes_that_fails_to_start_aborts_startup(env):
     write(env, "plugin", "plugin", "fake.plugin", autostart=True)
     recorder.failures[("start", "fake.plugin")] = RuntimeError("boom")
-    _http_owner(env, monkeypatch)
+    _register_routes(env, label="fake.plugin")
 
     with pytest.raises(Exception, match="boom"):
         await env.service.load_framework_extensions()
 
     # It is registered, as any plugin that fails to start is.
     assert labels(env) == ["fake.plugin"]
+
+
+async def test_an_event_hook_with_http_routes_that_fails_to_set_up_aborts_startup(env):
+    write(env, "hook", "event-hook", "fake.hook")
+    recorder.failures[("setup", "fake.hook")] = RuntimeError("boom")
+    _register_routes(env, label="fake.hook")
+
+    with pytest.raises(EventHookSetupError):
+        await env.service.load_framework_extensions()
+
+
+# A template has no setup hook, so its `__init__` is where it registers.
+async def test_a_template_can_register_http_routes_in_its_init(env):
+    directory = write(env, "listener", "listener", "fake.listener")
+    with (directory / "listener_template.py").open("a", encoding="utf-8") as file:
+        file.write(
+            "\n    def __init__(self):\n"
+            "        super().__init__()\n"
+            "        self.services.extension_app_service.mount(\n"
+            '            path="/fake", app=lambda scope, receive, send: None\n'
+            "        )\n"
+        )
+    env.app.attach_app(app=FastAPI())
+
+    await env.service.load_framework_extensions()
+
+    assert labels(env) == ["fake.listener"]
+    assert env.app.get_extension_label_for_path(path="/fake/page") == "fake.listener"
+
+
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize("kind", ["plugin", "event-hook", "listener", "agent"])
+async def test_an_extension_of_any_kind_with_http_routes_cannot_be_unloaded(
+    env, kind, force
+):
+    write(env, "extension", kind, "fake.extension")
+    await env.service.load_framework_extensions()
+    _register_routes(env, label="fake.extension")
+
+    with pytest.raises(ExtensionRequiresServerRestartError):
+        await env.service.unload_extension(label="fake.extension", force=force)
+
+    assert labels(env) == ["fake.extension"]
+    assert recorder.labels_of("teardown") == []
+    assert registry_is_idle(env)
 
 
 async def test_a_failure_caused_by_the_app_service_aborts_startup(env):
@@ -1089,7 +1142,7 @@ async def test_reads_cover_every_kind_in_load_order(env):
     assert [e.label for e in env.service.get_dependents(LISTENER)] == [AGENT]
     assert env.service.get_dependents(HOOK) == []
     with pytest.raises(ValueError, match="not one of this service's"):
-        env.service.get_extensions(PluginKind(app_service=MagicMock()))
+        env.service.get_extensions(PluginKind())
     await env.service.shutdown_framework_extensions()
 
 

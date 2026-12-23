@@ -12,7 +12,7 @@ from mcp.types import ToolAnnotations
 from starlette.types import Receive, Scope, Send
 
 from consortium.framework.plugins import BasePlugin
-from consortium.server.services.plugin_app_service import PluginAppService
+from consortium.server.services.extension_app_service import ExtensionAppService
 
 
 async def _forward_authorization(request: httpx2.Request) -> None:
@@ -31,7 +31,7 @@ def _annotate_tool(route: HTTPRoute, component: FastMCPComponent) -> None:
 
 
 class _DeferredMCPApp:
-    def __init__(self, app_service: PluginAppService) -> None:
+    def __init__(self, app_service: ExtensionAppService) -> None:
         self.app_service = app_service
 
     async def _dispatch_api(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -100,8 +100,8 @@ class Plugin(BasePlugin):
     autostart = True
 
     async def on_setup(self) -> None:
-        app = _DeferredMCPApp(app_service=self.services.plugin_app_service)
-        self.services.plugin_app_service.mount(
+        app = _DeferredMCPApp(app_service=self.services.extension_app_service)
+        self.services.extension_app_service.mount(
             path="/mcp", app=app, auth="required", lifespan=app.lifespan
         )
 
