@@ -8,15 +8,13 @@ if TYPE_CHECKING:
 
 
 class ExtensionDatabaseService:
-    """An extension's view of the server's persistent extension store.
+    """An extension's view of the server's extension store.
 
-    Available to every extension as `self.services.extension_database_service`. Data is JSON and is
-    organised into named collections of key/value entries, similar to an IndexedDB
-    object store. Everything is scoped to a namespace the server fixes to the
-    extension's label, so an extension can neither read nor modify another extension's
-    data. The objects an extension creates (listeners, agent generators and their build
-    steps, agent capabilities) share its namespace. Data persists across server
-    restarts and extension unloads.
+    Available to every extension as `self.services.extension_database_service`. Data
+    is JSON and is organised into named collections of key/value entries. Collection
+    methods are scoped to the extension's label. All objects created from the same
+    extension share that namespace. Entries survive extension unloads and, with a
+    persistent database, server restarts.
 
     Raises (from any method):
         ExtensionStoreInvalidIdentifierError: If a collection name or key is empty or

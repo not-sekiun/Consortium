@@ -56,7 +56,7 @@ custom ones.
   same server to share agent sessions, with RBAC permissions controlled via user roles.
 - **External and native extensibility**: Automate externally through the **REST API**,
   **WebSocket events API**, or **`consortium.api` Python client**, or write **plugins**
-  and **event hooks** that interact directly with the server's internal services.
+  and **event hooks** that use the [services exposed to extensions](https://not-sekiun.github.io/Consortium/reference/services/services-overview/).
 - **Language-agnostic modular listener-agent design**: Ships with built-in listeners and
   agents while supporting custom agents in any language and custom listeners natively in
   Python or over the REST API.

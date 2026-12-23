@@ -200,5 +200,5 @@ active build step before transitioning to `CANCELLED` and running `on_cancelled(
 | `self.stop_event`                  | `asyncio.Event`     | Set when `stop()` is called                            |
 | `self.status`                      | `Status`            | Lifecycle status                                       |
 | `self.logger`                      | `loguru.Logger`     | Generator-scoped logger                                |
-| `self.services`                    | `AgentGeneratorServices` | All framework services, plus `agent_templates_payloads_service` (`AgentTemplatesPayloadsService`): storage for this generator's template's payloads |
+| `self.services`                    | `AgentGeneratorServices` | [Shared extension services](../../../reference/services/services-overview.md) plus `agent_templates_payloads_service` (`AgentTemplatesPayloadsService`) for this template |
 | `self.creating_agent_template`     | `BaseAgentTemplate` | Template bound to this instance by `create_agent_generator()` |

@@ -28,13 +28,14 @@ most users unless you specifically need **[Docker containerization](#docker-inst
   self-contained stack with PostgreSQL and a Docker-in-Docker agent builder. Writing
   extensions works with either a local or Docker install.
 
-Local installs (automatic and manual) and Docker installs both read configuration files
-from the same `data/` directory, but their account databases are separate by default. A
-local install uses the persistent SQLite database at `data/server/consortium.db`
-configured in `data/server/server_config.json` (unless configured to use PostgreSQL),
-while Docker Compose overrides `CONSORTIUM_DATABASE_URL` to connect to the `postgres`
-sidecar, whose data lives in the `postgres-data` volume. To share accounts between
-installs, point both at the same database.
+Local and Docker installs in the same checkout share configuration and repository
+files under `data/`. By default they use separate databases. A local install uses
+SQLite at `data/server/consortium.db`. Docker Compose sets `CONSORTIUM_DATABASE_URL`
+to use the `postgres` service, whose data lives in the `postgres-data` volume.
+
+The database holds accounts, roles, extension data and repository metadata. A file
+tracked in one database can appear [untracked](../cli-usage/managing-repositories.md#entries)
+in the other. Check which database you are using before deleting untracked files.
 
 ## Automatic install (Recommended)
 
