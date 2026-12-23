@@ -25,16 +25,18 @@ from consortium.server.exceptions.service_exceptions.websocket_tickets_service_e
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.user_objects import User
 from consortium.server.server_services import ServerServices
-from consortium.server.utils import (
-    MAX_EVENT_LOG_LIMIT,
-    clamp_event_log_limit,
-    get_logged_in_user,
-)
+from consortium.server.utils import get_logged_in_user
 
 # The name of the query parameter a websocket handshake presents its ticket in. A query
 # parameter is the only place a browser can put a credential on a handshake: it can set
 # neither request headers nor a body there.
 WEBSOCKET_TICKET_QUERY_PARAMETER = "ticket"
+
+# Hard server-side ceiling on how many event log entries a single request may return.
+# Event logs are held in memory, so this bounds response size and memory use regardless
+# of what a client asks for. Requests above this value are capped to it rather than
+# rejected, so callers that pass a large number to mean "everything" still succeed.
+_MAX_EVENT_LOG_LIMIT = 1000
 
 _oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/login", auto_error=False)
 
@@ -69,7 +71,7 @@ def get_event_log_pagination(
             gt=0,
             description=(
                 "Maximum number of event log entries to return. Values above "
-                f"{MAX_EVENT_LOG_LIMIT} are capped to {MAX_EVENT_LOG_LIMIT}."
+                f"{_MAX_EVENT_LOG_LIMIT} are capped to {_MAX_EVENT_LOG_LIMIT}."
             ),
         ),
     ] = 10,
@@ -84,7 +86,7 @@ def get_event_log_pagination(
     ] = None,
 ) -> EventLogPaginationParams:
     return EventLogPaginationParams(
-        limit=clamp_event_log_limit(limit=limit),
+        limit=min(limit, _MAX_EVENT_LOG_LIMIT),
         offset=offset,
     )
 
