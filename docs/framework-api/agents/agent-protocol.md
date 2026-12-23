@@ -119,7 +119,7 @@ configured delay and poll again.
 Returned when the next pending message has no binary payload (`payload is None`). The
 body is a single JSON object serialized via `to_json()`:
 
-- **Task launch (`TaskLaunchMessageModel`)** — starts a new task:
+- **Task launch (`TaskLaunchMessageModel`)**: starts a new task:
 
   ```json
   {
@@ -130,7 +130,7 @@ body is a single JSON object serialized via `to_json()`:
   }
   ```
 
-- **Task input (`TaskInputMessageModel`)** — delivers follow-up input to an already
+- **Task input (`TaskInputMessageModel`)**: delivers follow-up input to an already
   running multi-message task (note there is no `command` or `arguments` field):
 
   ```json

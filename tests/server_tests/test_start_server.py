@@ -105,6 +105,10 @@ def test_start_server_passes_command_line_overrides(monkeypatch, tmp_path):
             "--ssl-certfile",
             "cert.pem",
             "-db",
+            "--disable-extensions",
+            "plugin",
+            "--disable-extensions",
+            "event-hook",
         ]
     )
     load_server = Mock(side_effect=ServerConfigLoadError(message="stop here"))
@@ -121,6 +125,7 @@ def test_start_server_passes_command_line_overrides(monkeypatch, tmp_path):
         "ssl_keyfile": str(tmp_path.resolve() / "key.pem"),
         "ssl_certfile": str(tmp_path.resolve() / "cert.pem"),
         "database": "sqlite+aiosqlite:///:memory:",
+        "disabled_extension_types": ["plugin", "event-hook"],
     }
     assert _server_arguments(["--database", "postgresql+asyncpg://db"]).database == (
         "postgresql+asyncpg://db"
@@ -164,6 +169,59 @@ def test_start_server_passes_in_memory_admin_options(
     assert any("only apply to an in-memory database" in w for w in warnings) is warns
 
 
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [
+        ([], {"plugin"}),
+        # The flag replaces the field, as the other overrides do.
+        (["--disable-extensions", "agent"], {"agent"}),
+        (
+            ["--disable-extensions", "all"],
+            {"plugin", "event-hook", "listener", "agent"},
+        ),
+    ],
+)
+def test_the_dependency_sync_skips_the_disabled_extension_types(
+    monkeypatch, tmp_path, flags, expected
+):
+    path = tmp_path / "server.json"
+    path.write_text(
+        '{"local_host": "127.0.0.1", "disabled_extension_types": ["plugin"]}',
+        encoding="utf-8",
+    )
+    sync = AsyncMock()
+    monkeypatch.setattr(start_server.server_extension_dependency_syncer, "main", sync)
+
+    start_server.sync_extension_dependencies(
+        arguments=_server_arguments(argv=["-s", str(path), *flags])
+    )
+
+    sync.assert_awaited_once()
+    assert set(sync.await_args.kwargs["disabled_types"]) == expected
+
+
+def test_the_server_command_refuses_an_unknown_extension_type(capsys):
+    with pytest.raises(SystemExit):
+        _server_arguments(argv=["--disable-extensions", "plugins"])
+    assert "invalid choice: 'plugins'" in capsys.readouterr().err
+
+
+def test_an_invalid_server_config_stops_startup_before_the_dependency_sync(
+    monkeypatch, tmp_path, capsys
+):
+    sync = AsyncMock()
+    monkeypatch.setattr(start_server.server_extension_dependency_syncer, "main", sync)
+
+    with pytest.raises(SystemExit) as exited:
+        start_server.sync_extension_dependencies(
+            arguments=_server_arguments(argv=["-s", str(tmp_path / "missing.json")])
+        )
+
+    assert exited.value.code == 1
+    assert "does not exist" in capsys.readouterr().out
+    sync.assert_not_called()
+
+
 @pytest.mark.parametrize("reload", [False, True])
 def test_server_command_reads_a_bare_admin_password_from_stdin(reload, monkeypatch):
     from consortium.cli.main import run
@@ -172,7 +230,9 @@ def test_server_command_reads_a_bare_admin_password_from_stdin(reload, monkeypat
     # The sync can restart the server with the same arguments, so it has to run
     # before the password is read from standard input.
     stdin_positions_at_sync = []
-    sync = Mock(side_effect=lambda: stdin_positions_at_sync.append(stdin.tell()))
+    sync = Mock(
+        side_effect=lambda arguments: stdin_positions_at_sync.append(stdin.tell())
+    )
     started = Mock()
     monkeypatch.setattr(start_server, "sync_extension_dependencies", sync)
     monkeypatch.setattr(start_server, "main", started)

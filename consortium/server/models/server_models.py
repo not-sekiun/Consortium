@@ -1,9 +1,11 @@
 from collections.abc import Sequence
 from datetime import datetime
+from typing import Any, get_args
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from consortium.server.models.config_path_types import ProjectFilePath
+from consortium.server.models.extension_models import ExtensionType
 
 
 class ServerConfigModel(BaseModel):
@@ -20,10 +22,28 @@ class ServerConfigModel(BaseModel):
     # SQLAlchemy async connection string. When None (or when setup fails), falls back
     # to an in-memory aiosqlite database.
     database: str | None = None
+    # Extensions of these types are not loaded at startup, whatever their manifests say.
+    # "all", in place of the list or in it, stands for every type.
+    disabled_extension_types: Sequence[ExtensionType] = ()
 
-    @field_validator("remote_host_whitelist", "remote_host_blacklist", mode="after")
+    @field_validator("disabled_extension_types", mode="before")
     @classmethod
-    def _freeze_host_sequences(cls, value: Sequence[str]) -> tuple[str, ...]:
+    def _expand_all_extension_types(cls, value: Any) -> Any:
+        if value == "all" or (isinstance(value, list) and "all" in value):
+            # The other items stay, so a misspelt one is still reported.
+            others = [] if value == "all" else [item for item in value if item != "all"]
+            every_type = get_args(ExtensionType)
+            return [*every_type, *(item for item in others if item not in every_type)]
+        return value
+
+    @field_validator(
+        "remote_host_whitelist",
+        "remote_host_blacklist",
+        "disabled_extension_types",
+        mode="after",
+    )
+    @classmethod
+    def _freeze_sequences(cls, value: Sequence[str]) -> tuple[str, ...]:
         return tuple(value)
 
 

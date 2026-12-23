@@ -19,7 +19,8 @@ class AgentTemplatesPayloadsService:
     ) -> None:
         # Not an isolation boundary: the bound template is stamped onto payloads this
         # facade creates, but reads and deletes resolve by ID across every template.
-        # Ownership is attribution only, per the authorization model in AGENTS.md.
+        # Authorization is flat role-based across peer operators with no per-resource
+        # ownership checks; ownership metadata is recorded for attribution only.
         self._payloads_service = payloads_service
         self._agent_template_id = agent_template_id
         self._logger = logger.bind(

@@ -1,7 +1,7 @@
 # Installation
 
-Consortium can be installed locally on the host—either **automatically** with the
-platform install script or **manually**—or run in **Docker**.
+Consortium can be installed locally on the host (either **automatically** with the
+platform install script or **manually**) or run in **Docker**.
 
 The **[automatic install](#automatic-install-recommended)** is the recommended path for
 most users unless you specifically need **[Docker containerization](#docker-install)**.
@@ -23,7 +23,7 @@ most users unless you specifically need **[Docker containerization](#docker-inst
 - **[Manual install](#manual-install)** produces the same local host installation if your
   platform is not supported by the install scripts (such as a non-Debian Linux
   distribution) or you prefer to install prerequisites and configure everything by hand.
-- **[Docker install](#docker-install)** is the right fit when you need containerization—for
+- **[Docker install](#docker-install)** is the right fit when you need containerization, for
   example, running a server without provisioning Python on the host, or wanting a
   self-contained stack with PostgreSQL and a Docker-in-Docker agent builder. Writing
   extensions works with either a local or Docker install.
@@ -205,7 +205,7 @@ configuring the server and client see
 
 ## Docker install
 
-Use the Docker install when you need containerization—for example, running the server
+Use the Docker install when you need containerization, for example running the server
 without provisioning Python or `uv` on the host.
 
 ### Prerequisites

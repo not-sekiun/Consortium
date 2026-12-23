@@ -9,6 +9,7 @@ import shutil
 import signal
 import subprocess
 import sys
+from collections.abc import Collection
 from typing import NoReturn
 
 import tomlkit
@@ -18,7 +19,10 @@ from rich.panel import Panel
 from rich.text import Text
 from tomlkit.exceptions import ParseError
 
-from consortium.server.models.extension_models import ExtensionManifestModel
+from consortium.server.models.extension_models import (
+    ExtensionManifestModel,
+    ExtensionType,
+)
 from consortium.server.services.extensions.extension_discovery import (
     find_extension_manifests,
 )
@@ -40,6 +44,9 @@ _ATTRIBUTABLE_UV_ERROR_MARKERS = (
 )
 
 _MAX_FAILURE_DETAIL_CHARS = 1200
+
+# The `[project]` name in the root pyproject.toml.
+_ROOT_PROJECT_NAME = "consortium"
 
 
 class _ExtensionDependencySyncResult(enum.Enum):
@@ -137,7 +144,7 @@ def _load_extension_manifest(
     try:
         with manifest_path.open("r", encoding="utf-8") as f:
             raw_manifest = json.load(f)
-    except (json.JSONDecodeError, OSError) as exc:
+    except (ValueError, OSError) as exc:
         return _ExtensionSyncFailure(
             member=member,
             reason="Could not read manifest.json",
@@ -169,7 +176,7 @@ def _load_extension_pyproject_name(
     try:
         with pyproject_path.open("r", encoding="utf-8") as f:
             data = tomlkit.parse(f.read())
-    except (ParseError, OSError) as exc:
+    except (ParseError, UnicodeDecodeError, OSError) as exc:
         return _ExtensionSyncFailure(
             member=member,
             reason="Could not parse pyproject.toml",
@@ -210,17 +217,23 @@ def _load_extension_pyproject_name(
 def _discover_extensions(
     extensions_path: pathlib.Path,
     consortium_root_path: pathlib.Path,
-) -> tuple[dict[str, str], list[_ExtensionSyncFailure]]:
+    disabled_types: Collection[ExtensionType],
+) -> tuple[dict[str, str], set[str], list[_ExtensionSyncFailure]]:
     """Walk the extensions tree and collect workspace member candidates.
 
     Returns a map of normalized project name -> member path (relative to the
-    repository root, POSIX separators as required by TOML/uv), plus a list of
-    per-extension failures for anything that could not be validated. Disabled
-    extensions are skipped entirely: they are never loaded, so their dependencies
-    are not installed. Dependencies that are already installed stay installed, as
-    the sync is inexact.
+    repository root, POSIX separators as required by TOML/uv), the names in it that are
+    not to be installed, and a list of per-extension failures for anything that could
+    not be validated.
+
+    Extensions disabled by their manifest are skipped entirely: they are never loaded,
+    so their dependencies are not installed. Those of a disabled type are not installed
+    either, but stay in the workspace: a type can be disabled for a single run, which
+    must not rewrite `pyproject.toml` or lose the versions `uv.lock` pins. Dependencies
+    that are already installed stay installed, as the sync is inexact.
     """
     name_to_member_map: dict[str, str] = {}
+    not_installed: set[str] = set()
     failures: list[_ExtensionSyncFailure] = []
 
     for manifest_path in find_extension_manifests(directory=extensions_path):
@@ -261,8 +274,10 @@ def _discover_extensions(
             continue
 
         name_to_member_map[name] = member
+        if manifest.type in disabled_types:
+            not_installed.add(name)
 
-    return name_to_member_map, failures
+    return name_to_member_map, not_installed, failures
 
 
 def _set_workspace_members(
@@ -457,13 +472,24 @@ def _print_failure_report(failures: list[_ExtensionSyncFailure]) -> None:
         _console.print()
 
 
-# `uv sync` with the options the server needs: every workspace member, and --inexact
-# so it only adds extension dependencies and never uninstalls opt-in dependency groups
-# (docs, harness, ...) the operator synced themselves.
-_UV_SYNC_COMMAND = ["uv", "sync", "--all-packages", "--inexact"]
+def _uv_sync_command(
+    name_to_member_map: dict[str, str],
+    accepted_members: list[str],
+    not_installed: set[str],
+) -> list[str]:
+    # `uv sync` with the options the server needs: every workspace member to install,
+    # and --inexact so it only adds extension dependencies and never uninstalls opt-in
+    # dependency groups (docs, harness, ...) the operator synced themselves.
+    if not not_installed:
+        return ["uv", "sync", "--all-packages", "--inexact"]
+    command = ["uv", "sync", "--inexact", "--package", _ROOT_PROJECT_NAME]
+    for name, member in name_to_member_map.items():
+        if member in accepted_members and name not in not_installed:
+            command += ["--package", name]
+    return command
 
 
-async def _check_environment() -> tuple[bool, str]:
+async def _check_environment(sync_command: list[str]) -> tuple[bool, str]:
     """Check that the project environment has every locked package installed.
 
     An unchanged uv.lock says nothing about the environment: `uv run` and a plain
@@ -472,7 +498,7 @@ async def _check_environment() -> tuple[bool, str]:
     sync, and uv's output.
     """
     returncode, stdout, stderr = await _run_command_async(
-        command=[*_UV_SYNC_COMMAND, "--check"]
+        command=[*sync_command, "--check"]
     )
     return returncode == 0, stdout + stderr
 
@@ -527,7 +553,9 @@ async def _restart_into_server() -> NoReturn:
 # dependencies against the project root. Extensions that fail validation or break
 # dependency resolution are dropped from the workspace (and reported) rather than
 # aborting startup - the server boots with every extension that can be satisfied.
-async def _sync_extension_dependencies() -> _ExtensionDependencySyncResult:
+async def _sync_extension_dependencies(
+    disabled_types: Collection[ExtensionType],
+) -> _ExtensionDependencySyncResult:
     if (sync_result := _check_uv_exists()) == _ExtensionDependencySyncResult.FAILURE:
         return sync_result
 
@@ -540,9 +568,10 @@ async def _sync_extension_dependencies() -> _ExtensionDependencySyncResult:
         return _ExtensionDependencySyncResult.FAILURE
 
     try:
-        name_to_member_map, failures = _discover_extensions(
+        name_to_member_map, not_installed, failures = _discover_extensions(
             extensions_path=extensions_path,
             consortium_root_path=consortium_root_path,
+            disabled_types=disabled_types,
         )
     except OSError as exc:
         # Syncing on a partial scan would drop the unreadable extensions from the
@@ -567,7 +596,12 @@ async def _sync_extension_dependencies() -> _ExtensionDependencySyncResult:
 
         _print_failure_report(failures)
 
-        is_synced, _ = await _check_environment()
+        sync_command = _uv_sync_command(
+            name_to_member_map=name_to_member_map,
+            accepted_members=accepted_members,
+            not_installed=not_installed,
+        )
+        is_synced, _ = await _check_environment(sync_command=sync_command)
         if is_synced:
             return _ExtensionDependencySyncResult.SUCCESS
 
@@ -575,7 +609,7 @@ async def _sync_extension_dependencies() -> _ExtensionDependencySyncResult:
         # restart is needed so the server imports them. The actual restart happens
         # later, back in main(), once any live display (the pre-flight spinner) has
         # stopped.
-        returncode, stdout, stderr = await _run_command_async(command=_UV_SYNC_COMMAND)
+        returncode, stdout, stderr = await _run_command_async(command=sync_command)
         if returncode != 0:
             # The lock already succeeded, so this is environmental (network fetch of
             # a wheel, disk) rather than an extension conflict - nothing to drop.
@@ -584,7 +618,7 @@ async def _sync_extension_dependencies() -> _ExtensionDependencySyncResult:
 
         # The restarted server runs this check again, so a check that still fails
         # after a successful sync would restart it forever. Stop here instead.
-        is_synced, check_output = await _check_environment()
+        is_synced, check_output = await _check_environment(sync_command=sync_command)
         if not is_synced:
             _fatal(
                 "uv still reports the environment as out of date after syncing it",
@@ -597,14 +631,14 @@ async def _sync_extension_dependencies() -> _ExtensionDependencySyncResult:
         os.chdir(original_cwd)
 
 
-async def main():
+async def main(disabled_types: Collection[ExtensionType]):
     try:
         with _console.status(
             "Server start pre-flight check: resolving extension dependencies...",
             spinner="dots",
             spinner_style="bold white",
         ):
-            result = await _sync_extension_dependencies()
+            result = await _sync_extension_dependencies(disabled_types=disabled_types)
     except asyncio.CancelledError, KeyboardInterrupt:
         _console.print("[bold red]Interrupted, aborting startup.[/bold red]")
         sys.exit(0)

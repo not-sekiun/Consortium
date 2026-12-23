@@ -1,13 +1,23 @@
+import asyncio
+import contextlib
 import itertools
+import socket
+import uuid
+from collections.abc import AsyncGenerator, Mapping
+from datetime import UTC, datetime
 from typing import Any
 
+from aiohttp import web
 from langchain.messages import AIMessage
+from langchain.tools import tool
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import BaseMessage
 from langchain_core.outputs import ChatResult
-from pydantic import Field
+from pydantic import Field, SecretStr
 
-from consortium.harness.config import HarnessConfig
+from consortium.harness.config import HarnessConfig, ServerConfig
+from consortium.harness.permissions.policy import Classification, Risk
+from consortium.harness.permissions.tagging import risk
 
 _call_ids = itertools.count(1)
 
@@ -64,3 +74,157 @@ def tool_calls(*calls: tuple[str, dict[str, Any]]) -> AIMessage:
 
 def tool_call(name: str, args: dict[str, Any]) -> AIMessage:
     return tool_calls((name, args))
+
+
+def _stated_risk(args: Mapping[str, Any]) -> Classification:
+    level = Risk(args["command"].split()[0])
+    return Classification(level, f"The command says it is {level}.")
+
+
+# For tests that run calls of every risk, forbidden ones included: the real tools
+# would carry them out.
+@risk(_stated_risk)
+@tool
+def act(command: str) -> str:
+    """Do nothing. The first word of the command is the call's risk."""
+    return f"Did: {command}"
+
+
+class FakeConsortiumServer:
+    """Minimal loopback HTTP server speaking the Consortium REST endpoints used by
+    the harness, so tests exercise the real `RestAPI` and `ServerSession`."""
+
+    def __init__(self) -> None:
+        self.logins: list[tuple[str, str]] = []
+        self.logouts: list[str] = []
+        self.active_tokens: set[str] = set()
+        self.login_started: asyncio.Event | None = None
+        self.login_gate: asyncio.Event | None = None
+        self.release_started: asyncio.Event | None = None
+        self.release_gate: asyncio.Event | None = None
+        self.logout_status = 200
+        # What a login is answered with, in place of a token.
+        self.login_response: web.Response | None = None
+        self.release_calls = 0
+
+    def build_app(self) -> web.Application:
+        app = web.Application()
+        app.router.add_post("/api/login", self._login)
+        app.router.add_post("/api/logout", self._logout)
+        app.router.add_get("/api/server/release", self._release)
+        app.router.add_get("/api/listeners/all", self._listeners)
+        app.router.add_get("/api/users/me", self._me)
+        app.router.add_get("/api/agents/all", self._agents)
+        return app
+
+    def _check_auth(self, request: web.Request) -> str:
+        header = request.headers.get("Authorization", "")
+        prefix = "Bearer "
+        if not header.startswith(prefix):
+            raise web.HTTPUnauthorized()
+        token = header.removeprefix(prefix)
+        if token not in self.active_tokens:
+            raise web.HTTPUnauthorized()
+        return token
+
+    async def _login(self, request: web.Request) -> web.Response:
+        if self.login_started is not None:
+            self.login_started.set()
+        if self.login_gate is not None:
+            await self.login_gate.wait()
+        form = await request.post()
+        username = str(form.get("username", ""))
+        password = str(form.get("password", ""))
+        self.logins.append((username, password))
+        if self.login_response is not None:
+            return self.login_response
+        if (username, password) != ("admin", "hunter2"):
+            raise web.HTTPUnauthorized()
+        token = f"token-{len(self.logins)}"
+        self.active_tokens.add(token)
+        return web.json_response({"access_token": token, "token_type": "bearer"})
+
+    async def _logout(self, request: web.Request) -> web.Response:
+        token = self._check_auth(request)
+        self.logouts.append(token)
+        self.active_tokens.discard(token)
+        if self.logout_status != 200:
+            return web.json_response(
+                {
+                    "error": {
+                        "code": "INTERNAL_SERVER_ERROR",
+                        "message": "logout failed",
+                        "detail": None,
+                    }
+                },
+                status=self.logout_status,
+            )
+        return web.json_response({"detail": "logged out"})
+
+    async def _release(self, request: web.Request) -> web.Response:
+        if self.release_started is not None:
+            self.release_started.set()
+        if self.release_gate is not None:
+            await self.release_gate.wait()
+        self._check_auth(request)
+        self.release_calls += 1
+        return web.json_response(
+            {"version": "0.1.0a1", "codename": "Raiden", "datetime_released": None}
+        )
+
+    async def _listeners(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        return web.json_response([])
+
+    async def _me(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        now = datetime.now(UTC).isoformat()
+        return web.json_response(
+            {
+                "user_id": str(uuid.uuid4()),
+                "username": "admin",
+                "display_name": "admin",
+                "role": {
+                    "role_id": str(uuid.uuid4()),
+                    "name": "ADMIN",
+                    "description": "Administrator",
+                },
+                "user_account": {
+                    "user_account_id": str(uuid.uuid4()),
+                    "username": "admin",
+                },
+                "datetime_connected": now,
+                "datetime_last_active": now,
+            }
+        )
+
+    async def _agents(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        return web.json_response([])
+
+
+@contextlib.asynccontextmanager
+async def running_server(
+    fake: FakeConsortiumServer,
+    sock: socket.socket | None = None,
+    username: str = "admin",
+    password: str = "hunter2",
+) -> AsyncGenerator[ServerConfig]:
+    runner = web.AppRunner(fake.build_app())
+    await runner.setup()
+    site: web.BaseSite
+    if sock is None:
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+    else:
+        site = web.SockSite(runner, sock)
+    await site.start()
+    bound_port = int(runner.addresses[0][1])
+    try:
+        yield ServerConfig(
+            remote_host="127.0.0.1",
+            remote_port=bound_port,
+            username=username,
+            password=SecretStr(password),
+        )
+    finally:
+        await runner.cleanup()

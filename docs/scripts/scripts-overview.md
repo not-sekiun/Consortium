@@ -13,9 +13,9 @@ uv run python scripts/<script_name>.py
 
 The directory currently contains one Python utility and two shell-based install scripts.
 The install scripts perform the recommended
-[automatic local install](../getting-started/installation.md#automatic-install-recommended)—installing
-prerequisites (`uv` among them), cloning the repository if needed, syncing dependencies,
-and optionally setting up PostgreSQL and an initial `admin` account—so they cannot be run
+[automatic local install](../getting-started/installation.md#automatic-install-recommended) (installing
+prerequisites including `uv`, cloning the repository if needed, syncing dependencies,
+and optionally setting up PostgreSQL and an initial `admin` account), so they cannot be run
 through `uv` and are shell scripts rather than Python ones.
 
 ## Available scripts

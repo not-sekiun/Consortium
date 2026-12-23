@@ -77,6 +77,9 @@ async def _start_client(arguments: argparse.Namespace) -> None:
             colorize=False,
         )
 
+    # consortium.api is silent by default; the client wants its transport logs.
+    logger.enable("consortium.api")
+
     # The single place unhandled client errors are reported; interpreters re-raise.
     try:
         await Client(client_config=client_config).run()

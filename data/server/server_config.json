@@ -6,5 +6,6 @@
     "server_header": null,
     "ssl_keyfile": null,
     "ssl_certfile": null,
-    "database": "sqlite+aiosqlite:///data/server/consortium.db"
+    "database": "sqlite+aiosqlite:///data/server/consortium.db",
+    "disabled_extension_types": []
 }

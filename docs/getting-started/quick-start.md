@@ -2,7 +2,7 @@
 
 This guide gets a Consortium server and client running with their default configuration.
 If you have not installed Consortium yet, follow the
-[Installation](installation.md) guide first—the
+[Installation](installation.md) guide first: the
 [automatic install](installation.md#automatic-install-recommended) is recommended unless
 you need [Docker containerization](installation.md#docker-install). For anything beyond
 the defaults, follow the links to the relevant sections.

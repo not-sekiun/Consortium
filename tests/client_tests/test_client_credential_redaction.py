@@ -24,8 +24,10 @@ def captured_debug_logs():
     messages: list[str] = []
     sink_id = logger.add(lambda msg: messages.append(str(msg)), level="DEBUG")
     try:
+        logger.enable("consortium.api")
         yield messages
     finally:
+        logger.disable("consortium.api")
         logger.remove(sink_id)
 
 
@@ -226,6 +228,7 @@ def test_start_client_unhandled_exception_hides_locals(monkeypatch):
     monkeypatch.setattr(start_client.logger, "remove", Mock())
     monkeypatch.setattr(start_client.logger, "level", Mock())
     monkeypatch.setattr(start_client.logger, "add", Mock())
+    monkeypatch.setattr(start_client.logger, "enable", Mock())
 
     with pytest.raises(SystemExit) as exc_info:
         run(argv=["client"])

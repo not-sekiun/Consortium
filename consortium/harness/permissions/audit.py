@@ -23,9 +23,22 @@ from consortium.harness.permissions.policy import Classification, Permissions
 
 # Argument names whose values are never written.
 _SECRET_NAME = re.compile(
-    r"pass(word|phrase)?|secret|token|api[_-]?key|private[_-]?key|credential|auth(?!ors?(?![a-z]))"
-    r"|cookie|session[_-]?id",
+    r"pass(word|phrase)?|secret|token|api[_-]?key|private[_-]?key|credential"
+    r"|auth(?!ors?(?![a-z]))|cookie|session[_-]?id|(?:^|[_-])keys?(?:$|[_-])"
+    r"|(?:^|[_-])psk(?:$|[_-])|pre[_-]?shared|encryptionkey|\bpwd\b|\bjwt\b",
     re.IGNORECASE,
+)
+# Camel-case key/PSK names such as `aesKey`, `AESKey`, `aes256Key`, `wifiPSK`,
+# `pskValue`, or `keyMaterial`.
+_CAMEL_SECRET_NAME = re.compile(
+    r"[a-z0-9](?:Keys?|Psk|PSK)$|[A-Z]{2,}(?:Keys?|PSK)$|^psk[A-Z]|^key[A-Z]"
+)
+# String values that look like bearer tokens or sensitive headers on any line (for
+# example in list-valued or multiline custom header options).
+_SECRET_VALUE = re.compile(
+    r"^(?:(?:(?:proxy-)?authorization|x-api-key|x-auth-token|(?:set-)?cookie)\s*:\s*\S"
+    r"|bearer\s+\S+)",
+    re.IGNORECASE | re.MULTILINE,
 )
 _REDACTED = "[redacted]"
 # Enough to read a command or a path; file contents are cut short.
@@ -153,13 +166,15 @@ class AuditLog:
 
 def _safe(value: Any, name: str = "") -> Any:
     """The value with secrets redacted and long text cut short."""
-    if name and _SECRET_NAME.search(name):
+    if name and (_SECRET_NAME.search(name) or _CAMEL_SECRET_NAME.search(name)):
         return _REDACTED
     if isinstance(value, Mapping):
         return {str(key): _safe(item, str(key)) for key, item in value.items()}
     if isinstance(value, list | tuple):
         return [_safe(item) for item in value]
     if isinstance(value, str):
+        if _SECRET_VALUE.search(value.strip()):
+            return _REDACTED
         return _cut(value)
     return value
 

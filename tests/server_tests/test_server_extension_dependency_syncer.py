@@ -29,7 +29,7 @@ def uv_commands(monkeypatch):
     )
     monkeypatch.setattr(syncer, "_read_toml_file", lambda path: tomlkit.document())
     monkeypatch.setattr(
-        syncer, "_discover_extensions", MagicMock(return_value=({}, []))
+        syncer, "_discover_extensions", MagicMock(return_value=({}, set(), []))
     )
     monkeypatch.setattr(syncer, "_lock_with_degradation", AsyncMock(return_value=[]))
 
@@ -48,10 +48,35 @@ def uv_commands(monkeypatch):
 def test_sync_succeeds_without_installing_when_the_environment_is_synced(uv_commands):
     commands, _, _ = uv_commands
 
-    result = asyncio.run(syncer._sync_extension_dependencies())
+    result = asyncio.run(syncer._sync_extension_dependencies(disabled_types=[]))
 
     assert result is syncer._ExtensionDependencySyncResult.SUCCESS
     assert commands == [_CHECK_COMMAND]
+
+
+def test_sync_installs_only_the_accepted_extensions_of_enabled_types(
+    uv_commands, monkeypatch
+):
+    commands, returncodes, _ = uv_commands
+    members = {"listener": "ext/listener", "plugin": "ext/plugin", "bad": "ext/bad"}
+    monkeypatch.setattr(
+        syncer,
+        "_discover_extensions",
+        MagicMock(return_value=(members, {"plugin"}, [])),
+    )
+    monkeypatch.setattr(
+        syncer,
+        "_lock_with_degradation",
+        AsyncMock(return_value=["ext/listener", "ext/plugin"]),
+    )
+    sync = ["uv", "sync", "--inexact", "--package", "consortium"]
+    sync += ["--package", "listener"]
+    returncodes[(*sync, "--check")] = [1]
+
+    result = asyncio.run(syncer._sync_extension_dependencies(disabled_types=["plugin"]))
+
+    assert result is syncer._ExtensionDependencySyncResult.RESTART
+    assert commands == [[*sync, "--check"], sync, [*sync, "--check"]]
 
 
 def test_sync_installs_and_restarts_when_the_environment_is_missing_packages(
@@ -62,7 +87,7 @@ def test_sync_installs_and_restarts_when_the_environment_is_missing_packages(
     commands, returncodes, _ = uv_commands
     returncodes[tuple(_CHECK_COMMAND)] = [1]
 
-    result = asyncio.run(syncer._sync_extension_dependencies())
+    result = asyncio.run(syncer._sync_extension_dependencies(disabled_types=[]))
 
     assert result is syncer._ExtensionDependencySyncResult.RESTART
     assert commands == [_CHECK_COMMAND, _SYNC_COMMAND, _CHECK_COMMAND]
@@ -73,7 +98,7 @@ def test_sync_fails_instead_of_restarting_when_still_out_of_date(uv_commands):
     commands, returncodes, output = uv_commands
     returncodes[tuple(_CHECK_COMMAND)] = [2, 2]
 
-    result = asyncio.run(syncer._sync_extension_dependencies())
+    result = asyncio.run(syncer._sync_extension_dependencies(disabled_types=[]))
 
     assert result is syncer._ExtensionDependencySyncResult.FAILURE
     assert commands == [_CHECK_COMMAND, _SYNC_COMMAND, _CHECK_COMMAND]
@@ -86,7 +111,7 @@ def test_sync_fails_when_installing_fails(uv_commands):
     returncodes[tuple(_CHECK_COMMAND)] = [1]
     returncodes[tuple(_SYNC_COMMAND)] = [1]
 
-    result = asyncio.run(syncer._sync_extension_dependencies())
+    result = asyncio.run(syncer._sync_extension_dependencies(disabled_types=[]))
 
     assert result is syncer._ExtensionDependencySyncResult.FAILURE
     assert commands == [_CHECK_COMMAND, _SYNC_COMMAND]

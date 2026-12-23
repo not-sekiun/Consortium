@@ -13,6 +13,21 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+from consortium.api.models.enums import OpSecLevel
+
+OPSEC_ORDER: dict[OpSecLevel, int] = {
+    OpSecLevel.SILENT: 0,
+    OpSecLevel.LOW: 1,
+    OpSecLevel.MODERATE: 2,
+    OpSecLevel.HIGH: 3,
+    OpSecLevel.CRITICAL: 4,
+}
+
+
+def opsec_rank(level: OpSecLevel) -> int:
+    """Return the numeric severity rank of an `OpSecLevel` (SILENT=0 .. CRITICAL=4)."""
+    return OPSEC_ORDER[level]
+
 
 class Risk(StrEnum):
     SAFE = "safe"
@@ -112,7 +127,9 @@ class ToolPolicy:
                 continue
             # Once a rule has failed, the call is risky unless a later rule forbids it.
             if not failed or result.risk is Risk.FORBIDDEN:
-                return result
+                # What the tool says of the call stays: it can name what the arguments
+                # do not show, such as the address behind a server's name.
+                return Classification(result.risk, f"{own.reason} {result.reason}")
         return _unclassifiable(tool) if failed else own
 
     def _own_classification(self, tool: str, args: Mapping[str, Any]) -> Classification:
@@ -157,7 +174,7 @@ class Permissions:
         self._lock = threading.Lock()
         self._mode = mode
         self._bypass = bypass
-        self._approved: set[tuple[str, str]] = set()
+        self._approved: set[tuple[str, str, str]] = set()
 
     @property
     def mode(self) -> Mode:
@@ -173,16 +190,23 @@ class Permissions:
     def bypass(self) -> bool:
         return self._bypass
 
-    def approve_for_session(self, tool: str, args: Mapping[str, Any]) -> None:
+    def approve_for_session(
+        self, tool: str, args: Mapping[str, Any], *, context_key: str = ""
+    ) -> None:
         with self._lock:
-            self._approved.add((tool, args_key(args)))
+            self._approved.add((tool, args_key(args), context_key))
 
     def verdict(
-        self, tool: str, args: Mapping[str, Any], classification: Classification
+        self,
+        tool: str,
+        args: Mapping[str, Any],
+        classification: Classification,
+        *,
+        context_key: str = "",
     ) -> Verdict:
         with self._lock:
             mode = self._mode
-            approved = (tool, args_key(args)) in self._approved
+            approved = (tool, args_key(args), context_key) in self._approved
         if approved and classification.risk is not Risk.FORBIDDEN:
             return Verdict(classification, Decision.ALLOW, approved_for_session=True)
         return Verdict(

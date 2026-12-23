@@ -11,13 +11,16 @@ llm:
     base_url: http://localhost:11434
     temperature: 0.7
 
-# The Consortium server the harness logs in to (the /version command uses it). These
-# match the REPL client's defaults in data/client/client_config.json.
-server:
-  remote_host: 127.0.0.1
-  remote_port: 9999
-  username: admin
-  password: admin
+# The Consortium servers the harness can log in to, each under a name you choose. It
+# connects to the first at startup, and to the others with /connect <name>, or when the
+# agent asks to and you approve. The agent sees the names, never the passwords. This one
+# matches the REPL client's defaults in data/client/client_config.json.
+servers:
+  local:
+    remote_host: 127.0.0.1
+    remote_port: 9999
+    username: admin
+    password: admin
 
 # How much the harness asks before the agent's tool calls run. Each call is safe, risky
 # or forbidden; the tools decide that themselves, from each call's arguments, and the
@@ -31,20 +34,51 @@ permissions:
   # of which must match, with one of: eq, in, prefix, regex (searched for) or glob
   # (paths, `**` included). Nothing here can let through a call its tool forbids, and
   # a rule that makes calls safe never matches a value that chains shell commands
-  # (; & | < > ` $( or a newline). A misspelt tool or argument stops the harness.
-  rules:
-    - tool: run_shell
-      when:
-        command: { in: [git status, git diff, git log] }
-      risk: safe
-    - tool: read_file
-      when:
-        path: { glob: ["**/*.pem", "**/*.key"] }
-      risk: forbidden
+  # (; & | < > ` ( or a newline). A misspelt tool or argument stops the harness.
+  rules: []
+  # Example rules:
+  # rules:
+  #   - tool: run_shell
+  #     when:
+  #       command: { in: [git status, git diff, git log] }
+  #     risk: safe
+  #   - tool: get_agent
+  #     risk: risky
+  #   - tool: connect_server
+  #     when:
+  #       server: { eq: local }
+  #     risk: safe
+  #   - tool: task_agent
+  #     opsec:
+  #       min_level: high
+  #     risk: forbidden
+  #   - tool: task_agent
+  #     mitre:
+  #       techniques: [T1003, T1055]
+  #     risk: forbidden
+  #   - tool: task_agent
+  #     when:
+  #       server: { eq: local }
+  #     opsec:
+  #       max_level: low
+  #     mitre:
+  #       tactics: [discovery]
+  #     risk: safe
   # Every call that runs or is refused, and every answer at the review prompt, is
   # logged as one JSON line in <folder>/audit-<date>.jsonl. The folder is relative to
   # this file's folder; null turns the log off.
   audit_log: logs
+  # A turn that makes more tool calls than this is ended, so a model stuck in a loop
+  # stops by itself.
+  max_tool_calls_per_turn: 50
+
+# The folder the agent's file tools are kept to, relative to this file's folder. Shell
+# commands start in it but can reach everything your account can, which is why they
+# always ask first unless a rule above or the mode says otherwise. Remove this section
+# to load neither the file tools nor the shell.
+workspace:
+  root: ../../workspace
+  command_timeout_seconds: 120
 
 # How long the conversation can grow. Once it reaches about `summarize_at_tokens`, the
 # model summarizes its older part and the summary replaces it, keeping the most recent
