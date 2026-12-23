@@ -20,6 +20,7 @@ from collections.abc import (
 from typing import TYPE_CHECKING, Any
 
 import jwt
+from fastapi.security.utils import get_authorization_scheme_param
 from loguru import logger
 from pydantic import BaseModel, RootModel, ValidationError, create_model
 
@@ -51,6 +52,8 @@ if TYPE_CHECKING:
     from consortium.server.exceptions.api_exceptions.base_api_exception import (
         BaseAPIError,
     )
+    from consortium.server.objects.user_objects import User
+    from consortium.server.services.users_service import UsersService
 
 
 def format_validation_error(exc: ValidationError) -> str:
@@ -574,29 +577,23 @@ async def get_container_networking_warnings(
     return warnings
 
 
-def is_user_logged_in(request: Request) -> bool:
+# The one place a request's JSON Web Token is turned into the session it belongs to.
+# Returns None for every request that is not logged in, whatever the reason.
+def get_logged_in_user(request: Request, users_service: UsersService) -> User | None:
+    scheme, encoded_json_web_token = get_authorization_scheme_param(
+        authorization_header_value=request.headers.get("authorization")
+    )
+    if scheme.lower() != "bearer":
+        return None
     try:
-        # If the Authorization header is not present, KeyError is thrown. The header
-        # is in lowercase within the headers dictionary of the request object.
-        auth_header = request.headers["authorization"]
-        if not auth_header.startswith("Bearer "):
-            return False
-        encoded_json_web_token = auth_header[7:]
         decoded_json_web_token = jwt.decode(
             jwt=encoded_json_web_token,
             key=JSON_WEB_TOKEN_SECRET_KEY,
             algorithms=JSON_WEB_TOKEN_ALGORITHMS,
+            options={"require": ["sub"]},
         )
-        access_token = decoded_json_web_token["sub"]
-        _ = request.app.state.services.users_service.get_user_by_access_token(
-            access_token
+        return users_service.get_user_by_access_token(
+            access_token=decoded_json_web_token["sub"]
         )
-        return True
-    except (
-        KeyError,
-        IndexError,
-        ValueError,
-        jwt.exceptions.InvalidTokenError,
-        UserAccessTokenNotFoundError,
-    ):
-        return False
+    except jwt.InvalidTokenError, UserAccessTokenNotFoundError:
+        return None

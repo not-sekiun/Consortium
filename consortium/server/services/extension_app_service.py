@@ -1,21 +1,16 @@
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, params, status
 from loguru import logger
 from starlette.types import ASGIApp, Lifespan, Receive, Scope, Send
 
 from consortium.api.models.enums import UserPermissions
-from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
-    UserAccessTokenNotFoundError,
-)
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.user_objects import User
-from consortium.server.server_jwt_config import (
-    JSON_WEB_TOKEN_ALGORITHMS,
-    JSON_WEB_TOKEN_SECRET_KEY,
+from consortium.server.utils import (
+    get_logged_in_user,
+    log_and_propagate_error_on_service_method,
 )
-from consortium.server.utils import log_and_propagate_error_on_service_method
 
 if TYPE_CHECKING:
     from consortium.server.services.app_service import AppService
@@ -55,26 +50,13 @@ class ExtensionHttpAuth:
             HTTPException: 401 if the Bearer token is missing, invalid, expired, or
                 belongs to no active user session.
         """
-        auth_header = request.headers.get("authorization", "")
-        scheme, _, token = auth_header.partition(" ")
-        if scheme.lower() != "bearer" or not token:
+        user = get_logged_in_user(request=request, users_service=self._users_service)
+        if user is None:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Authentication required.",
             )
-        try:
-            decoded = jwt.decode(
-                jwt=token,
-                key=JSON_WEB_TOKEN_SECRET_KEY,
-                algorithms=JSON_WEB_TOKEN_ALGORITHMS,
-            )
-            access_token = decoded["sub"]
-            return self._users_service.get_user_by_access_token(access_token)
-        except jwt.PyJWTError, KeyError, UserAccessTokenNotFoundError:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or expired session token.",
-            ) from None
+        return user
 
     def has_permission(self, user: User, permission: UserPermissions) -> bool:
         """Returns whether `user`'s role grants `permission`.

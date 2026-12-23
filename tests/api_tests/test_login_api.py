@@ -83,3 +83,12 @@ async def test_login_with_malformed_multipart_returns_400_authenticated_and_401_
         )
         assert response.status_code == 401
         assert not response.content
+
+
+@pytest.mark.parametrize("scheme", ["Bearer", "bearer", "BEARER"])
+async def test_authorization_scheme_is_case_insensitive(admin_client, scheme):
+    token = admin_client.headers["Authorization"].removeprefix("Bearer ")
+    response = await admin_client.get(
+        "/api/users/me", headers={"Authorization": f"{scheme} {token}"}
+    )
+    assert response.status_code == 200, response.text

@@ -1,6 +1,7 @@
 import httpx2
 import pytest
 
+from tests.api_tests.conftest import login_as
 from tests.api_tests.utils import validate_response
 
 pytestmark = pytest.mark.anyio
@@ -29,6 +30,25 @@ async def test_logout_from_server(app, admin_client, operator_client, spectator_
         )
         assert response.status_code == 200, f"Re-login failed for {username}"
         session.headers["Authorization"] = f"Bearer {response.json()['access_token']}"
+
+
+async def test_logout_while_a_request_body_is_arriving_returns_an_empty_401(app):
+    """A session that ends mid-upload is refused, although it began the request."""
+    async with login_as(app, "spectator", "spectator") as client:
+
+        async def body():
+            yield b'{"display_name": '
+            assert (await client.post("/api/logout")).status_code == 204
+            yield b'"renamed"}'
+
+        response = await client.patch(
+            "/api/users/me",
+            content=body(),
+            headers={"Content-Type": "application/json"},
+        )
+
+    assert response.status_code == 401, response.text
+    assert response.content == b""
 
 
 async def test_logout_user_by_user_id(
