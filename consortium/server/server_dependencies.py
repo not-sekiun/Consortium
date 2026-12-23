@@ -1,8 +1,16 @@
 from dataclasses import dataclass
 from typing import Annotated
 
-import jwt
-from fastapi import Depends, Query, WebSocket, WebSocketException, params, status
+from fastapi import (
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    WebSocket,
+    WebSocketException,
+    params,
+    status,
+)
 from fastapi.requests import HTTPConnection
 from fastapi.security import OAuth2PasswordBearer
 from loguru import logger
@@ -17,12 +25,12 @@ from consortium.server.exceptions.service_exceptions.websocket_tickets_service_e
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.user_objects import User
-from consortium.server.server_jwt_config import (
-    JSON_WEB_TOKEN_ALGORITHMS,
-    JSON_WEB_TOKEN_SECRET_KEY,
-)
 from consortium.server.server_services import ServerServices
-from consortium.server.utils import MAX_EVENT_LOG_LIMIT, clamp_event_log_limit
+from consortium.server.utils import (
+    MAX_EVENT_LOG_LIMIT,
+    clamp_event_log_limit,
+    get_logged_in_user,
+)
 
 # The name of the query parameter a websocket handshake presents its ticket in. A query
 # parameter is the only place a browser can put a credential on a handshake: it can set
@@ -88,21 +96,18 @@ EventLogPagination = Annotated[
 ]
 
 
+# The middleware has already checked the session, but before the request body was read, and
+# the session can end while the body arrives. So it is checked again here.
 def get_current_user(
-    encoded_json_web_token: Annotated[str, Depends(_oauth2_scheme)],
+    request: Request,
     services: Services,
+    # Unused: declares the login scheme in the OpenAPI schema.
+    _: Annotated[str, Depends(_oauth2_scheme)],
 ) -> User:
-    # The middleware has already checked if the JSON Web Token is valid ahead of time,
-    # so we can safely decode it here without error handling.
-    decoded_json_web_token = jwt.decode(
-        jwt=encoded_json_web_token,
-        key=JSON_WEB_TOKEN_SECRET_KEY,
-        algorithms=JSON_WEB_TOKEN_ALGORITHMS,
-    )
-    access_token = decoded_json_web_token["sub"]
-    # The middleware has already checked that the access value is valid ahead of time,
-    # so we can safely use it here without error handling.
-    return services.users_service.get_user_by_access_token(access_token)
+    user = get_logged_in_user(request=request, users_service=services.users_service)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
+    return user
 
 
 class AuthorizeUserRequest:

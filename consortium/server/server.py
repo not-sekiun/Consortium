@@ -1,7 +1,7 @@
 import asyncio
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.openapi.utils import get_openapi
 from loguru import logger
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -106,6 +106,15 @@ class Server:
             BaseHTTPMiddleware, dispatch=log_rest_api_requests_and_responses
         )
         register_server_exception_handlers(app=app)
+
+        # A session that ends after the middleware checked it is refused by a dependency.
+        # The response is empty, like the middleware's own. Not registered with the
+        # handlers above because the apps of extensions share those.
+        @app.exception_handler(401)
+        async def unauthorized_exception_handler(
+            request: Request, exc: HTTPException
+        ) -> Response:
+            return Response(status_code=401)
 
         def customized_openapi():
             if app.openapi_schema is not None:

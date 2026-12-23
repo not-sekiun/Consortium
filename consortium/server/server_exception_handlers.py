@@ -28,7 +28,7 @@ from consortium.server.exceptions.api_exceptions.pydantic_validation_api_excepti
     InvalidUUIDError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.utils import is_user_logged_in
+from consortium.server.utils import get_logged_in_user
 
 _rest_api_logger = logger.bind(
     logger_name="REST API", logger_type=LoggerType.REST_API_LOGGER
@@ -113,8 +113,13 @@ def register_server_exception_handlers(app: FastAPI) -> None:
         # limit: this check runs before the map below, so a caller who trips it is told
         # only that it is unauthorized, and cannot tell a wrong password from a limit
         # they have hit. Every other endpoint reports the limit as the 429 it is.
-        if request.url.path == "/api/login" and not is_user_logged_in(request):
-            return Response(status_code=401)
+        if request.url.path == "/api/login":
+            user = get_logged_in_user(
+                request=request,
+                users_service=request.app.state.services.users_service,
+            )
+            if user is None:
+                return Response(status_code=401)
 
         # Reformat errors into our specified error response structure. Any unmapped
         # status keeps its status code and headers with a generic standard error body

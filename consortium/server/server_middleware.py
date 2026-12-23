@@ -20,7 +20,7 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.server_dependencies import get_websocket_user
-from consortium.server.utils import is_user_logged_in
+from consortium.server.utils import get_logged_in_user
 
 if TYPE_CHECKING:
     from consortium.server.server_services import ServerServices
@@ -71,7 +71,11 @@ async def check_if_request_is_authenticated(request: Request, call_next) -> Resp
             return Response(status_code=405)
         return await call_next(request)
     else:
-        if not is_user_logged_in(request=request):
+        user = get_logged_in_user(
+            request=request,
+            users_service=request.app.state.services.users_service,
+        )
+        if user is None:
             return Response(status_code=401)
         return await call_next(request)
 
@@ -134,7 +138,11 @@ class ExtensionDispatcher:
 # A request presents its session as a JSON Web Token, a websocket handshake as a ticket.
 def _is_logged_in(scope: Scope, receive: Receive, send: Send) -> bool:
     if scope["type"] == "http":
-        return is_user_logged_in(request=Request(scope))
+        user = get_logged_in_user(
+            request=Request(scope),
+            users_service=scope["app"].state.services.users_service,
+        )
+        return user is not None
     try:
         get_websocket_user(websocket=WebSocket(scope, receive=receive, send=send))
     except WebSocketException:
