@@ -191,7 +191,7 @@ class BaseAgentGeneratorBuildStep(
 
         Override to implement the step's discrete unit of work. The shared environment
         namespace is accessible via self.environment, and
-        self.services.agent_templates_payload_service is available for storing build
+        self.services.agent_templates_payloads_service is available for storing build
         artifacts.
 
         Args:

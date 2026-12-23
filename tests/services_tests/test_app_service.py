@@ -135,7 +135,7 @@ async def test_plugin_facade_and_direct_router_inclusion(app_service, owner):
     with pytest.raises(RuntimeError, match="Services have not been bound"):
         _ = owner.services
     bind_app_service(plugin=owner, app_service=app_service)
-    facade = owner.services.app_service
+    facade = owner.services.plugin_app_service
     assert facade.get_app() is app_service.get_app()
     assert "Plugin App Service" in str(facade)
     assert "PluginAppService" in repr(facade)
@@ -161,7 +161,7 @@ async def test_public_static_files_do_not_exempt_api_or_similar_prefix(
 ):
     (tmp_path / "index.html").write_text("<h1>Plugin UI</h1>")
     bind_app_service(plugin=owner, app_service=app_service)
-    owner.services.app_service.mount(
+    owner.services.plugin_app_service.mount(
         path="/ui/", app=StaticFiles(directory=tmp_path, html=True), auth="public"
     )
     app_service.freeze()
@@ -1148,9 +1148,9 @@ def test_services_and_app_expose_config_without_server_control(server_services):
         services=server_services.to_extension_services(extension_label=Plugin.label),
     )
     # A plugin gets its own facade, never the server's HTTP lifecycle.
-    assert isinstance(extension_services.app_service, PluginAppService)
+    assert isinstance(extension_services.plugin_app_service, PluginAppService)
     for lifecycle_method in ("attach_app", "freeze", "serve", "mark_shutting_down"):
-        assert not hasattr(extension_services.app_service, lifecycle_method)
+        assert not hasattr(extension_services.plugin_app_service, lifecycle_method)
     assert (
         extension_services.server_config_service
         is server_services.server_config_service
@@ -1189,7 +1189,7 @@ async def test_plugin_app_service_is_bound_automatically(
         await server_services.extensions_service.load_extension(
             loaded=plugin, kind=server_services.plugin_kind
         )
-    facade = plugin.services.app_service
+    facade = plugin.services.plugin_app_service
     assert isinstance(facade, PluginAppService)
     assert facade.get_app() is app
     server_services.app_service.mark_shutting_down()
@@ -1217,16 +1217,18 @@ async def test_a_plugin_can_override_its_auth_dependency(app_service, owner):
     @sub_app.get("/whoami")
     async def whoami(
         user: Annotated[
-            object, Depends(owner.services.app_service.auth.get_current_user)
+            object, Depends(owner.services.plugin_app_service.auth.get_current_user)
         ],
     ):
         return {"username": user.username}
 
-    owner.services.app_service.mount(path="/override", app=sub_app, auth="application")
-    app_service.freeze()
-    sub_app.dependency_overrides[owner.services.app_service.auth.get_current_user] = (
-        lambda: SimpleNamespace(username="stub")
+    owner.services.plugin_app_service.mount(
+        path="/override", app=sub_app, auth="application"
     )
+    app_service.freeze()
+    sub_app.dependency_overrides[
+        owner.services.plugin_app_service.auth.get_current_user
+    ] = lambda: SimpleNamespace(username="stub")
 
     async with make_client(app=app_service.get_app()) as client:
         response = await client.get("/override/whoami")
@@ -1267,7 +1269,7 @@ async def test_plugin_app_service_auth_helpers_on_mounted_app_and_router(
     )
 
     bind_app_service(plugin=owner, app_service=app_service)
-    auth = owner.services.app_service.auth
+    auth = owner.services.plugin_app_service.auth
     assert isinstance(auth, PluginHttpAuth)
 
     # Mounted FastAPI sub-app (auth="application" lets us verify 401 handling inside
@@ -1296,7 +1298,9 @@ async def test_plugin_app_service_auth_helpers_on_mounted_app_and_router(
     async def sub_upload():
         return {"uploaded": True}
 
-    owner.services.app_service.mount(path="/sub", app=sub_app, auth="application")
+    owner.services.plugin_app_service.mount(
+        path="/sub", app=sub_app, auth="application"
+    )
 
     # Router included directly on the parent app.
     router = APIRouter()
@@ -1308,7 +1312,9 @@ async def test_plugin_app_service_auth_helpers_on_mounted_app_and_router(
     async def router_secret():
         return {"secret": True}
 
-    owner.services.app_service.include_router(router=router, prefix="/plugin-auth")
+    owner.services.plugin_app_service.include_router(
+        router=router, prefix="/plugin-auth"
+    )
     app_service.freeze()
 
     bad_token = jwt.encode(

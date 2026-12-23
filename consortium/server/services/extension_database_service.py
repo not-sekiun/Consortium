@@ -10,7 +10,7 @@ if TYPE_CHECKING:
 class ExtensionDatabaseService:
     """An extension's view of the server's persistent extension store.
 
-    Available to every extension as `self.services.database`. Data is JSON and is
+    Available to every extension as `self.services.extension_database_service`. Data is JSON and is
     organised into named collections of key/value entries, similar to an IndexedDB
     object store. Everything is scoped to a namespace the server fixes to the
     extension's label, so an extension can neither read nor modify another extension's

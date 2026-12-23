@@ -143,9 +143,9 @@ class PluginHttpAuth:
 class PluginAppService:
     """A plugin's facade for registering HTTP endpoints on the Consortium server.
 
-    Available to a plugin as `self.services.app_service`. Call `include_router()` or `mount()`
-    during `on_setup()`; once startup plugins finish loading, the server freezes HTTP
-    configuration and rejects further registrations.
+    Available to a plugin as `self.services.plugin_app_service`. Call
+    `include_router()` or `mount()` during `on_setup()`; once startup plugins finish
+    loading, the server freezes HTTP configuration and rejects further registrations.
 
     Every registration is attributed to the owning plugin. Cross-plugin namespace
     overlaps are refused, while a single plugin may register nested paths under its own
