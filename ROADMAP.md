@@ -109,7 +109,36 @@ Guarantee that once a task is terminal, nothing can mutate its event log or prog
 
 ## Framework & Extensions
 
-_No dedicated framework or extension items tracked yet. Cross-cutting items that reach `consortium/framework` are listed under their owning area and name it in **Touches** (for example, Terminal Task Event-Log Immutability)._
+### Extension Label Length Limit
+
+**Status:** deferred, not decided. Discussed on 18 December 2026 and deferred again on 24 December 2026.
+
+**Touches:** `consortium/framework` (`is_valid_extension_label`, the extension metadata validation); `consortium/server` (the `extension_store_entries` table, `ExtensionStoreService`).
+
+#### Current State & Limitations
+
+The framework puts no limit on the length of an extension's label, but the extension store accepts at most 255 characters. The store uses the label as its `namespace`, the first column of the primary key `(namespace, collection, key)`, and all three columns share one limit, `EXTENSION_STORE_IDENTIFIER_MAX_LENGTH`.
+
+* **Backwards dependency:** A label the framework accepts can be rejected because of a database column's width, which labels should know nothing about. An extension with a 256-character label fails to load, even if it never stores anything.
+* **Index size on Postgres:** Postgres limits a whole index entry to about 2,700 bytes. Three 255-character values can need up to 3,060 bytes, because collection names and keys may hold non-ASCII text, so values that pass the store's own check can still fail to save. SQLite has neither limit.
+
+The impact is low: the longest bundled label is 39 characters, and a label that is too long is reported as a load error for that extension alone.
+
+#### Goal
+
+Have the framework own the rule for labels and the database follow it, so that every valid label can be stored.
+
+#### Options
+
+1. **Limit labels in the framework (preferred so far):** Have `is_valid_extension_label` reject labels over 128 characters, and size the `namespace` column from that limit. Labels are ASCII, so the current 255-character limits on collections and keys then always fit in a Postgres index entry.
+2. **Store a hash of the label:** Labels stay unlimited, but the table can no longer be read by hand and namespaces cannot be listed by label.
+3. **Keep labels in a table of their own:** Entries refer to a label by ID. This keeps labels readable, but adds a table and a lookup.
+
+#### Decide at the Same Time
+
+* Whether to keep `delete_namespace` and `list_namespaces` on `ExtensionStoreService`. Only tests call them today, but an administrator could use `delete_namespace` to remove an extension's stored data.
+
+_Cross-cutting items that reach `consortium/framework` are listed under their owning area and name it in **Touches** (for example, Terminal Task Event-Log Immutability)._
 
 ---
 
