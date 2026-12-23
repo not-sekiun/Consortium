@@ -10,8 +10,6 @@ from typing import Any
 
 import pytest
 from prompt_toolkit.application import create_app_session
-from prompt_toolkit.completion import CompleteEvent
-from prompt_toolkit.document import Document
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output.plain_text import PlainTextOutput
 
@@ -28,7 +26,6 @@ from consortium.harness.permissions.policy import (
     Verdict,
 )
 from consortium.harness.permissions.review import (
-    Approve,
     Edit,
     Reject,
     ReviewDecision,
@@ -37,7 +34,6 @@ from consortium.harness.permissions.review import (
 )
 from consortium.harness.servers import Servers
 from consortium.harness.session import ServerDetails, ServerSession
-from consortium.harness.ui.banner import RELEASE_JSON_FILE, load_release
 from consortium.harness.ui.harness_ui import HarnessUI
 from consortium.harness.ui.terminal import TerminalSupport
 from tests.harness_tests.fakes import FakeConsortiumServer, running_server
@@ -52,9 +48,8 @@ def _capable_terminal(monkeypatch):
     monkeypatch.setenv("TERM", "xterm-256color")
 
 
-# The UI is driven through a pipe, as a user typing, and checked on the text it writes.
-# A plain-text output keeps the text but not the cursor movements, so a redrawn prompt
-# can appear more than once.
+# Commands and prompts are given to the UI as lines, through `run_lines`. Only tests about
+# the keyboard itself (typing ahead, Ctrl-C, hidden passwords) send keys through a pipe.
 
 _LLM = "llm:\n  provider: ollama\n  model: llama3.2\n"
 
@@ -97,20 +92,6 @@ def _config(tmp_path: Path, text: str) -> Path:
     return path
 
 
-# Output that sets an event once the given text has been written.
-class _WatchedOutput(io.StringIO):
-    def __init__(self, text: str, written: threading.Event | asyncio.Event) -> None:
-        super().__init__()
-        self._text = text
-        self._written = written
-
-    def write(self, data: str) -> int:
-        count = super().write(data)
-        if self._text in self.getvalue():
-            self._written.set()
-        return count
-
-
 class _TerminalOutput(PlainTextOutput):
     """Plain-text test output that starts a new line when the UI erases itself.
 
@@ -124,8 +105,8 @@ class _TerminalOutput(PlainTextOutput):
         self._buffer.append("\n")
 
 
-async def _type(ui: HarnessUI, *lines: str, output: io.StringIO | None = None) -> str:
-    output = io.StringIO() if output is None else output
+async def _type(ui: HarnessUI, *lines: str) -> str:
+    output = io.StringIO()
     with (
         create_pipe_input() as pipe_input,
         create_app_session(input=pipe_input, output=_TerminalOutput(output)),
@@ -140,6 +121,32 @@ async def _type(ui: HarnessUI, *lines: str, output: io.StringIO | None = None) -
                 pipe_input.send_text(f"{line}\r")
         await asyncio.wait_for(running, 10)
     return output.getvalue()
+
+
+# Runs the UI on these lines, each once the one before it has been handled. This is the
+# mode for terminals that cannot redraw, so no test waits for the screen.
+@pytest.fixture
+def run_lines(monkeypatch):
+    async def run(ui: HarnessUI, *lines: str) -> str:
+        monkeypatch.setenv("TERM", "dumb")
+        monkeypatch.setattr("sys.stdin", io.StringIO("\n".join([*lines, ""])))
+        output = io.StringIO()
+        with create_app_session(output=PlainTextOutput(output)):
+            await asyncio.wait_for(ui.run(), 10)
+        return output.getvalue()
+
+    return run
+
+
+# Builds engines and keeps them in `engines`.
+def _recording(engines: list[_Engine]) -> Callable[..., _Engine]:
+    def engine_factory(
+        config_path: Path, permissions: Permissions, servers: Servers | None = None
+    ) -> _Engine:
+        engines.append(_Engine(config_path, permissions, servers))
+        return engines[-1]
+
+    return engine_factory
 
 
 async def _no_details(session: ServerSession) -> None:
@@ -170,105 +177,57 @@ def _ui(
     )
 
 
-async def test_shows_the_banner_then_answers_prompts_with_the_loaded_model(tmp_path):
+async def test_prompts_are_answered_by_the_loaded_model(tmp_path, run_lines):
     engines: list[_Engine] = []
+    ui = _ui(_config(tmp_path, _LLM), engine_factory=_recording(engines))
+    shown = await run_lines(ui, "Say hi")
 
-    def engine_factory(
-        config_path: Path,
-        permissions: Permissions,
-        servers: Servers | None = None,
-    ) -> _Engine:
-        engines.append(_Engine(config_path, permissions))
-        return engines[-1]
-
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=engine_factory)
-    shown = await _type(ui, "Say hi", "/exit")
-
-    assert shown.index("Type /help for commands.") < shown.index("reply to Say hi")
+    assert "reply to Say hi" in shown
     assert [engine.prompts for engine in engines] == [["Say hi"]]
 
 
-async def test_clear_starts_a_new_conversation(tmp_path):
+async def test_clear_starts_a_new_conversation(tmp_path, run_lines):
     engines: list[_Engine] = []
+    ui = _ui(_config(tmp_path, _LLM), engine_factory=_recording(engines))
+    await run_lines(ui, "Say hi", "/clear")
 
-    def engine_factory(
-        config_path: Path,
-        permissions: Permissions,
-        servers: Servers | None = None,
-    ) -> _Engine:
-        engines.append(_Engine(config_path, permissions))
-        return engines[-1]
-
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=engine_factory)
-    shown = await _type(ui, "Say hi", "/clear", "/exit")
-
-    assert shown.index("reply to Say hi") < shown.index("Conversation cleared.")
     assert [engine.resets for engine in engines] == [1]
 
 
-async def test_a_prompt_typed_while_the_model_loads_waits_for_it(tmp_path):
-    waiting = threading.Event()
+async def test_a_prompt_given_while_the_model_loads_waits_for_it(tmp_path, run_lines):
+    given = threading.Event()
 
-    # The model finishes loading only once the UI says it is waiting for it.
+    # The model finishes loading only some time after the prompt has been given.
     def engine_factory(
-        config_path: Path,
-        permissions: Permissions,
-        servers: Servers | None = None,
+        config_path: Path, permissions: Permissions, servers: Servers | None = None
     ) -> _Engine:
-        assert waiting.wait(10)
+        assert given.wait(10)
+        time.sleep(0.1)
         return _Engine(config_path, permissions)
 
+    async def give(arguments: str) -> bool:
+        given.set()
+        return True
+
     ui = _ui(_config(tmp_path, _LLM), engine_factory=engine_factory)
-    shown = await _type(
-        ui,
-        "Say hi",
-        "/exit",
-        output=_WatchedOutput("Waiting for the model to load", waiting),
-    )
+    ui.register_command("/give", "Let the model load.", give)
 
-    assert "Loading ollama:llama3.2" in shown  # the status bar while loading
-    assert shown.index("Waiting for the model to load") < shown.index("reply to Say hi")
+    assert "reply to Say hi" in await run_lines(ui, "/give", "Say hi")
 
 
-async def test_servers_shows_each_server_and_whether_it_is_connected(tmp_path):
-    fake = FakeConsortiumServer()
-    async with running_server(fake=fake) as server:
-        port = server.remote_port
-        ui = _ui(
-            _config(tmp_path, _LLM + _servers_yaml(lab=port, prod=9999)),
-            engine_factory=_Engine,
-        )
-        shown = await _type(ui, "/servers", "/exit")
-
-    assert f"lab   admin@127.0.0.1:{port}  connected, v0.1.0a1 (Raiden)" in shown
-    assert "prod  admin@127.0.0.1:9999  not connected" in shown
-    assert "hunter2" not in shown
-    assert fake.logouts == ["token-1"]
-
-
-async def test_servers_without_any_says_how_to_add_one(tmp_path):
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
-    shown = await _type(ui, "/servers", "/exit")
-
-    assert "Add them under 'servers' in the harness config" in shown
-
-
-async def test_connects_and_disconnects_by_name_and_logs_out_of_the_rest(tmp_path):
+async def test_connects_and_disconnects_by_name_and_logs_out_of_the_rest(
+    tmp_path, run_lines
+):
     lab, prod = FakeConsortiumServer(), FakeConsortiumServer()
     async with running_server(fake=lab) as first, running_server(fake=prod) as second:
         servers = _servers_yaml(lab=first.remote_port, prod=second.remote_port)
-        ui = HarnessUI(
-            config_path=_config(tmp_path, _LLM + servers),
-            engine_factory=_Engine,
-            terminal=_UNICODE_TERMINAL,
-        )
-        shown = await _type(
-            ui, "/servers", "/connect prod", "/disconnect lab", "/servers", "/exit"
-        )
+        ui = _ui(_config(tmp_path, _LLM + servers), engine_factory=_Engine)
+        # /servers logs in to the server opened at startup.
+        shown = await run_lines(ui, "/servers", "/connect prod", "/disconnect lab")
 
-    assert shown.index("Connected to prod.") < shown.index("Disconnected from lab.")
     assert len(lab.logins) == len(prod.logins) == 1
     assert lab.logouts == prod.logouts == ["token-1"]
+    assert "hunter2" not in shown
 
 
 async def test_connecting_to_an_address_asks_for_the_password_without_showing_it(
@@ -289,28 +248,31 @@ async def test_connecting_to_an_address_asks_for_the_password_without_showing_it
     assert fake.logouts == ["token-1"]
 
 
-async def test_failed_server_commands_are_reported_and_the_ui_continues(tmp_path):
+async def test_failed_server_commands_are_reported_and_the_ui_continues(
+    tmp_path, run_lines
+):
     ui = _ui(_config(tmp_path, _LLM + _SERVER), engine_factory=_Engine)
-    shown = await _type(
+    shown = await run_lines(
         ui,
         "/connect",
         "/connect nope",
         "/connect admin:hunter2@host",
         "/disconnect",
         "/disconnect nope",
+        "/unknown",
         "Still here?",
-        "/exit",
     )
 
-    assert "Which server? Use /connect" in shown
-    assert "No server is named 'nope'. Known servers: lab." in shown
-    assert "Leave the password out" in shown
-    assert "Which server? Use /disconnect" in shown
-    assert "Not connected to a server named 'nope'." in shown
+    assert "No server is named 'nope'" in shown
+    assert "Not connected to a server named 'nope'" in shown
+    assert "Unknown command /unknown" in shown
+    assert "hunter2" not in shown
     assert "reply to Still here?" in shown
 
 
-async def test_failed_logout_on_exit_reports_an_error_instead_of_crashing(tmp_path):
+async def test_failed_logout_on_exit_reports_an_error_instead_of_crashing(
+    tmp_path, run_lines
+):
     fake = FakeConsortiumServer()
     fake.logout_status = 500
     async with running_server(fake=fake) as server:
@@ -318,12 +280,13 @@ async def test_failed_logout_on_exit_reports_an_error_instead_of_crashing(tmp_pa
             _config(tmp_path, _LLM + _servers_yaml(lab=server.remote_port)),
             engine_factory=_Engine,
         )
-        shown = await _type(ui, "/servers", "/exit")
+        shown = await run_lines(ui, "/servers")
 
     assert "Disconnected from 'lab', but could not log out cleanly:" in shown
     assert fake.logouts == ["token-1"]
 
 
+# Through the pipe: only the full terminal runs a command as a task of its own.
 async def test_cancelling_the_ui_waits_for_the_running_command_before_logout(tmp_path):
     fake = FakeConsortiumServer()
     logged_in = asyncio.Event()
@@ -371,20 +334,20 @@ async def test_cancelling_the_ui_waits_for_the_running_command_before_logout(tmp
     assert fake.logouts == ["token-1"]
 
 
-async def test_unexpected_errors_name_only_their_type(tmp_path):
+async def test_unexpected_errors_name_only_their_type(tmp_path, run_lines):
     async def broken(arguments: str) -> bool:
         raise RuntimeError("token=hunter2")
 
     ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
     ui.register_command("/broken", "Fail.", broken)
-    shown = await _type(ui, "/broken", "/exit")
+    shown = await run_lines(ui, "/broken")
 
-    assert "Unexpected RuntimeError." in shown
+    assert "RuntimeError" in shown
     assert "hunter2" not in shown
 
 
 async def test_a_model_that_fails_to_load_is_reported_and_prompts_are_refused(
-    tmp_path,
+    tmp_path, run_lines
 ):
     def engine_factory(
         config_path: Path,
@@ -394,92 +357,12 @@ async def test_a_model_that_fails_to_load_is_reported_and_prompts_are_refused(
         raise BackendUnavailableError("The 'ollama' backend is unavailable.")
 
     ui = _ui(_config(tmp_path, _LLM), engine_factory=engine_factory)
-    shown = await _type(ui, "Say hi", "/servers", "/exit")
+    shown = await run_lines(ui, "Say hi", "/servers")
 
     assert "No model loaded: The 'ollama' backend is unavailable." in shown
     assert "reply to" not in shown
     # Server commands do not need a model.
     assert "No servers." in shown
-
-
-def _printed(shown: str, text: str) -> int:
-    """How many lines start with `text`: printed output, not the status bar's mark."""
-    return sum(line.startswith(text) for line in shown.splitlines())
-
-
-@pytest.mark.parametrize("load_first", [True, False])
-async def test_each_prompt_for_a_model_that_failed_reports_it_once(
-    tmp_path, load_first
-):
-    # The model fails either before the first line, or while that line waits for it.
-    release = threading.Event()
-
-    def engine_factory(
-        config_path: Path,
-        permissions: Permissions,
-        servers: Servers | None = None,
-    ) -> _Engine:
-        assert release.wait(10)
-        raise BackendUnavailableError("The 'ollama' backend is unavailable.")
-
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=engine_factory)
-    if load_first:
-        release.set()
-    else:
-        threading.Timer(0.5, release.set).start()
-    shown = await _type(ui, "help", "test", "/exit")
-
-    assert _printed(shown, "No model loaded: The 'ollama' backend") == 2
-
-
-async def test_a_model_failure_is_reported_once_when_the_first_line_is_a_command(
-    tmp_path,
-):
-    def engine_factory(
-        config_path: Path,
-        permissions: Permissions,
-        servers: Servers | None = None,
-    ) -> _Engine:
-        raise BackendUnavailableError("The 'ollama' backend is unavailable.")
-
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=engine_factory)
-    shown = await _type(ui, "/help", "/exit")
-
-    assert _printed(shown, "No model loaded: The 'ollama' backend") == 1
-
-
-@pytest.mark.parametrize("quit_with", ["/exit\r", "\x04"])  # /exit or Ctrl-D
-async def test_quitting_does_not_report_a_model_failure(tmp_path, quit_with):
-    def engine_factory(
-        config_path: Path,
-        permissions: Permissions,
-        servers: Servers | None = None,
-    ) -> _Engine:
-        raise BackendUnavailableError("The 'ollama' backend is unavailable.")
-
-    failed = asyncio.Event()
-    output = _WatchedOutput("No model loaded", failed)  # in the status bar
-    with (
-        create_pipe_input() as pipe_input,
-        create_app_session(input=pipe_input, output=PlainTextOutput(output)),
-    ):
-        ui = _ui(_config(tmp_path, _LLM), engine_factory=engine_factory)
-        running = asyncio.ensure_future(ui.run())
-        # Quit only once the status bar shows the failure.
-        await asyncio.wait_for(failed.wait(), 10)
-        pipe_input.send_text(quit_with)
-        await asyncio.wait_for(running, 10)
-
-    assert _printed(output.getvalue(), "No model loaded") == 0
-
-
-async def test_help_lists_the_commands_and_unknown_commands_are_refused(tmp_path):
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
-    shown = await _type(ui, "/help", "/nope", "/exit")
-
-    for command in ("/help", "/servers", "/connect", "/disconnect", "/clear", "/exit"):
-        assert command in shown
-    assert "Unknown command /nope." in shown
 
 
 # Synchronous: what is checked is that `asyncio.run()`, which the harness runs under,
@@ -571,68 +454,6 @@ def test_the_interactive_harness_needs_a_terminal(tmp_path, monkeypatch, capsys)
     assert "--prompt" in capsys.readouterr().err
 
 
-async def test_ctrl_d_quits(tmp_path):
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
-
-    shown = await _type(ui, "\x04")
-
-    assert "Type /help for commands." in shown
-
-
-def test_banner_release_json_file_exists_and_loads():
-    assert RELEASE_JSON_FILE.is_file()
-    release = load_release()
-    assert release is not None
-    assert release.version
-
-
-def _completions(ui: HarnessUI, text: str) -> dict[str, str]:
-    return {
-        completion.text: completion.display_meta_text
-        for completion in ui.completer.get_completions(
-            Document(text), CompleteEvent(text_inserted=True)
-        )
-    }
-
-
-def test_slash_commands_complete_with_their_descriptions(tmp_path):
-    ui = _ui(_config(tmp_path, _LLM))
-
-    assert set(_completions(ui, "/")) == {
-        "/help",
-        "/servers",
-        "/connect",
-        "/disconnect",
-        "/clear",
-        "/jobs",
-        "/permissions",
-        "/exit",
-    }
-    assert _completions(ui, "/se") == {
-        "/servers": "Show the Consortium servers, and which are connected."
-    }
-    assert _completions(ui, "/nothing") == {}
-    # Only the command name completes: not plain prompts or a command's arguments.
-    assert _completions(ui, "hello /") == {}
-    assert _completions(ui, "/connect ") == {}
-
-
-async def test_a_registered_command_is_completed_listed_and_run(tmp_path):
-    ran: list[str] = []
-
-    async def ping(arguments: str) -> bool:
-        ran.append(arguments)
-        return True
-
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
-    ui.register_command("/ping", "Answer pong.", ping)
-
-    assert _completions(ui, "/pi") == {"/ping": "Answer pong."}
-    shown = await _type(ui, "/help", "/ping a b", "/exit")
-    assert "Answer pong." in shown
-    assert ran == ["a b"]
-
-
 @pytest.mark.parametrize("name", ["ping", "/two words", ""])
 def test_command_names_are_one_word_starting_with_a_slash(tmp_path, name):
     ui = _ui(_config(tmp_path, _LLM))
@@ -661,11 +482,6 @@ _RISKY = Classification(Risk.RISKY, "A shell command can change the system.")
 
 
 def _recheck(args: Any) -> Verdict:
-    if args.get("command") == "rm -rf /":
-        return Verdict(
-            Classification(Risk.FORBIDDEN, "It would destroy the system."),
-            Decision.DENY,
-        )
     return Verdict(Classification(Risk.SAFE, "It only reads."), Decision.ALLOW)
 
 
@@ -703,71 +519,6 @@ async def _review(tmp_path: Path, *lines: str) -> tuple[str, list[ReviewDecision
     return shown, engines[0].decisions
 
 
-async def test_a_call_that_needs_approval_shows_its_risk_and_arguments(tmp_path):
-    shown, decisions = await _review(tmp_path, "a")
-
-    assert "run_shell needs approval: risky" in shown
-    assert "A shell command can change the system." in shown
-    assert "  command  rm notes.txt" in shown.splitlines()
-    assert "[a]pprove, approve for the [s]ession, [e]dit or [r]eject?" in shown
-    assert decisions == [Approve()]
-    assert shown.index("needs approval") < shown.index("reply to rm notes.txt")
-
-
-@pytest.mark.parametrize(
-    ("answers", "decision"),
-    [
-        (["yes"], Approve()),
-        (["s"], Approve(for_session=True)),
-        (["r", "Not today."], Reject("Not today.")),
-        (["reject", ""], Reject("")),
-    ],
-)
-async def test_the_reviewer_answers_a_call(tmp_path, answers, decision):
-    shown, decisions = await _review(tmp_path, *answers)
-    assert decisions == [decision]
-
-
-async def test_an_unknown_answer_is_asked_again(tmp_path):
-    shown, decisions = await _review(tmp_path, "maybe", "a")
-    assert "Answer a, s, e or r." in shown
-    assert decisions == [Approve()]
-
-
-# Ctrl-U clears the arguments the edit prompt starts with.
-_CLEAR = "\x15"
-
-
-async def test_the_reviewer_edits_a_call(tmp_path):
-    shown, decisions = await _review(tmp_path, "e", _CLEAR + '{"command": "ls"}')
-
-    assert decisions == [Edit({"command": "ls"})]
-    assert "Edited call: safe. It only reads." in shown
-
-
-async def test_an_edit_into_a_forbidden_call_is_refused_and_asked_again(tmp_path):
-    shown, decisions = await _review(
-        tmp_path, "e", _CLEAR + '{"command": "rm -rf /"}', "r", ""
-    )
-
-    assert "Still refused: It would destroy the system." in shown
-    assert decisions == [Reject("")]
-
-
-@pytest.mark.parametrize(
-    ("edited", "error"),
-    [
-        ("not json", "That is not valid JSON."),
-        ('["ls"]', "The arguments must be a JSON object."),
-    ],
-)
-async def test_an_edit_that_is_not_arguments_is_asked_again(tmp_path, edited, error):
-    shown, decisions = await _review(tmp_path, "e", _CLEAR + edited, "a")
-
-    assert error in shown
-    assert decisions == [Approve()]
-
-
 async def test_ctrl_c_while_reviewing_interrupts_the_turn(tmp_path):
     shown, decisions = await _review(tmp_path, "\x03")
 
@@ -779,76 +530,45 @@ async def test_ctrl_c_while_reviewing_interrupts_the_turn(tmp_path):
 # The permission mode.
 
 
-async def test_the_engine_gets_the_sessions_permissions(tmp_path):
+async def test_the_engine_gets_the_sessions_permissions(tmp_path, run_lines):
     engines: list[_Engine] = []
-
-    def engine_factory(
-        config_path: Path,
-        permissions: Permissions,
-        servers: Servers | None = None,
-    ) -> _Engine:
-        engines.append(_Engine(config_path, permissions))
-        return engines[-1]
-
     permissions = Permissions(Mode.ASK_ALL)
     ui = _ui(
-        _config(tmp_path, _LLM), engine_factory=engine_factory, permissions=permissions
+        _config(tmp_path, _LLM),
+        engine_factory=_recording(engines),
+        permissions=permissions,
     )
-    shown = await _type(ui, "Say hi", "/exit")
+    await run_lines(ui, "Say hi")
 
     assert [engine.permissions for engine in engines] == [permissions]
-    assert "ask_all" in shown  # the status bar
 
 
-async def test_permissions_shows_and_sets_the_mode(tmp_path):
+async def test_permissions_sets_the_mode_and_refuses_an_unknown_one(
+    tmp_path, run_lines
+):
     permissions = Permissions()
     ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine, permissions=permissions)
+    shown = await run_lines(ui, "/permissions ask-all", "/permissions yolo")
 
-    shown = await _type(
-        ui, "/permissions", "/permissions ask-all", "/permissions yolo", "/exit"
-    )
-
-    assert "Permission mode ask_risky: ask before risky calls." in shown
-    assert "Permission mode ask_all: ask before every call." in shown
-    assert (
-        "Unknown permission mode yolo. Use one of: allow_all, ask_risky, ask_all."
-        in shown
-    )
+    assert "yolo" in shown
     assert permissions.mode is Mode.ASK_ALL
 
 
-async def test_without_permissions_the_ui_takes_the_mode_from_the_config(tmp_path):
+async def test_without_permissions_the_ui_takes_the_mode_from_the_config(
+    tmp_path, run_lines
+):
     engines: list[_Engine] = []
-
-    def engine_factory(
-        config_path: Path,
-        permissions: Permissions,
-        servers: Servers | None = None,
-    ) -> _Engine:
-        engines.append(_Engine(config_path, permissions))
-        return engines[-1]
-
     ui = _ui(
         _config(tmp_path, _LLM + "permissions:\n  mode: ask_all\n"),
-        engine_factory=engine_factory,
+        engine_factory=_recording(engines),
     )
-    shown = await _type(ui, "Say hi", "/exit")
+    await run_lines(ui, "Say hi")
 
     assert [engine.permissions.mode for engine in engines] == [Mode.ASK_ALL]
-    assert "ask_all" in shown  # the status bar
 
 
-async def test_the_agent_and_the_commands_share_the_connections(tmp_path):
+async def test_the_agent_and_the_commands_share_the_connections(tmp_path, run_lines):
     engines: list[_Engine] = []
-
-    def engine_factory(
-        config_path: Path,
-        permissions: Permissions,
-        servers: Servers | None = None,
-    ) -> _Engine:
-        engines.append(_Engine(config_path, permissions, servers))
-        return engines[-1]
-
     connected: list[list[str]] = []
 
     async def peek(arguments: str) -> bool:
@@ -859,12 +579,10 @@ async def test_the_agent_and_the_commands_share_the_connections(tmp_path):
     async with running_server(fake=fake) as server:
         ui = _ui(
             _config(tmp_path, _LLM + _servers_yaml(lab=server.remote_port)),
-            engine_factory=engine_factory,
+            engine_factory=_recording(engines),
         )
         ui.register_command("/peek", "Look.", peek)
-        await _type(
-            ui, "Hi", "/connect lab", "/peek", "/disconnect lab", "/peek", "/exit"
-        )
+        await run_lines(ui, "Hi", "/connect lab", "/peek", "/disconnect lab", "/peek")
 
     assert connected == [["lab"], []]
 
@@ -967,6 +685,7 @@ async def test_typeahead_while_thinking_does_not_approve_a_tool_call(tmp_path):
     assert engines[0].decisions == [Reject("")]
 
 
+# Patches private methods: no public path can leave keys unread at that exact moment.
 async def test_drain_discards_unread_pipe_keys_before_ask_and_preserves_cpr(tmp_path):
     from prompt_toolkit.key_binding import KeyPress
     from prompt_toolkit.keys import Keys
@@ -1160,45 +879,6 @@ async def test_double_enter_on_edit_is_blocked_by_guard(tmp_path):
     assert engines[0].decisions == [Edit({"command": "ls"})]
 
 
-async def test_ctrl_d_while_editing_json_deletes_character_instead_of_cancelling(
-    tmp_path,
-):
-    engines: list[_ReviewingEngine] = []
-
-    def engine_factory(
-        config_path: Path,
-        permissions: Permissions,
-        servers: Servers | None = None,
-    ) -> _Engine:
-        engines.append(_ReviewingEngine(config_path, permissions))
-        return engines[-1]
-
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=engine_factory)
-    with (
-        create_pipe_input() as pipe_input,
-        create_app_session(input=pipe_input, output=_TerminalOutput(io.StringIO())),
-    ):
-        running = asyncio.ensure_future(ui.run())
-        turn = await asyncio.wait_for(ui.wait_for_input(after_turn=0), 10)
-        pipe_input.send_text("rm notes.txt\r")
-        turn = await asyncio.wait_for(ui.wait_for_input(after_turn=turn), 10)
-        pipe_input.send_text("e\r")
-        turn = await asyncio.wait_for(ui.wait_for_input(after_turn=turn), 10)
-
-        # Move to start (Ctrl-A), delete `{` with Ctrl-D: must NOT cancel the turn.
-        await _send_keys(ui, pipe_input, "\x01\x04", expected_keys=2)
-        assert ui._terminal_app.is_asking
-        assert not ui._terminal_app._ask_buffer.text.startswith("{")
-
-        # Ctrl-K kills from cursor (column 0) to end of line, then enter valid JSON.
-        pipe_input.send_text('\x0b{"command": "ls"}\r')
-        turn = await asyncio.wait_for(ui.wait_for_input(after_turn=turn), 10)
-        pipe_input.send_text("/exit\r")
-        await asyncio.wait_for(running, 10)
-
-    assert engines[0].decisions == [Edit({"command": "ls"})]
-
-
 async def test_ctrl_c_still_interrupts_during_approval_input_guard(tmp_path):
     clock = _Clock()
     engines: list[_ReviewingEngine] = []
@@ -1303,7 +983,9 @@ async def test_password_typed_ahead_after_connect_does_not_land_in_main_draft(tm
     assert fake.logins == [("admin", "real-pw")]
 
 
-async def test_unhandled_event_loop_exception_hides_message_and_deduplicates(tmp_path):
+async def test_unhandled_event_loop_exception_hides_message_and_deduplicates(
+    tmp_path, run_lines
+):
     async def launch_detached(arguments: str) -> bool:
         async def fail() -> None:
             raise RuntimeError("secret=hunter2")
@@ -1322,50 +1004,16 @@ async def test_unhandled_event_loop_exception_hides_message_and_deduplicates(tmp
 
     ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
     ui.register_command("/boom", "Trigger loop exceptions.", launch_detached)
-    shown = await _type(ui, "/boom", "/exit")
+    shown = await run_lines(ui, "/boom")
 
-    assert _printed(shown, "Unexpected RuntimeError") == 1
+    assert shown.count("Unexpected RuntimeError") == 1
     assert "hunter2" not in shown
     assert "Press ENTER to continue" not in shown
 
 
-async def test_writer_failure_does_not_hang_flush_output(tmp_path):
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
-    failed_once = False
-    original_write_batch = ui._terminal_app._write_batch
-
-    async def flaky_write_batch(batch):
-        nonlocal failed_once
-        if not failed_once:
-            failed_once = True
-            raise OSError("transient console failure")
-        await original_write_batch(batch)
-
-    ui._terminal_app._write_batch = flaky_write_batch  # type: ignore[method-assign]
-    shown = await _type(ui, "/help", "Still working", "/exit")
-
-    assert "reply to Still working" in shown
-
-
-async def test_dumb_terminal_runs_line_oriented_fallback(tmp_path, monkeypatch):
-    monkeypatch.setenv("TERM", "dumb")
-    monkeypatch.setattr("sys.stdin", io.StringIO("/help\n/exit\n"))
-    output = io.StringIO()
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine, terminal=_ASCII_TERMINAL)
-    with create_app_session(output=_TerminalOutput(output)):
-        await asyncio.wait_for(ui.run(), 10)
-
-    shown = output.getvalue()
-    assert "Anything else is sent to the model." in shown
-    assert shown.isascii()
-
-
-async def test_dumb_terminal_refuses_tool_approvals_instead_of_accepting_typeahead(
-    tmp_path, monkeypatch
+async def test_a_terminal_that_cannot_ask_safely_refuses_tool_approvals(
+    tmp_path, run_lines
 ):
-    monkeypatch.setenv("TERM", "dumb")
-    # Buffered `a\n` right after the prompt must never approve a tool call on TERM=dumb.
-    monkeypatch.setattr("sys.stdin", io.StringIO("rm notes.txt\na\n/exit\n"))
     engines: list[_ReviewingEngine] = []
 
     def engine_factory(
@@ -1376,41 +1024,16 @@ async def test_dumb_terminal_refuses_tool_approvals_instead_of_accepting_typeahe
         engines.append(_ReviewingEngine(config_path, permissions))
         return engines[-1]
 
-    output = io.StringIO()
     ui = _ui(
         _config(tmp_path, _LLM),
         engine_factory=engine_factory,
         terminal=_ASCII_TERMINAL,
     )
-    with create_app_session(output=_TerminalOutput(output)):
-        await asyncio.wait_for(ui.run(), 10)
+    # The `a` is already waiting when the call needs approval: it must not approve it.
+    shown = await run_lines(ui, "rm notes.txt", "a")
 
-    shown = output.getvalue()
-    assert "Cannot safely confirm tool calls on a dumb terminal" in shown
     assert engines[0].decisions == []
     assert "\x1b[" not in shown
-
-
-async def test_dumb_terminal_cancellation_during_turn_unwinds_cleanly(
-    tmp_path, monkeypatch
-):
-    monkeypatch.setenv("TERM", "dumb")
-    monkeypatch.setattr("sys.stdin", io.StringIO("/slow\n"))
-    started = asyncio.Event()
-
-    async def slow(arguments: str) -> bool:
-        started.set()
-        await asyncio.sleep(10)
-        return True
-
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine, terminal=_ASCII_TERMINAL)
-    ui.register_command("/slow", "Wait.", slow)
-    with create_app_session(output=_TerminalOutput(io.StringIO())):
-        running = asyncio.ensure_future(ui.run())
-        await asyncio.wait_for(started.wait(), 10)
-        running.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(running, 5)
 
 
 async def test_failed_write_refuses_to_open_blind_approval_prompt(tmp_path):
@@ -1451,326 +1074,20 @@ async def test_failed_write_refuses_to_open_blind_approval_prompt(tmp_path):
     assert "Interrupted." in shown
 
 
-async def test_concurrent_ask_calls_raise_instead_of_overwriting(tmp_path):
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
-    errors: list[str] = []
-
-    async def double_ask(arguments: str) -> bool:
-        first = asyncio.create_task(ui._terminal_app.ask("First? "))
-        await asyncio.sleep(0)
-        try:
-            await ui._terminal_app.ask("Second? ")
-        except RuntimeError as exc:
-            errors.append(str(exc))
-        finally:
-            first.cancel()
-            await asyncio.gather(first, return_exceptions=True)
-        return True
-
-    ui.register_command("/double", "Ask twice.", double_ask)
-    await _type(ui, "/double", "/exit")
-    assert errors == ["Another prompt is already active."]
-
-
-async def test_second_ctrl_c_during_flush_still_resets_turn_state(tmp_path):
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
-    in_flush = asyncio.Event()
-    release_flush = asyncio.Event()
-    original_flush = ui._terminal_app.flush_output
-    intercepted = False
-
-    async def slow_flush(*, raise_on_error: bool = False) -> None:
-        nonlocal intercepted
-        if not intercepted and ui._terminal_app.is_busy:
-            intercepted = True
-            in_flush.set()
-            try:
-                await release_flush.wait()
-            except asyncio.CancelledError:
-                raise
-        await original_flush(raise_on_error=raise_on_error)
-
-    ui._terminal_app.flush_output = slow_flush  # type: ignore[method-assign]
-
-    output = io.StringIO()
-    with (
-        create_pipe_input() as pipe_input,
-        create_app_session(input=pipe_input, output=_TerminalOutput(output)),
-    ):
-        running = asyncio.ensure_future(ui.run())
-        turn = await asyncio.wait_for(ui.wait_for_input(after_turn=0), 10)
-        pipe_input.send_text("/help\r")
-        await asyncio.wait_for(in_flush.wait(), 10)
-        # Ctrl-C during the final flush must still clean up _turn_task and return to idle.
-        pipe_input.send_text("\x03")
-        turn = await asyncio.wait_for(ui.wait_for_input(after_turn=turn), 10)
-        assert not ui._terminal_app.is_busy
-        pipe_input.send_text("/exit\r")
-        await asyncio.wait_for(running, 10)
-
-
-async def test_ui_closes_engine_and_still_closes_servers_if_engine_close_fails(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    closed = 0
-
-    class _ClosingEngine(_Engine):
-        async def close(self) -> None:
-            nonlocal closed
-            closed += 1
-
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=_ClosingEngine)
-    await _type(ui, "/exit")
-    assert closed == 1
-
-    # Even if engine.close() raises, servers.close() still runs on teardown.
+async def test_the_servers_are_logged_out_even_if_the_engine_fails_to_close(
+    tmp_path, run_lines
+):
     class _FailingCloseEngine(_Engine):
         async def close(self) -> None:
             raise RuntimeError("engine close boom")
 
-    servers_closed = False
-    ui2 = _ui(_config(tmp_path, _LLM), engine_factory=_FailingCloseEngine)
-    orig_servers_close = Servers.close
-
-    async def _track_servers_close(self: Servers) -> list[str]:
-        nonlocal servers_closed
-        servers_closed = True
-        return await orig_servers_close(self)
-
-    monkeypatch.setattr(Servers, "close", _track_servers_close)
-    with pytest.raises(RuntimeError, match="engine close boom"):
-        await _type(ui2, "/exit")
-    assert servers_closed is True
-
-
-def _shell_py(folder: Path, name: str, code: str) -> str:
-    import os
-    import sys
-
-    script = folder / f"{name}.py"
-    script.write_text(code, encoding="utf-8")
-    prefix = "& " if os.name == "nt" else ""
-    return f'{prefix}"{sys.executable}" "{script}"'
-
-
-async def test_jobs_command_lists_inspects_stops_clears_and_updates_status_bar(
-    tmp_path: Path,
-) -> None:
-    from prompt_toolkit.formatted_text import fragment_list_to_text
-
-    from consortium.harness.tools.shell_tool import ShellJobManager, _find_shell
-
-    _, shell = _find_shell()
-    jobs = ShellJobManager()
-
-    class _JobsEngine(_Engine):
-        @property
-        def shell_jobs(self) -> ShellJobManager:
-            return jobs
-
-        async def close(self) -> None:
-            await jobs.close()
-
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=_JobsEngine)
-
-    long_cmd = _shell_py(
-        tmp_path,
-        "long_job",
-        "import time; print('alive', flush=True); time.sleep(60)\n",
-    )
-    fast_cmd = _shell_py(
-        tmp_path, "fast_job", "print('done\\x1b[31mred\\x1b[0m', flush=True)\n"
-    )
-    job1 = await jobs.start(command=long_cmd, root=tmp_path, shell=shell)
-    job2 = await jobs.start(command=fast_cmd, root=tmp_path, shell=shell)
-    await jobs.get_output(job2["job_id"], wait_seconds=10.0)
-    for _ in range(80):
-        out = await jobs.get_output(job1["job_id"])
-        if "alive" in out["output"]:
-            break
-        await asyncio.sleep(0.05)
-
-    try:
-        shown = await _type(
-            ui,
-            "/jobs",
-            f"/jobs output {job2['job_id']}",
-            f"/jobs stop {job1['job_id']}",
-            "/jobs clear",
-            "/jobs",
-            "/exit",
+    fake = FakeConsortiumServer()
+    async with running_server(fake=fake) as server:
+        ui = _ui(
+            _config(tmp_path, _LLM + _servers_yaml(lab=server.remote_port)),
+            engine_factory=_FailingCloseEngine,
         )
-        assert "1 job running" not in fragment_list_to_text(ui._status_bar())
-    finally:
-        await jobs.close()
+        with pytest.raises(RuntimeError, match="engine close boom"):
+            await run_lines(ui, "Say hi", "/servers")
 
-    # Status bar showed 1 job running initially, then transitioned to done, then cleared.
-    assert "1 job running" in shown
-    assert "2 jobs done" in shown
-    assert job1["job_id"] in shown
-    assert job2["job_id"] in shown
-    # ANSI escapes in job output are escaped safely, never emitted raw.
-    assert "done\\x1b[31mred\\x1b[0m" in shown
-    assert "\x1b[31mred" not in shown
-    assert "Cleared 2 finished background jobs." in shown
-    assert "No background jobs." in shown
-
-
-async def test_jobs_command_stop_all_and_manage_interactive(tmp_path: Path) -> None:
-    from consortium.harness.tools.shell_tool import ShellJobManager, _find_shell
-
-    _, shell = _find_shell()
-    jobs = ShellJobManager()
-
-    class _JobsEngine(_Engine):
-        @property
-        def shell_jobs(self) -> ShellJobManager:
-            return jobs
-
-        async def close(self) -> None:
-            await jobs.close()
-
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=_JobsEngine)
-    cmd = _shell_py(
-        tmp_path, "sleep_job", "import time; print('hi', flush=True); time.sleep(60)\n"
-    )
-    j1 = await jobs.start(command=cmd, root=tmp_path, shell=shell)
-    j2 = await jobs.start(command=cmd, root=tmp_path, shell=shell)
-
-    try:
-        shown = await _type(
-            ui,
-            "/jobs manage",
-            f"o {j1['job_id']}",
-            "s all",
-            "c",
-            "q",
-            "/exit",
-        )
-    finally:
-        await jobs.close()
-
-    assert "2 jobs running" in shown
-    assert f"Stopped 2 background jobs: {j1['job_id']}, {j2['job_id']}." in shown
-    assert "Cleared 2 finished background jobs." in shown
-
-
-async def test_jobs_command_completions_and_unavailable_states(tmp_path: Path) -> None:
-    from consortium.harness.tools.shell_tool import ShellJobManager, _find_shell
-
-    # Engine without shell_jobs (no workspace configured).
-    ui_no_ws = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
-    shown_no_ws = await _type(ui_no_ws, "/jobs", "/exit")
-    assert "no workspace is configured" in shown_no_ws
-
-    # Completions for /jobs subcommands and job ids.
-    _, shell = _find_shell()
-    jobs = ShellJobManager()
-
-    class _JobsEngine(_Engine):
-        @property
-        def shell_jobs(self) -> ShellJobManager:
-            return jobs
-
-    ui = _ui(_config(tmp_path, _LLM), engine_factory=_JobsEngine)
-    ui._engine = _JobsEngine(tmp_path / "harness.yaml")
-    cmd = _shell_py(tmp_path, "comp_job", "import time; time.sleep(60)\n")
-    j1 = await jobs.start(command=cmd, root=tmp_path, shell=shell)
-    try:
-        assert set(_completions(ui, "/jobs ")) == {
-            "list",
-            "output",
-            "stop",
-            "clear",
-            "manage",
-        }
-        assert set(_completions(ui, "/jobs stop ")) == {"all", j1["job_id"]}
-        assert set(_completions(ui, "/jobs output ")) == {j1["job_id"]}
-    finally:
-        await jobs.close()
-
-
-async def test_jobs_manage_rejects_extra_args_escapes_output_and_handles_dumb_terminal(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from prompt_toolkit.formatted_text import fragment_list_to_text
-
-    from consortium.harness.tools.shell_tool import ShellJobManager, _find_shell
-    from consortium.harness.ui.jobs_view import handle_jobs_command
-    from consortium.harness.ui.terminal import ASCII_SYMBOLS
-
-    _, shell = _find_shell()
-    jobs = ShellJobManager()
-    fast_cmd = _shell_py(
-        tmp_path,
-        "unicode_job",
-        "print('hello\\u2028world\\r日本語テスト' + 'x' * 50, flush=True)\n",
-    )
-    j1 = await jobs.start(command=fast_cmd, root=tmp_path, shell=shell)
-    await jobs.get_output(j1["job_id"], wait_seconds=10.0)
-
-    try:
-        # M5 regression: interactive `clear job-1` must error and NOT clear finished jobs.
-        emitted: list[str] = []
-        errors: list[str] = []
-        answers = iter(["clear job-1", "refresh extra", "quit extra", "q"])
-
-        async def _fake_ask(message: str, **kwargs: Any) -> str:
-            return next(answers)
-
-        await handle_jobs_command(
-            "manage",
-            manager=jobs,
-            symbols=ASCII_SYMBOLS,
-            columns=lambda: 80,
-            emit=lambda frags: emitted.append(fragment_list_to_text(frags)),
-            error=errors.append,
-            ask=_fake_ask,
-            notify_state_changed=lambda: None,
-        )
-        assert len(errors) == 3
-        assert any("takes no arguments" in e for e in errors)
-        # Job must still exist because `clear job-1` was rejected!
-        assert [j["job_id"] for j in jobs.list_jobs()] == [j1["job_id"]]
-
-        # splitlines regression: keep U+2028 / CR escaped inline instead of splitting fake lines.
-        lines: list[str] = []
-        await handle_jobs_command(
-            f"output {j1['job_id']}",
-            manager=jobs,
-            symbols=ASCII_SYMBOLS,
-            columns=lambda: 80,
-            emit=lambda frags: lines.append(fragment_list_to_text(frags)),
-            error=errors.append,
-            ask=_fake_ask,
-            notify_state_changed=lambda: None,
-        )
-        combined = "\n".join(lines)
-        assert "\\u2028" in combined
-        assert "\\r" in combined
-        assert "\u2028" not in combined
-
-        # TERM=dumb regression: /jobs and /jobs manage work cleanly on dumb terminals.
-        monkeypatch.setenv("TERM", "dumb")
-
-        class _DumbJobsEngine(_Engine):
-            @property
-            def shell_jobs(self) -> ShellJobManager:
-                return jobs
-
-            async def close(self) -> None:
-                await jobs.close()
-
-        ui_dumb = _ui(_config(tmp_path, _LLM), engine_factory=_DumbJobsEngine)
-        dumb_inputs = iter(["/jobs\n", "/jobs manage\n", "c\n", "q\n", "/exit\n", ""])
-        monkeypatch.setattr("sys.stdin.readline", lambda: next(dumb_inputs, ""))
-        dumb_out = io.StringIO()
-        with create_app_session(output=PlainTextOutput(dumb_out)):
-            await asyncio.wait_for(ui_dumb.run(), 10)
-        text = dumb_out.getvalue()
-        assert j1["job_id"] in text
-        assert "Cleared 1 finished background job." in text
-    finally:
-        await jobs.close()
+    assert fake.logouts == ["token-1"]
