@@ -95,6 +95,43 @@ async def test_download_file_asset_sanitizes_a_name_carrying_path_separators(
     await admin_client.delete(f"/api/assets/{asset_id}")
 
 
+async def test_download_file_asset_with_no_usable_name_is_served_under_its_id(
+    admin_client,
+):
+    upload_response = await admin_client.post(
+        "/api/assets/upload",
+        data={"is_directory": "false", "name": ".."},
+        files={"file": ("report.txt", io.BytesIO(b"hello world"), "text/plain")},
+    )
+    asset_id = upload_response.json()["resource_id"]
+
+    response = await admin_client.get(f"/api/assets/download/{asset_id}")
+    assert response.status_code == 200
+    assert f'filename="{asset_id}"' in response.headers["content-disposition"]
+
+    await admin_client.delete(f"/api/assets/{asset_id}")
+
+
+async def test_download_asset_whose_file_is_missing_from_disk_reports_it_as_unsynced(
+    admin_client, services
+):
+    upload_response = await admin_client.post(
+        "/api/assets/upload",
+        data={"is_directory": "false"},
+        files={"file": ("report.txt", io.BytesIO(b"hello world"), "text/plain")},
+    )
+    asset_id = upload_response.json()["resource_id"]
+    services.assets_service.get_asset_by_resource_id(resource_id=asset_id).path.unlink()
+
+    validate_response(
+        test_response=await admin_client.get(f"/api/assets/download/{asset_id}"),
+        expected_error_code="UNSYNCED_REPOSITORY_RESOURCE_ERROR",
+        expected_status_code=500,
+    )
+
+    await admin_client.delete(f"/api/assets/{asset_id}")
+
+
 @pytest.mark.parametrize(
     ("filename", "content_type", "expected_error_code"),
     [

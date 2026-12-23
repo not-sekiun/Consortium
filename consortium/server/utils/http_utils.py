@@ -1,10 +1,18 @@
+import pathlib
+import shutil
+import tempfile
 from typing import TYPE_CHECKING
 
 import jwt
 from fastapi import WebSocketException, status
+from fastapi.responses import FileResponse
 from fastapi.security.utils import get_authorization_scheme_param
 from loguru import logger
+from starlette.background import BackgroundTask
 
+from consortium.server.exceptions.api_exceptions.repository_api_exceptions import (
+    UnsyncedRepositoryResourceError,
+)
 from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
     UserAccessTokenNotFoundError,
     UserIDNotFoundError,
@@ -24,6 +32,9 @@ if TYPE_CHECKING:
     from fastapi.requests import HTTPConnection
     from fastapi.routing import APIRoute
 
+    from consortium.server.objects.artifact_objects import Artifact
+    from consortium.server.objects.asset_objects import Asset
+    from consortium.server.objects.payload_objects import Payload
     from consortium.server.objects.user_objects import User
     from consortium.server.server_services import ServerServices
     from consortium.server.services.users_service import UsersService
@@ -144,8 +155,61 @@ def use_route_name_as_operation_id(route: APIRoute) -> str:
     # OpenAPI client generators emit long, mangled method names like
     # `get_all_agents_api_agents_all_get`. Returning just the route name yields clean
     # client methods (`get_all_agents`). This is passed to FastAPI via
-    # `generate_unique_id_function`. Route names must be unique across the whole app:
-    # decorator routes use their (unique) handler function name, and the repository
-    # factory routes set an explicit per-router `name=` (for example "get_all_assets")
-    # for exactly this reason.
+    # `generate_unique_id_function`. A route is named after its
+    # handler function, so those names must be unique across the whole app.
     return route.name
+
+
+# Blocks while it packs a directory, so it must not be called on the event loop.
+def create_repository_download_response(
+    resource: Asset | Artifact | Payload,
+) -> FileResponse:
+    # Checked before any content is touched. Without this a resource whose file or
+    # directory was removed from the repository directory out of band fails deeper
+    # in: `shutil.make_archive` raises while packing a directory that is not there,
+    # and `FileResponse` raises inside Starlette once the response is already being
+    # sent, past the point where the route could report anything at all.
+    if not resource.exists_on_disk:
+        raise UnsyncedRepositoryResourceError(
+            resource_id=str(resource.resource_id),
+        )
+
+    # A resource's name is operator supplied and reaches both a filesystem join
+    # inside the temporary directory below and the `Content-Disposition` header, so a
+    # name carrying path separators or `..` would otherwise escape that directory and
+    # name the download outside of it. A resource is only ever served as a single
+    # file, so only the last component of the name can mean anything here, and a name
+    # with no usable last component falls back to the resource ID. Windows path
+    # semantics are used regardless of the host platform because they treat both
+    # separators, and a drive prefix, as significant, so the name is stripped the same
+    # way whichever platform the name was authored on and the server runs on.
+    download_name = pathlib.PureWindowsPath(resource.name).name
+    if download_name in ("", ".", ".."):
+        download_name = str(resource.resource_id)
+
+    if resource.is_directory:
+        temp_dir = tempfile.TemporaryDirectory()
+        # `make_archive` returns the path it actually wrote, which is the base name
+        # with the format's extension appended. That is taken rather than rebuilt
+        # here, because rebuilding it with `with_suffix` replaces a trailing dotted
+        # segment instead of appending one, and so points at a file that was never
+        # written for any directory whose name contains a period.
+        archive_file_path = shutil.make_archive(
+            base_name=str(pathlib.Path(temp_dir.name, download_name).resolve()),
+            format="zip",
+            root_dir=resource.path,
+        )
+        return FileResponse(
+            path=archive_file_path,
+            # A directory is only ever sent as an archive of itself, so the archive's
+            # own extension is added to the download name here.
+            filename=f"{download_name}.zip",
+            # Only delete the temporary directory AFTER the file has been
+            # completely sent.
+            background=BackgroundTask(temp_dir.cleanup),
+        )
+    else:
+        return FileResponse(
+            path=str(resource.path),
+            filename=download_name,
+        )
