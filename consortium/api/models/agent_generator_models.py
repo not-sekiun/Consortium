@@ -13,11 +13,19 @@ from consortium.api.models.runnable_models import StatusModel
 
 
 class AgentGeneratorBuildStepStatusModel(BaseModel):
+    """State and any error reported by one build step."""
+
     state: State
     error: ErrorModel | None
 
 
 class AgentGeneratorBuildStepModel(BaseModel):
+    """Timing and status of a single build step.
+
+    `time_elapsed_in_seconds` is the duration of the most recent run. It is
+    `None` until both start and stop times are available.
+    """
+
     name: str
     description: str
     datetime_started: str | None
@@ -27,6 +35,8 @@ class AgentGeneratorBuildStepModel(BaseModel):
 
 
 class AgentGeneratorModel(BaseModel):
+    """Generator snapshot with its template, parameters and per-step results."""
+
     agent_generator_id: str
     name: str
     description: str

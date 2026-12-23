@@ -1,3 +1,10 @@
+"""Option definitions exposed by templates and capabilities.
+
+`option_type` selects the model for each definition. A `validating_function`
+field contains the validator's documentation, an empty string for an
+undocumented validator, or `None` when no validator is set.
+"""
+
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
@@ -9,6 +16,8 @@ type Primitive = str | int | float | bool
 
 
 class SingleValueOptionModel(BaseModel):
+    """Constraints and default for a single string, number or boolean."""
+
     name: str
     description: str
     required: bool
@@ -26,6 +35,12 @@ class SingleValueOptionModel(BaseModel):
 
 
 class ListValueOptionModel(BaseModel):
+    """Constraints on a list and its individual elements.
+
+    `minimum_elements` and `maximum_elements` bound the number of items.
+    `minimum_length` and `maximum_length` apply to individual strings.
+    """
+
     name: str
     description: str
     required: bool
@@ -46,6 +61,8 @@ class ListValueOptionModel(BaseModel):
 
 
 class ChoiceValueOptionModel(BaseModel):
+    """Option that accepts one of the values in `available_values`."""
+
     name: str
     description: str
     required: bool
@@ -55,6 +72,8 @@ class ChoiceValueOptionModel(BaseModel):
 
 
 class ToggleableChoicesValueOptionModel(BaseModel):
+    """Option that maps named choices to individual boolean settings."""
+
     name: str
     description: str
     required: bool
@@ -64,6 +83,8 @@ class ToggleableChoicesValueOptionModel(BaseModel):
 
 
 class DictionaryValueOptionModel(BaseModel):
+    """String-keyed option with separate checks for keys, values and the whole mapping."""
+
     name: str
     description: str
     required: bool

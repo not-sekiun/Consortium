@@ -10,6 +10,8 @@ from consortium.api.models.enums import EventLogEntryType
 
 
 class CurrentProgressModel(BaseModel):
+    """Latest progress report with completion expressed as a percentage from 0 to 100."""
+
     percent_complete: float = Field(ge=0.0, le=100.0)
     message: str | None
     data: dict[str, JsonValue]
@@ -17,6 +19,11 @@ class CurrentProgressModel(BaseModel):
 
 
 class EventLogEntryModel(BaseModel):
+    """One entry in a resource's event log.
+
+    `sequence` counts from zero within this log and stays the same across pages.
+    """
+
     sequence: int
     event_type: EventLogEntryType
     message: str | None
@@ -25,6 +32,13 @@ class EventLogEntryModel(BaseModel):
 
 
 class EventLogModel(BaseModel):
+    """A page of log entries in ascending sequence order.
+
+    `total_count` covers the entire log. List responses leave `entries` empty
+    even when the count is positive. `current_progress` is independent of the
+    page and is `None` when progress is unavailable or has been cleared.
+    """
+
     current_progress: CurrentProgressModel | None
     total_count: int
     entries: list[EventLogEntryModel]

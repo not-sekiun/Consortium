@@ -14,6 +14,8 @@ from consortium.api.models.runnable_models import StatusModel
 
 
 class ListenerModel(BaseModel):
+    """Listener snapshot with its template, current parameters and connected agents."""
+
     listener_id: str
     name: str
     description: str

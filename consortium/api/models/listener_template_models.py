@@ -5,6 +5,11 @@ from consortium.api.models.option_models import OptionModel
 
 
 class ListenerTemplateModel(BaseModel):
+    """Registered listener template and its option definitions, keyed by name.
+
+    `validating_function` describes any documented checks across options.
+    """
+
     listener_template_id: UUID4
     label: str
     name: str
@@ -18,6 +23,8 @@ class ListenerTemplateModel(BaseModel):
 
 
 class ListenerTemplateReferenceModel(BaseModel):
+    """Identity of the template from which a listener was created."""
+
     listener_template_id: UUID4
     label: str
     name: str

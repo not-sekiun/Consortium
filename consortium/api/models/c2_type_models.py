@@ -5,6 +5,8 @@ from consortium.api.models.option_models import OptionModel
 
 
 class MitreAttackTechniqueModel(BaseModel):
+    """MITRE ATT&CK technique metadata associated with a capability."""
+
     mitre_attack_technique_id: str
     name: str
     description: str
@@ -14,17 +16,23 @@ class MitreAttackTechniqueModel(BaseModel):
 
 
 class OpSecLevelModel(BaseModel):
+    """Declared rating for a capability and an optional explanation."""
+
     level: OpSecLevel
     description: str
     reason: str | None
 
 
 class ListenerTypeModel(BaseModel):
+    """Listener type and names of compatible agent types registered on the server."""
+
     name: str
     registered_compatible_agent_types: list[str]
 
 
 class AgentCapabilityModel(BaseModel):
+    """Capability metadata and option definitions keyed by option name."""
+
     name: str
     description: str
     authors: list[str]
@@ -37,5 +45,7 @@ class AgentCapabilityModel(BaseModel):
 
 
 class AgentTypeModel(BaseModel):
+    """Agent type and its capabilities keyed by name."""
+
     name: str
     agent_capabilities: dict[str, AgentCapabilityModel]

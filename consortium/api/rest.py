@@ -1,8 +1,8 @@
 """Typed client for the Consortium server's REST API (`/api`).
 
-Every method returns the wire model the matching route declares in
-`consortium.api.models`; a response that does not validate raises
-`RestAPIProtocolError`.
+Methods that return models validate the response against `consortium.api.models`
+and raise `RestAPIProtocolError` on a mismatch. Downloads return async generators
+of bytes. Methods with no result return `None`.
 """
 
 import functools
@@ -104,8 +104,12 @@ _RESOURCE_TRANSFER_TIMEOUT = aiohttp.ClientTimeout(
 class RestAPI:
     """Client for the Consortium server's REST API.
 
-    Each method makes one request as the logged-in session and returns the
-    matching model from `consortium.api.models`. Resource IDs are UUID strings.
+    Use `async with` to log in on entry and log out on exit, or call `connect()`
+    and `disconnect()` explicitly. Pass resource IDs as UUID strings.
+
+    A user is a live session with its own `user_id` and display name. A user
+    account is the stored identity that can have several sessions. A session
+    can also exist without an account.
 
     Args:
         username: Username of the user account to log in as.
@@ -118,14 +122,12 @@ class RestAPI:
             the system's, for a server with a self-signed or private certificate.
             Requires `use_tls`.
 
-    Use as an async context manager: entering calls `connect` (logs in), exiting
-    calls `disconnect` (logs out, then closes the local session). `logged_in` is
-    True while a session is open.
-
-    A "user" is a live login session (it has its own `user_id` and display name
-    and ends on logout). A "user account" is the stored credential record
-    (`user_account_id`, username, password, role) that sessions are created
-    from. A session can exist without a user account.
+    Attributes:
+        logged_in: Whether the client has a local session. This stays `True`
+            if the server expires or revokes the session. Call `disconnect()`
+            before logging in again.
+        json_web_token: Bearer token for the local session, or `None` before
+            login and after `disconnect()`.
 
     Raises:
         RestAPINotLoggedInError: The client is not logged in.
@@ -133,14 +135,14 @@ class RestAPI:
             ID) is empty, `.`/`..`, or contains path-traversal or delimiter
             characters (`/`, `\\`, `?`, `#`, `%`).
         RestAPIConnectionError: The transport failed or timed out. The subclass
-            `RestAPITLSError` means the server's certificate is not trusted.
+            `RestAPITLSError` covers TLS configuration and certificate errors.
         RestAPIProtocolError: The response was not valid for the call.
         RestAPIOperationError: The server answered with an error. It carries
             `status_code`, `code` (a stable error string), `message` and
             `detail`. Status 403 with code `FORBIDDEN_ERROR` means the role
             lacks the permission the call requires. Status 401 with code
-            `UNAUTHORIZED_ERROR` means the session was logged out. Status 422
-            also covers an ID that is not a valid UUID.
+            `UNAUTHORIZED_ERROR` means the server no longer accepts the session.
+            Request validation failures return 422, including malformed IDs.
     """
 
     def __init__(
@@ -205,10 +207,11 @@ class RestAPI:
 
         Raises:
             RestAPIAlreadyLoggedInError: If the client is already logged in.
-            InvalidRestAPICredentialsError: If the server rejects the login (it
-                answers every failed login, including rate limiting, with 401).
-            InvalidServerRestAPILoginResponseError: If the login response is not a
-                bearer token.
+            InvalidRestAPICredentialsError: If login returns HTTP 401, including
+                when the server rate limits login attempts.
+            RestAPIOperationError: If login returns another HTTP error status.
+            InvalidServerRestAPILoginResponseError: If a successful response
+                lacks a valid bearer token or has a status other than 200.
             RestAPIConnectionError: If the server cannot be reached or times out
                 (10 seconds).
             RestAPITLSError: If the server's certificate is not trusted,
@@ -322,8 +325,10 @@ class RestAPI:
         ended is ignored.
 
         Raises:
-            RestAPIOperationError: If the server rejects the logout for any other
-                reason. The local session has been discarded regardless.
+            RestAPIOperationError: If the server rejects logout with an HTTP
+                error other than 401.
+            RestAPIProtocolError: If the logout response has an unexpected
+                status or a nonempty body that cannot be decoded as JSON.
         """
         try:
             if self.logged_in:
@@ -373,7 +378,7 @@ class RestAPI:
 
         Raises:
             RestAPIOperationError: 429 `TOO_MANY_REQUESTS_ERROR` if the rate limit
-                (20 per minute) is exceeded.
+                (20 per minute per remote address) is exceeded.
             RestAPIOperationError: 503 `SERVICE_UNAVAILABLE_ERROR` if the server is
                 holding too many unredeemed tickets; retry shortly.
         """
@@ -1231,8 +1236,8 @@ class RestAPI:
                 username is empty.
             RestAPIOperationError: 422 `EMPTY_USER_ACCOUNT_PASSWORD_ERROR` if the
                 password is empty.
-            RestAPIOperationError: 422 `USER_ACCOUNT_PASSWORD_TOO_LONG_ERROR` if the
-                password exceeds the maximum length.
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the password
+                exceeds 1024 characters.
             RestAPIOperationError: 422 `INVALID_USER_ACCOUNT_ROLE_ERROR` if no role
                 has `role_id`.
         """
@@ -1280,8 +1285,8 @@ class RestAPI:
                 username is empty.
             RestAPIOperationError: 422 `EMPTY_USER_ACCOUNT_PASSWORD_ERROR` if the
                 new password is empty.
-            RestAPIOperationError: 422 `USER_ACCOUNT_PASSWORD_TOO_LONG_ERROR` if the
-                new password exceeds the maximum length.
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if either
+                password exceeds 1024 characters.
         """
         if (old_password is None) != (new_password is None):
             raise ValueError(
@@ -1330,8 +1335,8 @@ class RestAPI:
                 username is empty.
             RestAPIOperationError: 422 `EMPTY_USER_ACCOUNT_PASSWORD_ERROR` if the
                 password is empty.
-            RestAPIOperationError: 422 `USER_ACCOUNT_PASSWORD_TOO_LONG_ERROR` if the
-                password exceeds the maximum length.
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the password
+                exceeds 1024 characters.
             RestAPIOperationError: 422 `INVALID_USER_ACCOUNT_ROLE_ERROR` if no role
                 has `role_id`.
         """
@@ -1541,9 +1546,10 @@ class RestAPI:
     ) -> AsyncGenerator[bytes]:
         """Stream the content of the specified asset.
 
-        Not a coroutine: it returns an async generator at once, and the request is sent
-        when iteration starts, so errors are raised from the `async for`. A file is
-        streamed as is; a directory is streamed as a ZIP archive of its contents.
+        The client checks `resource_id` as a path segment immediately. The HTTP
+        request starts on the first iteration, so request and transfer errors
+        surface during `async for`. Files stream unchanged and directories
+        stream as ZIP archives.
 
         Requires the `DOWNLOAD_ASSETS` permission.
 
@@ -1707,9 +1713,10 @@ class RestAPI:
     ) -> AsyncGenerator[bytes]:
         """Stream the content of the specified artifact.
 
-        Not a coroutine: it returns an async generator at once, and the request is sent
-        when iteration starts, so errors are raised from the `async for`. A file is
-        streamed as is; a directory is streamed as a ZIP archive of its contents.
+        The client checks `resource_id` as a path segment immediately. The HTTP
+        request starts on the first iteration, so request and transfer errors
+        surface during `async for`. Files stream unchanged and directories
+        stream as ZIP archives.
 
         Requires the `DOWNLOAD_ARTIFACTS` permission.
 
@@ -1806,9 +1813,10 @@ class RestAPI:
     ) -> AsyncGenerator[bytes]:
         """Stream the content of the specified payload.
 
-        Not a coroutine: it returns an async generator at once, and the request is sent
-        when iteration starts, so errors are raised from the `async for`. A file is
-        streamed as is; a directory is streamed as a ZIP archive of its contents.
+        The client checks `resource_id` as a path segment immediately. The HTTP
+        request starts on the first iteration, so request and transfer errors
+        surface during `async for`. Files stream unchanged and directories
+        stream as ZIP archives.
 
         Requires the `DOWNLOAD_PAYLOADS` permission.
 
