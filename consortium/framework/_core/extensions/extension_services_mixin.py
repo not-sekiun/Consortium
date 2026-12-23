@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -5,15 +6,16 @@ if TYPE_CHECKING:
 
 
 # Mixin providing access to server services bound at extension load or creation. Server
-# loaders set the `_services` attribute on the object
-class ExtensionServicesMixin:
+# loaders set the `_services` attribute on the object. `S` is the services type the
+# object's kind is bound with (a listener's `ListenerServices`, ...).
+class ExtensionServicesMixin[S: ExtensionServices = ExtensionServices]:
     # Untyped class attribute so get_type_hints() on subclasses (e.g.
     # BaseAgentGeneratorBuildStep) does not try to resolve TYPE_CHECKING-only
     # ExtensionServices.
     _services = None
 
     @property
-    def services(self) -> ExtensionServices:
+    def services(self) -> S:
         if self._services is None:
             # Not `{self!r}`: a repr may read `.services` itself (an event hook's lists
             # its subscribed event types), which would recurse.
@@ -25,13 +27,14 @@ class ExtensionServicesMixin:
 
 
 # The one way the server creates an extension object. The bindings (`_services`, a
-# creating template, ...) are set on the new instance before `__init__` runs, so an
-# author's `__init__` can already use them, and the class itself is never touched.
+# creating template, ...) are computed from the new instance by `bind` and set on it
+# before `__init__` runs, so an author's `__init__` can already use them, services that
+# hold the object can be built, and the class itself is never touched.
 def construct_bound[T](
-    cls: type[T], bindings: dict[str, Any], arguments: dict[str, Any]
+    cls: type[T], bind: Callable[[T], dict[str, Any]], arguments: dict[str, Any]
 ) -> T:
     instance = cls.__new__(cls)
-    for name, value in bindings.items():
+    for name, value in bind(instance).items():
         setattr(instance, name, value)
     instance.__init__(**arguments)
     return instance

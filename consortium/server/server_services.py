@@ -1,5 +1,6 @@
 import pathlib
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
+from typing import TYPE_CHECKING, Any
 
 from consortium.server.database.repository_database import RepositoryDatabase
 from consortium.server.database.roles_database import RolesDatabase
@@ -12,8 +13,14 @@ from consortium.server.models.repository_models import (
     RepositoryName,
 )
 from consortium.server.models.server_models import ServerConfigModel
+from consortium.server.services.agent_file_manager_service import (
+    AgentFileManagerService,
+)
 from consortium.server.services.agent_generators_service import AgentGeneratorsService
 from consortium.server.services.agent_profiles_service import AgentProfilesService
+from consortium.server.services.agent_templates_payloads_service import (
+    AgentTemplatesPayloadsService,
+)
 from consortium.server.services.agent_templates_service import AgentTemplatesService
 from consortium.server.services.agents_service import AgentsService
 from consortium.server.services.app_service import AppService
@@ -21,6 +28,7 @@ from consortium.server.services.artifacts_service import ArtifactsService
 from consortium.server.services.assets_service import AssetsService
 from consortium.server.services.authorization_service import AuthorizationService
 from consortium.server.services.c2_types_service import C2TypesService
+from consortium.server.services.connected_agents_service import ConnectedAgentsService
 from consortium.server.services.database_service import DatabaseService
 from consortium.server.services.event_hooks_service import EventHooksService
 from consortium.server.services.events_service import EventsService
@@ -49,7 +57,7 @@ from consortium.server.services.listeners_service import ListenersService
 from consortium.server.services.logging_service import LoggingService
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.payloads_service import PayloadsService
-from consortium.server.services.plugin_app_service import ExtensionAppService
+from consortium.server.services.plugin_app_service import PluginAppService
 from consortium.server.services.plugins_service import PluginsService
 from consortium.server.services.release_service import ReleaseService
 from consortium.server.services.repository_service import RepositoryService
@@ -61,6 +69,12 @@ from consortium.server.services.users_service import UsersService
 from consortium.server.services.websocket_tickets_service import (
     WebsocketTicketsService,
 )
+
+if TYPE_CHECKING:
+    from consortium.framework.agents.base_agent_template import BaseAgentTemplate
+    from consortium.framework.listeners.base_listener import BaseListener
+    from consortium.framework.plugins.base_plugin import BasePlugin
+    from consortium.server.objects.agent_objects import Agent
 
 
 @dataclass(frozen=True)
@@ -87,12 +101,83 @@ class ExtensionServices:
     user_accounts_service: UserAccountsService
     users_service: UsersService
     plugins_service: PluginsService
-    # Owner-agnostic: instance-scoped facades are derived from it by the extension
-    # object that owns them (a plugin's `app_service`), not bound here.
-    app_service: ExtensionAppService
     # Scoped to the extension these services were bound to: its namespace is the
     # extension's label, shared by every object created from the extension.
     database: ExtensionDatabaseService
+
+
+# The fields every extension object gets, copied into the services of one object kind.
+def _extension_services_fields(services: ExtensionServices) -> dict[str, Any]:
+    return {
+        field.name: getattr(services, field.name) for field in fields(ExtensionServices)
+    }
+
+
+@dataclass(frozen=True)
+class PluginServices(ExtensionServices):
+    # Built once per plugin, so its `auth` dependencies are one stable callable (FastAPI
+    # dedupes them and `dependency_overrides` matches them).
+    app_service: PluginAppService
+
+    @classmethod
+    def for_plugin(
+        cls, services: ExtensionServices, plugin: BasePlugin, app_service: AppService
+    ) -> PluginServices:
+        return cls(
+            **_extension_services_fields(services=services),
+            app_service=PluginAppService(plugin=plugin, app_service=app_service),
+        )
+
+
+@dataclass(frozen=True)
+class AgentGeneratorServices(ExtensionServices):
+    agent_templates_payload_service: AgentTemplatesPayloadsService
+
+    @classmethod
+    def for_agent_generator(
+        cls, services: ExtensionServices, agent_template: BaseAgentTemplate
+    ) -> AgentGeneratorServices:
+        return cls(
+            **_extension_services_fields(services=services),
+            agent_templates_payload_service=AgentTemplatesPayloadsService(
+                agent_template_id=agent_template.agent_template_id,
+                payloads_service=services.payloads_service,
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class AgentCapabilityServices(ExtensionServices):
+    agent_file_manager_service: AgentFileManagerService
+
+    @classmethod
+    def for_agent_capability(
+        cls, services: ExtensionServices, agent: Agent
+    ) -> AgentCapabilityServices:
+        return cls(
+            **_extension_services_fields(services=services),
+            agent_file_manager_service=AgentFileManagerService(
+                agent=agent,
+                assets_service=services.assets_service,
+                artifacts_service=services.artifacts_service,
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class ListenerServices(ExtensionServices):
+    connected_agents_service: ConnectedAgentsService
+
+    @classmethod
+    def for_listener(
+        cls, services: ExtensionServices, listener: BaseListener
+    ) -> ListenerServices:
+        return cls(
+            **_extension_services_fields(services=services),
+            connected_agents_service=ConnectedAgentsService(
+                listener=listener, agents_service=services.agents_service
+            ),
+        )
 
 
 @dataclass(frozen=True)
@@ -161,7 +246,6 @@ class ServerServices:
             user_accounts_service=self.user_accounts_service,
             users_service=self.users_service,
             plugins_service=self.plugins_service,
-            app_service=ExtensionAppService(app_service=self.app_service),
             database=self.extension_store_service.for_extension(
                 extension_label=extension_label
             ),

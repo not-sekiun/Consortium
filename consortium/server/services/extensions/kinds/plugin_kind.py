@@ -1,6 +1,7 @@
 import asyncio
 import uuid
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 from loguru import logger as default_logger
 
@@ -29,6 +30,9 @@ from consortium.server.services.app_service import AppService
 from consortium.server.services.extensions.kinds.extension_kind import (
     ExtensionKind,
 )
+
+if TYPE_CHECKING:
+    from consortium.server.server_services import ExtensionServices, PluginServices
 
 
 def http_startup_failed(
@@ -69,6 +73,16 @@ class PluginKind(ExtensionKind[BasePlugin, BasePlugin]):
 
     def get_id(self, loaded: BasePlugin) -> uuid.UUID:
         return loaded.plugin_id
+
+    def bind_services(
+        self, entry: BasePlugin, services: ExtensionServices
+    ) -> PluginServices:
+        # Imported here: the server services import the kinds.
+        from consortium.server.server_services import PluginServices
+
+        return PluginServices.for_plugin(
+            services=services, plugin=entry, app_service=self._app_service
+        )
 
     def assemble(self, entry: BasePlugin) -> BasePlugin:
         return entry

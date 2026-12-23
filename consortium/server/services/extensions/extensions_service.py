@@ -374,7 +374,9 @@ class ExtensionsService:
         # a caller bound already (a test's fakes) are kept.
         entry = kind.get_entry(loaded)
         if isinstance(entry, ExtensionServicesMixin) and entry._services is None:
-            entry._services = self._get_extension_services(entry.label)
+            entry._services = kind.bind_services(
+                entry=entry, services=self._get_extension_services(entry.label)
+            )
         return await self._register_and_start(kind=kind, loaded=loaded, timeout=timeout)
 
     async def _register_and_start(

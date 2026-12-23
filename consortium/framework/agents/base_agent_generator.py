@@ -52,12 +52,11 @@ from consortium.server.models.logging_models import LoggerType
 from consortium.server.utils import generate_random_human_readable_name
 
 if TYPE_CHECKING:
-    # This is used for type checking BaseAgentGeneratorBuildStep another runtime import
-    # is within BaseAgentGenerator for actually instantiating the service
     from consortium.framework.agents.base_agent_type import BaseAgentType
-    from consortium.server.services.agent_templates_payloads_service import (
-        AgentTemplatesPayloadsService,
-    )
+
+    # Used by the quoted services type argument in the class bases, which ruff does
+    # not read.
+    from consortium.server.server_services import AgentGeneratorServices  # noqa: F401
 
 
 class _BaseAgentGeneratorBuildStepModel(BaseModel):
@@ -65,7 +64,9 @@ class _BaseAgentGeneratorBuildStepModel(BaseModel):
     description: str
 
 
-class BaseAgentGeneratorBuildStep(ExtensionServicesMixin, RunnableLifeCycle):
+class BaseAgentGeneratorBuildStep(
+    ExtensionServicesMixin["AgentGeneratorServices"], RunnableLifeCycle
+):
     """A single step in an agent generator's build pipeline.
 
     Subclasses implement build() to perform one discrete stage of the agent creation
@@ -85,10 +86,9 @@ class BaseAgentGeneratorBuildStep(ExtensionServicesMixin, RunnableLifeCycle):
             recorded by every build step appear together in the generator's single
             consolidated event log. Injected by the generator before the step runs;
             None until then.
-        agent_templates_payload_service: Service used to store and retrieve payload
-            artifacts associated with the creating agent template.
         root_directory: Directory containing the concrete build step's source file.
-        services: Server services exposed to the concrete build step.
+        services: Server services exposed to the concrete build step, the same as its
+            owning agent generator's.
     """
 
     name: str
@@ -103,13 +103,7 @@ class BaseAgentGeneratorBuildStep(ExtensionServicesMixin, RunnableLifeCycle):
         fatal=AgentGeneratorBuildStepFatalError,
     )
 
-    def __init__(self, agent_templates_payload_service: AgentTemplatesPayloadsService):
-        """Initialize the build step with a reference to the agent templates payload service.
-
-        Args:
-            agent_templates_payload_service: Service providing storage and retrieval of
-                payload artifacts produced or consumed by this build step.
-        """
+    def __init__(self):
         self.datetime_started = None
         self.datetime_stopped = None
         self.environment = types.SimpleNamespace()
@@ -122,7 +116,6 @@ class BaseAgentGeneratorBuildStep(ExtensionServicesMixin, RunnableLifeCycle):
         # into the generator's shared event log. Mirrors to this step's own system
         # logger.
         self.event_logger: EventLogger | None = None
-        self.agent_templates_payload_service = agent_templates_payload_service
 
         super().__init__()
 
@@ -197,8 +190,9 @@ class BaseAgentGeneratorBuildStep(ExtensionServicesMixin, RunnableLifeCycle):
         """Execute the build logic for this step.
 
         Override to implement the step's discrete unit of work. The shared environment
-        namespace is accessible via self.environment, and agent_templates_payload_service
-        is available for storing build artifacts.
+        namespace is accessible via self.environment, and
+        self.services.agent_templates_payload_service is available for storing build
+        artifacts.
 
         Args:
             parameters: The generator's configuration parameters passed through from
@@ -370,7 +364,9 @@ class _BaseAgentGeneratorModel(BaseModel):
     agent_generator_build_steps: list[type[BaseAgentGeneratorBuildStep]]
 
 
-class BaseAgentGenerator(ExtensionServicesMixin, RunnableLifeCycle):
+class BaseAgentGenerator(
+    ExtensionServicesMixin["AgentGeneratorServices"], RunnableLifeCycle
+):
     """Orchestrates a pipeline of build steps to produce a deployable agent payload.
 
     Subclasses declare a list of BaseAgentGeneratorBuildStep classes that are
@@ -387,7 +383,6 @@ class BaseAgentGenerator(ExtensionServicesMixin, RunnableLifeCycle):
         description: Optional description of the generator run.
         parameters: Configuration values forwarded to every build step.
         agent_generator_id: Unique identifier for this generator instance.
-        agent_templates_payload_service: Service used to access agent-template payloads.
         datetime_created: UTC timestamp at which this generator instance was created.
         environment: Shared mutable namespace available to all build steps.
         logger: System logger for this generator.
@@ -477,12 +472,8 @@ class BaseAgentGenerator(ExtensionServicesMixin, RunnableLifeCycle):
         self.agent_generator_build_steps: list[BaseAgentGeneratorBuildStep] = [
             construct_bound(
                 cls=agent_generator_build_step,
-                bindings={"_services": self._services},
-                arguments={
-                    "agent_templates_payload_service": (
-                        self.agent_templates_payload_service
-                    )
-                },
+                bind=lambda build_step: {"_services": self._services},
+                arguments={},
             )
             for agent_generator_build_step in self.__class__.agent_generator_build_steps
         ]
@@ -557,17 +548,6 @@ class BaseAgentGenerator(ExtensionServicesMixin, RunnableLifeCycle):
             f"description={self.description!r}, "
             f"parameters={self.parameters!r}"
             f")"
-        )
-
-    @property
-    def agent_templates_payload_service(self) -> AgentTemplatesPayloadsService:
-        from consortium.server.services.agent_templates_payloads_service import (
-            AgentTemplatesPayloadsService,
-        )
-
-        return AgentTemplatesPayloadsService(
-            agent_template_id=self.creating_agent_template.agent_template_id,
-            payloads_service=self.services.payloads_service,
         )
 
     @property

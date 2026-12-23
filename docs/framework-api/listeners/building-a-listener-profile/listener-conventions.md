@@ -29,18 +29,17 @@ initialising.
 | `self.parameters`                 | `dict`                   | Resolved option values from the template                       |
 | `self.datetime_created`           | `datetime`               | Creation timestamp                                             |
 | `self.environment`                | `SimpleNamespace`        | Mutable runtime state; use this instead of instance attributes |
-| `self.connected_agents_service`   | `ConnectedAgentsService` | Agent lifecycle interface                                      |
 | `self.connected_agents`           | `list[Agent]`            | Property: agents currently connected to this listener          |
 | `self.stop_event`                 | `asyncio.Event`          | Set when `stop()` is called from outside                       |
 | `self.status`                     | `Status`                 | Lifecycle status; `.state` holds the current state string      |
 | `self.logger`                     | `loguru.Logger`          | Listener-scoped logger                                         |
-| `self.services`                   | namespace                | All framework services                                         |
+| `self.services`                   | `ListenerServices`       | All framework services, plus `connected_agents_service` (`ConnectedAgentsService`): this listener's agent lifecycle interface |
 | `self.creating_listener_template` | `BaseListenerTemplate`   | Template bound to this instance by `create_listener()`          |
 
 ## ConnectedAgentsService methods
 
 The three [protocol obligations](listener-protocol.md) are fulfilled through
-`self.connected_agents_service`. Its full method surface:
+`self.services.connected_agents_service`. Its full method surface:
 
 | Method                                                                          | Sync/Async | Description                                                              |
 |---------------------------------------------------------------------------------|------------|--------------------------------------------------------------------------|

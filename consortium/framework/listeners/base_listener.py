@@ -27,7 +27,6 @@ from consortium.framework.framework_exceptions.listeners_framework_exceptions im
     ListenerStopError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.services.connected_agents_service import ConnectedAgentsService
 from consortium.server.utils import generate_random_human_readable_name
 
 if TYPE_CHECKING:
@@ -37,6 +36,10 @@ if TYPE_CHECKING:
     from consortium.framework.listeners.base_listener_type import BaseListenerType
     from consortium.server.objects.agent_objects import Agent
 
+    # Used by the quoted services type argument in the class bases, which ruff does
+    # not read.
+    from consortium.server.server_services import ListenerServices  # noqa: F401
+
 
 class _BaseListenerParametersModel(BaseModel):
     name: str
@@ -45,7 +48,7 @@ class _BaseListenerParametersModel(BaseModel):
     parameters: dict[str, JsonValue]
 
 
-class BaseListener(ExtensionServicesMixin, RunnableLifeCycle):
+class BaseListener(ExtensionServicesMixin["ListenerServices"], RunnableLifeCycle):
     """Base class for implementing custom listeners in the Consortium framework.
 
     Listeners manage the complete lifecycle of connected agents, including registration,
@@ -69,8 +72,6 @@ class BaseListener(ExtensionServicesMixin, RunnableLifeCycle):
         datetime_created: Timestamp recording when this listener instance was created.
         environment: Namespace for storing listener-specific state shared between
             user-defined methods without naming conflicts.
-        connected_agents_service: Internal manager for handling the lifecycles and
-            operations of agents connected to this listener.
         logger: Listener-specific system logger instance, automatically tagged with the
             listener's name and ID for easy identification in logs.
         event_logger: Listener-specific event logger used to record structured,
@@ -191,13 +192,6 @@ class BaseListener(ExtensionServicesMixin, RunnableLifeCycle):
         )
 
     @property
-    def connected_agents_service(self) -> ConnectedAgentsService:
-        return ConnectedAgentsService(
-            listener_id=self.listener_id,
-            agents_service=self.services.agents_service,
-        )
-
-    @property
     def listener_type(self) -> BaseListenerType:
         # Derived from the creating template so instances that share a listener class
         # each report their own template's type.
@@ -211,7 +205,7 @@ class BaseListener(ExtensionServicesMixin, RunnableLifeCycle):
             A list of Agent instances that have registered with and are actively
             managed by this listener.
         """
-        return self.connected_agents_service.get_all_agents()
+        return self.services.connected_agents_service.get_all_agents()
 
     async def on_started(self) -> None:
         """Called once immediately after the listener enters the running state."""

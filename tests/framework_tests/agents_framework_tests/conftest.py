@@ -1,6 +1,6 @@
 import asyncio
 import uuid
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -16,6 +16,7 @@ from consortium.server.objects.task_objects import Task, TaskState
 from consortium.server.services.agents_service import AgentsService
 from consortium.server.services.task_runtime_service import TaskRuntimeService
 from consortium.server.services.tasks_service import TasksService
+from tests.extension_services_helpers import make_extension_services
 from tests.services_tests.conftest import RecordingEventsService
 
 
@@ -74,8 +75,9 @@ class ParkedCapability(ExtensionServicesMixin):
 class _AgentType:
     def __init__(self) -> None:
         self.agent_capabilities: dict[str, type] = {}
-        # What `AgentProfileKind` binds onto a loaded agent type.
-        self.services = MagicMock()
+        # What `AgentProfileKind` binds onto a loaded agent type. Artifact calls are
+        # awaited by the file manager a capability's services carry.
+        self.services = make_extension_services(artifacts_service=AsyncMock())
 
     def __str__(self) -> str:
         return "stub-agent-type"

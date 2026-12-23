@@ -5,7 +5,7 @@ framework to the agent, beginning with a `TaskLaunchMessageModel`; its inbox car
 `TaskOutputMessageModel` values submitted by the agent. This isolation allows several
 capabilities for one agent to make progress at the same time.
 
-A listener reads task messages through `self.connected_agents_service`. Choose the reader
+A listener reads task messages through `self.services.connected_agents_service`. Choose the reader
 that matches the ordering your wire protocol needs.
 
 | Reader | Use when | Ordering |
@@ -39,11 +39,9 @@ long-poll read and send the returned message; the agent polls again after proces
 ```python
 async def _handle_check_in(self, message, writer):
     try:
-        task_message = (
-            await self.connected_agents_service.get_next_task_message_sequential(
-                agent_id=message["agent_id"],
-                timeout=30.0,
-            )
+        task_message = await self.services.connected_agents_service.get_next_task_message_sequential(
+            agent_id=message["agent_id"],
+            timeout=30.0,
         )
     except AgentNotFoundError:
         writer.write(b'{"error": "unauthorized"}\n')
@@ -70,7 +68,7 @@ Muxed delivery is an equally canonical pattern for protocols that should serve w
 capability has a message ready, without waiting for an earlier task to finish:
 
 ```python
-task_message = await self.connected_agents_service.get_next_task_message_any(
+task_message = await self.services.connected_agents_service.get_next_task_message_any(
     agent_id=agent_id,
     timeout=30.0,
 )
@@ -84,7 +82,9 @@ already have a message ready, the service uses a stable task-start order to sele
 Streaming transports can keep a task stream open and drain that task's outbox directly:
 
 ```python
-async for task_message in self.connected_agents_service.drain_task_messages_by_task_id(
+async for (
+    task_message
+) in self.services.connected_agents_service.drain_task_messages_by_task_id(
     agent_id=agent_id,
     task_id=task_id,
 ):
@@ -102,7 +102,7 @@ protocol deliberately coordinates those consumers.
 Every agent result must include the task ID from its launch message:
 
 ```python
-await self.connected_agents_service.dispatch_task_output_message(
+await self.services.connected_agents_service.dispatch_task_output_message(
     agent_id=agent_id,
     task_id=result["task_id"],
     success=result["success"],

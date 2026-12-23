@@ -169,14 +169,12 @@ class DownloadCapability(BaseAgentCapability):
                             self.event_logger.artifact(
                                 message=f"Downloaded directory '{full_path}'"
                             )
-                            await (
-                                self.agent_file_manager_service.add_artifact_directory(
-                                    path=pathlib.Path(temp_dir) / path_basename,
-                                    name=path_basename,
-                                )
+                            await self.services.agent_file_manager_service.add_artifact_directory(
+                                path=pathlib.Path(temp_dir) / path_basename,
+                                name=path_basename,
                             )
                         else:
-                            await self.agent_file_manager_service.add_artifact_file(
+                            await self.services.agent_file_manager_service.add_artifact_file(
                                 path=pathlib.Path(temp_dir) / path_basename,
                                 name=path_basename,
                             )

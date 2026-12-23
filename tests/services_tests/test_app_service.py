@@ -31,11 +31,10 @@ from consortium.server.exceptions.service_exceptions.users_service_exceptions im
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
-from consortium.server.server_services import build_server_services
+from consortium.server.server_services import PluginServices, build_server_services
 from consortium.server.services.app_service import AppService
 from consortium.server.services.extensions.extensions_service import DiscoveryResult
 from consortium.server.services.plugin_app_service import (
-    ExtensionAppService,
     PluginAppService,
     PluginHttpAuth,
 )
@@ -44,6 +43,7 @@ from consortium.server.utils import (
     JSON_WEB_TOKEN_ALGORITHMS,
     JSON_WEB_TOKEN_SECRET_KEY,
 )
+from tests.extension_services_helpers import make_extension_services
 from tests.services_tests.conftest import build_plugins_service
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
 from tests.services_tests.mocks.plugins.mock_plugin_valid.plugin import Plugin
@@ -98,10 +98,10 @@ def app_service(server_config):
     return prepared_app_service(server_config=server_config)
 
 
-# Binds what a plugin's `app_service` is derived from, as the server does at load.
+# Binds a plugin's services around `app_service`, as the server does at load.
 def bind_app_service(plugin, app_service):
-    plugin._services = SimpleNamespace(
-        app_service=ExtensionAppService(app_service=app_service)
+    plugin._services = PluginServices.for_plugin(
+        services=make_extension_services(), plugin=plugin, app_service=app_service
     )
 
 
@@ -133,9 +133,9 @@ def make_client(app):
 @pytest.mark.anyio
 async def test_plugin_facade_and_direct_router_inclusion(app_service, owner):
     with pytest.raises(RuntimeError, match="Services have not been bound"):
-        _ = owner.app_service
+        _ = owner.services
     bind_app_service(plugin=owner, app_service=app_service)
-    facade = owner.app_service
+    facade = owner.services.app_service
     assert facade.get_app() is app_service.get_app()
     assert "Plugin App Service" in str(facade)
     assert "PluginAppService" in repr(facade)
@@ -161,7 +161,7 @@ async def test_public_static_files_do_not_exempt_api_or_similar_prefix(
 ):
     (tmp_path / "index.html").write_text("<h1>Plugin UI</h1>")
     bind_app_service(plugin=owner, app_service=app_service)
-    owner.app_service.mount(
+    owner.services.app_service.mount(
         path="/ui/", app=StaticFiles(directory=tmp_path, html=True), auth="public"
     )
     app_service.freeze()
@@ -1143,11 +1143,12 @@ def server_services(server_config, tmp_path):
 
 
 def test_services_and_app_expose_config_without_server_control(server_services):
-    extension_services = server_services.to_extension_services(
-        extension_label="acme.extension"
+    extension_services = server_services.plugin_kind.bind_services(
+        entry=Plugin(),
+        services=server_services.to_extension_services(extension_label=Plugin.label),
     )
-    # Extensions get the owner-agnostic view, never the server's HTTP lifecycle.
-    assert isinstance(extension_services.app_service, ExtensionAppService)
+    # A plugin gets its own facade, never the server's HTTP lifecycle.
+    assert isinstance(extension_services.app_service, PluginAppService)
     for lifecycle_method in ("attach_app", "freeze", "serve", "mark_shutting_down"):
         assert not hasattr(extension_services.app_service, lifecycle_method)
     assert (
@@ -1188,11 +1189,24 @@ async def test_plugin_app_service_is_bound_automatically(
         await server_services.extensions_service.load_extension(
             loaded=plugin, kind=server_services.plugin_kind
         )
-    facade = plugin.app_service
+    facade = plugin.services.app_service
     assert isinstance(facade, PluginAppService)
     assert facade.get_app() is app
     server_services.app_service.mark_shutting_down()
     assert facade.is_shutting_down
+
+
+def test_a_plugin_sees_its_app_service_errors_before_its_base_constructor_runs(
+    server_services,
+):
+    # The server has not prepared its app, so the call fails, and the plugin sees that
+    # failure rather than one from the service reading a `plugin_id` not yet created.
+    plugin = _discover_plugin(
+        server_services,
+        directory=Plugin.root_directory.parent / "mock_plugin_early_app_service",
+    )
+
+    assert plugin.app_not_prepared_seen_in_init
 
 
 @pytest.mark.anyio
@@ -1202,14 +1216,16 @@ async def test_a_plugin_can_override_its_auth_dependency(app_service, owner):
 
     @sub_app.get("/whoami")
     async def whoami(
-        user: Annotated[object, Depends(owner.app_service.auth.get_current_user)],
+        user: Annotated[
+            object, Depends(owner.services.app_service.auth.get_current_user)
+        ],
     ):
         return {"username": user.username}
 
-    owner.app_service.mount(path="/override", app=sub_app, auth="application")
+    owner.services.app_service.mount(path="/override", app=sub_app, auth="application")
     app_service.freeze()
-    sub_app.dependency_overrides[owner.app_service.auth.get_current_user] = lambda: (
-        SimpleNamespace(username="stub")
+    sub_app.dependency_overrides[owner.services.app_service.auth.get_current_user] = (
+        lambda: SimpleNamespace(username="stub")
     )
 
     async with make_client(app=app_service.get_app()) as client:
@@ -1251,7 +1267,7 @@ async def test_plugin_app_service_auth_helpers_on_mounted_app_and_router(
     )
 
     bind_app_service(plugin=owner, app_service=app_service)
-    auth = owner.app_service.auth
+    auth = owner.services.app_service.auth
     assert isinstance(auth, PluginHttpAuth)
 
     # Mounted FastAPI sub-app (auth="application" lets us verify 401 handling inside
@@ -1280,7 +1296,7 @@ async def test_plugin_app_service_auth_helpers_on_mounted_app_and_router(
     async def sub_upload():
         return {"uploaded": True}
 
-    owner.app_service.mount(path="/sub", app=sub_app, auth="application")
+    owner.services.app_service.mount(path="/sub", app=sub_app, auth="application")
 
     # Router included directly on the parent app.
     router = APIRouter()
@@ -1292,7 +1308,7 @@ async def test_plugin_app_service_auth_helpers_on_mounted_app_and_router(
     async def router_secret():
         return {"secret": True}
 
-    owner.app_service.include_router(router=router, prefix="/plugin-auth")
+    owner.services.app_service.include_router(router=router, prefix="/plugin-auth")
     app_service.freeze()
 
     bad_token = jwt.encode(

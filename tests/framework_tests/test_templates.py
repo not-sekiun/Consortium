@@ -1,7 +1,11 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
 
 from consortium.framework.agents import (
     BaseAgentGenerator,
+    BaseAgentGeneratorBuildStep,
     BaseAgentTemplate,
     BaseAgentType,
 )
@@ -25,6 +29,7 @@ from consortium.framework.plugins import BasePlugin
 from consortium.framework.signal_exceptions.options_signal_exceptions import (
     OptionValueValidationError,
 )
+from tests.extension_services_helpers import make_extension_services
 
 
 class _AgentTypeA(BaseAgentType):
@@ -109,9 +114,16 @@ class _ListenerTemplateB(BaseListenerTemplate):
         return ""
 
 
+# A template built outside the server, given the services the server would bind, so the
+# generators and listeners it creates get theirs.
+def _bound[T](template: T, **services) -> T:
+    template._services = make_extension_services(**services)
+    return template
+
+
 def test_shared_agent_generator_class_binds_per_instance():
-    template_a = _AgentTemplateA()
-    template_b = _AgentTemplateB()
+    template_a = _bound(_AgentTemplateA())
+    template_b = _bound(_AgentTemplateB())
 
     generator_a = template_a.create_agent_generator()
     generator_b = template_b.create_agent_generator()
@@ -125,8 +137,8 @@ def test_shared_agent_generator_class_binds_per_instance():
 
 
 def test_shared_listener_class_binds_per_instance():
-    template_a = _ListenerTemplateA()
-    template_b = _ListenerTemplateB()
+    template_a = _bound(_ListenerTemplateA())
+    template_b = _bound(_ListenerTemplateB())
 
     listener_a = template_a.create_listener()
     listener_b = template_b.create_listener()
@@ -135,6 +147,69 @@ def test_shared_listener_class_binds_per_instance():
     assert listener_b.creating_listener_template is template_b
     assert listener_a.listener_type is _ListenerTypeA
     assert listener_b.listener_type is _ListenerTypeB
+
+
+@pytest.mark.anyio
+async def test_each_created_generator_stores_payloads_under_its_own_template():
+    payloads_service = AsyncMock()
+    for template in (
+        _bound(_AgentTemplateA(), payloads_service=payloads_service),
+        _bound(_AgentTemplateB(), payloads_service=payloads_service),
+    ):
+        generator = template.create_agent_generator()
+
+        await generator.services.agent_templates_payload_service.create_payload_file(
+            build_parameters={}, content=b"payload"
+        )
+
+        stored_under = payloads_service.create_payload_file.await_args.kwargs[
+            "agent_template_id"
+        ]
+        assert stored_under == template.agent_template_id
+
+
+class _StoringBuildStep(BaseAgentGeneratorBuildStep):
+    name = "Store"
+
+
+class _StoringAgentGenerator(BaseAgentGenerator):
+    agent_generator_build_steps = [_StoringBuildStep]
+
+
+class _StoringAgentTemplate(_AgentTemplateB):
+    label = "consortium.agents.storing"
+    agent_generator = _StoringAgentGenerator
+
+
+@pytest.mark.anyio
+async def test_a_build_step_stores_payloads_under_its_generators_template():
+    payloads_service = AsyncMock()
+    template = _bound(_StoringAgentTemplate(), payloads_service=payloads_service)
+    (build_step,) = template.create_agent_generator().agent_generator_build_steps
+
+    await build_step.services.agent_templates_payload_service.create_payload_file(
+        build_parameters={}, content=b"payload"
+    )
+
+    stored_under = payloads_service.create_payload_file.await_args.kwargs[
+        "agent_template_id"
+    ]
+    assert stored_under == template.agent_template_id
+
+
+def test_each_created_listener_sees_only_its_own_connected_agents():
+    agents = []
+    template = _bound(
+        _ListenerTemplateA(),
+        agents_service=SimpleNamespace(get_all_agents=lambda: agents),
+    )
+    first = template.create_listener()
+    second = template.create_listener()
+    agent = SimpleNamespace(connected_listener=first)
+    agents.append(agent)
+
+    assert first.connected_agents == [agent]
+    assert second.connected_agents == []
 
 
 class _ListenerSeeingItsTemplate(_SharedListener):
@@ -170,7 +245,7 @@ class _AgentTemplateSeen(_AgentTemplateB):
 def test_the_creating_template_is_bound_before_the_constructor_runs(
     template_cls, create_method
 ):
-    template = template_cls()
+    template = _bound(template_cls())
 
     created = getattr(template, create_method)()
 
@@ -185,7 +260,7 @@ def test_the_creating_template_is_bound_before_the_constructor_runs(
     ],
 )
 def test_template_copies_mutable_defaults_per_instance(template_cls, create_method):
-    template = template_cls()
+    template = _bound(template_cls())
     first = getattr(template, create_method)()
     second = getattr(template, create_method)()
 
