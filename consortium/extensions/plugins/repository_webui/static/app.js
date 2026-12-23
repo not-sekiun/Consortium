@@ -1441,9 +1441,15 @@
           <div class="inspector-section-header"><span>Asset Attribution</span></div>
           <dl class="meta-list">
             <dt>Uploaded By</dt>
-            <dd>${recorded ? escapeHtml(recorded.username) : `<span class="muted">System / Plugin</span>`}</dd>
+            <dd>${recorded ? escapeHtml(recorded.username) : `<span class="muted">System / Plugin</span>`}${
+              live && live.username !== recorded.username
+                ? ` <span class="muted">(now ${escapeHtml(live.username)})</span>`
+                : ""
+            }</dd>
             <dt>Role at Upload</dt>
             <dd>${recorded ? escapeHtml(recorded.role) : "—"}</dd>
+            <dt>Account ID</dt>
+            <dd class="mono">${recorded ? escapeHtml(recorded.user_account_id) : "—"}</dd>
             <dt>Account Status</dt>
             <dd>${
               !recorded

@@ -58,10 +58,7 @@ def _assets(repo: RepositoryService, events: RecordingEventsService):
             events_service=events,
             repository_service=repo,
             user_accounts_service=MagicMock(
-                spec=[
-                    "get_user_account_by_user_account_id",
-                    "get_user_account_by_username",
-                ]
+                spec=["get_user_account_by_user_account_id"]
             ),
         ),
         events=events,

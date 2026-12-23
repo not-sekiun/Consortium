@@ -1,9 +1,11 @@
 import io
 import tarfile
+import uuid
 
 import pytest
 
 from consortium.api.models.repository_models import AssetModel
+from tests.api_tests.conftest import login_as
 from tests.api_tests.utils import validate_response
 from tests.archive_helpers import zip_bytes
 
@@ -204,3 +206,57 @@ async def test_upload_directory_asset_accepts_explicit_compound_archive_formats(
     body = response.json()
     assert body["is_directory"] is True
     await admin_client.delete(f"/api/assets/{body['resource_id']}")
+
+
+async def test_asset_resolves_its_uploader_after_a_rename_and_username_reuse(
+    app, admin_client, role_ids
+):
+    async def create_account(username: str) -> str:
+        response = await admin_client.post(
+            "/api/user-accounts",
+            json={
+                "username": username,
+                "password": "password",
+                "role_id": role_ids["OPERATOR"],
+            },
+        )
+        assert response.status_code == 201, response.text
+        return response.json()["user_account_id"]
+
+    async def read_asset() -> AssetModel:
+        response = await admin_client.get(f"/api/assets/{resource_id}")
+        assert response.status_code == 200, response.text
+        return AssetModel.model_validate(response.json())
+
+    username = uuid.uuid4().hex
+    uploader_id = await create_account(username=username)
+    async with login_as(app, username, "password") as uploader:
+        response = await uploader.post(
+            "/api/assets/upload",
+            data={"is_directory": "false"},
+            files={"file": ("test.txt", io.BytesIO(b"test"), "text/plain")},
+        )
+    assert response.status_code == 200, response.text
+    resource_id = response.json()["resource_id"]
+
+    response = await admin_client.patch(
+        f"/api/user-accounts/{uploader_id}", json={"username": f"{username}-renamed"}
+    )
+    assert response.status_code == 200, response.text
+    other_id = await create_account(username=username)
+
+    data = (await read_asset()).data
+    assert str(data.resolved_user_account.user_account_id) == uploader_id
+    assert data.resolved_user_account.username == f"{username}-renamed"
+    # What was recorded at upload does not follow the rename.
+    assert data.user_account.user_account_id == uploader_id
+    assert data.user_account.username == username
+
+    # The account that now holds the username never stands in for a deleted uploader.
+    await admin_client.delete(f"/api/user-accounts/{uploader_id}")
+    data = (await read_asset()).data
+    assert data.resolved_user_account is None
+    assert data.user_account.username == username
+
+    await admin_client.delete(f"/api/user-accounts/{other_id}")
+    await admin_client.delete(f"/api/assets/{resource_id}")
