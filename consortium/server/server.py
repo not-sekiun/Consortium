@@ -1,6 +1,7 @@
 import asyncio
 
 from fastapi import FastAPI
+from fastapi.openapi.utils import get_openapi
 from loguru import logger
 from pydantic import SecretStr
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -33,8 +34,8 @@ from consortium.server.server_exception_handlers import (
     register_server_exception_handlers,
 )
 from consortium.server.server_middleware import (
+    ExtensionDispatcher,
     RemoteHostMiddleware,
-    check_if_extension_is_serving,
     check_if_request_is_authenticated,
     check_if_server_is_shutting_down,
     log_rest_api_requests_and_responses,
@@ -97,21 +98,31 @@ class Server:
             payloads_api,
         ):
             app.include_router(module.router)
-        for dispatch in (
-            check_if_extension_is_serving,
-            check_if_server_is_shutting_down,
-            check_if_request_is_authenticated,
-        ):
-            app.add_middleware(BaseHTTPMiddleware, dispatch=dispatch)
+        # The last middleware added is the first to see a request.
+        app.add_middleware(
+            BaseHTTPMiddleware, dispatch=check_if_server_is_shutting_down
+        )
+        app.add_middleware(
+            BaseHTTPMiddleware, dispatch=check_if_request_is_authenticated
+        )
+        app.add_middleware(ExtensionDispatcher)
         app.add_middleware(RemoteHostMiddleware)
         app.add_middleware(
             BaseHTTPMiddleware, dispatch=log_rest_api_requests_and_responses
         )
         register_server_exception_handlers(app=app)
-        original_openapi = app.openapi
 
         def customized_openapi():
-            schema = original_openapi()
+            if app.openapi_schema is not None:
+                return app.openapi_schema
+            schema = get_openapi(
+                title=app.title,
+                version=app.version,
+                routes=[
+                    *app.routes,
+                    *self._services.app_service.get_extension_routes(),
+                ],
+            )
             schema.get("paths", {}).get("/api/login", {}).get("post", {}).get(
                 "responses", {}
             ).pop("422", None)
@@ -123,6 +134,7 @@ class Server:
                     if isinstance(error, dict):
                         detail = error.pop("detail", None)
                         error["detail"] = detail
+            app.openapi_schema = schema
             return schema
 
         app.openapi = customized_openapi

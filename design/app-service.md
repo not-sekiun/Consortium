@@ -1,6 +1,6 @@
 # App service redesign
 
-**Status:** proposed. Delivery step 1 has shipped; steps 2 to 4 are not implemented.
+**Status:** approved. Delivery steps 1 and 2 are done; steps 3 and 4 are not.
 **Covers:** how the server accepts HTTP and WebSocket requests, and how extensions add their
 own endpoints.
 
@@ -72,6 +72,11 @@ flowchart TB
 
 **How:** the dispatcher keeps a table of path to extension. The longest matching path wins,
 so `/ui/api` beats `/ui` whatever order they were registered in.
+
+It is installed as a middleware of the server's app, inside the request log and the host
+lists and outside everything else. Unlike the checks it replaces, it does not pass an
+extension's request on for FastAPI to route: each registration has a small app of its own,
+and the dispatcher calls it directly.
 
 **Why it fixes the problems:** nothing guesses any more, because the lookup that decides the
 checks also decides the destination (6). WebSockets have no way around it (1). A refused
@@ -165,6 +170,7 @@ exit in reverse order, and extensions are torn down as today.
 | Operators | Host allow and deny lists apply to WebSockets (shipped). Shutdown no longer hangs on an open stream. |
 | Extension authors | WebSockets on `auth="required"` endpoints need a ticket, as `/api/ws/events` does. |
 | Extension authors | The same path cannot be registered twice, even by one extension. Combine the routers instead. |
+| Extension authors | In `include_router()` routes, `request.app` is no longer the server's app. Use `self.services`. |
 | Extension authors | `get_app()` is replaced, and `is_shutting_down` is removed (nothing uses it). |
 | API clients | Nothing: the API schema is unchanged. |
 
@@ -197,7 +203,7 @@ Four commits, each passing the full suite. Every problem above gets a test that 
 today's code.
 
 1. Host lists apply to WebSockets. **Done** in `ed19cf1b`.
-2. The dispatcher replaces the login and running middleware for extension endpoints.
+2. The dispatcher replaces the login and running middleware for extension endpoints. **Done.**
 3. The new startup and shutdown order, with isolated lifespans.
 4. The extension interface, the MCP plugin and the docs.
 

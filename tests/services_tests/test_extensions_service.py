@@ -893,6 +893,10 @@ async def test_an_extension_whose_dependency_failed_to_set_up_is_not_loaded(env)
 # --- HTTP routes ---
 
 
+def _label_serving(env, path):
+    return env.app.get_registration_for_path(path=path).extension_label
+
+
 def _register_routes(env, label):
     env.app.attach_app(app=FastAPI())
     env.app.include_router(APIRouter(), extension_label=label, prefix="/fake")
@@ -913,7 +917,7 @@ async def test_the_http_routes_of_an_extension_that_fails_to_set_up_are_dropped(
     await env.service.load_framework_extensions()
 
     assert labels(env) == []
-    assert env.app.get_extension_label_for_path(path="/fake/page") is None
+    assert env.app.get_registration_for_path(path="/fake/page") is None
     assert registry_is_idle(env)
 
 
@@ -925,7 +929,7 @@ async def test_a_plugin_that_fails_to_start_keeps_its_http_routes(env):
     await env.service.load_framework_extensions()
 
     assert labels(env) == ["fake.plugin"]
-    assert env.app.get_extension_label_for_path(path="/fake/page") == "fake.plugin"
+    assert _label_serving(env, path="/fake/page") == "fake.plugin"
 
 
 # Writes a listener whose template registers a mount in its `__init__`, then fails if
@@ -951,7 +955,7 @@ async def test_a_template_can_register_http_routes_in_its_init(env):
     await env.service.load_framework_extensions()
 
     assert labels(env) == ["fake.listener"]
-    assert env.app.get_extension_label_for_path(path="/fake/page") == "fake.listener"
+    assert _label_serving(env, path="/fake/page") == "fake.listener"
 
 
 async def test_the_url_of_a_template_that_failed_to_load_is_free(env):
@@ -962,7 +966,7 @@ async def test_the_url_of_a_template_that_failed_to_load_is_free(env):
     await env.service.load_framework_extensions()
 
     assert labels(env) == ["fake.b_working"]
-    assert env.app.get_extension_label_for_path(path="/fake/page") == "fake.b_working"
+    assert _label_serving(env, path="/fake/page") == "fake.b_working"
     assert registry_is_idle(env)
 
 
@@ -975,7 +979,7 @@ async def test_an_extension_that_cannot_register_its_http_routes_is_skipped(env)
     await env.service.load_framework_extensions()
 
     assert labels(env) == ["fake.a_first"]
-    assert env.app.get_extension_label_for_path(path="/fake/page") == "fake.a_first"
+    assert _label_serving(env, path="/fake/page") == "fake.a_first"
 
 
 async def test_a_skipped_extension_is_never_created(env):
@@ -987,7 +991,7 @@ async def test_a_skipped_extension_is_never_created(env):
     await env.service.load_framework_extensions()
 
     assert labels(env) == []
-    assert env.app.get_extension_label_for_path(path="/fake/page") is None
+    assert env.app.get_registration_for_path(path="/fake/page") is None
 
 
 async def test_an_extension_refused_its_label_is_never_created(env):
@@ -999,7 +1003,7 @@ async def test_an_extension_refused_its_label_is_never_created(env):
     with pytest.raises(DuplicateExtensionLabelError):
         await env.service.load_extension_from_directory(env.root / "listener")
 
-    assert env.app.get_extension_label_for_path(path="/fake/page") is None
+    assert env.app.get_registration_for_path(path="/fake/page") is None
 
 
 @pytest.mark.parametrize("force", [False, True])

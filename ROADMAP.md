@@ -34,7 +34,7 @@ Because of this design, unloading or reloading any extension that owns HTTP rout
 * **Server-scoped ASGI lifespans:** Mounted ASGI app lifespans (for example, `consortium_mcp`'s `FastMCP` app) are tied to the server-wide `AsyncExitStack` and only exit on full server shutdown.
 * **Zombie HTTP surfaces & leaked resources:** Allowing an unload without detaching HTTP registrations would either leave endpoints permanently returning `503 Service Unavailable` (with stale `/openapi.json` entries and leaked references) or route traffic into a torn-down plugin after `on_teardown()` has run.
 * **No re-registration after unload:** Even if an HTTP plugin were unloaded, reloading it or reusing its URL prefix would fail against the frozen `AppService`.
-* **Workaround today:** HTTP-owning plugins can still be stopped, started, cancelled, and restarted (`stop_plugin_by_plugin_id` / `start_plugin_by_plugin_id`). While stopped, `check_if_extension_is_serving` middleware returns `503 Service Unavailable` for their paths.
+* **Workaround today:** HTTP-owning plugins can still be stopped, started, cancelled, and restarted (`stop_plugin_by_plugin_id` / `start_plugin_by_plugin_id`). While stopped, `ExtensionDispatcher` returns `503 Service Unavailable` for their paths.
 
 #### Goal
 
@@ -49,7 +49,7 @@ Support live unloading, loading, and reloading of HTTP-owning extensions without
 3. **In-Flight Request Draining**
    * Track active requests per plugin registration. On unload/reload, immediately reject new requests to that plugin's paths with `503`, wait for in-flight HTTP/SSE/WebSocket requests to drain (with a configurable timeout/force-cancel), and only then exit the plugin's lifespan and run `on_teardown()`.
 4. **OpenAPI & Middleware Consistency**
-   * Invalidate and rebuild the OpenAPI schema (`/openapi.json`, `/docs`) when plugin routes change, and ensure middleware lookups (`get_extension_label_for_path`, route-level auth policy resolution) read from a consistent snapshot during swaps.
+   * Invalidate and rebuild the OpenAPI schema (`/openapi.json`, `/docs`) when plugin routes change, and ensure the lookup `ExtensionDispatcher` makes for each request (`get_registration_for_path`) reads from a consistent snapshot during swaps.
 5. **Cross-Plugin Schema Consumers**
    * Handle plugins that snapshot the parent app's OpenAPI schema at startup (such as `consortium_mcp`'s `FastMCP.from_fastapi(app=parent_app)`), either via a schema-change notification hook or coordinated re-sync/reload.
 6. **Transactional Rollback on Reload Failure**
