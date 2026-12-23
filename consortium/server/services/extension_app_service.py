@@ -1,9 +1,9 @@
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import jwt
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, params, status
+from fastapi import APIRouter, Depends, HTTPException, Request, params, status
 from loguru import logger
-from starlette.types import ASGIApp, Lifespan
+from starlette.types import ASGIApp, Lifespan, Receive, Scope, Send
 
 from consortium.api.models.enums import UserPermissions
 from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
@@ -179,22 +179,40 @@ class ExtensionAppService:
         """Returns Consortium JWT authentication and RBAC helpers for HTTP routes."""
         return self._auth
 
-    @property
-    def is_shutting_down(self) -> bool:
-        """Returns whether the HTTP server is currently shutting down."""
-        return self._app_service.is_shutting_down
-
     @log_and_propagate_error_on_service_method
-    def get_app(self) -> FastAPI:
-        """Returns the current prepared FastAPI application instance.
+    def get_openapi_schema(self) -> dict[str, Any]:
+        """Returns the OpenAPI schema of the server's API, as `/openapi.json` serves it.
+
+        It includes the routes extensions added with `include_router()`, but only those
+        registered so far: it is complete once the startup extensions have loaded, for
+        example in the `lifespan` of a mount or while the server is running.
 
         Returns:
-            The active parent FastAPI application for this server run.
+            The OpenAPI schema.
 
         Raises:
             AppNotPreparedError: If the server has not prepared an HTTP application yet.
         """
-        return self._app_service.get_app()
+        return self._app_service.get_app().openapi()
+
+    async def call_api(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Sends a request to the server's API from inside the server.
+
+        This is an ASGI application, so it can be given to an ASGI client, such as
+        `httpx2.ASGITransport(app=self.services.extension_app_service.call_api)`. The
+        request is handled like one from the network: it needs an `Authorization`
+        header, and the remote host lists apply to the `client` in `scope`. It can reach
+        the endpoints of extensions too.
+
+        Args:
+            scope: The ASGI connection scope.
+            receive: The ASGI receive callable.
+            send: The ASGI send callable.
+
+        Raises:
+            AppNotPreparedError: If the server has not prepared an HTTP application yet.
+        """
+        await self._app_service.get_app()(scope, receive, send)
 
     @log_and_propagate_error_on_service_method
     def include_router(self, router: APIRouter, *, prefix: str) -> None:
@@ -249,7 +267,8 @@ class ExtensionAppService:
                 `StaticFiles`, or an MCP ASGI app).
             auth: Authentication policy for requests and websockets under this mount:
                 `"required"` enforces Consortium auth (default): a JWT for a request, a
-                websocket ticket for a websocket. `"public"` skips Consortium auth, and `"application"` delegates auth to the mounted app.
+                websocket ticket for a websocket. `"public"` skips Consortium auth, and
+                `"application"` delegates auth to the mounted app.
             lifespan: Optional explicit ASGI lifespan context manager entered with
                 `app` during server HTTP startup and exited in reverse registration
                 order on shutdown. If it raises, the error is logged and requests under

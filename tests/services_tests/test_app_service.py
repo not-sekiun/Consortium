@@ -166,7 +166,6 @@ async def test_plugin_facade_and_direct_router_inclusion(app_service, owner):
         _ = owner.services
     bind_app_service(plugin=owner, app_service=app_service)
     facade = owner.services.extension_app_service
-    assert facade.get_app() is app_service.get_app()
     assert "Extension App Service" in str(facade)
     assert "ExtensionAppService" in repr(facade)
     facade.include_router(router=make_router(), prefix="/plugin/")
@@ -176,7 +175,7 @@ async def test_plugin_facade_and_direct_router_inclusion(app_service, owner):
         prefix="/plugin/admin",
     )
     app_service.freeze()
-    async with make_client(app=facade.get_app()) as client:
+    async with make_client(app=app_service.get_app()) as client:
         assert (await client.get("/plugin/hello")).status_code == 401
         response = await client.get("/plugin/hello", headers=auth_headers())
         assert response.json() == {"hello": "plugin"}
@@ -1185,18 +1184,23 @@ def test_server_config_view_is_read_only_and_cached(server_config):
         service.server_config = server_config
 
 
-def test_plugin_facade_exposes_shutdown_state_only(app_service, owner):
+@pytest.mark.anyio
+async def test_an_extension_can_read_the_api_schema_and_call_the_api(
+    app_service, owner, other_owner
+):
     bind_app_service(plugin=owner, app_service=app_service)
+    app_service.include_router(
+        router=make_router(), extension_label=other_owner.label, prefix="/other"
+    )
+    app_service.freeze()
     facade = owner.services.extension_app_service
-    assert not facade.is_shutting_down
-    app_service.mark_shutting_down()
-    assert facade.is_shutting_down
-    app_service.attach_app(app=FastAPI())
-    assert not facade.is_shutting_down
-    with pytest.raises(AttributeError):
-        facade.is_shutting_down = False
-    for method in ("mark_shutting_down", "attach_app", "freeze"):
-        assert not hasattr(facade, method)
+
+    assert facade.get_openapi_schema() == app_service.get_app().openapi()
+    assert {"/api/login", "/other/hello"} <= facade.get_openapi_schema()["paths"].keys()
+    async with make_client(app=facade.call_api) as client:
+        assert (await client.get("/other/hello")).status_code == 401
+        response = await client.get("/other/hello", headers=auth_headers())
+        assert response.json() == {"hello": "plugin"}
 
 
 @pytest.fixture
@@ -1242,7 +1246,7 @@ def test_services_and_app_expose_config_without_server_control(server_services):
 async def test_extension_app_service_is_bound_automatically(
     server_services, owner, binding
 ):
-    app = Server(
+    Server(
         services=server_services,
         in_memory_admin_username="admin",
         in_memory_admin_password=SecretStr("admin"),
@@ -1258,9 +1262,8 @@ async def test_extension_app_service_is_bound_automatically(
         )
     facade = plugin.services.extension_app_service
     assert isinstance(facade, ExtensionAppService)
-    assert facade.get_app() is app
-    server_services.app_service.mark_shutting_down()
-    assert facade.is_shutting_down
+    facade.include_router(router=make_router(), prefix="/bound")
+    assert server_services.app_service.has_registrations(extension_label=plugin.label)
 
 
 class _HttpEventHook(BaseEventHook):

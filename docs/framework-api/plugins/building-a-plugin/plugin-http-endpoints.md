@@ -218,6 +218,44 @@ async def on_setup(self) -> None:
     )
 ```
 
+## Calling the server's API
+
+An extension can use the server's REST API, and the endpoints of other extensions, without
+going through the network. `self.services.extension_app_service` has two methods for it:
+
+| Method | Gives you |
+|---|---|
+| `get_openapi_schema()` | The API's OpenAPI schema, as served at `/openapi.json`. |
+| `call_api(scope, receive, send)` | An ASGI application that handles a request as if it came from the network. |
+
+Give `call_api` to an ASGI client:
+
+```python
+import httpx2
+
+
+async def list_listeners(self, authorization: str) -> list[dict]:
+    transport = httpx2.ASGITransport(app=self.services.extension_app_service.call_api)
+    async with httpx2.AsyncClient(
+        transport=transport, base_url="http://consortium"
+    ) as client:
+        response = await client.get(
+            "/api/listeners/all", headers={"Authorization": authorization}
+        )
+        response.raise_for_status()
+        return response.json()
+```
+
+The request needs a logged-in user's `Authorization` header, like any other. An ASGI client
+usually reports `127.0.0.1` as its address. If you forward a request for someone else, set
+`scope["client"]` to their address so that the remote host lists apply to them.
+
+The schema is complete once every startup extension has loaded. Read it in a mount's
+`lifespan` or later, not in `on_setup()`.
+
+To work with the server directly rather than through its API, use the other services on
+`self.services`.
+
 ## Endpoints and the plugin lifecycle
 
 Endpoints stay registered for as long as the server runs, but they only answer while their
