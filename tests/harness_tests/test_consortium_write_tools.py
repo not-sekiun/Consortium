@@ -219,7 +219,11 @@ def _sample_asset(**overrides: Any) -> dict[str, Any]:
         "md5_checksum": hashlib.md5(b"asset-body").hexdigest(),
         "is_directory": False,
         "data": {
-            "user_account": {"username": "admin", "role": "ADMIN"},
+            "user_account": {
+                "user_account_id": "0e9d8c7b-6a59-4483-b726-15f4e3d2c1b0",
+                "username": "admin",
+                "role": "ADMIN",
+            },
             "resolved_user_account": None,
         },
     }

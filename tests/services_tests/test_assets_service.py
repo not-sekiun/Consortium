@@ -17,7 +17,7 @@ from consortium.server.exceptions.service_exceptions.repository_service_exceptio
     ResourceNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
-    UserAccountUsernameNotFoundError,
+    UserAccountIDNotFoundError,
 )
 from consortium.server.models.repository_models import RepositoryName
 from consortium.server.objects.role_objects import RoleReference
@@ -57,11 +57,8 @@ def events_service() -> RecordingEventsService:
 
 @pytest.fixture
 def user_accounts_service() -> MagicMock:
-    service = MagicMock(
-        spec=["get_user_account_by_user_account_id", "get_user_account_by_username"]
-    )
+    service = MagicMock(spec=["get_user_account_by_user_account_id"])
     service.get_user_account_by_user_account_id = AsyncMock()
-    service.get_user_account_by_username = AsyncMock()
     return service
 
 
@@ -154,7 +151,13 @@ async def test_create_file_records_user_account_attribution(
         name="owned.txt",
         user_account_id=user_account_id,
     )
-    assert owned.data == {"user_account": {"username": "uploader", "role": "ADMIN"}}
+    assert owned.data == {
+        "user_account": {
+            "user_account_id": str(user_account_id),
+            "username": "uploader",
+            "role": "ADMIN",
+        }
+    }
     user_accounts_service.get_user_account_by_user_account_id.assert_awaited_once_with(
         user_account_id=user_account_id,
     )
@@ -173,12 +176,6 @@ async def test_asset_serialization_resolves_live_account_and_omits_password(
         role=RoleReference(role_id=uuid.uuid4(), name="ADMIN", description=""),
     )
     user_accounts_service.get_user_account_by_user_account_id.return_value = account
-    if account_exists:
-        user_accounts_service.get_user_account_by_username.return_value = account
-    else:
-        user_accounts_service.get_user_account_by_username.side_effect = (
-            UserAccountUsernameNotFoundError(username=account.username)
-        )
 
     asset = await service.create_asset_file(
         content="asset",
@@ -186,6 +183,10 @@ async def test_asset_serialization_resolves_live_account_and_omits_password(
         user_account_id=account.user_account_id,
     )
     stored_data = dict(asset.data)
+    if not account_exists:
+        user_accounts_service.get_user_account_by_user_account_id.side_effect = (
+            UserAccountIDNotFoundError(user_account_id=str(account.user_account_id))
+        )
     serialized = await asset.to_json()
     expected = (
         {
@@ -207,7 +208,7 @@ async def test_asset_without_account_serializes_without_lookup(
     asset = await service.create_asset_file(content="asset", name="asset.txt")
     assert await asset.resolve_user_account() is None
     assert (await asset.to_json())["data"]["resolved_user_account"] is None
-    user_accounts_service.get_user_account_by_username.assert_not_awaited()
+    user_accounts_service.get_user_account_by_user_account_id.assert_not_awaited()
 
 
 async def test_add_asset_missing_source_raises_resource_error(

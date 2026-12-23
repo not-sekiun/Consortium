@@ -28,8 +28,9 @@ class RepositoryResourceModel(BaseModel):
 # (`consortium.server.models.*.Persistent*ReferenceModel`), which stay with the server.
 
 
-# The account that uploaded an asset: its username, and the name of its role at upload.
+# The account that uploaded an asset, and its username and the name of its role at upload.
 class RecordedUserAccountReferenceModel(BaseModel):
+    user_account_id: str
     username: str
     role: str
 

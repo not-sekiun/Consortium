@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 from pydantic import JsonValue
 
 from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
-    UserAccountUsernameNotFoundError,
+    UserAccountIDNotFoundError,
 )
 from consortium.server.objects.repository_objects import (
     RepositoryDirectory,
@@ -21,10 +21,10 @@ class Asset:
     An asset wraps a "dumb" repository file or directory together with the user accounts
     service so that, on demand, the account that uploaded the asset can be resolved to
     its current live representation. The wrapped resource stores only an immutable
-    point-in-time reference to the uploading account (its ID and username at the moment
-    of upload); the referenced account may later be renamed or deleted. Resolution is
-    therefore always optional and additive: it never mutates the stored reference and a
-    missing account never invalidates the asset.
+    point-in-time reference to the uploading account (its ID, and its username and role
+    at the moment of upload); the referenced account may later be renamed or deleted.
+    Resolution is therefore always optional and additive: it never mutates the stored
+    reference and a missing account never invalidates the asset.
 
     Attribute access that is not defined on the asset itself is delegated to the wrapped
     repository resource, so an asset can be treated like the file or directory it wraps.
@@ -64,22 +64,22 @@ class Asset:
         """The live account that uploaded this asset, or `None` if it cannot be resolved.
 
         Resolves the uploading account reference stored on the asset to its current
-        representation by querying the user accounts service. Returns `None` when the
-        asset records no uploading account, or when the referenced account no longer
-        exists (for example it was deleted after the asset was created). This is a live,
-        additive lookup: it never mutates the stored reference.
+        representation by querying the user accounts service with the recorded account
+        ID. Returns `None` when the asset records no uploading account, or when the
+        referenced account no longer exists (for example it was deleted after the asset
+        was created). This is a live, additive lookup: it never mutates the stored
+        reference.
         """
         user_account_reference = self._resource.data.get("user_account")
         if not user_account_reference:
             return None
-        username = user_account_reference.get("username")
-        if username is None:
-            return None
         try:
-            return await self._user_accounts_service.get_user_account_by_username(
-                username=username,
+            return (
+                await self._user_accounts_service.get_user_account_by_user_account_id(
+                    user_account_id=user_account_reference["user_account_id"],
+                )
             )
-        except UserAccountUsernameNotFoundError:
+        except UserAccountIDNotFoundError:
             return None
 
     async def to_json(
