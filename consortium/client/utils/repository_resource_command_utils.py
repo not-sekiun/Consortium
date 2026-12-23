@@ -209,6 +209,8 @@ def _archive_directory(
         output_archive_file_path,
         mode="w",
         compression=zipfile.ZIP_DEFLATED,
+        # A zip archive cannot hold a date before 1980, which a file on disk can have.
+        strict_timestamps=False,
     ) as archive_file:
         # Every directory is given an entry of its own, as `shutil.make_archive` does,
         # so that directories that hold no files still survive the round trip through

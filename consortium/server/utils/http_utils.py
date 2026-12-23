@@ -1,10 +1,18 @@
+import pathlib
+import tempfile
+import zipfile
 from typing import TYPE_CHECKING
 
 import jwt
 from fastapi import WebSocketException, status
+from fastapi.responses import FileResponse
 from fastapi.security.utils import get_authorization_scheme_param
 from loguru import logger
+from starlette.background import BackgroundTask
 
+from consortium.server.exceptions.api_exceptions.repository_api_exceptions import (
+    UnsyncedRepositoryResourceError,
+)
 from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
     UserAccessTokenNotFoundError,
     UserIDNotFoundError,
@@ -24,6 +32,9 @@ if TYPE_CHECKING:
     from fastapi.requests import HTTPConnection
     from fastapi.routing import APIRoute
 
+    from consortium.server.objects.artifact_objects import Artifact
+    from consortium.server.objects.asset_objects import Asset
+    from consortium.server.objects.payload_objects import Payload
     from consortium.server.objects.user_objects import User
     from consortium.server.server_services import ServerServices
     from consortium.server.services.users_service import UsersService
@@ -144,8 +155,61 @@ def use_route_name_as_operation_id(route: APIRoute) -> str:
     # OpenAPI client generators emit long, mangled method names like
     # `get_all_agents_api_agents_all_get`. Returning just the route name yields clean
     # client methods (`get_all_agents`). This is passed to FastAPI via
-    # `generate_unique_id_function`. Route names must be unique across the whole app:
-    # decorator routes use their (unique) handler function name, and the repository
-    # factory routes set an explicit per-router `name=` (for example "get_all_assets")
-    # for exactly this reason.
+    # `generate_unique_id_function`. A route is named after its
+    # handler function, so those names must be unique across the whole app.
     return route.name
+
+
+# Blocks while it packs a directory, so it must not be called on the event loop.
+def create_repository_download_response(
+    resource: Asset | Artifact | Payload,
+) -> FileResponse:
+    # Checked before any content is touched, because its file or directory can have been
+    # removed from the repository directory out of band. Without this a missing directory
+    # would be sent as an empty archive, and a missing file would only fail once the
+    # response is already being sent, too late for the route to report anything.
+    if not resource.exists_on_disk:
+        raise UnsyncedRepositoryResourceError(
+            resource_id=str(resource.resource_id),
+        )
+
+    # A resource's name is operator supplied and reaches the `Content-Disposition` header,
+    # so a name carrying path separators or `..` could otherwise make a client save the
+    # download outside of the directory it chose. A resource is only ever served as a single
+    # file, so only the last component of the name can mean anything here, and a name
+    # with no usable last component falls back to the resource ID. Windows path
+    # semantics are used regardless of the host platform because they treat both
+    # separators, and a drive prefix, as significant, so the name is stripped the same
+    # way whichever platform the name was authored on and the server runs on.
+    download_name = pathlib.PureWindowsPath(resource.name).name
+    if download_name in ("", ".", ".."):
+        download_name = str(resource.resource_id)
+
+    if resource.is_directory:
+        temp_dir = tempfile.TemporaryDirectory()
+        archive_file_path = pathlib.Path(temp_dir.name, "archive.zip")
+        # A zip archive cannot hold a date before 1980 and files unpacked from a tar
+        # archive can have one, so dates it cannot hold are moved to the nearest it can.
+        with zipfile.ZipFile(
+            archive_file_path,
+            mode="w",
+            compression=zipfile.ZIP_DEFLATED,
+            strict_timestamps=False,
+        ) as archive:
+            for path in resource.path.rglob("*"):
+                if path.is_dir() or path.is_file():
+                    archive.write(path, arcname=path.relative_to(resource.path))
+        return FileResponse(
+            path=archive_file_path,
+            # A directory is only ever sent as an archive of itself, so the archive's
+            # own extension is added to the download name here.
+            filename=f"{download_name}.zip",
+            # Only delete the temporary directory AFTER the file has been
+            # completely sent.
+            background=BackgroundTask(temp_dir.cleanup),
+        )
+    else:
+        return FileResponse(
+            path=str(resource.path),
+            filename=download_name,
+        )
