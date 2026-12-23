@@ -3026,7 +3026,12 @@ async def test_wait_for_task_bounds_silent_ws_that_ignores_close_frames() -> Non
                 by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
                 orig_ws_cls = harness_session.WebsocketsEventsAPI
 
-                def _ws_to_blackhole(remote_host: str, remote_port: int) -> Any:
+                def _ws_to_blackhole(
+                    remote_host: str,
+                    remote_port: int,
+                    use_tls: bool,
+                    tls_ca_file: str | None,
+                ) -> Any:
                     return orig_ws_cls(remote_host="127.0.0.1", remote_port=ws_port)
 
                 with (

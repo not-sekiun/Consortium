@@ -9,6 +9,7 @@ from consortium.client.commands.core_commands.client_session import (
 from consortium.client.models.context_models import DisconnectedContext
 from consortium.client.models.interpreter_signal_models import ContinueSignal
 from consortium.client.models.repl_state_model import ReplState
+from tests.tls_helpers import TLS_CERTIFICATE
 
 pytestmark = pytest.mark.anyio
 
@@ -95,6 +96,37 @@ async def test_complete_manual_details_do_not_need_a_config(
     session = _only_session(client_sessions)
     assert (session.remote_host, session.remote_port) == ("cli-host", 1234)
     assert fake_server.logins == [{"username": "cli-user", "password": "cli-password"}]
+
+
+@pytest.mark.parametrize(
+    ("config_overrides", "arguments", "expected"),
+    [
+        ({}, [], (False, None)),
+        ({}, ["--tls"], (True, None)),
+        (
+            {"use_tls": True, "tls_ca_file": TLS_CERTIFICATE},
+            [],
+            (True, TLS_CERTIFICATE),
+        ),
+        (
+            {"use_tls": True, "tls_ca_file": "missing.pem"},
+            ["--tls-ca-file", TLS_CERTIFICATE],
+            (True, TLS_CERTIFICATE),
+        ),
+    ],
+)
+async def test_tls_settings_come_from_the_flags_or_the_config(
+    client_sessions, fake_server, default_config, config_overrides, arguments, expected
+):
+    default_config.write_text(
+        json.dumps(_FILE_DETAILS | config_overrides), encoding="utf-8"
+    )
+
+    await _run_connect(*arguments)
+
+    session = _only_session(client_sessions)
+    for connection in (session.rest_api, session.websockets_api):
+        assert (connection.use_tls, connection.tls_ca_file) == expected
 
 
 async def test_explicit_config_is_used_with_overrides(

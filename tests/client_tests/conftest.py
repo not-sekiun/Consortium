@@ -515,6 +515,8 @@ async def connect_session(service, username: str = "operator"):
         password=SecretStr(f"{username}-password"),
         remote_host="localhost",
         remote_port=9999,
+        use_tls=False,
+        tls_ca_file=None,
     )
 
 

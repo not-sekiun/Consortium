@@ -7,6 +7,7 @@ with `InvalidServerWebsocketAPIResponseError`.
 
 import asyncio
 import json
+import ssl
 import urllib.parse
 from collections.abc import Awaitable, Callable
 from types import TracebackType
@@ -86,7 +87,7 @@ class WebsocketsEventsAPI:
     """Client for the server's events websocket.
 
     Construct it with `remote_host` and `remote_port`, with a `RestAPI` (the
-    host and port default to the REST API's), or with both. Used as an async
+    host, port and TLS settings default to the REST API's), or with both. Used as an async
     context manager it connects and starts receiving on entry, and disconnects
     on exit. The `RestAPI` must be logged in and its user must hold the
     `USE_EVENTS_WEBSOCKET` permission: each connection authenticates with a
@@ -105,10 +106,17 @@ class WebsocketsEventsAPI:
         remote_port: Port of the server. Defaults to `rest_api.remote_port`.
         rest_api: Source of connection tickets. May instead be passed to
             `connect()`.
+        use_tls: Whether to connect over WSS. Defaults to `rest_api.use_tls`, or
+            to False without a `rest_api`.
+        tls_ca_file: Path to a PEM file of the certificates to trust in place of
+            the system's. Defaults to `rest_api.tls_ca_file`. Only used with
+            `use_tls`.
 
     Attributes:
         remote_host: Host of the server.
         remote_port: Port of the server.
+        use_tls: Whether connections are made over WSS.
+        tls_ca_file: Path to the certificates to trust, if not the system's.
         connected: Whether the websocket is currently connected.
         running: Whether the receiver is currently running.
         callback_error: The most recent exception raised by an event handler,
@@ -125,6 +133,8 @@ class WebsocketsEventsAPI:
         remote_host: str,
         remote_port: int,
         rest_api: RestAPI | None = None,
+        use_tls: bool | None = None,
+        tls_ca_file: str | None = None,
     ) -> None: ...
 
     @overload
@@ -134,6 +144,8 @@ class WebsocketsEventsAPI:
         remote_port: int | None = None,
         *,
         rest_api: RestAPI,
+        use_tls: bool | None = None,
+        tls_ca_file: str | None = None,
     ) -> None: ...
 
     def __init__(
@@ -141,12 +153,18 @@ class WebsocketsEventsAPI:
         remote_host: str | None = None,
         remote_port: int | None = None,
         rest_api: RestAPI | None = None,
+        use_tls: bool | None = None,
+        tls_ca_file: str | None = None,
     ) -> None:
         if rest_api is not None:
             if remote_host is None:
                 remote_host = rest_api.remote_host
             if remote_port is None:
                 remote_port = rest_api.remote_port
+            if use_tls is None:
+                use_tls = rest_api.use_tls
+            if tls_ca_file is None:
+                tls_ca_file = rest_api.tls_ca_file
         if remote_host is None or remote_port is None:
             raise TypeError(
                 "WebsocketsEventsAPI requires either (remote_host, remote_port) "
@@ -155,6 +173,8 @@ class WebsocketsEventsAPI:
 
         self.remote_host = remote_host
         self.remote_port = remote_port
+        self.use_tls = bool(use_tls)
+        self.tls_ca_file = tls_ca_file
         self._rest_api = rest_api
 
         self.connected = False
@@ -232,7 +252,8 @@ class WebsocketsEventsAPI:
                 handshake's ticket (expired, already spent, or the user lacks
                 the permission).
             WebsocketsAPIFailedToConnectError: If the connection could not be
-                made, or not within 10 seconds.
+                made, or not within 10 seconds. This includes a certificate
+                that is not trusted and a `tls_ca_file` that cannot be loaded.
         """
         if self.connected:
             raise WebsocketsAPIAlreadyConnectedError
@@ -257,9 +278,16 @@ class WebsocketsEventsAPI:
         ticket = await self._issue_ticket(rest_api=resolved_rest_api)
         query_string = urllib.parse.urlencode({_TICKET_QUERY_PARAMETER: ticket})
 
+        scheme = "wss" if self.use_tls else "ws"
+
         try:
             self._websocket = await websockets.connect(
-                f"ws://{self.remote_host}:{self.remote_port}/api/ws/events?{query_string}",
+                f"{scheme}://{self.remote_host}:{self.remote_port}/api/ws/events?{query_string}",
+                ssl=(
+                    ssl.create_default_context(cafile=self.tls_ca_file)
+                    if self.use_tls
+                    else None
+                ),
                 open_timeout=10,
             )
         except (InvalidHandshake, ConnectionClosed) as exc:

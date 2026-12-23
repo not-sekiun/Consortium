@@ -10,6 +10,8 @@ class ClientConfig(BaseModel):
     password: SecretStr
     remote_host: str
     remote_port: int
+    use_tls: bool = False
+    tls_ca_file: str | None = None
 
 
 class Release(BaseModel):

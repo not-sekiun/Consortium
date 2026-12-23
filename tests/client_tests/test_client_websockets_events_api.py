@@ -59,6 +59,8 @@ class _FakeRestAPI:
     ):
         self.remote_host = remote_host
         self.remote_port = remote_port
+        self.use_tls = False
+        self.tls_ca_file = None
         self.issued_tickets: list[str] = []
         self._error_to_raise = error_to_raise
 

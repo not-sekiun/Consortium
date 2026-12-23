@@ -6,6 +6,7 @@ Every method returns the wire model the matching route declares in
 """
 
 import functools
+import ssl
 import time
 import urllib.parse
 from collections.abc import AsyncGenerator
@@ -28,6 +29,7 @@ from consortium.api.exceptions import (
     RestAPINotLoggedInError,
     RestAPIOperationError,
     RestAPIProtocolError,
+    RestAPITLSError,
 )
 from consortium.api.models.agent_generator_models import AgentGeneratorModel
 from consortium.api.models.agent_models import AgentModel
@@ -110,6 +112,11 @@ class RestAPI:
         password: Password of that user account.
         remote_host: Host name or address of the server.
         remote_port: Port the server listens on.
+        use_tls: Whether to connect over HTTPS. Must match the server: nothing is
+            detected, and there is no fallback to HTTP.
+        tls_ca_file: Path to a PEM file of the certificates to trust in place of
+            the system's, for a server with a self-signed or private certificate.
+            Requires `use_tls`.
 
     Use as an async context manager: entering calls `connect` (logs in), exiting
     calls `disconnect` (logs out, then closes the local session). `logged_in` is
@@ -125,7 +132,8 @@ class RestAPI:
         InvalidRestAPIPathParameterError: A path parameter (such as a resource
             ID) is empty, `.`/`..`, or contains path-traversal or delimiter
             characters (`/`, `\\`, `?`, `#`, `%`).
-        RestAPIConnectionError: The transport failed or timed out.
+        RestAPIConnectionError: The transport failed or timed out. The subclass
+            `RestAPITLSError` means the server's certificate is not trusted.
         RestAPIProtocolError: The response was not valid for the call.
         RestAPIOperationError: The server answered with an error. It carries
             `status_code`, `code` (a stable error string), `message` and
@@ -141,17 +149,22 @@ class RestAPI:
         password: str,
         remote_host: str,
         remote_port: int,
+        use_tls: bool = False,
+        tls_ca_file: str | None = None,
     ):
         self.username = username
         self.password = SecretStr(password)
         self.remote_host = remote_host
         self.remote_port = remote_port
+        self.use_tls = use_tls
+        self.tls_ca_file = tls_ca_file
 
         self.logged_in = False
         self.json_web_token: str | None = None
 
         self._logger = logger.bind(logger_name=str(self), logger_type=_LOGGER_TYPE)
-        self._api_base_url = f"http://{self.remote_host}:{self.remote_port}/api"
+        scheme = "https" if self.use_tls else "http"
+        self._api_base_url = f"{scheme}://{self.remote_host}:{self.remote_port}/api"
         self._session: aiohttp.ClientSession | None = None
 
     def __str__(self) -> str:
@@ -163,7 +176,9 @@ class RestAPI:
             f"username={self.username!r}, "
             f"password={self.password!r}, "
             f"remote_host={self.remote_host!r}, "
-            f"remote_port={self.remote_port!r}"
+            f"remote_port={self.remote_port!r}, "
+            f"use_tls={self.use_tls!r}, "
+            f"tls_ca_file={self.tls_ca_file!r}"
             f")"
         )
 
@@ -196,6 +211,8 @@ class RestAPI:
                 bearer token.
             RestAPIConnectionError: If the server cannot be reached or times out
                 (10 seconds).
+            RestAPITLSError: If the server's certificate is not trusted,
+                `tls_ca_file` cannot be loaded, or it is set without `use_tls`.
         """
         if self.logged_in:
             raise RestAPIAlreadyLoggedInError(
@@ -205,7 +222,7 @@ class RestAPI:
             )
 
         if self._session is None or getattr(self._session, "closed", False) is True:
-            self._session = aiohttp.ClientSession()
+            self._session = aiohttp.ClientSession(connector=self._create_connector())
 
         try:
             async with self._request(
@@ -222,6 +239,7 @@ class RestAPI:
                     response_json = await response.json()
                 except (aiohttp.ContentTypeError, ValueError) as exc:
                     raise InvalidServerRestAPILoginResponseError(
+                        url=f"{self._api_base_url}/login",
                         remote_host=self.remote_host,
                         remote_port=self.remote_port,
                         username=self.username,
@@ -235,6 +253,7 @@ class RestAPI:
                     or not response_json["access_token"]
                 ):
                     raise InvalidServerRestAPILoginResponseError(
+                        url=f"{self._api_base_url}/login",
                         remote_host=self.remote_host,
                         remote_port=self.remote_port,
                         username=self.username,
@@ -259,6 +278,28 @@ class RestAPI:
         self.json_web_token = response_json["access_token"]
         self._session.headers.update({"Authorization": f"Bearer {self.json_web_token}"})
         self.logged_in = True
+
+    def _create_connector(self) -> aiohttp.TCPConnector | None:
+        login_url = f"{self._api_base_url}/login"
+        if not self.use_tls:
+            # Refused rather than ignored: the password would be sent unencrypted by a
+            # caller who expects TLS.
+            if self.tls_ca_file is not None:
+                raise RestAPITLSError(
+                    method="POST",
+                    url=login_url,
+                    reason="tls_ca_file is set but use_tls is not.",
+                )
+            return None
+        try:
+            ssl_context = ssl.create_default_context(cafile=self.tls_ca_file)
+        except OSError as exc:
+            raise RestAPITLSError(
+                method="POST",
+                url=login_url,
+                reason=f"could not load tls_ca_file '{self.tls_ca_file}': {exc}",
+            ) from exc
+        return aiohttp.TCPConnector(ssl=ssl_context)
 
     # Drops the local HTTP session and token without contacting the server. Private:
     # on its own it would leave the server-side session alive, so callers go through
@@ -1827,6 +1868,8 @@ class RestAPI:
                         message="Unexpected HTTP status.",
                     )
                 yield response
+        except aiohttp.ClientSSLError as exc:
+            raise RestAPITLSError(method=method, url=url, reason=str(exc)) from exc
         except (
             aiohttp.ClientConnectionError,
             aiohttp.ClientPayloadError,

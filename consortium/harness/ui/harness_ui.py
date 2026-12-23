@@ -602,7 +602,10 @@ class HarnessUI:
         states = await asyncio.gather(*(self._server_state(name) for name in configs))
         width = max(len(name) for name in configs)
         for (name, config), state in zip(configs.items(), states, strict=True):
-            address = f"{config.username}@{config.remote_host}:{config.remote_port}"
+            scheme = "https://" if config.use_tls else ""
+            address = (
+                f"{scheme}{config.username}@{config.remote_host}:{config.remote_port}"
+            )
             self._print(
                 [("class:command", name.ljust(width + 2)), ("", f"{address}  "), state]
             )
@@ -631,7 +634,7 @@ class HarnessUI:
 
     async def _connect_command(self, arguments: str) -> bool:
         if "@" in arguments:
-            username, host, port = parse_address(address=arguments)
+            username, host, port, use_tls = parse_address(address=arguments)
             password = await self._ask(
                 f"Password for {username}@{host}:{port}: ", is_password=True
             )
@@ -641,6 +644,7 @@ class HarnessUI:
                     remote_port=port,
                     username=username,
                     password=SecretStr(password),
+                    use_tls=use_tls,
                 ),
             )
         elif arguments:

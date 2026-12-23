@@ -67,6 +67,10 @@ class ServerConfig(BaseModel):
     remote_port: int = Field(ge=1, le=65535)
     username: str = Field(min_length=1)
     password: SecretStr
+    use_tls: bool = False
+    # The certificates to trust in place of the system's. Relative to the config file's
+    # folder unless absolute.
+    tls_ca_file: str | None = Field(default=None, min_length=1)
 
     @field_validator("remote_host", "username", mode="before")
     @classmethod
@@ -351,6 +355,10 @@ def load_config(config_path: str | Path) -> HarnessConfig:
         raise ModelConfigError(f"Invalid YAML in config file '{path}'.") from exc
 
     try:
-        return HarnessConfig.model_validate(config)
+        harness_config = HarnessConfig.model_validate(config)
     except ValidationError as exc:
         raise ModelConfigError(f"Invalid model config '{path}': {exc}") from exc
+    for server in harness_config.servers.values():
+        if server.tls_ca_file is not None:
+            server.tls_ca_file = str(path.parent / server.tls_ca_file)
+    return harness_config

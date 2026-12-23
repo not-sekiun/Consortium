@@ -24,6 +24,8 @@ def _client_config_overrides(arguments: argparse.Namespace) -> dict[str, Any]:
         "password": arguments.password,
         "remote_host": arguments.host,
         "remote_port": arguments.port,
+        "use_tls": arguments.tls,
+        "tls_ca_file": arguments.tls_ca_file,
     }
     return {field: value for field, value in overrides.items() if value is not None}
 

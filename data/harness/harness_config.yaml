@@ -21,6 +21,10 @@ servers:
     remote_port: 9999
     username: admin
     password: admin
+    # Set to true for a server that has TLS turned on. If its certificate is self-signed,
+    # point `tls_ca_file` at a copy of it, relative to this file's folder.
+    use_tls: false
+    tls_ca_file: null
 
 # How much the harness asks before the agent's tool calls run. Each call is safe, risky
 # or forbidden; the tools decide that themselves, from each call's arguments, and the
