@@ -16,12 +16,11 @@ from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.task_objects import Task
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.task_runtime_service import TaskRuntimeService
-from consortium.server.utils import (
-    canonicalize_uuid,
+from consortium.server.utils.background_task_utils import run_async_background_task
+from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
-    normalize_uuid,
-    run_async_background_task,
 )
+from consortium.server.utils.uuid_utils import canonicalize_uuid, normalize_uuid
 
 if TYPE_CHECKING:
     from consortium.framework.agents._task_messages_queue import TaskMessagesQueue

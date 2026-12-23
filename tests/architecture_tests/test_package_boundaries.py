@@ -48,11 +48,6 @@ FRAMEWORK_TO_SERVER_ALLOWLIST: frozenset[tuple[str, str, bool]] = frozenset(
             False,
         ),
         (
-            "framework/agents/base_agent_generator.py",
-            "consortium.server.utils",
-            False,
-        ),
-        (
             "framework/event_hooks/base_event_hook.py",
             "consortium.server.exceptions.service_exceptions.events_service_exceptions",
             False,
@@ -66,11 +61,6 @@ FRAMEWORK_TO_SERVER_ALLOWLIST: frozenset[tuple[str, str, bool]] = frozenset(
             "framework/listeners/base_listener.py",
             "consortium.server.objects.agent_objects",
             True,
-        ),
-        (
-            "framework/listeners/base_listener.py",
-            "consortium.server.utils",
-            False,
         ),
         (
             "framework/plugins/base_plugin.py",

@@ -35,6 +35,10 @@ from consortium.server.exceptions.service_exceptions.users_service_exceptions im
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
+from consortium.server.server_jwt_config import (
+    JSON_WEB_TOKEN_ALGORITHMS,
+    JSON_WEB_TOKEN_SECRET_KEY,
+)
 from consortium.server.server_services import build_server_services
 from consortium.server.services.app_service import AppService
 from consortium.server.services.extension_app_service import (
@@ -48,10 +52,6 @@ from consortium.server.services.extensions.extensions_service import DiscoveryRe
 from consortium.server.services.server_config_service import ServerConfigService
 from consortium.server.services.websocket_tickets_service import (
     WebsocketTicketsService,
-)
-from consortium.server.utils import (
-    JSON_WEB_TOKEN_ALGORITHMS,
-    JSON_WEB_TOKEN_SECRET_KEY,
 )
 from tests.api_tests.mocks.mock_listener_1.listener_template import (
     ListenerTemplate as MockListenerTemplate,

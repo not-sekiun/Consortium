@@ -16,7 +16,9 @@ from consortium.server.services.extensions.kinds.agent_profile_kind import (
 from consortium.server.services.extensions.kinds.listener_profile_kind import (
     ListenerProfileKind,
 )
-from consortium.server.utils import log_and_propagate_error_on_service_method
+from consortium.server.utils.error_utils import (
+    log_and_propagate_error_on_service_method,
+)
 
 
 # The agent and listener types are read off the profiles loaded in the shared extension

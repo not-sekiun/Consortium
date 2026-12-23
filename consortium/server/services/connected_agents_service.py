@@ -15,7 +15,7 @@ from consortium.server.exceptions.service_exceptions.agents_service_exceptions i
     AgentNotFoundError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.utils import (
+from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
 

@@ -31,11 +31,9 @@ from consortium.server.objects.repository_objects import (
     RepositoryDirectory,
     RepositoryFile,
 )
-from consortium.server.utils import (
-    format_validation_error,
-    normalize_uuid,
-    wrap_filesystem_errors,
-)
+from consortium.server.utils.error_utils import format_validation_error
+from consortium.server.utils.filesystem_utils import wrap_filesystem_errors
+from consortium.server.utils.uuid_utils import normalize_uuid
 
 # Resource path inspection failures during metadata load share the object-layer
 # filesystem error so callers handle every resource filesystem fault through one type.

@@ -21,10 +21,10 @@ from consortium.server.models.logging_models import LoggerType
 from consortium.server.server_exception_handlers import (
     register_server_exception_handlers,
 )
-from consortium.server.utils import (
+from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
-    use_route_name_as_operation_id,
 )
+from consortium.server.utils.http_utils import use_route_name_as_operation_id
 
 
 @dataclass(frozen=True)

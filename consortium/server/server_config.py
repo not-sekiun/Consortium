@@ -11,7 +11,7 @@ from consortium.server.exceptions.infrastructure_exceptions.config_exceptions im
 )
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
-from consortium.server.utils import format_validation_error
+from consortium.server.utils.error_utils import format_validation_error
 
 # Config loading is split in two layers so every config file is read the same way:
 # - `_load_json_config` is the only place that reads a file, validates it and turns

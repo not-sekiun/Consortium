@@ -13,7 +13,9 @@ from consortium.server.exceptions.service_exceptions.database_service_exceptions
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.services.server_config_service import ServerConfigService
-from consortium.server.utils import log_and_propagate_error_on_service_method
+from consortium.server.utils.error_utils import (
+    log_and_propagate_error_on_service_method,
+)
 
 
 class _SessionFactoryHandle:

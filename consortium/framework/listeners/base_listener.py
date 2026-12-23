@@ -16,7 +16,11 @@ from consortium.framework._core.runnables import (
     RunnableLifeCycleExceptions,
     RunnableLifeCyclePhase,
 )
-from consortium.framework._core.utils import resolve_validation_error_parameter, utc_now
+from consortium.framework._core.utils import (
+    generate_random_human_readable_name,
+    resolve_validation_error_parameter,
+    utc_now,
+)
 from consortium.framework.framework_exceptions.listeners_framework_exceptions import (
     ListenerAlreadyRunningError,
     ListenerCreationParameterTypeError,
@@ -27,7 +31,6 @@ from consortium.framework.framework_exceptions.listeners_framework_exceptions im
     ListenerStopError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.utils import generate_random_human_readable_name
 
 if TYPE_CHECKING:
     from consortium.framework.listeners.base_listener_template import (

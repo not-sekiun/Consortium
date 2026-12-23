@@ -20,6 +20,7 @@ from consortium.framework._core.runnables import (
     State,
 )
 from consortium.framework._core.utils import (
+    generate_random_human_readable_name,
     resolve_extension_filepath,
     resolve_validation_error_parameter,
     utc_now,
@@ -49,7 +50,6 @@ from consortium.framework.signal_exceptions import (
     _runnable_signal_exceptions as sig_excs,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.utils import generate_random_human_readable_name
 
 if TYPE_CHECKING:
     from consortium.framework.agents.base_agent_type import BaseAgentType
