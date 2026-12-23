@@ -8,13 +8,42 @@ Items are grouped by the primary area they live in (API, Client, Server, Framewo
 
 ## API
 
-_No dedicated API-only items tracked yet. Cross-cutting items that reach `consortium/api` are listed under their owning area and name it in **Touches** (for example, Repository Web UI streaming)._
+### API Clients Without Stored Credentials
+
+**Status:** something to consider, not decided.
+
+**Touches:** `consortium/api` (`RestAPI`, `WebsocketsEventsAPI`); `consortium/client` (`ClientSession`, `session info`, the banner, `user_account update`); `consortium/harness` (`ServerSession`).
+
+#### Current State & Limitations
+
+`RestAPI` takes the username and password in its constructor and keeps them as public, writable attributes. After login the token identifies the session, not the credentials, so the stored copies can be wrong:
+
+* **Stale usernames:** An admin can rename an account while it is logged in. Its sessions stay valid and the server reports the new name, but `RestAPI.username`, and the terminal client's banner, toolbar, `session list` and `session info`, keep showing the old one. `session info` already fetches the current user from the server, but only uses the role from it.
+* **Misleading attributes:** Changing `remote_host` or `remote_port` does not change where requests go, because the URL is built in the constructor. Changing `username` or `password` does nothing until the next `connect()`, and `password` has to be a `SecretStr` when set this way.
+* **Duplicate copies:** `ClientSession` keeps its own username and password and writes changes into `RestAPI` through `update_credentials()`, although a terminal session never logs in twice.
+* **Unverifiable password:** `session info -p` shows the password that was typed. The server stores only a hash, so it cannot be checked, and it is wrong if the connection drops after the server has saved a password change.
+
+#### Goal
+
+Have the API clients hold only what they need: a fixed server address and the current session token.
+
+#### What It Will Take
+
+1. **Credentials as Login Arguments**
+   * Replace `connect()` and `disconnect()` on `RestAPI` with `login(username, password)` and `logout()`, and store neither credential. Leaving the `async with` block still logs out. This is a breaking change, and entering the block no longer logs in by itself.
+2. **Read-Only State**
+   * Make `remote_host` and `remote_port` read-only on both clients, and `logged_in` read-only on `RestAPI`.
+3. **Terminal Client**
+   * Show the server's username in `session info` and the banner. The toolbar and `session list` cannot wait on a request, so they show the last known name.
+   * Remove `update_credentials()`, the stored password and `session info -p`.
+4. **Harness**
+   * Pass the configured credentials to `login()`, including when it logs in again after a `401`.
 
 ---
 
 ## Client
 
-_No dedicated client-only items tracked yet. Operator-facing work currently lives under Harness and Repository Web UI._
+_No dedicated client-only items tracked yet. Operator-facing work currently lives under API, Harness and Repository Web UI._
 
 ---
 
