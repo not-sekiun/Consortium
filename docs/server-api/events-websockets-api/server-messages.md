@@ -1,4 +1,4 @@
-All messages sent from the server over the websocket are identified by a `type` field.
+All messages sent from the server over the WebSocket are identified by a `type` field.
 There are two types: `"response"` (replies to action commands) and `"event"` (pushed
 when a subscribed event fires).
 

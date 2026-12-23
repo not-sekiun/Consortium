@@ -2,7 +2,7 @@
 
 A **client session** represents a single authenticated connection to a Consortium
 server.
-Each session owns its own REST API and Events WebSockets API connections. The client can
+Each session owns its own REST API and Events WebSocket API connections. The client can
 hold several sessions at once, letting a single operator work across multiple servers
 and
 switch between them without restarting.
@@ -44,12 +44,22 @@ session connect                                      # connect using the default
 session connect -u operator                          # override the username from the default configuration file
 session connect -c path/to/client_config.json        # connect using a custom configuration file
 session connect -u admin -p admin -rh 127.0.0.1 -rp 9999  # connect directly, without reading a configuration file
+session connect -u admin -p admin -rh 10.0.0.5 -rp 9999 --tls --tls-ca-file server.pem  # connect to a server that uses TLS
 ```
 
 When only some connection flags (`-u`, `-p`, `-rh`, `-rp`) are supplied, the default
 `data/client/client_config.json` fills in the missing details. Supplied flags override
 the matching fields from the file. When all four flags are supplied, the default file
 is not read, so a manual connection works even if that file is missing or invalid.
+
+`--tls` enables TLS. `--tls-ca-file` selects the certificates to trust and requires
+TLS to be enabled. Neither flag counts toward the four connection fields. When a
+file is read, each flag overrides the corresponding setting in that file. See
+[Connecting over TLS](../client-usage-overview.md#connecting-over-tls).
+
+!!! warning
+    When all four connection flags are supplied without `-c`, `use_tls` in the default file
+    is not read either. Add `--tls`, or the connection is unencrypted.
 
 The `-c/--config` option requires a path. An explicitly selected file is always read
 and validated, even when all four connection flags are also supplied. Individual flags
@@ -108,7 +118,7 @@ session describe <session_id> "primary production server"  # describe a specifie
 
 ## Ending a session
 
-`session disconnect [session_id]` cleanly tears down a session's REST and WebSockets
+`session disconnect [session_id]` cleanly tears down a session's REST and WebSocket
 connections and removes it from the client. In a connected interpreter, omit the ID to
 disconnect the current session or supply one to disconnect a different session:
 

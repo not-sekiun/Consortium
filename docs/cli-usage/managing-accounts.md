@@ -1,7 +1,7 @@
 # Managing Accounts
 
 `consortium account` manages the server's user accounts in the configured database: the same
-accounts clients log in with over the REST API and Events WebSockets API.
+accounts clients log in with over the REST API and Events WebSocket API.
 
 ```shell
 uv run consortium.py account                   # interactive browser

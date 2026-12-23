@@ -3,7 +3,7 @@
 `consortium repo` inspects and maintains the server's resource repositories, `assets`,
 `artifacts` and `payloads`, under `data/server/`. Resource bytes are stored on disk under
 each repository directory (alongside a `.gitkeep` placeholder that keeps the directory
-tracked in git), while repository metadata is stored in the server's SQL database.
+tracked in Git), while repository metadata is stored in the server's SQL database.
 
 ```shell
 uv run consortium.py repo                      # interactive browser

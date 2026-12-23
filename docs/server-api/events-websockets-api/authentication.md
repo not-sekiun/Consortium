@@ -1,25 +1,24 @@
-Since the events API lives on the same server as the REST API it is subject to the same
-authorization requirements as the rest of the endpoints. A websocket handshake cannot
-carry those credentials the same way though: the browser `WebSocket` constructor has no
-option for request headers, so a JSON Web Token cannot travel in an `Authorization`
-header on the connection request the way it does on every REST call.
+The Events WebSocket API uses the same login session as the REST API. The browser `WebSocket`
+constructor has no option for custom request headers, so Consortium uses a single-use
+ticket for the handshake across all clients.
 
-Connecting to the events API therefore takes three steps:
+The examples assume the default HTTP configuration. For a server using
+[TLS](../../server-usage/server-configuration.md#https), use `https://` for REST
+requests and `wss://` for the WebSocket connection.
 
-1. `POST /api/login` with your credentials to receive a JSON Web Token.
+## Connection sequence
+
+1. `POST /api/login` with your credentials to receive a JSON Web Token (JWT).
 2. `POST /api/ws/ticket` with that token in the `Authorization` header to receive a
    short-lived, single-use **ticket**.
-3. Open the websocket with the ticket in the query string:
+3. Open the WebSocket with the ticket in the query string:
    `ws://localhost:9999/api/ws/events?ticket=TICKET`.
 
 The ticket is the handshake's only credential. An `Authorization` header sent on a
 handshake is ignored entirely, and a handshake without a ticket is rejected.
 
-To authenticate with the server, send a `POST` request to the `/api/login` endpoint
-with a `username` and `password` parameter in the _request body_ to receive a JWT
-token. The login mechanism uses [OAuth 2.0](https://oauth.net/2/) to authenticate users.
-The response from the Oauth 2.0 authentication endpoint is standard and will look like
-this:
+The login endpoint accepts `username` and `password` as form fields and returns
+an [OAuth 2.0](https://oauth.net/2/) response.
 
 ```json title="OAuth 2.0 response"
 {
@@ -28,7 +27,7 @@ this:
 }
 ```
 
-Where `JWT` is the JSON Web Token as a string.
+`JWT` stands for the token string in this example.
 
 ## Authenticating with the REST API
 
@@ -77,12 +76,12 @@ eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI5MGNkMmE1YS1jMGYyLTQ5OGUtYjljZC1
 ```
 
 !!! warning
-    The JSON web token is what controls your access to the events API. Even if someone
+    The JSON Web Token is what controls your access to the events API. Even if someone
     were not to know your username and password, they could still access the events API
     (and **every other** API endpoint that you have the relevant permissions for) if
-    they had your JWT token. **Keep it secure**.
+    they had your JWT. **Keep it secure**.
 
-## Obtaining a websocket ticket
+## Obtaining a WebSocket ticket
 
 A ticket is exchanged for over ordinary HTTP, where the JSON Web Token travels in the
 `Authorization` header as usual. Send a `POST` request to `/api/ws/ticket`. The endpoint
@@ -117,7 +116,7 @@ can be derived from it. Three properties govern how you use one:
 
 !!! note
     Issuing a ticket requires the `USE_EVENTS_WEBSOCKET` permission, the same permission
-    the websocket endpoint itself checks. Obtaining a ticket is therefore never a way
+    the WebSocket endpoint itself checks. Obtaining a ticket is therefore never a way
     around that check. See
     [Roles and Permissions](../../server-usage/roles-and-permissions.md).
 
@@ -140,9 +139,9 @@ without backing off will.
     reuse one. Its short life is what bounds the damage of a leaked ticket, which is
     why the window is deliberately tight.
 
-## Connecting to the websocket endpoint
+## Connecting to the WebSocket endpoint
 
-With a ticket in hand you can connect to the websocket endpoint at
+With a ticket in hand you can connect to the WebSocket endpoint at
 `ws://localhost:9999/api/ws/events`, passing the ticket as the `ticket` query parameter.
 
 ```py title="connect_to_ws.py"
@@ -167,10 +166,9 @@ if __name__ == "__main__":
    rather than pasting one in. See [putting it all together](#putting-it-all-together)
    below.
 
-You will receive no messages from the websocket endpoint until (at the very least) you
-subscribe to an endpoint. So your script should just exit without doing anything. A
-failed attempt will be met with a websocket exception claiming that the websocket
-connection was rejected.
+This example opens the WebSocket and closes it without subscribing to events.
+It prints nothing on success. If the server refuses the handshake, the
+`websockets` library raises an exception.
 
 ```plaintext title="Failed connection attempt"
 websockets.exceptions.InvalidStatus: server rejected WebSocket connection: HTTP 403
@@ -214,7 +212,7 @@ updates revoke sessions.
 ## Putting it all together
 
 All together, the script to receive a JSON Web Token, exchange it for a ticket, and then
-make a websocket connection to the events API looks like this:
+make a WebSocket connection to the events API looks like this:
 
 ```py title="event_notifier.py"
 import asyncio

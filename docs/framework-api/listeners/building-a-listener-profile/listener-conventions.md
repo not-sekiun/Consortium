@@ -30,7 +30,7 @@ initialising.
 | `self.datetime_created`           | `datetime`               | Creation timestamp                                             |
 | `self.environment`                | `SimpleNamespace`        | Mutable runtime state; use this instead of instance attributes |
 | `self.connected_agents`           | `list[Agent]`            | Property: agents currently connected to this listener          |
-| `self.stop_event`                 | `asyncio.Event`          | Set when `stop()` is called from outside                       |
+| `self.stop_event`                 | `asyncio.Event`          | Set when the framework commits the [stop](listener-shutdown.md) |
 | `self.status`                     | `Status`                 | Lifecycle status; `.state` holds the current state string      |
 | `self.logger`                     | `loguru.Logger`          | Listener-scoped logger                                         |
 | `self.services`                   | `ListenerServices`       | [Shared extension services](../../../reference/services/services-overview.md) plus `connected_agents_service` (`ConnectedAgentsService`) for this listener |

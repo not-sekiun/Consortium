@@ -3,11 +3,11 @@
 The Consortium client is an interactive REPL (read, evaluate, print loop) that operators
 use to drive a running Consortium server. It authenticates against the server's REST
 API,
-subscribes to the Events WebSockets API for live updates, and exposes the server's
+subscribes to the Events WebSocket API for live updates, and exposes the server's
 services through a set of short, self documenting commands.
 
 The client is built with `prompt_toolkit` for the REPL and input handling, `aiohttp` for
-the REST API calls, the `websockets` client for the Events API, and `rich` for rendering
+the REST API calls, the `websockets` client for the Events WebSocket API, and `rich` for rendering
 tables, panels, and other UI elements.
 
 ## Launching the client
@@ -24,24 +24,33 @@ uv run consortium.py client
     `exec`, and loopback addresses behave differently. See
     [Running the Client in Docker](running-the-client-in-docker.md).
 
-By default the client reads its connection details from
-`data/client/client_config.json` and attempts to connect on startup:
+At startup the client reads `data/client/client_config.json` and attempts to connect.
+The shipped file contains the following values. The installer may have replaced
+the credentials when it created your account.
 
 ```json hl_lines="4 5" title="client_config.json"
 {
   "username": "admin",
   "password": "admin",
   "remote_host": "127.0.0.1",
-  "remote_port": 9999
+  "remote_port": 9999,
+  "use_tls": false,
+  "tls_ca_file": null
 }
 ```
 
-| Field         | Description                                                                        | Default Value |
+The client validates the selected file before applying
+[command line overrides](../server-usage/server-configuration.md#configuration-precedence).
+All four required fields must be in the file even if you pass them on the command line.
+
+| Field         | Description                                                                        | If omitted |
 |---------------|------------------------------------------------------------------------------------|---------------|
-| `username`    | The username of the user that the client will use to authenticate with the server. | `"admin"`     |
-| `password`    | The password of the user that the client will use to authenticate with the server. | `"admin"`     |
-| `remote_host` | The remote host IP address that the client will connect to.                        | `"127.0.0.1"` |
-| `remote_port` | The remote host port that the client will connect to.                              | `9999`        |
+| `username`    | Account username. | Required |
+| `password`    | Account password. | Required |
+| `remote_host` | Server hostname or IP address. | Required |
+| `remote_port` | Server port as an integer. | Required |
+| `use_tls`     | Whether to connect over HTTPS and WSS. See [Connecting over TLS](#connecting-over-tls). | `false`  |
+| `tls_ca_file` | Path to a PEM file of the certificates to trust in place of the system's. Relative paths are resolved against the project root. | `null` |
 
 !!! important
     The `username` and `password` must correspond to an existing user account on the
@@ -63,6 +72,8 @@ without editing `data/client/client_config.json`:
 | `--password [<password>]` | Password to log in with (overrides `password`). With no value, reads standard input or prompts in a terminal.  |
 | `--host <host>`           | Server address to connect to (overrides `remote_host`).                                                        |
 | `--port <port>`           | Server port to connect to (overrides `remote_port`).                                                           |
+| `--tls`                   | Connect over HTTPS and WSS (overrides `use_tls`).                                                              |
+| `--tls-ca-file <path>`    | PEM file of the certificates to trust (overrides `tls_ca_file`). Relative paths are resolved against the current working directory. |
 
 ```shell
 uv run consortium.py client -c path/to/custom_client_config.json
@@ -74,7 +85,8 @@ uv run consortium.py client --host 10.0.0.5 --username alice --password
     listings. Prefer a bare `--password` (which prompts without echoing in a terminal, or
     reads the first line of standard input when piped).
 
-Client logs are written to `data/client/logs/`. At `DEBUG` the client logs one line per
+The shipped [logging configuration](../server-usage/logging.md) writes client logs
+to `data/client/logs/`. At `DEBUG` the client logs one line per
 REST request with its method, URL, status, response length and duration, never the request
 or response body. Passwords are never logged; see
 [Passwords and secrets in logs](../server-usage/logging.md#passwords-and-secrets-in-logs).
@@ -82,6 +94,38 @@ or response body. Passwords are never logged; see
 If the initial connection succeeds the client opens in the **Home** interpreter. If it
 fails, the client starts in **disconnected mode** instead (see
 [Managing Client Sessions](client-sessions/managing-client-sessions.md)).
+
+## Connecting over TLS
+
+When the server is set up for [HTTPS](../server-usage/server-configuration.md#https), set
+`use_tls` to `true`, or pass `--tls`. The client does not detect HTTPS and never falls back
+to HTTP, so the setting must match the server.
+
+For a private certificate authority, point `tls_ca_file` at the CA certificate bundle.
+For a self-signed certificate, use a copy of the server's public certificate.
+
+```json title="client_config.json"
+{
+  "username": "alice",
+  "password": "alice-password",
+  "remote_host": "10.0.0.5",
+  "remote_port": 9999,
+  "use_tls": true,
+  "tls_ca_file": "data/client/server.pem"
+}
+```
+
+```shell
+uv run consortium.py client --host 10.0.0.5 --username alice --password --tls --tls-ca-file data/client/server.pem
+```
+
+The certificate must name the address in `remote_host`. A certificate that does not, or that
+is not trusted, is refused with a `RestAPITLSError` that gives the reason. So is a
+`tls_ca_file` set without `use_tls`, before anything is sent.
+
+!!! warning
+    Without `use_tls`, the client sends the username and password unencrypted, even to a
+    server that only accepts HTTPS.
 
 ## Interpreters and context
 

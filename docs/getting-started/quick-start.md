@@ -51,8 +51,11 @@ in. See [User Accounts](../server-usage/user-accounts.md) for more.
 !!! note
     You can skip this step if you used the [install script](installation.md#automatic-install-recommended)
     and accepted its account creation prompt (which already created `admin` and saved its
-    password in `data/client/client_config.json`), or if the server is running against an
-    in-memory database (which creates `admin`/`admin` at startup).
+    password in `data/client/client_config.json`).
+
+    Skip account creation for an in-memory database too. The server creates the
+    [configured administrator](../server-usage/server-usage-overview.md#in-memory-database-account)
+    at startup. The username and password both default to `admin`.
 
 To change the bind address, user accounts, roles, or logging, see the
 [Server Usage](../server-usage/server-usage-overview.md) section.
@@ -87,7 +90,7 @@ The client reads `data/client/client_config.json` and connects to `127.0.0.1:999
 operating against the server.
 
 ```plaintext
-[+] Successfully logged into server 127.0.0.1:9999 as 'admin'.
+[+] Logged in to server at 127.0.0.1:9999 as 'admin'.
 ```
 
 If the client cannot reach the server at startup, it opens in **disconnected mode**, where

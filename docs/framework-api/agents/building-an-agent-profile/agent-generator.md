@@ -154,6 +154,9 @@ would cause all steps to fail.
 
 ### Generator lifecycle hooks
 
+See the [runnable lifecycle](../../runnable-lifecycle.md) for the shared state
+transitions. The table below covers the generator-specific behaviour.
+
 | Hook                           | When it fires                          | Override for                                                    |
 |--------------------------------|----------------------------------------|-----------------------------------------------------------------|
 | `on_started()`                 | Before build steps begin               | Pre-build validation; fail fast with `AgentGeneratorStartError` |
@@ -197,7 +200,7 @@ active build step before transitioning to `CANCELLED` and running `on_cancelled(
 | `self.agent_generator_build_steps` | `list`              | Step class list declared at class level                |
 | `self.environment`                 | `SimpleNamespace`   | Shared mutable namespace across all steps              |
 | `self.datetime_created`            | `datetime`          | Creation timestamp                                     |
-| `self.stop_event`                  | `asyncio.Event`     | Set when `stop()` is called                            |
+| `self.stop_event`                  | `asyncio.Event`     | Set when the framework commits the stop                |
 | `self.status`                      | `Status`            | Lifecycle status                                       |
 | `self.logger`                      | `loguru.Logger`     | Generator-scoped logger                                |
 | `self.services`                    | `AgentGeneratorServices` | [Shared extension services](../../../reference/services/services-overview.md) plus `agent_templates_payloads_service` (`AgentTemplatesPayloadsService`) for this template |

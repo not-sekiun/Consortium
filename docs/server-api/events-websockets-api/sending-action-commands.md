@@ -1,13 +1,13 @@
 After connecting, the server waits for the client to send action commands. The server
 only pushes data unprompted when a subscribed event fires. All messages over the
-websocket are JSON strings.
+WebSocket are JSON strings.
 
 ## Message Flow
 
 ``` mermaid
 sequenceDiagram
     participant C as Client
-    participant WS as Websocket Server
+    participant WS as WebSocket Server
     participant E as Events Service
     C->>+WS: Subscription action command (Subscribe to event A)
     WS-->>-C: Action command response
@@ -28,7 +28,7 @@ Key behaviors:
    wait for a response, so dispatch messages by `type` instead of assuming the next
    message is the reply. Keep one action outstanding at a time: responses do not
    contain a request ID.
-3. Each websocket connection is independent. The same client can open multiple
+3. Each WebSocket connection is independent. The same client can open multiple
    connections, each with its own set of subscriptions. Tickets are single use, so each
    of those connections needs its own freshly issued ticket.
 4. When a connection closes, all its subscriptions are automatically cleaned up.
@@ -249,11 +249,11 @@ print("Not subscribed:", not_subscribed)
 
 ## Responding to Events
 
-Events arrive on the same websocket as action command responses, so your receive loop
+Events arrive on the same WebSocket as action command responses, so your receive loop
 must distinguish between them using the `type` field (`"event"` vs `"response"`). There
 are two common approaches.
 
-### Approach 1: One websocket per event type
+### Approach 1: One WebSocket per event type
 
 Open a separate connection for each event. Every pushed event on that connection
 has the subscribed type, so it needs only one event handler. Action responses still
@@ -316,7 +316,7 @@ if __name__ == "__main__":
    own ticket. Sharing one ticket between the two connections would get the second one
    rejected.
 
-### Approach 2: Single websocket with a dispatcher
+### Approach 2: Single WebSocket with a dispatcher
 
 Use one connection and route incoming events to handlers by event type. More efficient
 when subscribing to many events.

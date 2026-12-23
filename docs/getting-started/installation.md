@@ -191,8 +191,9 @@ distribution) or prefer to install prerequisites and configure Consortium by han
     !!! note
         You can skip this step if you used an [install script](#automatic-install-recommended) and
         accepted its account-creation prompt, or if the server is running against an
-        in-memory database (the only mode where the server automatically creates an `admin`
-        account at startup).
+        in-memory database. In that mode the server creates the
+        [configured administrator](../server-usage/server-usage-overview.md#in-memory-database-account)
+        at startup.
 4. Connect to the server locally using the CLI client.
     ```shell
     uv run consortium.py client
@@ -234,7 +235,7 @@ Python and uv are **not** required on the host. Both are provided inside the ima
     The server is ready once its health check reports `healthy`, which you can watch with
     `docker compose ps`.
 3. Create the first administrator account. A new persistent database has no user accounts
-   (auto-seeded `admin` accounts only apply to in-memory databases). Once the server is
+   (only in-memory databases get an administrator automatically). Once the server is
    `healthy`, run the following command, which prompts for a password:
     ```shell
     docker compose exec server python /consortium/consortium.py account create admin --role ADMIN
@@ -277,7 +278,7 @@ docker compose down             # stop the stack, leaving data/ intact
   (overriding the SQLite URL in `data/server/server_config.json`). Credentials
   default to `consortium` / `consortium` and can be overridden with `POSTGRES_USER`,
   `POSTGRES_PASSWORD`, and `POSTGRES_DB` in a `.env` file beside `docker-compose.yml`.
-- **The API is published on port 9999.** The REST API and the websockets events API are
+- **The API is published on port 9999.** The REST API and the Events WebSocket API are
   reachable at `127.0.0.1:9999`.
 - **The client exchanges files through `workspace/`**, which is bind mounted into the
   client container as its working directory.

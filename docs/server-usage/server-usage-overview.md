@@ -2,7 +2,7 @@
 
 The Consortium server is the core of the framework. It hosts the services that operate on
 the framework primitives and exposes them to clients over a REST API and an Events
-WebSockets API. Operators drive the server through the [client](../client-usage/client-usage-overview.md).
+WebSocket API. Operators drive the server through the [client](../client-usage/client-usage-overview.md).
 
 ## Launching the server
 
@@ -19,8 +19,8 @@ client.
 ## Configuration files
 
 The server reads its configuration from JSON files under `data/server`.
-`CONSORTIUM_DATABASE_URL` can override the configured database URL. Each file governs a
-different aspect of the server and has its own page in this section:
+See [Configuration precedence](server-configuration.md#configuration-precedence)
+for how flags, `CONSORTIUM_DATABASE_URL`, file settings and defaults interact.
 
 | File                    | Purpose                                                       | Reference                                                     |
 |-------------------------|---------------------------------------------------------------|---------------------------------------------------------------|
@@ -58,9 +58,11 @@ Each option replaces the matching field of `server_config.json` for this run:
 ### In-memory database account
 
 When the server runs against an in-memory database (either selected directly or entered by
-fallback), it creates an `ADMIN` account at startup: `admin` with password `admin` unless
-these options override it. Both options are ignored on a persistent database (the server
-logs a warning if they are supplied with one).
+fallback), it creates an account with the `ADMIN` role at startup. The username and
+password both default to `admin`. Set them in [server_config.json](server-configuration.md)
+using the fields below. Each command line flag overrides its corresponding field.
+The server ignores these settings on a persistent database and logs a warning if you
+pass either flag with one.
 
 | Flag                             | Field                      | Description                                                                                                       |
 |----------------------------------|----------------------------|-------------------------------------------------------------------------------------------------------------------|

@@ -11,61 +11,64 @@ hide:
 ![Consortium Logo](assets/banner_dark_mode.png#only-dark){ width="75%" }
 { style="text-align: center;" }
 
-<p style="text-align: center;"><i>Modern C2 framework built for extensibility</i></p>
+Consortium is a collaborative command and control (C2) framework for adversarial
+simulation. Its server, interactive client and extension framework support multiple
+programming languages and network protocols.
 
----
-
-Consortium is a _programming language agnostic_, and _networking protocol agnostic_
-command and control (C2) framework that is designed to be _collaborative_,
-_highly extensible_, and _modular_. The framework ships with its own listeners and
-agents while also allowing users to rapidly develop their own highly customized
-listeners and agents.
-
-!!! warning
-    Consortium is **actively being developed** and is currently considered to be in the
-    _alpha phase_ of development. As such it should be noted that:
-
-    1. Backwards incompatible/breaking changes may be made at any time.
-    2. The framework is currently not feature-complete.
-    3. Documentation may be lacking and incomplete in some areas.
-
-    Feel free to raise any problems, feature requests, or bug reports via the GitHub
-    issues section.
+!!! warning "Alpha software"
+    Breaking changes can occur at any time. There is no supported upgrade or migration
+    path. Be prepared to discard local state and rebuild from a clean installation.
 
 <div class="grid cards" markdown>
 
--   __Getting Started__
+-   __Get started__
 
     ---
 
-    - [Install Consortium](getting-started/installation.md) (recommended via the
-      [automatic install script](getting-started/installation.md#automatic-install-recommended),
-      or with [Docker](getting-started/installation.md#docker-install) if you need
-      containerization) and get the framework
-      [up and running](getting-started/quick-start.md).
-    - Explore the high level usage of the framework through the
-      [Consortium client](client-usage/client-usage-overview.md) or the experimental
-      [agentic harness](harness-usage/harness-usage-overview.md).
+    - [Choose an installation method](getting-started/installation.md)
+    - [Start the server and client](getting-started/quick-start.md)
+    - [Run the client in Docker](client-usage/running-the-client-in-docker.md)
 
--   __Usage__
+-   __Configure the server__
 
     ---
 
-    - Look through the [Server REST API](server-api/rest-api/introduction.md),
-      [Server Events Websockets API](server-api/events-websockets-api/introduction.md), or
-      [`consortium.api` Python client](server-api/python-client.md) to script automations
-      and write custom clients.
-    - Develop custom [listeners](framework-api/listeners/listeners-overview.md) and
-      [agents](framework-api/agents/agents-overview.md) for the framework.
+    - [Settings and precedence](server-usage/server-configuration.md#configuration-precedence)
+    - [HTTPS and client trust](server-usage/server-configuration.md#https)
+    - [Logging and redaction](server-usage/logging.md)
 
--   __Advanced__
+-   __Manage access__
 
     ---
 
-    - Extend the framework further through writing
-      [plugins](framework-api/plugins/plugins-overview.md)
-      or [event hooks](framework-api/event-hooks/event-hooks-overview.md)
-    - Look through the [API reference](reference/reference-overview.md) for full details on
-      `consortium.api`, framework primitives, services, and exceptions.
+    - [Create the first account](server-usage/user-accounts.md#creating-the-first-account)
+    - [Roles and permissions](server-usage/roles-and-permissions.md)
+    - [Check which sessions a change revokes](server-usage/user-accounts.md#session-revocation)
+
+-   __Choose an interface__
+
+    ---
+
+    - [Interactive client](client-usage/client-usage-overview.md)
+    - [Local management CLI](cli-usage/cli-usage-overview.md)
+    - [Experimental harness](harness-usage/harness-usage-overview.md)
+
+-   __Use the server API__
+
+    ---
+
+    - [REST API](server-api/rest-api/introduction.md)
+    - [Events WebSocket API](server-api/events-websockets-api/introduction.md)
+    - [Python client guide](server-api/python-client.md) and [reference](reference/api/python-client-overview.md)
+
+-   __Read the framework docs__
+
+    ---
+
+    - [Extension types and project structure](framework-api/framework-api-overview.md)
+    - [Runnable lifecycle](framework-api/runnable-lifecycle.md)
+    - [API reference](reference/reference-overview.md)
 
 </div>
+
+[Report a documentation issue on GitHub](https://github.com/not-sekiun/Consortium/issues)
