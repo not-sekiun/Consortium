@@ -37,6 +37,8 @@ should bind to.
 | `ssl_keyfile`           | Path to the TLS private key file.                                                     | `null`        |
 | `ssl_certfile`          | Path to the TLS certificate file.                                                     | `null`        |
 | `database`              | SQLAlchemy async database URL, overridden by `CONSORTIUM_DATABASE_URL` or `-db`/`--database`. | `null` when omitted; the shipped file uses the SQLite URL above. |
+| `in_memory_admin_username` | Username of the `ADMIN` account created in an in-memory database.                   | `"admin"`     |
+| `in_memory_admin_password` | Password of that account. Ignored, like the username, on a persistent database.     | `"admin"`     |
 | `disabled_extension_types` | Extension types not to load at startup: a list of `plugin`, `event-hook`, `listener` and `agent`, or `"all"`. | `[]` |
 
 ## Database
@@ -62,7 +64,8 @@ server handles missing files at startup.
     in-memory `sqlite+aiosqlite` database whose data does not persist across restarts.
     Because `consortium account` cannot reach an in-memory database, the server creates an
     `ADMIN` account in it at startup (`admin` / `admin` by default, or the account given
-    with `--admin-username` and `--admin-password`) and logs its username.
+    with `in_memory_admin_username` and `in_memory_admin_password`, or `--admin-username`
+    and `--admin-password`) and logs its username.
 
     An incompatible database schema from an earlier version (such as the old plaintext
     `password` column in `user_accounts`) is an exception to this fallback: startup fails

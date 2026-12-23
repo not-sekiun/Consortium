@@ -8,7 +8,6 @@ import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.responses import StreamingResponse
 from loguru import logger
-from pydantic import SecretStr
 
 from consortium.api.models.enums import EventType, State
 from consortium.framework.event_hooks import BaseEventHook
@@ -43,16 +42,13 @@ def _build(tmp_path, **config):
             local_host="127.0.0.1",
             # Keeps the extensions installed in `consortium/extensions` out.
             disabled_extension_types="all",
+            in_memory_admin_username="root",
             **{"local_port": 0, **config},
         ),
         logging_config=LoggingConfigModel(),
         server_data_directory=tmp_path,
     )
-    server = Server(
-        services=services,
-        in_memory_admin_username="root",
-        in_memory_admin_password=SecretStr("root-secret"),
-    )
+    server = Server(services=services)
     return server, services
 
 

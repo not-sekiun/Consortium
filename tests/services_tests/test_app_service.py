@@ -11,7 +11,7 @@ import jwt
 import pytest
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, WebSocket
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import SecretStr, ValidationError
+from pydantic import ValidationError
 from starlette.staticfiles import StaticFiles
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -109,11 +109,7 @@ def prepared_app_service(server_config):
             get_extension_by_label=lambda label: _running_plugin()
         ),
     )
-    Server(
-        services=services,
-        in_memory_admin_username="admin",
-        in_memory_admin_password=SecretStr("admin"),
-    )._prepare_app()
+    Server(services=services)._prepare_app()
     return service
 
 
@@ -971,11 +967,7 @@ async def test_prepare_app_resets_all_run_state(app_service, owner):
     async with old_app.router.lifespan_context(old_app):
         pass
     app_service.mark_shutting_down()
-    new_app = Server(
-        services=old_app.state.services,
-        in_memory_admin_username="admin",
-        in_memory_admin_password=SecretStr("admin"),
-    )._prepare_app()
+    new_app = Server(services=old_app.state.services)._prepare_app()
     assert new_app is not old_app
     assert not app_service.is_shutting_down
     assert new_app.state.services is old_app.state.services
@@ -1224,11 +1216,7 @@ def test_services_and_app_expose_config_without_server_control(server_services):
         extension_services.server_config_service
         is server_services.server_config_service
     )
-    server = Server(
-        services=server_services,
-        in_memory_admin_username="admin",
-        in_memory_admin_password=SecretStr("admin"),
-    )
+    server = Server(services=server_services)
     app = server._prepare_app()
     assert app.state.services is server_services
     assert app is server_services.app_service.get_app()
@@ -1246,11 +1234,7 @@ def test_services_and_app_expose_config_without_server_control(server_services):
 async def test_extension_app_service_is_bound_automatically(
     server_services, owner, binding
 ):
-    Server(
-        services=server_services,
-        in_memory_admin_username="admin",
-        in_memory_admin_password=SecretStr("admin"),
-    )._prepare_app()
+    Server(services=server_services)._prepare_app()
     if binding == "loader":
         plugin = await server_services.extensions_service.load_extension_from_directory(
             directory=owner.root_directory
@@ -1289,11 +1273,7 @@ class _HttpEventHook(BaseEventHook):
 # An extension that is not a runnable has no running state: it serves once loaded.
 @pytest.mark.anyio
 async def test_an_event_hook_serves_http_while_it_is_loaded(server_services):
-    app = Server(
-        services=server_services,
-        in_memory_admin_username="admin",
-        in_memory_admin_password=SecretStr("admin"),
-    )._prepare_app()
+    app = Server(services=server_services)._prepare_app()
     await server_services.extensions_service.load_extension(
         loaded=_HttpEventHook(), kind=server_services.event_hook_kind
     )
@@ -1320,11 +1300,7 @@ class _HttpListenerTemplate(MockListenerTemplate):
 
 @pytest.mark.anyio
 async def test_a_listener_template_serves_http_registered_in_its_init(server_services):
-    app = Server(
-        services=server_services,
-        in_memory_admin_username="admin",
-        in_memory_admin_password=SecretStr("admin"),
-    )._prepare_app()
+    app = Server(services=server_services)._prepare_app()
     server_services.extensions_service.discover_extensions = MagicMock(
         return_value=DiscoveryResult(
             found=[
