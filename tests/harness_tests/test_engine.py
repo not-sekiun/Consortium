@@ -167,6 +167,7 @@ def test_cli_harness_prompt_runs_once_with_the_default_config(capsys) -> None:
         ),
     ):
         engine_cls.return_value.arun = AsyncMock(return_value="Hello, world!")
+        engine_cls.return_value.close = AsyncMock()
         exit_code = run(argv=["harness", "-p", "Say hello world."])
     assert exit_code == EXIT_OK
     engine_cls.assert_called_once_with(
@@ -175,6 +176,7 @@ def test_cli_harness_prompt_runs_once_with_the_default_config(capsys) -> None:
     engine_cls.return_value.arun.assert_awaited_once_with(
         prompt="Say hello world.", reviewer=ANY
     )
+    engine_cls.return_value.close.assert_awaited_once()
     assert capsys.readouterr().out == "Hello, world!\n"
 
 
@@ -191,10 +193,12 @@ def test_cli_harness_runs_with_custom_config_and_prompt(
         ),
     ):
         engine_cls.return_value.arun = AsyncMock(return_value="Pong")
+        engine_cls.return_value.close = AsyncMock()
         exit_code = run(argv=["harness", "-c", str(config), "-p", "Ping"])
     assert exit_code == EXIT_OK
     engine_cls.assert_called_once_with(config_path=config, permissions=ANY, servers=ANY)
     engine_cls.return_value.arun.assert_awaited_once_with(prompt="Ping", reviewer=ANY)
+    engine_cls.return_value.close.assert_awaited_once()
     assert capsys.readouterr().out == "Pong\n"
 
 
@@ -220,13 +224,33 @@ def test_cli_harness_reports_errors_without_traceback(
     ):
         if isinstance(error, AgentRunError):
             engine_cls.return_value.arun = AsyncMock(side_effect=error)
+            engine_cls.return_value.close = AsyncMock()
         else:
             engine_cls.side_effect = error
         exit_code = run(argv=["harness", "-c", "config.yaml", "-p", "Hi"])
     assert exit_code == EXIT_USAGE
+    if isinstance(error, AgentRunError):
+        engine_cls.return_value.close.assert_awaited_once()
     stderr = capsys.readouterr().err
     assert str(error) in stderr
     assert "Traceback" not in stderr
+
+
+def test_cli_harness_still_closes_servers_when_engine_close_fails() -> None:
+    with (
+        patch("consortium.harness.start_harness.Engine") as engine_cls,
+        patch("consortium.harness.start_harness.Servers") as servers_cls,
+        patch(
+            "consortium.harness.start_harness.load_config",
+            return_value=harness_config(),
+        ),
+    ):
+        engine_cls.return_value.arun = AsyncMock(return_value="Hi")
+        engine_cls.return_value.close = AsyncMock(side_effect=RuntimeError("boom"))
+        servers_cls.return_value.close = AsyncMock(return_value=[])
+        with pytest.raises(RuntimeError, match="boom"):
+            run(argv=["harness", "-p", "Hi"])
+    servers_cls.return_value.close.assert_awaited_once()
 
 
 def test_cli_harness_passes_the_permission_flags() -> None:
@@ -238,6 +262,7 @@ def test_cli_harness_passes_the_permission_flags() -> None:
         ),
     ):
         engine_cls.return_value.arun = AsyncMock(return_value="Done")
+        engine_cls.return_value.close = AsyncMock()
         exit_code = run(
             argv=[
                 "harness",

@@ -46,7 +46,13 @@ from consortium.harness.session import (
     ServerSession,
     fetch_server_details,
 )
+from consortium.harness.tools.shell_tool import ShellJobManager
 from consortium.harness.ui import banner
+from consortium.harness.ui.jobs_view import (
+    handle_jobs_command,
+    jobs_completions,
+    status_bar_jobs_fragment,
+)
 from consortium.harness.ui.reply_view import format_reply
 from consortium.harness.ui.review_prompt import ask_review
 from consortium.harness.ui.terminal import TerminalSupport, detect_terminal
@@ -80,6 +86,7 @@ _STYLE = Style.from_dict(
         "status.loading": "ansiyellow",
         "status.ready": "ansigreen",
         "status.error": "ansired",
+        "status.jobs": "ansicyan",
         "status.hint": "ansibrightblack",
         "hint": "ansibrightblack",
         "marker": "ansigreen",
@@ -113,10 +120,11 @@ class SlashCommand:
     description: str
     # Runs with the text after the name; returns False when the harness should quit.
     handler: Callable[[str], Awaitable[bool]]
+    arg_completer: Callable[[str], Iterator[Completion]] | None = None
 
 
 class SlashCommandCompleter(Completer):
-    """Completes a slash command's name, with its description beside each choice."""
+    """Completes a slash command's name, and optionally its arguments."""
 
     def __init__(self, commands: Callable[[], Iterable[SlashCommand]]) -> None:
         self._commands = commands
@@ -125,15 +133,22 @@ class SlashCommandCompleter(Completer):
         self, document: Document, complete_event: CompleteEvent
     ) -> Iterator[Completion]:
         text = document.text_before_cursor
-        if not text.startswith("/") or any(c.isspace() for c in text):
+        if not text.startswith("/"):
             return
+        if not any(c.isspace() for c in text):
+            for command in self._commands():
+                if command.name.startswith(text):
+                    yield Completion(
+                        command.name,
+                        start_position=-len(text),
+                        display_meta=command.description,
+                    )
+            return
+        name, _, rest = text.partition(" ")
         for command in self._commands():
-            if command.name.startswith(text):
-                yield Completion(
-                    command.name,
-                    start_position=-len(text),
-                    display_meta=command.description,
-                )
+            if command.name == name and command.arg_completer is not None:
+                yield from command.arg_completer(rest)
+                return
 
 
 class HarnessUI:
@@ -173,6 +188,7 @@ class HarnessUI:
         self._servers = Servers(configs={})
         self._model_label = "model"
         self._engine: Model | None = None
+        self._watched_jobs: ShellJobManager | None = None
         self._model_error: str | None = None
         # The full error is printed once; later reports give its first line.
         self._model_error_printed = False
@@ -203,6 +219,12 @@ class HarnessUI:
             "/clear",
             "Forget the conversation and start a new one.",
             self._clear_command,
+        )
+        self.register_command(
+            "/jobs",
+            "List, inspect, or stop background shell jobs.",
+            self._jobs_command,
+            arg_completer=self._jobs_completions,
         )
         self.register_command(
             "/permissions",
@@ -239,12 +261,19 @@ class HarnessUI:
         )
 
     def register_command(
-        self, name: str, description: str, handler: Callable[[str], Awaitable[bool]]
+        self,
+        name: str,
+        description: str,
+        handler: Callable[[str], Awaitable[bool]],
+        *,
+        arg_completer: Callable[[str], Iterator[Completion]] | None = None,
     ) -> None:
         """Add a slash command: it is dispatched, completed and listed in /help."""
         if not name.startswith("/") or any(c.isspace() for c in name):
             raise ValueError(f"A command name is one word starting with '/': {name!r}")
-        self._commands[name] = SlashCommand(name, description, handler)
+        self._commands[name] = SlashCommand(
+            name, description, handler, arg_completer=arg_completer
+        )
 
     async def wait_for_input(self, after_turn: int = 0) -> int:
         """Wait until the UI has rendered a new input-ready prompt past `after_turn`."""
@@ -271,8 +300,18 @@ class HarnessUI:
             # Settled before the session logs out, so no request is still in flight
             # during teardown.
             await asyncio.gather(*tasks, return_exceptions=True)
-            for problem in await self._servers.close():
-                self._error(problem)
+            if self._watched_jobs is not None:
+                self._watched_jobs.remove_listener(
+                    self._terminal_app.notify_state_changed
+                )
+                self._watched_jobs = None
+            try:
+                close_engine = getattr(self._engine, "close", None)
+                if close_engine is not None:
+                    await close_engine()
+            finally:
+                for problem in await self._servers.close():
+                    self._error(problem)
 
     def _working_line(self, columns: int) -> StyleAndTextTuples:
         return self._working.line(columns=columns)
@@ -388,6 +427,11 @@ class HarnessUI:
             self._model_error = str(exc)
         except Exception as exc:  # noqa: BLE001 - provider errors may hold credentials
             self._model_error = f"Unexpected {type(exc).__name__} while loading."
+        if self._engine is not None:
+            jobs = self._shell_jobs()
+            if jobs is not None:
+                jobs.add_listener(self._terminal_app.notify_state_changed)
+                self._watched_jobs = jobs
         # While the banner shows, the status bar has it and it is reported once the
         # banner ends; a prompt waiting for the model reports it as its answer.
         if (
@@ -467,6 +511,52 @@ class HarnessUI:
             is_password=is_password,
             guard_typeahead=guard_typeahead,
         )
+
+    def _shell_jobs(self) -> ShellJobManager | None:
+        jobs = getattr(self._engine, "shell_jobs", None)
+        return jobs if isinstance(jobs, ShellJobManager) else None
+
+    def _jobs_completions(self, args_text: str) -> Iterator[Completion]:
+        return jobs_completions(self._shell_jobs(), args_text)
+
+    async def _jobs_command(self, arguments: str) -> bool:
+        if self._engine is None:
+            if self._model_error is not None:
+                self._report_model_error()
+            else:
+                self._print(
+                    [
+                        (
+                            "class:hint",
+                            "Background jobs are not available until the model "
+                            "finishes loading.",
+                        )
+                    ]
+                )
+            return True
+        manager = self._shell_jobs()
+        if manager is None:
+            self._print(
+                [
+                    (
+                        "class:hint",
+                        "Background shell jobs are unavailable because no workspace "
+                        "is configured.",
+                    )
+                ]
+            )
+            return True
+        await handle_jobs_command(
+            arguments,
+            manager=manager,
+            symbols=self._symbols,
+            columns=lambda: self._terminal_app.columns,
+            emit=self._print,
+            error=self._error,
+            ask=self._ask,
+            notify_state_changed=self._terminal_app.notify_state_changed,
+        )
+        return True
 
     async def _permissions_command(self, arguments: str) -> bool:
         if arguments:
@@ -615,8 +705,15 @@ class HarnessUI:
             if self._terminal_app.is_busy or self._terminal_app.is_asking
             else f"{separator}/help{separator}Ctrl-D to quit"
         )
+        jobs_fragment = status_bar_jobs_fragment(self._shell_jobs())
+        jobs_part: StyleAndTextTuples = (
+            [("class:status.hint", separator), jobs_fragment]
+            if jobs_fragment is not None
+            else []
+        )
         return [
             *status,
+            *jobs_part,
             ("class:status.hint", separator),
             ("class:status.hint", ", ".join(self._servers.connected) or "no server"),
             ("class:status.hint", separator),

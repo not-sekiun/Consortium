@@ -402,15 +402,67 @@ async def _connected(server: ServerConfig) -> AsyncGenerator[Servers]:
 
 
 async def test_every_read_only_tool_is_tagged_safe() -> None:
+    expected_safe = {
+        "list_servers",
+        "disconnect_server",
+        "get_server_info",
+        "get_server_config",
+        "list_agents",
+        "get_agent",
+        "list_agent_tasks",
+        "get_task",
+        "wait_for_task",
+        "list_listeners",
+        "get_listener",
+        "list_listener_templates",
+        "get_listener_template",
+        "list_agent_templates",
+        "get_agent_template",
+        "list_generators",
+        "get_generator",
+        "list_resources",
+        "get_resource",
+    }
+    expected_risky = {
+        "update_agent",
+        "delete_agent",
+        "task_agent",
+        "delete_task",
+        "create_listener",
+        "update_listener",
+        "delete_listener",
+        "manage_listener",
+        "create_generator",
+        "update_generator",
+        "delete_generator",
+        "manage_generator",
+        "update_resource",
+        "delete_resource",
+    }
+    valid_args: dict[str, Any] = {
+        "server": "lab",
+        "agent_id": _AGENT_ID,
+        "task_id": _TASK_ID,
+        "command": "whoami",
+        "listener_id": _LISTENER_ID,
+        "listener_template_id": _LISTENER_TEMPLATE_ID,
+        "agent_template_id": _AGENT_TEMPLATE_ID,
+        "agent_generator_id": _GENERATOR_ID,
+        "resource": "payload",
+        "resource_id": _PAYLOAD_ID,
+        "action": "start",
+    }
     fake = _ReadOnlyConsortiumServer()
     async with running_server(fake=fake) as server:
         async with _connected(server=server) as servers:
             tools = build_consortium_tools(servers=servers)
             policy = tool_policy(tools)
-            reading = [tool for tool in tools if tool.name != "connect_server"]
-            assert len(reading) == 18
-            for tool_obj in reading:
-                assert policy.classify(tool_obj.name, {}).risk is Risk.SAFE
+            by_name = {tool.name: tool for tool in tools}
+            assert set(by_name) == expected_safe | expected_risky | {"connect_server"}
+            for name in expected_safe:
+                assert policy.classify(name, valid_args).risk is Risk.SAFE
+            for name in expected_risky:
+                assert policy.classify(name, valid_args).risk is Risk.RISKY
 
 
 async def test_read_only_tools_return_expected_summaries_and_details() -> None:
@@ -529,18 +581,26 @@ async def test_read_only_tools_return_expected_summaries_and_details() -> None:
             assert generator["agent_generator_build_steps"][0]["name"] == "render"
 
             payloads = json.loads(
-                await by_name["list_payloads"].ainvoke({"server": "lab"})
+                await by_name["list_resources"].ainvoke(
+                    {"server": "lab", "resource": "payload"}
+                )
             )
             assert payloads[0]["resource_id"] == _PAYLOAD_ID
             assert payloads[0]["agent_template"]["name"] == "EULA Python Agent"
 
             artifacts = json.loads(
-                await by_name["list_artifacts"].ainvoke({"server": "lab"})
+                await by_name["list_resources"].ainvoke(
+                    {"server": "lab", "resource": "artifact"}
+                )
             )
             assert artifacts[0]["resource_id"] == _ARTIFACT_ID
             assert artifacts[0]["agent"]["agent_id"] == _AGENT_ID
 
-            assets = json.loads(await by_name["list_assets"].ainvoke({"server": "lab"}))
+            assets = json.loads(
+                await by_name["list_resources"].ainvoke(
+                    {"server": "lab", "resource": "asset"}
+                )
+            )
             assert assets[0]["resource_id"] == _ASSET_ID
             assert assets[0]["user_account"]["username"] == "admin"
 
@@ -620,8 +680,9 @@ async def test_api_operation_error_returns_structured_json_without_crashing() ->
     fake = _ReadOnlyConsortiumServer()
     async with running_server(fake=fake) as server:
         async with _connected(server=server) as servers:
+            missing_id = str(uuid.uuid4())
             model = ScriptedModel.replying(
-                tool_call("get_agent", {"server": "lab", "agent_id": "missing-id"}),
+                tool_call("get_agent", {"server": "lab", "agent_id": missing_id}),
                 "That agent does not exist.",
             )
             with (

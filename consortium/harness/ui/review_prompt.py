@@ -105,6 +105,8 @@ async def _edit_arguments(
     if not isinstance(args, dict):
         error("The arguments must be a JSON object.")
         return None
+    if item.prepare is not None:
+        await item.prepare(args)
     verdict = item.recheck(args)
     reason = escape_unprintable(verdict.classification.reason)
     if verdict.decision is Decision.DENY:

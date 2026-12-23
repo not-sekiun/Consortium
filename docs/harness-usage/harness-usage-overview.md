@@ -5,16 +5,15 @@ LangGraph interface for interacting with an LLM alongside a Consortium server. I
 both an interactive terminal UI and a one-shot CLI mode for single prompts, and connects
 to the Consortium server through `consortium.api`.
 
-!!! warning "Prototype: read-only on Consortium servers"
+!!! warning "Prototype"
     The agentic harness is currently a **prototype** under active development: its
     commands, configuration, and tool surface may change without notice.
 
-    Right now, all Consortium server tools exposed to the agent are **read-only**: the
-    agent can connect to servers and inspect server info, listeners, generators,
-    payloads, artifacts, assets, agents, and tasks, but cannot yet task agents, manage
-    listeners or generators, upload or download repository resources, or modify server
-    state. Local workspace file tools and the shell tool can still modify files and run
-    commands locally, subject to your permission settings.
+    The agent can inspect and manage listeners, agent generators, agents (including
+    queueing and waiting on agent tasks), and repository resources (including
+    downloading resources to the workspace and uploading workspace files or directories
+    as assets), subject to your permission settings. User and role administration are
+    not exposed as harness tools.
 
 ## Installing backend dependencies
 
@@ -75,6 +74,7 @@ permissions:
     - tool: run_shell
       when:
         command: { in: [git status, git diff, git log] }
+        background: { eq: false }
       risk: safe
     - tool: read_file
       when:
@@ -133,13 +133,37 @@ exits.
 | `connect_server` | Connect to a server. The approval prompt shows its address and username. | risky, or forbidden for an unknown name |
 | `disconnect_server` | Disconnect from a server. | safe |
 
-These tools read from a connected server, and are all safe: `get_server_info`,
-`list_agents`, `get_agent`, `list_agent_tasks`, `get_task`, `list_listeners`,
-`get_listener`, `list_listener_templates`, `get_listener_template`,
-`list_agent_templates`, `get_agent_template`, `list_generators`, `get_generator`,
-`list_payloads`, `list_artifacts` and `list_assets`. Each takes the server's name as its
-`server` argument, so a permission rule can treat servers differently. For example, this
-lets the agent connect to `lab` without asking:
+These tools read from a connected server, and are all **safe**: `get_server_info`,
+`get_server_config`, `list_agents`, `get_agent`, `list_agent_tasks`, `get_task`,
+`wait_for_task`, `list_listeners`, `get_listener`, `list_listener_templates`,
+`get_listener_template`, `list_agent_templates`, `get_agent_template`,
+`list_generators`, `get_generator`, `list_resources` and `get_resource` (the last two
+take `resource: payload | artifact | asset`).
+
+These tools modify state on a connected server, and are all **risky**:
+
+- **Listeners:** `create_listener`, `update_listener`, `delete_listener`,
+  `manage_listener` (`action: start | stop | cancel`)
+- **Agent generators:** `create_generator`, `update_generator`, `delete_generator`,
+  `manage_generator` (`action: start | stop | cancel`)
+- **Agents and tasks:** `update_agent`, `delete_agent`, `task_agent`, `delete_task`
+- **Repository metadata:** `update_resource`, `delete_resource`
+  (`resource: payload | artifact | asset`)
+
+When a `workspace` section is configured, the agent also gets two repository transfer
+tools: `download_resource` (`resource: payload | artifact | asset`) and `upload_asset`.
+They are **risky** for valid workspace paths and **forbidden** for any path the
+workspace file tools forbid (paths outside `root`, links, protected harness files,
+`.git`, and hard links on downloads). Transfers are capped at 500 MiB and 600 seconds
+and serialize with other calls on that server while in flight. `upload_asset` packs a
+local directory into a ZIP archive automatically (up to 10,000 entries and 500 MiB)
+while skipping links, hard-linked files, `.git`, and protected paths, and refuses to
+bundle potential secret files inside a directory upload.
+
+Every server tool except `list_servers` takes the server's name as its `server`
+argument, so a permission rule can treat servers or resource types differently. For
+example, this lets the agent connect to `lab` and start listeners on `lab` without
+asking:
 
 ```yaml
 permissions:
@@ -148,7 +172,21 @@ permissions:
       when:
         server: { eq: lab }
       risk: safe
+    - tool: manage_listener
+      when:
+        server: { eq: lab }
+        action: { eq: start }
+      risk: safe
 ```
+
+!!! warning
+    A broad rule such as `tool: "*"` with `risk: safe` now also covers mutating server
+    tools (`task_agent`, `delete_*`, `create_*`, `manage_*`, `update_*`, `upload_asset`,
+    `download_resource`) on matching servers. Scope `safe` rules to specific tool names
+    and `when:` conditions. Note also that a `safe` rule on `task_agent` matching only
+    `command` (for example `command: { eq: shell }`) approves any value passed in
+    `arguments`, and the shell-metacharacter guard does not inspect nested fields inside
+    `arguments`.
 
 In one-shot mode (`--prompt`) nobody can approve a connection, so with the default
 `ask_risky` mode the agent has only the first server unless a rule like this one allows
@@ -178,7 +216,9 @@ Each rule has:
 | Field  | Description |
 |--------|-------------|
 | `tool` | A tool name, or a pattern of names such as `mcp_*`. |
-| `when` | Optional. Tests on the call's arguments, keyed by argument name; all must match. An argument the model leaves out is tested at its default value. Each test is one of `eq` (`1` does not match `true`), `in` (a list), `prefix`, `regex` or `glob` (see below). Without `when`, the rule matches every call to the tool. |
+| `when` | Optional. Tests on the call's arguments, keyed by argument name; all must match. An argument the model leaves out is tested at its default value. Each test is one of `eq` (`1` does not match `true`), `in` (a list), `prefix`, `regex` or `glob` (see below). Without `when`, `opsec`, or `mitre`, the rule matches every call to the tool. |
+| `opsec` | Optional (`task_agent` only). Filters by the target capability's OPSEC safety level (`SILENT`, `LOW`, `MODERATE`, `HIGH`, `CRITICAL`): `level`, `in`, `min_level`, `max_level`, and/or `untagged` (`true`/`false`). |
+| `mitre` | Optional (`task_agent` only). Filters by the target capability's MITRE ATT&CK tags: `techniques` (parent IDs such as `T1059` also match sub-techniques such as `T1059.001`), `tactics` (slugs such as `discovery`, `credential-access`, `impact`), and/or `untagged` (`true`/`false`). |
 | `risk` | `safe`, `risky` or `forbidden`. |
 
 How the tests read a value:
@@ -202,6 +242,25 @@ Some limits keep the rules from weakening the checks by accident:
   `when` does make every command safe, apart from those the tool forbids.
 - If a rule fails while matching a call, the call counts as risky, unless a later rule
   forbids it.
+- A `safe` rule for `run_shell` that does not include `background: { eq: false }` also
+  matches `background: true`, which removes the foreground command timeout.
+- For `task_agent` rules using `opsec` or `mitre`:
+  - Capability metadata is resolved from the connected server before approval and
+    re-fetched fresh right before execution (and after a reviewer edits arguments). The
+    capability's OPSEC level and MITRE technique IDs are shown in the approval prompt and
+    audit log. If the server's capability metadata changes after review, or a server
+    disconnects/re-authenticates, prior session approvals and stale reviews no longer
+    apply and the call must be reviewed again.
+  - Within one `mitre:` block, setting both `techniques` and `tactics` requires a
+    technique record to satisfy both predicates (use separate rules to match either
+    `techniques` or `tactics`). On `risk: safe` rules, **every** tagged technique record
+    on the capability must match (and all of its tactics must be in `tactics`), and
+    untagged capabilities never match `opsec` level bounds. On `risk: risky` or
+    `risk: forbidden` rules, **any** single matching technique record triggers the rule.
+  - Lookups fail closed: if the capability is unknown on the target agent, the server
+    returns mismatched or unrecognized metadata, or metadata cannot be fetched, `safe`
+    rules do not match while `risky` and `forbidden` OPSEC/MITRE rules still enforce
+    their risk level.
 - A rule naming a tool that does not exist, or arguments that none of its tools has,
   stops the harness at startup. A pattern may match no tool, for tools that are not
   loaded yet.
@@ -253,7 +312,8 @@ Gives the agent file tools and a shell. Without this section it has neither.
 | `read_file` | Read a text file, in parts if it is long. | safe, or risky for files that may hold secrets (`.env`, `*.pem`, `id_rsa` and so on) |
 | `write_file` | Create or replace a text file. | risky |
 | `edit_file` | Replace one piece of text that occurs exactly once. | risky |
-| `run_shell` | Run a command in PowerShell on Windows, or bash (else `sh`) on Linux and macOS. | risky |
+| `run_shell` | Run a command in PowerShell on Windows, or bash (else `sh`) on Linux and macOS. Set `background: true` to launch long-running programs in the background and get a `job_id`. | risky |
+| `manage_shell_job` | List background shell jobs (`list`), read status and incremental output (`output`), or stop a job and its child processes (`stop`). | safe |
 
 The file tools treat these paths as forbidden:
 
@@ -273,9 +333,15 @@ These limits apply to every shell command:
 
 - A few obviously destructive commands, such as deleting a drive or home folder or
   formatting a disk, are forbidden. This catches accidents, not a determined attempt.
-- It is stopped at the timeout, after 20 MB of output, or when you press `Ctrl+C`,
-  together with the processes it started. Background processes are also stopped when the
-  command ends by itself. On Linux and macOS, a program that starts a session of its own
+- Foreground commands (`background: false`) are stopped at the timeout, after 20 MB
+  of output, or when you press `Ctrl+C`, together with the processes they started.
+  Background jobs (`background: true`) keep running across turns (up to 10 concurrent
+  jobs, each capped at 20 MB of output) until stopped with `manage_shell_job` or when
+  the harness exits cleanly (on Windows, job objects also terminate them if the harness
+  exits abruptly; on Linux and macOS, abrupt termination such as `SIGKILL`, `SIGTERM`,
+  or `SIGHUP` can leave detached sessions running). Run background programs directly rather than detaching them with
+  `Start-Process` or `&` so the harness can capture output and terminate the full
+  process tree cleanly. On Linux and macOS, a program that starts a session of its own
   (with `setsid`, for example) is not stopped.
 - It cannot read input, so a command that asks a question does not hang.
 - Environment variables whose names look like secrets, such as `OPENAI_API_KEY`, are not
@@ -339,7 +405,9 @@ When launched without `--prompt`, the harness opens an interactive `prompt_toolk
   the banner remains in scrollback as last drawn.
 - **Background model loading:** the model initializes in a worker thread while the prompt
   is already responsive. The status bar at the bottom shows loading progress, the active
-  `<provider>:<model>`, or why no model could be loaded, then the connected servers.
+  `<provider>:<model>`, or why no model could be loaded, then the connected servers, the
+  permission mode, and any tracked background shell jobs (`N jobs running` or
+  `N jobs done`).
 - **Working indicator:** while the model answers (or a prompt waits for it to finish
   loading), a spinner below the output shows what it is waiting for and how long it has
   taken, for example `⠹ Thinking… 12s · Ctrl-C to interrupt`. It steps aside while a
@@ -354,6 +422,7 @@ When launched without `--prompt`, the harness opens an interactive `prompt_toolk
 | `/connect <name>` | Connect to a server: its name, or `user@host:port`. |
 | `/disconnect <name>` | Disconnect from a server. |
 | `/clear`   | Forget the conversation and start a new one.                                             |
+| `/jobs [action]` | List, inspect output from, stop, or interactively manage background shell jobs (`list`, `output <id>`, `stop <id\|all>`, `clear`, `manage`). |
 | `/permissions [mode]` | Show the permission mode, or set it to `allow_all`, `ask_risky` or `ask_all`. |
 | `/exit`    | Quit the harness (`Ctrl+D` also quits).                                                  |
 
