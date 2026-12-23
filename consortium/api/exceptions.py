@@ -11,6 +11,13 @@ class RestAPIError(ConsortiumAPIError):
     """Base class of errors raised by the REST client."""
 
 
+class InvalidRestAPIPathParameterError(RestAPIError, ValueError):
+    """Raised when a URL path parameter (such as a resource ID) is not a single path segment."""
+
+    def __init__(self, name: str):
+        super().__init__(f"Invalid {name}: must be a single path segment.")
+
+
 class RestAPIProtocolError(RestAPIError):
     """Raised when a response has an unexpected status or does not validate."""
 

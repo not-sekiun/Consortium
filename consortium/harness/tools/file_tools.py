@@ -2,12 +2,14 @@
 
 import asyncio
 import os
+import threading
 import time
+import zipfile
 from collections.abc import Iterator, Mapping, Sequence
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePath
 from stat import S_ISREG
-from typing import Annotated, Any
+from typing import IO, Annotated, Any
 
 from langchain.tools import BaseTool, ToolException, tool
 from pydantic import Field
@@ -22,6 +24,12 @@ _MAX_RESULTS = 200
 _MAX_LINE_CHARS = 300
 # A walk runs in a thread, which cannot be cancelled, so it has to stop by itself.
 _MAX_WALK_SECONDS = 20.0
+_MAX_PACK_ENTRIES = 10_000
+_MAX_PACK_BYTES = 500 * 1024 * 1024
+_MAX_UPLOAD_BYTES = 500 * 1024 * 1024
+_PACK_CHUNK_SIZE = 65_536
+
+_ARCHIVE_EXTENSIONS = (".zip", ".tar", ".tar.gz", ".tar.bz2", ".tar.xz", ".tgz")
 
 # Matched against lower-case names.
 _SECRET_FILES = (
@@ -104,6 +112,235 @@ class Workspace:
             return Classification(Risk.RISKY, f"It changes the existing '{path}'.")
         return Classification(Risk.RISKY, f"It creates '{path}'.")
 
+    def classify_upload(self, args: Mapping[str, Any]) -> Classification:
+        """Classify uploading a workspace file or directory to a Consortium server."""
+        path = self._locate(args["path"])
+        if isinstance(path, Classification):
+            return path
+        if any(part.lower() == ".git" for part in path.relative_to(self.root).parts):
+            return Classification(Risk.FORBIDDEN, "Files in '.git' cannot be uploaded.")
+        server = args.get("server")
+        destination = f" to server {server!r}" if isinstance(server, str) else ""
+        if path.is_dir():
+            return Classification(
+                Risk.RISKY,
+                f"It packs and uploads the directory '{path}'{destination}.",
+            )
+        notes: list[str] = []
+        if _may_hold_secrets(path):
+            notes.append(f"'{path.name}' may hold secrets.")
+        if args.get("is_directory") or path.name.lower().endswith(_ARCHIVE_EXTENSIONS):
+            notes.append("Archive contents are not inspected for secrets.")
+        suffix = f" {' '.join(notes)}" if notes else ""
+        return Classification(Risk.RISKY, f"It uploads '{path}'{destination}.{suffix}")
+
+    def open_for_upload(self, path: str) -> IO[bytes]:
+        """Re-verify a workspace file and open it for binary upload without following links."""
+        check = self.classify_upload({"path": path})
+        if check.risk is Risk.FORBIDDEN:
+            raise ToolException(check.reason)
+        target = self.resolve(path)
+        if not target.exists():
+            raise ToolException(f"'{path}' does not exist.")
+        if target.is_symlink():
+            raise ToolException(f"'{path}' is a symbolic link.")
+        # Reject pipes/devices before opening so open() cannot block on a FIFO.
+        if not target.is_file():
+            raise ToolException(f"'{path}' is not a regular file.")
+        handle = self._open_regular_file(target=target, display_path=path)
+        try:
+            fstat = os.fstat(handle.fileno())
+            if fstat.st_size > _MAX_UPLOAD_BYTES:
+                raise ToolException(
+                    f"'{path}' exceeds the {_MAX_UPLOAD_BYTES} byte upload limit."
+                )
+        except BaseException:
+            handle.close()
+            raise
+        return handle
+
+    def _open_regular_file(
+        self,
+        target: Path,
+        display_path: str,
+        *,
+        expected_stat: os.stat_result | None = None,
+    ) -> IO[bytes]:
+        extra_flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        if extra_flags:
+
+            def _opener(file_path: str, flags: int) -> int:
+                return os.open(file_path, flags | extra_flags)
+
+            handle: IO[bytes] = open(target, "rb", opener=_opener)
+        else:
+            handle = target.open("rb")
+        try:
+            fstat = os.fstat(handle.fileno())
+            if not S_ISREG(fstat.st_mode):
+                raise ToolException(f"'{display_path}' is not a regular file.")
+            if expected_stat is not None:
+                if not os.path.samestat(fstat, expected_stat):
+                    raise ToolException(f"'{display_path}' changed while packing.")
+            elif not os.path.samestat(fstat, target.stat()):
+                raise ToolException(f"'{display_path}' changed while opening.")
+            if self._is_protected_stat(fstat):
+                raise ToolException(
+                    f"'{display_path}' is part of the harness's own settings."
+                )
+        except BaseException:
+            handle.close()
+            raise
+        return handle
+
+    def pack_directory(
+        self,
+        directory: str,
+        archive_path: Path,
+        *,
+        cancel: threading.Event | None = None,
+    ) -> list[str]:
+        """Pack a workspace directory into a ZIP archive safely and return skipped paths.
+
+        Skips `.git` directories and files, symlinks, Windows junctions, protected paths,
+        multi-hardlink files, and non-regular files. Refuses if any file inside matches
+        the secret-file patterns, or if a subfolder cannot be read, or if limits are
+        exceeded.
+        """
+        check = self.classify_upload({"path": directory})
+        if check.risk is Risk.FORBIDDEN:
+            raise ToolException(check.reason)
+        base = self.resolve(directory)
+        if not base.is_dir():
+            raise ToolException(f"'{directory}' is not a folder.")
+        deadline = time.monotonic() + _MAX_WALK_SECONDS
+
+        def _check_limits() -> None:
+            if cancel is not None and cancel.is_set():
+                raise ToolException("Directory packing was cancelled.")
+            if time.monotonic() > deadline:
+                raise ToolException(
+                    "Packing the directory took too long. Choose a smaller folder."
+                )
+
+        def _on_walk_error(exc: OSError) -> None:
+            raise ToolException(f"Cannot read folder while packing: {exc}") from exc
+
+        dir_entries: list[str] = []
+        file_entries: list[tuple[Path, str, os.stat_result]] = []
+        skipped: list[str] = []
+        scanned_bytes = 0
+
+        for folder, subfolders, files in os.walk(
+            base, followlinks=False, onerror=_on_walk_error
+        ):
+            _check_limits()
+            kept_subfolders: list[str] = []
+            for name in sorted(subfolders):
+                _check_limits()
+                sub_path = Path(folder, name)
+                rel = sub_path.relative_to(base).as_posix() + "/"
+                if name.lower() == ".git":
+                    skipped.append(rel)
+                    continue
+                if sub_path.is_symlink() or os.path.isjunction(str(sub_path)):
+                    skipped.append(rel)
+                    continue
+                target = sub_path.resolve()
+                if not target.is_relative_to(self.root) or self._is_protected(target):
+                    skipped.append(rel)
+                    continue
+                kept_subfolders.append(name)
+                dir_entries.append(sub_path.relative_to(base).as_posix())
+                if len(dir_entries) + len(file_entries) > _MAX_PACK_ENTRIES:
+                    raise ToolException(
+                        f"Directory has more than {_MAX_PACK_ENTRIES} entries to pack."
+                    )
+            subfolders[:] = kept_subfolders
+
+            for name in sorted(files):
+                _check_limits()
+                entry = Path(folder, name)
+                rel = entry.relative_to(base).as_posix()
+                if name.lower() == ".git":
+                    skipped.append(rel)
+                    continue
+                if entry.is_symlink():
+                    skipped.append(rel)
+                    continue
+                target = entry.resolve()
+                if (
+                    not target.is_relative_to(self.root)
+                    or self._is_protected(entry)
+                    or self._is_protected(target)
+                ):
+                    skipped.append(rel)
+                    continue
+                if not entry.is_file():
+                    skipped.append(rel)
+                    continue
+                entry_stat = entry.stat()
+                if entry_stat.st_nlink > 1:
+                    skipped.append(rel)
+                    continue
+                if _may_hold_secrets(entry):
+                    ws_rel = entry.relative_to(self.root).as_posix()
+                    raise ToolException(
+                        f"Refusing to bundle potential secret file '{ws_rel}' in a "
+                        "directory upload. Upload it explicitly by path if intended."
+                    )
+                scanned_bytes += entry_stat.st_size
+                if scanned_bytes > _MAX_PACK_BYTES:
+                    raise ToolException(
+                        f"Directory exceeds the {_MAX_PACK_BYTES} byte upload limit."
+                    )
+                file_entries.append((entry, rel, entry_stat))
+                if len(dir_entries) + len(file_entries) > _MAX_PACK_ENTRIES:
+                    raise ToolException(
+                        f"Directory has more than {_MAX_PACK_ENTRIES} entries to pack."
+                    )
+
+        written_bytes = 0
+        try:
+            with zipfile.ZipFile(
+                archive_path,
+                mode="w",
+                compression=zipfile.ZIP_DEFLATED,
+                strict_timestamps=False,
+            ) as archive:
+                # Create directory entries by name without re-statting disk, so a folder
+                # swapped for a file/link after scanning cannot be read as file content.
+                for arcname in dir_entries:
+                    _check_limits()
+                    archive.mkdir(arcname)
+                for file_path, arcname, expected_stat in file_entries:
+                    _check_limits()
+                    with self._open_regular_file(
+                        target=file_path,
+                        display_path=arcname,
+                        expected_stat=expected_stat,
+                    ) as source:
+                        zinfo = zipfile.ZipInfo.from_file(
+                            file_path,
+                            arcname=arcname,
+                            strict_timestamps=False,
+                        )
+                        zinfo.compress_type = zipfile.ZIP_DEFLATED
+                        with archive.open(zinfo, "w") as destination:
+                            while chunk := source.read(_PACK_CHUNK_SIZE):
+                                _check_limits()
+                                written_bytes += len(chunk)
+                                if written_bytes > _MAX_PACK_BYTES:
+                                    raise ToolException(
+                                        f"Directory exceeds the {_MAX_PACK_BYTES} byte "
+                                        "upload limit."
+                                    )
+                                destination.write(chunk)
+        except (ValueError, UnicodeError) as exc:
+            raise ToolException(f"Cannot pack directory into ZIP: {exc}") from exc
+
+        return skipped
+
     def walk(self, directory: str, pattern: str) -> Iterator[tuple[str, Path]]:
         """The entries whose path relative to `directory` matches the pattern, as
         workspace paths with forward slashes, in a stable order."""
@@ -171,12 +408,15 @@ class Workspace:
     def _is_protected(self, path: Path) -> bool:
         if any(path.is_relative_to(protected) for protected in self._protected):
             return True
-        # The same file by another name: a hard link, or other capitals on a file
-        # system that ignores case.
         try:
             found = path.stat()
         except OSError:
             return False
+        return self._is_protected_stat(found)
+
+    def _is_protected_stat(self, found: os.stat_result) -> bool:
+        # The same file by another name: a hard link, or other capitals on a file
+        # system that ignores case.
         others = [entry for entry in self._protected if entry.exists()]
         if S_ISREG(found.st_mode) and found.st_nlink > 1:
             others += [file for entry in others for file in entry.rglob("*")]

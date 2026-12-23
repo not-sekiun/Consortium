@@ -778,6 +778,7 @@ def test_slash_commands_complete_with_their_descriptions(tmp_path):
         "/connect",
         "/disconnect",
         "/clear",
+        "/jobs",
         "/permissions",
         "/exit",
     }
@@ -1820,3 +1821,293 @@ async def test_second_ctrl_c_during_flush_still_resets_turn_state(tmp_path):
         assert not ui._terminal_app.is_busy
         pipe_input.send_text("/exit\r")
         await asyncio.wait_for(running, 10)
+
+
+async def test_ui_closes_engine_and_still_closes_servers_if_engine_close_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closed = 0
+
+    class _ClosingEngine(_Engine):
+        async def close(self) -> None:
+            nonlocal closed
+            closed += 1
+
+    ui = _ui(_config(tmp_path, _LLM), engine_factory=_ClosingEngine)
+    await _type(ui, "/exit")
+    assert closed == 1
+
+    # Even if engine.close() raises, servers.close() still runs on teardown.
+    class _FailingCloseEngine(_Engine):
+        async def close(self) -> None:
+            raise RuntimeError("engine close boom")
+
+    servers_closed = False
+    ui2 = _ui(_config(tmp_path, _LLM), engine_factory=_FailingCloseEngine)
+    orig_servers_close = Servers.close
+
+    async def _track_servers_close(self: Servers) -> list[str]:
+        nonlocal servers_closed
+        servers_closed = True
+        return await orig_servers_close(self)
+
+    monkeypatch.setattr(Servers, "close", _track_servers_close)
+    with pytest.raises(RuntimeError, match="engine close boom"):
+        await _type(ui2, "/exit")
+    assert servers_closed is True
+
+
+def _shell_py(folder: Path, name: str, code: str) -> str:
+    import os
+    import sys
+
+    script = folder / f"{name}.py"
+    script.write_text(code, encoding="utf-8")
+    prefix = "& " if os.name == "nt" else ""
+    return f'{prefix}"{sys.executable}" "{script}"'
+
+
+async def test_jobs_command_lists_inspects_stops_clears_and_updates_status_bar(
+    tmp_path: Path,
+) -> None:
+    from prompt_toolkit.formatted_text import fragment_list_to_text
+
+    from consortium.harness.tools.shell_tool import ShellJobManager, _find_shell
+
+    _, shell = _find_shell()
+    jobs = ShellJobManager()
+
+    class _JobsEngine(_Engine):
+        @property
+        def shell_jobs(self) -> ShellJobManager:
+            return jobs
+
+        async def close(self) -> None:
+            await jobs.close()
+
+    ui = _ui(_config(tmp_path, _LLM), engine_factory=_JobsEngine)
+
+    long_cmd = _shell_py(
+        tmp_path,
+        "long_job",
+        "import time; print('alive', flush=True); time.sleep(60)\n",
+    )
+    fast_cmd = _shell_py(
+        tmp_path, "fast_job", "print('done\\x1b[31mred\\x1b[0m', flush=True)\n"
+    )
+    job1 = await jobs.start(command=long_cmd, root=tmp_path, shell=shell)
+    job2 = await jobs.start(command=fast_cmd, root=tmp_path, shell=shell)
+    await jobs.get_output(job2["job_id"], wait_seconds=10.0)
+    for _ in range(80):
+        out = await jobs.get_output(job1["job_id"])
+        if "alive" in out["output"]:
+            break
+        await asyncio.sleep(0.05)
+
+    try:
+        shown = await _type(
+            ui,
+            "/jobs",
+            f"/jobs output {job2['job_id']}",
+            f"/jobs stop {job1['job_id']}",
+            "/jobs clear",
+            "/jobs",
+            "/exit",
+        )
+        assert "1 job running" not in fragment_list_to_text(ui._status_bar())
+    finally:
+        await jobs.close()
+
+    # Status bar showed 1 job running initially, then transitioned to done, then cleared.
+    assert "1 job running" in shown
+    assert "2 jobs done" in shown
+    assert job1["job_id"] in shown
+    assert job2["job_id"] in shown
+    # ANSI escapes in job output are escaped safely, never emitted raw.
+    assert "done\\x1b[31mred\\x1b[0m" in shown
+    assert "\x1b[31mred" not in shown
+    assert "Cleared 2 finished background jobs." in shown
+    assert "No background jobs." in shown
+
+
+async def test_jobs_command_stop_all_and_manage_interactive(tmp_path: Path) -> None:
+    from consortium.harness.tools.shell_tool import ShellJobManager, _find_shell
+
+    _, shell = _find_shell()
+    jobs = ShellJobManager()
+
+    class _JobsEngine(_Engine):
+        @property
+        def shell_jobs(self) -> ShellJobManager:
+            return jobs
+
+        async def close(self) -> None:
+            await jobs.close()
+
+    ui = _ui(_config(tmp_path, _LLM), engine_factory=_JobsEngine)
+    cmd = _shell_py(
+        tmp_path, "sleep_job", "import time; print('hi', flush=True); time.sleep(60)\n"
+    )
+    j1 = await jobs.start(command=cmd, root=tmp_path, shell=shell)
+    j2 = await jobs.start(command=cmd, root=tmp_path, shell=shell)
+
+    try:
+        shown = await _type(
+            ui,
+            "/jobs manage",
+            f"o {j1['job_id']}",
+            "s all",
+            "c",
+            "q",
+            "/exit",
+        )
+    finally:
+        await jobs.close()
+
+    assert "2 jobs running" in shown
+    assert f"Stopped 2 background jobs: {j1['job_id']}, {j2['job_id']}." in shown
+    assert "Cleared 2 finished background jobs." in shown
+
+
+async def test_jobs_command_completions_and_unavailable_states(tmp_path: Path) -> None:
+    from consortium.harness.tools.shell_tool import ShellJobManager, _find_shell
+
+    # Engine without shell_jobs (no workspace configured).
+    ui_no_ws = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
+    shown_no_ws = await _type(ui_no_ws, "/jobs", "/exit")
+    assert "no workspace is configured" in shown_no_ws
+
+    # Completions for /jobs subcommands and job ids.
+    _, shell = _find_shell()
+    jobs = ShellJobManager()
+
+    class _JobsEngine(_Engine):
+        @property
+        def shell_jobs(self) -> ShellJobManager:
+            return jobs
+
+    ui = _ui(_config(tmp_path, _LLM), engine_factory=_JobsEngine)
+    ui._engine = _JobsEngine(tmp_path / "harness.yaml")
+    cmd = _shell_py(tmp_path, "comp_job", "import time; time.sleep(60)\n")
+    j1 = await jobs.start(command=cmd, root=tmp_path, shell=shell)
+    try:
+        assert set(_completions(ui, "/jobs ")) == {
+            "list",
+            "output",
+            "stop",
+            "clear",
+            "manage",
+        }
+        assert set(_completions(ui, "/jobs stop ")) == {"all", j1["job_id"]}
+        assert set(_completions(ui, "/jobs output ")) == {j1["job_id"]}
+    finally:
+        await jobs.close()
+
+
+async def test_jobs_manage_rejects_extra_args_and_handles_narrow_and_dumb_terminals(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from prompt_toolkit.formatted_text import fragment_list_to_text
+
+    from consortium.harness.tools.shell_tool import ShellJobManager, _find_shell
+    from consortium.harness.ui.jobs_view import handle_jobs_command
+    from consortium.harness.ui.terminal import ASCII_SYMBOLS
+
+    _, shell = _find_shell()
+    jobs = ShellJobManager()
+    fast_cmd = _shell_py(
+        tmp_path,
+        "unicode_job",
+        "print('hello\\u2028world\\r日本語テスト' + 'x' * 50, flush=True)\n",
+    )
+    j1 = await jobs.start(command=fast_cmd, root=tmp_path, shell=shell)
+    await jobs.get_output(j1["job_id"], wait_seconds=10.0)
+
+    try:
+        # M5 regression: interactive `clear job-1` must error and NOT clear finished jobs.
+        emitted: list[str] = []
+        errors: list[str] = []
+        answers = iter(["clear job-1", "refresh extra", "quit extra", "q"])
+
+        async def _fake_ask(message: str, **kwargs: Any) -> str:
+            return next(answers)
+
+        await handle_jobs_command(
+            "manage",
+            manager=jobs,
+            symbols=ASCII_SYMBOLS,
+            columns=lambda: 80,
+            emit=lambda frags: emitted.append(fragment_list_to_text(frags)),
+            error=errors.append,
+            ask=_fake_ask,
+            notify_state_changed=lambda: None,
+        )
+        assert len(errors) == 3
+        assert any("takes no arguments" in e for e in errors)
+        # Job must still exist because `clear job-1` was rejected!
+        assert [j["job_id"] for j in jobs.list_jobs()] == [j1["job_id"]]
+
+        # L3 + splitlines regression: render at 20, 40, 80, 120 columns cleanly and
+        # keep U+2028 / CR escaped inline instead of splitting fake lines.
+        from prompt_toolkit.utils import get_cwidth
+
+        for width in (20, 40, 80, 120):
+            list_lines: list[str] = []
+            await handle_jobs_command(
+                "list",
+                manager=jobs,
+                symbols=ASCII_SYMBOLS,
+                columns=lambda w=width: w,
+                emit=lambda frags, target=list_lines: target.append(
+                    fragment_list_to_text(frags)
+                ),
+                error=errors.append,
+                ask=_fake_ask,
+                notify_state_changed=lambda: None,
+            )
+            # Every job row line stays within the terminal cell width (excluding the hint line).
+            for line in list_lines[:-1]:
+                assert get_cwidth(line) <= width
+
+            lines: list[str] = []
+            await handle_jobs_command(
+                f"output {j1['job_id']}",
+                manager=jobs,
+                symbols=ASCII_SYMBOLS,
+                columns=lambda w=width: w,
+                emit=lambda frags, target=lines: target.append(
+                    fragment_list_to_text(frags)
+                ),
+                error=errors.append,
+                ask=_fake_ask,
+                notify_state_changed=lambda: None,
+            )
+            combined = "\n".join(lines)
+            assert "\\u2028" in combined
+            assert "\\r" in combined
+            assert "\u2028" not in combined
+
+        # TERM=dumb regression: /jobs and /jobs manage work cleanly on dumb terminals.
+        monkeypatch.setenv("TERM", "dumb")
+
+        class _DumbJobsEngine(_Engine):
+            @property
+            def shell_jobs(self) -> ShellJobManager:
+                return jobs
+
+            async def close(self) -> None:
+                await jobs.close()
+
+        ui_dumb = _ui(_config(tmp_path, _LLM), engine_factory=_DumbJobsEngine)
+        dumb_inputs = iter(["/jobs\n", "/jobs manage\n", "c\n", "q\n", "/exit\n", ""])
+        monkeypatch.setattr("sys.stdin.readline", lambda: next(dumb_inputs, ""))
+        dumb_out = io.StringIO()
+        with create_app_session(output=PlainTextOutput(dumb_out)):
+            await asyncio.wait_for(ui_dumb.run(), 10)
+        text = dumb_out.getvalue()
+        assert j1["job_id"] in text
+        assert "Cleared 1 finished background job." in text
+    finally:
+        await jobs.close()
