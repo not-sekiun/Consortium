@@ -1521,7 +1521,7 @@ async def test_rest_api_rejects_path_traversal_segments_and_accepts_uuid_objects
     async with running_server(fake=fake) as server:
         async with RestAPI(
             username=server.username,
-            password=server.password,
+            password=server.password.get_secret_value(),
             remote_host=server.remote_host,
             remote_port=server.remote_port,
         ) as api:

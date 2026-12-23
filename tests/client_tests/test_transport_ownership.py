@@ -1,7 +1,6 @@
 import asyncio
 
 import pytest
-from pydantic import SecretStr
 
 from consortium.api._lifecycle import complete_cleanup
 from consortium.api.exceptions import (
@@ -39,7 +38,7 @@ pytestmark = pytest.mark.anyio
 def _rest_api() -> RestAPI:
     return RestAPI(
         username="operator",
-        password=SecretStr("operator-password"),
+        password="operator-password",
         remote_host="localhost",
         remote_port=9999,
     )

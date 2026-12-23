@@ -15,7 +15,6 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 
 import aiohttp
 from loguru import logger
-from pydantic import SecretStr
 
 from consortium.api.rest import RestAPI
 
@@ -38,7 +37,7 @@ async def round_trip() -> None:
 
     api = RestAPI(
         username="alice",
-        password=SecretStr("secret"),
+        password="secret",
         remote_host="127.0.0.1",
         remote_port=9999,
     )

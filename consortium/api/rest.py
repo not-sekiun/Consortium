@@ -138,12 +138,12 @@ class RestAPI:
     def __init__(
         self,
         username: str,
-        password: SecretStr,
+        password: str,
         remote_host: str,
         remote_port: int,
     ):
         self.username = username
-        self.password = password
+        self.password = SecretStr(password)
         self.remote_host = remote_host
         self.remote_port = remote_port
 
@@ -1168,7 +1168,7 @@ class RestAPI:
     async def create_user_account(
         self,
         username: str,
-        password: SecretStr,
+        password: str,
         role_id: str,
     ) -> UserAccountModel:
         """Create a user account that can log in with the given credentials and role.
@@ -1201,7 +1201,7 @@ class RestAPI:
             UserAccountModel,
             json={
                 "username": username,
-                "password": password.get_secret_value(),
+                "password": password,
                 "role_id": role_id,
             },
         )
@@ -1209,8 +1209,8 @@ class RestAPI:
     async def update_own_user_account(
         self,
         username: str | None = None,
-        old_password: SecretStr | None = None,
-        new_password: SecretStr | None = None,
+        old_password: str | None = None,
+        new_password: str | None = None,
     ) -> UserAccountModel:
         """Update the username or password of the account the current session uses.
 
@@ -1251,8 +1251,8 @@ class RestAPI:
             payload["username"] = username
         if old_password is not None and new_password is not None:
             payload["password"] = {
-                "old_password": old_password.get_secret_value(),
-                "new_password": new_password.get_secret_value(),
+                "old_password": old_password,
+                "new_password": new_password,
             }
         return await self._request_model(
             "PATCH", "/user-accounts/me", UserAccountModel, json=payload
@@ -1262,7 +1262,7 @@ class RestAPI:
         self,
         user_account_id: str,
         username: str | None = None,
-        password: SecretStr | None = None,
+        password: str | None = None,
         role_id: str | None = None,
     ) -> UserAccountModel:
         """Update the specified user account's username, password or role.
@@ -1298,7 +1298,7 @@ class RestAPI:
         if username is not None:
             payload["username"] = username
         if password is not None:
-            payload["password"] = password.get_secret_value()
+            payload["password"] = password
         if role_id is not None:
             payload["role_id"] = role_id
         return await self._request_model(

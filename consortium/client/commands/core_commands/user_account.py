@@ -233,6 +233,11 @@ class UserAccountCommand(BaseConnectedCommand):
         if completion_store is not None:
             completion_store.invalidate(Autocomplete.USER_ACCOUNT_ID)
 
+    # Passwords stay masked in the parsed arguments until the API call that sends them.
+    @staticmethod
+    def _reveal_password(password: SecretStr | None) -> str | None:
+        return None if password is None else password.get_secret_value()
+
     @staticmethod
     def _sync_session_credentials(
         context: ConnectedContext,
@@ -336,7 +341,7 @@ class UserAccountCommand(BaseConnectedCommand):
             return ContinueSignal()
         account = await rest_api.create_user_account(
             username=parsed_args.username,
-            password=parsed_args.password,
+            password=parsed_args.password.get_secret_value(),
             role_id=role_id,
         )
         cls._invalidate_user_accounts_completion(context)
@@ -397,8 +402,10 @@ class UserAccountCommand(BaseConnectedCommand):
             try:
                 updated_account = await rest_api.update_own_user_account(
                     username=parsed_args.username,
-                    old_password=parsed_args.old_password,
-                    new_password=parsed_args.password,
+                    old_password=cls._reveal_password(
+                        password=parsed_args.old_password
+                    ),
+                    new_password=cls._reveal_password(password=parsed_args.password),
                 )
             except RestAPIConnectionError:
                 if parsed_args.password is not None:
@@ -419,7 +426,7 @@ class UserAccountCommand(BaseConnectedCommand):
                 updated_account = await rest_api.update_user_account_by_user_account_id(
                     user_account_id=parsed_args.user_account_id,
                     username=parsed_args.username,
-                    password=parsed_args.password,
+                    password=cls._reveal_password(password=parsed_args.password),
                     role_id=role_id,
                 )
             except RestAPIConnectionError:

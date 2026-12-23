@@ -39,7 +39,7 @@ class ClientSession:
         )
         self.rest_api = RestAPI(
             username=self.username,
-            password=self.password,
+            password=self.password.get_secret_value(),
             remote_host=self.remote_host,
             remote_port=self.remote_port,
         )

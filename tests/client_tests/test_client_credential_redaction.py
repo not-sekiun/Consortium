@@ -77,7 +77,7 @@ def test_stored_passwords_are_masked(password):
     )
     rest_api = RestAPI(
         username="alice",
-        password=config.password,
+        password=secret,
         remote_host="localhost",
         remote_port=9999,
     )
@@ -183,9 +183,7 @@ async def test_validation_error_inputs_are_not_logged(
     response.json.return_value = body
 
     with pytest.raises(RestAPIOperationError) as exc_info:
-        await api.update_own_user_account(
-            old_password=SecretStr("old"), new_password=SecretStr("new")
-        )
+        await api.update_own_user_account(old_password="old", new_password="new")
 
     assert exc_info.value.detail == (
         detail if structured_error else {"response_body": body}

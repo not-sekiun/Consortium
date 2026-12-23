@@ -21,8 +21,8 @@ interactive client and the agentic harness.
 
 `RestAPI` authenticates with `/api/login`, manages the `aiohttp.ClientSession` and Bearer
 token, and validates every response against the Pydantic wire models in
-`consortium.api.models`. Passwords are accepted as Pydantic `SecretStr` values so they are
-never exposed in `repr()`.
+`consortium.api.models`. Pass passwords as plain strings. The client masks the one it logs
+in with, so its `repr()` never shows it.
 
 Use `RestAPI` as an async context manager to automatically log in on entry and disconnect
 (log out and close the underlying HTTP session) on exit, even if an error is raised inside
@@ -31,15 +31,13 @@ the block:
 ```python
 import asyncio
 
-from pydantic import SecretStr
-
 from consortium.api.rest import RestAPI
 
 
 async def main() -> None:
     async with RestAPI(
         username="admin",
-        password=SecretStr("admin"),
+        password="admin",
         remote_host="127.0.0.1",
         remote_port=9999,
     ) as rest_api:
@@ -108,8 +106,6 @@ automatically (and can still be passed explicitly to override them):
 ```python
 import asyncio
 
-from pydantic import SecretStr
-
 from consortium.api.events import WebsocketsEventsAPI
 from consortium.api.models.enums import EventType
 from consortium.api.models.event_models import EventMessageModel
@@ -124,7 +120,7 @@ async def main() -> None:
     async with (
         RestAPI(
             username="admin",
-            password=SecretStr("admin"),
+            password="admin",
             remote_host="127.0.0.1",
             remote_port=9999,
         ) as rest_api,
@@ -153,8 +149,6 @@ and supply a connected `RestAPI` later when calling `connect(rest_api=...)`:
 ```python
 import asyncio
 
-from pydantic import SecretStr
-
 from consortium.api.events import WebsocketsEventsAPI
 from consortium.api.models.enums import EventType
 from consortium.api.models.event_models import EventMessageModel
@@ -168,7 +162,7 @@ async def on_agent_registered(event: EventMessageModel) -> None:
 async def main() -> None:
     rest_api = RestAPI(
         username="admin",
-        password=SecretStr("admin"),
+        password="admin",
         remote_host="127.0.0.1",
         remote_port=9999,
     )
