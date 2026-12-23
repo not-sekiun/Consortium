@@ -634,26 +634,46 @@ class TasksDatabase(BaseDatabase):
 
     async def delete_task_by_task_id(self, task_id: uuid.UUID) -> TaskDeletionResult:
         async with self._session(action="delete the task") as session:
-            deleted_row = (
-                await session.scalars(
-                    delete(TaskDBModel)
-                    .where(
-                        TaskDBModel.task_id == task_id,
-                        TaskDBModel.state.in_(_TERMINAL_TASK_STATES),
+            # Under PostgreSQL READ COMMITTED the conditional delete and the diagnostic
+            # read take separate statement snapshots, so a task can finish between them.
+            # Re-read the task fresh and, if it has become terminal, re-issue the delete
+            # once rather than reporting a now-deletable task as undeletable. A terminal
+            # state is final, so a single retry settles it; SQLite serializes writes and
+            # never reaches the retry.
+            for _ in range(2):
+                deleted_row = (
+                    await session.scalars(
+                        delete(TaskDBModel)
+                        .where(
+                            TaskDBModel.task_id == task_id,
+                            TaskDBModel.state.in_(_TERMINAL_TASK_STATES),
+                        )
+                        .returning(TaskDBModel)
                     )
-                    .returning(TaskDBModel)
-                )
-            ).one_or_none()
-            if deleted_row is not None:
-                return TaskDeletionResult(
-                    deleted_task=deleted_row.to_domain_model(),
-                    existing_task=None,
-                )
+                ).one_or_none()
+                if deleted_row is not None:
+                    return TaskDeletionResult(
+                        deleted_task=deleted_row.to_domain_model(),
+                        existing_task=None,
+                    )
 
-            existing_row = await session.get(TaskDBModel, task_id)
+                existing_row = await session.get(
+                    TaskDBModel, task_id, populate_existing=True
+                )
+                if (
+                    existing_row is None
+                    or existing_row.state not in _TERMINAL_TASK_STATES
+                ):
+                    return TaskDeletionResult(
+                        deleted_task=None,
+                        existing_task=(
+                            existing_row.to_domain_model()
+                            if existing_row is not None
+                            else None
+                        ),
+                    )
+
             return TaskDeletionResult(
                 deleted_task=None,
-                existing_task=(
-                    existing_row.to_domain_model() if existing_row is not None else None
-                ),
+                existing_task=existing_row.to_domain_model(),
             )
