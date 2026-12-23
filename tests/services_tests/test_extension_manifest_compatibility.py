@@ -25,7 +25,6 @@ from consortium.server.services.extensions.kinds.listener_profile_kind import (
     ListenerProfileKind,
 )
 from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
-from tests.services_tests.conftest import make_app_service
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
 
 _EXTENSION_CASES = [
@@ -91,9 +90,7 @@ def _make_loader(kind_class, tmp_path):
     release_service = MagicMock()
     release_service.release.version = "0.1.0"
     if kind_class is PluginKind:
-        kind = PluginKind(
-            app_service=make_app_service(),
-        )
+        kind = PluginKind()
     elif kind_class is EventHookKind:
         kind = EventHookKind(events_service=MagicMock())
     else:
@@ -155,7 +152,7 @@ def test_loader_rejects_conflicting_and_invalid_manifest(extension_case, tmp_pat
     ):
         (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
         with pytest.raises(schema_error):
-            loader.get_extension_from_directory(directory=tmp_path)
+            loader.discover_extension(directory=tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -172,7 +169,7 @@ def test_valid_extension_loads(tmp_path, monkeypatch, category, kind_class, mock
     monkeypatch.syspath_prepend(str(tmp_path))
     loader = _make_loader(kind_class=kind_class, tmp_path=tmp_path)
 
-    extension = loader.get_extension_from_directory(directory=extension_dir)
+    extension = loader.discover_extension(directory=extension_dir)
 
     assert extension is not None
     assert extension.label == f"consortium.tests.services.{mock_name}"

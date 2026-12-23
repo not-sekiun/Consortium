@@ -33,7 +33,6 @@ from consortium.server.services.extensions.kinds.listener_profile_kind import (
     ListenerProfileKind,
 )
 from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
-from tests.services_tests.conftest import make_app_service
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
 
 _HERE = pathlib.Path(__file__).parent
@@ -53,9 +52,7 @@ def mock_release_service():
 @pytest.fixture(scope="module")
 def plugin_loader(mock_release_service):
     return ExtensionLoaderService(
-        kind=PluginKind(
-            app_service=make_app_service(),
-        ),
+        kind=PluginKind(),
         release_service=mock_release_service,
         paths_service=make_mock_paths_service(consortium_root=_CONSORTIUM_ROOT),
         get_extension_services=MagicMock(),
@@ -76,22 +73,18 @@ def event_hook_loader(mock_release_service):
 
 
 def test_valid_plugin_loads(plugin_loader):
-    plugin = plugin_loader.get_extension_from_directory(
-        _MOCK_PLUGINS / "mock_plugin_valid"
-    )
+    plugin = plugin_loader.discover_extension(_MOCK_PLUGINS / "mock_plugin_valid")
     assert plugin is not None
     assert plugin.label == "consortium.tests.services.mock_plugin_valid"
 
 
 def test_disabled_plugin_returns_none(plugin_loader):
-    result = plugin_loader.get_extension_from_directory(
-        _MOCK_PLUGINS / "mock_plugin_disabled"
-    )
+    result = plugin_loader.discover_extension(_MOCK_PLUGINS / "mock_plugin_disabled")
     assert result is None
 
 
 def test_disabled_plugin_with_ignore_flag_loads(plugin_loader):
-    result = plugin_loader.get_extension_from_directory(
+    result = plugin_loader.discover_extension(
         _MOCK_PLUGINS / "mock_plugin_disabled",
         ignore_enabled_extension_flag=True,
     )
@@ -116,17 +109,27 @@ def test_disabled_plugin_with_ignore_flag_loads(plugin_loader):
         ("mock_plugin_bad_interface", ExtensionInterfaceError),
         ("mock_plugin_bad_version", IncompatibleExtensionFrameworkVersionError),
         ("mock_plugin_import_error", InternalExtensionError),
-        ("mock_plugin_init_error", InternalExtensionError),
     ],
 )
 def test_a_broken_plugin_is_refused_with_its_error(plugin_loader, mock_plugin, error):
     with pytest.raises(error):
-        plugin_loader.get_extension_from_directory(_MOCK_PLUGINS / mock_plugin)
+        plugin_loader.discover_extension(_MOCK_PLUGINS / mock_plugin)
+
+
+def test_an_extensions_init_runs_when_it_is_created_not_when_it_is_discovered(
+    plugin_loader,
+):
+    discovered = plugin_loader.discover_extension(
+        _MOCK_PLUGINS / "mock_plugin_init_error"
+    )
+
+    with pytest.raises(InternalExtensionError):
+        plugin_loader.create_extension(discovered)
 
 
 def test_missing_manifest_raises(plugin_loader, tmp_path):
     with pytest.raises(ExtensionManifestFileNotFoundError):
-        plugin_loader.get_extension_from_directory(tmp_path)
+        plugin_loader.discover_extension(tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -147,14 +150,14 @@ def test_non_identifier_entry_point_rejected(plugin_loader, tmp_path, entry_poin
         encoding="utf-8",
     )
     with pytest.raises(InvalidExtensionManifestFileSchemaError):
-        plugin_loader.get_extension_from_directory(directory=tmp_path)
+        plugin_loader.discover_extension(directory=tmp_path)
 
 
 # --- Event hook loader ---
 
 
 def test_valid_event_hook_loads(event_hook_loader):
-    event_hook = event_hook_loader.get_extension_from_directory(
+    event_hook = event_hook_loader.discover_extension(
         _MOCK_EVENT_HOOKS / "mock_event_hook_valid"
     )
     assert event_hook is not None
@@ -162,7 +165,7 @@ def test_valid_event_hook_loads(event_hook_loader):
 
 
 def test_disabled_event_hook_returns_none(event_hook_loader):
-    result = event_hook_loader.get_extension_from_directory(
+    result = event_hook_loader.discover_extension(
         _MOCK_EVENT_HOOKS / "mock_event_hook_disabled"
     )
     assert result is None
@@ -194,7 +197,7 @@ def test_an_extension_with_an_invalid_label_is_reported_as_such_not_as_internal(
 ):
     loader = request.getfixturevalue(loader_fixture)
     with pytest.raises(InvalidExtensionLabelError):
-        loader.get_extension_from_directory(directory)
+        loader.discover_extension(directory)
 
 
 # --- Services are bound before construction ---
@@ -232,7 +235,7 @@ def test_a_c2_type_can_use_its_services_in_init(
         get_extension_services=lambda extension_label: extension_services,
     )
 
-    profile = loader.get_extension_from_directory(directory)
+    profile = loader.create_extension(loader.discover_extension(directory))
 
     assert getattr(profile, type_attribute).services_at_init is extension_services
 
@@ -244,11 +247,12 @@ def test_a_failure_to_build_an_extensions_services_is_a_loader_error(
         raise RuntimeError("no services")
 
     loader = ExtensionLoaderService(
-        kind=PluginKind(app_service=make_app_service()),
+        kind=PluginKind(),
         release_service=mock_release_service,
         paths_service=make_mock_paths_service(consortium_root=_CONSORTIUM_ROOT),
         get_extension_services=failing_services,
     )
 
+    discovered = loader.discover_extension(_MOCK_PLUGINS / "mock_plugin_valid")
     with pytest.raises(InternalExtensionError):
-        loader.get_extension_from_directory(_MOCK_PLUGINS / "mock_plugin_valid")
+        loader.create_extension(discovered)

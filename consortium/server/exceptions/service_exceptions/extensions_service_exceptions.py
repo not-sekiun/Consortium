@@ -33,6 +33,7 @@ Exception hierarchy:
         - [`ExtensionHasDependentsError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionHasDependentsError]
         - [`ExtensionUnloadInProgressError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionUnloadInProgressError]
         - [`ExtensionStillStartingError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionStillStartingError]
+        - [`ExtensionRequiresServerRestartError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionRequiresServerRestartError]
         - [`ExtensionsServiceShuttingDownError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionsServiceShuttingDownError]
         - [`ExtensionDiscoveryFileSystemError`][consortium.server.exceptions.service_exceptions.extensions_service_exceptions.ExtensionDiscoveryFileSystemError]
 """
@@ -649,6 +650,22 @@ class ExtensionStillStartingError(ExtensionsServiceError):
 
     def __init__(self, extension_str: str, timeout: float | None):
         super().__init__(extension_str=extension_str, timeout=timeout)
+
+
+class ExtensionRequiresServerRestartError(ExtensionsServiceError):
+    """Raised when unloading or reloading is attempted on an extension that registered
+    HTTP routes or mounts and therefore requires a full server restart.
+    """
+
+    code = "EXTENSION_REQUIRES_SERVER_RESTART_ERROR"
+
+    _MESSAGE_TEMPLATE = (
+        "The $EXTENSION_TYPE$ '{label}' registered HTTP routes/mounts. A server restart "
+        "is required to unload or reload it."
+    )
+
+    def __init__(self, label: str):
+        super().__init__(label=label)
 
 
 class ExtensionsServiceShuttingDownError(ExtensionsServiceError):

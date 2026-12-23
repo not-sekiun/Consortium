@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
 import jwt
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, params, status
@@ -6,9 +6,6 @@ from loguru import logger
 from starlette.types import ASGIApp, Lifespan
 
 from consortium.api.models.enums import UserPermissions
-from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
-    AppNotPreparedError,
-)
 from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
     UserAccessTokenNotFoundError,
 )
@@ -21,31 +18,26 @@ from consortium.server.server_jwt_config import (
 from consortium.server.utils import log_and_propagate_error_on_service_method
 
 if TYPE_CHECKING:
-    from consortium.framework.plugins.base_plugin import BasePlugin
     from consortium.server.services.app_service import AppService
+    from consortium.server.services.authorization_service import AuthorizationService
+    from consortium.server.services.users_service import UsersService
 
 
-class PluginHttpAuth:
-    """Consortium JWT authentication and RBAC helpers for plugin HTTP endpoints.
+class ExtensionHttpAuth:
+    """Consortium JWT authentication and RBAC helpers for extension HTTP endpoints.
 
     Works on both `include_router()` routes and mounted FastAPI sub-applications
-    without requiring plugins to import internal JWT configuration or rely on
+    without requiring extensions to import internal JWT configuration or rely on
     `request.app.state.services`.
     """
 
-    def __init__(self, app_service: AppService, plugin: BasePlugin) -> None:
-        self._app_service = app_service
-        self._plugin = plugin
-
-    def _get_services(self) -> Any:
-        try:
-            parent_app = self._app_service.get_app()
-            services = getattr(parent_app.state, "services", None)
-            if services is not None:
-                return services
-        except AppNotPreparedError:
-            pass
-        return self._plugin.services
+    def __init__(
+        self,
+        users_service: UsersService,
+        authorization_service: AuthorizationService,
+    ) -> None:
+        self._users_service = users_service
+        self._authorization_service = authorization_service
 
     def get_current_user(self, request: Request) -> User:
         """FastAPI dependency that resolves the authenticated Consortium `User`.
@@ -77,8 +69,7 @@ class PluginHttpAuth:
                 algorithms=JSON_WEB_TOKEN_ALGORITHMS,
             )
             access_token = decoded["sub"]
-            services = self._get_services()
-            return services.users_service.get_user_by_access_token(access_token)
+            return self._users_service.get_user_by_access_token(access_token)
         except jwt.PyJWTError, KeyError, UserAccessTokenNotFoundError:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -95,8 +86,7 @@ class PluginHttpAuth:
         Returns:
             `True` if `user`'s role includes `permission`, otherwise `False`.
         """
-        services = self._get_services()
-        return services.authorization_service.has_permission(
+        return self._authorization_service.has_permission(
             role_id=user.role.role_id,
             permission=permission,
         )
@@ -140,37 +130,52 @@ class PluginHttpAuth:
         return Depends(_authorize)
 
 
-class PluginAppService:
-    """A plugin's facade for registering HTTP endpoints on the Consortium server.
+class ExtensionAppService:
+    """An extension's facade for registering HTTP endpoints on the Consortium server.
 
-    Available to a plugin as `self.services.app_service`. Call `include_router()` or `mount()`
-    during `on_setup()`; once startup plugins finish loading, the server freezes HTTP
-    configuration and rejects further registrations.
+    Available to every extension as `self.services.extension_app_service`. Call
+    `include_router()` or `mount()` while the extension loads at server startup: in the
+    `on_setup()` of a plugin or event hook, or the `__init__()` of a listener or agent
+    template. Once the startup extensions finish loading, the server freezes HTTP
+    configuration and rejects further registrations, so objects created while the server
+    runs (listeners, agent generators, agent capabilities) cannot register endpoints.
 
-    Every registration is attributed to the owning plugin. Cross-plugin namespace
-    overlaps are refused, while a single plugin may register nested paths under its own
-    namespace. Routes and mounts are matched in registration order (matching FastAPI
-    and Starlette), so register narrower or protected mounts before broader mounts.
+    Every registration is attributed to the extension's label. Overlaps with another
+    extension's namespace are refused, while a single extension may register nested
+    paths under its own namespace. Requests get HTTP 503 while the extension is not
+    loaded or, for a plugin, not running.
+
+    Routes and mounts are matched in registration order (matching FastAPI and
+    Starlette), so register narrower or protected mounts before broader mounts.
     """
 
-    def __init__(self, plugin: BasePlugin, app_service: AppService) -> None:
-        self._plugin = plugin
+    def __init__(
+        self,
+        extension_label: str,
+        app_service: AppService,
+        users_service: UsersService,
+        authorization_service: AuthorizationService,
+    ) -> None:
+        self._extension_label = extension_label
         self._app_service = app_service
-        self._auth = PluginHttpAuth(app_service=app_service, plugin=plugin)
+        # Built once per extension, so the `auth` dependencies are one stable callable
+        # (FastAPI dedupes them and `dependency_overrides` matches them).
+        self._auth = ExtensionHttpAuth(
+            users_service=users_service,
+            authorization_service=authorization_service,
+        )
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
 
-    # Named by the plugin's class level label, not the plugin itself: the service is
-    # built before the plugin's `__init__` creates the `plugin_id` its str reads.
     def __str__(self) -> str:
-        return f"Plugin App Service ({self._plugin.label})"
+        return f"Extension App Service ({self._extension_label})"
 
     def __repr__(self) -> str:
-        return f"PluginAppService(plugin={self._plugin.label!r})"
+        return f"ExtensionAppService(extension_label={self._extension_label!r})"
 
     @property
-    def auth(self) -> PluginHttpAuth:
+    def auth(self) -> ExtensionHttpAuth:
         """Returns Consortium JWT authentication and RBAC helpers for HTTP routes."""
         return self._auth
 
@@ -193,7 +198,7 @@ class PluginAppService:
 
     @log_and_propagate_error_on_service_method
     def include_router(self, router: APIRouter, *, prefix: str) -> None:
-        """Includes a FastAPI `APIRouter` attributed to this plugin.
+        """Includes a FastAPI `APIRouter` attributed to this extension.
 
         Routes added with `include_router()` always require a logged-in Consortium user
         and are exposed in the server's parent OpenAPI schema (`/openapi.json`,
@@ -201,7 +206,7 @@ class PluginAppService:
         `consortium_mcp`.
 
         Routes and mounts are matched in registration order. Register routers before
-        any broader catch-all mounts under the same plugin namespace.
+        any broader catch-all mounts under the same extension namespace.
 
         Args:
             router: Configured FastAPI `APIRouter` to register.
@@ -212,11 +217,11 @@ class PluginAppService:
             AppNotPreparedError: If the HTTP application has not been prepared yet.
             AppConfigurationFrozenError: If HTTP configuration is already frozen.
             AppInvalidPathError: If `prefix` is invalid or uses a reserved namespace.
-            AppRegistrationConflictError: If `prefix` overlaps another plugin's
+            AppRegistrationConflictError: If `prefix` overlaps another extension's
                 namespace, or if routes or OpenAPI operation IDs conflict.
         """
         self._app_service.include_router(
-            router=router, owner=self._plugin, prefix=prefix
+            router=router, extension_label=self._extension_label, prefix=prefix
         )
 
     @log_and_propagate_error_on_service_method
@@ -228,10 +233,10 @@ class PluginAppService:
         auth: Literal["required", "public", "application"] = "required",
         lifespan: Lifespan | None = None,
     ) -> None:
-        """Mounts an ASGI application attributed to this plugin.
+        """Mounts an ASGI application attributed to this extension.
 
         Mounted applications are isolated from the server's parent OpenAPI schema.
-        A single plugin may register nested mounts under its own namespace, and
+        A single extension may register nested mounts under its own namespace, and
         matching and mount `auth` policies follow registration order — always register
         narrower protected mounts (such as `"/my-plugin/api"`) before broader or
         `"public"` mounts (such as `"/my-plugin"`) so the broader mount does not
@@ -254,9 +259,13 @@ class PluginAppService:
             AppConfigurationFrozenError: If HTTP configuration is already frozen.
             AppInvalidPathError: If `path` is invalid or uses a reserved namespace.
             AppRegistrationConflictError: If `path` duplicates a mount or overlaps
-                another plugin's namespace.
+                another extension's namespace.
             AppServiceError: If `auth` is not a recognized policy value.
         """
         self._app_service.mount(
-            path=path, app=app, owner=self._plugin, auth=auth, lifespan=lifespan
+            path=path,
+            app=app,
+            extension_label=self._extension_label,
+            auth=auth,
+            lifespan=lifespan,
         )

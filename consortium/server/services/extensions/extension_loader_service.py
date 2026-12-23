@@ -5,7 +5,8 @@ import pathlib
 import sys
 import tomllib
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 import packaging.requirements as requirements
 import packaging.version as version
@@ -44,6 +45,34 @@ from consortium.server.utils import format_validation_error
 
 if TYPE_CHECKING:
     from consortium.server.server_services import ExtensionServices
+
+
+# An extension that was imported and validated but not created yet. It is what load
+# ordering and the registry work with until the extension is known to be loading: its
+# `__init__` is the author's code and can act on the server, so it must not run for an
+# extension that is then skipped.
+@dataclass(frozen=True)
+class DiscoveredExtension[EntryT: ExtensionMetadata, LoadedT]:
+    kind: ExtensionKind[EntryT, LoadedT]
+    extension_class: type[EntryT]
+    directory: pathlib.Path
+
+    def __str__(self) -> str:
+        return f"'{self.label}'"
+
+    @property
+    def label(self) -> str:
+        return self.extension_class.label
+
+    @property
+    def version(self) -> version.Version | None:
+        return self.extension_class.version
+
+    # Typed loosely because `ExtensionMetadata` declares `set[str]` but coerces each
+    # entry to a `Requirement` when the class is defined.
+    @property
+    def extension_dependencies(self) -> set[Any]:
+        return self.extension_class.extension_dependencies
 
 
 # Default base service that loads extensions from directories. Expects to
@@ -338,21 +367,23 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
         extension_class: type,
         extension_directory: pathlib.Path,
         extension_symbol: str,
-    ) -> EntryT:
-        # Check for correct inheritance and instantiation of classes.
+    ) -> None:
+        # Check for correct inheritance.
         if not issubclass(extension_class, self._kind.entry_point_type):
             raise ExtensionInterfaceError(
                 extension_directory=str(extension_directory),
                 entry_point_symbol=extension_symbol,
             )
+
+    # Creates a discovered extension, which runs its `__init__`.
+    def create_extension(
+        self, discovered: DiscoveredExtension[EntryT, LoadedT]
+    ) -> LoadedT:
         try:
-            return construct_bound(
-                cls=extension_class,
+            entry = construct_bound(
+                cls=discovered.extension_class,
                 bind=lambda extension: {
-                    "_services": self._kind.bind_services(
-                        entry=extension,
-                        services=self._get_extension_services(extension_class.label),
-                    )
+                    "_services": self._get_extension_services(discovered.label)
                 },
                 arguments={},
             )
@@ -362,15 +393,18 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
             raise exc from None
         except Exception as exc:
             raise InternalExtensionError(
-                extension_directory=str(extension_directory),
+                extension_directory=str(discovered.directory),
                 internal_error_message=str(exc),
             ) from None
+        return self._kind.assemble(entry)
 
-    def get_extension_from_directory(
+    # Imports and validates the extension in a directory without creating it. Returns
+    # `None` if it is disabled.
+    def discover_extension(
         self,
         directory: pathlib.Path,
         ignore_enabled_extension_flag: bool = False,
-    ) -> LoadedT | None:
+    ) -> DiscoveredExtension[EntryT, LoadedT] | None:
         manifest = self._validate_manifest_json_file(
             extension_directory=directory,
             manifest_file_path=self._get_manifest_json_file_path(
@@ -401,12 +435,16 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
         self._validate_extension_framework_version_compatibility(
             extension_class=extension_class,
         )
-        extension_object = self._validate_extension_class(
+        self._validate_extension_class(
             extension_class=extension_class,
             extension_directory=directory,
             extension_symbol=extension_symbol,
         )
-        return self._kind.assemble(extension_object)
+        return DiscoveredExtension(
+            kind=self._kind,
+            extension_class=extension_class,
+            directory=directory,
+        )
 
 
 def read_extension_manifest(
