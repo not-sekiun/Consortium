@@ -86,25 +86,22 @@ class Server:
             generate_unique_id_function=use_route_name_as_operation_id,
         )
         app.state.services = self._services
-        for module in (
-            login_api,
-            logout_api,
-            server_api,
-            users_api,
-            user_accounts_api,
-            roles_api,
-            listener_templates_api,
-            listeners_api,
-            agent_templates_api,
-            agent_generators_api,
-            agents_api,
-            tasks_api,
-            websockets_api,
-            assets_api,
-            artifacts_api,
-            payloads_api,
-        ):
-            app.include_router(module.router)
+        app.include_router(login_api.router)
+        app.include_router(logout_api.router)
+        app.include_router(server_api.router)
+        app.include_router(users_api.router)
+        app.include_router(user_accounts_api.router)
+        app.include_router(roles_api.router)
+        app.include_router(listener_templates_api.router)
+        app.include_router(listeners_api.router)
+        app.include_router(agent_templates_api.router)
+        app.include_router(agent_generators_api.router)
+        app.include_router(agents_api.router)
+        app.include_router(tasks_api.router)
+        app.include_router(websockets_api.router)
+        app.include_router(assets_api.router)
+        app.include_router(artifacts_api.router)
+        app.include_router(payloads_api.router)
         # The last middleware added is the first to see a request.
         app.add_middleware(
             BaseHTTPMiddleware, dispatch=check_if_server_is_shutting_down
