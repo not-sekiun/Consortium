@@ -70,13 +70,21 @@ _RESOLVED_TEMPLATE = {
 _DATA = {
     "asset": [
         {
-            "user_account": {"username": "admin", "role": "admin"},
+            "user_account": {
+                "user_account_id": "0e9d8c7b-6a59-4483-b726-15f4e3d2c1b0",
+                "username": "admin",
+                "role": "admin",
+            },
             "resolved_user_account": {
                 "user_account_id": "0e9d8c7b-6a59-4483-b726-15f4e3d2c1b0"
             },
         },
         {
-            "user_account": {"username": "gone", "role": "operator"},
+            "user_account": {
+                "user_account_id": "0e9d8c7b-6a59-4483-b726-15f4e3d2c1b0",
+                "username": "gone",
+                "role": "operator",
+            },
             "resolved_user_account": None,
         },
     ],
