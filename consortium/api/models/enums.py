@@ -198,7 +198,7 @@ class EventType(StrEnum):
     CRUD operations.
 
     Attributes:
-        START_SERVER: The server is starting.
+        START_SERVER: The server has started and is accepting connections.
         STOP_SERVER: The server is stopping.
         LISTENER_CREATED: A listener instance is created.
         LISTENER_ADDED: A listener is added to the server.

@@ -31,6 +31,9 @@ This means:
 
 - Only extensions loaded at server startup can serve HTTP. A plugin loaded into a running
   server cannot add routes.
+- Add every route to a router before you register it. If a route added later conflicts with
+  another extension's, everything under that router's prefix responds
+  `503 Service Unavailable`.
 - Do not register in `on_started()`: it runs every time the plugin starts, not only once.
 
 ```python
@@ -203,7 +206,8 @@ class Plugin(BasePlugin):
 Some ASGI applications need their lifespan run to work, for example to start a session
 manager. Mounted applications' own lifespans are not run automatically. Pass the lifespan
 explicitly as `lifespan`: the server enters it when HTTP starts, and exits mounts' lifespans
-in reverse order on shutdown. The bundled `consortium_mcp` plugin does this to serve MCP at
+in reverse order on shutdown. If a lifespan raises, the error is logged and only that mount
+stops answering: its requests get `503 Service Unavailable`. The bundled `consortium_mcp` plugin does this to serve MCP at
 `/mcp`:
 
 ```python
@@ -227,6 +231,9 @@ Starting, stopping and restarting such a plugin work as usual. Unloading or relo
 does not: the routes cannot be removed from a running server, so those requests raise
 `ExtensionRequiresServerRestartError`. Restart the server to unload or reload a plugin that
 serves HTTP.
+
+When the server shuts down, requests and WebSockets that are still open, such as a streaming
+response, have 5 seconds to finish and are then cancelled.
 
 ## Other extensions
 

@@ -15,6 +15,7 @@ from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
 from tests.extensions_tests.conftest import reported
+from tests.server_helpers import run_server
 
 pytestmark = pytest.mark.anyio
 
@@ -132,8 +133,7 @@ async def _run_server(
 ):
     """Runs the whole server lifecycle with the persistence plugin as its only extension.
 
-    Serving is replaced by `while_serving`, so the server shuts down once it returns.
-    With `fail_startup`, loading the extensions fails after the plugin is loaded, as
+    The server shuts down once `while_serving` returns. With `fail_startup`, loading the extensions fails after the plugin is loaded, as
     when a later plugin fails to start.
     """
 
@@ -142,17 +142,12 @@ async def _run_server(
         if fail_startup:
             raise RuntimeError("a later extension failed to start")
 
-    async def serve():
-        if while_serving is not None:
-            await while_serving()
-
     monkeypatch.setattr(
         services.extensions_service,
         "load_framework_extensions",
         load_framework_extensions,
     )
-    monkeypatch.setattr(services.app_service, "serve", serve)
-    await server.start_server()
+    await run_server(server, services, while_serving)
 
 
 async def _run_start_handler(services):
