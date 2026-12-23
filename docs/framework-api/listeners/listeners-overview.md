@@ -80,33 +80,12 @@ The entry point class must be named `ListenerTemplate` by convention.
 
 ## Listener lifecycle
 
-A listener shares the same lifecycle state machine as plugins:
-
-```mermaid
-stateDiagram-v2
-    [*] --> INITIALIZED
-    INITIALIZED --> STARTED : on_started() running
-    STARTED --> RUNNING : on_running() running
-    RUNNING --> STOPPING : stop() called
-    STOPPING --> STOPPED : on_stopped() running
-    RUNNING --> COMPLETED : on_running() returned (stop() not called)
-    RUNNING --> CANCELLED : cancel() called
-    RUNNING --> ERRORED : ListenerRuntimeError raised
-```
-
-`self.status.state` holds the current state string. This covers the core runtime loop;
-a couple of transitions are omitted from the diagram for clarity:
-
-- Any state can transition to `FATAL` if an unhandled exception escapes a lifecycle
-  hook.
-- `COMPLETED`, `STOPPED`, `CANCELLED`, `ERRORED`, and `FATAL` are all terminal states
-  that a listener can be restarted from, back to `INITIALIZED` or `STARTED`.
-
-`ERRORED` and `FATAL` are the only states that carry an error; transitions into them
-must supply a `RunnableRuntimeError`, and transitions into any other state must not.
-Valid transitions are enforced by `Status._transition_to_state()` in
-`consortium/framework/_core/runnables/runnable_status.py`; any other transition raises
-an `AssertionError`.
+Listeners follow the [shared runnable lifecycle](../runnable-lifecycle.md).
+See the [state diagram](../runnable-lifecycle.md#state-transitions) for the values
+of `self.status.state` and the listener guides for
+[startup](building-a-listener-profile/listener-startup.md),
+[shutdown](building-a-listener-profile/listener-shutdown.md) and
+[error handling](building-a-listener-profile/listener-error-handling.md).
 
 ## The agent-listener protocol
 

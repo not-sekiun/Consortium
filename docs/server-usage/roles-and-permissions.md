@@ -3,7 +3,7 @@
 Access to the server is governed by **roles**. Every user account is assigned a role (see
 [User Accounts](user-accounts.md)), and each role grants a set of fine grained
 **permissions**, where every permission authorizes a single action against the server's
-REST API or Events WebSockets API.
+REST API or Events WebSocket API.
 
 Roles are stored in the server's SQL database alongside the user accounts. Each role has:
 
@@ -58,6 +58,9 @@ role delete AUDIT
 Roles are given by name or ID. `--permission` on an update replaces all of the role's
 permissions. Changing a role's permissions through the client or the REST API applies to
 every session holding the role from its next request, without logging anyone out.
+Assigning a different role to an account ends that account's sessions through the
+client or REST API. See [Session revocation](user-accounts.md#session-revocation)
+for a comparison with local CLI changes.
 
 A role cannot be deleted while user accounts hold it. Move those accounts to another role
 first. Users logged in without an account whose role is deleted lose every permission.
@@ -69,7 +72,7 @@ first. Users logged in without an account whose role is deleted lose every permi
 ## Permission catalog
 
 The permissions below are the complete set the server recognizes. They are grouped by the
-REST API endpoint (or Events WebSockets API) they authorize.
+REST API endpoint (or Events WebSocket API) they authorize.
 
 ### User account and session management
 
@@ -154,11 +157,11 @@ REST API endpoint (or Events WebSockets API) they authorize.
 task uses `READ_AGENT_TASK_BY_TASK_ID`, including when that task belongs to a
 particular agent; there are no separate permissions for these agent filters.
 
-### Events WebSockets API
+### Events WebSocket API
 
 | Permission             | Grants                                          |
 |------------------------|-------------------------------------------------|
-| `USE_EVENTS_WEBSOCKET` | Connect to and use the Events WebSockets API.   |
+| `USE_EVENTS_WEBSOCKET` | Connect to and use the Events WebSocket API.   |
 
 ### Assets
 

@@ -15,6 +15,9 @@ information on each type of extension, check the following pages:
 - [Plugins Overview](plugins/plugins-overview.md)
 - [Event Hooks Overview](event-hooks/event-hooks-overview.md)
 
+The [runnable lifecycle](runnable-lifecycle.md) describes the states and hooks
+shared by plugins, listeners and agent generators.
+
 !!! tip "Scaffold an extension instead of writing it by hand"
 
     `consortium extension create` (see

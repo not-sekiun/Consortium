@@ -58,7 +58,13 @@ nav = [
             "client-usage/aliases-and-resource-files.md"
         ] },
         { "Harness" = [
-            "harness-usage/harness-usage-overview.md"
+            "harness-usage/harness-usage-overview.md",
+            "harness-usage/configuration.md",
+            "harness-usage/interactive-ui.md",
+            "harness-usage/permissions.md",
+            "harness-usage/audit-log.md",
+            "harness-usage/workspace.md",
+            "harness-usage/server-tools.md"
         ] },
         { "CLI" = [
             "cli-usage/cli-usage-overview.md",
@@ -80,7 +86,7 @@ nav = [
         { "REST API" = [
             "server-api/rest-api/introduction.md"
         ] },
-        { "Events Websockets API" = [
+        { "Events WebSocket API" = [
             "server-api/events-websockets-api/introduction.md",
             "server-api/events-websockets-api/authentication.md",
             "server-api/events-websockets-api/sending-action-commands.md",
@@ -89,6 +95,7 @@ nav = [
     ] },
     { "Framework API" = [
         "framework-api/framework-api-overview.md",
+        "framework-api/runnable-lifecycle.md",
         "framework-api/persisting-extension-data.md",
         { "Listeners" = [
             "framework-api/listeners/listeners-overview.md",

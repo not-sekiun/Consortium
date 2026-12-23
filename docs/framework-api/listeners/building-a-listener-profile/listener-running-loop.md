@@ -42,13 +42,14 @@ class Listener(BaseListener):
 
         self.logger.info("Listening on {}:{}.", local_host, local_port)
         async with server:
-            await self.stop_event.wait()  # block until stop() is called externally
+            await self.stop_event.wait()
 ```
 
-`self.stop_event` is an `asyncio.Event` the framework sets when `stop()` is called;
-awaiting it keeps `on_running()` alive without a busy loop. Store the server on
-`self.environment`, never as a direct instance attribute, so the shutdown hooks can find
-it without risking an `AttributeError`.
+During a normal [shutdown](listener-shutdown.md), the framework sets `self.stop_event`
+after `on_stopped()` succeeds. If the hook refuses the stop, the event stays unset.
+Awaiting this `asyncio.Event` keeps `on_running()` alive without a busy loop.
+Store the server on `self.environment`, never as a direct instance attribute, so the
+shutdown hooks can find it without risking an `AttributeError`.
 
 ## Dispatching to the protocol handlers
 

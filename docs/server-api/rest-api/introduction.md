@@ -1,10 +1,15 @@
-The REST API is automatically documented using [OpenAPI](https://www.openapis.org/). By
-default, the server binds at `http://localhost:9999`.
+The REST API is automatically documented using [OpenAPI](https://www.openapis.org/).
+By default, the server listens on all IPv4 interfaces (`0.0.0.0:9999`). On the server
+host, open the following URLs in a browser.
 
 | URL                           | Description                        |
 |-------------------------------|------------------------------------|
 | `http://localhost:9999/docs`  | Swagger UI: interactive reference. |
 | `http://localhost:9999/redoc` | ReDoc: readable reference.         |
+
+The examples use the default HTTP configuration. If the server uses
+[HTTPS](../../server-usage/server-configuration.md#https), use `https://` throughout
+and a hostname or IP address covered by the certificate.
 
 === "Swagger UI (`/docs`)"
 
@@ -19,8 +24,8 @@ without authentication. Requests from remote clients must pass standard Bearer t
 authentication (unauthenticated remote requests receive `401 Unauthorized`).
 
 !!! note
-    The websocket events API is **not** covered here. See the
-    [Events Websockets API](../events-websockets-api/introduction.md) documentation.
+    The [Events WebSocket API](../events-websockets-api/introduction.md) has a
+    separate reference for connections, subscriptions and messages.
 
 !!! tip "Calling the REST API from Python"
     You can use the typed async [`consortium.api.rest.RestAPI`](../python-client.md)

@@ -103,3 +103,6 @@ not go through a running server:
   a running server are not revoked. See [Managing Accounts](managing-accounts.md).
 - `role` changes are saved to the database immediately, but a running server keeps the role
   permissions it loaded at startup until it restarts. See [Managing Roles](managing-roles.md).
+
+See [Session revocation](../server-usage/user-accounts.md#session-revocation) to compare
+the effect of each change through the CLI, interactive client and REST API.

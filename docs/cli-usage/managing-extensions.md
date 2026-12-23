@@ -140,7 +140,7 @@ is any directory containing a `manifest.json`.
 | `--allow-invalid`| Install even if the manifest fails validation (a valid `"type"` is still required).                                |
 
 When `--source-kind` is omitted, a source starting with `git@` or `ssh://`, or ending in
-`.git`, is cloned with git. An `http://` or `https://` URL ending in `.zip`, `.tar`, `.tgz`,
+`.git`, is cloned with Git. An `http://` or `https://` URL ending in `.zip`, `.tar`, `.tgz`,
 `.tar.gz`, `.tar.bz2` or `.tar.xz` is downloaded and extracted. Anything else is treated as a
 local directory.
 

@@ -2,7 +2,7 @@
 
 `consortium.framework` holds the base classes and helpers for building extensions:
 listeners, agents, plugins and event hooks. For guides, see the [Framework
-API](../../framework-api/listeners/listeners-overview.md) section.
+API](../../framework-api/framework-api-overview.md) section.
 
 | Page | Contents |
 |---|---|
