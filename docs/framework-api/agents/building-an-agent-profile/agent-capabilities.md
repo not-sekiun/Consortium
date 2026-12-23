@@ -211,7 +211,7 @@ return Failure(task_output_message=header)  # wrap an existing message model
 | `self.task_launch_message`     | `TaskLaunchMessageModel \| None` | Input snapshot captured by the most recent `execute()` before `on_launch()` |
 | `self.agent`                   | `Agent`                          | The agent this execution is running against                            |
 | `self.task`                    | `Task`                      | The task record for this execution, including its identity and task-scoped state       |
-| `self.services`                | `AgentCapabilityServices`        | All framework services, plus `agent_file_manager_service` (`AgentFileManagerService`): this agent's interface for reading assets and creating/registering artifacts |
+| `self.services`                | `AgentCapabilityServices`        | [Shared extension services](../../../reference/services/services-overview.md) plus `agent_file_manager_service` (`AgentFileManagerService`) for this agent |
 
 `SupportedOS` is a `StrEnum` with values `WINDOWS`, `LINUX`, `MACOS`, `ANDROID`, `IOS`,
 and `ANY`. The class attributes `SupportedOS.DESKTOP` and `SupportedOS.MOBILE` are

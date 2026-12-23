@@ -33,7 +33,7 @@ initialising.
 | `self.stop_event`                 | `asyncio.Event`          | Set when `stop()` is called from outside                       |
 | `self.status`                     | `Status`                 | Lifecycle status; `.state` holds the current state string      |
 | `self.logger`                     | `loguru.Logger`          | Listener-scoped logger                                         |
-| `self.services`                   | `ListenerServices`       | All framework services, plus `connected_agents_service` (`ConnectedAgentsService`): this listener's agent lifecycle interface |
+| `self.services`                   | `ListenerServices`       | [Shared extension services](../../../reference/services/services-overview.md) plus `connected_agents_service` (`ConnectedAgentsService`) for this listener |
 | `self.creating_listener_template` | `BaseListenerTemplate`   | Template bound to this instance by `create_listener()`          |
 
 ## ConnectedAgentsService methods
