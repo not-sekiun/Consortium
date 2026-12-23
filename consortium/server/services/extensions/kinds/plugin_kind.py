@@ -1,7 +1,6 @@
 import asyncio
 import uuid
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
 
 from loguru import logger as default_logger
 
@@ -16,44 +15,15 @@ from consortium.framework.plugins.base_plugin import BasePlugin
 from consortium.framework.signal_exceptions import (
     plugins_signal_exceptions as plugins_signal_excs,
 )
-from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
-    AppServiceError,
-)
 from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
     PluginNotFoundError,
-    PluginRequiresServerRestartError,
     PluginSetupError,
     PluginStopTimeoutError,
     PluginTeardownError,
 )
-from consortium.server.services.app_service import AppService
 from consortium.server.services.extensions.kinds.extension_kind import (
     ExtensionKind,
 )
-
-if TYPE_CHECKING:
-    from consortium.server.server_services import ExtensionServices, PluginServices
-
-
-def http_startup_failed(
-    app_service: AppService, plugin: BasePlugin, exc: Exception
-) -> bool:
-    """Returns whether a failure to load or start `plugin` must abort startup.
-
-    It must when the plugin has registered HTTP contributions (a half-configured app
-    would otherwise be served), or when an `AppServiceError` is anywhere in the chain of
-    causes and contexts of `exc`, since that is a failure to register them.
-    """
-    if app_service.has_registered_owner(plugin_id=plugin.plugin_id):
-        return True
-    cause = exc
-    seen = set()
-    while cause is not None and id(cause) not in seen:
-        if isinstance(cause, AppServiceError):
-            return True
-        seen.add(id(cause))
-        cause = cause.__cause__ or cause.__context__
-    return False
 
 
 class PluginKind(ExtensionKind[BasePlugin, BasePlugin]):
@@ -65,24 +35,8 @@ class PluginKind(ExtensionKind[BasePlugin, BasePlugin]):
     # What the registry raises when no extension of this kind has the ID asked for.
     not_found = PluginNotFoundError
 
-    def __init__(
-        self,
-        app_service: AppService,
-    ) -> None:
-        self._app_service = app_service
-
     def get_id(self, loaded: BasePlugin) -> uuid.UUID:
         return loaded.plugin_id
-
-    def bind_services(
-        self, entry: BasePlugin, services: ExtensionServices
-    ) -> PluginServices:
-        # Imported here: the server services import the kinds.
-        from consortium.server.server_services import PluginServices
-
-        return PluginServices.for_plugin(
-            services=services, plugin=entry, app_service=self._app_service
-        )
 
     def assemble(self, entry: BasePlugin) -> BasePlugin:
         return entry
@@ -131,19 +85,11 @@ class PluginKind(ExtensionKind[BasePlugin, BasePlugin]):
                 "Failed to tear down plugin {} after {}.", loaded, reason
             )
 
-    def aborts_startup(self, loaded: BasePlugin, exc: Exception) -> bool:
-        return http_startup_failed(
-            app_service=self._app_service, plugin=loaded, exc=exc
-        )
-
     async def on_unregister(
         self,
         loaded: BasePlugin,
         context: dict,
     ) -> BasePlugin:
-        if self._app_service.has_registered_owner(plugin_id=loaded.plugin_id):
-            raise PluginRequiresServerRestartError(plugin_str=str(loaded))
-
         timeout = context["timeout"]
         force_unload = context["force_unload"]
         logger = context["logger"]

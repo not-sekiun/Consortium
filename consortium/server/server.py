@@ -33,7 +33,7 @@ from consortium.server.server_exception_handlers import (
     register_server_exception_handlers,
 )
 from consortium.server.server_middleware import (
-    check_if_plugin_is_running,
+    check_if_extension_is_serving,
     check_if_remote_host_is_allowed,
     check_if_request_is_authenticated,
     check_if_server_is_shutting_down,
@@ -98,7 +98,7 @@ class Server:
         ):
             app.include_router(module.router)
         for dispatch in (
-            check_if_plugin_is_running,
+            check_if_extension_is_serving,
             check_if_server_is_shutting_down,
             check_if_request_is_authenticated,
             check_if_remote_host_is_allowed,

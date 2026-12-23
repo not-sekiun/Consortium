@@ -1,9 +1,8 @@
 import asyncio
-import uuid
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 import uvicorn
 from fastapi import APIRouter, FastAPI
@@ -28,34 +27,23 @@ from consortium.server.utils import (
     use_route_name_as_operation_id,
 )
 
-if TYPE_CHECKING:
-    from consortium.framework.plugins.base_plugin import BasePlugin
-
 
 @dataclass(frozen=True)
 class _HttpRegistration:
-    owner: BasePlugin
+    extension_label: str
     prefix: str
     router: APIRouter | None = None
     asgi_app: ASGIApp | None = None
     auth: Literal["required", "public", "application"] = "required"
     lifespan: Lifespan | None = None
 
-    @property
-    def owner_id(self) -> str:
-        return str(self.owner.plugin_id)
-
-    @property
-    def owner_name(self) -> str:
-        return f"{self.owner} [{self.owner.label}]"
-
 
 class AppService:
-    """Manages the server's FastAPI application, plugin HTTP registrations, and Uvicorn lifecycle.
+    """Manages the server's FastAPI application, extension HTTP registrations, and Uvicorn lifecycle.
 
-    Plugins normally interact with this service through the plugin-bound
-    `PluginAppService` facade (`self.services.plugin_app_service`). Registrations made via
-    `include_router()` and `mount()` are validated and buffered until `freeze()`
+    Extensions interact with this service through the label-bound
+    `ExtensionAppService` facade (`self.services.extension_app_service`).
+    Registrations made via `include_router()` and `mount()` are validated and buffered until `freeze()`
     attaches them to the FastAPI application in registration order.
     """
 
@@ -90,7 +78,7 @@ class AppService:
         if self._app is None:
             raise AppNotPreparedError(
                 "The HTTP app has not been prepared. Register HTTP contributions "
-                "during plugin startup after the server prepares its app."
+                "during extension startup after the server prepares its app."
             )
         return self._app
 
@@ -126,21 +114,21 @@ class AppService:
             if self._contains_path(prefix=reserved, path=path):
                 raise AppInvalidPathError(
                     f"HTTP namespace {path!r} is reserved for the framework. "
-                    "Choose a plugin-specific namespace."
+                    "Choose an extension-specific namespace."
                 )
         return path
 
     def _validate_namespace(self, registration: _HttpRegistration) -> None:
         for existing in self._registrations:
-            if existing.owner_id != registration.owner_id and (
+            if existing.extension_label != registration.extension_label and (
                 self._contains_path(prefix=existing.prefix, path=registration.prefix)
                 or self._contains_path(prefix=registration.prefix, path=existing.prefix)
             ):
                 raise AppRegistrationConflictError(
                     f"HTTP namespace {registration.prefix!r} for "
-                    f"{registration.owner_name} overlaps {existing.prefix!r} "
-                    f"owned by {existing.owner_name}. "
-                    "Choose separate plugin namespaces."
+                    f"{registration.extension_label!r} overlaps {existing.prefix!r} "
+                    f"owned by {existing.extension_label!r}. "
+                    "Choose separate extension namespaces."
                 )
 
     @staticmethod
@@ -207,7 +195,7 @@ class AppService:
         ]
         for registration in registrations:
             for route in self._routes_for_registration(registration=registration):
-                entries.append((route, registration.owner_name))
+                entries.append((route, registration.extension_label))
         return entries
 
     def _validate_new_registration(
@@ -217,7 +205,7 @@ class AppService:
             app=app, registrations=self._registrations
         )
         new_entries = [
-            (route, registration.owner_name)
+            (route, registration.extension_label)
             for route in self._routes_for_registration(registration=registration)
         ]
         self._validate_routes(registrations=new_entries, existing=existing)
@@ -230,21 +218,22 @@ class AppService:
 
     @log_and_propagate_error_on_service_method
     def include_router(
-        self, router: APIRouter, *, owner: BasePlugin, prefix: str
+        self, router: APIRouter, *, extension_label: str, prefix: str
     ) -> None:
-        """Includes a plugin `APIRouter` on the server's FastAPI application.
+        """Includes an extension's `APIRouter` on the server's FastAPI application.
 
         Routes included here always require Consortium authentication and are exposed
         in the parent OpenAPI schema (`/openapi.json`, `/docs`), affecting schema
         consumers such as `consortium_mcp`.
 
-        Same-plugin nested prefixes are allowed; cross-plugin overlaps are refused.
+        Nested prefixes of one extension are allowed; overlaps between extensions are
+        refused.
         Routes and mounts are matched in registration order, so register specific
-        routers before broader mounts under the same plugin namespace.
+        routers before broader mounts under the same extension namespace.
 
         Args:
             router: The configured FastAPI `APIRouter` to register.
-            owner: The plugin instance registering this router.
+            extension_label: The label of the extension registering this router.
             prefix: Absolute, literal, non-reserved URL prefix for all routes in the
                 router.
 
@@ -256,11 +245,15 @@ class AppService:
         """
         app = self._get_configurable_app()
         prefix = self._normalize_path(path=prefix)
-        registration = _HttpRegistration(owner=owner, prefix=prefix, router=router)
+        registration = _HttpRegistration(
+            extension_label=extension_label, prefix=prefix, router=router
+        )
         self._validate_new_registration(app=app, registration=registration)
         self._validate_namespace(registration=registration)
         self._registrations.append(registration)
-        self._logger.debug("Registered router at {!r} for plugin {}", prefix, owner)
+        self._logger.debug(
+            "Registered router at {!r} for extension {}", prefix, extension_label
+        )
 
     @log_and_propagate_error_on_service_method
     def mount(
@@ -268,14 +261,14 @@ class AppService:
         path: str,
         app: ASGIApp,
         *,
-        owner: BasePlugin,
+        extension_label: str,
         auth: Literal["required", "public", "application"] = "required",
         lifespan: Lifespan | None = None,
     ) -> None:
         """Mounts an ASGI application on the server's FastAPI application.
 
-        Mounted applications are isolated from the parent OpenAPI schema. Same-plugin
-        nested mounts are allowed; cross-plugin overlaps are refused. Because routes
+        Mounted applications are isolated from the parent OpenAPI schema. Nested
+        mounts of one extension are allowed; overlaps between extensions are refused. Because routes
         and mounts are matched in registration order (and mount `auth` policies follow
         that order), register narrower protected mounts before broader or `"public"`
         mounts so the broader mount does not shadow them.
@@ -284,7 +277,7 @@ class AppService:
             path: Absolute, literal, non-reserved mount path.
             app: Native ASGI application (for example `FastAPI`, `Starlette`,
                 `StaticFiles`, or an MCP ASGI app).
-            owner: The plugin instance registering this mount.
+            extension_label: The label of the extension registering this mount.
             auth: Authentication policy for HTTP requests under this mount:
                 `"required"` enforces Consortium JWT auth (default), `"public"` skips
                 Consortium auth, and `"application"` delegates auth to the mounted app.
@@ -304,7 +297,7 @@ class AppService:
         if auth not in ("required", "public", "application"):
             raise AppServiceError(f"Unknown mount auth policy {auth!r} for {path!r}.")
         registration = _HttpRegistration(
-            owner=owner,
+            extension_label=extension_label,
             prefix=path,
             asgi_app=app,
             auth=auth,
@@ -314,39 +307,39 @@ class AppService:
         self._validate_namespace(registration=registration)
         self._registrations.append(registration)
         self._logger.debug(
-            "Registered ASGI app mount at {!r} (auth={!r}) for plugin {}",
+            "Registered ASGI app mount at {!r} (auth={!r}) for extension {}",
             path,
             auth,
-            owner,
+            extension_label,
         )
 
-    def has_registered_owner(self, plugin_id: str | uuid.UUID) -> bool:
-        """Returns whether the given plugin has registered any HTTP routers or mounts.
+    def has_registrations(self, extension_label: str) -> bool:
+        """Returns whether an extension has registered any HTTP routers or mounts.
 
         Args:
-            plugin_id: The plugin's UUID or string UUID.
+            extension_label: The label of the extension.
 
         Returns:
-            `True` if at least one HTTP registration belongs to `plugin_id`.
+            `True` if at least one HTTP registration belongs to `extension_label`.
         """
-        owner_id = str(plugin_id)
         return any(
-            registration.owner_id == owner_id for registration in self._registrations
+            registration.extension_label == extension_label
+            for registration in self._registrations
         )
 
-    def get_owner_for_path(self, path: str) -> BasePlugin | None:
-        """Returns the plugin that owns the registered namespace containing `path`.
+    def get_extension_label_for_path(self, path: str) -> str | None:
+        """Returns the label of the extension that owns the registered namespace containing `path`.
 
         Args:
             path: Request URL path to inspect.
 
         Returns:
-            The owning `BasePlugin`, or `None` if `path` does not fall under any
-            registered plugin namespace.
+            The owning extension's label, or `None` if `path` does not fall under any
+            registered extension namespace.
         """
         for registration in self._registrations:
             if self._contains_path(prefix=registration.prefix, path=path):
-                return registration.owner
+                return registration.extension_label
         return None
 
     def get_mount_auth_policy(
@@ -408,7 +401,7 @@ class AppService:
         return None
 
     def freeze(self) -> None:
-        """Revalidates and attaches all buffered plugin HTTP registrations, then locks configuration.
+        """Revalidates and attaches all buffered extension HTTP registrations, then locks configuration.
 
         Registrations are applied to the FastAPI application in the order they were
         registered, and the cached OpenAPI schema is invalidated. Calling `freeze()`

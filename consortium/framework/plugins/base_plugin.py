@@ -1,7 +1,6 @@
 import pathlib
 import types
 import uuid
-from typing import TYPE_CHECKING
 
 import loguru
 from pydantic import JsonValue
@@ -29,19 +28,12 @@ from consortium.framework.framework_exceptions.plugins_framework_exceptions impo
 )
 from consortium.server.models.logging_models import LoggerType
 
-if TYPE_CHECKING:
-    # Used by the quoted services type argument in the class bases, which ruff does
-    # not read.
-    from consortium.server.server_services import PluginServices  # noqa: F401
-
 
 class _PluginMetadataModel(ExtensionMetadataModel):
     autostart: bool = True
 
 
-class BasePlugin(
-    ExtensionServicesMixin["PluginServices"], ExtensionMetadata, RunnableLifeCycle
-):
+class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, RunnableLifeCycle):
     """Base class for implementing custom server plugins in the Consortium framework.
 
     Plugins run as long-lived background extensions alongside the server, performing

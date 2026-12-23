@@ -50,8 +50,8 @@ async def on_running(self) -> None:
 
 ## Accessing services
 
-`self.services` (`PluginServices`) exposes every framework service as an attribute,
-plus this plugin's `plugin_app_service`. The getters below are synchronous:
+`self.services` (`ExtensionServices`) exposes every framework service as an attribute.
+The getters below are synchronous:
 
 ```python
 agents = self.services.agents_service.get_all_agents()

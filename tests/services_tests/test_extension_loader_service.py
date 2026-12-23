@@ -33,7 +33,6 @@ from consortium.server.services.extensions.kinds.listener_profile_kind import (
     ListenerProfileKind,
 )
 from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
-from tests.services_tests.conftest import make_app_service
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
 
 _HERE = pathlib.Path(__file__).parent
@@ -53,9 +52,7 @@ def mock_release_service():
 @pytest.fixture(scope="module")
 def plugin_loader(mock_release_service):
     return ExtensionLoaderService(
-        kind=PluginKind(
-            app_service=make_app_service(),
-        ),
+        kind=PluginKind(),
         release_service=mock_release_service,
         paths_service=make_mock_paths_service(consortium_root=_CONSORTIUM_ROOT),
         get_extension_services=MagicMock(),
@@ -244,7 +241,7 @@ def test_a_failure_to_build_an_extensions_services_is_a_loader_error(
         raise RuntimeError("no services")
 
     loader = ExtensionLoaderService(
-        kind=PluginKind(app_service=make_app_service()),
+        kind=PluginKind(),
         release_service=mock_release_service,
         paths_service=make_mock_paths_service(consortium_root=_CONSORTIUM_ROOT),
         get_extension_services=failing_services,

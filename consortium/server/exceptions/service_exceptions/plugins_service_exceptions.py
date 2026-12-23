@@ -7,7 +7,6 @@ Exception hierarchy:
         - [`PluginUnloadingError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginUnloadingError]
             - [`PluginStopTimeoutError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginStopTimeoutError]
             - [`PluginTeardownError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginTeardownError]
-            - [`PluginRequiresServerRestartError`][consortium.server.exceptions.service_exceptions.plugins_service_exceptions.PluginRequiresServerRestartError]
 
 `PluginSetupError` is also a `PluginsServiceError` and an
 `ExtensionLoadingError`:
@@ -78,22 +77,6 @@ class PluginStopTimeoutError(PluginUnloadingError):
                 f"Failed to unload plugin '{plugin_str}'. The plugin timed out while "
                 f"attempting to stop it before unloading."
             ),
-        )
-
-
-class PluginRequiresServerRestartError(PluginUnloadingError):
-    """Raised when unloading or reloading is attempted on a plugin that registered
-    HTTP routes or mounts and therefore requires a full server restart.
-    """
-
-    code = "PLUGIN_REQUIRES_SERVER_RESTART_ERROR"
-
-    def __init__(self, plugin_str: str):
-        super().__init__(
-            message=(
-                f"Plugin {plugin_str} registered HTTP routes/mounts. A server restart "
-                "is required to unload or reload it."
-            )
         )
 
 

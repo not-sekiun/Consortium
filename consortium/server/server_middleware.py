@@ -1,17 +1,25 @@
 import json
 from http.client import responses
+from typing import TYPE_CHECKING
 
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from loguru import logger
 
 from consortium.api.models.enums import State
+from consortium.framework._core.runnables import RunnableLifeCycle
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     InternalServerError,
     ServiceUnavailableError,
 )
+from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+    ExtensionLabelNotFoundError,
+)
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.utils import is_user_logged_in
+
+if TYPE_CHECKING:
+    from consortium.server.server_services import ServerServices
 
 _rest_api_logger = logger.bind(
     logger_name="REST API", logger_type=LoggerType.REST_API_LOGGER
@@ -33,16 +41,35 @@ async def check_if_server_is_shutting_down(
     return await call_next(request)
 
 
-# This middleware checks if the request targets a route or mount owned by a plugin
-# that is not currently running and, if so, returns a 503 Service Unavailable response.
-async def check_if_plugin_is_running(
+# An extension can register routes and then fail to load, which leaves them without an
+# extension behind them. Extensions that are not runnables serve while they are loaded.
+def _is_extension_serving(services: ServerServices, extension_label: str) -> bool:
+    try:
+        extension = services.extensions_service.get_extension_by_label(
+            label=extension_label
+        )
+    except ExtensionLabelNotFoundError:
+        return False
+    return (
+        not isinstance(extension, RunnableLifeCycle)
+        or extension.status.state == State.RUNNING
+    )
+
+
+# This middleware checks if the request targets a route or mount owned by an extension
+# that is not loaded, or is a runnable (a plugin) that is not currently running, and if
+# so returns a 503 Service Unavailable response.
+async def check_if_extension_is_serving(
     request: Request,
     call_next,
 ) -> JSONResponse | Response:
-    owner = request.app.state.services.app_service.get_owner_for_path(
+    services = request.app.state.services
+    extension_label = services.app_service.get_extension_label_for_path(
         path=request.url.path
     )
-    if owner is not None and owner.status.state != State.RUNNING:
+    if extension_label is not None and not _is_extension_serving(
+        services=services, extension_label=extension_label
+    ):
         return JSONResponse(
             status_code=ServiceUnavailableError().status_code,
             content=ServiceUnavailableError().to_json(),
@@ -57,7 +84,7 @@ async def check_if_plugin_is_running(
 # /docs endpoint for the remote host 127.0.0.1 which is used for the server's Swagger UI
 # and does not require authentication
 async def check_if_request_is_authenticated(request: Request, call_next) -> Response:
-    # Plugins that call `plugin_app_service` to mount custom ASGI applications can
+    # Extensions that call `extension_app_service` to mount custom ASGI applications can
     # specify a policy to bypass the middleware check.
     mount_auth = request.app.state.services.app_service.get_mount_auth_policy(
         scope=request.scope

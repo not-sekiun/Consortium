@@ -93,15 +93,14 @@ def build_plugins_service(
     extension_services,
     extensions_directory: pathlib.Path | None = None,
 ) -> KindServices[PluginsService]:
-    kind = PluginKind(
-        app_service=app_service,
-    )
+    kind = PluginKind()
     registry = ExtensionRegistry()
     extensions_service = ExtensionsService(
         kinds=[kind],
         registry=registry,
         release_service=release_service,
         paths_service=paths_service,
+        app_service=app_service,
         get_extension_services=extension_services,
         extensions_directory=extensions_directory or paths_service.extensions_directory,
     )
@@ -126,6 +125,7 @@ def build_event_hooks_service(
         registry=registry,
         release_service=release_service,
         paths_service=paths_service,
+        app_service=make_app_service(),
         get_extension_services=extension_services,
         extensions_directory=(
             extensions_directory or paths_service.extensions_directory

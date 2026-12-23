@@ -102,11 +102,6 @@ FRAMEWORK_TO_SERVER_ALLOWLIST: frozenset[tuple[str, str, bool]] = frozenset(
             "consortium.server.server_services",
             False,
         ),
-        (
-            "framework/plugins/base_plugin.py",
-            "consortium.server.server_services",
-            True,
-        ),
     }
 )
 
