@@ -60,10 +60,24 @@ task info --help     # show the arguments and examples for one sub-command
 it to one. Inside the interact context it defaults to the agent you are interacting
 with. The `-q/--queued`, `-r/--running`, and `-c/--completed` filters can be combined.
 
-`task cancel <task_id>` stops a **QUEUED** or **RUNNING** task. The task ends in the
-terminal **CANCELLED** state, which carries no error; a result its capability produced
-before the cancellation request still stands. A task that has already finished cannot
-be cancelled, and its current status is reported instead.
+`task cancel <task_id>` stops a **QUEUED** or **RUNNING** task on the server. The task
+ends in the terminal **CANCELLED** state, which carries no error, and can then be
+deleted. A task that has already finished cannot be cancelled, and its current status is
+reported instead.
+
+Cancellation is strictly **server-side**: it means the server stopped waiting, not that a
+kill signal was sent to the target host.
+
+- **QUEUED task:** the task's undelivered launch message is discarded before the agent
+  collects it, so the agent never runs the command.
+- **RUNNING task:** the server cancels its side of the capability, discards any
+  undelivered outbound messages, and unblocks later tasks in the agent's queue. It
+  cannot undo or interrupt work the agent has already started. Any late results the agent
+  posts afterwards are logged and dropped by the server without breaking the agent
+  session. A result the capability produced before cancellation still stands.
+- **Stopping remote work:** if an agent supports killing in-flight jobs on the target
+  host (for example a concurrent implant with a job table), that is exposed as a normal
+  capability of that agent rather than part of `task cancel`.
 
 `task delete <task_id>` removes a task that is in a terminal **SUCCEEDED**, **FAILED**,
 **ERRORED**, or **CANCELLED** state. A **QUEUED** or **RUNNING** task cannot be deleted;

@@ -152,6 +152,22 @@ communication methods to exchange messages with the agent:
 Call it once per expected message. For multi-message exchanges the agent must submit
 multiple results with the same `task_id` until the exchange is complete.
 
+## Cancellation and cleanup
+
+When an operator cancels a task (`task cancel <task_id>`) or removes the owning agent,
+the framework cancels the capability's asyncio task (`asyncio.CancelledError`), closes
+and discards both task message queues immediately, and allows a short grace period (5
+seconds) for `with`, `async with`, and `try...finally` cleanup blocks to unwind.
+
+- Always release server-side resources (temporary directories, open files, handles) in
+  context managers or `finally` blocks.
+- Always let `asyncio.CancelledError` propagate rather than catching and suppressing it.
+- Do not attempt to send messages to the agent during cancellation cleanup: the task's
+  outbox is already closed. Cancellation is server-side only; if a capability or agent
+  needs cooperative or active remote abort, design it into the capability's own
+  `TaskInputMessage` / `TaskOutputMessage` protocol or as a dedicated capability (see
+  [Agent Protocol](../agent-protocol.md#cancellation-preemption-and-error-recovery)).
+
 ## Emitting task events
 
 Use these methods to record structured output into the task's event stream. They can be

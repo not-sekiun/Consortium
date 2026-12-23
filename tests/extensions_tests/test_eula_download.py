@@ -90,6 +90,13 @@ class _Download:
             )
         return await self.harness.wait_for_terminal(task_id=task.task_id)
 
+    # An agent that sends many chunks waits for a reply, so a refusal has to reach it.
+    async def was_aborted(self, task) -> bool:
+        message = await self.harness.agents_service.get_next_task_message_by_task_id(
+            agent_id=self.agent.agent_id, task_id=task.task_id, timeout=5
+        )
+        return message.data["type"] == "abort"
+
 
 @pytest.fixture
 async def download(tmp_path):
@@ -186,6 +193,7 @@ async def test_an_agent_cannot_write_outside_the_download(
     )
 
     assert task.state == TaskState.FAILED
+    assert await download.was_aborted(task)
     assert _tree(outside) == {"server.py": b"original"}
     assert not download.artifacts.path.exists()
 
@@ -217,6 +225,7 @@ async def test_a_chunk_cannot_expand_beyond_the_chunk_size(download):
     )
 
     assert task.state == TaskState.FAILED
+    assert await download.was_aborted(task)
     assert not download.artifacts.path.exists()
 
 

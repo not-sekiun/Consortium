@@ -3,6 +3,7 @@ from datetime import datetime
 
 from consortium.framework.agents import (
     BaseAgentCapability,
+    Failure,
     OpSec,
 )
 from consortium.framework.options import SingleValueOption
@@ -48,7 +49,9 @@ class PingCapability(BaseAgentCapability):
             )
 
         # Get ready message first from next agent check in before measuring latency
-        await self.recv_from_agent()
+        ready = await self.recv_from_agent()
+        if not ready.success:
+            return Failure(task_output_message=ready)
 
         received = 0
         timed_out = 0
@@ -71,7 +74,9 @@ class PingCapability(BaseAgentCapability):
                         0, timeout - (datetime.now() - started).total_seconds()
                     )
                     pong = await self.recv_from_agent(timeout=remaining_timeout)
-                    pong_sequence = pong.data["sequence"]
+                    if not pong.success:
+                        return Failure(task_output_message=pong)
+                    pong_sequence = pong.data.get("sequence")
                     if pong_sequence == ping_sequence:
                         delta = datetime.now() - started
                         latencies.append(delta)
@@ -81,9 +86,9 @@ class PingCapability(BaseAgentCapability):
                         )
                         received += 1
                         break
-                    # We received a late pong response from an earlier ping in time,
-                    # silently discard it and keep waiting for our current pong response
-                    # until the original deadline elapses.
+                    # We received a late or malformed pong response; discard it and keep
+                    # waiting for our current pong response until the original deadline
+                    # elapses.
             except TimeoutError:
                 latency_str = format_latency((datetime.now() - started).total_seconds())
                 await self.event_logger.failure(

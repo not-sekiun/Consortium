@@ -106,7 +106,7 @@ class _Upload:
         )
         loop = asyncio.get_running_loop()
 
-        def _get_input():
+        def _get_input(expected_task_id):
             async def _pull():
                 msg = await agents_service.get_next_task_message_by_task_id(
                     agent_id=agent_id, task_id=task.task_id, timeout=5

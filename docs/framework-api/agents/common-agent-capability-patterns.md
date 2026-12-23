@@ -177,6 +177,14 @@ class DownloadFile(BaseAgentCapability):
 
 The shape to copy: consume the header before the loop, then `recv` at the top of the loop and `match` on the message type. Sequence lives in code order, state lives in locals, and every way out of the exchange is a visible `return`.
 
+!!! tip "Pacing large incoming streams with windowed ACKs"
+    A pure push loop keeps uploading chunks until EOF if the operator cancels the task
+    mid-transfer. For large transfers, count received chunks and send a lightweight
+    `await self.send_to_agent(data={"type": "ack"})` every N chunks (for example every 8
+    chunks) while the agent waits for that ACK before sending the next window. This adds
+    backpressure and stops an aborted or cancelled transfer at the next window boundary
+    over any transport without changing the core wire protocol.
+
 !!! tip "Persisting artifacts versus logging artifact events"
     `await self.event_logger.artifact(...)` only records an `ARTIFACT` entry in the task's
     event log: it does not save a file into the artifacts repository. Call

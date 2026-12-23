@@ -177,14 +177,12 @@ class Listener(BaseListener):
 
     async def _handle_result(self, message, writer):
         try:
-            delivered = (
-                await self.services.connected_agents_service.dispatch_task_output_message(
-                    agent_id=message.get("agent_id", ""),
-                    task_id=message["task_id"],
-                    success=message["success"],
-                    message=message.get("message", ""),
-                    data=message.get("data", {}),
-                )
+            delivered = await self.services.connected_agents_service.dispatch_task_output_message(
+                agent_id=message.get("agent_id", ""),
+                task_id=message["task_id"],
+                success=message["success"],
+                message=message.get("message", ""),
+                data=message.get("data", {}),
             )
         except AgentNotFoundError, KeyError:
             writer.write(b'{"error": "unauthorized"}\n')
