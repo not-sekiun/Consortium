@@ -256,3 +256,26 @@ except RestAPIOperationError as exc:
     if exc.code != "LISTENER_ALREADY_RUNNING_ERROR":
         raise
 ```
+
+## Logging
+
+`consortium.api` disables its own `loguru` logging by default so importing and calling
+the clients will not write to `stderr` in scripts or applications. That covers `RestAPI`
+request logs (`DEBUG`, never bodies), `WebsocketsEventsAPI` message logs (`DEBUG`,
+including full event payloads), and event-handler exceptions (`ERROR`, also stored in
+`events_api.callback_error`).
+
+To opt in to transport logs, call `logger.enable("consortium.api")` **after** importing
+`consortium.api` (the first import disables logging, which would undo an earlier
+`enable()`):
+
+```python
+from loguru import logger
+
+from consortium.api.rest import RestAPI  # imported before enabling logging
+
+logger.enable("consortium.api")
+```
+
+By default, `loguru` writes `DEBUG` and above to `stderr`. To send logs elsewhere or
+filter to a higher level, configure a sink on `logger` with `logger.add(...)`.

@@ -1,6 +1,6 @@
 import re
 from pathlib import Path
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 import yaml
 from pydantic import (
@@ -13,8 +13,9 @@ from pydantic import (
     model_validator,
 )
 
+from consortium.api.models.enums import OpSecLevel
 from consortium.harness.exceptions import ModelConfigError
-from consortium.harness.permissions.policy import Mode, Risk
+from consortium.harness.permissions.policy import Mode, Risk, opsec_rank
 
 
 class LLMConfig(BaseModel):
@@ -46,8 +47,13 @@ class LLMConfig(BaseModel):
         return value
 
 
+# One word, so it can be typed in a command, and never `user@host:port`, which names a
+# server that is not in the configuration.
+type ServerName = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
+
+
 class ServerConfig(BaseModel):
-    """The Consortium server the harness logs in to, as the REPL client does."""
+    """A Consortium server the harness can log in to, as the REPL client does."""
 
     # Not `str_strip_whitespace`: that would strip the password too, and spaces at
     # either end of a password are part of it.
@@ -108,6 +114,144 @@ class ArgumentMatch(BaseModel):
         return self
 
 
+_MITRE_TECHNIQUE_ID_RE = re.compile(
+    r"^T[0-9]{4}(?:\.[0-9]{3})?$", re.ASCII | re.IGNORECASE
+)
+_MITRE_TACTIC_RE = re.compile(r"^[a-z][a-z0-9-]*$", re.ASCII | re.IGNORECASE)
+
+
+def _parse_opsec_level(value: Any) -> Any:
+    if value is None or isinstance(value, OpSecLevel):
+        return value
+    if isinstance(value, str):
+        return OpSecLevel(value.strip().upper())
+    return value
+
+
+class OpSecFilter(BaseModel):
+    """Filter agent tasking calls by the target capability's OPSEC safety level."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+
+    level: OpSecLevel | None = None
+    in_: list[OpSecLevel] | None = Field(default=None, alias="in", min_length=1)
+    min_level: OpSecLevel | None = None
+    max_level: OpSecLevel | None = None
+    untagged: bool | None = None
+
+    @field_validator("level", "min_level", "max_level", mode="before")
+    @classmethod
+    def normalize_level(cls, value: Any) -> Any:
+        return _parse_opsec_level(value)
+
+    @field_validator("in_", mode="before")
+    @classmethod
+    def normalize_level_list(cls, value: Any) -> Any:
+        if isinstance(value, list):
+            return [_parse_opsec_level(item) for item in value]
+        return value
+
+    @model_validator(mode="after")
+    def validate_combinations(self) -> Self:
+        given = self.model_fields_set
+        if not given:
+            raise ValueError(
+                "Give at least one of 'level', 'in', 'min_level', 'max_level' or "
+                "'untagged'."
+            )
+        for field_name in given:
+            if getattr(self, field_name) is None:
+                display = "in" if field_name == "in_" else field_name
+                raise ValueError(f"'{display}' needs a value.")
+        has_level_tests = bool(given & {"level", "in_", "min_level", "max_level"})
+        if self.untagged is True and has_level_tests:
+            raise ValueError(
+                "'untagged: true' cannot be combined with 'level', 'in', "
+                "'min_level' or 'max_level'."
+            )
+        if self.level is not None and (given - {"level", "untagged"}):
+            raise ValueError(
+                "'level' cannot be combined with 'in', 'min_level' or 'max_level'."
+            )
+        if self.in_ is not None and (
+            self.min_level is not None or self.max_level is not None
+        ):
+            raise ValueError("'in' cannot be combined with 'min_level' or 'max_level'.")
+        if (
+            self.min_level is not None
+            and self.max_level is not None
+            and opsec_rank(self.min_level) > opsec_rank(self.max_level)
+        ):
+            raise ValueError(
+                f"'min_level' ({self.min_level.value}) cannot be higher than "
+                f"'max_level' ({self.max_level.value})."
+            )
+        return self
+
+
+class MitreFilter(BaseModel):
+    """Filter agent tasking calls by the target capability's MITRE ATT&CK tags."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+
+    # Technique IDs such as `T1059` (matches T1059 and all T1059.*) or `T1059.001`.
+    techniques: list[str] | None = Field(default=None, min_length=1)
+    # Tactic slugs such as `discovery`, `execution`, `credential-access`, `impact`.
+    tactics: list[str] | None = Field(default=None, min_length=1)
+    untagged: bool | None = None
+
+    @field_validator("techniques")
+    @classmethod
+    def validate_techniques(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        normalized: list[str] = []
+        for item in value:
+            cleaned = item.strip().upper()
+            if not _MITRE_TECHNIQUE_ID_RE.fullmatch(cleaned):
+                raise ValueError(
+                    f"Invalid MITRE ATT&CK technique id {item!r}. "
+                    "Expected format 'T1234' or 'T1234.001'."
+                )
+            normalized.append(cleaned)
+        return normalized
+
+    @field_validator("tactics")
+    @classmethod
+    def validate_tactics(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        normalized: list[str] = []
+        for item in value:
+            cleaned = item.strip().lower()
+            if not _MITRE_TACTIC_RE.fullmatch(cleaned):
+                raise ValueError(
+                    f"Invalid MITRE ATT&CK tactic {item!r}. "
+                    "Expected a non-empty slug such as 'discovery' or "
+                    "'credential-access'."
+                )
+            normalized.append(cleaned)
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_combinations(self) -> Self:
+        given = self.model_fields_set
+        if not given:
+            raise ValueError(
+                "Give at least one of 'techniques', 'tactics' or 'untagged'."
+            )
+        for field_name in given:
+            if getattr(self, field_name) is None:
+                raise ValueError(f"'{field_name}' needs a value.")
+        if self.untagged is True and (
+            self.techniques is not None or self.tactics is not None
+        ):
+            raise ValueError(
+                "'untagged: true' cannot be combined with 'techniques' or 'tactics'."
+            )
+        return self
+
+
 class PermissionRule(BaseModel):
     """Sets the risk of the calls to a tool, or of those whose arguments match."""
 
@@ -117,7 +261,22 @@ class PermissionRule(BaseModel):
     tool: str = Field(min_length=1)
     # Every argument named here must match. Without any, every call matches.
     when: dict[str, ArgumentMatch] = Field(default_factory=dict)
+    # Optional OPSEC safety and MITRE ATT&CK filters for agent tasking (`task_agent`).
+    opsec: OpSecFilter | None = None
+    mitre: MitreFilter | None = None
     risk: Risk = Field(strict=False)
+
+    @model_validator(mode="after")
+    def reject_null_filters(self) -> Self:
+        for field_name in ("opsec", "mitre"):
+            if (
+                field_name in self.model_fields_set
+                and getattr(self, field_name) is None
+            ):
+                raise ValueError(
+                    f"'{field_name}' cannot be null; omit it or provide filter fields."
+                )
+        return self
 
 
 class PermissionsConfig(BaseModel):
@@ -130,6 +289,22 @@ class PermissionsConfig(BaseModel):
     # The folder the permission audit log is written to, relative to the config file's
     # folder unless absolute; `null` turns the log off.
     audit_log: str | None = Field(default="logs", min_length=1)
+    # A turn that asks for more is ended, so a model stuck in a loop stops.
+    max_tool_calls_per_turn: int = Field(default=50, ge=1)
+
+
+class WorkspaceConfig(BaseModel):
+    """The folder the agent's file tools are kept to, and its shell commands start in.
+
+    Without this section the agent has neither.
+    """
+
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+
+    # Relative to the config file's folder unless absolute; created if missing.
+    root: str = Field(min_length=1)
+    # A shell command that runs for longer is stopped.
+    command_timeout_seconds: int = Field(default=120, ge=1)
 
 
 class HistoryConfig(BaseModel):
@@ -158,7 +333,9 @@ class HarnessConfig(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
 
     llm: LLMConfig
-    server: ServerConfig | None = None
+    # The first is connected to at startup.
+    servers: dict[ServerName, ServerConfig] = Field(default_factory=dict)
+    workspace: WorkspaceConfig | None = None
     permissions: PermissionsConfig = Field(default_factory=PermissionsConfig)
     history: HistoryConfig = Field(default_factory=HistoryConfig)
 

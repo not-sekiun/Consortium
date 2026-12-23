@@ -7,6 +7,8 @@ from consortium.harness.config import load_config
 from consortium.harness.engine import Engine
 from consortium.harness.exceptions import HarnessError
 from consortium.harness.permissions.policy import Mode, Permissions
+from consortium.harness.permissions.review import reject_all
+from consortium.harness.servers import Servers
 
 CONSORTIUM_ROOT = pathlib.Path(__file__).parents[2]
 HARNESS_CONFIG_YAML_FILE = CONSORTIUM_ROOT / "data" / "harness" / "harness_config.yaml"
@@ -56,7 +58,7 @@ def _run_interactive(config_path: pathlib.Path, permissions: Permissions) -> int
         return 2
 
     # Imported here so the one-shot path does not load prompt_toolkit or LangGraph.
-    from consortium.harness.ui import HarnessUI
+    from consortium.harness.ui.harness_ui import HarnessUI
 
     try:
         asyncio.run(HarnessUI(config_path=config_path, permissions=permissions).run())
@@ -74,10 +76,39 @@ def _has_terminal() -> bool:
 # Nobody is there to approve a call: one that needs approval is rejected.
 def _run_once(config_path: pathlib.Path, prompt: str, permissions: Permissions) -> int:
     try:
-        engine = Engine(config_path=config_path, permissions=permissions)
-        response = engine.run(prompt=prompt)
+        response = asyncio.run(
+            _run_once_async(
+                config_path=config_path,
+                prompt=prompt,
+                permissions=permissions,
+            )
+        )
     except HarnessError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     print(response)
     return 0
+
+
+async def _run_once_async(
+    config_path: pathlib.Path, prompt: str, permissions: Permissions
+) -> str:
+    configs = load_config(config_path).servers
+    servers = Servers(configs=configs)
+    if configs:
+        servers.open(name=next(iter(configs)))
+    engine: Engine | None = None
+    try:
+        engine = Engine(
+            config_path=config_path,
+            permissions=permissions,
+            servers=servers,
+        )
+        return await engine.arun(prompt=prompt, reviewer=reject_all)
+    finally:
+        try:
+            if engine is not None:
+                await engine.close()
+        finally:
+            for problem in await servers.close():
+                print(f"warning: {problem}", file=sys.stderr)

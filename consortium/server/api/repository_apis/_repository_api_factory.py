@@ -198,38 +198,6 @@ def create_upload_resource_endpoint(
         )
 
         if is_directory:
-            if directory_archive_file_format:
-                file_extension = directory_archive_file_format
-                filename = file.filename if file.filename is not None else ""
-            else:
-                # Edge case where a file (`UploadFile) is uploaded with no specified
-                # filename. This can happen if the file is uploaded through a multipart
-                # form with no filename parameter.
-                if file.filename is None:
-                    raise api_excs.RepositoryDirectoryArchiveFileFormatNotSpecifiedError
-                # The file extension returned by `os.path.splitext()` as the second element
-                # of the tuple is the file extension WITH the leading period.
-                filename, file_extension = os.path.splitext(file.filename)
-            if not file_extension:
-                raise api_excs.RepositoryDirectoryArchiveFileFormatNotSpecifiedError
-            # This checks primarily for zip and tar files but also does not falsely flag
-            # valid archive files with multiple extensions like compressed tar archive
-            # files.
-            if file_extension not in (".zip", ".tar", ".gz", ".bz2", ".xz"):
-                raise api_excs.RepositoryDirectoryFileNotArchiveFileError(
-                    file_extension=file_extension
-                )
-            # Check for 'tar.bz2', 'tar.gz', and 'tar.xz' files.
-            if file_extension in (".gz", ".bz2", ".xz"):
-                # Again os.path.splitext splits the extension with the leading period
-                # included
-                filename, second_file_extension = os.path.splitext(filename)
-                if second_file_extension != ".tar":
-                    raise api_excs.RepositoryDirectoryFileNotArchiveFileError(
-                        file_extension=file_extension
-                    )
-                file_extension = f"{second_file_extension}{file_extension}"
-
             # Type hint here to shut the IDE type checker up about the dictionary
             # values not being the expected `Literal` types.
             file_format_to_format_string: dict[
@@ -241,6 +209,40 @@ def create_upload_resource_endpoint(
                 ".tar.bz2": "bztar",
                 ".tar.xz": "xztar",
             }
+            if directory_archive_file_format:
+                file_extension = directory_archive_file_format
+                if file_extension not in file_format_to_format_string:
+                    raise api_excs.RepositoryDirectoryFileNotArchiveFileError(
+                        file_extension=file_extension
+                    )
+            else:
+                # Edge case where a file (`UploadFile) is uploaded with no specified
+                # filename. This can happen if the file is uploaded through a multipart
+                # form with no filename parameter.
+                if file.filename is None:
+                    raise api_excs.RepositoryDirectoryArchiveFileFormatNotSpecifiedError
+                # The file extension returned by `os.path.splitext()` as the second element
+                # of the tuple is the file extension WITH the leading period.
+                filename, file_extension = os.path.splitext(file.filename)
+                if not file_extension:
+                    raise api_excs.RepositoryDirectoryArchiveFileFormatNotSpecifiedError
+                # This checks primarily for zip and tar files but also does not falsely flag
+                # valid archive files with multiple extensions like compressed tar archive
+                # files.
+                if file_extension not in (".zip", ".tar", ".gz", ".bz2", ".xz"):
+                    raise api_excs.RepositoryDirectoryFileNotArchiveFileError(
+                        file_extension=file_extension
+                    )
+                # Check for 'tar.bz2', 'tar.gz', and 'tar.xz' files.
+                if file_extension in (".gz", ".bz2", ".xz"):
+                    # Again os.path.splitext splits the extension with the leading period
+                    # included
+                    filename, second_file_extension = os.path.splitext(filename)
+                    if second_file_extension != ".tar":
+                        raise api_excs.RepositoryDirectoryFileNotArchiveFileError(
+                            file_extension=file_extension
+                        )
+                    file_extension = f"{second_file_extension}{file_extension}"
             try:
                 resource = create_directory_handler(
                     content=file.file,

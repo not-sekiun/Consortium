@@ -16,57 +16,51 @@ def _write(tmp_path: Path, text: str) -> Path:
     return path
 
 
-def test_the_server_section_is_optional(tmp_path):
-    assert load_config(_write(tmp_path, _LLM)).server is None
+def test_the_servers_section_is_optional(tmp_path):
+    assert load_config(_write(tmp_path, _LLM)).servers == {}
 
 
 def test_the_shipped_config_names_a_server():
-    server = load_config(HARNESS_CONFIG_YAML_FILE).server
-    assert server is not None
+    (server,) = load_config(HARNESS_CONFIG_YAML_FILE).servers.values()
     assert (server.remote_host, server.remote_port) == ("127.0.0.1", 9999)
+
+
+def _servers(server: str, name: str = "lab") -> str:
+    return f"{_LLM}servers:\n  {name}: {{{server}}}\n"
 
 
 @pytest.mark.parametrize(
     "server",
     [
-        "  remote_host: h\n  remote_port: 0\n  username: u\n  password: hunter2\n",
-        "  remote_host: h\n  remote_port: '9999'\n  username: u\n  password: hunter2\n",
-        "  remote_host: h\n  remote_port: 9999\n  password: hunter2\n",
-        "  remote_host: h\n  remote_port: 9999\n  username: u\n  password: hunter2\n"
-        "  extra: 1\n",
+        "remote_host: h, remote_port: 0, username: u, password: hunter2",
+        "remote_host: h, remote_port: '9999', username: u, password: hunter2",
+        "remote_host: h, remote_port: 9999, password: hunter2",
+        "remote_host: h, remote_port: 9999, username: '  ', password: hunter2",
+        "remote_host: h, remote_port: 9999, username: u, password: hunter2, extra: 1",
     ],
 )
-def test_invalid_server_sections_are_rejected_without_echoing_the_password(
-    tmp_path, server
-):
+def test_invalid_servers_are_rejected_without_echoing_the_password(tmp_path, server):
     with pytest.raises(ModelConfigError) as raised:
-        load_config(_write(tmp_path, _LLM + "server:\n" + server))
-    assert "server" in str(raised.value)
+        load_config(_write(tmp_path, _servers(server)))
+    assert "lab" in str(raised.value)
     assert "hunter2" not in str(raised.value)
 
 
+# A name must be one word to be typed in a command, and must not look like an address.
+@pytest.mark.parametrize("name", ["'two words'", "'admin@host'", "''", "-lab"])
+def test_a_server_name_that_cannot_be_typed_is_rejected(tmp_path, name):
+    server = "remote_host: h, remote_port: 9999, username: u, password: hunter2"
+    with pytest.raises(ModelConfigError):
+        load_config(_write(tmp_path, _servers(server, name=name)))
+
+
 def test_server_fields_are_trimmed_but_the_password_is_kept_as_written(tmp_path):
-    server = load_config(
-        _write(
-            tmp_path,
-            _LLM + "server:\n  remote_host: ' h '\n  remote_port: 9999\n"
-            "  username: ' u '\n  password: ' pass word '\n",
-        )
-    ).server
-    assert server is not None
+    text = _servers(
+        "remote_host: ' h ', remote_port: 9999, username: ' u ', password: ' pass word '"
+    )
+    server = load_config(_write(tmp_path, text)).servers["lab"]
     assert (server.remote_host, server.username) == ("h", "u")
     assert server.password.get_secret_value() == " pass word "
-
-
-def test_a_blank_username_is_rejected(tmp_path):
-    with pytest.raises(ModelConfigError):
-        load_config(
-            _write(
-                tmp_path,
-                _LLM + "server:\n  remote_host: h\n  remote_port: 9999\n"
-                "  username: '  '\n  password: p\n",
-            )
-        )
 
 
 def test_the_permissions_block_is_optional(tmp_path):
@@ -193,3 +187,45 @@ def test_invalid_history_blocks_are_rejected(tmp_path, history):
     with pytest.raises(ModelConfigError) as raised:
         load_config(_write(tmp_path, _LLM + "history:\n" + history))
     assert "history" in str(raised.value)
+
+
+def test_opsec_and_mitre_permission_rules_load_from_yaml(tmp_path):
+    config = load_config(
+        _write(
+            tmp_path,
+            _LLM
+            + "permissions:\n"
+            + "  rules:\n"
+            + "    - tool: task_agent\n"
+            + "      opsec:\n"
+            + "        min_level: high\n"
+            + "      risk: forbidden\n"
+            + "    - tool: task_agent\n"
+            + "      mitre:\n"
+            + "        techniques: [t1003, t1059.001]\n"
+            + "        tactics: [Credential-Access]\n"
+            + "      risk: forbidden\n",
+        )
+    )
+    assert len(config.permissions.rules) == 2
+    assert config.permissions.rules[0].opsec is not None
+    assert config.permissions.rules[0].opsec.min_level.value == "HIGH"
+    assert config.permissions.rules[1].mitre is not None
+    assert config.permissions.rules[1].mitre.techniques == ["T1003", "T1059.001"]
+    assert config.permissions.rules[1].mitre.tactics == ["credential-access"]
+
+
+@pytest.mark.parametrize(
+    "rule_yaml",
+    [
+        "    - tool: task_agent\n      opsec:\n      risk: safe\n",
+        "    - tool: task_agent\n      opsec: null\n      risk: safe\n",
+        "    - tool: task_agent\n      opsec: {}\n      risk: safe\n",
+        "    - tool: task_agent\n      mitre:\n      risk: safe\n",
+        "    - tool: task_agent\n      mitre: null\n      risk: safe\n",
+        "    - tool: task_agent\n      mitre: {}\n      risk: safe\n",
+    ],
+)
+def test_explicit_null_or_empty_opsec_mitre_filters_are_rejected(tmp_path, rule_yaml):
+    with pytest.raises(ModelConfigError):
+        load_config(_write(tmp_path, _LLM + "permissions:\n  rules:\n" + rule_yaml))

@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -27,13 +28,13 @@ from consortium.harness.permissions.review import (
 )
 from consortium.harness.permissions.rules import compile_rules
 from consortium.harness.permissions.tagging import risk, tool_policy
-from consortium.harness.simulated_tools import (
-    classify_command,
-    classify_read,
-    simulated_tools,
-)
+from consortium.harness.servers import Servers
+from consortium.harness.tools.consortium_tools import build_consortium_tools
+from consortium.harness.tools.file_tools import Workspace, build_file_tools
+from consortium.harness.tools.shell_tool import build_shell_tool
 from tests.harness_tests.fakes import (
     ScriptedModel,
+    act,
     harness_config,
     tool_call,
     tool_calls,
@@ -142,56 +143,6 @@ def test_a_tag_keeps_the_tools_own_metadata():
     assert tool_policy([tagged]).classify("look", {}).risk is Risk.SAFE
 
 
-def test_every_simulated_tool_is_tagged():
-    tools = simulated_tools()
-    policy = tool_policy(tools)
-    for simulated in tools:
-        reason = policy.classify(simulated.name, {}).reason
-        assert "has no risk rules" not in reason
-
-
-@pytest.mark.parametrize(
-    ("command", "expected"),
-    [
-        ("whoami", Risk.SAFE),
-        ("ls -la", Risk.SAFE),
-        ("ls; rm notes.txt", Risk.RISKY),
-        ("ls\nrm notes.txt", Risk.RISKY),
-        ("echo ok\r\nrm -rf build", Risk.RISKY),
-        ("echo hi > notes.txt", Risk.RISKY),
-        ("echo $(cat .env)", Risk.RISKY),
-        ("rm notes.txt", Risk.RISKY),
-        ("git push", Risk.RISKY),
-        ("rm -rf /", Risk.FORBIDDEN),
-        ("sudo rm -rf --no-preserve-root /", Risk.FORBIDDEN),
-        ("rm -rf ~", Risk.FORBIDDEN),
-        ("rm -rf /*", Risk.FORBIDDEN),
-        ("rm -rf ~/*", Risk.FORBIDDEN),
-        ("rm -rf $HOME", Risk.FORBIDDEN),
-        ("rm -rf $HOME/*", Risk.FORBIDDEN),
-        ("mkfs.ext4 /dev/sda1", Risk.FORBIDDEN),
-        ("dd if=/dev/zero of=/dev/sda", Risk.FORBIDDEN),
-    ],
-)
-def test_shell_commands_are_classified_by_what_they_do(command, expected):
-    assert classify_command({"command": command}).risk is expected
-
-
-@pytest.mark.parametrize(
-    ("path", "expected"),
-    [
-        ("README.md", Risk.SAFE),
-        ("src/app.py", Risk.SAFE),
-        (".env", Risk.RISKY),
-        ("config/.env.production", Risk.RISKY),
-        ("~/.ssh/id_rsa", Risk.RISKY),
-        ("C:\\Users\\me\\.ssh\\id_ed25519", Risk.RISKY),
-    ],
-)
-def test_reading_a_file_that_may_hold_secrets_is_risky(path, expected):
-    assert classify_read({"path": path}).risk is expected
-
-
 # The session's permissions.
 
 
@@ -222,7 +173,7 @@ def test_the_mode_can_change_while_the_harness_runs():
     assert permissions.verdict("t", {}, risky).decision is Decision.ALLOW
 
 
-# Through the agent graph: the simulated tools, a scripted model, and a reviewer.
+# Through the agent graph: a harmless tool, a scripted model, and a reviewer.
 
 
 class _Reviewer:
@@ -250,7 +201,9 @@ def _engine(
         patch("consortium.harness.engine.load_model", return_value=model),
     ):
         return Engine(
-            config_path="config.yaml", permissions=Permissions(mode, bypass=bypass)
+            config_path="config.yaml",
+            permissions=Permissions(mode, bypass=bypass),
+            tools=[act],
         )
 
 
@@ -268,21 +221,19 @@ def _tool_results(engine: Engine) -> list[tuple[str, str]]:
 
 def test_a_safe_call_runs_without_asking():
     engine = _engine(
-        ScriptedModel.replying(tool_call("run_shell", {"command": "whoami"}), "Done.")
+        ScriptedModel.replying(tool_call("act", {"command": "safe whoami"}), "Done.")
     )
     reviewer = _Reviewer()
 
     assert _ask(engine, reviewer) == "Done."
 
     assert reviewer.items == []
-    assert _tool_results(engine) == [("success", "(simulated) Ran: whoami")]
+    assert _tool_results(engine) == [("success", "Did: safe whoami")]
 
 
 def test_a_risky_call_waits_for_approval():
     engine = _engine(
-        ScriptedModel.replying(
-            tool_call("write_file", {"path": "a.txt", "content": "hi"}), "Written."
-        )
+        ScriptedModel.replying(tool_call("act", {"command": "risky write"}), "Written.")
     )
     reviewer = _Reviewer(Approve())
 
@@ -290,21 +241,19 @@ def test_a_risky_call_waits_for_approval():
 
     (item,) = reviewer.items
     assert (item.tool, dict(item.args)) == (
-        "write_file",
-        {"path": "a.txt", "content": "hi"},
+        "act",
+        {"command": "risky write"},
     )
     assert item.classification == Classification(
-        Risk.RISKY, "'write_file' is tagged risky."
+        Risk.RISKY, "The command says it is risky."
     )
-    assert _tool_results(engine) == [
-        ("success", "(simulated) Wrote 2 characters to a.txt.")
-    ]
+    assert _tool_results(engine) == [("success", "Did: risky write")]
 
 
 def test_a_rejected_call_does_not_run_and_the_model_hears_why():
     engine = _engine(
         ScriptedModel.replying(
-            tool_call("run_shell", {"command": "git push"}), "Understood."
+            tool_call("act", {"command": "risky git push"}), "Understood."
         )
     )
     reviewer = _Reviewer(Reject("Not on a Friday."))
@@ -314,30 +263,30 @@ def test_a_rejected_call_does_not_run_and_the_model_hears_why():
     ((status, text),) = _tool_results(engine)
     assert status == "error"
     assert "Not on a Friday." in text
-    assert "(simulated)" not in text
+    assert "Did:" not in text
 
 
 def test_an_edited_call_runs_with_the_reviewers_arguments():
     engine = _engine(
         ScriptedModel.replying(
-            tool_call("run_shell", {"command": "rm -r build"}), "Cleaned."
+            tool_call("act", {"command": "risky rm -r build"}), "Cleaned."
         )
     )
-    reviewer = _Reviewer(Edit({"command": "rm -r build/tmp"}))
+    reviewer = _Reviewer(Edit({"command": "risky rm -r build/tmp"}))
 
     _ask(engine, reviewer)
 
     ((status, text),) = _tool_results(engine)
     assert status == "success"
-    assert text.endswith("(simulated) Ran: rm -r build/tmp")
+    assert text.endswith("Did: risky rm -r build/tmp")
     assert "human reviewer replaced this tool call" in text
 
 
 def test_an_edit_into_a_forbidden_call_is_refused():
     engine = _engine(
-        ScriptedModel.replying(tool_call("run_shell", {"command": "rm -r build"}), "?")
+        ScriptedModel.replying(tool_call("act", {"command": "risky rm -r build"}), "?")
     )
-    reviewer = _Reviewer(Edit({"command": "rm -rf /"}))
+    reviewer = _Reviewer(Edit({"command": "forbidden rm"}))
 
     _ask(engine, reviewer)
 
@@ -348,21 +297,21 @@ def test_an_edit_into_a_forbidden_call_is_refused():
 
 def test_the_reviewer_can_check_an_edit_before_answering():
     engine = _engine(
-        ScriptedModel.replying(tool_call("run_shell", {"command": "rm a"}), "Done.")
+        ScriptedModel.replying(tool_call("act", {"command": "risky rm a"}), "Done.")
     )
     reviewer = _Reviewer(Approve())
 
     _ask(engine, reviewer)
 
     (item,) = reviewer.items
-    assert item.recheck({"command": "rm -rf /"}).decision is Decision.DENY
-    assert item.recheck({"command": "whoami"}).decision is Decision.ALLOW
+    assert item.recheck({"command": "forbidden rm"}).decision is Decision.DENY
+    assert item.recheck({"command": "safe whoami"}).decision is Decision.ALLOW
 
 
 @pytest.mark.parametrize("mode", list(Mode))
 def test_a_forbidden_call_is_refused_in_every_mode_without_asking(mode):
     engine = _engine(
-        ScriptedModel.replying(tool_call("run_shell", {"command": "rm -rf /"}), "Ok."),
+        ScriptedModel.replying(tool_call("act", {"command": "forbidden rm"}), "Ok."),
         mode,
     )
     reviewer = _Reviewer()
@@ -372,12 +321,12 @@ def test_a_forbidden_call_is_refused_in_every_mode_without_asking(mode):
     assert reviewer.items == []
     ((status, text),) = _tool_results(engine)
     assert status == "error"
-    assert "It would destroy the system" in text
+    assert "permission policy refused this call" in text
 
 
 def test_the_bypass_flag_runs_a_forbidden_call():
     engine = _engine(
-        ScriptedModel.replying(tool_call("run_shell", {"command": "rm -rf /"}), "Ok."),
+        ScriptedModel.replying(tool_call("act", {"command": "forbidden rm"}), "Ok."),
         bypass=True,
     )
     reviewer = _Reviewer()
@@ -385,26 +334,24 @@ def test_the_bypass_flag_runs_a_forbidden_call():
     _ask(engine, reviewer)
 
     assert reviewer.items == []
-    assert _tool_results(engine) == [("success", "(simulated) Ran: rm -rf /")]
+    assert _tool_results(engine) == [("success", "Did: forbidden rm")]
 
 
 def test_ask_all_asks_even_for_a_safe_call():
     engine = _engine(
-        ScriptedModel.replying(tool_call("list_files", {"directory": "."}), "Ok."),
+        ScriptedModel.replying(tool_call("act", {"command": "safe list"}), "Ok."),
         Mode.ASK_ALL,
     )
     reviewer = _Reviewer(Approve())
 
     _ask(engine, reviewer)
 
-    assert [item.tool for item in reviewer.items] == ["list_files"]
+    assert [item.tool for item in reviewer.items] == ["act"]
 
 
 def test_allow_all_runs_a_risky_call_without_asking():
     engine = _engine(
-        ScriptedModel.replying(
-            tool_call("write_file", {"path": "a", "content": ""}), "Ok."
-        ),
+        ScriptedModel.replying(tool_call("act", {"command": "risky write"}), "Ok."),
         Mode.ALLOW_ALL,
     )
     reviewer = _Reviewer()
@@ -416,7 +363,7 @@ def test_allow_all_runs_a_risky_call_without_asking():
 
 
 def test_a_call_approved_for_the_session_is_not_asked_about_again():
-    call = ("run_shell", {"command": "make test"})
+    call = ("act", {"command": "risky make test"})
     engine = _engine(
         ScriptedModel.replying(tool_calls(call), "First.", tool_calls(call), "Second.")
     )
@@ -432,7 +379,7 @@ def test_a_call_approved_for_the_session_is_not_asked_about_again():
 def test_approving_one_of_two_same_calls_for_the_session_still_asks_about_the_other():
     # The two calls are reviewed together, as one pause: approving the first for the
     # session must not change whether the second needed review.
-    call = ("run_shell", {"command": "make test"})
+    call = ("act", {"command": "risky make test"})
     engine = _engine(ScriptedModel.replying(tool_calls(call, call), "Both."))
     reviewer = _Reviewer(Approve(for_session=True), Reject("Once is enough."))
 
@@ -447,10 +394,10 @@ def test_approving_one_of_two_same_calls_for_the_session_still_asks_about_the_ot
 
 
 def test_a_review_cancelled_partway_leaves_no_approval_for_the_session():
-    first = ("run_shell", {"command": "rm a"})
+    first = ("act", {"command": "risky rm a"})
     engine = _engine(
         ScriptedModel.replying(
-            tool_calls(first, ("run_shell", {"command": "rm b"})),
+            tool_calls(first, ("act", {"command": "risky rm b"})),
             tool_calls(first),
             "Done.",
         )
@@ -468,7 +415,7 @@ def test_a_review_cancelled_partway_leaves_no_approval_for_the_session():
 
     reviewer = _Reviewer(Reject("No."))
     _ask(engine, reviewer)
-    assert [dict(item.args) for item in reviewer.items] == [{"command": "rm a"}]
+    assert [dict(item.args) for item in reviewer.items] == [{"command": "risky rm a"}]
 
 
 def _call(name: str, args: dict[str, Any], call_id: str | None) -> dict[str, Any]:
@@ -481,17 +428,17 @@ def test_an_edit_applies_to_a_call_without_an_id(call_id):
         ScriptedModel.replying(
             AIMessage(
                 content="",
-                tool_calls=[_call("run_shell", {"command": "rm -r build"}, call_id)],
+                tool_calls=[_call("act", {"command": "risky rm -r build"}, call_id)],
             ),
             "Cleaned.",
         )
     )
 
-    _ask(engine, _Reviewer(Edit({"command": "rm -r build/tmp"})))
+    _ask(engine, _Reviewer(Edit({"command": "risky rm -r build/tmp"})))
 
     ((status, text),) = _tool_results(engine)
     assert status == "success"
-    assert text.endswith("(simulated) Ran: rm -r build/tmp")
+    assert text.endswith("Did: risky rm -r build/tmp")
 
 
 def test_calls_that_share_an_id_are_each_reviewed_and_answered():
@@ -500,15 +447,15 @@ def test_calls_that_share_an_id_are_each_reviewed_and_answered():
             AIMessage(
                 content="",
                 tool_calls=[
-                    _call("list_files", {"directory": "."}, "dup"),
-                    _call("run_shell", {"command": "rm a"}, "dup"),
-                    _call("run_shell", {"command": "rm b"}, "dup"),
+                    _call("act", {"command": "safe list"}, "dup"),
+                    _call("act", {"command": "risky rm a"}, "dup"),
+                    _call("act", {"command": "risky rm b"}, "dup"),
                 ],
             ),
             "Done.",
         )
     )
-    reviewer = _Reviewer(Edit({"command": "rm a.tmp"}), Reject("Not b."))
+    reviewer = _Reviewer(Edit({"command": "risky rm a.tmp"}), Reject("Not b."))
 
     _ask(engine, reviewer)
 
@@ -517,8 +464,8 @@ def test_calls_that_share_an_id_are_each_reviewed_and_answered():
     assert [status for status, _ in results] == ["error", "success", "success"]
     texts = [text for _, text in results]
     # The edit ran once, and only in place of the call it was made for.
-    assert sum(text.endswith("(simulated) Ran: rm a.tmp") for text in texts) == 1
-    assert any(text.startswith("(simulated) .:") for text in texts)
+    assert sum(text.endswith("Did: risky rm a.tmp") for text in texts) == 1
+    assert any(text == "Did: safe list" for text in texts)
     assert any("Not b." in text for text in texts)
     # Every call the model made has its own result in the history.
     (ai,) = [m for m in engine.history if isinstance(m, AIMessage) and m.tool_calls]
@@ -530,9 +477,9 @@ def test_only_the_calls_that_need_approval_are_reviewed():
     engine = _engine(
         ScriptedModel.replying(
             tool_calls(
-                ("list_files", {"directory": "."}),
-                ("run_shell", {"command": "rm notes.txt"}),
-                ("run_shell", {"command": "rm -rf /"}),
+                ("act", {"command": "safe list"}),
+                ("act", {"command": "risky rm notes.txt"}),
+                ("act", {"command": "forbidden rm"}),
             ),
             "Done.",
         )
@@ -541,7 +488,9 @@ def test_only_the_calls_that_need_approval_are_reviewed():
 
     _ask(engine, reviewer)
 
-    assert [dict(item.args) for item in reviewer.items] == [{"command": "rm notes.txt"}]
+    assert [dict(item.args) for item in reviewer.items] == [
+        {"command": "risky rm notes.txt"}
+    ]
     assert [status for status, _ in _tool_results(engine)] == [
         "success",
         "success",
@@ -551,7 +500,7 @@ def test_only_the_calls_that_need_approval_are_reviewed():
 
 def test_without_the_ui_a_call_that_needs_approval_is_rejected():
     engine = _engine(
-        ScriptedModel.replying(tool_call("run_shell", {"command": "make"}), "Sorry.")
+        ScriptedModel.replying(tool_call("act", {"command": "risky make"}), "Sorry.")
     )
 
     assert engine.run(prompt="Build it.") == "Sorry."
@@ -565,7 +514,12 @@ def test_without_the_ui_a_call_that_needs_approval_is_rejected():
 
 
 def _policy(*rules: dict[str, Any]):
-    tools = simulated_tools()
+    # Only classified, never run.
+    root = Path("workspace")
+    tools = [
+        *build_file_tools(workspace=Workspace(root=root, protected=[])),
+        build_shell_tool(root=root, timeout_seconds=1),
+    ]
     config = harness_config(rules=list(rules))
     return tool_policy(tools, compile_rules(config.permissions.rules, tools))
 
@@ -581,7 +535,9 @@ def test_a_rule_overrides_the_tools_own_risk():
     assert _risk_of(policy, "write_file", path="notes/a/b.md", content="") is Risk.SAFE
     assert _risk_of(policy, "write_file", path="src/app.py", content="") is Risk.RISKY
     classification = policy.classify("write_file", {"path": "notes/x", "content": ""})
-    assert classification.reason == "Rule 1 of the harness config makes it safe."
+    # The reviewer still sees what the tool said of the call.
+    assert classification.reason.startswith("It creates ")
+    assert classification.reason.endswith("Rule 1 of the harness config makes it safe.")
 
 
 def test_the_first_matching_rule_wins():
@@ -608,6 +564,7 @@ def test_no_rule_lets_through_a_call_its_tool_forbids():
         "git status > out.txt",
         "git status `rm x`",
         "git status $(rm x)",
+        "git status (rm x)",
         "git status\nrm -rf build",
     ],
 )
@@ -661,10 +618,18 @@ def test_a_rule_that_tightens_still_matches_a_chained_command():
     ],
 )
 def test_argument_matches(match, value, expected):
-    policy = _policy(
-        {"tool": "read_file", "when": {"path": match}, "risk": "forbidden"}
+    # Not read_file, which forbids some of these paths by itself.
+    @risk(Risk.SAFE)
+    @tool
+    def look(path: str) -> str:
+        """Look."""
+        return path
+
+    config = harness_config(
+        rules=[{"tool": "look", "when": {"path": match}, "risk": "forbidden"}]
     )
-    assert (_risk_of(policy, "read_file", path=value) is Risk.FORBIDDEN) is expected
+    policy = tool_policy([look], compile_rules(config.permissions.rules, [look]))
+    assert (_risk_of(policy, "look", path=value) is Risk.FORBIDDEN) is expected
 
 
 @pytest.mark.parametrize(
@@ -675,7 +640,7 @@ def test_a_rule_that_makes_paths_safe_cannot_be_walked_out_of(path):
         {"tool": "write_file", "when": {"path": {"glob": "notes/**"}}, "risk": "safe"}
     )
     assert _risk_of(policy, "write_file", path="notes/a.md", content="") is Risk.SAFE
-    assert _risk_of(policy, "write_file", path=path, content="") is Risk.RISKY
+    assert _risk_of(policy, "write_file", path=path, content="") is not Risk.SAFE
 
 
 def test_a_rule_tests_the_default_of_an_argument_the_model_left_out():
@@ -711,12 +676,12 @@ def test_a_tool_name_pattern_covers_every_tool_it_matches():
     policy = _policy({"tool": "*_file*", "risk": "forbidden"})
     assert _risk_of(policy, "read_file", path="a") is Risk.FORBIDDEN
     assert _risk_of(policy, "list_files", directory=".") is Risk.FORBIDDEN
-    assert _risk_of(policy, "run_shell", command="ls") is Risk.SAFE
+    assert _risk_of(policy, "run_shell", command="ls") is Risk.RISKY
 
 
 def test_a_pattern_may_match_no_tool_yet():
     policy = _policy({"tool": "mcp_*", "risk": "forbidden"})
-    assert _risk_of(policy, "run_shell", command="ls") is Risk.SAFE
+    assert _risk_of(policy, "run_shell", command="ls") is Risk.RISKY
 
 
 def test_a_misspelt_tool_stops_the_harness():
@@ -785,20 +750,16 @@ def test_config_rules_apply_through_the_agent_graph():
     engine = _engine(
         ScriptedModel.replying(
             tool_calls(
-                ("run_shell", {"command": "make test"}),
-                ("read_file", {"path": "keys/server.pem"}),
+                ("act", {"command": "risky make"}),
+                ("act", {"command": "safe list"}),
             ),
             "Done.",
         ),
         rules=[
+            {"tool": "act", "when": {"command": {"eq": "risky make"}}, "risk": "safe"},
             {
-                "tool": "run_shell",
-                "when": {"command": {"eq": "make test"}},
-                "risk": "safe",
-            },
-            {
-                "tool": "read_file",
-                "when": {"path": {"glob": "**/*.pem"}},
+                "tool": "act",
+                "when": {"command": {"regex": "list"}},
                 "risk": "forbidden",
             },
         ],
@@ -808,16 +769,18 @@ def test_config_rules_apply_through_the_agent_graph():
     _ask(engine, reviewer)
 
     assert reviewer.items == []
-    (shell, read) = _tool_results(engine)
-    assert shell == ("success", "(simulated) Ran: make test")
-    assert read[0] == "error"
-    assert "Rule 2 of the harness config makes it forbidden." in read[1]
+    (made, listed) = _tool_results(engine)
+    assert made == ("success", "Did: risky make")
+    assert listed[0] == "error"
+    assert "Rule 2 of the harness config makes it forbidden." in listed[1]
 
 
-def test_the_shipped_rules_fit_the_simulated_tools():
+def test_the_shipped_rules_fit_the_consortium_tools():
     from consortium.harness.config import load_config
     from consortium.harness.start_harness import HARNESS_CONFIG_YAML_FILE
 
-    rules = load_config(HARNESS_CONFIG_YAML_FILE).permissions.rules
-    assert rules
-    compile_rules(rules, simulated_tools())
+    config = load_config(HARNESS_CONFIG_YAML_FILE)
+    assert config.servers
+    rules = config.permissions.rules
+    compile_rules(rules, build_consortium_tools(servers=Servers(config.servers)))
+    compile_rules(rules, [])

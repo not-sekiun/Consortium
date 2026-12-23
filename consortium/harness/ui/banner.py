@@ -13,7 +13,7 @@ shooting stars pass behind it.
 
 The stars take their colours from the terminal's own theme: its white (the default
 foreground), blue and yellow. How finely their brightness can vary depends on the
-terminal's support (see ``consortium.harness.terminal``):
+terminal's support (see ``consortium.harness.ui.terminal``):
 
 - true colour: each star blends smoothly from the theme's background to its colour;
 - 256 colours: the same blend, in a few steps, each snapped to the palette;
@@ -27,7 +27,6 @@ render the stars are plain ASCII. The stars never paint a background colour. The
 redraws the art with ``Sky.art_frame(seconds)``.
 """
 
-import asyncio
 import math
 import random
 import re
@@ -38,11 +37,9 @@ from typing import NamedTuple
 from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.styles import Style
 
-from consortium.api.models.enums import State
 from consortium.api.models.server_models import ReleaseModel
-from consortium.api.rest import RestAPI
-from consortium.harness.config import ServerConfig
-from consortium.harness.terminal import (
+from consortium.harness.session import ServerDetails
+from consortium.harness.ui.terminal import (
     RGB,
     UNICODE_SYMBOLS,
     Symbols,
@@ -50,7 +47,7 @@ from consortium.harness.terminal import (
     TerminalTheme,
 )
 
-RELEASE_JSON_FILE = Path(__file__).parents[2] / "data" / "release.json"
+RELEASE_JSON_FILE = Path(__file__).parents[3] / "data" / "release.json"
 
 # The lettering, set four columns in from the left. The sky (added by Sky) runs four
 # columns past it on the right, and "[Ad astra!]" sits right-aligned under it.
@@ -81,7 +78,7 @@ STYLE = Style.from_dict(
         "value": "bold ansicyan",
         "good": "bold ansigreen",
         "bad": "bold ansired",
-        "pending": "#d7af00",
+        "pending": "ansiyellow",
         "noun": "bold ansimagenta",
         "role.admin": "bold ansired",
         "role.operator": "bold ansigreen",
@@ -504,50 +501,6 @@ class Sky:
                     add("", " ")
             add("", "\n")
         return fragments
-
-
-@dataclass(frozen=True)
-class ServerDetails:
-    release: ReleaseModel
-    username: str
-    role: str
-    running_listeners: int
-    agents: int
-
-
-async def fetch_server_details(
-    server: ServerConfig | None, timeout: float = 10
-) -> ServerDetails | None:
-    """Log in and read what the banner shows. None when there is no server to read."""
-    if server is None:
-        return None
-    rest_api = RestAPI(
-        username=server.username,
-        password=server.password,
-        remote_host=server.remote_host,
-        remote_port=server.remote_port,
-    )
-    try:
-        async with asyncio.timeout(timeout):
-            try:
-                await rest_api.connect()
-                release = await rest_api.get_server_release()
-                listeners = await rest_api.get_all_listeners()
-                user = await rest_api.get_own_user_info()
-                agents = await rest_api.get_all_agents()
-            finally:
-                await rest_api.disconnect()
-    except Exception:  # noqa: BLE001 - the banner only reports whether it is connected
-        return None
-    return ServerDetails(
-        release=release,
-        username=server.username,
-        role=user.role.name,
-        running_listeners=sum(
-            listener.status.state == State.RUNNING for listener in listeners
-        ),
-        agents=len(agents),
-    )
 
 
 def load_release(path: Path = RELEASE_JSON_FILE) -> ReleaseModel | None:

@@ -1,6 +1,6 @@
 """What a person reviewing a tool call sees, and the answers they can give."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -16,6 +16,10 @@ class ReviewItem:
     classification: Classification
     # The verdict the same tool would give other arguments: for checking an edit.
     recheck: Callable[[Mapping[str, Any]], Verdict] = field(compare=False)
+    # Optional async prefetch before rechecking edited arguments (e.g. capability tags).
+    prepare: Callable[[Mapping[str, Any]], Awaitable[None]] | None = field(
+        default=None, compare=False
+    )
 
 
 @dataclass(frozen=True)

@@ -2,8 +2,8 @@
 
 By default, the server loads its configuration from `data/server/server_config.json`. This
 file controls the socket address the server binds to, which remote hosts are allowed or
-denied, the value sent in the `Server` HTTP header, TLS certificate paths, and the SQL
-database connection.
+denied, the value sent in the `Server` HTTP header, TLS certificate paths, the SQL
+database connection, and which types of extension are loaded.
 
 Change the `local_host` and `local_port` fields to specify the socket address the server
 should bind to.
@@ -22,7 +22,8 @@ should bind to.
     "server_header": null,
     "ssl_keyfile": null,
     "ssl_certfile": null,
-    "database": "sqlite+aiosqlite:///data/server/consortium.db"
+    "database": "sqlite+aiosqlite:///data/server/consortium.db",
+    "disabled_extension_types": []
 }
 ```
 
@@ -36,6 +37,7 @@ should bind to.
 | `ssl_keyfile`           | Path to the TLS private key file.                                                     | `null`        |
 | `ssl_certfile`          | Path to the TLS certificate file.                                                     | `null`        |
 | `database`              | SQLAlchemy async database URL, overridden by `CONSORTIUM_DATABASE_URL` or `-db`/`--database`. | `null` when omitted; the shipped file uses the SQLite URL above. |
+| `disabled_extension_types` | Extension types not to load at startup: a list of `plugin`, `event-hook`, `listener` and `agent`, or `"all"`. | `[]` |
 
 ## Database
 
@@ -67,6 +69,35 @@ table), it seeds the default roles (see
 accounts. Default roles are only seeded during this initial setup: individually deleted or
 renamed roles are not recreated on subsequent startups. See
 [User Accounts](user-accounts.md#creating-the-first-account) to create the first one.
+
+## Disabling extensions
+
+Set `disabled_extension_types` to keep whole types of extension from loading when the
+server starts, for example to find out whether a plugin is causing a problem:
+
+```json
+"disabled_extension_types": ["plugin", "event-hook"]
+```
+
+Use `"all"` instead of a list to load no extensions at all. The server still runs, but
+has no listener or agent templates.
+
+- Extensions of a disabled type are not imported, so none of their code runs. This takes
+  precedence over `enabled` in their `manifest.json`.
+- An extension that depends on one of a disabled type fails to load, and the server logs
+  why.
+- The third-party dependencies of these extensions are not installed at startup. Ones
+  that are already installed stay installed.
+
+To disable types for one run, pass `--disable-extensions` to the server instead, once per
+type. It replaces the field in the configuration file:
+
+```shell
+uv run consortium.py server --disable-extensions plugin --disable-extensions event-hook
+uv run consortium.py server --disable-extensions all
+```
+
+To disable a single extension, set `enabled` to `false` in its `manifest.json`.
 
 ## HTTPS
 

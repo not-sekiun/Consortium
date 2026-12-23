@@ -1,6 +1,6 @@
 import asyncio
 import pathlib
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from typing import Any, overload
 
@@ -24,7 +24,10 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     InternalExtensionError,
     InvalidExtensionManifestFileSchemaError,
 )
-from consortium.server.models.extension_models import ExtensionManifestModel
+from consortium.server.models.extension_models import (
+    ExtensionManifestModel,
+    ExtensionType,
+)
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.services.extensions.extension_discovery import (
     MANIFEST_FILE_NAME,
@@ -60,7 +63,8 @@ from consortium.server.utils import (
 class DiscoveryResult:
     # The extensions that were instantiated, each with its kind, in directory order.
     found: list[tuple[ExtensionKind, Any]] = field(default_factory=list)
-    # The root directories of the extensions that are disabled.
+    # The root directories of the extensions that are disabled, each by its manifest or
+    # by its type.
     disabled: list[pathlib.Path] = field(default_factory=list)
     # The root directory of each extension that failed to import, with the error.
     errored: list[tuple[pathlib.Path, Exception]] = field(default_factory=list)
@@ -165,6 +169,7 @@ class ExtensionsService:
         self,
         directory: pathlib.Path | None = None,
         ignore_enabled: bool = False,
+        disabled_types: Collection[ExtensionType] = (),
     ) -> DiscoveryResult:
         """Instantiates every extension under a directory without registering it.
 
@@ -178,6 +183,8 @@ class ExtensionsService:
             directory: The directory to search. Defaults to the framework extensions
                 directory.
             ignore_enabled: When `True`, bypasses the `enabled` check of every manifest.
+            disabled_types: The extension types to treat as disabled, whatever the
+                manifests and `ignore_enabled` say.
 
         Returns:
             The extensions found with their kinds, the directories of the disabled
@@ -217,6 +224,9 @@ class ExtensionsService:
             kind: ExtensionKind | None = None
             try:
                 kind = self._find_kind_of_extension(directory=extension_directory)
+                if kind.manifest_type in disabled_types:
+                    result.disabled.append(extension_directory)
+                    continue
                 loaded = self._loaders[kind].get_extension_from_directory(
                     directory=extension_directory,
                     ignore_enabled_extension_flag=ignore_enabled,
@@ -620,6 +630,7 @@ class ExtensionsService:
         directory: pathlib.Path | None = None,
         ignore_enabled: bool = False,
         timeout: float | None = 5,
+        disabled_types: Collection[ExtensionType] = (),
     ) -> None:
         """Discovers and loads every extension under a directory, in two stages.
 
@@ -646,6 +657,8 @@ class ExtensionsService:
             ignore_enabled: When `True`, extensions are loaded even if disabled.
             timeout: The seconds to wait for each extension to start. `None` waits
                 indefinitely.
+            disabled_types: The extension types not to load, even if `ignore_enabled`
+                is `True`. An extension that depends on one of them fails to load.
 
         Raises:
             ExtensionsServiceShuttingDownError: If shutdown has begun, before or
@@ -658,8 +671,15 @@ class ExtensionsService:
         # Refused as a whole, not logged as one failure per extension.
         self._registry.ensure_open()
         self._logger.info("Loading framework extensions...")
+        if disabled_types:
+            self._logger.warning(
+                "Extensions of these types are disabled and will not be loaded: {}",
+                ", ".join(sorted(disabled_types)),
+            )
         discovered = self.discover_extensions(
-            directory=directory, ignore_enabled=ignore_enabled
+            directory=directory,
+            ignore_enabled=ignore_enabled,
+            disabled_types=disabled_types,
         )
         for path in discovered.disabled:
             self._logger.info(

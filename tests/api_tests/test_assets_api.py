@@ -1,4 +1,5 @@
 import io
+import tarfile
 
 import pytest
 
@@ -136,3 +137,47 @@ async def test_upload_asset_with_malformed_multipart_returns_400_and_is_document
         expected_error_code="BAD_REQUEST_ERROR",
         expected_status_code=400,
     )
+
+
+def _tar_bytes(mode: str, entries: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode=mode) as tf:
+        for name, data in entries.items():
+            info = tarfile.TarInfo(name=name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("archive_format", "tar_mode"),
+    [
+        (".tar.gz", "w:gz"),
+        (".tar.bz2", "w:bz2"),
+        (".tar.xz", "w:xz"),
+    ],
+)
+async def test_upload_directory_asset_accepts_explicit_compound_archive_formats(
+    admin_client, archive_format, tar_mode
+):
+    payload = _tar_bytes(tar_mode, {"hello.txt": b"from-tar"})
+    response = await admin_client.post(
+        "/api/assets/upload",
+        data={
+            "is_directory": "true",
+            "name": f"bundle-{tar_mode.split(':')[1]}",
+            "directory_archive_file_format": archive_format,
+        },
+        # Extensionless filename forces the server to rely on directory_archive_file_format.
+        files={
+            "file": ("archive_blob", io.BytesIO(payload), "application/octet-stream")
+        },
+    )
+    validate_response(
+        test_response=response,
+        expected_model=AssetModel,
+        expected_status_code=200,
+    )
+    body = response.json()
+    assert body["is_directory"] is True
+    await admin_client.delete(f"/api/assets/{body['resource_id']}")

@@ -1,28 +1,40 @@
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from langchain.agents import create_agent
-from langchain.agents.middleware import AgentMiddleware, SummarizationMiddleware
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    SummarizationMiddleware,
+    ToolCallLimitMiddleware,
+    ToolCallRequest,
+    ToolErrorMiddleware,
+)
 from langchain.agents.middleware.human_in_the_loop import Decision as HITLDecision
 from langchain.messages import AIMessage, AnyMessage, HumanMessage
-from langchain.tools import BaseTool
+from langchain.tools import BaseTool, ToolException
 from langchain_core.messages import BaseMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command, GraphOutput, Interrupt
 
 from consortium.harness.config import HarnessConfig, load_config
-from consortium.harness.exceptions import AgentRunError
+from consortium.harness.exceptions import AgentRunError, ModelConfigError
 from consortium.harness.load_model import load_model
 from consortium.harness.permissions.audit import AuditLog
+from consortium.harness.permissions.capability import CapabilityResolver
 from consortium.harness.permissions.middleware import (
     PermissionCheck,
     permission_middleware,
 )
-from consortium.harness.permissions.policy import Decision, Permissions
+from consortium.harness.permissions.policy import (
+    Decision,
+    Permissions,
+    Verdict,
+    args_key,
+)
 from consortium.harness.permissions.review import (
     Approve,
     Edit,
@@ -34,7 +46,10 @@ from consortium.harness.permissions.review import (
 )
 from consortium.harness.permissions.rules import compile_rules
 from consortium.harness.permissions.tagging import tool_policy
-from consortium.harness.simulated_tools import simulated_tools
+from consortium.harness.servers import Servers
+from consortium.harness.tools.consortium_tools import build_consortium_tools
+from consortium.harness.tools.file_tools import Workspace, build_file_tools
+from consortium.harness.tools.shell_tool import ShellJobManager, build_shell_tools
 
 
 class Engine:
@@ -50,31 +65,74 @@ class Engine:
         self,
         config_path: str | Path,
         permissions: Permissions | None = None,
-        *,
+        servers: Servers | None = None,
         tools: Sequence[BaseTool] | None = None,
+        *,
+        capability_resolver: CapabilityResolver | None = None,
     ) -> None:
         config = load_config(config_path)
         self.model = load_model(config_path=config_path)
-        # Simulated until the harness has real tools.
-        self.tools = list(simulated_tools() if tools is None else tools)
+        self._shell_jobs: ShellJobManager | None = None
+        self._capability_resolver: CapabilityResolver | None = (
+            capability_resolver
+            if capability_resolver is not None
+            else (CapabilityResolver(servers=servers) if servers is not None else None)
+        )
+        if tools is not None:
+            self.tools = list(tools)
+        else:
+            workspace = _workspace(config=config, config_path=Path(config_path))
+            if workspace is not None:
+                self._shell_jobs = ShellJobManager()
+            self.tools = _workspace_tools(
+                config=config, workspace=workspace, shell_jobs=self._shell_jobs
+            )
+            if servers is not None:
+                self.tools += build_consortium_tools(
+                    servers=servers,
+                    workspace=workspace,
+                    capability_resolver=self._capability_resolver,
+                )
         self.permissions = (
             Permissions(config.permissions.mode) if permissions is None else permissions
         )
-        rules = compile_rules(config.permissions.rules, self.tools)
-        self._check = PermissionCheck(tool_policy(self.tools, rules), self.permissions)
+        rules = compile_rules(
+            config.permissions.rules,
+            self.tools,
+            capability_resolver=self._capability_resolver,
+        )
+        self._check = PermissionCheck(
+            tool_policy(self.tools, rules),
+            self.permissions,
+            capability_resolver=self._capability_resolver,
+        )
         self.audit = AuditLog(_audit_directory(config, Path(config_path)))
         # Pausing for a review needs a checkpointer; each turn has its own thread in
         # it, deleted when the turn ends. The conversation is kept in `_history`.
         self._checkpointer = InMemorySaver()
+        review, prefetch, gate = permission_middleware(
+            self._check, (tool.name for tool in self.tools), self.audit
+        )
+        middleware: list[AgentMiddleware[Any, Any, Any]] = [
+            *_history_middleware(config, self.model),
+            # LangChain runs these on the model's answer from the last to the
+            # first: the gate gives the calls their ids locally, then the limit
+            # can end an oversized turn before capability prefetch or review runs.
+            review,
+            prefetch,
+            # Per thread, since each turn has its own; LangChain's limit per run
+            # starts again after every review.
+            ToolCallLimitMiddleware(
+                thread_limit=config.permissions.max_tool_calls_per_turn,
+                exit_behavior="end",
+            ),
+            gate,
+            ToolErrorMiddleware(_tool_error),
+        ]
         self.agent = create_agent(
             model=self.model,
             tools=self.tools,
-            middleware=[
-                *_history_middleware(config, self.model),
-                *permission_middleware(
-                    self._check, (tool.name for tool in self.tools), self.audit
-                ),
-            ],
+            middleware=middleware,
             checkpointer=self._checkpointer,
         )
         self._history: list[AnyMessage] = []
@@ -85,6 +143,11 @@ class Engine:
     def history(self) -> list[AnyMessage]:
         """The messages of the turns kept so far, oldest first."""
         return list(self._history)
+
+    @property
+    def shell_jobs(self) -> ShellJobManager | None:
+        """Background shell jobs tracked by this engine, or None without a workspace."""
+        return self._shell_jobs
 
     def run(self, prompt: str = "Say hello world.") -> str:
         """Send one prompt without the UI: calls that need approval are rejected."""
@@ -122,6 +185,11 @@ class Engine:
         """Forget the conversation: the next prompt starts a new one."""
         self._history = []
         self.summarized = False
+
+    async def close(self) -> None:
+        """Stop any running background shell jobs owned by this engine."""
+        if self._shell_jobs is not None:
+            await self._shell_jobs.close()
 
     async def _invoke(self, request: Any, config: RunnableConfig) -> GraphOutput:
         try:
@@ -163,27 +231,52 @@ class Engine:
         call_ids: Sequence[str | None] = (),
     ) -> list[HITLDecision]:
         decisions: list[HITLDecision] = []
-        approved_for_session: list[ReviewItem] = []
+        approved_for_session: list[tuple[ReviewItem, str]] = []
         actions = interrupt.value["action_requests"]
         if len(call_ids) != len(actions):
             call_ids = [None] * len(actions)
         for action, call_id in zip(actions, call_ids, strict=True):
             name, args = action["name"], action["args"]
+            await self._check.prepare(name, args)
+            reviewed_context = self._check.approval_context(name, args)
+            recheck_contexts: dict[str, str] = {}
+
+            def _recheck(
+                edited: Mapping[str, Any],
+                name: str = name,
+                contexts: dict[str, str] = recheck_contexts,
+            ) -> Verdict:
+                contexts[args_key(edited)] = self._check.approval_context(name, edited)
+                return self._check.check(name, edited)
+
             item = ReviewItem(
                 tool=name,
                 args=args,
                 classification=self._check.policy.classify(name, args),
-                recheck=lambda edited, name=name: self._check.check(name, edited),
+                recheck=_recheck,
+                prepare=lambda edited, name=name: self._check.prepare(
+                    name, edited, force_refresh=True
+                ),
             )
             decision = await reviewer(item)
             if isinstance(decision, Approve) and decision.for_session:
-                approved_for_session.append(item)
+                approved_for_session.append((item, reviewed_context))
+            elif isinstance(decision, Edit):
+                edited_context = recheck_contexts.get(
+                    args_key(decision.args),
+                    self._check.approval_context(name, decision.args),
+                )
+                self._check.record_reviewed_edit(call_id, decision.args, edited_context)
             self._record_review(call_id, item, decision)
             decisions.append(self._decision(item, decision))
         # Only once every call is reviewed: a review cancelled partway through must
         # not leave approvals behind for later turns.
-        for item in approved_for_session:
-            self.permissions.approve_for_session(item.tool, item.args)
+        for item, reviewed_context in approved_for_session:
+            self.permissions.approve_for_session(
+                item.tool,
+                item.args,
+                context_key=reviewed_context,
+            )
         return decisions
 
     def _record_review(
@@ -242,6 +335,47 @@ def _history_middleware(
             trim_tokens_to_summarize=None,
         )
     ]
+
+
+def _workspace(config: HarnessConfig, config_path: Path) -> Workspace | None:
+    if config.workspace is None:
+        return None
+    root = config_path.parent / config.workspace.root
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ModelConfigError(f"Cannot use '{root}' as the workspace: {exc}") from exc
+    # The agent must not loosen its own permissions, read the server password in the
+    # config, or rewrite the record of what it did.
+    protected = [config_path]
+    audit_directory = _audit_directory(config, config_path)
+    if audit_directory is not None:
+        protected.append(audit_directory)
+    return Workspace(root=root, protected=protected)
+
+
+def _workspace_tools(
+    config: HarnessConfig,
+    workspace: Workspace | None,
+    shell_jobs: ShellJobManager | None = None,
+) -> list[BaseTool]:
+    if workspace is None:
+        return []
+    assert config.workspace is not None
+    return [
+        *build_file_tools(workspace=workspace),
+        *build_shell_tools(
+            root=workspace.root,
+            timeout_seconds=config.workspace.command_timeout_seconds,
+            jobs=shell_jobs,
+        ),
+    ]
+
+
+def _tool_error(error: Exception, request: ToolCallRequest) -> str | None:
+    """What the model is told when a tool fails, so it can try something else. Any
+    other error is a bug, and ends the turn."""
+    return str(error) if isinstance(error, ToolException | OSError) else None
 
 
 def _is_summary(message: BaseMessage) -> bool:
