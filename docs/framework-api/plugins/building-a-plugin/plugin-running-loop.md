@@ -50,8 +50,9 @@ async def on_running(self) -> None:
 
 ## Accessing services
 
-`self.services` (`PluginServices`) exposes every framework service as an attribute,
-plus this plugin's `plugin_app_service`. The getters below are synchronous:
+`self.services` (`PluginServices`) includes the
+[shared extension services](../../../reference/services/services-overview.md) and
+this plugin's [`plugin_app_service`](plugin-http-endpoints.md). The getters below are synchronous.
 
 ```python
 agents = self.services.agents_service.get_all_agents()
@@ -68,12 +69,5 @@ await self.services.listeners_service.start_listener_by_listener_id(
     listener_id=listener.listener_id,
 )
 ```
-
-Browse the available services in `consortium/server/services/`. Most files there
-correspond to one service on the namespace (e.g. `agents_service.py` becomes
-`self.services.agents_service`). The extensions service is not on it: an extension does
-not load or unload other extensions. The debug console plugin
-(`consortium/extensions/plugins/debug_console/`) gives you live tab-completed access to
-every service at runtime.
 
 Continue to [Plugin Shutdown](plugin-shutdown.md) to handle the end of the loop.

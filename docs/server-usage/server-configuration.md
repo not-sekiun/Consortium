@@ -49,6 +49,12 @@ configuration file is selected with `--server-config`. Passing `-db`/`--database
 command line takes precedence over both; passing it with no URL selects an in-memory
 SQLite database.
 
+The database stores accounts, roles, extension data and metadata for all three
+repositories. Resource files stay on disk under `data/server/`. Changing databases
+can therefore change which files the server recognizes. See
+[repository entries](../cli-usage/managing-repositories.md#entries) for how the
+server handles missing files at startup.
+
 !!! warning
     When `database` is `null` or omitted (and no environment or command line override is
     set), when an in-memory SQLite URL or bare `-db`/`--database` is passed, or when

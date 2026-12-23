@@ -204,19 +204,21 @@ if __name__ == "__main__":
 
 In both modes, `connect()` starts receiving and dispatching events, and mints a fresh
 single-use ticket from `POST /api/ws/ticket` on every connection attempt so tickets are
-never reused across reconnects. `wait_until_disconnected()` returns once you call
-`disconnect()`, and raises `WebsocketsAPIReceiverError` if the connection fails: its
-subclass `WebsocketsAPIAccessRevokedError` when the server revoked the session's access,
-and `WebsocketsAPIConnectionLostError` when the connection otherwise dropped or was
-closed by the server.
+never reused across reconnects. `wait_until_disconnected()` returns normally when
+you close the connection with `disconnect()`. If the connection fails first, it
+raises `WebsocketsAPIReceiverError` or one of its subclasses (see below). For a
+malformed server frame, the underlying `InvalidServerWebsocketAPIResponseError` is
+available as the receiver error's `__cause__`.
 
 ## Error handling
 
-All errors raised by `RestAPI` and `WebsocketsEventsAPI` inherit from
-`ConsortiumAPIError` in `consortium.api.exceptions`:
+The client defines the following exception hierarchy in `consortium.api.exceptions`.
+Incorrect usage can also raise built-in exceptions, such as `ValueError` when
+`connect()` has no REST client to obtain a ticket from.
 
 - `ConsortiumAPIError`
     - `RestAPIError`
+        - `InvalidRestAPIPathParameterError` (also a `ValueError`) if a URL path argument is not a single segment
         - `RestAPIAuthenticationError`
             - `InvalidRestAPICredentialsError`
             - `RestAPIAlreadyLoggedInError`

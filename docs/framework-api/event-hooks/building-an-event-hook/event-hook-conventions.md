@@ -27,9 +27,9 @@ def _format_summary(counts: dict) -> str:
 
 ## Using services
 
-`self.services` (`ExtensionServices`) exposes every framework service as an attribute.
-It has the services every extension object gets, without the extras of other kinds (a
-plugin's `plugin_app_service`, for example):
+Event hooks receive the [shared extension services](../../../reference/services/services-overview.md)
+through `self.services` (`ExtensionServices`). Services specific to other objects,
+such as a plugin's `plugin_app_service`, are unavailable here.
 
 ```python
 # Enrich event data with a live lookup
