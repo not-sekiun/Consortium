@@ -1,8 +1,12 @@
 import asyncio
+import contextlib
 import pathlib
+import socket
 
+import httpx2
 import pytest
-from fastapi import APIRouter
+from fastapi import APIRouter, FastAPI
+from fastapi.responses import StreamingResponse
 from loguru import logger
 from pydantic import SecretStr
 
@@ -12,6 +16,7 @@ from consortium.framework.plugins import BasePlugin
 from consortium.server import server as server_module
 from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
     AppConfigurationFrozenError,
+    AppLifecycleError,
     AppRegistrationConflictError,
 )
 from consortium.server.models.logging_models import LoggingConfigModel
@@ -22,6 +27,7 @@ from consortium.server.utils import (
     run_async_background_task,
     wait_for_background_tasks,
 )
+from tests.server_helpers import run_server
 
 _MOCK_PROFILES = pathlib.Path(__file__).parents[1] / "api_tests" / "mocks"
 
@@ -31,14 +37,13 @@ def anyio_backend():
     return "asyncio"
 
 
-def _build(tmp_path, database=None):
+def _build(tmp_path, **config):
     services = build_server_services(
         server_config=ServerConfigModel(
             local_host="127.0.0.1",
-            local_port=0,
-            database=database,
             # Keeps the extensions installed in `consortium/extensions` out.
             disabled_extension_types="all",
+            **{"local_port": 0, **config},
         ),
         logging_config=LoggingConfigModel(),
         server_data_directory=tmp_path,
@@ -54,17 +59,6 @@ def _build(tmp_path, database=None):
 @pytest.fixture
 def server(tmp_path):
     return _build(tmp_path)
-
-
-# `serve` runs Uvicorn until a signal stops it. The tests drive the whole lifecycle
-# through `start_server`, so serving is replaced by what the test does while the server
-# is up, and the real startup and shutdown run around it.
-def _serve(monkeypatch, services, while_serving=None):
-    async def serve():
-        if while_serving is not None:
-            await while_serving()
-
-    monkeypatch.setattr(services.app_service, "serve", serve)
 
 
 # The server loads extensions from the fixed `consortium/extensions` directory, which a
@@ -108,12 +102,12 @@ async def _create_listener_and_generator(services):
     return listener, generator
 
 
-async def _start(services, listener, generator, blocking):
+async def _start(services, listener, generator):
     await services.listeners_service.start_listener_by_listener_id(
-        listener_id=listener.listener_id, blocking=blocking
+        listener_id=listener.listener_id, blocking=True
     )
     await services.agent_generators_service.start_agent_generator_by_agent_generator_id(
-        agent_generator_id=generator.agent_generator_id, blocking=blocking
+        agent_generator_id=generator.agent_generator_id, blocking=True
     )
 
 
@@ -219,9 +213,8 @@ async def test_routes_are_frozen_before_the_server_start_event(server, monkeypat
     services.events_service.register_event_handler_to_event_type(
         event_type=EventType.START_SERVER, event_handler=add_route_on_start
     )
-    _serve(monkeypatch, services)
 
-    await server.start_server()
+    await run_server(server, services)
 
     assert len(errors) == 1
 
@@ -243,9 +236,8 @@ async def test_extensions_load_with_accounts_and_roles_ready_and_routes_still_op
         )
 
     _load_extensions_with(monkeypatch, services, on_load)
-    _serve(monkeypatch, services)
 
-    await server.start_server()
+    await run_server(server, services)
 
     assert seen["accounts"] == ["root"]
     assert seen["roles"] > 0
@@ -261,9 +253,7 @@ async def test_startup_loads_no_extension_of_a_type_the_config_disables(
     async def while_serving():
         loaded.extend(services.extensions_service.get_extensions())
 
-    _serve(monkeypatch, services, while_serving=while_serving)
-
-    await server.start_server()
+    await run_server(server, services, while_serving)
 
     assert loaded == []
 
@@ -281,8 +271,7 @@ async def test_extensions_load_after_the_repositories(tmp_path, monkeypatch):
             )
         )
 
-    _serve(monkeypatch, first_services, while_serving=create_asset)
-    await first_server.start_server()
+    await run_server(first_server, first_services, create_asset)
 
     server, services = _build(tmp_path, database=database)
     seen = []
@@ -293,41 +282,204 @@ async def test_extensions_load_after_the_repositories(tmp_path, monkeypatch):
         )
 
     _load_extensions_with(monkeypatch, services, on_load)
-    _serve(monkeypatch, services)
 
-    await server.start_server()
+    await run_server(server, services)
 
     assert seen == [created[0].resource_id]
 
 
+@pytest.fixture
+def port():
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        return free.getsockname()[1]
+
+
+def _client(port):
+    return httpx2.AsyncClient(base_url=f"http://127.0.0.1:{port}", timeout=5)
+
+
+# Mounts a public app under `/plugin` as an extension does while it loads. An event hook
+# owns it, since a hook serves for as long as it is loaded.
+def _mount_while_loading(monkeypatch, services, child, lifespan=None):
+    async def on_load():
+        hook = _SteppedEventHook([])
+        await services.extensions_service.load_extension(
+            loaded=hook, kind=services.event_hook_kind
+        )
+        services.app_service.mount(
+            path="/plugin",
+            app=child,
+            extension_label=hook.label,
+            auth="public",
+            lifespan=lifespan,
+        )
+
+    _load_extensions_with(monkeypatch, services, on_load)
+
+
 @pytest.mark.anyio
-async def test_a_route_conflict_aborts_startup_before_the_start_event_and_shuts_down(
-    server, monkeypatch
+async def test_the_server_accepts_requests_when_it_announces_its_start(tmp_path, port):
+    server, services = _build(tmp_path, local_port=port, server_header="custom")
+    connected = []
+    responses = []
+
+    def connect_on_start(event):
+        # Blocks the event loop, so a server that is not listening yet cannot begin to.
+        with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+            connected.append(True)
+
+    services.events_service.register_event_handler_to_event_type(
+        event_type=EventType.START_SERVER, event_handler=connect_on_start
+    )
+
+    async def while_serving():
+        async with _client(port) as client:
+            responses.append(await client.get("/docs"))
+
+    await run_server(server, services, while_serving)
+
+    assert connected == [True]
+    assert responses[0].status_code == 200
+    assert responses[0].headers["server"] == "custom"
+
+
+@pytest.mark.anyio
+async def test_a_taken_port_is_reported_before_anything_loads(
+    tmp_path, port, monkeypatch
 ):
-    server, services = server
+    server, services = _build(tmp_path, local_port=port)
+    steps = []
+
+    async def on_load():
+        steps.append("load")
+
+    _load_extensions_with(monkeypatch, services, on_load)
+    for event_type in (EventType.START_SERVER, EventType.STOP_SERVER):
+        services.events_service.register_event_handler_to_event_type(
+            event_type=event_type,
+            event_handler=lambda event: steps.append(event.event_type),
+        )
+
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", port))
+        other.listen()
+        await server.start_server()
+
+    assert steps == []
+    assert not services.database_service.is_started
+
+
+@pytest.mark.anyio
+async def test_an_unusable_certificate_fails_the_start(tmp_path):
+    key, certificate = tmp_path / "test.key", tmp_path / "test.crt"
+    key.write_text("key")
+    certificate.write_text("certificate")
+    server, services = _build(tmp_path, ssl_keyfile=key, ssl_certfile=certificate)
     started = []
     services.events_service.register_event_handler_to_event_type(
         event_type=EventType.START_SERVER, event_handler=started.append
     )
 
-    async def register_conflicting_routes():
-        router = APIRouter()
-        router.add_api_route("/hello", lambda: None)
-        services.app_service.include_router(
-            router, extension_label=_ParkedPlugin.label, prefix="/ui"
-        )
-        # A route added straight onto the app after the plugin registered is only
-        # caught when the routes are frozen.
-        services.app_service.get_app().add_api_route("/ui/hello", lambda: None)
-
-    _load_extensions_with(monkeypatch, services, register_conflicting_routes)
-    _serve(monkeypatch, services)
-
-    with pytest.raises(AppRegistrationConflictError):
+    with pytest.raises(AppLifecycleError):
         await server.start_server()
 
     assert started == []
-    assert not services.database_service.is_started
+
+
+@pytest.mark.anyio
+async def test_an_open_stream_ends_at_the_time_limit_and_lifespans_still_exit(
+    tmp_path, port, monkeypatch
+):
+    # The limit has no public setting; shortened so the test does not take seconds.
+    monkeypatch.setattr(server_module, "_OPEN_REQUESTS_TIMEOUT_SECONDS", 1)
+    server, services = _build(tmp_path, local_port=port)
+    child = FastAPI()
+    steps = []
+    streams = []
+
+    @child.get("/stream")
+    async def stream():
+        async def chunks():
+            try:
+                yield b"first"
+                await asyncio.Event().wait()
+            finally:
+                steps.append("stream ended")
+
+        return StreamingResponse(chunks())
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app):
+        yield
+        steps.append("lifespan exited")
+
+    _mount_while_loading(monkeypatch, services, child, lifespan=lifespan)
+
+    async with contextlib.AsyncExitStack() as open_client:
+
+        async def while_serving():
+            client = await open_client.enter_async_context(_client(port))
+            response = await client.send(
+                client.build_request("GET", "/plugin/stream"), stream=True
+            )
+            # Kept, because the connection closes once the iterator is garbage collected.
+            streams.append(response.aiter_bytes())
+            assert await anext(streams[0]) == b"first"
+
+        async with asyncio.timeout(10):
+            await run_server(server, services, while_serving)
+
+    assert steps == ["stream ended", "lifespan exited"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("handler_ends", [True, False], ids=["fails", "hangs"])
+async def test_a_bad_start_event_handler_neither_stops_nor_holds_up_the_server(
+    tmp_path, port, handler_ends
+):
+    server, services = _build(tmp_path, local_port=port)
+    statuses = []
+
+    async def bad_handler(event):
+        if handler_ends:
+            raise RuntimeError("handler boom")
+        await asyncio.Event().wait()
+
+    services.events_service.register_event_handler_to_event_type(
+        event_type=EventType.START_SERVER, event_handler=bad_handler
+    )
+
+    async def while_serving():
+        async with _client(port) as client:
+            statuses.append((await client.get("/docs")).status_code)
+
+    async with asyncio.timeout(5):
+        await run_server(server, services, while_serving)
+
+    assert statuses == [200]
+
+
+@pytest.mark.anyio
+async def test_a_failing_lifespan_does_not_stop_the_server(tmp_path, port, monkeypatch):
+    server, services = _build(tmp_path, local_port=port)
+
+    @contextlib.asynccontextmanager
+    async def failing(app):
+        raise RuntimeError("lifespan boom")
+        yield
+
+    _mount_while_loading(monkeypatch, services, FastAPI(), lifespan=failing)
+    statuses = []
+
+    async def while_serving():
+        async with _client(port) as client:
+            for path in ("/plugin/docs", "/docs"):
+                statuses.append((await client.get(path)).status_code)
+
+    await run_server(server, services, while_serving)
+
+    assert statuses == [503, 200]
 
 
 @pytest.mark.anyio
@@ -348,10 +500,9 @@ async def test_a_failure_loading_the_extensions_aborts_startup_and_shuts_down(
         raise AppRegistrationConflictError("conflict")
 
     _load_extensions_with(monkeypatch, services, fail)
-    _serve(monkeypatch, services)
 
     with pytest.raises(AppRegistrationConflictError):
-        await server.start_server()
+        await run_server(server, services)
 
     assert started == []
     assert not services.database_service.is_started
@@ -375,7 +526,7 @@ async def test_shutdown_stops_listeners_and_generators_before_the_extensions_and
 
     async def while_serving():
         listener, generator = await _create_listener_and_generator(services)
-        await _start(services, listener, generator, blocking=True)
+        await _start(services, listener, generator)
         services.events_service.register_event_handler_to_event_type(
             event_type=EventType.STOP_SERVER,
             event_handler=lambda event: steps.append(
@@ -387,9 +538,7 @@ async def test_shutdown_stops_listeners_and_generators_before_the_extensions_and
             kind=services.plugin_kind,
         )
 
-    _serve(monkeypatch, services, while_serving)
-
-    await server.start_server()
+    await run_server(server, services, while_serving)
 
     assert steps == [
         ("stop event", State.RUNNING, State.RUNNING),
@@ -416,7 +565,7 @@ async def test_events_emitted_during_shutdown_arrive_before_teardown(
 
     async def while_serving():
         listener, generator = await _create_listener_and_generator(services)
-        await _start(services, listener, generator, blocking=True)
+        await _start(services, listener, generator)
         await services.extensions_service.load_extension(
             loaded=plugin, kind=services.plugin_kind
         )
@@ -424,9 +573,7 @@ async def test_events_emitted_during_shutdown_arrive_before_teardown(
             loaded=event_hook, kind=services.event_hook_kind
         )
 
-    _serve(monkeypatch, services, while_serving)
-
-    await server.start_server()
+    await run_server(server, services, while_serving)
 
     # The listener's stop event reaches the event hook before the plugins tear down.
     assert steps.index(f"event hook got {EventType.LISTENER_STOPPED}") < steps.index(
@@ -480,10 +627,8 @@ async def test_a_hung_event_handler_delays_shutdown_once(server, monkeypatch):
             )
         )
 
-    _serve(monkeypatch, services, while_serving)
-
     try:
-        await asyncio.wait_for(server.start_server(), timeout=5)
+        await asyncio.wait_for(run_server(server, services, while_serving), timeout=5)
     finally:
         for sink_id in sink_ids:
             logger.remove(sink_id)
@@ -499,49 +644,73 @@ async def test_a_hung_event_handler_delays_shutdown_once(server, monkeypatch):
     assert len(warnings) == 1
 
 
+# Keeps `runnables` starting until shutdown has begun, and returns the states they were in
+# when it did.
+def _finish_starting_at_shutdown(services, runnables):
+    shutdown_began = asyncio.Event()
+    states = []
+
+    def on_stop(event):
+        states.extend(runnable.status.state for runnable in runnables)
+        shutdown_began.set()
+
+    async def on_started():
+        await shutdown_began.wait()
+        # Long enough for shutdown to get to the runnables first.
+        await asyncio.sleep(0.05)
+
+    for runnable in runnables:
+        runnable.on_started = on_started
+    services.events_service.register_event_handler_to_event_type(
+        event_type=EventType.STOP_SERVER, event_handler=on_stop
+    )
+    return states
+
+
 @pytest.mark.anyio
-async def test_shutdown_stops_a_plugin_whose_run_loop_has_not_begun(
-    server, monkeypatch
-):
+async def test_shutdown_waits_for_a_starting_plugin_then_stops_it(server):
     server, services = server
     plugin = _ParkedPlugin()
+    states = _finish_starting_at_shutdown(services, [plugin])
 
     async def while_serving():
         await services.extensions_service.load_extension(
             loaded=plugin, kind=services.plugin_kind
         )
-        # `start` returns as soon as the run loop is scheduled, before it reaches
-        # RUNNING.
-        await plugin.start()
-        assert plugin.status.state == State.STARTED
+        run_async_background_task(plugin.start())
 
-    _serve(monkeypatch, services, while_serving)
+    await run_server(server, services, while_serving)
 
-    await server.start_server()
-
+    assert states == [State.STARTED]
     assert plugin.status.state == State.STOPPED
 
 
 @pytest.mark.anyio
 async def test_shutdown_waits_for_a_starting_listener_and_generator_then_stops_them(
-    server, monkeypatch
+    server,
 ):
     server, services = server
     runnables = []
+    states = []
 
     async def while_serving():
         listener, generator = await _create_listener_and_generator(services)
         runnables.extend([listener, generator])
-        await _start(services, listener, generator, blocking=False)
-        assert [runnable.status.state for runnable in runnables] == [
-            State.STARTED,
-            State.STARTED,
-        ]
+        states.append(_finish_starting_at_shutdown(services, runnables))
+        run_async_background_task(
+            services.listeners_service.start_listener_by_listener_id(
+                listener_id=listener.listener_id
+            )
+        )
+        run_async_background_task(
+            services.agent_generators_service.start_agent_generator_by_agent_generator_id(
+                agent_generator_id=generator.agent_generator_id
+            )
+        )
 
-    _serve(monkeypatch, services, while_serving)
+    await run_server(server, services, while_serving)
 
-    await server.start_server()
-
+    assert states == [[State.STARTED, State.STARTED]]
     assert [runnable.status.state for runnable in runnables] == [
         State.STOPPED,
         State.STOPPED,
@@ -572,11 +741,9 @@ async def test_a_start_that_hangs_does_not_stall_shutdown(server, monkeypatch):
         await asyncio.sleep(0)
         assert plugin.status.state == State.STARTED
 
-    _serve(monkeypatch, services, while_serving)
-
     try:
         async with asyncio.timeout(5):
-            await server.start_server()
+            await run_server(server, services, while_serving)
     finally:
         release.set()
         for start in starts:

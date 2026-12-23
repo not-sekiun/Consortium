@@ -311,7 +311,7 @@ def build_server_services(
         authorization_service=authorization_service,
     )
     websocket_tickets_service = WebsocketTicketsService()
-    app_service = AppService(server_config_service=server_config_service)
+    app_service = AppService()
     event_hook_kind = EventHookKind(events_service=events_service)
     agent_profile_kind = AgentProfileKind()
     listener_profile_kind = ListenerProfileKind()

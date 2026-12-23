@@ -111,8 +111,12 @@ class ExtensionDispatcher:
                 else Response(status_code=401)
             )
             await refusal(scope, receive, send)
-        elif services.app_service.is_shutting_down or not _is_extension_serving(
-            services=services, extension_label=registration.extension_label
+        elif (
+            services.app_service.is_shutting_down
+            or not services.app_service.is_available(registration=registration)
+            or not _is_extension_serving(
+                services=services, extension_label=registration.extension_label
+            )
         ):
             error = ServiceUnavailableError()
             refusal = (

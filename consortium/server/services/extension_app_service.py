@@ -252,7 +252,8 @@ class ExtensionAppService:
                 websocket ticket for a websocket. `"public"` skips Consortium auth, and `"application"` delegates auth to the mounted app.
             lifespan: Optional explicit ASGI lifespan context manager entered with
                 `app` during server HTTP startup and exited in reverse registration
-                order on shutdown.
+                order on shutdown. If it raises, the error is logged and requests under
+                this mount get HTTP 503.
 
         Raises:
             AppNotPreparedError: If the HTTP application has not been prepared yet.

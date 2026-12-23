@@ -1,10 +1,9 @@
 import asyncio
 from collections.abc import AsyncGenerator, Iterable
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Literal
 
-import uvicorn
 from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.routing import APIRoute, iter_route_contexts
 from loguru import logger
@@ -14,7 +13,6 @@ from starlette.types import ASGIApp, Lifespan
 from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
     AppConfigurationFrozenError,
     AppInvalidPathError,
-    AppLifecycleError,
     AppNotPreparedError,
     AppRegistrationConflictError,
     AppServiceError,
@@ -23,7 +21,6 @@ from consortium.server.models.logging_models import LoggerType
 from consortium.server.server_exception_handlers import (
     register_server_exception_handlers,
 )
-from consortium.server.services.server_config_service import ServerConfigService
 from consortium.server.utils import (
     log_and_propagate_error_on_service_method,
     use_route_name_as_operation_id,
@@ -36,13 +33,16 @@ class HttpRegistration:
     prefix: str
     # Serves every path under `prefix`.
     app: FastAPI
+    # How many routes were checked for conflicts when it was registered. A router can still
+    # gain routes after that.
+    checked_route_count: int
     auth: Literal["required", "public", "application"] = "required"
     mounted_app: ASGIApp | None = None
     lifespan: Lifespan | None = None
 
 
 class AppService:
-    """Manages the server's FastAPI application, extension HTTP registrations, and Uvicorn lifecycle.
+    """Manages the server's FastAPI application and extension HTTP registrations.
 
     Extensions interact with this service through the label-bound
     `ExtensionAppService` facade (`self.services.extension_app_service`).
@@ -51,14 +51,15 @@ class AppService:
     request under its prefix that no longer registered prefix contains.
     """
 
-    def __init__(self, server_config_service: ServerConfigService) -> None:
-        self._server_config_service = server_config_service
+    def __init__(self) -> None:
         self._is_shutting_down = False
         self._app: FastAPI | None = None
-        self._uvicorn_server: uvicorn.Server | None = None
         self._frozen = False
         # Maps prefix -> registration.
         self._registrations: dict[str, HttpRegistration] = {}
+        # The prefixes that cannot be served in this run. They stay registered, so their
+        # requests are refused rather than passed on to a shorter prefix.
+        self._failed_prefixes: set[str] = set()
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
@@ -210,6 +211,10 @@ class AppService:
                         )
                     operation_ids[operation_id] = owner_name
 
+    @staticmethod
+    def _count_routes(app: FastAPI) -> int:
+        return sum(1 for _ in iter_route_contexts(app.routes))
+
     def _collect_route_entries(
         self, app: FastAPI, registrations: Iterable[HttpRegistration]
     ) -> list[tuple[BaseRoute, str]]:
@@ -231,12 +236,6 @@ class AppService:
             (route, registration.extension_label) for route in registration.app.routes
         ]
         self._validate_routes(registrations=new_entries, existing=existing)
-
-    def _validate_registrations(
-        self, app: FastAPI, registrations: Iterable[HttpRegistration]
-    ) -> None:
-        entries = self._collect_route_entries(app=app, registrations=registrations)
-        self._validate_routes(registrations=entries)
 
     @log_and_propagate_error_on_service_method
     def include_router(
@@ -269,7 +268,10 @@ class AppService:
         extension_app = self._create_extension_app()
         extension_app.include_router(router, prefix=prefix)
         registration = HttpRegistration(
-            extension_label=extension_label, prefix=prefix, app=extension_app
+            extension_label=extension_label,
+            prefix=prefix,
+            app=extension_app,
+            checked_route_count=self._count_routes(app=extension_app),
         )
         self._validate_namespace(registration=registration)
         self._validate_new_registration(app=app, registration=registration)
@@ -306,7 +308,7 @@ class AppService:
                 Consortium auth, and `"application"` delegates auth to the mounted app.
             lifespan: Optional explicit ASGI lifespan context manager entered with `app`
                 during server HTTP startup and exited in reverse registration order on
-                shutdown.
+                shutdown. If it fails, only this mount becomes unavailable.
 
         Raises:
             AppNotPreparedError: If the HTTP application has not been prepared yet.
@@ -325,6 +327,7 @@ class AppService:
             extension_label=extension_label,
             prefix=path,
             app=extension_app,
+            checked_route_count=self._count_routes(app=extension_app),
             auth=auth,
             mounted_app=app,
             lifespan=lifespan,
@@ -385,7 +388,7 @@ class AppService:
         return None
 
     def get_extension_routes(self) -> list[BaseRoute]:
-        """Returns the routes of every registration, in registration order.
+        """Returns the routes of every available registration, in registration order.
 
         Returns:
             The routes extensions registered, for building the OpenAPI schema.
@@ -393,26 +396,64 @@ class AppService:
         return [
             route
             for registration in self._registrations.values()
+            if self.is_available(registration=registration)
             for route in registration.app.routes
         ]
 
-    def freeze(self) -> None:
-        """Revalidates all extension HTTP registrations, then locks configuration.
+    def is_available(self, registration: HttpRegistration) -> bool:
+        """Returns whether a registration can be served.
 
-        The cached OpenAPI schema is invalidated. Calling `freeze()` when already frozen
-        is a no-op.
+        Args:
+            registration: A registration of this server run.
+
+        Returns:
+            `False` if the registration was found to conflict with another one when HTTP
+            configuration was frozen, or if its lifespan failed.
+        """
+        return registration.prefix not in self._failed_prefixes
+
+    def freeze(self) -> None:
+        """Locks HTTP configuration and rechecks all extension registrations.
+
+        A registration that conflicts with another one by now, because its router gained
+        routes after it was registered, is logged and becomes unavailable. The others
+        are not affected. The cached OpenAPI schema is invalidated. Calling `freeze()`
+        when already frozen is a no-op.
 
         Raises:
             AppNotPreparedError: If the HTTP application has not been prepared yet.
-            AppRegistrationConflictError: If registrations conflict with routes added
-                directly to the FastAPI application before freezing.
         """
         app = self.get_app()
         if self._frozen:
             return
-        self._validate_registrations(
-            app=app, registrations=self._registrations.values()
-        )
+        checked: list[tuple[BaseRoute, str]] = [
+            (route, "framework/application") for route in app.routes
+        ]
+        # The registrations that gained routes come last, so that a conflict they caused
+        # is not blamed on another extension.
+        for registration in sorted(
+            self._registrations.values(),
+            key=lambda registration: (
+                self._count_routes(app=registration.app)
+                != registration.checked_route_count
+            ),
+        ):
+            routes = [
+                (route, registration.extension_label)
+                for route in registration.app.routes
+            ]
+            try:
+                self._validate_routes(registrations=routes, existing=checked)
+            except AppRegistrationConflictError as exc:
+                self._failed_prefixes.add(registration.prefix)
+                self._logger.error(
+                    "The HTTP endpoints at {!r} of extension {} are unavailable: {}",
+                    registration.prefix,
+                    registration.extension_label,
+                    exc,
+                )
+            else:
+                checked.extend(routes)
         app.openapi_schema = None
         self._frozen = True
 
@@ -421,27 +462,57 @@ class AppService:
         """Async context manager that enters and exits explicit mounted ASGI lifespans.
 
         Enters each mounted application's configured `lifespan` in registration order
-        on startup and exits them in reverse order on shutdown.
+        on startup and exits them in reverse order on shutdown. One that fails is logged
+        and makes only its own mount unavailable.
 
         Args:
             app: The parent FastAPI application running this lifespan.
-
-        Raises:
-            AppLifecycleError: If any mounted application's lifespan raises during
-                startup. An error it raises during teardown propagates unchanged.
         """
-        async with AsyncExitStack() as stack:
-            try:
-                for registration in self._registrations.values():
-                    if registration.lifespan is not None:
-                        await stack.enter_async_context(
-                            registration.lifespan(registration.mounted_app)
-                        )
-            except Exception as exc:
-                raise AppLifecycleError(
-                    f"Mounted HTTP application lifespan failed: {exc}"
-                ) from exc
+        running: list[tuple[asyncio.Event, asyncio.Task]] = []
+        try:
+            for registration in self._registrations.values():
+                if registration.lifespan is None:
+                    continue
+                entered, stop = asyncio.Event(), asyncio.Event()
+                task = asyncio.create_task(
+                    self._run_lifespan(
+                        registration=registration,
+                        lifespan=registration.lifespan,
+                        entered=entered,
+                        stop=stop,
+                    )
+                )
+                running.append((stop, task))
+                await entered.wait()
             yield
+        finally:
+            for stop, task in reversed(running):
+                stop.set()
+                await asyncio.wait({task})
+
+    # Runs in a task of its own: a lifespan has to be exited by the task that entered it,
+    # and one that is cancelled from the inside must not take the server with it.
+    async def _run_lifespan(
+        self,
+        registration: HttpRegistration,
+        lifespan: Lifespan,
+        entered: asyncio.Event,
+        stop: asyncio.Event,
+    ) -> None:
+        try:
+            async with lifespan(registration.mounted_app):
+                entered.set()
+                await stop.wait()
+        except Exception as exc:
+            self._logger.opt(exception=exc).error(
+                "The lifespan of the HTTP mount at {!r} of extension {} failed",
+                registration.prefix,
+                registration.extension_label,
+            )
+        finally:
+            if not stop.is_set():
+                self._failed_prefixes.add(registration.prefix)
+            entered.set()
 
     def attach_app(self, app: FastAPI) -> None:
         """Binds a freshly prepared FastAPI application and resets per-run HTTP state.
@@ -450,62 +521,10 @@ class AppService:
             app: The new FastAPI application instance for the server run.
         """
         self._app = app
-        self._uvicorn_server = None
         self._frozen = False
         self._is_shutting_down = False
         self._registrations = {}
-
-    async def serve(self) -> None:
-        """Runs Uvicorn against the frozen FastAPI application until shutdown.
-
-        Raises:
-            AppNotPreparedError: If no HTTP application has been attached.
-            AppLifecycleError: If configuration is not frozen, or if Uvicorn fails to
-                start.
-        """
-        server_config = self._server_config_service.server_config
-        app = self.get_app()
-        if not self._frozen:
-            raise AppLifecycleError(
-                "Freeze HTTP configuration before serving requests."
-            )
-        config = uvicorn.Config(
-            app,
-            host=server_config.local_host,
-            port=server_config.local_port,
-            log_level="error",
-            server_header=False,
-            headers=[("Server", server_config.server_header)]
-            if server_config.server_header is not None
-            else None,
-            ssl_keyfile=server_config.ssl_keyfile,
-            ssl_certfile=server_config.ssl_certfile,
-            lifespan="on",
-        )
-        self._uvicorn_server = uvicorn.Server(config)
-
-        async def serve_http() -> None:
-            try:
-                await self._uvicorn_server.serve()
-            except (OSError, SystemExit) as exc:
-                raise AppLifecycleError(f"HTTP server failed to start: {exc}") from exc
-
-        serve_task = asyncio.create_task(serve_http())
-        try:
-            try:
-                # Uvicorn does not run shutdown if its serving coroutine is cancelled.
-                # Request a normal drain and lifespan exit before framework cleanup.
-                await asyncio.shield(serve_task)
-            except asyncio.CancelledError:
-                self.request_shutdown()
-                await serve_task
-                raise
-            if not self._uvicorn_server.started:
-                raise AppLifecycleError(
-                    "HTTP server startup failed. Check the server log."
-                )
-        finally:
-            self._uvicorn_server = None
+        self._failed_prefixes = set()
 
     @property
     def is_shutting_down(self) -> bool:
@@ -515,9 +534,3 @@ class AppService:
     def mark_shutting_down(self) -> None:
         """Marks the HTTP server as shutting down so new requests receive HTTP 503."""
         self._is_shutting_down = True
-
-    def request_shutdown(self) -> None:
-        """Marks the server as shutting down and signals Uvicorn to exit gracefully."""
-        self._is_shutting_down = True
-        if self._uvicorn_server is not None:
-            self._uvicorn_server.should_exit = True

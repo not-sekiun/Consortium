@@ -1,5 +1,6 @@
 import asyncio
 
+import uvicorn
 from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
 from loguru import logger
@@ -28,6 +29,9 @@ from consortium.server.api.repository_apis import (
     assets_api,
     payloads_api,
 )
+from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
+    AppLifecycleError,
+)
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.server_objects import ServerStatus
 from consortium.server.server_exception_handlers import (
@@ -55,6 +59,9 @@ _PENDING_EVENTS_TIMEOUT_SECONDS = 5.0
 # given for its plugins, for loads and unloads still under way, and for an event hook's
 # running handlers to finish before it tears down.
 _PENDING_START_TIMEOUT_SECONDS = 5.0
+# How long shutdown lets the requests and websockets that are still open finish before it
+# cancels them.
+_OPEN_REQUESTS_TIMEOUT_SECONDS = 5
 
 
 class Server:
@@ -344,20 +351,93 @@ class Server:
         await self._services.extensions_service.load_framework_extensions(
             disabled_types=server_config.disabled_extension_types
         )
-        # Routes can only be changed while extensions load. Freezing before the
-        # start event means no start event handler can add a route, and a registration
-        # conflict found while freezing aborts startup before the start is announced.
+        # Routes can only be changed while extensions load.
         self._services.app_service.freeze()
-        # Trigger the server start event after all services have been started.
-        await self._services.events_service.trigger_event(
-            event_type=EventType.START_SERVER,
-            message="Started server",
+
+    # Binds the configured address and lets it go again, so that a taken port is reported
+    # before anything loads.
+    async def _is_port_available(self) -> bool:
+        server_config = self._services.server_config_service.server_config
+        try:
+            probe = await asyncio.get_running_loop().create_server(
+                asyncio.Protocol,
+                host=server_config.local_host,
+                port=server_config.local_port,
+                start_serving=False,
+            )
+        except OSError as exc:
+            self._logger.error(
+                "Failed to start server. Cannot listen on {}:{}: {}. Check that no other "
+                "process is already using that address.",
+                server_config.local_host,
+                server_config.local_port,
+                exc,
+            )
+            return False
+        probe.close()
+        return True
+
+    # Serves until the process is signalled to stop or the caller is cancelled.
+    async def _serve(self, app: FastAPI) -> None:
+        server_config = self._services.server_config_service.server_config
+        uvicorn_server = uvicorn.Server(
+            uvicorn.Config(
+                app,
+                host=server_config.local_host,
+                port=server_config.local_port,
+                log_level="error",
+                server_header=False,
+                headers=[("Server", server_config.server_header)]
+                if server_config.server_header is not None
+                else None,
+                ssl_keyfile=server_config.ssl_keyfile,
+                ssl_certfile=server_config.ssl_certfile,
+                lifespan="on",
+                timeout_graceful_shutdown=_OPEN_REQUESTS_TIMEOUT_SECONDS,
+            )
         )
 
-    async def start_server(self) -> None:
+        async def run_uvicorn() -> None:
+            try:
+                await uvicorn_server.serve()
+            except (OSError, SystemExit) as exc:
+                raise AppLifecycleError(f"HTTP server failed to start: {exc}") from exc
+
+        # Runs alongside serving, so that a slow handler of the event does not keep the
+        # server from stopping.
+        async def announce_start() -> None:
+            while not uvicorn_server.started:
+                await asyncio.sleep(0.05)
+            try:
+                await self._services.events_service.trigger_event(
+                    event_type=EventType.START_SERVER,
+                    message="Started server",
+                )
+            except Exception as exc:
+                self._logger.opt(exception=exc).error(
+                    "Failed to emit server start event"
+                )
+
+        serve_task = asyncio.create_task(run_uvicorn())
+        announcement = asyncio.create_task(announce_start())
         try:
-            self._prepare_app()
+            # Uvicorn does not run shutdown if its serving coroutine is cancelled.
+            # Request a normal drain and lifespan exit before framework cleanup.
+            await asyncio.shield(serve_task)
+        except asyncio.CancelledError:
+            uvicorn_server.should_exit = True
+            await serve_task
+            raise
+        finally:
+            announcement.cancel()
+            await asyncio.wait({announcement})
+
+    async def start_server(self) -> None:
+        if not await self._is_port_available():
+            return
+        try:
+            app = self._prepare_app()
             await self._server_startup_procedure()
-            await self._services.app_service.serve()
+            await self._serve(app=app)
         finally:
             await self._server_shutdown_procedure()

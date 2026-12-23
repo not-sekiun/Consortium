@@ -10,7 +10,6 @@ import pytest
 from consortium.framework.event_hooks import EventType
 from consortium.server.database.engine import create_session_factory
 from consortium.server.database.repository_database import RepositoryDatabase
-from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.services.app_service import AppService
 from consortium.server.services.event_hooks_service import EventHooksService
 from consortium.server.services.extensions.extension_registry import (
@@ -20,7 +19,6 @@ from consortium.server.services.extensions.extensions_service import ExtensionsS
 from consortium.server.services.extensions.kinds.event_hook_kind import EventHookKind
 from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
 from consortium.server.services.plugins_service import PluginsService
-from consortium.server.services.server_config_service import ServerConfigService
 from tests.database_helpers import create_in_memory_test_engine
 
 
@@ -66,12 +64,8 @@ async def flush_background_tasks() -> None:
 
 
 def make_app_service() -> AppService:
-    """A real, unprepared AppService on a local config, for services that take one."""
-    return AppService(
-        server_config_service=ServerConfigService(
-            server_config=ServerConfigModel(local_host="127.0.0.1", local_port=0)
-        )
-    )
+    """A real, unprepared AppService, for services that take one."""
+    return AppService()
 
 
 # A per-kind service wired the way `build_server_services` wires it: one registry, an

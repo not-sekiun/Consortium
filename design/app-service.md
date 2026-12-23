@@ -1,6 +1,6 @@
 # App service redesign
 
-**Status:** approved. Delivery steps 1 and 2 are done; steps 3 and 4 are not.
+**Status:** approved. Delivery steps 1 to 3 are done; step 4 is not.
 **Covers:** how the server accepts HTTP and WebSocket requests, and how extensions add their
 own endpoints.
 
@@ -109,17 +109,16 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    server[Server] --> http["HTTP server<br/>port, Uvicorn, shutdown limit"]
-    http --> dispatcher["Dispatcher<br/>routing and checks"]
+    server["Server<br/>port, Uvicorn, shutdown limit"] --> dispatcher["Dispatcher<br/>routing and checks"]
     dispatcher -->|"reads the table"| app["AppService<br/>registrations and lifespans"]
     ext[Extension] -->|"include_router, mount"| app
     ext -->|"API schema, call the API"| dispatcher
 
     classDef new fill:#dcf3e4,stroke:#18794e,color:#1f1f1f
-    class http,dispatcher new
+    class server,dispatcher new
 ```
 
-**How:** running Uvicorn moves next to `Server`. The dispatcher takes over routing and
+**How:** running Uvicorn moves into `Server`. The dispatcher takes over routing and
 checks. `AppService` keeps only what extensions registered.
 
 **Why:** each part can be understood and tested alone. `get_app()` is replaced by the two
@@ -146,7 +145,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    port[Claim port] --> load[Load extensions] --> life[Run lifespans] --> serve[Serve] --> event([START_SERVER])
+    port[Check port] --> load[Load extensions] --> life[Run lifespans] --> serve[Serve] --> event([START_SERVER])
     port -.->|"port taken"| dead["Server stops<br/>before loading anything"]
     life -.->|"one fails"| skip["Only that mount<br/>returns 503"]
 
@@ -154,11 +153,13 @@ flowchart LR
     class port,skip,event new
 ```
 
-**How:** the server claims its port first and announces the start last. Each lifespan runs in
+**How:** the server checks that its port is free first, and announces the start last. Each lifespan runs in
 its own task, so one failing does not affect the rest.
 
 **Why:** `START_SERVER` becomes true when it is emitted (5), and one bad extension no longer
-takes the server down (4).
+takes the server down (4). A route added too late is handled the same way: only the router it
+was added to returns `503`. A handler of `START_SERVER` that fails is logged, since the server
+is already serving by then.
 
 At shutdown, open requests get 5 seconds to finish and are then cancelled (3). Lifespans then
 exit in reverse order, and extensions are torn down as today.
@@ -168,6 +169,7 @@ exit in reverse order, and extensions are torn down as today.
 | Who | Change |
 |---|---|
 | Operators | Host allow and deny lists apply to WebSockets (shipped). Shutdown no longer hangs on an open stream. |
+| Extension authors | `START_SERVER` is emitted once the server accepts connections, and a handler that fails no longer stops the server. |
 | Extension authors | WebSockets on `auth="required"` endpoints need a ticket, as `/api/ws/events` does. |
 | Extension authors | The same path cannot be registered twice, even by one extension. Combine the routers instead. |
 | Extension authors | In `include_router()` routes, `request.app` is no longer the server's app. Use `self.services`. |
@@ -204,7 +206,7 @@ today's code.
 
 1. Host lists apply to WebSockets. **Done** in `ed19cf1b`.
 2. The dispatcher replaces the login and running middleware for extension endpoints. **Done.**
-3. The new startup and shutdown order, with isolated lifespans.
+3. The new startup and shutdown order, with isolated lifespans. **Done.**
 4. The extension interface, the MCP plugin and the docs.
 
 **Not included:** unloading and reloading extensions that serve HTTP while the server runs.
