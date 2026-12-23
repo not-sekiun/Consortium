@@ -2,6 +2,8 @@ from enum import StrEnum, unique
 
 
 class State(StrEnum):
+    """Lifecycle state of a listener, generator or individual build step."""
+
     INITIALIZED = "INITIALIZED"
     STARTED = "STARTED"
     RUNNING = "RUNNING"
@@ -14,68 +16,28 @@ class State(StrEnum):
 
 
 class OptionType(StrEnum):
-    """Identifies the different types of options that can be created.
-
-    Every option object exposes an `option_type` class attribute set to one of the
-    variants of this enum.
-
-    Attributes:
-        SINGLE_VALUE_OPTION: This type of option can only hold a single value at once.
-            The type of this value is restricted to being a `str`, `int`, `float`, or
-            `bool`.
-        LIST_VALUE_OPTION: This type of option can hold multiple values at once. The
-            type of each element in the list is restricted to being a `str`, `int`,
-            `float`, or `bool`. The type of the elements may be either heterogeneous
-            or homogeneous.
-        CHOICE_VALUE_OPTION: This type of option presents a set of choices that the
-            user can select from. The type of each choice is restricted to being a
-            `str`, `int`, `float`, or `bool`. Only one choice can be selected at a
-            time.
-        TOGGLEABLE_CHOICES_VALUE_OPTION: This type of option presents a set of choices
-            that the user can select from. The type of each choice is restricted to
-            being only a `str` which maps to a `bool`. Multiple choices can be selected
-            at a time and their values are restricted to toggling the value of the
-            `bool`.
-        DICTIONARY_VALUE_OPTION: This type of option can hold multiple key-value pairs
-            at once. The type of the key is restricted to being only a `str`. The type
-            of the value is restricted to being a `str`, `int`, `float`, or `bool`. The
-            type of the values may be either heterogeneous or homogeneous.
-    """
+    """Identifies which option definition an `OptionModel` contains."""
 
     SINGLE_VALUE_OPTION = "SINGLE_VALUE_OPTION"
-    """
-    This type of option can only hold a single value at once. The type of this value is
-    restricted to being a `str`, `int`, `float`, or `bool`.
-    """
+    """One string, integer, float or boolean."""
+
     LIST_VALUE_OPTION = "LIST_VALUE_OPTION"
-    """
-    This type of option can hold multiple values at once. The type of each element in
-    the list is restricted to being a `str`, `int`, `float`, or `bool`. The type of the
-    elements may be either heterogeneous or homogeneous.
-    """
+    """A list of primitive values, optionally restricted to one type."""
+
     CHOICE_VALUE_OPTION = "CHOICE_VALUE_OPTION"
-    """
-    This type of option presents a set of choices that the user can select from. The
-    type of each choice is restricted to being a `str`, `int`, `float`, or `bool`. Only
-    one choice can be selected at a time.
-    """
+    """One value from a predefined set."""
+
     TOGGLEABLE_CHOICES_VALUE_OPTION = "TOGGLEABLE_CHOICES_VALUE_OPTION"
-    """
-    This type of option presents a set of choices that the user can select from. The
-    type of each choice is restricted to being only a `str`. Multiple choices can be
-    selected at a time.
-    """
+    """A boolean setting for each named choice."""
+
     DICTIONARY_VALUE_OPTION = "DICTIONARY_VALUE_OPTION"
-    """
-    This type of option can hold multiple key-value pairs at once. The type of the key
-    is restricted to being only a `str`. The type of the value is restricted to being a
-    `str`, `int`, `float`, or `bool. The type of the values may be either heterogeneous
-    or homogeneous.
-    """
+    """A mapping from string keys to primitive values."""
 
 
 @unique
 class UserPermissions(StrEnum):
+    """Permissions a role can grant for REST operations and the events WebSocket."""
+
     # Permissions for the /api/logout endpoint
     LOGOUT_USER_ACCOUNT_BY_USER_ACCOUNT_ID = "LOGOUT_USER_ACCOUNT_BY_USER_ACCOUNT_ID"
     LOGOUT_USER_BY_USER_ID = "LOGOUT_USER_BY_USER_ID"
@@ -190,12 +152,7 @@ class UserPermissions(StrEnum):
 
 
 class EventType(StrEnum):
-    """Framework-wide event identifiers used to subscribe event hooks to specific occurrences.
-
-    Use these values in BaseEventHook.event_types to declare which events the hook
-    should be triggered by. Events cover server lifecycle, listener and agent generator
-    state changes, agent activity, user sessions, and resource (payload, asset, artifact)
-    CRUD operations.
+    """Event identifiers shared by WebSocket subscriptions and framework event hooks.
 
     Attributes:
         START_SERVER: The server has started and is accepting connections.
@@ -284,6 +241,8 @@ class EventType(StrEnum):
 
 
 class EventLogEntryType(StrEnum):
+    """Category of an entry in a resource's event log."""
+
     SUCCESS = "SUCCESS"
     INFO = "INFO"
     FAILURE = "FAILURE"
@@ -293,6 +252,8 @@ class EventLogEntryType(StrEnum):
 
 
 class TaskState(StrEnum):
+    """Task lifecycle state. `SUCCEEDED`, `FAILED` and `ERRORED` are terminal."""
+
     QUEUED = "QUEUED"
     RUNNING = "RUNNING"
     SUCCEEDED = "SUCCEEDED"
@@ -326,6 +287,12 @@ class OpSecLevel(StrEnum):
 # runtime, so defining the enum there forced anything wanting only the status vocabulary
 # to drag all of that in with it.
 class AgentStatus(StrEnum):
+    """Agent status at the time of the response.
+
+    `ORPHANED` means the associated listener exists but is not running.
+    `UNREACHABLE` means there is no longer an associated listener.
+    """
+
     # Capabilities are responsible for marking agents as ACTIVE or INACTIVE based on
     # whether the agent is connected or not. An agent can only be marked as ACTIVE or
     # INACTIVE for a listener that is currently running.

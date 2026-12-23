@@ -7,65 +7,75 @@ from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
 
 
 class AgentTaskRequestBodyModel(BaseModel):
+    """Command and arguments in a task request."""
+
     command: str
     arguments: dict[str, Any] | list[Any]
 
 
 class CreateUserAccountRequestBodyModel(BaseModel):
+    """Initial credentials and role assignment for a new account."""
+
     username: str
     password: str = Field(repr=False, max_length=MAX_PASSWORD_LENGTH)
     role_id: UUID4
 
 
 class CreateRoleRequestBodyModel(BaseModel):
+    """Name, optional description and initial permissions of a new role."""
+
     name: str
     description: str = ""
     permissions: list[UserPermissions]
 
 
-# Request bodies for the POST endpoints that create a listener or an agent generator
-# from a template. A created object's `name` and `description` are display metadata and
-# are therefore separate fields from `options`, which carries the creating template's
-# configuration option values. Templates remain free to declare their own option named
-# `name` or `description`: those live inside `options` and never collide with the
-# display metadata fields here.
 class CreateListenerRequestBodyModel(BaseModel):
+    """Listener template options and separate display name and description."""
+
     options: dict[str, Any]
     name: str | None = None
     description: str = ""
 
 
 class CreateAgentGeneratorRequestBodyModel(BaseModel):
+    """Generator template options and separate display name and description."""
+
     options: dict[str, Any]
     name: str | None = None
     description: str = ""
 
 
 class UpdateAgentRequestBodyModel(BaseModel):
+    """Partial update to an agent's display name and description."""
+
     name: str | None = None
     description: str | None = None
 
 
 class UpdateAgentGeneratorRequestBodyModel(BaseModel):
+    """Generator changes. Omitted parameter keys retain their current values."""
+
     name: str | None = None
     description: str | None = None
     parameters: dict[str, Any] | None = None
 
 
 class UpdateListenerRequestBodyModel(BaseModel):
+    """Listener changes. Omitted parameter keys retain their current values."""
+
     name: str | None = None
     description: str | None = None
     parameters: dict[str, JsonValue] | None = None
 
 
 class UpdateDisplayNameRequestBodyModel(BaseModel):
+    """New display name for one session. The account username stays unchanged."""
+
     display_name: str
 
 
-# Shared request body for the PATCH endpoints of the repository-backed APIs
-# (/api/assets, /api/artifacts, /api/payloads). Only `name` and `description` are
-# exposed over the REST API; a resource's `data` (its metadata contract) is never
-# updatable over the endpoint and is intentionally omitted here.
 class UpdateRepositoryResourceRequestBodyModel(BaseModel):
+    """Changes to a resource's display metadata. Content and attribution stay unchanged."""
+
     name: str | None = None
     description: str | None = None

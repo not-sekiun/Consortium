@@ -5,6 +5,11 @@ from consortium.api.models.option_models import OptionModel
 
 
 class AgentTemplateModel(BaseModel):
+    """Registered agent template and its option definitions, keyed by name.
+
+    `validating_function` describes any documented checks across options.
+    """
+
     agent_template_id: UUID4
     label: str
     name: str
@@ -19,6 +24,8 @@ class AgentTemplateModel(BaseModel):
 
 
 class LiveAgentTemplateReferenceModel(BaseModel):
+    """Identity of the currently loaded template associated with a generator."""
+
     agent_template_id: UUID4
     label: str
     name: str

@@ -6,11 +6,19 @@ from consortium.api.models.role_models import RoleReferenceModel
 
 
 class UserAccountReferenceModel(BaseModel):
+    """Identity of the account associated with a session."""
+
     user_account_id: UUID4
     username: str
 
 
 class UserModel(BaseModel):
+    """One live login session.
+
+    Each session has its own `user_id` and `display_name`. Multiple sessions
+    can share an account. `user_account` is `None` for a session without one.
+    """
+
     user_id: UUID4 = Field(examples=["string"])
     username: str
     display_name: str
@@ -21,5 +29,7 @@ class UserModel(BaseModel):
 
 
 class JSONWebTokenModel(BaseModel):
+    """Login response containing the access token and its `bearer` token type."""
+
     access_token: str
     token_type: str

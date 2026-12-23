@@ -10,6 +10,12 @@ from consortium.api.models.listener_and_agent_reference_models import (
 
 
 class AgentModel(BaseModel):
+    """Agent record at the time of the response.
+
+    `connected_listener` is `None` when the listener is no longer available.
+    Host information fields can be `None` even for an active agent.
+    """
+
     agent_id: str
     name: str
     description: str

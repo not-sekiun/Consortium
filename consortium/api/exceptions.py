@@ -4,7 +4,7 @@ from pydantic import JsonValue
 
 
 class ConsortiumAPIError(Exception):
-    """Base class of every error the REST and websocket transports raise."""
+    """Base class for client errors defined by the REST and WebSocket APIs."""
 
 
 class RestAPIError(ConsortiumAPIError):
@@ -26,7 +26,7 @@ class RestAPIProtocolError(RestAPIError):
 
 
 class InvalidServerRestAPILoginResponseError(RestAPIProtocolError):
-    """Raised when the login response is not a valid login response."""
+    """Raised when a 2xx login response lacks the expected bearer token or status."""
 
     def __init__(
         self,
@@ -73,7 +73,7 @@ class RestAPINotLoggedInError(RestAPIAuthenticationError):
 
 
 class InvalidRestAPICredentialsError(RestAPIAuthenticationError):
-    """Raised when the server rejects the login credentials."""
+    """Raised when login returns HTTP 401, including rate-limited attempts."""
 
     def __init__(self, remote_host: str, remote_port: int, username: str):
         super().__init__(
@@ -109,9 +109,13 @@ class RestAPIOperationError(RestAPIError):
 
     Attributes:
         status_code: HTTP status code of the response.
-        code: The server's error code, for example `UNAUTHORIZED_ERROR`.
+        code: Stable error identifier. The client uses `UNAUTHORIZED_ERROR`
+            for HTTP 401 and `UNEXPECTED_ERROR_RESPONSE` for other error
+            responses without a recognized error object.
         message: Human-readable description of the error.
-        detail: Structured error detail from the response body.
+        detail: Structured error detail, or `None` when absent. For
+            `UNEXPECTED_ERROR_RESPONSE`, the `response_body` key holds the
+            decoded JSON body or `None` if it could not be decoded.
     """
 
     def __init__(

@@ -8,12 +8,16 @@ MAX_PASSWORD_LENGTH = 1024
 
 
 class UserAccountModel(BaseModel):
+    """Stored account with its username and role. Responses omit credentials."""
+
     user_account_id: UUID4
     username: str
     role: RoleReferenceModel
 
 
 class LiveUserAccountReferenceModel(BaseModel):
+    """Current username and role of the account referenced by an asset."""
+
     user_account_id: UUID4
     username: str
     role: RoleReferenceModel

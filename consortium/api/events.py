@@ -1,8 +1,9 @@
 """Typed client for the Consortium server's events websocket (`/api/ws/events`).
 
-Frames are validated against `consortium.api.models.event_models`: event handlers
-receive `EventMessageModel`s, and a frame that does not validate stops the receiver
-with `InvalidServerWebsocketAPIResponseError`.
+Handlers receive an `EventMessageModel` for each subscribed event. If an incoming
+frame fails validation, the receiver stops and `wait_until_disconnected()` raises
+`WebsocketsAPIReceiverError` with `InvalidServerWebsocketAPIResponseError` as its
+cause.
 """
 
 import asyncio
@@ -86,13 +87,13 @@ def _handshake_was_rejected(exception: InvalidHandshake | ConnectionClosed) -> b
 class WebsocketsEventsAPI:
     """Client for the server's events websocket.
 
-    Construct it with `remote_host` and `remote_port`, with a `RestAPI` (the
-    host, port and TLS settings default to the REST API's), or with both. Used as an async
-    context manager it connects and starts receiving on entry, and disconnects
-    on exit. The `RestAPI` must be logged in and its user must hold the
-    `USE_EVENTS_WEBSOCKET` permission: each connection authenticates with a
-    single-use ticket minted from the `RestAPI` at connect time, so reconnecting
-    never reuses a spent ticket.
+    Pass a logged-in `RestAPI` to the constructor to use `async with`. The
+    client connects on entry and disconnects on exit. Each connection uses
+    a fresh ticket and requires the `USE_EVENTS_WEBSOCKET` permission.
+
+    Alternatively, supply the host and port at construction and pass the
+    `RestAPI` to `connect()`. Only a `RestAPI` passed to the constructor
+    supplies defaults for the host, port and TLS settings.
 
     Events are delivered to subscribed handlers (`EventHandler`): coroutine
     functions that receive an `EventMessageModel`. Handlers run one at a time,
@@ -100,6 +101,10 @@ class WebsocketsEventsAPI:
     it. An exception raised by a handler is stored in `callback_error` (and
     logged when `consortium.api` logging is enabled) and does not stop
     delivery.
+
+    Cancelling a subscription change or event query while sending the request
+    or waiting for its response closes the connection. After reconnecting,
+    register handlers again.
 
     Args:
         remote_host: Host of the server. Defaults to `rest_api.remote_host`.
@@ -241,7 +246,7 @@ class WebsocketsEventsAPI:
 
         Args:
             rest_api: Source of the ticket. Defaults to the `RestAPI` given to
-                the constructor.
+                the constructor. An override applies only to this connection.
 
         Raises:
             WebsocketsAPIAlreadyConnectedError: If already connected.
@@ -322,8 +327,8 @@ class WebsocketsEventsAPI:
     async def disconnect(self) -> None:
         """Close the connection, stop receiving and discard all event handlers.
 
-        Safe to call when not connected. A pending `wait_until_disconnected()`
-        returns normally.
+        Safe to call when disconnected. If the connection already failed,
+        `wait_until_disconnected()` still reports that failure after cleanup.
         """
         async with self._close_lock:
             self._terminate(
@@ -393,7 +398,8 @@ class WebsocketsEventsAPI:
     ) -> None:
         """Subscribe a handler to one event type.
 
-        Same as `subscribe_to_events()` with a single entry.
+        Registering the same handler twice calls it twice per event.
+        The same errors apply as for `subscribe_to_events()`.
         """
         await self.subscribe_to_events({event_type: event_handler})
 
@@ -404,7 +410,9 @@ class WebsocketsEventsAPI:
     ) -> None:
         """Unsubscribe a handler, or every handler, from one event type.
 
-        Same as `unsubscribe_from_events()` with a single entry.
+        Pass a handler to remove one registration or `None` to remove all
+        handlers for this event type. The same errors apply as for
+        `unsubscribe_from_events()`.
         """
         await self.unsubscribe_from_events({event_type: event_handler})
 
@@ -414,12 +422,10 @@ class WebsocketsEventsAPI:
     ) -> None:
         """Subscribe handlers to event types.
 
-        A server subscription is requested only for event types that have no
-        handler yet; for an event type that already has handlers the handler is
-        added locally. An event type may have several handlers, called in the
-        order they were added. Adding the same handler twice calls it twice per
-        event. If the server rejects the request, nothing from this call stays
-        registered.
+        Only the first handler for an event type requires a server subscription.
+        Handlers run in registration order, once per registration. A handler
+        can receive events before this call returns. If the server rejects the
+        request, the client rolls back all registrations made by this call.
 
         Args:
             event_handlers: Maps an event type to the handler to add for it.
@@ -470,11 +476,10 @@ class WebsocketsEventsAPI:
     ) -> None:
         """Unsubscribe handlers from event types.
 
-        The server subscription for an event type is cancelled when its last
-        handler is removed, or when the handler given is `None`, which removes
-        every handler for that event type. Removing one of several handlers is
-        local only. The server is not contacted while disconnected. All entries
-        are processed before the first error found is raised.
+        Passing a handler removes one registration. When connected, the client
+        asks the server to unsubscribe from each type left without handlers.
+        It processes all entries before raising the first error. The client
+        keeps local changes even if the server rejects the request.
 
         Args:
             event_handlers: Maps an event type to the handler to remove, or to
