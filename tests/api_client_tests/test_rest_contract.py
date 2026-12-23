@@ -2,7 +2,6 @@ import io
 import uuid
 
 import pytest
-from pydantic import SecretStr
 
 from consortium.api.exceptions import RestAPIOperationError, RestAPIProtocolError
 from consortium.api.models.agent_generator_models import AgentGeneratorModel
@@ -86,7 +85,7 @@ async def test_role_and_user_account_lifecycle(admin_api: RestAPI):
     username = f"contract-{uuid.uuid4().hex[:8]}"
     account = await admin_api.create_user_account(
         username=username,
-        password=SecretStr("contract-password"),
+        password="contract-password",
         role_id=str(role.role_id),
     )
     assert isinstance(account, UserAccountModel)

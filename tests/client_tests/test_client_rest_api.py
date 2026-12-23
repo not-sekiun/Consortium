@@ -3,7 +3,6 @@ from unittest.mock import Mock
 
 import aiohttp
 import pytest
-from pydantic import SecretStr
 
 from consortium.api.exceptions import (
     InvalidRestAPICredentialsError,
@@ -38,7 +37,7 @@ _OPERATIONS = {
 def _rest_api() -> RestAPI:
     return RestAPI(
         username="operator",
-        password=SecretStr("operator-password"),
+        password="operator-password",
         remote_host="localhost",
         remote_port=9999,
     )
@@ -382,7 +381,7 @@ _RESPONSE_MODELS = {
         ),
         (
             lambda api: api.create_user_account(
-                username="alice", password=SecretStr("pw"), role_id="operator-role-id"
+                username="alice", password="pw", role_id="operator-role-id"
             ),
             "POST",
             "/user-accounts",
@@ -391,8 +390,8 @@ _RESPONSE_MODELS = {
         (
             lambda api: api.update_own_user_account(
                 username="alice2",
-                old_password=SecretStr("old"),
-                new_password=SecretStr("new"),
+                old_password="old",
+                new_password="new",
             ),
             "PATCH",
             "/user-accounts/me",
@@ -487,7 +486,7 @@ async def test_changing_a_password_needs_both_old_and_new(api, fake_server):
     await api.connect()
 
     with pytest.raises(ValueError, match="old_password and new_password"):
-        await api.update_own_user_account(old_password=SecretStr("old"))
+        await api.update_own_user_account(old_password="old")
 
     assert fake_server.calls("PATCH", "/user-accounts/me") == 0
 

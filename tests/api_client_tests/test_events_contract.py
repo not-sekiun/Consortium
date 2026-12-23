@@ -2,7 +2,6 @@ import asyncio
 import io
 
 import pytest
-from pydantic import SecretStr
 
 from consortium.api.events import WebsocketsEventsAPI
 from consortium.api.exceptions import ServerWebsocketsAPIErrorResponseError
@@ -59,7 +58,7 @@ async def test_combined_async_context_managers_connect_and_disconnect(server_por
     async with (
         RestAPI(
             username="admin",
-            password=SecretStr("admin"),
+            password="admin",
             remote_host="127.0.0.1",
             remote_port=server_port,
         ) as rest_api,
@@ -78,7 +77,7 @@ async def test_combined_async_context_managers_disconnect_on_error(server_port):
         async with (
             RestAPI(
                 username="admin",
-                password=SecretStr("admin"),
+                password="admin",
                 remote_host="127.0.0.1",
                 remote_port=server_port,
             ) as rest_api,

@@ -9,7 +9,6 @@ from collections.abc import AsyncIterator
 
 import pytest
 import uvicorn
-from pydantic import SecretStr
 
 from consortium.api.rest import RestAPI
 from tests.api_tests.conftest import (  # noqa: F401 (fixtures)
@@ -45,7 +44,7 @@ async def server_port(app) -> AsyncIterator[int]:  # noqa: F811
 async def rest_api_as(port: int, username: str) -> AsyncIterator[RestAPI]:
     async with RestAPI(
         username=username,
-        password=SecretStr(username),
+        password=username,
         remote_host="127.0.0.1",
         remote_port=port,
     ) as rest_api:

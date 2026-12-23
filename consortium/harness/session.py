@@ -175,7 +175,7 @@ class ServerSession:
         self.server = server
         self._rest_api = RestAPI(
             username=server.username,
-            password=server.password,
+            password=server.password.get_secret_value(),
             remote_host=server.remote_host,
             remote_port=server.remote_port,
         )
