@@ -48,13 +48,6 @@ from consortium.server.exceptions.service_exceptions import (
     user_accounts_service_exceptions,
 )
 
-# Cache of the union response models created by `_create_union_response_model`, keyed by
-# the model name. A given union (for example an invalid-UUID or unprocessable-entity 422)
-# is declared on many endpoints, so caching guarantees a single class per name. Two
-# distinct classes sharing a name would make the OpenAPI schema mangle both names, which
-# is exactly the ugliness this helper exists to avoid.
-_union_response_models: dict[str, type[BaseModel]] = {}
-
 
 def _create_union_response_model(
     name: str,
@@ -65,18 +58,14 @@ def _create_union_response_model(
     # the union anonymous, so OpenAPI client generators invent ugly names like
     # `Response404GetAgentTasksByAgentIdAndTaskId`. Wrapping the union in a named
     # RootModel gives the schema a stable component name (`name`) that generators reuse
-    # verbatim, and endpoints sharing the same union share the one component.
-    if name in _union_response_models:
-        return _union_response_models[name]
+    # verbatim. Each name must be used only once: two distinct classes sharing a name would
+    # make the OpenAPI schema mangle both names.
 
     # `to_pydantic_model()` returns the cached, named pydantic model for each API
     # exception, so the union is over already-named components.
     error_models = tuple(exception.to_pydantic_model() for exception in exceptions)
     union_type = functools.reduce(operator.or_, error_models)
-    union_response_model = create_model(name, __base__=RootModel[union_type])
-
-    _union_response_models[name] = union_response_model
-    return union_response_model
+    return create_model(name, __base__=RootModel[union_type])
 
 
 # Shared request-validation members. A malformed UUID path parameter and a failed
