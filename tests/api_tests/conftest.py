@@ -5,7 +5,6 @@ from collections.abc import Iterator
 
 import httpx2
 import pytest
-from pydantic import SecretStr
 
 from consortium.api.models.enums import UserPermissions
 from consortium.framework.agents.agent_message_models import RegistrationMessageModel
@@ -78,11 +77,7 @@ async def app(
         logging_config=logging_config,
         server_data_directory=server_data_directory,
     )
-    server = Server(
-        services=server_services,
-        in_memory_admin_username="admin",
-        in_memory_admin_password=SecretStr("admin"),
-    )
+    server = Server(services=server_services)
     app = server._prepare_app()
     try:
         await server._server_startup_procedure()

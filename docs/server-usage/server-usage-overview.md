@@ -62,10 +62,10 @@ fallback), it creates an `ADMIN` account at startup: `admin` with password `admi
 these options override it. Both options are ignored on a persistent database (the server
 logs a warning if they are supplied with one).
 
-| Flag                             | Description                                                                                                       |
-|----------------------------------|-------------------------------------------------------------------------------------------------------------------|
-| `--admin-username <username>`    | Username of the `ADMIN` account created in an in-memory database.                                                 |
-| `--admin-password [<password>]`  | Password of that account. With no value, reads the first line of standard input, or prompts twice in a terminal.  |
+| Flag                             | Field                      | Description                                                                                                       |
+|----------------------------------|----------------------------|-------------------------------------------------------------------------------------------------------------------|
+| `--admin-username <username>`    | `in_memory_admin_username` | Username of the `ADMIN` account created in an in-memory database.                                                 |
+| `--admin-password [<password>]`  | `in_memory_admin_password` | Password of that account. With no value, reads the first line of standard input, or prompts twice in a terminal.  |
 
 ```shell
 uv run consortium.py server -s path/to/server_config.json -l path/to/logging_config.json

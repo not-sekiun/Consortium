@@ -7,7 +7,6 @@ import pytest
 import schemathesis
 import schemathesis.python.asgi as schemathesis_asgi
 from anyio.from_thread import BlockingPortal, start_blocking_portal
-from pydantic import SecretStr
 
 from consortium.server.api import login_api, websockets_api
 from consortium.server.models.logging_models import LoggingConfigModel
@@ -114,11 +113,7 @@ def fuzz_server(
         server_data_directory=server_data_directory,
     )
 
-    server = Server(
-        services=services,
-        in_memory_admin_username="admin",
-        in_memory_admin_password=SecretStr("admin"),
-    )
+    server = Server(services=services)
 
     lifespan_stack = contextlib.AsyncExitStack()
 

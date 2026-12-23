@@ -18,7 +18,7 @@ running, use `subscribed_event_types`, `subscribe_to_event_type()` and
 
 | EventType      | Fires when                                                             |
 |----------------|------------------------------------------------------------------------|
-| `START_SERVER` | Server services and extensions have initialized and routes are frozen, immediately before HTTP serving begins (does not guarantee the listening socket is already accepting connections) |
+| `START_SERVER` | The server has started and is accepting connections. A handler that raises is logged and does not stop the server |
 | `STOP_SERVER`  | The server has received a shutdown signal and is beginning to stop     |
 
 ## Listener events

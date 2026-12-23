@@ -1,9 +1,9 @@
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import jwt
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, params, status
+from fastapi import APIRouter, Depends, HTTPException, Request, params, status
 from loguru import logger
-from starlette.types import ASGIApp, Lifespan
+from starlette.types import ASGIApp, Lifespan, Receive, Scope, Send
 
 from consortium.api.models.enums import UserPermissions
 from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
@@ -142,11 +142,11 @@ class ExtensionAppService:
 
     Every registration is attributed to the extension's label. Overlaps with another
     extension's namespace are refused, while a single extension may register nested
-    paths under its own namespace. Requests get HTTP 503 while the extension is not
-    loaded or, for a plugin, not running.
+    paths under its own namespace. While the extension is not loaded or, for a plugin,
+    not running, requests get HTTP 503 and websockets are refused.
 
-    Routes and mounts are matched in registration order (matching FastAPI and
-    Starlette), so register narrower or protected mounts before broader mounts.
+    A request goes to the longest registered path that contains its own, whatever the
+    registration order.
     """
 
     def __init__(
@@ -179,34 +179,53 @@ class ExtensionAppService:
         """Returns Consortium JWT authentication and RBAC helpers for HTTP routes."""
         return self._auth
 
-    @property
-    def is_shutting_down(self) -> bool:
-        """Returns whether the HTTP server is currently shutting down."""
-        return self._app_service.is_shutting_down
-
     @log_and_propagate_error_on_service_method
-    def get_app(self) -> FastAPI:
-        """Returns the current prepared FastAPI application instance.
+    def get_openapi_schema(self) -> dict[str, Any]:
+        """Returns the OpenAPI schema of the server's API, as `/openapi.json` serves it.
+
+        It includes the routes extensions added with `include_router()`, but only those
+        registered so far: it is complete once the startup extensions have loaded, for
+        example in the `lifespan` of a mount or while the server is running.
 
         Returns:
-            The active parent FastAPI application for this server run.
+            The OpenAPI schema.
 
         Raises:
             AppNotPreparedError: If the server has not prepared an HTTP application yet.
         """
-        return self._app_service.get_app()
+        return self._app_service.get_app().openapi()
+
+    async def call_api(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Sends a request to the server's API from inside the server.
+
+        This is an ASGI application, so it can be given to an ASGI client, such as
+        `httpx2.ASGITransport(app=self.services.extension_app_service.call_api)`. The
+        request is handled like one from the network: it needs an `Authorization`
+        header, and the remote host lists apply to the `client` in `scope`. It can reach
+        the endpoints of extensions too.
+
+        Args:
+            scope: The ASGI connection scope.
+            receive: The ASGI receive callable.
+            send: The ASGI send callable.
+
+        Raises:
+            AppNotPreparedError: If the server has not prepared an HTTP application yet.
+        """
+        await self._app_service.get_app()(scope, receive, send)
 
     @log_and_propagate_error_on_service_method
     def include_router(self, router: APIRouter, *, prefix: str) -> None:
         """Includes a FastAPI `APIRouter` attributed to this extension.
 
         Routes added with `include_router()` always require a logged-in Consortium user
-        and are exposed in the server's parent OpenAPI schema (`/openapi.json`,
-        `/docs`), which also makes them visible to schema consumers such as
-        `consortium_mcp`.
+        and are exposed in the server's OpenAPI schema (`/openapi.json`, `/docs`), which
+        also makes them visible to schema consumers such as `consortium_mcp`. A
+        websocket route needs a websocket ticket, as the events websocket does.
 
-        Routes and mounts are matched in registration order. Register routers before
-        any broader catch-all mounts under the same extension namespace.
+        The router answers every request under `prefix`, except under a longer path the
+        extension also registered. `request.app` is an application of the router's own,
+        not the server's.
 
         Args:
             router: Configured FastAPI `APIRouter` to register.
@@ -217,8 +236,9 @@ class ExtensionAppService:
             AppNotPreparedError: If the HTTP application has not been prepared yet.
             AppConfigurationFrozenError: If HTTP configuration is already frozen.
             AppInvalidPathError: If `prefix` is invalid or uses a reserved namespace.
-            AppRegistrationConflictError: If `prefix` overlaps another extension's
-                namespace, or if routes or OpenAPI operation IDs conflict.
+            AppRegistrationConflictError: If `prefix` is already registered or overlaps
+                another extension's namespace, or if routes or OpenAPI operation IDs
+                conflict.
         """
         self._app_service.include_router(
             router=router, extension_label=self._extension_label, prefix=prefix
@@ -235,30 +255,30 @@ class ExtensionAppService:
     ) -> None:
         """Mounts an ASGI application attributed to this extension.
 
-        Mounted applications are isolated from the server's parent OpenAPI schema.
-        A single extension may register nested mounts under its own namespace, and
-        matching and mount `auth` policies follow registration order — always register
-        narrower protected mounts (such as `"/my-plugin/api"`) before broader or
-        `"public"` mounts (such as `"/my-plugin"`) so the broader mount does not
-        shadow them.
+        Mounted applications are isolated from the server's OpenAPI schema. A single
+        extension may register nested mounts under its own namespace: a request under
+        `"/my-plugin/api"` goes to that mount, with its `auth` policy, rather than to
+        one at `"/my-plugin"`, whichever was registered first.
 
         Args:
             path: Absolute, literal, non-reserved mount path (for example
                 `"/my-plugin"`). Trailing slashes are stripped.
             app: Native ASGI application (such as `FastAPI`, `Starlette`,
                 `StaticFiles`, or an MCP ASGI app).
-            auth: Authentication policy for HTTP requests under this mount:
-                `"required"` enforces Consortium JWT auth (default), `"public"` skips
-                Consortium auth, and `"application"` delegates auth to the mounted app.
+            auth: Authentication policy for requests and websockets under this mount:
+                `"required"` enforces Consortium auth (default): a JWT for a request, a
+                websocket ticket for a websocket. `"public"` skips Consortium auth, and
+                `"application"` delegates auth to the mounted app.
             lifespan: Optional explicit ASGI lifespan context manager entered with
                 `app` during server HTTP startup and exited in reverse registration
-                order on shutdown.
+                order on shutdown. If it raises, the error is logged and requests under
+                this mount get HTTP 503.
 
         Raises:
             AppNotPreparedError: If the HTTP application has not been prepared yet.
             AppConfigurationFrozenError: If HTTP configuration is already frozen.
             AppInvalidPathError: If `path` is invalid or uses a reserved namespace.
-            AppRegistrationConflictError: If `path` duplicates a mount or overlaps
+            AppRegistrationConflictError: If `path` is already registered or overlaps
                 another extension's namespace.
             AppServiceError: If `auth` is not a recognized policy value.
         """
