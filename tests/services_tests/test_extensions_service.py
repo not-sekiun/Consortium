@@ -306,7 +306,7 @@ async def test_extensions_in_a_cycle_and_their_dependents_are_skipped_and_the_re
     # Each skipped extension is reported with the generic error, whatever its kind.
     discovered = env.service.discover_extensions()
     _, skipped = resolve_extension_load_order(
-        extensions=[loaded for _, loaded in discovered.found],
+        extensions=discovered.found,
         already_loaded_extensions=[],
     )
     errors = {extension.label: error for extension, error in skipped}
@@ -387,7 +387,7 @@ async def test_discovery_sorts_extensions_into_found_disabled_and_errored(env):
 
     result = env.service.discover_extensions()
 
-    assert [(kind.manifest_type, loaded.label) for kind, loaded in result.found] == [
+    assert [(found.kind.manifest_type, found.label) for found in result.found] == [
         ("plugin", "fake.plugin")
     ]
     assert [path.name for path in result.disabled] == ["hook"]
@@ -400,7 +400,7 @@ async def test_discovery_sorts_extensions_into_found_disabled_and_errored(env):
     assert labels(env) == []
 
     forced = env.service.discover_extensions(ignore_enabled=True)
-    assert sorted(loaded.label for _, loaded in forced.found) == [
+    assert sorted(found.label for found in forced.found) == [
         "fake.hook",
         "fake.plugin",
     ]
@@ -424,7 +424,7 @@ async def test_an_unexpected_error_from_one_extension_is_contained_to_it(
     write(env, "good", "listener", "fake.good")
     bad = write(env, "bad", "plugin", "fake.bad")
     loader = env.service._get_loader(env.kinds.plugin)
-    real = loader.get_extension_from_directory
+    real = loader.discover_extension
 
     def flaky(directory, ignore_enabled_extension_flag=False):
         if directory == bad:
@@ -434,11 +434,11 @@ async def test_an_unexpected_error_from_one_extension_is_contained_to_it(
             ignore_enabled_extension_flag=ignore_enabled_extension_flag,
         )
 
-    monkeypatch.setattr(loader, "get_extension_from_directory", flaky)
+    monkeypatch.setattr(loader, "discover_extension", flaky)
 
     result = env.service.discover_extensions()
 
-    assert [loaded.label for _, loaded in result.found] == ["fake.good"]
+    assert [found.label for found in result.found] == ["fake.good"]
     ((path, error),) = result.errored
     assert (path, type(error)) == (bad, InternalExtensionError)
 
@@ -935,9 +935,10 @@ async def test_an_event_hook_with_http_routes_that_fails_to_set_up_aborts_startu
         await env.service.load_framework_extensions()
 
 
-# A template has no setup hook, so its `__init__` is where it registers.
-async def test_a_template_can_register_http_routes_in_its_init(env):
-    directory = write(env, "listener", "listener", "fake.listener")
+# Writes a listener whose template registers a mount in its `__init__`, then fails if
+# `fails` is set. A template has no setup hook, so that is where it registers.
+def _write_http_listener(env, directory_name, label, fails=False, **options):
+    directory = write(env, directory_name, "listener", label, **options)
     with (directory / "listener_template.py").open("a", encoding="utf-8") as file:
         file.write(
             "\n    def __init__(self):\n"
@@ -946,12 +947,63 @@ async def test_a_template_can_register_http_routes_in_its_init(env):
             '            path="/fake", app=lambda scope, receive, send: None\n'
             "        )\n"
         )
+        if fails:
+            file.write('        raise RuntimeError("boom")\n')
+
+
+async def test_a_template_can_register_http_routes_in_its_init(env):
+    _write_http_listener(env, "listener", "fake.listener")
     env.app.attach_app(app=FastAPI())
 
     await env.service.load_framework_extensions()
 
     assert labels(env) == ["fake.listener"]
     assert env.app.get_extension_label_for_path(path="/fake/page") == "fake.listener"
+
+
+async def test_a_template_that_fails_after_registering_http_routes_aborts_startup(env):
+    _write_http_listener(env, "listener", "fake.listener", fails=True)
+    env.app.attach_app(app=FastAPI())
+
+    with pytest.raises(InternalExtensionError, match="boom"):
+        await env.service.load_framework_extensions()
+
+    assert labels(env) == []
+    assert registry_is_idle(env)
+
+
+async def test_a_template_that_cannot_register_its_http_routes_aborts_startup(env):
+    # No app is attached, so its registration is what fails.
+    _write_http_listener(env, "listener", "fake.listener")
+
+    with pytest.raises(InternalExtensionError):
+        await env.service.load_framework_extensions()
+
+    assert labels(env) == []
+
+
+async def test_a_skipped_extension_is_never_created(env):
+    _write_http_listener(env, "lonely", "fake.lonely", dependencies={"fake.missing"})
+    _write_http_listener(env, "first", "fake.same")
+    _write_http_listener(env, "second", "fake.same")
+    env.app.attach_app(app=FastAPI())
+
+    await env.service.load_framework_extensions()
+
+    assert labels(env) == []
+    assert env.app.get_extension_label_for_path(path="/fake/page") is None
+
+
+async def test_an_extension_refused_its_label_is_never_created(env):
+    write(env, "plugin", "plugin", "fake.same")
+    await env.service.load_framework_extensions()
+    _write_http_listener(env, "listener", "fake.same")
+    env.app.attach_app(app=FastAPI())
+
+    with pytest.raises(DuplicateExtensionLabelError):
+        await env.service.load_extension_from_directory(env.root / "listener")
+
+    assert env.app.get_extension_label_for_path(path="/fake/page") is None
 
 
 @pytest.mark.parametrize("force", [False, True])
@@ -1817,7 +1869,9 @@ async def test_a_rollback_that_raises_does_not_replace_the_original_exception(
     env, rollback_error
 ):
     write(env, "plugin", "plugin", "fake.plugin", autostart=True)
-    kind, plugin = env.service.discover_extensions().found[0]
+    (discovered,) = env.service.discover_extensions().found
+    kind = discovered.kind
+    plugin = env.service._get_loader(kind).create_extension(discovered)
     original = _Interrupt("original")
     recorder.failures[("setup", "fake.plugin")] = original
     recorder.failures[("teardown", "fake.plugin")] = rollback_error()

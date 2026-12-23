@@ -239,6 +239,5 @@ Listeners, agent generators, build steps and agent capabilities created while th
 runs have the service too, but registering from them raises `AppConfigurationFrozenError`.
 
 An extension of any kind that registered endpoints cannot be unloaded or reloaded without a
-server restart. If its setup or start then fails, the server's startup is aborted. A
-template whose `__init__()` fails is skipped like any extension that cannot be loaded, and
-any endpoints it had already registered respond `503 Service Unavailable`.
+server restart. If its `__init__()`, setup or start then fails, the server's startup is
+aborted.

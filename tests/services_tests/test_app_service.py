@@ -41,11 +41,17 @@ from consortium.server.services.extension_app_service import (
     ExtensionAppService,
     ExtensionHttpAuth,
 )
+from consortium.server.services.extensions.extension_loader_service import (
+    DiscoveredExtension,
+)
 from consortium.server.services.extensions.extensions_service import DiscoveryResult
 from consortium.server.services.server_config_service import ServerConfigService
 from consortium.server.utils import (
     JSON_WEB_TOKEN_ALGORITHMS,
     JSON_WEB_TOKEN_SECRET_KEY,
+)
+from tests.api_tests.mocks.mock_listener_1.listener_template import (
+    ListenerTemplate as MockListenerTemplate,
 )
 from tests.extension_services_helpers import make_extension_services
 from tests.services_tests.conftest import build_plugins_service
@@ -1040,32 +1046,40 @@ async def test_routes_of_an_extension_that_is_not_loaded_are_unavailable(
     ],
 )
 async def test_framework_startup_only_propagates_http_failures(
-    app_service, owner, tmp_path, failure
+    app_service, tmp_path, failure
 ):
     wired = make_plugins_service(app_service=app_service, tmp_path=tmp_path)
-    owner.autostart = True
 
-    async def on_setup():
-        if failure == "setup_app_error":
-            raise AppInvalidPathError("bad HTTP namespace")
+    class FailingPlugin(Plugin):
+        autostart = True
 
-    async def start():
-        if failure == "after_registration":
-            app_service.mount(path="/http", app=FastAPI(), extension_label=owner.label)
-        if failure == "app_error":
-            raise AppInvalidPathError("bad HTTP namespace")
-        if failure == "wrapped_app_error":
-            try:
+        async def on_setup(self):
+            if failure == "setup_app_error":
                 raise AppInvalidPathError("bad HTTP namespace")
-            except AppInvalidPathError as exc:
-                raise RuntimeError("plugin startup wrapper") from exc
-        raise RuntimeError("plugin startup failure")
 
-    owner.on_setup = on_setup
-    owner.start = start
+        async def start(self):
+            if failure == "after_registration":
+                app_service.mount(
+                    path="/http", app=FastAPI(), extension_label=self.label
+                )
+            if failure == "app_error":
+                raise AppInvalidPathError("bad HTTP namespace")
+            if failure == "wrapped_app_error":
+                try:
+                    raise AppInvalidPathError("bad HTTP namespace")
+                except AppInvalidPathError as exc:
+                    raise RuntimeError("plugin startup wrapper") from exc
+            raise RuntimeError("plugin startup failure")
+
     extensions_service = wired.extensions
     extensions_service.discover_extensions = MagicMock(
-        return_value=DiscoveryResult(found=[(wired.kind, owner)])
+        return_value=DiscoveryResult(
+            found=[
+                DiscoveredExtension(
+                    kind=wired.kind, extension_class=FailingPlugin, directory=tmp_path
+                )
+            ]
+        )
     )
     if failure == "background":
         await extensions_service.load_framework_extensions()
@@ -1284,7 +1298,9 @@ async def test_extension_app_service_is_bound_automatically(
         in_memory_admin_password=SecretStr("admin"),
     )._prepare_app()
     if binding == "loader":
-        plugin = _discover_plugin(server_services, directory=owner.root_directory)
+        plugin = await server_services.extensions_service.load_extension_from_directory(
+            directory=owner.root_directory
+        )
     else:
         plugin = owner
         await server_services.extensions_service.load_extension(
@@ -1337,13 +1353,53 @@ async def test_an_event_hook_serves_http_while_it_is_loaded(server_services):
     assert response.json() == {"ok": True}
 
 
-def test_a_plugin_sees_its_app_service_errors_before_its_base_constructor_runs(
+class _HttpListenerTemplate(MockListenerTemplate):
+    options = set()
+
+    def __init__(self):
+        super().__init__()
+        child = FastAPI()
+        child.add_api_route("/ping", lambda: {"ok": True})
+        self.services.extension_app_service.mount(
+            path="/listener", app=child, auth="public"
+        )
+
+
+@pytest.mark.anyio
+async def test_a_listener_template_serves_http_registered_in_its_init(server_services):
+    app = Server(
+        services=server_services,
+        in_memory_admin_username="admin",
+        in_memory_admin_password=SecretStr("admin"),
+    )._prepare_app()
+    server_services.extensions_service.discover_extensions = MagicMock(
+        return_value=DiscoveryResult(
+            found=[
+                DiscoveredExtension(
+                    kind=server_services.listener_profile_kind,
+                    extension_class=_HttpListenerTemplate,
+                    directory=_HttpListenerTemplate.root_directory,
+                )
+            ]
+        )
+    )
+    await server_services.extensions_service.load_framework_extensions()
+    server_services.app_service.freeze()
+
+    async with make_client(app=app) as client:
+        response = await client.get("/listener/ping")
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+
+
+@pytest.mark.anyio
+async def test_a_plugin_sees_its_app_service_errors_before_its_base_constructor_runs(
     server_services,
 ):
     # The server has not prepared its app, so the call fails, and the plugin sees that
     # failure rather than one from the service reading a `plugin_id` not yet created.
-    plugin = _discover_plugin(
-        server_services,
+    plugin = await server_services.extensions_service.load_extension_from_directory(
         directory=Plugin.root_directory.parent / "mock_plugin_early_app_service",
     )
 
@@ -1376,14 +1432,6 @@ async def test_a_plugin_can_override_its_auth_dependency(app_service, owner):
 
     assert response.status_code == 200, response.text
     assert response.json() == {"username": "stub"}
-
-
-# A plugin as the loader instantiates it, without registering it.
-def _discover_plugin(server_services, directory):
-    ((_, plugin),) = server_services.extensions_service.discover_extensions(
-        directory=directory
-    ).found
-    return plugin
 
 
 @pytest.mark.anyio

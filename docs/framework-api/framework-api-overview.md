@@ -295,8 +295,8 @@ hooks, plugins.
 At startup the server discovers every extension once and puts them all in one dependency
 order, then loads them in two stages:
 
-1. **Register.** Each extension is set up (`on_setup()` for plugins and event hooks) and
-   registered, in dependency order. A dependency counts as satisfied as soon as it is
+1. **Register.** Each extension is created (its `__init__()` runs), set up (`on_setup()`
+   for plugins and event hooks) and registered, in dependency order. A dependency counts as satisfied as soon as it is
    registered, so when your `on_setup()` runs, everything you depend on has been set up,
    but a plugin you depend on may not be running yet.
 2. **Start.** Each plugin with `autostart` set is started, in the same order, so a plugin
@@ -304,8 +304,9 @@ order, then loads them in two stages:
    registered, and so do the extensions that depend on it.
 
 An extension that cannot be discovered, resolved or registered is logged and skipped,
-together with what depends on it; the others still load. One exception: an
-extension whose setup or start fails after it registered HTTP routes, or because it could
+together with what depends on it; the others still load. The `__init__()` of an extension
+skipped for a dependency or label conflict never runs. One exception: an
+extension whose `__init__()`, setup or start fails after it registered HTTP routes, or because it could
 not register them, aborts the server's startup, since the server would otherwise serve a
 half-configured app.
 

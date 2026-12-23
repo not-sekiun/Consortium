@@ -330,7 +330,7 @@ class Server:
         await self._services.extensions_service.load_framework_extensions(
             disabled_types=server_config.disabled_extension_types
         )
-        # Routes can only be changed while plugins set up and start. Freezing before the
+        # Routes can only be changed while extensions load. Freezing before the
         # start event means no start event handler can add a route, and a registration
         # conflict found while freezing aborts startup before the start is announced.
         self._services.app_service.freeze()

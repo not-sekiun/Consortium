@@ -25,7 +25,9 @@ from consortium.server.services.extensions.kinds.extension_kind import Extension
 # An extension is in one of these places:
 # - reserved: being loaded. It holds its label, so no other load can take it, and
 #   unloading what it depends on is refused, but it is not visible to reads and nothing
-#   can depend on it yet;
+#   can depend on it yet. An extension loaded from its directory is not created yet when
+#   it is reserved, so what is held is its `DiscoveredExtension`, and the extension
+#   itself takes its place on commit;
 # - committed: loaded. Commit order is the load order, and a dependency always commits
 #   before its dependents, so the reverse is a valid order to tear them down in;
 # - unloading: committed, with an unload in progress. It stays committed (visible, and
@@ -37,11 +39,11 @@ from consortium.server.services.extensions.kinds.extension_kind import Extension
 # fixed set. A load that settles after that is refused its commit and cleans up itself.
 #
 # The lock is never held while extension code runs. Every method below only reads and
-# writes the tables, so none awaits inside the lock. Extension code (`on_register`,
-# `on_unregister`, ...) runs between calls, with the lock released, which is what lets
-# an extension's `on_setup` load another extension without deadlocking. For the same
-# reason, taking the lock never suspends, so the cleanup calls on failure paths
-# (`release`, `abort_unload`, `finish_unload`) cannot be interrupted half way.
+# writes the tables, so none awaits inside the lock. Extension code (`__init__`,
+# `on_register`, `on_unregister`, ...) runs between calls, with the lock released, which
+# is what lets an extension's `on_setup` load another extension without deadlocking.
+# For the same reason, taking the lock never suspends, so the cleanup calls on failure
+# paths (`release`, `abort_unload`, `finish_unload`) cannot be interrupted half way.
 class ExtensionRegistry:
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
@@ -56,14 +58,15 @@ class ExtensionRegistry:
     async def reserve(
         self,
         kind: ExtensionKind,
-        loaded: Any,
+        extension: Any,
         validate_dependencies: Callable[[Any, list[Any]], object],
     ) -> None:
         """Takes the label of an extension that is about to load.
 
         Args:
             kind: The extension's kind.
-            loaded: The extension.
+            extension: The extension, or its `DiscoveredExtension` if it is not created
+                yet. Its label, version and dependencies are read.
             validate_dependencies: Called with the extension and the extensions it may
                 depend on, which are the committed extensions of every kind that are not
                 being unloaded. It raises the error for a dependency that is missing or
@@ -71,9 +74,8 @@ class ExtensionRegistry:
 
         Raises:
             ExtensionsServiceShuttingDownError: If the registry is closed.
-            Exception: `ExtensionAlreadyRegisteredError` if this extension, by ID, is
-                already loaded or being loaded. `DuplicateExtensionLabelError` if
-                another loaded extension, of any kind, has the label.
+            Exception: `DuplicateExtensionLabelError` if another loaded extension, of
+                any kind, has the label.
                 `ConflictingExtensionLabelError` if the label is held by an
                 extension that is being loaded or unloaded: that extension is not
                 registered, so it is not a duplicate yet, but the label is not free,
@@ -82,41 +84,35 @@ class ExtensionRegistry:
         """
         async with self._lock:
             self.ensure_open()
-            label = loaded.label
-            loaded_id = kind.get_id(loaded)
-            for other_kind, other in (
-                *self._committed.values(),
-                *self._reserved.values(),
-            ):
-                if other_kind.get_id(other) == loaded_id:
-                    raise ExtensionAlreadyRegisteredError(
-                        extension_str=str(loaded),
-                        extension_id=str(loaded_id),
-                    )
+            label = extension.label
             if label in self._committed and label not in self._unloading:
                 raise DuplicateExtensionLabelError(
-                    extension_str=str(loaded),
+                    extension_str=str(extension),
                     label=label,
                 )
             holder = self._committed.get(label) or self._reserved.get(label)
             if holder is not None:
                 raise ConflictingExtensionLabelError(
-                    extension_str=str(loaded),
+                    extension_str=str(extension),
                     label=label,
                     conflicting_extension_str=str(holder[1]),
                 )
             validate_dependencies(
-                loaded,
+                extension,
                 [
                     committed
                     for committed_label, (_, committed) in self._committed.items()
                     if committed_label not in self._unloading
                 ],
             )
-            self._reserved[label] = (kind, loaded)
+            self._reserved[label] = (kind, extension)
 
-    async def commit(self, label: str) -> None:
+    async def commit(self, label: str, loaded: Any) -> None:
         """Makes a reserved extension a loaded one, last in the load order.
+
+        Args:
+            label: The reserved label.
+            loaded: The extension.
 
         Raises:
             ExtensionsServiceShuttingDownError: If the registry is closed. The
@@ -130,7 +126,8 @@ class ExtensionRegistry:
             self.ensure_open()
             if label not in self._reserved:
                 raise RuntimeError(f"The label '{label}' is not reserved.")
-            self._committed[label] = self._reserved.pop(label)
+            kind, _ = self._reserved.pop(label)
+            self._committed[label] = (kind, loaded)
             self._notify_if_settled()
 
     async def release(self, label: str) -> None:
@@ -239,6 +236,20 @@ class ExtensionRegistry:
         """
         if self._closed:
             raise ExtensionsServiceShuttingDownError
+
+    def ensure_not_registered(self, kind: ExtensionKind, loaded: Any) -> None:
+        """Raises if an extension, by ID, is already loaded, whatever its label is now.
+
+        Raises:
+            ExtensionAlreadyRegisteredError: If it is already loaded.
+        """
+        loaded_id = kind.get_id(loaded)
+        for other_kind, other in self._committed.values():
+            if other_kind.get_id(other) == loaded_id:
+                raise ExtensionAlreadyRegisteredError(
+                    extension_str=str(loaded),
+                    extension_id=str(loaded_id),
+                )
 
     def get_unsettled_labels(self) -> list[str]:
         """Returns the labels being loaded or unloaded."""
