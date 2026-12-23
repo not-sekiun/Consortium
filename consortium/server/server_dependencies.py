@@ -5,7 +5,6 @@ from fastapi import (
     Depends,
     HTTPException,
     Query,
-    Request,
     WebSocket,
     WebSocketException,
     params,
@@ -37,13 +36,13 @@ from consortium.server.utils import (
 # neither request headers nor a body there.
 WEBSOCKET_TICKET_QUERY_PARAMETER = "ticket"
 
-_oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/login")
+_oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/login", auto_error=False)
 
 # Bound with the websocket events logger type so that handshake rejection messages keep
 # the colorized terminal treatment they had while this logic lived inside the events
 # websocket endpoint.
-# The logger name is deliberately route agnostic: the helper below serves any websocket
-# route, not only the events socket.
+# The logger name is deliberately route agnostic: it serves any websocket route, not only
+# the events socket.
 _websocket_logger = logger.bind(
     logger_name="Websocket Authentication",
     logger_type=LoggerType.WEBSOCKET_EVENTS_API_LOGGER,
@@ -96,15 +95,21 @@ EventLogPagination = Annotated[
 ]
 
 
-# The middleware has already checked the session, but before the request body was read, and
-# the session can end while the body arrives. So it is checked again here.
-def get_current_user(
-    request: Request,
+# The middleware has already checked a request's session, but before the request body was
+# read, and the session can end while the body arrives. So it is checked again here.
+#
+# This and the permission check below are async so that they run on the event loop: FastAPI
+# runs plain functions in worker threads, and redeeming a websocket ticket relies on
+# nothing else touching the ticket store at the same time.
+async def get_current_user(
+    conn: HTTPConnection,
     services: Services,
     # Unused: declares the login scheme in the OpenAPI schema.
-    _: Annotated[str, Depends(_oauth2_scheme)],
+    _: Annotated[str | None, Depends(_oauth2_scheme)],
 ) -> User:
-    user = get_logged_in_user(request=request, users_service=services.users_service)
+    if isinstance(conn, WebSocket):
+        return get_websocket_user(websocket=conn)
+    user = get_logged_in_user(conn=conn, users_service=services.users_service)
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
     return user
@@ -114,35 +119,39 @@ class AuthorizeUserRequest:
     def __init__(self, user_permission: UserPermissions):
         self._user_permission = user_permission
 
-    def __call__(
+    async def __call__(
         self,
+        conn: HTTPConnection,
         user: Annotated[User, Depends(get_current_user)],
         services: Services,
     ) -> None:
-        if not services.authorization_service.has_permission(
+        if services.authorization_service.has_permission(
             role_id=user.role.role_id, permission=self._user_permission
         ):
-            raise ForbiddenError
+            return
+        if isinstance(conn, WebSocket):
+            _websocket_logger.debug(
+                f"Rejected WebSocket connection attempt because the user '{user}' had "
+                f"insufficient permissions.",
+            )
+            raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION)
+        raise ForbiddenError
 
 
 def requires(user_permission: UserPermissions) -> params.Depends:
     return Depends(AuthorizeUserRequest(user_permission=user_permission))
 
 
-# A websocket route cannot use `get_current_user`/`AuthorizeUserRequest` above: those read
-# the JSON Web Token off a `Request`, and no `Request` object exists for a websocket
-# endpoint. A handshake carries its credential in exactly one place, a ticket in the query
-# string, because that is the only place a browser can put one (it can set neither headers
-# nor a body on a handshake). Hence these helpers: `get_websocket_user` redeems the
-# presented ticket into the user ID of the session it was issued for and resolves that
-# session, and `authenticate_websocket_connection` also checks a permission, so every
-# websocket route is authenticated and authorized identically.
+# A handshake carries its credential in exactly one place, a ticket in the query string,
+# because that is the only place a browser can put one (it can set neither headers nor a
+# body on a handshake). This redeems the ticket into the user ID of the session it was
+# issued for and resolves that session. The ticket is then spent, so it can be called only
+# once for a connection.
 #
-# Both raise `WebSocketException` with `WS_1008_POLICY_VIOLATION` on any failure. Every reason
-# closes with that same code and nothing distinguishes them to the client: a missing ticket,
-# an invalid ticket, an unknown user and an insufficient permission are all reported alike.
-# The per-reason detail is written to the debug log instead, so operators can diagnose a
-# failed handshake without the code becoming an oracle for callers.
+# Raises `WebSocketException` with `WS_1008_POLICY_VIOLATION` on any failure. Every reason
+# closes with that same code, as a missing permission does, and nothing distinguishes them
+# to the client. The per-reason detail is written to the debug log instead, so operators
+# can diagnose a failed handshake without the code becoming an oracle for callers.
 def get_websocket_user(websocket: WebSocket) -> User:
     services: ServerServices = websocket.app.state.services
     user_id = _resolve_websocket_user_id(websocket=websocket, services=services)
@@ -160,25 +169,6 @@ def get_websocket_user(websocket: WebSocket) -> User:
             "ticket was issued for belongs to no logged-in session.",
         )
         raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION) from None
-
-
-def authenticate_websocket_connection(
-    websocket: WebSocket,
-    user_permission: UserPermissions,
-) -> User:
-    services: ServerServices = websocket.app.state.services
-    user = get_websocket_user(websocket=websocket)
-
-    if not services.authorization_service.has_permission(
-        role_id=user.role.role_id, permission=user_permission
-    ):
-        _websocket_logger.debug(
-            f"Rejected WebSocket connection attempt because the user '{user}' had "
-            f"insufficient permissions.",
-        )
-        raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION)
-
-    return user
 
 
 def _resolve_websocket_user_id(

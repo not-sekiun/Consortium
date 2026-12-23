@@ -19,7 +19,6 @@ from consortium.server.exceptions.service_exceptions.websocket_tickets_service_e
 from consortium.server.objects.user_objects import User
 from consortium.server.server_dependencies import (
     Services,
-    authenticate_websocket_connection,
     get_current_user,
     requires,
 )
@@ -98,28 +97,14 @@ async def issue_websocket_ticket(
     )
 
 
-@router.websocket("/events")
+@router.websocket(
+    "/events", dependencies=[requires(UserPermissions.USE_EVENTS_WEBSOCKET)]
+)
 async def websocket_endpoint(
     websocket: WebSocket,
+    user: Annotated[User, Depends(get_current_user)],
     services: Services,
 ):
-    # We cannot use the user dependency here because the Request object which the
-    # `get_current_user` dependency uses to obtain the JWT value from the Authorization
-    # header is not available in the websocket endpoint. Authentication and authorization
-    # for the handshake therefore live in `authenticate_websocket_connection`, which is
-    # shared by every websocket route and redeems the handshake's single credential (a
-    # ticket in the query string, the only place a browser can put one) into one user
-    # lookup and one permission check.
-    # TODO: The websocket credential path is handled by that one helper, but the helper
-    #  itself is still separate from the REST API's dependencies and from the
-    #  authentication middleware. Unify all three so that authorization and authentication
-    #  are decided in a single place across the REST API, middleware and websocket
-    #  endpoints.
-    user = authenticate_websocket_connection(
-        websocket=websocket,
-        user_permission=UserPermissions.USE_EVENTS_WEBSOCKET,
-    )
-
     await websocket.accept()
 
     # `user` is handed on so the service can report the connection: this endpoint does no

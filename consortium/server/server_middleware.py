@@ -72,7 +72,7 @@ async def check_if_request_is_authenticated(request: Request, call_next) -> Resp
         return await call_next(request)
     else:
         user = get_logged_in_user(
-            request=request,
+            conn=request,
             users_service=request.app.state.services.users_service,
         )
         if user is None:
@@ -139,7 +139,7 @@ class ExtensionDispatcher:
 def _is_logged_in(scope: Scope, receive: Receive, send: Send) -> bool:
     if scope["type"] == "http":
         user = get_logged_in_user(
-            request=Request(scope),
+            conn=Request(scope),
             users_service=scope["app"].state.services.users_service,
         )
         return user is not None
