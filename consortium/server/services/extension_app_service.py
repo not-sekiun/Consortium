@@ -50,7 +50,7 @@ class ExtensionHttpAuth:
             HTTPException: 401 if the Bearer token is missing, invalid, expired, or
                 belongs to no active user session.
         """
-        user = get_logged_in_user(request=request, users_service=self._users_service)
+        user = get_logged_in_user(conn=request, users_service=self._users_service)
         if user is None:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,

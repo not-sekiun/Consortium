@@ -45,7 +45,7 @@ from consortium.server.server_jwt_config import (
 )
 
 if TYPE_CHECKING:
-    from fastapi import Request
+    from fastapi.requests import HTTPConnection
     from fastapi.routing import APIRoute
     from loguru import Logger
 
@@ -579,9 +579,11 @@ async def get_container_networking_warnings(
 
 # The one place a request's JSON Web Token is turned into the session it belongs to.
 # Returns None for every request that is not logged in, whatever the reason.
-def get_logged_in_user(request: Request, users_service: UsersService) -> User | None:
+def get_logged_in_user(
+    conn: HTTPConnection, users_service: UsersService
+) -> User | None:
     scheme, encoded_json_web_token = get_authorization_scheme_param(
-        authorization_header_value=request.headers.get("authorization")
+        authorization_header_value=conn.headers.get("authorization")
     )
     if scheme.lower() != "bearer":
         return None
