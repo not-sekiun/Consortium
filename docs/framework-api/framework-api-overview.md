@@ -305,10 +305,8 @@ order, then loads them in two stages:
 
 An extension that cannot be discovered, resolved or registered is logged and skipped,
 together with what depends on it; the others still load. The `__init__()` of an extension
-skipped for a dependency or label conflict never runs. One exception: an
-extension whose `__init__()`, setup or start fails after it registered HTTP routes, or because it could
-not register them, aborts the server's startup, since the server would otherwise serve a
-half-configured app.
+skipped for a dependency or label conflict never runs. Any HTTP routes an extension
+registered before it failed to load are removed.
 
 At shutdown the server first emits `STOP_SERVER` and stops the running listeners and
 agent generators, then shuts the extensions down:

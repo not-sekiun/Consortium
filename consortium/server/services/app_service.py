@@ -327,6 +327,21 @@ class AppService:
             for registration in self._registrations
         )
 
+    def discard_registrations(self, extension_label: str) -> None:
+        """Drops the buffered routers and mounts of an extension that failed to load.
+
+        Does nothing if it has none. It does not detach what `freeze()` already
+        attached to the application.
+
+        Args:
+            extension_label: The label of the extension.
+        """
+        self._registrations = [
+            registration
+            for registration in self._registrations
+            if registration.extension_label != extension_label
+        ]
+
     def get_extension_label_for_path(self, path: str) -> str | None:
         """Returns the label of the extension that owns the registered namespace containing `path`.
 

@@ -16,9 +16,6 @@ from consortium.framework._core.runnables import RunnableLifeCycle
 from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     ExtensionConfigurationError,
 )
-from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
-    AppServiceError,
-)
 from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
     ExtensionDependencyError,
     ExtensionDiscoveryFileSystemError,
@@ -432,6 +429,9 @@ class ExtensionsService:
                 registered=self._registry.get_extensions(kind),
             )
         except BaseException:
+            # Nothing would answer its routes, and the next extension to take the label
+            # would inherit them.
+            self._app_service.discard_registrations(extension_label=extension.label)
             await self._registry.release(extension.label)
             raise
         try:
@@ -681,9 +681,8 @@ class ExtensionsService:
         and per-extension failures are logged rather than raised, so one bad
         extension does not abort loading the rest. An extension in a dependency cycle is
         skipped with the extensions that depend on it, and one whose dependency failed
-        to register fails to register too. The exception is a failure to register or
-        start an extension that has registered HTTP routes or mounts, or that failed to
-        register them, which is raised in either stage.
+        to register fails to register too. The HTTP routes and mounts of an extension
+        that fails to register are dropped. A plugin that fails to start keeps its own.
 
         Args:
             directory: The directory to load from. Defaults to the framework extensions
@@ -700,8 +699,6 @@ class ExtensionsService:
                 shutdown to tear down.
             ExtensionDiscoveryFileSystemError: If the initial recursive scan of the
                 directory fails at the filesystem level.
-            Exception: The error of an extension that failed after it registered HTTP
-                routes or mounts, or because it could not register them.
         """
         # Refused as a whole, not logged as one failure per extension.
         self._registry.ensure_open()
@@ -750,7 +747,7 @@ class ExtensionsService:
                 # not one extension failing to load but the batch being refused.
                 raise
             except Exception as exc:
-                self._handle_startup_failure(kind=kind, extension=extension, exc=exc)
+                self._log_startup_failure(kind=kind, extension=extension, exc=exc)
                 continue
             registered.append((kind, loaded))
             self._logger.success("- Loaded {}: {}", kind.manifest_type, loaded)
@@ -772,7 +769,7 @@ class ExtensionsService:
                 # for shutdown to tear down.
                 raise
             except Exception as exc:
-                self._handle_startup_failure(
+                self._log_startup_failure(
                     kind=kind, extension=loaded, exc=exc, action="start"
                 )
                 continue
@@ -789,32 +786,13 @@ class ExtensionsService:
             len(discovered.errored) + len(unresolved) + len(ordered) - len(registered),
         )
 
-    # A failure aborts startup when the extension has registered HTTP routes or mounts (a
-    # half-configured app would otherwise be served), or when an `AppServiceError` is
-    # anywhere in the chain of causes and contexts of `exc`, since that is a failure to
-    # register them.
-    def _http_startup_failed(self, label: str, exc: Exception) -> bool:
-        if self._app_service.has_registrations(extension_label=label):
-            return True
-        cause = exc
-        seen = set()
-        while cause is not None and id(cause) not in seen:
-            if isinstance(cause, AppServiceError):
-                return True
-            seen.add(id(cause))
-            cause = cause.__cause__ or cause.__context__
-        return False
-
-    def _handle_startup_failure(
+    def _log_startup_failure(
         self,
         kind: ExtensionKind,
         extension: Any,
         exc: Exception,
         action: str = "load",
     ) -> None:
-        # Raises when the failure must abort startup, otherwise logs it.
-        if self._http_startup_failed(label=extension.label, exc=exc):
-            raise exc
         if is_domain_error(exc):
             self._logger.error("- {}", str(exc))
         else:

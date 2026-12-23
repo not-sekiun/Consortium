@@ -26,9 +26,6 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     ExtensionLabelNotFoundError,
     ExtensionRequiresServerRestartError,
 )
-from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
-    PluginSetupError,
-)
 from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
     UserAccessTokenNotFoundError,
 )
@@ -1032,60 +1029,6 @@ async def test_routes_of_an_extension_that_is_not_loaded_are_unavailable(
         response = await client.get("/orphan/docs", headers=auth_headers())
 
     assert response.status_code == 503
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    "failure",
-    [
-        "after_registration",
-        "setup_app_error",
-        "app_error",
-        "wrapped_app_error",
-        "background",
-    ],
-)
-async def test_framework_startup_only_propagates_http_failures(
-    app_service, tmp_path, failure
-):
-    wired = make_plugins_service(app_service=app_service, tmp_path=tmp_path)
-
-    class FailingPlugin(Plugin):
-        autostart = True
-
-        async def on_setup(self):
-            if failure == "setup_app_error":
-                raise AppInvalidPathError("bad HTTP namespace")
-
-        async def start(self):
-            if failure == "after_registration":
-                app_service.mount(
-                    path="/http", app=FastAPI(), extension_label=self.label
-                )
-            if failure == "app_error":
-                raise AppInvalidPathError("bad HTTP namespace")
-            if failure == "wrapped_app_error":
-                try:
-                    raise AppInvalidPathError("bad HTTP namespace")
-                except AppInvalidPathError as exc:
-                    raise RuntimeError("plugin startup wrapper") from exc
-            raise RuntimeError("plugin startup failure")
-
-    extensions_service = wired.extensions
-    extensions_service.discover_extensions = MagicMock(
-        return_value=DiscoveryResult(
-            found=[
-                DiscoveredExtension(
-                    kind=wired.kind, extension_class=FailingPlugin, directory=tmp_path
-                )
-            ]
-        )
-    )
-    if failure == "background":
-        await extensions_service.load_framework_extensions()
-    else:
-        with pytest.raises((AppInvalidPathError, PluginSetupError, RuntimeError)):
-            await extensions_service.load_framework_extensions()
 
 
 @pytest.mark.anyio
