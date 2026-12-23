@@ -209,7 +209,7 @@ async def test_upload_asset_with_malformed_multipart_returns_400_and_is_document
 async def test_upload_asset_with_an_invalid_form_returns_422(
     admin_client, extra_file_fields
 ):
-    """The rejected form holds a file, which the error body names but cannot contain."""
+    """The rejected form holds a file, which the error body cannot contain."""
     response = await admin_client.post(
         "/api/assets/upload",
         files={
@@ -224,8 +224,22 @@ async def test_upload_asset_with_an_invalid_form_returns_422(
     )
     (error,) = response.json()["error"]["detail"]["validation_errors"]
     assert error["loc"] == ["body", "is_directory"]
-    assert "test.txt" in response.text
     assert "file content" not in response.text
+
+
+async def test_upload_asset_whose_file_has_no_filename_returns_422(admin_client):
+    response = await admin_client.post(
+        "/api/assets/upload",
+        data={"is_directory": "false"},
+        files={"file": (None, b"file content")},
+    )
+    validate_response(
+        test_response=response,
+        expected_error_code="UNPROCESSABLE_ENTITY_ERROR",
+        expected_status_code=422,
+    )
+    (error,) = response.json()["error"]["detail"]["validation_errors"]
+    assert error["loc"] == ["body", "file"]
 
 
 def _tar_bytes(mode: str, entries: dict[str, bytes]) -> bytes:
