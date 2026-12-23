@@ -9,7 +9,8 @@ from consortium.server.models.extension_models import (
     ExtensionManifestModel,
     ExtensionType,
 )
-from consortium.server.utils import atomic_write_bytes, format_validation_error
+from consortium.server.utils.error_utils import format_validation_error
+from consortium.server.utils.filesystem_utils import atomic_write_bytes
 
 
 def read_manifest(

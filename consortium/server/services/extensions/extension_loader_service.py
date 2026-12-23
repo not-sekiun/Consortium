@@ -41,7 +41,7 @@ from consortium.server.services.extensions.kinds.extension_kind import (
 )
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.release_service import ReleaseService
-from consortium.server.utils import format_validation_error
+from consortium.server.utils.error_utils import format_validation_error
 
 if TYPE_CHECKING:
     from consortium.server.server_services import ExtensionServices

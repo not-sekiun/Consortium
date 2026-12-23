@@ -9,10 +9,10 @@ from consortium.server.exceptions.service_exceptions.agent_templates_service_exc
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.services.agent_profiles_service import AgentProfilesService
-from consortium.server.utils import (
+from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
-    normalize_uuid,
 )
+from consortium.server.utils.uuid_utils import normalize_uuid
 
 
 class AgentTemplatesService:

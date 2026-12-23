@@ -86,10 +86,8 @@ class WebSocketSession:
         Perform the WebSocket handshake.  Returns True when accepted, False
         when rejected (close_code is set in that case).
 
-        Starlette's WebSocket.close() calls accept() internally before closing
-        when the connection is still in the CONNECTING state.  That means auth
-        failures produce an accept frame immediately followed by a close frame.
-        Both cases are handled here.
+        A connection that is accepted and then closed counts as accepted: a
+        handshake that authentication or authorization refuses is never accepted.
         """
         scope = self._build_scope(headers or {}, query_params or {})
 
@@ -116,15 +114,6 @@ class WebSocketSession:
         assert first["type"] == "websocket.accept", (
             f"Unexpected first message from app: {first}"
         )
-
-        # When Starlette auto-accepts before closing (rejection path), the
-        # close frame is already in the queue by the time we reach here.
-        if not self._from_app.empty():
-            second = self._from_app.get_nowait()
-            if second["type"] == "websocket.close":
-                self.close_code = second.get("code", 1000)
-                await asyncio.wait_for(self._task, timeout=2.0)
-                return False
 
         return True
 

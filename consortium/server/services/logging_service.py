@@ -15,7 +15,7 @@ from consortium.server.exceptions.service_exceptions.logging_service_exceptions 
     StaleSinkHandlerError,
 )
 from consortium.server.models.logging_models import LoggerType, LoggingConfigModel
-from consortium.server.utils import wrap_filesystem_errors
+from consortium.server.utils.filesystem_utils import wrap_filesystem_errors
 
 # Sentinel used to distinguish "not passed" from None in modify_sink's sink argument.
 # TODO: Transition to using Sentinel() in python 3.15

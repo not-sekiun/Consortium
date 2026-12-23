@@ -10,7 +10,9 @@ from consortium.server.services.extensions.extension_registry import (
 from consortium.server.services.extensions.kinds.listener_profile_kind import (
     ListenerProfileKind,
 )
-from consortium.server.utils import log_and_propagate_error_on_service_method
+from consortium.server.utils.error_utils import (
+    log_and_propagate_error_on_service_method,
+)
 
 
 # A typed view over the listener profiles in the shared extension registry. The

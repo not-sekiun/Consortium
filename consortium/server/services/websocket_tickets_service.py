@@ -9,10 +9,10 @@ from consortium.server.exceptions.service_exceptions.websocket_tickets_service_e
     TooManyOutstandingWebsocketTicketsError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.utils import (
+from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
-    normalize_uuid,
 )
+from consortium.server.utils.uuid_utils import normalize_uuid
 
 # How long an issued ticket remains redeemable, in seconds. A ticket is a session handoff
 # credential: an already-authenticated caller trades its JWT for a ticket, then presents

@@ -54,11 +54,11 @@ from consortium.server.services.extensions.kinds.extension_kind import (
 )
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.release_service import ReleaseService
-from consortium.server.utils import (
+from consortium.server.utils.error_utils import (
     is_domain_error,
     log_and_propagate_error_on_service_method,
-    wrap_filesystem_errors,
 )
+from consortium.server.utils.filesystem_utils import wrap_filesystem_errors
 
 
 # What `ExtensionsService.discover_extensions` found. Internal: nothing here crosses

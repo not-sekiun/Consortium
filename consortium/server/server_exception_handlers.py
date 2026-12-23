@@ -29,7 +29,7 @@ from consortium.server.exceptions.api_exceptions.pydantic_validation_api_excepti
     InvalidUUIDError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.utils import get_logged_in_user
+from consortium.server.utils.http_utils import get_logged_in_user
 
 _rest_api_logger = logger.bind(
     logger_name="REST API", logger_type=LoggerType.REST_API_LOGGER
@@ -119,7 +119,7 @@ def register_server_exception_handlers(app: FastAPI) -> None:
         # they have hit. Every other endpoint reports the limit as the 429 it is.
         if request.url.path == "/api/login":
             user = get_logged_in_user(
-                request=request,
+                conn=request,
                 users_service=request.app.state.services.users_service,
             )
             if user is None:

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import threading
 import uuid
 
 import httpx2
@@ -154,15 +155,22 @@ async def test_deleting_account_blocks_event_delivery_and_closes_socket(
         await target_client.aclose()
 
 
-async def test_logout_closes_live_events_websocket_on_next_receive(app, ws_factory):
+async def test_logout_closes_a_live_events_websocket_and_voids_unused_tickets(
+    app, ws_factory
+):
     fresh_client = await _login_client(app, "operator", "operator")
     try:
         ws = ws_factory()
         assert await _open_with_ticket(ws, fresh_client)
         await _subscribe(ws, EventType.START_SERVER)
+        unused_ticket = await _issue_ticket_over_http(fresh_client)
 
         assert (await fresh_client.post("/api/logout")).status_code == 204
         assert (await fresh_client.get("/api/users/me")).status_code == 401
+
+        late_ws = ws_factory()
+        assert not await late_ws.open(query_params={"ticket": unused_ticket})
+        assert late_ws.close_code == 1008
 
         await ws.send_json({"action": "get_all_events"})
         await _assert_ws_closed_with_policy_violation(ws)
@@ -238,6 +246,26 @@ async def test_ticket_expiry_enforced_at_handshake(
     assert expired_ws.close_code == 1008
 
 
+async def test_ticket_is_redeemed_on_the_event_loop(
+    ws, admin_client, services, monkeypatch
+):
+    # The ticket store has no lock: it relies on every access running on the event loop.
+    # A handshake that redeems in a worker thread fails only when it races with another
+    # ticket being issued, so the thread is checked instead of the failure.
+    redeem_ticket = services.websocket_tickets_service.redeem_ticket
+    redeeming_threads = []
+
+    def recording_redeem_ticket(ticket: str) -> str:
+        redeeming_threads.append(threading.get_ident())
+        return redeem_ticket(ticket=ticket)
+
+    monkeypatch.setattr(
+        services.websocket_tickets_service, "redeem_ticket", recording_redeem_ticket
+    )
+    assert await _open_with_ticket(ws, admin_client)
+    assert redeeming_threads == [threading.get_ident()]
+
+
 @pytest.mark.parametrize(
     "token",
     ["this.is.not.a.valid.jwt", _forge_jwt(_UNKNOWN_ACCESS_TOKEN)],
@@ -261,17 +289,23 @@ async def test_use_events_websocket_permission_enforced_on_ticket_and_handshake(
     )
 
     # The endpoint above needs the stripped permission, so mint straight from the
-    # service: the handshake must refuse based on the user the ticket is bound to.
+    # service: the handshake must refuse based on the user the ticket is bound to, even
+    # when an Authorization header names one who has the permission.
     ticket = services.websocket_tickets_service.issue_ticket(
         user_id=_user_id_of(spectator_client, services=services),
     )
     stripped_ws = ws_factory()
-    assert not await stripped_ws.open(query_params={"ticket": ticket})
+    assert not await stripped_ws.open(
+        headers=_bearer(_extract_token(admin_client)), query_params={"ticket": ticket}
+    )
     assert stripped_ws.close_code == 1008
 
     # Under the same conditions a user whose role keeps the permission still gets in,
     # so the refusal above is down to the spectator's role, not the socket being down.
-    assert await _open_with_ticket(ws_factory(), admin_client)
+    assert await ws_factory().open(
+        headers=_bearer(_extract_token(spectator_client)),
+        query_params={"ticket": await _issue_ticket_over_http(admin_client)},
+    )
 
 
 async def test_issued_ticket_reports_service_ttl_and_openapi_operation_id(

@@ -4,7 +4,9 @@ from typing import TYPE_CHECKING
 from loguru import logger
 
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.utils import log_and_propagate_error_on_service_method
+from consortium.server.utils.error_utils import (
+    log_and_propagate_error_on_service_method,
+)
 
 if TYPE_CHECKING:
     import pathlib

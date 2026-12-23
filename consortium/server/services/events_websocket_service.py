@@ -26,7 +26,9 @@ from consortium.framework.event_hooks._event import Event
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.user_objects import User
 from consortium.server.services.events_service import EventsService
-from consortium.server.utils import log_and_propagate_error_on_service_method
+from consortium.server.utils.error_utils import (
+    log_and_propagate_error_on_service_method,
+)
 
 if TYPE_CHECKING:
     from consortium.server.services.authorization_service import AuthorizationService

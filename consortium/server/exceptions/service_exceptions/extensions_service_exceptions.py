@@ -703,8 +703,8 @@ class ExtensionDiscoveryFileSystemError(ExtensionsServiceError):
         # is not about a single extension, it is about the directory scan itself, and
         # it needs a populated `detail` which the templated pattern does not build.
         # This also plugs it into the shared `wrap_filesystem_errors` context manager
-        # in `consortium.server.utils`, which calls `error_type(operation=, path=,
-        # underlying_error=)`.
+        # in `consortium.server.utils.filesystem_utils`, which calls
+        # `error_type(operation=, path=, underlying_error=)`.
         BaseServiceError.__init__(
             self,
             message=(

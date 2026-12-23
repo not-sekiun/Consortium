@@ -24,18 +24,17 @@ from consortium.server.exceptions.service_exceptions.user_accounts_service_excep
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.user_account_objects import UserAccount
-from consortium.server.passwords import (
+from consortium.server.services.logging_service import LoggingService
+from consortium.server.utils.error_utils import (
+    log_and_propagate_error_on_service_method,
+)
+from consortium.server.utils.password_utils import (
     hash_password,
     needs_rehash,
     verify_dummy,
     verify_password,
 )
-from consortium.server.services.logging_service import LoggingService
-from consortium.server.utils import (
-    canonicalize_uuid,
-    log_and_propagate_error_on_service_method,
-    normalize_uuid,
-)
+from consortium.server.utils.uuid_utils import canonicalize_uuid, normalize_uuid
 
 if TYPE_CHECKING:
     from consortium.server.services.users_service import UsersService

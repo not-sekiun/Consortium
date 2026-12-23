@@ -20,7 +20,9 @@ from consortium.server.exceptions.service_exceptions.database_service_exceptions
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.services.database_service import DatabaseService
-from consortium.server.utils import log_and_propagate_error_on_service_method
+from consortium.server.utils.error_utils import (
+    log_and_propagate_error_on_service_method,
+)
 
 if TYPE_CHECKING:
     from consortium.server.services.extension_database_service import (

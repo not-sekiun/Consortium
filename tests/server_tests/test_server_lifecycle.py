@@ -22,7 +22,7 @@ from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
-from consortium.server.utils import (
+from consortium.server.utils.background_task_utils import (
     run_async_background_task,
     wait_for_background_tasks,
 )
