@@ -5,7 +5,6 @@ import sys
 from typing import Any
 
 from loguru import logger
-from pydantic import SecretStr
 
 import consortium.server.server_extension_dependency_syncer as server_extension_dependency_syncer
 import consortium.server.server_reloader as server_reloader
@@ -28,10 +27,6 @@ from consortium.server.services.paths_service import (
     default_server_data_directory,
 )
 
-# The account created in an in-memory database unless the command line names another.
-IN_MEMORY_ADMIN_USERNAME = "admin"
-IN_MEMORY_ADMIN_PASSWORD = "admin"
-
 _logger = logger.bind(logger_name="Server", logger_type=LoggerType.SERVER_LOGGER)
 
 
@@ -49,6 +44,12 @@ def _server_config_overrides(arguments: argparse.Namespace) -> dict[str, Any]:
         "ssl_certfile": arguments.ssl_certfile
         and str(pathlib.Path(arguments.ssl_certfile).resolve()),
         "database": arguments.database,
+        "in_memory_admin_username": arguments.admin_username or None,
+        # Not a string yet if it is to be read from standard input, which happens after
+        # the dependency sync has loaded the config.
+        "in_memory_admin_password": (arguments.admin_password or None)
+        if isinstance(arguments.admin_password, str)
+        else None,
         "disabled_extension_types": arguments.disable_extensions,
     }
     return {field: value for field, value in overrides.items() if value is not None}
@@ -139,14 +140,7 @@ async def _start_server(arguments: argparse.Namespace) -> None:
             "database, so they are ignored unless the configured database cannot be "
             "used and the server falls back to one."
         )
-    server = Server(
-        services=services,
-        in_memory_admin_username=arguments.admin_username or IN_MEMORY_ADMIN_USERNAME,
-        in_memory_admin_password=SecretStr(
-            arguments.admin_password or IN_MEMORY_ADMIN_PASSWORD
-        ),
-    )
-    await server.start_server()
+    await Server(services=services).start_server()
 
 
 def main(arguments: argparse.Namespace) -> None:

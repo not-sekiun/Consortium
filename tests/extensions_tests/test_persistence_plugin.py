@@ -6,7 +6,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from pydantic import SecretStr
 
 from consortium.api.models.enums import EventLogEntryType, EventType, State
 from consortium.extensions.plugins.persistence import plugin as persistence
@@ -112,11 +111,7 @@ def _make_server(data_directory):
         logging_config=LoggingConfigModel(),
         server_data_directory=data_directory,
     )
-    server = Server(
-        services=services,
-        in_memory_admin_username="root",
-        in_memory_admin_password=SecretStr("root-secret"),
-    )
+    server = Server(services=services)
     return server, services
 
 

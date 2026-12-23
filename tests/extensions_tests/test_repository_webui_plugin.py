@@ -205,6 +205,7 @@ async def webui_env(tmp_path):
         remote_host_whitelist=[],
         remote_host_blacklist=[],
         server_header=None,
+        in_memory_admin_password=SecretStr("adminpass"),
     )
     services = build_server_services(
         server_config=server_config,
@@ -217,11 +218,7 @@ async def webui_env(tmp_path):
         ),
         server_data_directory=tmp_path / "server_data",
     )
-    server = Server(
-        services=services,
-        in_memory_admin_username="admin",
-        in_memory_admin_password=SecretStr("adminpass"),
-    )
+    server = Server(services=services)
     app = server._prepare_app()
 
     plugin = Plugin()

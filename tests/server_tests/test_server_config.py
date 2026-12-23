@@ -3,6 +3,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from pydantic import SecretStr
 
 from consortium.server.exceptions.infrastructure_exceptions.config_exceptions import (
     LoggingConfigLoadError,
@@ -63,6 +64,8 @@ def test_missing_ok_server_config_uses_defaults(tmp_path):
         "ssl_keyfile": None,
         "ssl_certfile": None,
         "database": None,
+        "in_memory_admin_username": "admin",
+        "in_memory_admin_password": SecretStr("admin"),
         "disabled_extension_types": (),
     }
 

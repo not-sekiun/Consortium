@@ -4,7 +4,6 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
 from loguru import logger
-from pydantic import SecretStr
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from consortium.api.models.enums import EventType, State
@@ -65,16 +64,8 @@ _OPEN_REQUESTS_TIMEOUT_SECONDS = 5
 
 
 class Server:
-    def __init__(
-        self,
-        services: ServerServices,
-        in_memory_admin_username: str,
-        in_memory_admin_password: SecretStr,
-    ) -> None:
-        # The account created on an in-memory database, which starts empty every time.
+    def __init__(self, services: ServerServices) -> None:
         self._services = services
-        self._in_memory_admin_username = in_memory_admin_username
-        self._in_memory_admin_password = in_memory_admin_password
         self._status = ServerStatus.STOPPED
         self._logger = logger.bind(
             logger_name="Server", logger_type=LoggerType.SERVER_LOGGER
@@ -287,6 +278,7 @@ class Server:
                     "`consortium account create <username> --role ADMIN`."
                 )
             return
+        server_config = self._services.server_config_service.server_config
         # A new in-memory database always holds the default roles, ADMIN included.
         admin_role = next(
             role
@@ -294,14 +286,14 @@ class Server:
             if role.name == "ADMIN"
         )
         await user_accounts_service.create_user_account(
-            username=self._in_memory_admin_username,
-            password=self._in_memory_admin_password.get_secret_value(),
+            username=server_config.in_memory_admin_username,
+            password=server_config.in_memory_admin_password.get_secret_value(),
             role_id=admin_role.role_id,
         )
         self._logger.warning(
             "The database is in memory: created user account '{}' with role ADMIN. "
             "Accounts and all other data are discarded when the server stops.",
-            self._in_memory_admin_username,
+            server_config.in_memory_admin_username,
         )
 
     async def _server_startup_procedure(self) -> None:
