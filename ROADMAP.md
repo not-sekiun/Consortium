@@ -59,6 +59,8 @@ Support live unloading, loading, and reloading of HTTP-owning plugins without re
 
 **Touches:** `consortium/server` (`TasksDatabase`, `TaskExecution`, the tasks service); `consortium/framework` (`EventLogger` / `EventLogStore`).
 
+**Depends on:** merging `refactor/task-execution`, which adds the `TasksDatabase` and `TaskExecution` described below. Neither is on `dev` yet.
+
 #### Current State & Limitations
 
 A task's event-log writes (`TasksDatabase.append_event_log_entry`, `update_progress`, `clear_progress`, reached through the capability's `EventLogger`) filter only on task ID, not on task state. A capability that violates its contract — suppressing its `CancelledError` and continuing to run past the stop grace period, or leaving a background task running after it returns — can therefore still append entries or overwrite progress on a task whose terminal outcome has already been saved and announced, corrupting the durable history of a finished task.
@@ -78,17 +80,7 @@ Guarantee that once a task is terminal, nothing can mutate its event log or prog
 
 ## Framework & Extensions
 
-### Rename Components to Extensions, with Unified Loading
-
-**Touches:** `consortium/framework`, `consortium/server` (the extension loader and the per-kind `ExtensionKind`s), docs.
-
-Finish the "components" → "extensions" rename across the codebase and docs, and fold the per-kind loading paths into a single unified extension-loading path rather than one per kind. _Design not yet written up._
-
-### Plugin Database Store for All Extension Kinds
-
-**Touches:** `consortium/framework`, `consortium/server` (the extension store).
-
-Make the label-scoped database store currently available to plugins available to every extension kind (agents, listeners, event hooks), through the same `self.services.extension_database_service` surface. _Design not yet written up._
+_No dedicated framework or extension items tracked yet. Cross-cutting items that reach `consortium/framework` are listed under their owning area and name it in **Touches** (for example, Terminal Task Event-Log Immutability)._
 
 ---
 
