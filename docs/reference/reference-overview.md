@@ -1,8 +1,7 @@
 # Reference Overview
 
-This reference documents Consortium's Python APIs. It is generated directly from the
-source code and its docstrings, so it always reflects the current state of the codebase.
-It is split into three sections, each covering a different layer of the system.
+This reference covers Consortium's public Python APIs. The documentation build
+generates signatures and API descriptions from the source code and its docstrings.
 
 ## Python Client (`consortium.api`)
 
@@ -19,15 +18,13 @@ primitives located at `consortium/framework`. These are the base classes, option
 types that user created extensions (listeners, agents, plugins, and event hooks) are
 built on top of. If you are extending Consortium by writing your own extension, this is
 the API you compose against. For a guided walkthrough of building extensions, see the
-[Framework API](../framework-api/listeners/listeners-overview.md) section.
+[Framework API](../framework-api/framework-api-overview.md) section.
 
 ## Services
 
 The [Services](services/services-overview.md) section documents the services
-layer located at `consortium/server/services`. Services operate on the framework
-primitives and are how the REST API and other parts of the system act on them. Each
-service exposes the business logic for a particular area of the framework, such as
-listeners, agents, payloads, or user accounts.
+available to extensions through `self.services`. The overview lists which objects
+receive additional services alongside the shared ones.
 
 ## Exceptions
 

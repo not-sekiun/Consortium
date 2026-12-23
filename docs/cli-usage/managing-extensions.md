@@ -65,9 +65,10 @@ These change only the `"enabled"` field in each manifest, written atomically, an
 other field as it was. Enabling an extension that is already enabled, or disabling one that is
 already disabled, succeeds without changing anything.
 
-This is manifest configuration, not runtime state: a running server picks up the change the
-next time it loads extensions. The messages say so, for example
-`Enabled plugins/example in its manifest.`
+`list` and `show` report the manifest state. The server reads changes the next time
+it loads extensions. A [disabled extension type](../server-usage/server-configuration.md#disabling-extensions)
+takes precedence over an enabled manifest, so an extension can show as enabled
+here and still be skipped at startup.
 
 ## Creating an extension
 

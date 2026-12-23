@@ -24,7 +24,7 @@ different aspect of the server and has its own page in this section:
 
 | File                    | Purpose                                                       | Reference                                                     |
 |-------------------------|---------------------------------------------------------------|---------------------------------------------------------------|
-| `server_config.json`    | Socket address, host allow/deny lists, server header, TLS paths, and database URL. | [Server Configuration](server-configuration.md)               |
+| `server_config.json`    | Socket address, host allow/deny lists, server header, TLS paths, database URL and disabled extension types. | [Server Configuration](server-configuration.md) |
 | `logging_config.json`   | Log level, destination, rotation, and retention.              | [Logging](logging.md)                                         |
 
 ## Command line options
