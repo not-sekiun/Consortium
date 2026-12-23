@@ -29,7 +29,7 @@ def _format_summary(counts: dict) -> str:
 
 `self.services` (`ExtensionServices`) exposes every framework service as an attribute.
 It has the services every extension object gets, without the extras of other kinds (a
-plugin's `app_service`, for example):
+plugin's `plugin_app_service`, for example):
 
 ```python
 # Enrich event data with a live lookup

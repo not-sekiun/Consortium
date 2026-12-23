@@ -1,7 +1,7 @@
 # Serving HTTP from a Plugin
 
 A plugin can serve HTTP on the Consortium server's own socket address, next to the REST
-API. It does this through `self.services.app_service`, which offers two ways to register endpoints:
+API. It does this through `self.services.plugin_app_service`, which offers two ways to register endpoints:
 
 | Method                                      | Registers                                                                                   |
 |---------------------------------------------|---------------------------------------------------------------------------------------------|
@@ -55,7 +55,7 @@ class Plugin(BasePlugin):
             return {"plugin": self.name, "state": self.status.state.value}
 
         # Served at GET /status-page/status
-        self.services.app_service.include_router(router, prefix="/status-page")
+        self.services.plugin_app_service.include_router(router, prefix="/status-page")
 
     async def on_running(self) -> None:
         await self.stop_event.wait()
@@ -90,8 +90,8 @@ Always register more specific routes and protected mounts **before** broader mou
 async def on_setup(self) -> None:
     # Register the narrower protected API mount first so `/my-plugin/api/*`
     # matches before the broader public UI mount.
-    self.services.app_service.mount("/my-plugin/api", api_app, auth="required")
-    self.services.app_service.mount(
+    self.services.plugin_app_service.mount("/my-plugin/api", api_app, auth="required")
+    self.services.plugin_app_service.mount(
         "/my-plugin",
         StaticFiles(directory=self.root_directory / "static", html=True),
         auth="public",
@@ -124,9 +124,9 @@ policy.
     `"public"` exposes the mount to every client that can reach the server. Use it only for
     content that is safe for anyone to read.
 
-### Resolving users and checking permissions with `self.services.app_service.auth`
+### Resolving users and checking permissions with `self.services.plugin_app_service.auth`
 
-`self.services.app_service.auth` provides Consortium JWT authentication and RBAC helpers that work
+`self.services.plugin_app_service.auth` provides Consortium JWT authentication and RBAC helpers that work
 on both `include_router()` routes and mounted FastAPI sub-applications. Because it resolves
 framework services through the server's parent app, mounted child apps do not need to
 import internal JWT configuration or rely on `request.app.state.services`.
@@ -184,7 +184,7 @@ class Plugin(BasePlugin):
     ...
 
     async def on_setup(self) -> None:
-        self.services.app_service.mount(
+        self.services.plugin_app_service.mount(
             "/status-page/assets",
             StaticFiles(directory=self.root_directory / "static"),
             auth="required",
@@ -199,8 +199,8 @@ in reverse order on shutdown. The bundled `consortium_mcp` plugin does this to s
 
 ```python
 async def on_setup(self) -> None:
-    app = _DeferredMCPApp(app_service=self.services.app_service)
-    self.services.app_service.mount(
+    app = _DeferredMCPApp(app_service=self.services.plugin_app_service)
+    self.services.plugin_app_service.mount(
         path="/mcp", app=app, auth="required", lifespan=app.lifespan
     )
 ```

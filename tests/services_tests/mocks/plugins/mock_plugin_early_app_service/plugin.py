@@ -15,7 +15,7 @@ class Plugin(BasePlugin):
     def __init__(self):
         # Before `super().__init__()`, so `plugin_id` does not exist yet.
         try:
-            self.services.app_service.get_app()
+            self.services.plugin_app_service.get_app()
         except AppNotPreparedError:
             self.app_not_prepared_seen_in_init = True
         super().__init__()

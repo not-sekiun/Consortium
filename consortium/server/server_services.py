@@ -103,7 +103,7 @@ class ExtensionServices:
     plugins_service: PluginsService
     # Scoped to the extension these services were bound to: its namespace is the
     # extension's label, shared by every object created from the extension.
-    database: ExtensionDatabaseService
+    extension_database_service: ExtensionDatabaseService
 
 
 # The fields every extension object gets, copied into the services of one object kind.
@@ -117,7 +117,7 @@ def _extension_services_fields(services: ExtensionServices) -> dict[str, Any]:
 class PluginServices(ExtensionServices):
     # Built once per plugin, so its `auth` dependencies are one stable callable (FastAPI
     # dedupes them and `dependency_overrides` matches them).
-    app_service: PluginAppService
+    plugin_app_service: PluginAppService
 
     @classmethod
     def for_plugin(
@@ -125,13 +125,13 @@ class PluginServices(ExtensionServices):
     ) -> PluginServices:
         return cls(
             **_extension_services_fields(services=services),
-            app_service=PluginAppService(plugin=plugin, app_service=app_service),
+            plugin_app_service=PluginAppService(plugin=plugin, app_service=app_service),
         )
 
 
 @dataclass(frozen=True)
 class AgentGeneratorServices(ExtensionServices):
-    agent_templates_payload_service: AgentTemplatesPayloadsService
+    agent_templates_payloads_service: AgentTemplatesPayloadsService
 
     @classmethod
     def for_agent_generator(
@@ -139,7 +139,7 @@ class AgentGeneratorServices(ExtensionServices):
     ) -> AgentGeneratorServices:
         return cls(
             **_extension_services_fields(services=services),
-            agent_templates_payload_service=AgentTemplatesPayloadsService(
+            agent_templates_payloads_service=AgentTemplatesPayloadsService(
                 agent_template_id=agent_template.agent_template_id,
                 payloads_service=services.payloads_service,
             ),
@@ -246,7 +246,7 @@ class ServerServices:
             user_accounts_service=self.user_accounts_service,
             users_service=self.users_service,
             plugins_service=self.plugins_service,
-            database=self.extension_store_service.for_extension(
+            extension_database_service=self.extension_store_service.for_extension(
                 extension_label=extension_label
             ),
         )

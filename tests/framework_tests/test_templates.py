@@ -158,7 +158,7 @@ async def test_each_created_generator_stores_payloads_under_its_own_template():
     ):
         generator = template.create_agent_generator()
 
-        await generator.services.agent_templates_payload_service.create_payload_file(
+        await generator.services.agent_templates_payloads_service.create_payload_file(
             build_parameters={}, content=b"payload"
         )
 
@@ -187,7 +187,7 @@ async def test_a_build_step_stores_payloads_under_its_generators_template():
     template = _bound(_StoringAgentTemplate(), payloads_service=payloads_service)
     (build_step,) = template.create_agent_generator().agent_generator_build_steps
 
-    await build_step.services.agent_templates_payload_service.create_payload_file(
+    await build_step.services.agent_templates_payloads_service.create_payload_file(
         build_parameters={}, content=b"payload"
     )
 

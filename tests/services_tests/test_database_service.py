@@ -314,9 +314,9 @@ def test_extension_services_carry_a_database_scoped_to_the_extension(tmp_path):
     extension_a = services.to_extension_services(extension_label="acme.a")
     extension_b = services.to_extension_services(extension_label="acme.b")
 
-    assert isinstance(extension_a.database, ExtensionDatabaseService)
-    assert extension_a.database.namespace == "acme.a"
-    assert extension_b.database.namespace == "acme.b"
+    assert isinstance(extension_a.extension_database_service, ExtensionDatabaseService)
+    assert extension_a.extension_database_service.namespace == "acme.a"
+    assert extension_b.extension_database_service.namespace == "acme.b"
     # Extensions get only their scoped handle, never the server-wide services.
     for server_only in ("database_service", "extension_store_service"):
         assert not hasattr(extension_a, server_only)
@@ -337,7 +337,7 @@ async def test_a_plugin_database_is_bound_automatically(tmp_path, binding):
             loaded=plugin, kind=services.plugin_kind
         )
 
-    assert plugin.services.database.namespace == plugin.label
+    assert plugin.services.extension_database_service.namespace == plugin.label
 
 
 @pytest.mark.anyio
@@ -358,7 +358,10 @@ async def test_the_objects_of_a_profile_share_its_database_namespace(tmp_path):
         *generator.agent_generator_build_steps,
     ]
     for agent_object in agent_objects:
-        assert agent_object.services.database.namespace == agent_profile.label
+        assert (
+            agent_object.services.extension_database_service.namespace
+            == agent_profile.label
+        )
     listener_template = listener_profile.listener_template
     listener = listener_template.create_listener(
         parameters={
@@ -371,7 +374,10 @@ async def test_the_objects_of_a_profile_share_its_database_namespace(tmp_path):
         listener_profile.listener_type,
         listener,
     ):
-        assert listener_object.services.database.namespace == listener_profile.label
+        assert (
+            listener_object.services.extension_database_service.namespace
+            == listener_profile.label
+        )
 
 
 @pytest.mark.anyio
@@ -392,7 +398,7 @@ async def test_a_pre_instantiated_agent_profile_binds_its_services_to_its_agent_
         loaded=profile, kind=services.agent_profile_kind
     )
 
-    assert agent_type.services.database.namespace == template.label
+    assert agent_type.services.extension_database_service.namespace == template.label
 
 
 @pytest.mark.anyio

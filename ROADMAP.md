@@ -26,7 +26,7 @@ _No dedicated client-only items tracked yet. Operator-facing work currently live
 
 #### Current State & Limitations
 
-Plugins can contribute FastAPI routers (`app_service.include_router`) and ASGI mounts (`app_service.mount`) during startup. Once startup completes, `AppService.freeze()` attaches all registrations to the FastAPI application, enters mounted ASGI lifespans inside the server's single FastAPI `lifespan` `AsyncExitStack`, and locks further HTTP mutations (`AppConfigurationFrozenError`).
+Plugins can contribute FastAPI routers (`plugin_app_service.include_router`) and ASGI mounts (`plugin_app_service.mount`) during startup. Once startup completes, `AppService.freeze()` attaches all registrations to the FastAPI application, enters mounted ASGI lifespans inside the server's single FastAPI `lifespan` `AsyncExitStack`, and locks further HTTP mutations (`AppConfigurationFrozenError`).
 
 Because of this design, unloading or reloading any plugin that owns HTTP routes or mounts is currently blocked with `PluginRequiresServerRestartError`:
 
@@ -88,7 +88,7 @@ Finish the "components" → "extensions" rename across the codebase and docs, an
 
 **Touches:** `consortium/framework`, `consortium/server` (the extension store).
 
-Make the label-scoped database store currently available to plugins available to every extension kind (agents, listeners, event hooks), through the same `self.services.database` surface. _Design not yet written up._
+Make the label-scoped database store currently available to plugins available to every extension kind (agents, listeners, event hooks), through the same `self.services.extension_database_service` surface. _Design not yet written up._
 
 ---
 

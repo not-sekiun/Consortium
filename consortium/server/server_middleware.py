@@ -57,8 +57,8 @@ async def check_if_plugin_is_running(
 # /docs endpoint for the remote host 127.0.0.1 which is used for the server's Swagger UI
 # and does not require authentication
 async def check_if_request_is_authenticated(request: Request, call_next) -> Response:
-    # Plugins that call `app_service` to mount custom ASGI applications can specify a
-    # policy to bypass the middleware check.
+    # Plugins that call `plugin_app_service` to mount custom ASGI applications can
+    # specify a policy to bypass the middleware check.
     mount_auth = request.app.state.services.app_service.get_mount_auth_policy(
         scope=request.scope
     )
