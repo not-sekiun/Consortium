@@ -162,9 +162,20 @@ class UploadCapability(BaseAgentCapability):
             },
         )
 
+        async def check_agent_error() -> Failure | None:
+            # Poll the inbox without blocking so a mid-transfer failure reported by the
+            # agent (for example permission denied or corrupt chunk) halts further sends.
+            try:
+                early_reply = await self.recv_from_agent(timeout=0)
+            except TimeoutError:
+                return None
+            if not early_reply.success:
+                return Failure(task_output_message=early_reply)
+            return None
+
         async def send_file(
             file_path: pathlib.Path, relative_path: str | None = None
-        ) -> bool:
+        ) -> Failure | None:
             display_path = relative_path if relative_path else target_name
 
             try:
@@ -180,6 +191,9 @@ class UploadCapability(BaseAgentCapability):
                     )
                     uploaded_bytes = 0
                     while True:
+                        if (early_failure := await check_agent_error()) is not None:
+                            return early_failure
+
                         chunk = file.read(chunk_size)
                         if not chunk:
                             break
@@ -203,22 +217,22 @@ class UploadCapability(BaseAgentCapability):
                         )
                 # Signal file completion
                 await self.send_to_agent(data={"type": "end_of_file"})
-                return True
+                return await check_agent_error()
             except OSError as exc:
-                await self.event_logger.error(
-                    message=f"Failed to upload asset '{target_name}': {exc}"
-                )
-                return False
+                reason = f"Failed to upload asset '{target_name}': {exc}"
+                await self.event_logger.error(message=reason)
+                await self.send_to_agent(data={"type": "abort", "reason": reason})
+                return Failure(message=reason)
 
-        async def send_directory(directory_path: pathlib.Path) -> bool:
+        async def send_directory(directory_path: pathlib.Path) -> Failure | None:
             if not directory_path.is_dir():
-                await self.event_logger.error(
-                    message=(
-                        f"Failed to upload asset '{target_name}': "
-                        f"directory does not exist on disk."
-                    )
+                reason = (
+                    f"Failed to upload asset '{target_name}': "
+                    f"directory does not exist on disk."
                 )
-                return False
+                await self.event_logger.error(message=reason)
+                await self.send_to_agent(data={"type": "abort", "reason": reason})
+                return Failure(message=reason)
 
             def has_files(path: pathlib.Path) -> bool:
                 for _, _, walk_files in os.walk(path):
@@ -231,6 +245,8 @@ class UploadCapability(BaseAgentCapability):
                 if recursive:
                     kept_dirs = []
                     for directory in dirs:
+                        if (early_failure := await check_agent_error()) is not None:
+                            return early_failure
                         dir_path = root_path / directory
                         if ignore_empty_dirs and not has_files(dir_path):
                             continue
@@ -246,32 +262,35 @@ class UploadCapability(BaseAgentCapability):
                 for file in files:
                     file_path = root_path / file
                     relative_path = file_path.relative_to(directory_path).as_posix()
-                    if not await send_file(
-                        file_path=file_path, relative_path=relative_path
-                    ):
-                        return False
+                    if (
+                        failure := await send_file(
+                            file_path=file_path, relative_path=relative_path
+                        )
+                    ) is not None:
+                        return failure
 
                 if not recursive:
                     break
-            return True
+            return None
 
         # Process File / Directory
         if is_dir:
-            success = await send_directory(directory_path=asset.path)
+            transfer_failure = await send_directory(directory_path=asset.path)
         else:
-            success = await send_file(file_path=asset.path, relative_path=target_name)
-
-        # Finalize
-        if success:
-            await self.send_to_agent(data={"type": "end_of_transfer"})
-            # Wait for summary from agent
-            upload_response = await self.recv_from_agent()
-            if not upload_response.success:
-                return Failure(task_output_message=upload_response)
-            await self.event_logger.success(
-                message=f"Uploaded {'directory' if is_dir else 'file'} '{target_name}'"
+            transfer_failure = await send_file(
+                file_path=asset.path, relative_path=target_name
             )
-            return Success(message="Upload complete")
-        else:
-            await self.send_to_agent(data={"type": "abort"})
-            return Failure(message="Upload failed during transfer")
+
+        if transfer_failure is not None:
+            return transfer_failure
+
+        # Finalize and check the agent's final confirmation.
+        await self.send_to_agent(data={"type": "end_of_transfer"})
+        final_reply = await self.recv_from_agent()
+        if not final_reply.success:
+            return Failure(task_output_message=final_reply)
+
+        await self.event_logger.success(
+            message=f"Uploaded {'directory' if is_dir else 'file'} '{target_name}'"
+        )
+        return Success(message="Upload complete")

@@ -243,6 +243,14 @@ class TaskCommand(BaseConnectedCommand):
                 Notes:
                   Only a QUEUED or RUNNING task can be cancelled. The task ends in the
                   CANCELLED state and can then be deleted.
+
+                  Cancellation is server-side only:
+                    - QUEUED: undelivered messages are discarded so the agent never
+                      receives the task.
+                    - RUNNING: the server stops waiting, discards any undelivered
+                      messages, and unblocks later tasks. It cannot undo or interrupt
+                      work the agent has already started; late results are dropped by
+                      the server. A result produced before cancellation still stands.
                 """,
             ),
         )
@@ -640,7 +648,13 @@ class TaskCommand(BaseConnectedCommand):
         task_id = parsed_args.task_id
 
         await rest_api.cancel_task_by_task_id(task_id=task_id)
-        print_success(f"Cancelled task '{task_id}'")
+        # The server accepts the request (202) and the task ends shortly after; a result
+        # its capability produced first still wins, so this is acceptance, not a
+        # confirmed CANCELLED state.
+        print_success(
+            f"Requested cancellation of task '{task_id}'. "
+            "Check its status to see the final outcome."
+        )
 
         return ContinueSignal()
 
