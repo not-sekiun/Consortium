@@ -177,32 +177,39 @@ async def test_reading_a_launch_message_transitions_the_task_to_running(harness,
 
 
 # A result only reaches a capability whose agent has collected the launch message and that
-# has not finished. Anything else is a late or misaddressed result and is dropped.
+# has not finished. Anything else is a late or misaddressed result, is dropped, and
+# reports False.
 async def test_output_only_reaches_a_task_its_own_agent_is_running(harness):
     first_agent = harness.register_agent()
     second_agent = harness.register_agent()
     queued_task, queued = await harness.submit(first_agent)
     running_task, running = await harness.submit(first_agent, _GatedCapability)
     await harness.launch(first_agent, running_task, running)
+    cancelled_task, cancelled = await harness.submit(first_agent, _GatedCapability)
+    await harness.launch(first_agent, cancelled_task, cancelled)
+    await harness.task_execution_service.cancel_task(task_id=cancelled_task.task_id)
+    await harness.wait_for_terminal(cancelled_task.task_id)
 
     async def _dispatch(agent, task):
         message = TaskOutputMessageModel(task_id=task.task_id, success=True)
-        await harness.agents_service.dispatch_task_output_message(
+        delivered = await harness.agents_service.dispatch_task_output_message(
             agent_id=agent.agent_id, task_output_message=message
         )
-        return message
+        return delivered, message
 
-    await _dispatch(first_agent, queued_task)
-    await _dispatch(second_agent, running_task)
+    assert (await _dispatch(first_agent, queued_task))[0] is False
+    assert (await _dispatch(second_agent, running_task))[0] is False
+    assert (await _dispatch(first_agent, cancelled_task))[0] is False
     for capability in (queued, running):
         with pytest.raises(TimeoutError):
             await capability.inbox.get(timeout=0)
 
-    delivered = await _dispatch(first_agent, running_task)
-    assert await running.inbox.get(timeout=0) == delivered
+    delivered, message = await _dispatch(first_agent, running_task)
+    assert delivered is True
+    assert await running.inbox.get(timeout=0) == message
 
     await _complete(harness, running)
-    await _dispatch(first_agent, running_task)
+    assert (await _dispatch(first_agent, running_task))[0] is False
     assert await running.inbox.get(timeout=0) is END_OF_STREAM
 
 

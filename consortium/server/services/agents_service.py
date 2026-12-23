@@ -567,30 +567,6 @@ class AgentsService:
             yield task_message
 
     @log_and_propagate_error_on_service_method
-    def is_task_running(
-        self,
-        agent_id: str | uuid.UUID,
-        task_id: str | uuid.UUID,
-    ) -> bool:
-        """Returns whether an agent is running a task and can report results for it.
-
-        Args:
-            agent_id: The ID of the agent.
-            task_id: The ID of the task.
-
-        Returns:
-            Whether the agent has collected the task and the task has not finished. False
-            for a task that does not exist or belongs to another agent.
-
-        Raises:
-            AgentNotFoundError: If no agent with the given ID is registered.
-        """
-        agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        return self._task_execution_service.is_task_running(
-            agent=agent, task_id=task_id
-        )
-
-    @log_and_propagate_error_on_service_method
     async def dispatch_task_output_message(
         self,
         agent_id: str | uuid.UUID,
@@ -600,7 +576,7 @@ class AgentsService:
         message: str = "",
         data: dict[str, Any] | None = None,
         payload: Payload | bytes | bytearray | None = None,
-    ) -> None:
+    ) -> bool:
         """Dispatch a task output message for a running task on an agent.
 
         Give the agent's reported result either as a whole `task_output_message` or as
@@ -621,17 +597,17 @@ class AgentsService:
             data: The result data.
             payload: Optional binary payload associated with the result.
 
+        Returns:
+            `True` if the output message was delivered to a running task, or `False` if
+            it was logged and dropped because the task is not running (for example
+            completed, cancelled, or unknown).
+
         Raises:
             ValueError: Raised if neither `task_output_message` nor both of `task_id`
                 and `success` were given, or if a field is invalid, for example a
                 `task_id` that is not a valid UUID or `data` that is not JSON.
             AgentNotFoundError: Raised if the agent with the specified agent ID is not
                 found.
-
-        Note:
-            A task output message whose task ID does not correspond to a running task
-            (the task completed, timed out or was deleted) is a benign lifecycle race,
-            it is logged and dropped rather than raised.
         """
         # A whole message wins over the individual fields rather than merging with them:
         # the two describe the same result, and a merge would silently mix a validated
@@ -653,15 +629,17 @@ class AgentsService:
             )
 
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        await self._task_execution_service.dispatch_task_output_message(
+        delivered = await self._task_execution_service.dispatch_task_output_message(
             agent=agent,
             task_output_message=task_output_message,
         )
-        self._logger.debug(
-            "Submitted result for task ID {} to agent {!r}",
-            task_output_message.task_id,
-            agent,
-        )
+        if delivered:
+            self._logger.debug(
+                "Submitted result for task ID {} to agent {!r}",
+                task_output_message.task_id,
+                agent,
+            )
+        return delivered
 
     @log_and_propagate_error_on_service_method
     def get_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> Agent:

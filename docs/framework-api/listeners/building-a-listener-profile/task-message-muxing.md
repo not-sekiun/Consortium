@@ -102,7 +102,7 @@ protocol deliberately coordinates those consumers.
 Every agent result must include the task ID from its launch message:
 
 ```python
-await self.services.connected_agents_service.dispatch_task_output_message(
+delivered = await self.services.connected_agents_service.dispatch_task_output_message(
     agent_id=agent_id,
     task_id=result["task_id"],
     success=result["success"],
@@ -112,10 +112,10 @@ await self.services.connected_agents_service.dispatch_task_output_message(
 ```
 
 The service validates that the agent belongs to this listener, automatically records a
-check-in, and puts the result into that task's inbox. Results for one capability never
-block or get delivered to another capability's inbox. The listener-scoped service rejects
-late results for a completed or deleted task, so handle that validation error in the wire
-protocol.
+check-in, and puts the result into that task's inbox if the task is running. Results for
+one capability never block or get delivered to another capability's inbox. Late results
+for a completed, cancelled, or unknown task are logged and dropped and return `False`,
+letting the listener decide whether to ignore the drop or signal it on the wire.
 
 Continue to [Listener Startup](listener-startup.md) to begin building the `Listener`
 class.
