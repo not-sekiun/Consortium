@@ -25,7 +25,7 @@ from consortium.server.exceptions.service_exceptions.database_service_exceptions
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.role_objects import DEFAULT_ROLES
-from consortium.server.utils import format_validation_error
+from consortium.server.utils.error_utils import format_validation_error
 
 _logger = logger.bind(
     logger_name="Database",

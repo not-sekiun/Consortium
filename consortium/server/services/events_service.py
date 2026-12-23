@@ -21,7 +21,9 @@ from consortium.server.exceptions.service_exceptions.events_service_exceptions i
     InvalidEventTypeError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.utils import log_and_propagate_error_on_service_method
+from consortium.server.utils.error_utils import (
+    log_and_propagate_error_on_service_method,
+)
 
 
 # TODO: Support creating custom events. <- get a load of this guy i dont know about that lol

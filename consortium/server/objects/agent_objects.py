@@ -11,7 +11,10 @@ from consortium.framework._core.extensions import construct_bound
 from consortium.framework._core.runnables import (
     State,
 )
-from consortium.framework._core.utils import utc_now
+from consortium.framework._core.utils import (
+    generate_random_human_readable_name,
+    utc_now,
+)
 from consortium.framework.agents import BaseAgentCapability, TaskInputMessageModel
 from consortium.framework.agents._task_messages_queue import END_OF_STREAM
 from consortium.framework.agents.agent_message_models import (
@@ -62,11 +65,8 @@ from consortium.server.exceptions.service_exceptions.tasks_service_exceptions im
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.task_objects import Task, TaskState
 from consortium.server.objects.task_runtime import TaskRuntime
-from consortium.server.utils import (
-    generate_random_human_readable_name,
-    normalize_uuid,
-    run_async_background_task,
-)
+from consortium.server.utils.background_task_utils import run_async_background_task
+from consortium.server.utils.uuid_utils import normalize_uuid
 
 if TYPE_CHECKING:
     from consortium.server.services.c2_types_service import C2TypesService

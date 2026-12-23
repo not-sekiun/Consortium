@@ -20,11 +20,11 @@ from consortium.server.objects.repository_objects import (
 from consortium.server.services.agent_templates_service import AgentTemplatesService
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.repository_service import RepositoryService
-from consortium.server.utils import (
+from consortium.server.utils.background_task_utils import run_async_background_task
+from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
-    normalize_uuid,
-    run_async_background_task,
 )
+from consortium.server.utils.uuid_utils import normalize_uuid
 
 
 class PayloadsService:

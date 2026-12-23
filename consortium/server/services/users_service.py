@@ -14,11 +14,11 @@ from consortium.server.objects.user_account_objects import UserAccount
 from consortium.server.objects.user_objects import User
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.logging_service import LoggingService
-from consortium.server.utils import (
+from consortium.server.utils.background_task_utils import run_async_background_task
+from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
-    normalize_uuid,
-    run_async_background_task,
 )
+from consortium.server.utils.uuid_utils import normalize_uuid
 
 
 class UsersService:

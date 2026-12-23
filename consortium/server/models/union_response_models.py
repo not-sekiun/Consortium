@@ -2,7 +2,7 @@
 # shapes. Passing a bare union (`A | B`) as a route's response `model` leaves the union
 # anonymous, so OpenAPI client generators invent ugly names like
 # `Response404GetAgentTasksByAgentIdAndTaskId`. Each model below wraps its union in a
-# single named RootModel (via `create_union_response_model`) so the generated schema
+# single named RootModel (via `_create_union_response_model`) so the generated schema
 # component, and therefore the generated client model, has a stable, readable name.
 #
 # The representative exception instances constructed here exist only to resolve each
@@ -10,6 +10,11 @@
 # mirror the placeholder instances the API modules use, and because `to_pydantic_model()`
 # caches by exception class, the union members line up with the same components the rest
 # of the schema references.
+import functools
+import operator
+
+from pydantic import BaseModel, RootModel, create_model
+
 from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
 from consortium.framework.framework_exceptions import (
     agent_generators_framework_exceptions,
@@ -27,6 +32,7 @@ from consortium.server.exceptions.api_exceptions import (
     roles_api_exceptions,
     user_accounts_api_exceptions,
 )
+from consortium.server.exceptions.api_exceptions.base_api_exception import BaseAPIError
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     InternalServerError,
     UnprocessableEntityError,
@@ -41,7 +47,26 @@ from consortium.server.exceptions.service_exceptions import (
     listeners_service_exceptions,
     user_accounts_service_exceptions,
 )
-from consortium.server.utils import create_union_response_model
+
+
+def _create_union_response_model(
+    name: str,
+    exceptions: tuple[BaseAPIError, ...],
+) -> type[BaseModel]:
+    # Build a single named model for an error response whose body may be one of several
+    # error shapes. Passing a bare union (`A | B`) as a route's response `model` leaves
+    # the union anonymous, so OpenAPI client generators invent ugly names like
+    # `Response404GetAgentTasksByAgentIdAndTaskId`. Wrapping the union in a named
+    # RootModel gives the schema a stable component name (`name`) that generators reuse
+    # verbatim. Each name must be used only once: two distinct classes sharing a name would
+    # make the OpenAPI schema mangle both names.
+
+    # `to_pydantic_model()` returns the cached, named pydantic model for each API
+    # exception, so the union is over already-named components.
+    error_models = tuple(exception.to_pydantic_model() for exception in exceptions)
+    union_type = functools.reduce(operator.or_, error_models)
+    return create_model(name, __base__=RootModel[union_type])
+
 
 # Shared request-validation members. A malformed UUID path parameter and a failed
 # Pydantic body validation are the two ways almost every endpoint can reject a request.
@@ -303,20 +328,20 @@ _internal_server_error = InternalServerError()
 
 # Shared: a malformed UUID path parameter or an unprocessable request body. Declared on
 # nearly every read/update/delete/lifecycle endpoint that takes a UUID path parameter.
-RequestValidationErrorResponse = create_union_response_model(
+RequestValidationErrorResponse = _create_union_response_model(
     "RequestValidationErrorResponse",
     (_invalid_uuid_error, _unprocessable_entity_error),
 )
 
 # Downloading a repository resource: the content may be missing from the repository
 # directory, which is reported with its own code rather than as a bare server error.
-RepositoryDownloadServerErrorResponse = create_union_response_model(
+RepositoryDownloadServerErrorResponse = _create_union_response_model(
     "RepositoryDownloadServerErrorResponse",
     (_internal_server_error, _unsynced_repository_resource_error),
 )
 
 # Tasking an agent: capability and option validation on top of the shared request errors.
-AgentTaskingValidationErrorResponse = create_union_response_model(
+AgentTaskingValidationErrorResponse = _create_union_response_model(
     "AgentTaskingValidationErrorResponse",
     (
         _invalid_uuid_error,
@@ -330,17 +355,17 @@ AgentTaskingValidationErrorResponse = create_union_response_model(
 )
 
 # Listener lifecycle conflicts.
-ListenerStartConflictErrorResponse = create_union_response_model(
+ListenerStartConflictErrorResponse = _create_union_response_model(
     "ListenerStartConflictErrorResponse",
     (_listener_already_running_error, _listener_start_error),
 )
-ListenerStopConflictErrorResponse = create_union_response_model(
+ListenerStopConflictErrorResponse = _create_union_response_model(
     "ListenerStopConflictErrorResponse",
     (_listener_not_running_error, _listener_stop_error),
 )
 
 # Updating a listener: parameter validation on top of the shared request errors.
-ListenerUpdateValidationErrorResponse = create_union_response_model(
+ListenerUpdateValidationErrorResponse = _create_union_response_model(
     "ListenerUpdateValidationErrorResponse",
     (
         _invalid_uuid_error,
@@ -351,17 +376,17 @@ ListenerUpdateValidationErrorResponse = create_union_response_model(
 )
 
 # Agent generator lifecycle conflicts.
-AgentGeneratorStartConflictErrorResponse = create_union_response_model(
+AgentGeneratorStartConflictErrorResponse = _create_union_response_model(
     "AgentGeneratorStartConflictErrorResponse",
     (_agent_generator_already_running_error, _agent_generator_start_error),
 )
-AgentGeneratorStopConflictErrorResponse = create_union_response_model(
+AgentGeneratorStopConflictErrorResponse = _create_union_response_model(
     "AgentGeneratorStopConflictErrorResponse",
     (_agent_generator_not_running_error, _agent_generator_stop_error),
 )
 
 # Updating an agent generator: parameter validation on top of the shared request errors.
-AgentGeneratorUpdateValidationErrorResponse = create_union_response_model(
+AgentGeneratorUpdateValidationErrorResponse = _create_union_response_model(
     "AgentGeneratorUpdateValidationErrorResponse",
     (
         _invalid_uuid_error,
@@ -372,7 +397,7 @@ AgentGeneratorUpdateValidationErrorResponse = create_union_response_model(
 )
 
 # Creating an agent generator from a template: template option validation.
-AgentTemplateOptionsValidationErrorResponse = create_union_response_model(
+AgentTemplateOptionsValidationErrorResponse = _create_union_response_model(
     "AgentTemplateOptionsValidationErrorResponse",
     (
         _invalid_uuid_error,
@@ -385,7 +410,7 @@ AgentTemplateOptionsValidationErrorResponse = create_union_response_model(
 )
 
 # Creating a listener from a template: template option validation.
-ListenerTemplateOptionsValidationErrorResponse = create_union_response_model(
+ListenerTemplateOptionsValidationErrorResponse = _create_union_response_model(
     "ListenerTemplateOptionsValidationErrorResponse",
     (
         _invalid_uuid_error,
@@ -398,7 +423,7 @@ ListenerTemplateOptionsValidationErrorResponse = create_union_response_model(
 )
 
 # Creating a user account: username, password, and role validation.
-UserAccountCreationValidationErrorResponse = create_union_response_model(
+UserAccountCreationValidationErrorResponse = _create_union_response_model(
     "UserAccountCreationValidationErrorResponse",
     (
         _empty_user_account_username_error,
@@ -410,7 +435,7 @@ UserAccountCreationValidationErrorResponse = create_union_response_model(
 )
 
 # Updating one's own user account: no role change and no UUID path parameter.
-OwnUserAccountUpdateValidationErrorResponse = create_union_response_model(
+OwnUserAccountUpdateValidationErrorResponse = _create_union_response_model(
     "OwnUserAccountUpdateValidationErrorResponse",
     (
         _user_account_username_already_exists_error,
@@ -422,7 +447,7 @@ OwnUserAccountUpdateValidationErrorResponse = create_union_response_model(
 )
 
 # Updating a user account by id: adds role validation and the UUID path parameter.
-UserAccountUpdateValidationErrorResponse = create_union_response_model(
+UserAccountUpdateValidationErrorResponse = _create_union_response_model(
     "UserAccountUpdateValidationErrorResponse",
     (
         _user_account_username_already_exists_error,
@@ -437,7 +462,7 @@ UserAccountUpdateValidationErrorResponse = create_union_response_model(
 
 # Creating a role: an empty name or a body that fails validation (such as an unknown
 # permission).
-RoleCreationValidationErrorResponse = create_union_response_model(
+RoleCreationValidationErrorResponse = _create_union_response_model(
     "RoleCreationValidationErrorResponse",
     (
         _empty_role_name_error,
@@ -446,7 +471,7 @@ RoleCreationValidationErrorResponse = create_union_response_model(
 )
 
 # Updating a role by id: adds the UUID path parameter.
-RoleUpdateValidationErrorResponse = create_union_response_model(
+RoleUpdateValidationErrorResponse = _create_union_response_model(
     "RoleUpdateValidationErrorResponse",
     (
         _empty_role_name_error,
@@ -457,7 +482,7 @@ RoleUpdateValidationErrorResponse = create_union_response_model(
 
 # Uploading an asset directory: the archive file format could not be resolved or is not a
 # supported archive.
-AssetUploadArchiveFormatErrorResponse = create_union_response_model(
+AssetUploadArchiveFormatErrorResponse = _create_union_response_model(
     "AssetUploadArchiveFormatErrorResponse",
     (
         _archive_file_format_not_specified_error,

@@ -26,7 +26,7 @@ from consortium.server.models.extension_models import (
 from consortium.server.services.extensions.extension_discovery import (
     find_extension_manifests,
 )
-from consortium.server.utils import format_validation_error
+from consortium.server.utils.error_utils import format_validation_error
 
 _console = Console(emoji=False)
 

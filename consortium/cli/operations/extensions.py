@@ -12,7 +12,7 @@ from consortium.server.models.extension_models import ExtensionType
 from consortium.server.services.extensions.extension_discovery import (
     find_extension_manifests,
 )
-from consortium.server.utils import rmtree_clearing_readonly
+from consortium.server.utils.filesystem_utils import rmtree_clearing_readonly
 
 
 @dataclass

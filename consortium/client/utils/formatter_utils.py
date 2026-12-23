@@ -27,7 +27,7 @@ def _format_validation_error_location(location: Sequence[str | int]) -> str:
 
 
 # Collapses a pydantic `ValidationError` into a compact, readable multi line string. This
-# is duplicated from `consortium.server.utils.format_validation_error` so the client can
+# is duplicated from `consortium.server.utils.error_utils.format_validation_error` so the client can
 # format its own configuration validation errors without importing server code. See that
 # function for the rationale behind the format.
 def format_validation_error(exc: ValidationError) -> str:

@@ -5,7 +5,7 @@ from loguru import logger
 
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.task_runtime import TaskRuntime
-from consortium.server.utils import canonicalize_uuid
+from consortium.server.utils.uuid_utils import canonicalize_uuid
 
 if TYPE_CHECKING:
     from consortium.framework.agents._task_messages_queue import TaskMessagesQueue

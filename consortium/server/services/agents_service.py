@@ -25,11 +25,11 @@ from consortium.server.services.listeners_service import ListenersService
 from consortium.server.services.payloads_service import PayloadsService
 from consortium.server.services.task_runtime_service import TaskRuntimeService
 from consortium.server.services.tasks_service import TasksService
-from consortium.server.utils import (
+from consortium.server.utils.background_task_utils import run_async_background_task
+from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
-    normalize_uuid,
-    run_async_background_task,
 )
+from consortium.server.utils.uuid_utils import normalize_uuid
 
 
 class AgentsService:

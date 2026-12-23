@@ -44,11 +44,9 @@ from consortium.server.server_middleware import (
     log_rest_api_requests_and_responses,
 )
 from consortium.server.server_services import ServerServices
-from consortium.server.utils import (
-    get_container_networking_warnings,
-    use_route_name_as_operation_id,
-    wait_for_background_tasks,
-)
+from consortium.server.utils.background_task_utils import wait_for_background_tasks
+from consortium.server.utils.environment_utils import get_container_networking_warnings
+from consortium.server.utils.http_utils import use_route_name_as_operation_id
 
 # How long shutdown waits for the events already emitted to reach their handlers before
 # it tears down the extensions that handle them.

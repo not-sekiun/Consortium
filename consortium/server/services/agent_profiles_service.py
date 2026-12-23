@@ -10,7 +10,9 @@ from consortium.server.services.extensions.extension_registry import (
 from consortium.server.services.extensions.kinds.agent_profile_kind import (
     AgentProfileKind,
 )
-from consortium.server.utils import log_and_propagate_error_on_service_method
+from consortium.server.utils.error_utils import (
+    log_and_propagate_error_on_service_method,
+)
 
 
 # A typed view over the agent profiles in the shared extension registry. The extensions

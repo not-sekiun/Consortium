@@ -22,7 +22,7 @@ from consortium.server.exceptions.object_exceptions.repository_object_exceptions
     RepositoryFileDoesNotExistError,
     RepositoryResourceFileSystemError,
 )
-from consortium.server.utils import (
+from consortium.server.utils.filesystem_utils import (
     rmtree_clearing_readonly,
     unlink_clearing_readonly,
     wrap_filesystem_errors,
