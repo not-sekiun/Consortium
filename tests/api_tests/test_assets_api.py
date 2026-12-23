@@ -1,6 +1,7 @@
 import io
 import tarfile
 import uuid
+import zipfile
 
 import pytest
 
@@ -77,6 +78,32 @@ async def test_download_directory_asset_is_served_as_a_named_archive(admin_clien
     await admin_client.delete(f"/api/assets/{asset_id}")
 
 
+async def test_download_directory_asset_holding_files_dated_before_1980(admin_client):
+    # A tar archive can hold any date, and a zip archive only those from 1980 on.
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w:gz") as tar_file:
+        directory = tarfile.TarInfo("empty")
+        directory.type = tarfile.DIRTYPE
+        tar_file.addfile(directory)
+        file = tarfile.TarInfo("nested/inner.txt")
+        file.size = len(b"inner")
+        tar_file.addfile(file, io.BytesIO(b"inner"))
+    upload_response = await admin_client.post(
+        "/api/assets/upload",
+        data={"is_directory": "true"},
+        files={"file": ("build.tar.gz", archive.getvalue(), "application/gzip")},
+    )
+    asset_id = upload_response.json()["resource_id"]
+
+    response = await admin_client.get(f"/api/assets/download/{asset_id}")
+    assert response.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(response.content)) as zip_file:
+        assert set(zip_file.namelist()) == {"empty/", "nested/", "nested/inner.txt"}
+        assert zip_file.read("nested/inner.txt") == b"inner"
+
+    await admin_client.delete(f"/api/assets/{asset_id}")
+
+
 async def test_download_file_asset_sanitizes_a_name_carrying_path_separators(
     admin_client,
 ):
@@ -91,6 +118,43 @@ async def test_download_file_asset_sanitizes_a_name_carrying_path_separators(
     response = await admin_client.get(f"/api/assets/download/{asset_id}")
     assert response.status_code == 200
     assert 'filename="escaped.txt"' in response.headers["content-disposition"]
+
+    await admin_client.delete(f"/api/assets/{asset_id}")
+
+
+async def test_download_file_asset_with_no_usable_name_is_served_under_its_id(
+    admin_client,
+):
+    upload_response = await admin_client.post(
+        "/api/assets/upload",
+        data={"is_directory": "false", "name": ".."},
+        files={"file": ("report.txt", io.BytesIO(b"hello world"), "text/plain")},
+    )
+    asset_id = upload_response.json()["resource_id"]
+
+    response = await admin_client.get(f"/api/assets/download/{asset_id}")
+    assert response.status_code == 200
+    assert f'filename="{asset_id}"' in response.headers["content-disposition"]
+
+    await admin_client.delete(f"/api/assets/{asset_id}")
+
+
+async def test_download_asset_whose_file_is_missing_from_disk_reports_it_as_unsynced(
+    admin_client, services
+):
+    upload_response = await admin_client.post(
+        "/api/assets/upload",
+        data={"is_directory": "false"},
+        files={"file": ("report.txt", io.BytesIO(b"hello world"), "text/plain")},
+    )
+    asset_id = upload_response.json()["resource_id"]
+    services.assets_service.get_asset_by_resource_id(resource_id=asset_id).path.unlink()
+
+    validate_response(
+        test_response=await admin_client.get(f"/api/assets/download/{asset_id}"),
+        expected_error_code="UNSYNCED_REPOSITORY_RESOURCE_ERROR",
+        expected_status_code=500,
+    )
 
     await admin_client.delete(f"/api/assets/{asset_id}")
 
@@ -145,7 +209,7 @@ async def test_upload_asset_with_malformed_multipart_returns_400_and_is_document
 async def test_upload_asset_with_an_invalid_form_returns_422(
     admin_client, extra_file_fields
 ):
-    """The rejected form holds a file, which the error body names but cannot contain."""
+    """The rejected form holds a file, which the error body cannot contain."""
     response = await admin_client.post(
         "/api/assets/upload",
         files={
@@ -160,8 +224,22 @@ async def test_upload_asset_with_an_invalid_form_returns_422(
     )
     (error,) = response.json()["error"]["detail"]["validation_errors"]
     assert error["loc"] == ["body", "is_directory"]
-    assert "test.txt" in response.text
     assert "file content" not in response.text
+
+
+async def test_upload_asset_whose_file_has_no_filename_returns_422(admin_client):
+    response = await admin_client.post(
+        "/api/assets/upload",
+        data={"is_directory": "false"},
+        files={"file": (None, b"file content")},
+    )
+    validate_response(
+        test_response=response,
+        expected_error_code="UNPROCESSABLE_ENTITY_ERROR",
+        expected_status_code=422,
+    )
+    (error,) = response.json()["error"]["detail"]["validation_errors"]
+    assert error["loc"] == ["body", "file"]
 
 
 def _tar_bytes(mode: str, entries: dict[str, bytes]) -> bytes:

@@ -1,5 +1,6 @@
 import base64
 import io
+import os
 import struct
 import tarfile
 import zipfile
@@ -473,6 +474,8 @@ async def test_folder_upload_tree_browsing_and_batch_download(webui_env):
         content=b"standalone",
         name="notes.txt",
     )
+    # Dated before 1980, the earliest date a zip archive can hold.
+    os.utime(single_asset.path, (0, 0))
     batch_resp = await client.post(
         f"{API_MOUNT_PATH}/resources/assets/batch-download",
         headers=headers,
