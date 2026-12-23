@@ -11,11 +11,7 @@ from loguru import logger
 from consortium.api.models.enums import State
 from consortium.framework.event_hooks import EventType
 from consortium.framework.plugins import BasePlugin
-from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
-    AppServiceError,
-)
 from consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions import (
-    EventHookSetupError,
     EventHookTeardownError,
 )
 from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
@@ -894,7 +890,7 @@ async def test_an_extension_whose_dependency_failed_to_set_up_is_not_loaded(env)
     assert registry_is_idle(env)
 
 
-# --- Failures that abort startup ---
+# --- HTTP routes ---
 
 
 def _register_routes(env, label):
@@ -902,37 +898,34 @@ def _register_routes(env, label):
     env.app.include_router(APIRouter(), extension_label=label, prefix="/fake")
 
 
-async def test_an_extension_with_http_routes_that_fails_to_set_up_aborts_startup(env):
-    write(env, "plugin", "plugin", "fake.plugin")
-    recorder.failures[("setup", "fake.plugin")] = RuntimeError("boom")
-    _register_routes(env, label="fake.plugin")
+@pytest.mark.parametrize("kind", ["plugin", "event-hook"])
+async def test_the_http_routes_of_an_extension_that_fails_to_set_up_are_dropped(
+    env, kind
+):
+    write(env, "extension", kind, "fake.extension")
 
-    with pytest.raises(PluginSetupError):
-        await env.service.load_framework_extensions()
+    async def register_routes_and_fail():
+        _register_routes(env, label="fake.extension")
+        raise RuntimeError("boom")
+
+    recorder.callbacks[("setup", "fake.extension")] = register_routes_and_fail
+
+    await env.service.load_framework_extensions()
 
     assert labels(env) == []
+    assert env.app.get_extension_label_for_path(path="/fake/page") is None
     assert registry_is_idle(env)
 
 
-async def test_an_extension_with_http_routes_that_fails_to_start_aborts_startup(env):
+async def test_a_plugin_that_fails_to_start_keeps_its_http_routes(env):
     write(env, "plugin", "plugin", "fake.plugin", autostart=True)
     recorder.failures[("start", "fake.plugin")] = RuntimeError("boom")
     _register_routes(env, label="fake.plugin")
 
-    with pytest.raises(Exception, match="boom"):
-        await env.service.load_framework_extensions()
+    await env.service.load_framework_extensions()
 
-    # It is registered, as any plugin that fails to start is.
     assert labels(env) == ["fake.plugin"]
-
-
-async def test_an_event_hook_with_http_routes_that_fails_to_set_up_aborts_startup(env):
-    write(env, "hook", "event-hook", "fake.hook")
-    recorder.failures[("setup", "fake.hook")] = RuntimeError("boom")
-    _register_routes(env, label="fake.hook")
-
-    with pytest.raises(EventHookSetupError):
-        await env.service.load_framework_extensions()
+    assert env.app.get_extension_label_for_path(path="/fake/page") == "fake.plugin"
 
 
 # Writes a listener whose template registers a mount in its `__init__`, then fails if
@@ -961,25 +954,28 @@ async def test_a_template_can_register_http_routes_in_its_init(env):
     assert env.app.get_extension_label_for_path(path="/fake/page") == "fake.listener"
 
 
-async def test_a_template_that_fails_after_registering_http_routes_aborts_startup(env):
-    _write_http_listener(env, "listener", "fake.listener", fails=True)
+async def test_the_url_of_a_template_that_failed_to_load_is_free(env):
+    _write_http_listener(env, "first", "fake.a_failing", fails=True)
+    _write_http_listener(env, "second", "fake.b_working")
     env.app.attach_app(app=FastAPI())
 
-    with pytest.raises(InternalExtensionError, match="boom"):
-        await env.service.load_framework_extensions()
+    await env.service.load_framework_extensions()
 
-    assert labels(env) == []
+    assert labels(env) == ["fake.b_working"]
+    assert env.app.get_extension_label_for_path(path="/fake/page") == "fake.b_working"
     assert registry_is_idle(env)
 
 
-async def test_a_template_that_cannot_register_its_http_routes_aborts_startup(env):
-    # No app is attached, so its registration is what fails.
-    _write_http_listener(env, "listener", "fake.listener")
+async def test_an_extension_that_cannot_register_its_http_routes_is_skipped(env):
+    # The second one asks for a URL that the first one has.
+    _write_http_listener(env, "first", "fake.a_first")
+    _write_http_listener(env, "second", "fake.b_second")
+    env.app.attach_app(app=FastAPI())
 
-    with pytest.raises(InternalExtensionError):
-        await env.service.load_framework_extensions()
+    await env.service.load_framework_extensions()
 
-    assert labels(env) == []
+    assert labels(env) == ["fake.a_first"]
+    assert env.app.get_extension_label_for_path(path="/fake/page") == "fake.a_first"
 
 
 async def test_a_skipped_extension_is_never_created(env):
@@ -1023,17 +1019,7 @@ async def test_an_extension_of_any_kind_with_http_routes_cannot_be_unloaded(
     assert registry_is_idle(env)
 
 
-async def test_a_failure_caused_by_the_app_service_aborts_startup(env):
-    write(env, "plugin", "plugin", "fake.plugin")
-    error = RuntimeError("could not register routes")
-    error.__cause__ = AppServiceError(message="routes are frozen")
-    recorder.failures[("setup", "fake.plugin")] = error
-
-    with pytest.raises(PluginSetupError):
-        await env.service.load_framework_extensions()
-
-
-async def test_other_failures_do_not_abort_startup(env):
+async def test_failures_do_not_abort_startup(env):
     write(env, "hook", "event-hook", "fake.hook")
     write(env, "plugin", "plugin", "fake.plugin")
     write(env, "other", "listener", "fake.other")

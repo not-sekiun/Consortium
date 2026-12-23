@@ -41,8 +41,7 @@ async def check_if_server_is_shutting_down(
     return await call_next(request)
 
 
-# An extension can register routes and then fail to load, which leaves them without an
-# extension behind them. Extensions that are not runnables serve while they are loaded.
+# Extensions that are not runnables serve while they are loaded.
 def _is_extension_serving(services: ServerServices, extension_label: str) -> bool:
     try:
         extension = services.extensions_service.get_extension_by_label(
