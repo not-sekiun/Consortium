@@ -26,8 +26,8 @@ class Plugin(BasePlugin):
             services=self.services, auth=self.services.extension_app_service.auth
         )
 
-        # Register the authenticated API mount before the public SPA mount so that
-        # `/repository/api/*` always resolves to the `auth="required"` mount first.
+        # The API mount has the longer path, so it answers `/repository/api/*` rather than
+        # the public mount.
         self.services.extension_app_service.mount(
             path=API_MOUNT_PATH,
             app=api_app,

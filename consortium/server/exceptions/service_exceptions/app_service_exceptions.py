@@ -62,8 +62,6 @@ class AppInvalidPathError(AppServiceError):
 
 
 class AppLifecycleError(AppServiceError):
-    """Raised when the HTTP runtime fails to bind, start, or execute a registered
-    mounted application lifespan.
-    """
+    """Raised when the HTTP server fails to start."""
 
     code = "APP_LIFECYCLE_ERROR"

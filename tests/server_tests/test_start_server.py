@@ -5,7 +5,6 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from loguru import logger
-from pydantic import SecretStr
 
 from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
 from consortium.cli.commands import server as server_command
@@ -65,11 +64,7 @@ def test_start_server_loads_config_and_handles_load_errors(
         builder.assert_called_once_with(
             server_config=server_config, logging_config=logging_config
         )
-        server_factory.assert_called_once_with(
-            services=builder.return_value,
-            in_memory_admin_username="admin",
-            in_memory_admin_password=SecretStr("admin"),
-        )
+        server_factory.assert_called_once_with(services=builder.return_value)
         server.start_server.assert_awaited_once_with()
 
 
@@ -105,6 +100,10 @@ def test_start_server_passes_command_line_overrides(monkeypatch, tmp_path):
             "--ssl-certfile",
             "cert.pem",
             "-db",
+            "--admin-username",
+            "root",
+            "--admin-password",
+            "hunter2",
             "--disable-extensions",
             "plugin",
             "--disable-extensions",
@@ -125,6 +124,8 @@ def test_start_server_passes_command_line_overrides(monkeypatch, tmp_path):
         "ssl_keyfile": str(tmp_path.resolve() / "key.pem"),
         "ssl_certfile": str(tmp_path.resolve() / "cert.pem"),
         "database": "sqlite+aiosqlite:///:memory:",
+        "in_memory_admin_username": "root",
+        "in_memory_admin_password": "hunter2",
         "disabled_extension_types": ["plugin", "event-hook"],
     }
     assert _server_arguments(["--database", "postgresql+asyncpg://db"]).database == (
@@ -140,7 +141,7 @@ def test_start_server_passes_command_line_overrides(monkeypatch, tmp_path):
         ("postgresql+asyncpg://db/consortium", True),
     ],
 )
-def test_start_server_passes_in_memory_admin_options(
+def test_start_server_warns_about_admin_options_a_persistent_database_ignores(
     database, warns, monkeypatch, tmp_path
 ):
     arguments = _server_arguments(
@@ -163,9 +164,6 @@ def test_start_server_passes_in_memory_admin_options(
     finally:
         logger.remove(sink_id)
 
-    kwargs = server_factory.call_args.kwargs
-    assert kwargs["in_memory_admin_username"] == "root"
-    assert kwargs["in_memory_admin_password"].get_secret_value() == "hunter2"
     assert any("only apply to an in-memory database" in w for w in warnings) is warns
 
 
@@ -173,6 +171,8 @@ def test_start_server_passes_in_memory_admin_options(
     ("flags", "expected"),
     [
         ([], {"plugin"}),
+        # The password is read from standard input after the sync.
+        (["--admin-password"], {"plugin"}),
         # The flag replaces the field, as the other overrides do.
         (["--disable-extensions", "agent"], {"agent"}),
         (

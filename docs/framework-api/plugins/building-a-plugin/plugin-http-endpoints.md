@@ -14,10 +14,9 @@ extension have the same service: see [Other extensions](#other-extensions).
 
 ### `include_router()` vs. `mount()` and OpenAPI
 
-- `include_router()` adds routes directly to the server's parent FastAPI application. Those
-  routes are included in `/openapi.json` and `/docs`, which also exposes them to OpenAPI
-  schema consumers such as `consortium_mcp`.
-- `mount()` isolates the child ASGI application from the parent OpenAPI schema. Prefer
+- `include_router()` includes its routes in the server's `/openapi.json` and `/docs`, which
+  also exposes them to OpenAPI schema consumers such as `consortium_mcp`.
+- `mount()` isolates the child ASGI application from the server's OpenAPI schema. Prefer
   `mount()` for static assets, standalone ASGI servers, or a Web UI's internal API that
   should not appear in the framework's REST API schema.
 
@@ -32,6 +31,9 @@ This means:
 
 - Only extensions loaded at server startup can serve HTTP. A plugin loaded into a running
   server cannot add routes.
+- Add every route to a router before you register it. If a route added later conflicts with
+  another extension's, everything under that router's prefix responds
+  `503 Service Unavailable`.
 - Do not register in `on_started()`: it runs every time the plugin starts, not only once.
 
 ```python
@@ -76,39 +78,34 @@ These namespaces are reserved for the framework, along with everything under the
 `AppInvalidPathError`.
 
 A plugin's namespace cannot overlap another extension's. For example, `/tools` and
-`/tools/extra` cannot belong to two different extensions. Duplicate routes (the same method and
-path), duplicate mounts and duplicate OpenAPI operation IDs are refused too. All of these
-raise `AppRegistrationConflictError`. Give each route a distinct function name, or an
-explicit `operation_id`, so the operation IDs stay unique.
+`/tools/extra` cannot belong to two different extensions. The same path cannot be registered
+twice, even by one extension: combine the routers into one instead. Duplicate OpenAPI
+operation IDs are refused too. All of these raise `AppRegistrationConflictError`. Give each
+route a distinct function name, or an explicit `operation_id`, so the operation IDs stay
+unique.
 
-### Registration order and nested paths
+### Nested paths
 
-A single plugin may register multiple nested or overlapping routes and mounts under its own
-namespace (for example `/my-plugin/api` alongside `/my-plugin`). Just like in FastAPI and
-Starlette, routes and mounts are matched in **registration order**, and mount `auth`
-policies follow the same dispatch order.
-
-Always register more specific routes and protected mounts **before** broader mounts:
+A single plugin may register nested paths under its own namespace, for example
+`/my-plugin/api` alongside `/my-plugin`. A request goes to the **longest registered path**
+that contains its own, and gets the `auth` policy of that registration. The order of
+registration does not matter:
 
 ```python
 async def on_setup(self) -> None:
-    # Register the narrower protected API mount first so `/my-plugin/api/*`
-    # matches before the broader public UI mount.
-    self.services.extension_app_service.mount(
-        "/my-plugin/api", api_app, auth="required"
-    )
     self.services.extension_app_service.mount(
         "/my-plugin",
         StaticFiles(directory=self.root_directory / "static", html=True),
         auth="public",
     )
+    # Answers everything under `/my-plugin/api`, and requires a login.
+    self.services.extension_app_service.mount(
+        "/my-plugin/api", api_app, auth="required"
+    )
 ```
 
-!!! warning
-    Registering a broad mount such as `/my-plugin` before `/my-plugin/api` causes the broad
-    mount to shadow the narrower one. Requests under `/my-plugin/api` will dispatch to the
-    broad mount and inherit its `auth` policy (including `"public"`), rather than reaching
-    the protected mount.
+The longest path answers every request under it. If it has no matching route the response is
+`404 Not Found`: the request is not passed on to a shorter path.
 
 ## Authentication
 
@@ -126,6 +123,15 @@ A mount chooses its policy with `auth`:
 The server's remote host allow and deny lists apply to every plugin endpoint, whatever the
 policy.
 
+### WebSockets
+
+A WebSocket endpoint follows the same rules as an HTTP one. Where a login is required (every
+`include_router()` route, and mounts with `auth="required"`), the client presents a
+single-use ticket from `POST /api/ws/ticket` in the `ticket` query parameter, exactly as for
+the [events WebSocket](../../../server-api/events-websockets-api/authentication.md). A
+refused connection is closed before it is accepted, which clients see as an HTTP `403`
+response to the handshake.
+
 !!! warning
     `"public"` exposes the mount to every client that can reach the server. Use it only for
     content that is safe for anyone to read.
@@ -134,8 +140,8 @@ policy.
 
 `self.services.extension_app_service.auth` provides Consortium JWT authentication and RBAC helpers
 that work on both `include_router()` routes and mounted FastAPI sub-applications. Mounted
-child apps do not need to import internal JWT configuration or rely on
-`request.app.state.services`.
+child apps do not need to import internal JWT configuration. `request.app` is never the
+server's own application, so it does not give access to the server's services.
 
 | Helper                                         | Behaviour                                                                                                  |
 |------------------------------------------------|------------------------------------------------------------------------------------------------------------|
@@ -200,7 +206,8 @@ class Plugin(BasePlugin):
 Some ASGI applications need their lifespan run to work, for example to start a session
 manager. Mounted applications' own lifespans are not run automatically. Pass the lifespan
 explicitly as `lifespan`: the server enters it when HTTP starts, and exits mounts' lifespans
-in reverse order on shutdown. The bundled `consortium_mcp` plugin does this to serve MCP at
+in reverse order on shutdown. If a lifespan raises, the error is logged and only that mount
+stops answering: its requests get `503 Service Unavailable`. The bundled `consortium_mcp` plugin does this to serve MCP at
 `/mcp`:
 
 ```python
@@ -211,11 +218,50 @@ async def on_setup(self) -> None:
     )
 ```
 
+## Calling the server's API
+
+An extension can use the server's REST API, and the endpoints of other extensions, without
+going through the network. `self.services.extension_app_service` has two methods for it:
+
+| Method | Gives you |
+|---|---|
+| `get_openapi_schema()` | The API's OpenAPI schema, as served at `/openapi.json`. |
+| `call_api(scope, receive, send)` | An ASGI application that handles a request as if it came from the network. |
+
+Give `call_api` to an ASGI client:
+
+```python
+import httpx2
+
+
+async def list_listeners(self, authorization: str) -> list[dict]:
+    transport = httpx2.ASGITransport(app=self.services.extension_app_service.call_api)
+    async with httpx2.AsyncClient(
+        transport=transport, base_url="http://consortium"
+    ) as client:
+        response = await client.get(
+            "/api/listeners/all", headers={"Authorization": authorization}
+        )
+        response.raise_for_status()
+        return response.json()
+```
+
+The request needs a logged-in user's `Authorization` header, like any other. An ASGI client
+usually reports `127.0.0.1` as its address. If you forward a request for someone else, set
+`scope["client"]` to their address so that the remote host lists apply to them.
+
+The schema is complete once every startup extension has loaded. Read it in a mount's
+`lifespan` or later, not in `on_setup()`.
+
+To work with the server directly rather than through its API, use the other services on
+`self.services`.
+
 ## Endpoints and the plugin lifecycle
 
 Endpoints stay registered for as long as the server runs, but they only answer while their
 plugin is running. While the owning plugin is not in the `RUNNING` state, for example before
-it is started or after it is stopped, its endpoints respond `503 Service Unavailable`. A
+it is started or after it is stopped, its endpoints respond `503 Service Unavailable` and
+refuse new WebSocket connections. A
 plugin with `autostart = False` therefore registers its endpoints at startup, and they start
 answering once the plugin is started.
 
@@ -223,6 +269,9 @@ Starting, stopping and restarting such a plugin work as usual. Unloading or relo
 does not: the routes cannot be removed from a running server, so those requests raise
 `ExtensionRequiresServerRestartError`. Restart the server to unload or reload a plugin that
 serves HTTP.
+
+When the server shuts down, requests and WebSockets that are still open, such as a streaming
+response, have 5 seconds to finish and are then cancelled.
 
 ## Other extensions
 

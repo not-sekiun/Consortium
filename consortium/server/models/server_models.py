@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, get_args
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
 
 from consortium.server.models.config_path_types import ProjectFilePath
 from consortium.server.models.extension_models import ExtensionType
@@ -22,6 +22,9 @@ class ServerConfigModel(BaseModel):
     # SQLAlchemy async connection string. When None (or when setup fails), falls back
     # to an in-memory aiosqlite database.
     database: str | None = None
+    # The ADMIN account created in an in-memory database, which starts empty every time.
+    in_memory_admin_username: str = "admin"
+    in_memory_admin_password: SecretStr = SecretStr("admin")
     # Extensions of these types are not loaded at startup, whatever their manifests say.
     # "all", in place of the list or in it, stands for every type.
     disabled_extension_types: Sequence[ExtensionType] = ()
