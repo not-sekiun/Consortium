@@ -308,11 +308,6 @@ class Server:
         if self._status == ServerStatus.RUNNING:
             return
 
-        # Everything below, including plugins, may use the database.
-        await self._services.database_service.start()
-        await self._services.authorization_service.load_roles()
-        await self._prepare_user_accounts()
-
         server_release = self._services.release_service.release
         server_config = self._services.server_config_service.server_config
         self._logger.info(
@@ -320,6 +315,11 @@ class Server:
             f"released {server_release.datetime_released}) at "
             f"{server_config.local_host}:{server_config.local_port}...",
         )
+
+        # Everything below, including plugins, may use the database.
+        await self._services.database_service.start()
+        await self._services.authorization_service.load_roles()
+        await self._prepare_user_accounts()
 
         # Report container networking misconfigurations up front. The server would
         # otherwise start, pass its health check, and be silently unreachable from
