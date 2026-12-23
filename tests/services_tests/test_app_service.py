@@ -30,6 +30,7 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
 )
 from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
     UserAccessTokenNotFoundError,
+    UserIDNotFoundError,
 )
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
@@ -45,6 +46,9 @@ from consortium.server.services.extensions.extension_loader_service import (
 )
 from consortium.server.services.extensions.extensions_service import DiscoveryResult
 from consortium.server.services.server_config_service import ServerConfigService
+from consortium.server.services.websocket_tickets_service import (
+    WebsocketTicketsService,
+)
 from consortium.server.utils import (
     JSON_WEB_TOKEN_ALGORITHMS,
     JSON_WEB_TOKEN_SECRET_KEY,
@@ -96,6 +100,7 @@ def prepared_app_service(server_config):
     services = SimpleNamespace(
         app_service=service,
         server_config_service=config_service,
+        websocket_tickets_service=WebsocketTicketsService(),
         users_service=MagicMock(),
         authorization_service=MagicMock(),
         # Every extension is loaded and running. The tests of the 503 gate swap in a
@@ -197,91 +202,162 @@ async def test_public_static_files_do_not_exempt_api_or_similar_prefix(
         assert response.text == "<h1>Plugin UI</h1>"
         assert (await client.get("/api/server/release")).status_code == 401
         assert (await client.get("/uikit/index.html")).status_code == 401
-    for path, policy in (
-        ("/ui", "public"),
-        ("/ui/index.html", "public"),
-        ("/uikit", None),
-    ):
-        assert (
-            app_service.get_mount_auth_policy(
-                scope={"type": "http", "path": path, "method": "GET"}
-            )
-            == policy
-        )
+        response = await client.get("/ui")
+        assert response.status_code == 307
+        assert response.headers["location"] == "http://test/ui/"
 
 
+# The longest registered path answers every request under it, with its own `auth` policy,
+# even one it has no route for.
 @pytest.mark.anyio
-@pytest.mark.parametrize("prefix", ["/ui", "/ui/admin"])
-@pytest.mark.parametrize("router_first", [True, False])
+@pytest.mark.parametrize("narrow_kind", ["router", "mount"])
+@pytest.mark.parametrize("narrow_first", [True, False])
 @pytest.mark.parametrize("auth", ["public", "application"])
-async def test_mount_auth_respects_router_dispatch_order(
-    app_service, owner, prefix, router_first, auth
+async def test_longest_registered_path_wins_whatever_the_order(
+    app_service, owner, narrow_kind, narrow_first, auth
 ):
-    child = FastAPI()
+    broad = FastAPI()
 
-    @child.api_route("/{path:path}", methods=["GET", "POST"])
-    async def mounted_endpoint(path: str):
-        return {"source": "mount"}
+    @broad.api_route("/{path:path}", methods=["GET", "POST"])
+    async def broad_endpoint(path: str):
+        return {"source": "broad"}
 
-    def include_router():
-        app_service.include_router(
-            router=make_router(), extension_label=owner.label, prefix=prefix
-        )
+    def register_narrow():
+        if narrow_kind == "router":
+            app_service.include_router(
+                router=make_router(), extension_label=owner.label, prefix="/ui/admin"
+            )
+        else:
+            narrow = FastAPI()
+            narrow.include_router(router=make_router())
+            app_service.mount(path="/ui/admin", app=narrow, extension_label=owner.label)
 
-    if router_first:
-        include_router()
-    app_service.mount(path="/ui", app=child, extension_label=owner.label, auth=auth)
-    if not router_first:
-        include_router()
+    if narrow_first:
+        register_narrow()
+    app_service.mount(path="/ui", app=broad, extension_label=owner.label, auth=auth)
+    if not narrow_first:
+        register_narrow()
     app_service.freeze()
 
-    path = prefix + "/hello"
-    assert app_service.get_mount_auth_policy(
-        scope={"type": "http", "path": path, "method": "GET"}
-    ) == (None if router_first else auth)
-    assert (
-        app_service.get_mount_auth_policy(
-            scope={"type": "http", "path": path, "method": "POST"}
-        )
-        == auth
-    )
     async with make_client(app=app_service.get_app()) as client:
-        assert (await client.get(path)).status_code == (401 if router_first else 200)
-        response = await client.get(path, headers=auth_headers())
-        assert response.status_code == 200
-        assert response.json() == (
-            {"hello": "plugin"} if router_first else {"source": "mount"}
+        assert (await client.get("/ui/admin/hello")).status_code == 401
+        response = await client.get("/ui/admin/hello", headers=auth_headers())
+        assert response.json() == {"hello": "plugin"}
+        for method, path, status in (
+            ("POST", "/ui/admin/hello", 405),
+            ("GET", "/ui/admin/missing", 404),
+        ):
+            assert (await client.request(method, path)).status_code == 401
+            response = await client.request(method, path, headers=auth_headers())
+            assert response.status_code == status
+        for path in ("/ui/index.html", "/ui/administrator"):
+            assert (await client.get(path)).json() == {"source": "broad"}
+
+
+# Serves a websocket that sends a greeting at `/plugin/ws`.
+def register_websocket(app_service, plugin, kind, auth="required"):
+    router = APIRouter()
+
+    @router.websocket("/ws")
+    async def websocket_endpoint(websocket: WebSocket):
+        await websocket.accept()
+        await websocket.send_text("hello")
+        await websocket.close()
+
+    if kind == "router":
+        app_service.include_router(
+            router=router, extension_label=plugin.label, prefix="/plugin"
         )
-        assert (await client.post(path)).json() == {"source": "mount"}
-        assert (await client.get("/ui/index.html")).json() == {"source": "mount"}
+    else:
+        child = FastAPI()
+        child.include_router(router)
+        app_service.mount(
+            path="/plugin", app=child, extension_label=plugin.label, auth=auth
+        )
+    app_service.freeze()
 
 
+def websocket_connects(app_service, url):
+    try:
+        with TestClient(app_service.get_app()).websocket_connect(url) as websocket:
+            return websocket.receive_text() == "hello"
+    except WebSocketDisconnect:
+        return False
+
+
+@pytest.mark.parametrize("kind", ["router", "mount"])
+def test_required_auth_needs_a_ticket_for_a_websocket(app_service, owner, kind):
+    services = app_service.get_app().state.services
+    live_user_id, ended_user_id = str(uuid.uuid4()), str(uuid.uuid4())
+
+    def get_user_by_user_id(user_id):
+        if user_id != live_user_id:
+            raise UserIDNotFoundError(user_id=user_id)
+
+    services.users_service.get_user_by_user_id.side_effect = get_user_by_user_id
+    issue_ticket = services.websocket_tickets_service.issue_ticket
+    register_websocket(app_service=app_service, plugin=owner, kind=kind)
+
+    assert not websocket_connects(app_service=app_service, url="/plugin/ws")
+    assert not websocket_connects(
+        app_service=app_service, url="/plugin/ws?ticket=unknown"
+    )
+    ended_ticket = issue_ticket(user_id=ended_user_id)
+    assert not websocket_connects(
+        app_service=app_service, url=f"/plugin/ws?ticket={ended_ticket}"
+    )
+
+    ticket = issue_ticket(user_id=live_user_id)
+    assert websocket_connects(
+        app_service=app_service, url=f"/plugin/ws?ticket={ticket}"
+    )
+    assert not websocket_connects(
+        app_service=app_service, url=f"/plugin/ws?ticket={ticket}"
+    )
+
+
+@pytest.mark.parametrize("auth", ["public", "application"])
+def test_other_auth_policies_need_no_ticket_for_a_websocket(app_service, owner, auth):
+    register_websocket(app_service=app_service, plugin=owner, kind="mount", auth=auth)
+
+    assert websocket_connects(app_service=app_service, url="/plugin/ws")
+
+
+def test_a_websocket_is_refused_while_its_plugin_is_not_running(app_service):
+    plugin = Plugin()
+    app_service.get_app().state.services.extensions_service = SimpleNamespace(
+        get_extension_by_label=lambda label: plugin
+    )
+    register_websocket(
+        app_service=app_service, plugin=plugin, kind="mount", auth="public"
+    )
+
+    assert not websocket_connects(app_service=app_service, url="/plugin/ws")
+    plugin.status._transition_to_started()
+    plugin.status._transition_to_running()
+    assert websocket_connects(app_service=app_service, url="/plugin/ws")
+
+
+# An endpoint that crashes answers with the standard error body, like the server's API.
 @pytest.mark.anyio
-@pytest.mark.parametrize("router_first", [True, False])
-async def test_public_mount_root_does_not_exempt_exact_router_route(
-    app_service, owner, router_first
-):
-    def include_router():
-        app_service.include_router(
-            router=make_router(path=""), extension_label=owner.label, prefix="/ui"
-        )
+async def test_an_unhandled_router_error_is_a_standard_500(app_service, owner):
+    router = APIRouter()
 
-    if router_first:
-        include_router()
-    app_service.mount(
-        path="/ui", app=FastAPI(), extension_label=owner.label, auth="public"
+    @router.get("/crash")
+    async def crash():
+        raise ValueError("internal secret detail")
+
+    app_service.include_router(
+        router=router, extension_label=owner.label, prefix="/plugin"
     )
-    if not router_first:
-        include_router()
     app_service.freeze()
 
     async with make_client(app=app_service.get_app()) as client:
-        assert (await client.get("/ui")).status_code == 401
-        assert (await client.get("/ui", headers=auth_headers())).json() == {
-            "hello": "plugin"
-        }
-        assert (await client.post("/ui")).status_code == 401
-        assert (await client.post("/ui", headers=auth_headers())).status_code == 405
+        response = await client.get("/plugin/crash", headers=auth_headers())
+
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "INTERNAL_SERVER_ERROR"
+    assert "internal secret detail" not in response.text
 
 
 @pytest.mark.anyio
@@ -319,12 +395,6 @@ async def test_required_mount_auth(app_service, owner):
         response = await client.get("/private/hello", headers=auth_headers())
         assert response.status_code == 200
         assert response.json() == {"hello": "plugin"}
-    assert (
-        app_service.get_mount_auth_policy(
-            scope={"type": "http", "path": "/private", "method": "GET"}
-        )
-        == "required"
-    )
 
 
 @pytest.mark.anyio
@@ -569,12 +639,7 @@ def test_invalid_and_reserved_namespaces_are_atomic(app_service, owner, method, 
             )
     assert app.routes == routes
     assert not app_service.has_registrations(extension_label=owner.label)
-    assert (
-        app_service.get_mount_auth_policy(
-            scope={"type": "http", "path": path, "method": "GET"}
-        )
-        is None
-    )
+    assert app_service.get_registration_for_path(path=path) is None
 
 
 @pytest.mark.parametrize("first_kind", ["router", "mount"])
@@ -603,33 +668,28 @@ def test_segment_aware_cross_owner_overlap(
     app_service.freeze()
 
 
-def test_same_owner_can_share_namespace_but_not_duplicate_mount(app_service, owner):
-    app_service.include_router(
-        router=make_router(), extension_label=owner.label, prefix="/ui"
-    )
-    app_service.include_router(
-        router=make_router(path="/second", name="second"),
-        extension_label=owner.label,
-        prefix="/ui",
-    )
-    app_service.mount(path="/ui/assets", app=FastAPI(), extension_label=owner.label)
-    app_service.mount(
-        path="/ui/assets/icons", app=FastAPI(), extension_label=owner.label
-    )
-    with pytest.raises(AppRegistrationConflictError, match="Duplicate mount"):
-        app_service.mount(
-            path="/ui/assets/",
-            app=FastAPI(),
-            extension_label=owner.label,
-            auth="public",
-        )
+@pytest.mark.parametrize("first_kind", ["router", "mount"])
+@pytest.mark.parametrize("second_kind", ["router", "mount"])
+def test_same_owner_can_nest_paths_but_not_register_one_twice(
+    app_service, owner, first_kind, second_kind
+):
+    def register(kind, path, name):
+        if kind == "router":
+            app_service.include_router(
+                router=make_router(path=f"/{name}", name=name),
+                extension_label=owner.label,
+                prefix=path,
+            )
+        else:
+            app_service.mount(path=path, app=FastAPI(), extension_label=owner.label)
+
+    register(kind=first_kind, path="/ui", name="first")
+    register(kind=second_kind, path="/ui/assets", name="nested")
+    registered = app_service.get_registration_for_path(path="/ui")
+    with pytest.raises(AppRegistrationConflictError):
+        register(kind=second_kind, path="/ui/", name="second")
+    assert app_service.get_registration_for_path(path="/ui") is registered
     app_service.freeze()
-    assert (
-        app_service.get_mount_auth_policy(
-            scope={"type": "http", "path": "/ui/assets/file", "method": "GET"}
-        )
-        == "required"
-    )
 
 
 @pytest.mark.parametrize("same_owner", [False, True])
@@ -892,12 +952,7 @@ async def test_prepare_app_resets_all_run_state(app_service, owner):
     assert not app_service.is_shutting_down
     assert new_app.state.services is old_app.state.services
     assert not app_service.has_registrations(extension_label=owner.label)
-    assert (
-        app_service.get_mount_auth_policy(
-            scope={"type": "http", "path": "/child/hello", "method": "GET"}
-        )
-        is None
-    )
+    assert app_service.get_registration_for_path(path="/child/hello") is None
     assert "/old/hello" not in new_app.openapi()["paths"]
     app_service.include_router(
         router=make_router(), extension_label=owner.label, prefix="/new"

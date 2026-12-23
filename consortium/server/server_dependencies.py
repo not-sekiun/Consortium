@@ -128,19 +128,17 @@ def requires(user_permission: UserPermissions) -> params.Depends:
 # the JSON Web Token off a `Request`, and no `Request` object exists for a websocket
 # endpoint. A handshake carries its credential in exactly one place, a ticket in the query
 # string, because that is the only place a browser can put one (it can set neither headers
-# nor a body on a handshake). Hence this helper: it redeems the presented ticket into the
-# user ID of the session it was issued for, then resolves that session and checks the
-# permission, so every websocket route is authenticated and authorized identically.
+# nor a body on a handshake). Hence these helpers: `get_websocket_user` redeems the
+# presented ticket into the user ID of the session it was issued for and resolves that
+# session, and `authenticate_websocket_connection` also checks a permission, so every
+# websocket route is authenticated and authorized identically.
 #
-# Raises `WebSocketException` with `WS_1008_POLICY_VIOLATION` on any failure. Every reason
+# Both raise `WebSocketException` with `WS_1008_POLICY_VIOLATION` on any failure. Every reason
 # closes with that same code and nothing distinguishes them to the client: a missing ticket,
 # an invalid ticket, an unknown user and an insufficient permission are all reported alike.
 # The per-reason detail is written to the debug log instead, so operators can diagnose a
 # failed handshake without the code becoming an oracle for callers.
-def authenticate_websocket_connection(
-    websocket: WebSocket,
-    user_permission: UserPermissions,
-) -> User:
+def get_websocket_user(websocket: WebSocket) -> User:
     services: ServerServices = websocket.app.state.services
     user_id = _resolve_websocket_user_id(websocket=websocket, services=services)
 
@@ -150,13 +148,21 @@ def authenticate_websocket_connection(
     # redeemed ID back into an authenticated user, and its failure is what rejects a
     # handshake presenting a ticket for a session that has since ended.
     try:
-        user = services.users_service.get_user_by_user_id(user_id=user_id)
+        return services.users_service.get_user_by_user_id(user_id=user_id)
     except UserIDNotFoundError:
         _websocket_logger.debug(
             "Failed to authorize the WebSocket connection request. The user ID the "
             "ticket was issued for belongs to no logged-in session.",
         )
         raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION) from None
+
+
+def authenticate_websocket_connection(
+    websocket: WebSocket,
+    user_permission: UserPermissions,
+) -> User:
+    services: ServerServices = websocket.app.state.services
+    user = get_websocket_user(websocket=websocket)
 
     if not services.authorization_service.has_permission(
         role_id=user.role.role_id, permission=user_permission

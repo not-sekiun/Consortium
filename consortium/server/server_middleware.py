@@ -2,7 +2,7 @@ import json
 from http.client import responses
 from typing import TYPE_CHECKING
 
-from fastapi import Request, Response, status
+from fastapi import Request, Response, WebSocket, WebSocketException, status
 from fastapi.responses import JSONResponse
 from loguru import logger
 from starlette.requests import HTTPConnection
@@ -19,6 +19,7 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     ExtensionLabelNotFoundError,
 )
 from consortium.server.models.logging_models import LoggerType
+from consortium.server.server_dependencies import get_websocket_user
 from consortium.server.utils import is_user_logged_in
 
 if TYPE_CHECKING:
@@ -44,55 +45,14 @@ async def check_if_server_is_shutting_down(
     return await call_next(request)
 
 
-# Extensions that are not runnables serve while they are loaded.
-def _is_extension_serving(services: ServerServices, extension_label: str) -> bool:
-    try:
-        extension = services.extensions_service.get_extension_by_label(
-            label=extension_label
-        )
-    except ExtensionLabelNotFoundError:
-        return False
-    return (
-        not isinstance(extension, RunnableLifeCycle)
-        or extension.status.state == State.RUNNING
-    )
-
-
-# This middleware checks if the request targets a route or mount owned by an extension
-# that is not loaded, or is a runnable (a plugin) that is not currently running, and if
-# so returns a 503 Service Unavailable response.
-async def check_if_extension_is_serving(
-    request: Request,
-    call_next,
-) -> JSONResponse | Response:
-    services = request.app.state.services
-    extension_label = services.app_service.get_extension_label_for_path(
-        path=request.url.path
-    )
-    if extension_label is not None and not _is_extension_serving(
-        services=services, extension_label=extension_label
-    ):
-        return JSONResponse(
-            status_code=ServiceUnavailableError().status_code,
-            content=ServiceUnavailableError().to_json(),
-        )
-    return await call_next(request)
-
-
 # This middleware checks if the request is authenticated with a valid JSON Web Token. If
 # the request is not authenticated, the server will respond with a 401 Unauthorized. The
 # only exceptions to this are the /api/login endpoint which depending on whether the
 # login is successful or not will return a 200 OK or a 401 Unauthorized response and the
 # /docs endpoint for the remote host 127.0.0.1 which is used for the server's Swagger UI
-# and does not require authentication
+# and does not require authentication. `ExtensionDispatcher` checks the endpoints of
+# extensions, which never get here.
 async def check_if_request_is_authenticated(request: Request, call_next) -> Response:
-    # Extensions that call `extension_app_service` to mount custom ASGI applications can
-    # specify a policy to bypass the middleware check.
-    mount_auth = request.app.state.services.app_service.get_mount_auth_policy(
-        scope=request.scope
-    )
-    if mount_auth in ("public", "application"):
-        return await call_next(request)
     # Provide access to the endpoint /api/login for hosts that have yet to authenticate.
     if request.url.path == "/api/login" and request.method == "POST":
         return await call_next(request)
@@ -114,6 +74,82 @@ async def check_if_request_is_authenticated(request: Request, call_next) -> Resp
         if not is_user_logged_in(request=request):
             return Response(status_code=401)
         return await call_next(request)
+
+
+# Sends every request for an extension's endpoint, HTTP or websocket, to the app of the
+# extension that owns the path, and everything else on to the server's API. The lookup that
+# picks the checks also picks the destination, so the two cannot disagree.
+#
+# It is installed as a middleware so that the request log and the host lists still wrap it,
+# but it is where a request for an extension ends: neither the middleware inside it nor the
+# server's own router sees one. A plain ASGI middleware, because `BaseHTTPMiddleware` passes
+# websockets through without calling its dispatch function.
+class ExtensionDispatcher:
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "lifespan":
+            await self._app(scope, receive, send)
+            return
+
+        services: ServerServices = scope["app"].state.services
+        registration = services.app_service.get_registration_for_path(
+            path=scope["path"]
+        )
+        if registration is None:
+            await self._app(scope, receive, send)
+            return
+
+        is_websocket = scope["type"] == "websocket"
+        if registration.auth == "required" and not _is_logged_in(
+            scope=scope, receive=receive, send=send
+        ):
+            refusal = (
+                WebSocketClose(code=status.WS_1008_POLICY_VIOLATION)
+                if is_websocket
+                else Response(status_code=401)
+            )
+            await refusal(scope, receive, send)
+        elif services.app_service.is_shutting_down or not _is_extension_serving(
+            services=services, extension_label=registration.extension_label
+        ):
+            error = ServiceUnavailableError()
+            refusal = (
+                WebSocketClose(code=status.WS_1013_TRY_AGAIN_LATER)
+                if is_websocket
+                else JSONResponse(
+                    status_code=error.status_code, content=error.to_json()
+                )
+            )
+            await refusal(scope, receive, send)
+        else:
+            await registration.app(scope, receive, send)
+
+
+# A request presents its session as a JSON Web Token, a websocket handshake as a ticket.
+def _is_logged_in(scope: Scope, receive: Receive, send: Send) -> bool:
+    if scope["type"] == "http":
+        return is_user_logged_in(request=Request(scope))
+    try:
+        get_websocket_user(websocket=WebSocket(scope, receive=receive, send=send))
+    except WebSocketException:
+        return False
+    return True
+
+
+# Extensions that are not runnables serve while they are loaded.
+def _is_extension_serving(services: ServerServices, extension_label: str) -> bool:
+    try:
+        extension = services.extensions_service.get_extension_by_label(
+            label=extension_label
+        )
+    except ExtensionLabelNotFoundError:
+        return False
+    return (
+        not isinstance(extension, RunnableLifeCycle)
+        or extension.status.state == State.RUNNING
+    )
 
 
 # This middleware checks the remote host address against the remote host whitelist or
