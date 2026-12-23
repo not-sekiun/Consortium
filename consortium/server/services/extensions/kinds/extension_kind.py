@@ -1,7 +1,7 @@
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 from consortium.framework._core.extensions import (
     ExtensionMetadata,
@@ -10,9 +10,6 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     ExtensionNotFoundError,
 )
 from consortium.server.models.extension_models import ExtensionType
-
-if TYPE_CHECKING:
-    from consortium.server.server_services import ExtensionServices
 
 
 # What differs between kinds of extension (plugins, event hooks, listener profiles, agent
@@ -47,7 +44,7 @@ class ExtensionKind[EntryT: ExtensionMetadata, LoadedT](ABC):
     def get_id(self, loaded: LoadedT) -> uuid.UUID: ...
 
     # Assembles the loaded object once validation is done: profile kinds link and wrap
-    # it, plugins bind their services. This does not validate.
+    # it. This does not validate.
     @abstractmethod
     def assemble(self, entry: EntryT) -> LoadedT: ...
 
@@ -56,14 +53,6 @@ class ExtensionKind[EntryT: ExtensionMetadata, LoadedT](ABC):
     def get_entry(self, loaded: LoadedT) -> EntryT:
         # Plugins and event hooks keep the object as it was written.
         return cast(EntryT, loaded)
-
-    # The services bound to a new entry, from the ones every object of its extension
-    # shares. A kind whose entry gets services of its own (a plugin's
-    # `PluginServices`) builds them here; the entry's `__init__` has not run yet.
-    def bind_services(
-        self, entry: EntryT, services: ExtensionServices
-    ) -> ExtensionServices:
-        return services
 
     # Runs after the registration checks and before the extension is committed to the
     # registry, so an extension it raises for is never left registered. `registered` is
@@ -91,8 +80,3 @@ class ExtensionKind[EntryT: ExtensionMetadata, LoadedT](ABC):
     # (an event hook's running handlers) before tearing it down regardless.
     async def on_shutdown(self, loaded: LoadedT, context: dict) -> None:
         return None
-
-    # Whether a failure to load or start `loaded` must abort startup, instead of being
-    # logged while the rest of the extensions load.
-    def aborts_startup(self, loaded: LoadedT, exc: Exception) -> bool:
-        return False

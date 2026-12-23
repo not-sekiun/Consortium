@@ -3,10 +3,20 @@
 Services are how an extension acts on the server: starting listeners, tasking agents,
 reading assets, emitting events and so on. Each page documents one service.
 
-Every service is on `self.services`, which every extension object has. A few are scoped
-to one object and are only on that kind's `self.services`: a plugin's `app_service`, a
-listener's `connected_agents_service` and an agent capability's
-`agent_file_manager_service`.
+The server binds `self.services` before it calls the object's `__init__`. Every
+extension receives the shared services in `ExtensionServices`. Two of them are scoped to
+the extension by its label: [`extension_app_service`](extension-app-service-reference.md)
+and [`extension_database_service`](../../framework-api/persisting-extension-data.md). Some
+objects receive one additional service scoped to their work.
+
+| Object | Type of `self.services` | Additional attribute |
+|---|---|---|
+| Listener | `ListenerServices` | [`connected_agents_service`](connected-agents-service-reference.md) |
+| Agent generator and its build steps | `AgentGeneratorServices` | [`agent_templates_payloads_service`](agent-templates-payloads-service-reference.md) |
+| Agent capability | `AgentCapabilityServices` | [`agent_file_manager_service`](agent-file-manager-service-reference.md) |
+
+Plugins, event hooks, templates and types receive the shared services only. The server
+keeps extension loading and unloading internal.
 
 ## Exceptions
 

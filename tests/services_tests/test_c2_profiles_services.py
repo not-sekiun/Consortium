@@ -43,6 +43,7 @@ from consortium.server.services.extensions.kinds.listener_profile_kind import (
 from consortium.server.services.listener_profiles_service import ListenerProfilesService
 from consortium.server.services.release_service import ReleaseService
 from tests.extension_services_helpers import make_extension_services
+from tests.services_tests.conftest import make_app_service
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
 
 pytestmark = pytest.mark.anyio
@@ -92,6 +93,7 @@ def c2(extension_directory):
             release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
         ),
         paths_service=paths_service,
+        app_service=make_app_service(),
         get_extension_services=lambda extension_label: extension_services,
         extensions_directory=extension_directory,
     )

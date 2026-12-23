@@ -38,7 +38,7 @@ class AppNotPreparedError(AppServiceError):
 
 
 class AppConfigurationFrozenError(AppServiceError):
-    """Raised when a plugin attempts to register routes or mounts after HTTP
+    """Raised when an extension attempts to register routes or mounts after HTTP
     configuration has been frozen for serving.
     """
 

@@ -20,25 +20,25 @@ _No dedicated client-only items tracked yet. Operator-facing work currently live
 
 ## Server
 
-### Hot-Reloading & Hot-Unloading for HTTP-Owning Plugins
+### Hot-Reloading & Hot-Unloading for HTTP-Owning Extensions
 
 **Touches:** `consortium/server` (`AppService`, the root FastAPI/uvicorn app, mount lifespans, path-ownership and auth middleware); bundled plugins that own HTTP surfaces (for example `consortium_mcp`).
 
 #### Current State & Limitations
 
-Plugins can contribute FastAPI routers (`app_service.include_router`) and ASGI mounts (`app_service.mount`) during startup. Once startup completes, `AppService.freeze()` attaches all registrations to the FastAPI application, enters mounted ASGI lifespans inside the server's single FastAPI `lifespan` `AsyncExitStack`, and locks further HTTP mutations (`AppConfigurationFrozenError`).
+Extensions can contribute FastAPI routers (`extension_app_service.include_router`) and ASGI mounts (`extension_app_service.mount`) during startup. Once startup completes, `AppService.freeze()` attaches all registrations to the FastAPI application, enters mounted ASGI lifespans inside the server's single FastAPI `lifespan` `AsyncExitStack`, and locks further HTTP mutations (`AppConfigurationFrozenError`).
 
-Because of this design, unloading or reloading any plugin that owns HTTP routes or mounts is currently blocked with `PluginRequiresServerRestartError`:
+Because of this design, unloading or reloading any extension that owns HTTP routes or mounts is currently blocked with `ExtensionRequiresServerRestartError`:
 
 * **Frozen FastAPI routing:** Routes and mounts are added directly to the root `FastAPI` instance before `uvicorn` starts serving and cannot be removed or replaced mid-run.
 * **Server-scoped ASGI lifespans:** Mounted ASGI app lifespans (for example, `consortium_mcp`'s `FastMCP` app) are tied to the server-wide `AsyncExitStack` and only exit on full server shutdown.
 * **Zombie HTTP surfaces & leaked resources:** Allowing an unload without detaching HTTP registrations would either leave endpoints permanently returning `503 Service Unavailable` (with stale `/openapi.json` entries and leaked references) or route traffic into a torn-down plugin after `on_teardown()` has run.
 * **No re-registration after unload:** Even if an HTTP plugin were unloaded, reloading it or reusing its URL prefix would fail against the frozen `AppService`.
-* **Workaround today:** HTTP-owning plugins can still be stopped, started, cancelled, and restarted (`stop_plugin_by_plugin_id` / `start_plugin_by_plugin_id`). While stopped, `check_if_plugin_is_running` middleware returns `503 Service Unavailable` for their paths.
+* **Workaround today:** HTTP-owning plugins can still be stopped, started, cancelled, and restarted (`stop_plugin_by_plugin_id` / `start_plugin_by_plugin_id`). While stopped, `check_if_extension_is_serving` middleware returns `503 Service Unavailable` for their paths.
 
 #### Goal
 
-Support live unloading, loading, and reloading of HTTP-owning plugins without restarting the Consortium server or dropping the listening socket.
+Support live unloading, loading, and reloading of HTTP-owning extensions without restarting the Consortium server or dropping the listening socket.
 
 #### What It Will Take
 
@@ -49,7 +49,7 @@ Support live unloading, loading, and reloading of HTTP-owning plugins without re
 3. **In-Flight Request Draining**
    * Track active requests per plugin registration. On unload/reload, immediately reject new requests to that plugin's paths with `503`, wait for in-flight HTTP/SSE/WebSocket requests to drain (with a configurable timeout/force-cancel), and only then exit the plugin's lifespan and run `on_teardown()`.
 4. **OpenAPI & Middleware Consistency**
-   * Invalidate and rebuild the OpenAPI schema (`/openapi.json`, `/docs`) when plugin routes change, and ensure middleware lookups (`get_owner_for_path`, route-level auth policy resolution) read from a consistent snapshot during swaps.
+   * Invalidate and rebuild the OpenAPI schema (`/openapi.json`, `/docs`) when plugin routes change, and ensure middleware lookups (`get_extension_label_for_path`, route-level auth policy resolution) read from a consistent snapshot during swaps.
 5. **Cross-Plugin Schema Consumers**
    * Handle plugins that snapshot the parent app's OpenAPI schema at startup (such as `consortium_mcp`'s `FastMCP.from_fastapi(app=parent_app)`), either via a schema-change notification hook or coordinated re-sync/reload.
 6. **Transactional Rollback on Reload Failure**
@@ -58,6 +58,8 @@ Support live unloading, loading, and reloading of HTTP-owning plugins without re
 ### Terminal Task Event-Log Immutability
 
 **Touches:** `consortium/server` (`TasksDatabase`, `TaskExecution`, the tasks service); `consortium/framework` (`EventLogger` / `EventLogStore`).
+
+**Depends on:** merging `refactor/task-execution`, which adds the `TasksDatabase` and `TaskExecution` described below. Neither is on `dev` yet.
 
 #### Current State & Limitations
 
@@ -78,17 +80,7 @@ Guarantee that once a task is terminal, nothing can mutate its event log or prog
 
 ## Framework & Extensions
 
-### Rename Components to Extensions, with Unified Loading
-
-**Touches:** `consortium/framework`, `consortium/server` (the extension loader and the per-kind `ExtensionKind`s), docs.
-
-Finish the "components" → "extensions" rename across the codebase and docs, and fold the per-kind loading paths into a single unified extension-loading path rather than one per kind. _Design not yet written up._
-
-### Plugin Database Store for All Extension Kinds
-
-**Touches:** `consortium/framework`, `consortium/server` (the extension store).
-
-Make the label-scoped database store currently available to plugins available to every extension kind (agents, listeners, event hooks), through the same `self.services.database` surface. _Design not yet written up._
+_No dedicated framework or extension items tracked yet. Cross-cutting items that reach `consortium/framework` are listed under their owning area and name it in **Touches** (for example, Terminal Task Event-Log Immutability)._
 
 ---
 

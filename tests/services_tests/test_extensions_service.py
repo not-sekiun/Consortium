@@ -5,14 +5,12 @@ from unittest.mock import MagicMock
 
 import packaging.requirements as requirements
 import pytest
+from fastapi import APIRouter, FastAPI
 from loguru import logger
 
 from consortium.api.models.enums import State
 from consortium.framework.event_hooks import EventType
 from consortium.framework.plugins import BasePlugin
-from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
-    AppServiceError,
-)
 from consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions import (
     EventHookTeardownError,
 )
@@ -25,6 +23,7 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     ExtensionDiscoveryFileSystemError,
     ExtensionHasDependentsError,
     ExtensionLabelNotFoundError,
+    ExtensionRequiresServerRestartError,
     ExtensionsServiceShuttingDownError,
     ExtensionStillStartingError,
     ExtensionSymbolNotFoundError,
@@ -39,6 +38,7 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
     PluginTeardownError,
 )
 from consortium.server.services.events_service import EventsService
+from consortium.server.services.extension_app_service import ExtensionAppService
 from consortium.server.services.extensions import extensions_service
 from consortium.server.services.extensions.extension_load_order import (
     resolve_extension_load_order,
@@ -94,7 +94,7 @@ def env(extension_directory):
     app_service = make_app_service()
     events_service = EventsService()
     kinds = SimpleNamespace(
-        plugin=PluginKind(app_service=app_service),
+        plugin=PluginKind(),
         event_hook=EventHookKind(events_service=events_service),
         listener=ListenerProfileKind(),
         agent=AgentProfileKind(),
@@ -110,8 +110,15 @@ def env(extension_directory):
         paths_service=make_mock_paths_service(
             consortium_root=extension_directory.parent
         ),
+        app_service=app_service,
         get_extension_services=lambda extension_label: make_extension_services(
-            events_service=events_service
+            events_service=events_service,
+            extension_app_service=ExtensionAppService(
+                extension_label=extension_label,
+                app_service=app_service,
+                users_service=MagicMock(),
+                authorization_service=MagicMock(),
+            ),
         ),
         extensions_directory=extension_directory,
     )
@@ -295,7 +302,7 @@ async def test_extensions_in_a_cycle_and_their_dependents_are_skipped_and_the_re
     # Each skipped extension is reported with the generic error, whatever its kind.
     discovered = env.service.discover_extensions()
     _, skipped = resolve_extension_load_order(
-        extensions=[loaded for _, loaded in discovered.found],
+        extensions=discovered.found,
         already_loaded_extensions=[],
     )
     errors = {extension.label: error for extension, error in skipped}
@@ -376,7 +383,7 @@ async def test_discovery_sorts_extensions_into_found_disabled_and_errored(env):
 
     result = env.service.discover_extensions()
 
-    assert [(kind.manifest_type, loaded.label) for kind, loaded in result.found] == [
+    assert [(found.kind.manifest_type, found.label) for found in result.found] == [
         ("plugin", "fake.plugin")
     ]
     assert [path.name for path in result.disabled] == ["hook"]
@@ -389,7 +396,7 @@ async def test_discovery_sorts_extensions_into_found_disabled_and_errored(env):
     assert labels(env) == []
 
     forced = env.service.discover_extensions(ignore_enabled=True)
-    assert sorted(loaded.label for _, loaded in forced.found) == [
+    assert sorted(found.label for found in forced.found) == [
         "fake.hook",
         "fake.plugin",
     ]
@@ -413,7 +420,7 @@ async def test_an_unexpected_error_from_one_extension_is_contained_to_it(
     write(env, "good", "listener", "fake.good")
     bad = write(env, "bad", "plugin", "fake.bad")
     loader = env.service._get_loader(env.kinds.plugin)
-    real = loader.get_extension_from_directory
+    real = loader.discover_extension
 
     def flaky(directory, ignore_enabled_extension_flag=False):
         if directory == bad:
@@ -423,11 +430,11 @@ async def test_an_unexpected_error_from_one_extension_is_contained_to_it(
             ignore_enabled_extension_flag=ignore_enabled_extension_flag,
         )
 
-    monkeypatch.setattr(loader, "get_extension_from_directory", flaky)
+    monkeypatch.setattr(loader, "discover_extension", flaky)
 
     result = env.service.discover_extensions()
 
-    assert [loaded.label for _, loaded in result.found] == ["fake.good"]
+    assert [found.label for found in result.found] == ["fake.good"]
     ((path, error),) = result.errored
     assert (path, type(error)) == (bad, InternalExtensionError)
 
@@ -883,52 +890,136 @@ async def test_an_extension_whose_dependency_failed_to_set_up_is_not_loaded(env)
     assert registry_is_idle(env)
 
 
-# --- Failures that abort startup ---
+# --- HTTP routes ---
 
 
-def _http_owner(env, monkeypatch):
-    monkeypatch.setattr(env.app, "has_registered_owner", lambda plugin_id: True)
+def _register_routes(env, label):
+    env.app.attach_app(app=FastAPI())
+    env.app.include_router(APIRouter(), extension_label=label, prefix="/fake")
 
 
-async def test_a_plugin_with_an_http_owner_that_fails_to_set_up_aborts_startup(
-    env, monkeypatch
+@pytest.mark.parametrize("kind", ["plugin", "event-hook"])
+async def test_the_http_routes_of_an_extension_that_fails_to_set_up_are_dropped(
+    env, kind
 ):
-    write(env, "plugin", "plugin", "fake.plugin")
-    recorder.failures[("setup", "fake.plugin")] = RuntimeError("boom")
-    _http_owner(env, monkeypatch)
+    write(env, "extension", kind, "fake.extension")
 
-    with pytest.raises(PluginSetupError):
-        await env.service.load_framework_extensions()
+    async def register_routes_and_fail():
+        _register_routes(env, label="fake.extension")
+        raise RuntimeError("boom")
+
+    recorder.callbacks[("setup", "fake.extension")] = register_routes_and_fail
+
+    await env.service.load_framework_extensions()
 
     assert labels(env) == []
+    assert env.app.get_extension_label_for_path(path="/fake/page") is None
     assert registry_is_idle(env)
 
 
-async def test_a_plugin_with_an_http_owner_that_fails_to_start_aborts_startup(
-    env, monkeypatch
-):
+async def test_a_plugin_that_fails_to_start_keeps_its_http_routes(env):
     write(env, "plugin", "plugin", "fake.plugin", autostart=True)
     recorder.failures[("start", "fake.plugin")] = RuntimeError("boom")
-    _http_owner(env, monkeypatch)
+    _register_routes(env, label="fake.plugin")
 
-    with pytest.raises(Exception, match="boom"):
-        await env.service.load_framework_extensions()
+    await env.service.load_framework_extensions()
 
-    # It is registered, as any plugin that fails to start is.
     assert labels(env) == ["fake.plugin"]
+    assert env.app.get_extension_label_for_path(path="/fake/page") == "fake.plugin"
 
 
-async def test_a_failure_caused_by_the_app_service_aborts_startup(env):
-    write(env, "plugin", "plugin", "fake.plugin")
-    error = RuntimeError("could not register routes")
-    error.__cause__ = AppServiceError(message="routes are frozen")
-    recorder.failures[("setup", "fake.plugin")] = error
+# Writes a listener whose template registers a mount in its `__init__`, then fails if
+# `fails` is set. A template has no setup hook, so that is where it registers.
+def _write_http_listener(env, directory_name, label, fails=False, **options):
+    directory = write(env, directory_name, "listener", label, **options)
+    with (directory / "listener_template.py").open("a", encoding="utf-8") as file:
+        file.write(
+            "\n    def __init__(self):\n"
+            "        super().__init__()\n"
+            "        self.services.extension_app_service.mount(\n"
+            '            path="/fake", app=lambda scope, receive, send: None\n'
+            "        )\n"
+        )
+        if fails:
+            file.write('        raise RuntimeError("boom")\n')
 
-    with pytest.raises(PluginSetupError):
-        await env.service.load_framework_extensions()
+
+async def test_a_template_can_register_http_routes_in_its_init(env):
+    _write_http_listener(env, "listener", "fake.listener")
+    env.app.attach_app(app=FastAPI())
+
+    await env.service.load_framework_extensions()
+
+    assert labels(env) == ["fake.listener"]
+    assert env.app.get_extension_label_for_path(path="/fake/page") == "fake.listener"
 
 
-async def test_other_failures_do_not_abort_startup(env):
+async def test_the_url_of_a_template_that_failed_to_load_is_free(env):
+    _write_http_listener(env, "first", "fake.a_failing", fails=True)
+    _write_http_listener(env, "second", "fake.b_working")
+    env.app.attach_app(app=FastAPI())
+
+    await env.service.load_framework_extensions()
+
+    assert labels(env) == ["fake.b_working"]
+    assert env.app.get_extension_label_for_path(path="/fake/page") == "fake.b_working"
+    assert registry_is_idle(env)
+
+
+async def test_an_extension_that_cannot_register_its_http_routes_is_skipped(env):
+    # The second one asks for a URL that the first one has.
+    _write_http_listener(env, "first", "fake.a_first")
+    _write_http_listener(env, "second", "fake.b_second")
+    env.app.attach_app(app=FastAPI())
+
+    await env.service.load_framework_extensions()
+
+    assert labels(env) == ["fake.a_first"]
+    assert env.app.get_extension_label_for_path(path="/fake/page") == "fake.a_first"
+
+
+async def test_a_skipped_extension_is_never_created(env):
+    _write_http_listener(env, "lonely", "fake.lonely", dependencies={"fake.missing"})
+    _write_http_listener(env, "first", "fake.same")
+    _write_http_listener(env, "second", "fake.same")
+    env.app.attach_app(app=FastAPI())
+
+    await env.service.load_framework_extensions()
+
+    assert labels(env) == []
+    assert env.app.get_extension_label_for_path(path="/fake/page") is None
+
+
+async def test_an_extension_refused_its_label_is_never_created(env):
+    write(env, "plugin", "plugin", "fake.same")
+    await env.service.load_framework_extensions()
+    _write_http_listener(env, "listener", "fake.same")
+    env.app.attach_app(app=FastAPI())
+
+    with pytest.raises(DuplicateExtensionLabelError):
+        await env.service.load_extension_from_directory(env.root / "listener")
+
+    assert env.app.get_extension_label_for_path(path="/fake/page") is None
+
+
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize("kind", ["plugin", "event-hook", "listener", "agent"])
+async def test_an_extension_of_any_kind_with_http_routes_cannot_be_unloaded(
+    env, kind, force
+):
+    write(env, "extension", kind, "fake.extension")
+    await env.service.load_framework_extensions()
+    _register_routes(env, label="fake.extension")
+
+    with pytest.raises(ExtensionRequiresServerRestartError):
+        await env.service.unload_extension(label="fake.extension", force=force)
+
+    assert labels(env) == ["fake.extension"]
+    assert recorder.labels_of("teardown") == []
+    assert registry_is_idle(env)
+
+
+async def test_failures_do_not_abort_startup(env):
     write(env, "hook", "event-hook", "fake.hook")
     write(env, "plugin", "plugin", "fake.plugin")
     write(env, "other", "listener", "fake.other")
@@ -1089,7 +1180,7 @@ async def test_reads_cover_every_kind_in_load_order(env):
     assert [e.label for e in env.service.get_dependents(LISTENER)] == [AGENT]
     assert env.service.get_dependents(HOOK) == []
     with pytest.raises(ValueError, match="not one of this service's"):
-        env.service.get_extensions(PluginKind(app_service=MagicMock()))
+        env.service.get_extensions(PluginKind())
     await env.service.shutdown_framework_extensions()
 
 
@@ -1764,7 +1855,9 @@ async def test_a_rollback_that_raises_does_not_replace_the_original_exception(
     env, rollback_error
 ):
     write(env, "plugin", "plugin", "fake.plugin", autostart=True)
-    kind, plugin = env.service.discover_extensions().found[0]
+    (discovered,) = env.service.discover_extensions().found
+    kind = discovered.kind
+    plugin = env.service._get_loader(kind).create_extension(discovered)
     original = _Interrupt("original")
     recorder.failures[("setup", "fake.plugin")] = original
     recorder.failures[("teardown", "fake.plugin")] = rollback_error()

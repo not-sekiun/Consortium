@@ -1,14 +1,16 @@
 # Serving HTTP from a Plugin
 
 A plugin can serve HTTP on the Consortium server's own socket address, next to the REST
-API. It does this through `self.services.app_service`, which offers two ways to register endpoints:
+API. It does this through `self.services.extension_app_service`, which offers two ways to
+register endpoints:
 
 | Method                                      | Registers                                                                                   |
 |---------------------------------------------|---------------------------------------------------------------------------------------------|
 | `include_router(router, *, prefix)`         | A FastAPI `APIRouter`, with every route placed under `prefix`.                              |
 | `mount(path, app, *, auth, lifespan)`       | Any ASGI application under `path`: FastAPI, Starlette, `StaticFiles`, an MCP server, etc.  |
 
-Every registration is attributed to the plugin that made it.
+Every registration is attributed to the extension that made it, by its label. Other kinds of
+extension have the same service: see [Other extensions](#other-extensions).
 
 ### `include_router()` vs. `mount()` and OpenAPI
 
@@ -28,7 +30,7 @@ serving. From then on the routes cannot change, and any further `include_router(
 
 This means:
 
-- Only plugins loaded at server startup can serve HTTP. A plugin loaded into a running
+- Only extensions loaded at server startup can serve HTTP. A plugin loaded into a running
   server cannot add routes.
 - Do not register in `on_started()`: it runs every time the plugin starts, not only once.
 
@@ -55,7 +57,9 @@ class Plugin(BasePlugin):
             return {"plugin": self.name, "state": self.status.state.value}
 
         # Served at GET /status-page/status
-        self.services.app_service.include_router(router, prefix="/status-page")
+        self.services.extension_app_service.include_router(
+            router, prefix="/status-page"
+        )
 
     async def on_running(self) -> None:
         await self.stop_event.wait()
@@ -71,8 +75,8 @@ These namespaces are reserved for the framework, along with everything under the
 `/` itself, `/api`, `/docs`, `/redoc` and `/openapi.json`. Using one raises
 `AppInvalidPathError`.
 
-A plugin's namespace cannot overlap another plugin's. For example, `/tools` and
-`/tools/extra` cannot belong to two different plugins. Duplicate routes (the same method and
+A plugin's namespace cannot overlap another extension's. For example, `/tools` and
+`/tools/extra` cannot belong to two different extensions. Duplicate routes (the same method and
 path), duplicate mounts and duplicate OpenAPI operation IDs are refused too. All of these
 raise `AppRegistrationConflictError`. Give each route a distinct function name, or an
 explicit `operation_id`, so the operation IDs stay unique.
@@ -90,8 +94,10 @@ Always register more specific routes and protected mounts **before** broader mou
 async def on_setup(self) -> None:
     # Register the narrower protected API mount first so `/my-plugin/api/*`
     # matches before the broader public UI mount.
-    self.services.app_service.mount("/my-plugin/api", api_app, auth="required")
-    self.services.app_service.mount(
+    self.services.extension_app_service.mount(
+        "/my-plugin/api", api_app, auth="required"
+    )
+    self.services.extension_app_service.mount(
         "/my-plugin",
         StaticFiles(directory=self.root_directory / "static", html=True),
         auth="public",
@@ -124,12 +130,12 @@ policy.
     `"public"` exposes the mount to every client that can reach the server. Use it only for
     content that is safe for anyone to read.
 
-### Resolving users and checking permissions with `self.services.app_service.auth`
+### Resolving users and checking permissions with `self.services.extension_app_service.auth`
 
-`self.services.app_service.auth` provides Consortium JWT authentication and RBAC helpers that work
-on both `include_router()` routes and mounted FastAPI sub-applications. Because it resolves
-framework services through the server's parent app, mounted child apps do not need to
-import internal JWT configuration or rely on `request.app.state.services`.
+`self.services.extension_app_service.auth` provides Consortium JWT authentication and RBAC helpers
+that work on both `include_router()` routes and mounted FastAPI sub-applications. Mounted
+child apps do not need to import internal JWT configuration or rely on
+`request.app.state.services`.
 
 | Helper                                         | Behaviour                                                                                                  |
 |------------------------------------------------|------------------------------------------------------------------------------------------------------------|
@@ -184,7 +190,7 @@ class Plugin(BasePlugin):
     ...
 
     async def on_setup(self) -> None:
-        self.services.app_service.mount(
+        self.services.extension_app_service.mount(
             "/status-page/assets",
             StaticFiles(directory=self.root_directory / "static"),
             auth="required",
@@ -199,8 +205,8 @@ in reverse order on shutdown. The bundled `consortium_mcp` plugin does this to s
 
 ```python
 async def on_setup(self) -> None:
-    app = _DeferredMCPApp(app_service=self.services.app_service)
-    self.services.app_service.mount(
+    app = _DeferredMCPApp(app_service=self.services.extension_app_service)
+    self.services.extension_app_service.mount(
         path="/mcp", app=app, auth="required", lifespan=app.lifespan
     )
 ```
@@ -215,5 +221,27 @@ answering once the plugin is started.
 
 Starting, stopping and restarting such a plugin work as usual. Unloading or reloading it
 does not: the routes cannot be removed from a running server, so those requests raise
-`PluginRequiresServerRestartError`. Restart the server to unload or reload a plugin that
+`ExtensionRequiresServerRestartError`. Restart the server to unload or reload a plugin that
 serves HTTP.
+
+## Other extensions
+
+Every extension has `self.services.extension_app_service`. What differs is where it can
+register endpoints before the routes are frozen, and when they answer:
+
+| Extension | Register in | Endpoints answer |
+|---|---|---|
+| Plugin | `on_setup()` | While the plugin is running |
+| Event hook | `on_setup()` | While the hook is loaded |
+| Listener or agent profile | The template's `__init__()` | While the profile is loaded |
+
+Listeners, agent generators, build steps and agent capabilities created while the server
+runs have the service too, but registering from them raises `AppConfigurationFrozenError`.
+
+An extension of any kind that registered endpoints cannot be unloaded or reloaded without a
+server restart.
+
+If an extension fails to load, because its `__init__()` or `on_setup()` raises or its
+endpoints cannot be registered, the error is logged, the extension is skipped and its
+endpoints are removed. The server still starts. A plugin that loads but fails to start keeps
+its endpoints, which respond `503 Service Unavailable` until it is running.

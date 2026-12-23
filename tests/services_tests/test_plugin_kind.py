@@ -88,7 +88,7 @@ class _Plugin(BasePlugin):
 @pytest.fixture
 def registry():
     app_service = make_app_service()
-    kind = PluginKind(app_service=app_service)
+    kind = PluginKind()
     return SimpleNamespace(
         kind=kind,
         service=ExtensionsService(
@@ -98,6 +98,7 @@ def registry():
                 release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
             ),
             paths_service=make_mock_paths_service(),
+            app_service=app_service,
             get_extension_services=MagicMock(),
             extensions_directory=_CONSORTIUM_ROOT,
         ),

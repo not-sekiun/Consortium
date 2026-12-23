@@ -168,7 +168,7 @@ class _Hook(BaseEventHook):
 
 
 async def test_the_label_of_an_extension_of_another_kind_is_not_found(release_service):
-    plugin_kind = PluginKind(app_service=make_app_service())
+    plugin_kind = PluginKind()
     hook_kind = EventHookKind(events_service=EventsService())
     registry = ExtensionRegistry()
     extensions = ExtensionsService(
@@ -176,6 +176,7 @@ async def test_the_label_of_an_extension_of_another_kind_is_not_found(release_se
         registry=registry,
         release_service=release_service,
         paths_service=make_mock_paths_service(extensions_directory=_MOCK_PLUGINS),
+        app_service=make_app_service(),
         get_extension_services=MagicMock(),
         extensions_directory=_MOCK_PLUGINS,
     )

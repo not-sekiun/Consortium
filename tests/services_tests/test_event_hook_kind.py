@@ -23,6 +23,7 @@ from consortium.server.services.extensions.extension_registry import (
 from consortium.server.services.extensions.extensions_service import ExtensionsService
 from consortium.server.services.extensions.kinds.event_hook_kind import EventHookKind
 from consortium.server.services.release_service import ReleaseService
+from tests.services_tests.conftest import make_app_service
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
 
 pytestmark = pytest.mark.anyio
@@ -84,6 +85,7 @@ def registry(events_service):
                 release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
             ),
             paths_service=make_mock_paths_service(),
+            app_service=make_app_service(),
             get_extension_services=MagicMock(),
             extensions_directory=_CONSORTIUM_ROOT,
         ),

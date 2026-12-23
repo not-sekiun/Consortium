@@ -33,6 +33,7 @@ from consortium.server.services.database_service import DatabaseService
 from consortium.server.services.event_hooks_service import EventHooksService
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.events_websocket_service import EventsWebsocketService
+from consortium.server.services.extension_app_service import ExtensionAppService
 from consortium.server.services.extension_database_service import (
     ExtensionDatabaseService,
 )
@@ -57,7 +58,6 @@ from consortium.server.services.listeners_service import ListenersService
 from consortium.server.services.logging_service import LoggingService
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.payloads_service import PayloadsService
-from consortium.server.services.plugin_app_service import PluginAppService
 from consortium.server.services.plugins_service import PluginsService
 from consortium.server.services.release_service import ReleaseService
 from consortium.server.services.repository_service import RepositoryService
@@ -73,7 +73,6 @@ from consortium.server.services.websocket_tickets_service import (
 if TYPE_CHECKING:
     from consortium.framework.agents.base_agent_template import BaseAgentTemplate
     from consortium.framework.listeners.base_listener import BaseListener
-    from consortium.framework.plugins.base_plugin import BasePlugin
     from consortium.server.objects.agent_objects import Agent
 
 
@@ -101,9 +100,10 @@ class ExtensionServices:
     user_accounts_service: UserAccountsService
     users_service: UsersService
     plugins_service: PluginsService
-    # Scoped to the extension these services were bound to: its namespace is the
-    # extension's label, shared by every object created from the extension.
-    database: ExtensionDatabaseService
+    # These two are scoped to the extension these services were bound to, by its label,
+    # and shared by every object created from the extension.
+    extension_app_service: ExtensionAppService
+    extension_database_service: ExtensionDatabaseService
 
 
 # The fields every extension object gets, copied into the services of one object kind.
@@ -114,24 +114,8 @@ def _extension_services_fields(services: ExtensionServices) -> dict[str, Any]:
 
 
 @dataclass(frozen=True)
-class PluginServices(ExtensionServices):
-    # Built once per plugin, so its `auth` dependencies are one stable callable (FastAPI
-    # dedupes them and `dependency_overrides` matches them).
-    app_service: PluginAppService
-
-    @classmethod
-    def for_plugin(
-        cls, services: ExtensionServices, plugin: BasePlugin, app_service: AppService
-    ) -> PluginServices:
-        return cls(
-            **_extension_services_fields(services=services),
-            app_service=PluginAppService(plugin=plugin, app_service=app_service),
-        )
-
-
-@dataclass(frozen=True)
 class AgentGeneratorServices(ExtensionServices):
-    agent_templates_payload_service: AgentTemplatesPayloadsService
+    agent_templates_payloads_service: AgentTemplatesPayloadsService
 
     @classmethod
     def for_agent_generator(
@@ -139,7 +123,7 @@ class AgentGeneratorServices(ExtensionServices):
     ) -> AgentGeneratorServices:
         return cls(
             **_extension_services_fields(services=services),
-            agent_templates_payload_service=AgentTemplatesPayloadsService(
+            agent_templates_payloads_service=AgentTemplatesPayloadsService(
                 agent_template_id=agent_template.agent_template_id,
                 payloads_service=services.payloads_service,
             ),
@@ -246,7 +230,13 @@ class ServerServices:
             user_accounts_service=self.user_accounts_service,
             users_service=self.users_service,
             plugins_service=self.plugins_service,
-            database=self.extension_store_service.for_extension(
+            extension_app_service=ExtensionAppService(
+                extension_label=extension_label,
+                app_service=self.app_service,
+                users_service=self.users_service,
+                authorization_service=self.authorization_service,
+            ),
+            extension_database_service=self.extension_store_service.for_extension(
                 extension_label=extension_label
             ),
         )
@@ -325,7 +315,7 @@ def build_server_services(
     event_hook_kind = EventHookKind(events_service=events_service)
     agent_profile_kind = AgentProfileKind()
     listener_profile_kind = ListenerProfileKind()
-    plugin_kind = PluginKind(app_service=app_service)
+    plugin_kind = PluginKind()
     # One registry holds every kind of extension, and the extensions service is the one
     # place that loads and unloads them. The per-kind services below are views over the
     # same registry. The order of the kinds is their priority: extensions that are
@@ -338,6 +328,7 @@ def build_server_services(
         registry=extension_registry,
         release_service=release_service,
         paths_service=paths_service,
+        app_service=app_service,
         get_extension_services=get_extension_services,
         extensions_directory=paths_service.extensions_directory,
     )

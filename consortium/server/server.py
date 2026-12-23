@@ -33,8 +33,8 @@ from consortium.server.server_exception_handlers import (
     register_server_exception_handlers,
 )
 from consortium.server.server_middleware import (
-    check_if_plugin_is_running,
-    check_if_remote_host_is_allowed,
+    RemoteHostMiddleware,
+    check_if_extension_is_serving,
     check_if_request_is_authenticated,
     check_if_server_is_shutting_down,
     log_rest_api_requests_and_responses,
@@ -98,13 +98,15 @@ class Server:
         ):
             app.include_router(module.router)
         for dispatch in (
-            check_if_plugin_is_running,
+            check_if_extension_is_serving,
             check_if_server_is_shutting_down,
             check_if_request_is_authenticated,
-            check_if_remote_host_is_allowed,
-            log_rest_api_requests_and_responses,
         ):
             app.add_middleware(BaseHTTPMiddleware, dispatch=dispatch)
+        app.add_middleware(RemoteHostMiddleware)
+        app.add_middleware(
+            BaseHTTPMiddleware, dispatch=log_rest_api_requests_and_responses
+        )
         register_server_exception_handlers(app=app)
         original_openapi = app.openapi
 
@@ -330,7 +332,7 @@ class Server:
         await self._services.extensions_service.load_framework_extensions(
             disabled_types=server_config.disabled_extension_types
         )
-        # Routes can only be changed while plugins set up and start. Freezing before the
+        # Routes can only be changed while extensions load. Freezing before the
         # start event means no start event handler can add a route, and a registration
         # conflict found while freezing aborts startup before the start is announced.
         self._services.app_service.freeze()
