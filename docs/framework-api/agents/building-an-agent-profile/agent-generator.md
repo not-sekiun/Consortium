@@ -36,14 +36,14 @@ class BuildScript(BaseAgentGeneratorBuildStep):
         )
 
         if parameters["format"] == "script":
-            await self.agent_templates_payload_service.create_payload_file(
+            await self.services.agent_templates_payload_service.create_payload_file(
                 build_parameters=parameters,
                 content=source,
                 name="agent.py",
             )
         elif parameters["format"] == "oneliner":
             encoded = base64.b64encode(source.encode()).decode()
-            await self.agent_templates_payload_service.create_payload_file(
+            await self.services.agent_templates_payload_service.create_payload_file(
                 build_parameters=parameters,
                 content=(
                     'python -c "import base64; exec(base64.b64decode('
@@ -77,9 +77,9 @@ The path is resolved from the source file when the step class is defined, so it 
 points to where the step class was defined, regardless of the working directory at
 runtime.
 
-### self.agent_templates_payload_service
+### self.services.agent_templates_payload_service
 
-Use `self.agent_templates_payload_service` to store build artifacts for later retrieval
+Use `self.services.agent_templates_payload_service` to store build artifacts for later retrieval
 via the REST API:
 
 | Method                                                       | Description                                                                 |
@@ -180,7 +180,7 @@ active build step before transitioning to `CANCELLED` and running `on_cancelled(
 | `self.parameters`                      | `dict`                          | Generator parameters forwarded from the owning generator |
 | `self.environment`                     | `SimpleNamespace`               | Shared namespace across all steps in one run             |
 | `self.root_directory`                  | `pathlib.Path`                  | Directory containing this step's source file             |
-| `self.agent_templates_payload_service` | `AgentTemplatesPayloadsService` | Storage for build artifacts                              |
+| `self.services`                       | `AgentGeneratorServices`        | Services shared with the owning generator, including `agent_templates_payload_service` for build artifacts |
 | `self.logger`                          | `loguru.Logger`                 | Step-scoped logger                                       |
 | `self.datetime_started`                | `datetime \| None`              | Set when the step starts                                 |
 | `self.datetime_stopped`                | `datetime \| None`              | Set when the step ends                                   |
@@ -200,5 +200,5 @@ active build step before transitioning to `CANCELLED` and running `on_cancelled(
 | `self.stop_event`                  | `asyncio.Event`     | Set when `stop()` is called                            |
 | `self.status`                      | `Status`            | Lifecycle status                                       |
 | `self.logger`                      | `loguru.Logger`     | Generator-scoped logger                                |
-| `self.services`                    | namespace           | All framework services                                 |
+| `self.services`                    | `AgentGeneratorServices` | All framework services, plus `agent_templates_payload_service` (`AgentTemplatesPayloadsService`): storage for this generator's template's payloads |
 | `self.creating_agent_template`     | `BaseAgentTemplate` | Template bound to this instance by `create_agent_generator()` |

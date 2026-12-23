@@ -254,9 +254,17 @@ class BaseAgentTemplate(ExtensionServicesMixin, ExtensionMetadata):
                     detail=exc.detail,
                 ) from None
 
+        # Imported here: the server services import the framework.
+        from consortium.server.server_services import AgentGeneratorServices
+
         return construct_bound(
             cls=self.agent_generator,
-            bindings={"creating_agent_template": self, "_services": self._services},
+            bind=lambda agent_generator: {
+                "creating_agent_template": self,
+                "_services": AgentGeneratorServices.for_agent_generator(
+                    services=self.services, agent_template=self
+                ),
+            },
             arguments={
                 "name": name,
                 "description": description,

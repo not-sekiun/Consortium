@@ -97,7 +97,7 @@ class DownloadCapability(BaseAgentCapability):
             else:
                 return Failure(message=f"Unexpected message type: {msg_type}")
 
-        await self.agent_file_manager_service.create_artifact_file(
+        await self.services.agent_file_manager_service.create_artifact_file(
             content=b"".join(chunks),
             name=filename,
         )
@@ -109,7 +109,7 @@ class DownloadCapability(BaseAgentCapability):
     Calling `self.event_logger.artifact(...)` records an `ARTIFACT` event in the task's
     event log, but it does **not** persist any data in the artifacts repository. To store
     downloaded files or directories as repository artifacts attributed to the agent, use
-    `self.agent_file_manager_service`: `create_artifact_file(...)` for in-memory or
+    `self.services.agent_file_manager_service`: `create_artifact_file(...)` for in-memory or
     streamed content, `add_artifact_file(...)` to register an existing file on disk
     (useful for large downloads streamed into a temporary file), or
     `add_artifact_directory(...)` for directories.
@@ -165,7 +165,7 @@ called from `on_execute()` at any point:
 | `self.event_logger.failure(message, data)`                       | Log a FAILURE event log entry                                                             |
 | `self.event_logger.warning(message, data)`                       | Log a WARNING event log entry                                                             |
 | `self.event_logger.error(message, data)`                         | Log an ERROR event log entry                                                              |
-| `self.event_logger.artifact(message, data)`                      | Log an ARTIFACT event log entry (does not store a repository artifact; pair with `self.agent_file_manager_service`) |
+| `self.event_logger.artifact(message, data)`                      | Log an ARTIFACT event log entry (does not store a repository artifact; pair with `self.services.agent_file_manager_service`) |
 
 ## TaskOutputMessageModel
 
@@ -211,8 +211,7 @@ return Failure(task_output_message=header)  # wrap an existing message model
 | `self.task_launch_message`     | `TaskLaunchMessageModel \| None` | Input snapshot captured by the most recent `execute()` before `on_launch()` |
 | `self.agent`                   | `Agent`                          | The agent this execution is running against                            |
 | `self.task`                    | `Task`                      | The task record for this execution, including its identity and task-scoped state       |
-| `self.agent_file_manager_service` | `AgentFileManagerService`    | Agent-scoped interface for reading assets and creating/registering artifacts           |
-| `self.services`                | namespace                        | All framework services                                                 |
+| `self.services`                | `AgentCapabilityServices`        | All framework services, plus `agent_file_manager_service` (`AgentFileManagerService`): this agent's interface for reading assets and creating/registering artifacts |
 
 `SupportedOS` is a `StrEnum` with values `WINDOWS`, `LINUX`, `MACOS`, `ANDROID`, `IOS`,
 and `ANY`. The class attributes `SupportedOS.DESKTOP` and `SupportedOS.MOBILE` are

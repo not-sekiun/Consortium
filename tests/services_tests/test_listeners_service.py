@@ -1,6 +1,5 @@
 import asyncio
 import uuid
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -16,6 +15,7 @@ from consortium.framework.signal_exceptions import (
     ListenerRuntimeError as SignalListenerRuntimeError,
 )
 from consortium.server.services.listeners_service import ListenersService
+from tests.extension_services_helpers import make_extension_services
 from tests.services_tests.conftest import (
     RecordingEventsService,
     flush_background_tasks,
@@ -92,7 +92,7 @@ def _make_template(template_cls: type[BaseListenerTemplate]) -> BaseListenerTemp
     agents_service.get_all_agents.return_value = []
     c2_types_service = MagicMock()
     c2_types_service.get_compatible_agent_type_names.return_value = set()
-    services = SimpleNamespace(
+    services = make_extension_services(
         agents_service=agents_service,
         c2_types_service=c2_types_service,
     )

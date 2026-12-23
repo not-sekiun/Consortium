@@ -3,9 +3,9 @@
 Services are how an extension acts on the server: starting listeners, tasking agents,
 reading assets, emitting events and so on. Each page documents one service.
 
-Most services are on `self.services`, which every extension object has. A few are scoped
-to one object and reached through a property on its base class instead, for example a
-listener's `connected_agents_service` or an agent capability's
+Every service is on `self.services`, which every extension object has. A few are scoped
+to one object and are only on that kind's `self.services`: a plugin's `app_service`, a
+listener's `connected_agents_service` and an agent capability's
 `agent_file_manager_service`.
 
 ## Exceptions

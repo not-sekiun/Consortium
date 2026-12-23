@@ -22,16 +22,18 @@ class Plugin(BasePlugin):
 
     async def on_setup(self) -> None:
         static_directory = self.root_directory / "static"
-        api_app = build_api_app(services=self.services, auth=self.app_service.auth)
+        api_app = build_api_app(
+            services=self.services, auth=self.services.app_service.auth
+        )
 
         # Register the authenticated API mount before the public SPA mount so that
         # `/repository/api/*` always resolves to the `auth="required"` mount first.
-        self.app_service.mount(
+        self.services.app_service.mount(
             path=API_MOUNT_PATH,
             app=api_app,
             auth="required",
         )
-        self.app_service.mount(
+        self.services.app_service.mount(
             path=UI_MOUNT_PATH,
             app=StaticFiles(directory=static_directory, html=True),
             auth="public",

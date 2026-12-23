@@ -66,7 +66,8 @@ def agents_service():
 @pytest.fixture
 def service(listener_id, agents_service):
     return ConnectedAgentsService(
-        listener_id=listener_id, agents_service=agents_service
+        listener=SimpleNamespace(listener_id=listener_id),
+        agents_service=agents_service,
     )
 
 

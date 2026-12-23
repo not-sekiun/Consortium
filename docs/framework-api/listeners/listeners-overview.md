@@ -113,7 +113,7 @@ an `AssertionError`.
 A listener's `on_running()` method is responsible for implementing a network server
 that speaks a protocol with agents. The framework imposes no constraints on the
 transport (HTTP, raw TCP, DNS, etc.) but does require the listener to fulfill three
-obligations via `self.connected_agents_service`:
+obligations via `self.services.connected_agents_service`:
 
 1. **Registration**: accept an agent's initial check-in and call
    `connected_agents_service.register_agent()` to create an agent record.
@@ -135,5 +135,5 @@ implementation. It demonstrates:
 - Spinning up an `aiohttp` web server in `on_running` with three route handlers
 - Blocking on `await self.stop_event.wait()` inside `on_running`
 - Tearing down the web runner in `on_stopped` and `on_cancelled`
-- Using `self.connected_agents_service` for all three protocol obligations
+- Using `self.services.connected_agents_service` for all three protocol obligations
 - Handling both JSON-only and multipart (binary payload) result submissions

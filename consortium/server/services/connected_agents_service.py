@@ -20,6 +20,7 @@ from consortium.server.utils import (
 )
 
 if TYPE_CHECKING:
+    from consortium.framework.listeners.base_listener import BaseListener
     from consortium.server.objects.agent_objects import Agent
     from consortium.server.services.agents_service import AgentsService
 
@@ -38,10 +39,12 @@ class ConnectedAgentsService:
 
     def __init__(
         self,
-        listener_id: uuid.UUID,
+        listener: BaseListener,
         agents_service: AgentsService,
     ) -> None:
-        self._listener_id = listener_id
+        # Holds the listener, not its id: the service is built before the listener's
+        # `__init__` creates `listener_id`.
+        self._listener = listener
         self._agents_service = agents_service
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
@@ -58,7 +61,7 @@ class ConnectedAgentsService:
         connected_listener = agent.connected_listener
         if (
             connected_listener is None
-            or connected_listener.listener_id != self._listener_id
+            or connected_listener.listener_id != self._listener.listener_id
         ):
             raise AgentNotFoundError(agent_id=agent.agent_id)
         return agent
@@ -125,7 +128,7 @@ class ConnectedAgentsService:
             The registered agent object.
         """
         return self._agents_service.register_agent(
-            listener_id=self._listener_id,
+            listener_id=self._listener.listener_id,
             registration_message=registration_message,
             payload_id=payload_id,
             agent_type=agent_type,
@@ -455,7 +458,7 @@ class ConnectedAgentsService:
             connected_listener = agent.connected_listener
             if (
                 connected_listener is not None
-                and connected_listener.listener_id == self._listener_id
+                and connected_listener.listener_id == self._listener.listener_id
             ):
                 connected_agents.append(agent)
         return connected_agents

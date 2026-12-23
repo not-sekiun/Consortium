@@ -348,8 +348,11 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
         try:
             return construct_bound(
                 cls=extension_class,
-                bindings={
-                    "_services": self._get_extension_services(extension_class.label)
+                bind=lambda extension: {
+                    "_services": self._kind.bind_services(
+                        entry=extension,
+                        services=self._get_extension_services(extension_class.label),
+                    )
                 },
                 arguments={},
             )

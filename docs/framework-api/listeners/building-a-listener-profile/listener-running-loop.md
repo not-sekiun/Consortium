@@ -73,7 +73,7 @@ fulfils one of the three [protocol obligations](listener-protocol.md):
                 await self._handle_result(message, writer)
 ```
 
-Each `_handle_*` method wraps a single `self.connected_agents_service` call from
+Each `_handle_*` method wraps a single `self.services.connected_agents_service` call from
 [The Agent-Listener Protocol](listener-protocol.md) and translates framework exceptions
 into wire responses. Their full bodies, including error handling and JSON encoding, are in
 the [Complete Listener Profile](complete-listener-profile.md).

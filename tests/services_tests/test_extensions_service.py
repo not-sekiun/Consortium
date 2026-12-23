@@ -56,6 +56,7 @@ from consortium.server.services.extensions.kinds.listener_profile_kind import (
 )
 from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
 from consortium.server.services.release_service import ReleaseService
+from tests.extension_services_helpers import make_extension_services
 from tests.services_tests.conftest import make_app_service
 from tests.services_tests.mocks import extension_recorder as recorder
 from tests.services_tests.mocks.fake_extensions import write_fake_extension
@@ -109,7 +110,7 @@ def env(extension_directory):
         paths_service=make_mock_paths_service(
             consortium_root=extension_directory.parent
         ),
-        get_extension_services=lambda extension_label: SimpleNamespace(
+        get_extension_services=lambda extension_label: make_extension_services(
             events_service=events_service
         ),
         extensions_directory=extension_directory,

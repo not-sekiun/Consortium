@@ -100,8 +100,8 @@ class Plugin(BasePlugin):
     autostart = True
 
     async def on_setup(self) -> None:
-        app = _DeferredMCPApp(app_service=self.app_service)
-        self.app_service.mount(
+        app = _DeferredMCPApp(app_service=self.services.app_service)
+        self.services.app_service.mount(
             path="/mcp", app=app, auth="required", lifespan=app.lifespan
         )
 
