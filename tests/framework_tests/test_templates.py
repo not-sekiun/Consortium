@@ -11,6 +11,7 @@ from consortium.framework.agents import (
 from consortium.framework.event_hooks import BaseEventHook
 from consortium.framework.framework_exceptions.agent_templates_framework_exceptions import (
     AgentTemplateValidatingFunctionError,
+    EmptyTemplateAgentTypeNameError,
 )
 from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     InvalidExtensionConfigurationParameterTypeError,
@@ -345,3 +346,21 @@ def test_a_listener_template_refuses_an_invalid_listener_type(listener_type, err
     }
     with pytest.raises(error):
         type("_BadListenerType", (BaseListenerTemplate,), body)
+
+
+@pytest.mark.parametrize(
+    ("agent_type", "error"),
+    [
+        ("", EmptyTemplateAgentTypeNameError),
+        (123, InvalidExtensionConfigurationParameterTypeError),
+    ],
+)
+def test_an_agent_template_refuses_an_invalid_agent_type(agent_type, error):
+    body = {
+        **_VALID_TEMPLATE_BODIES[BaseAgentTemplate],
+        "__module__": __name__,
+        "label": "tests.bad_agent_type",
+        "agent_type": agent_type,
+    }
+    with pytest.raises(error):
+        type("_BadAgentType", (BaseAgentTemplate,), body)
