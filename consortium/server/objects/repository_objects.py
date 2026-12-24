@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import BinaryIO, Literal, Self, TextIO
 
+from loguru import logger
 from pydantic import JsonValue
 
 from consortium.framework._core.utils import utc_now
@@ -28,11 +29,14 @@ from consortium.server.exceptions.object_exceptions.repository_object_exceptions
     RepositoryFileDoesNotExistError,
     RepositoryResourceFileSystemError,
 )
+from consortium.server.models.logging_models import LoggerType
 from consortium.server.utils.filesystem_utils import (
     rmtree_clearing_readonly,
     unlink_clearing_readonly,
     wrap_filesystem_errors,
 )
+
+_logger = logger.bind(logger_name="Repository", logger_type=LoggerType.SERVICE_LOGGER)
 
 
 @dataclass(frozen=True)
@@ -855,15 +859,31 @@ class RepositoryDirectory:
         )
 
     def delete(self) -> None:
-        # Reported from the removal itself rather than from a preceding existence check,
-        # for the same reason as `RepositoryFile.delete`.
+        # Renamed first, which either takes the whole directory away or fails and changes
+        # nothing. Removing it in place could stop half way, at a file in use, and leave
+        # a resource that looks intact but has lost files.
+        #
+        # A missing directory is reported from the rename itself rather than from a
+        # preceding existence check, for the same reason as `RepositoryFile.delete`.
+        removed_path = self.path.with_name(f"{self.path.name}.deleting")
         with _wrap_filesystem_errors(operation="delete the directory", path=self.path):
             try:
-                rmtree_clearing_readonly(path=self.path)
+                self.path.rename(removed_path)
             except _RESOURCE_MISSING_ERRORS:
                 raise RepositoryDirectoryDoesNotExistError(
                     repository_directory_str=str(self),
                 ) from None
+        try:
+            rmtree_clearing_readonly(path=removed_path)
+        except OSError as exc:
+            _logger.warning(
+                "Deleted directory {}, but some of its files could not be removed from "
+                "'{}'. {}: {}",
+                self,
+                removed_path,
+                type(exc).__name__,
+                exc,
+            )
 
     def to_json(
         self, include_checksum: bool = False, force_checksum_refresh: bool = False

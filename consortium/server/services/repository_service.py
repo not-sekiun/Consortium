@@ -665,8 +665,9 @@ class RepositoryService:
 
         Deleted bytes cannot be rolled back: a failed database delete leaves the
         resource deregistered in memory and a stale SQL row that the next load lists as
-        missing from disk. A failed directory deletion may leave partially deleted
-        contents. This is not a crash-consistent transaction.
+        missing from disk. A directory whose files cannot all be removed is still deleted,
+        and what is left of it stays on disk untracked. This is not a crash-consistent
+        transaction.
 
         A resource whose file or directory is already missing from the repository
         directory is deleted successfully rather than reported as an error. The caller
