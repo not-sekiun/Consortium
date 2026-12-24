@@ -373,7 +373,10 @@ def _create_interactive(
     widgets.require_interactive_tty(
         direct_command_hint="Use `consortium account create <username>` instead."
     )
-    from consortium.cli.operations import roles as role_operations
+    from consortium.cli.operations import (
+        accounts,
+        roles as role_operations,
+    )
 
     # Roles are checked first so nothing is prompted for when no role could be used.
     roles = _run_async(
@@ -386,7 +389,7 @@ def _create_interactive(
         role_operations.resolve_role(roles=roles, selector=arguments.role)
     username = arguments.username or widgets.prompt_text(
         message="Username",
-        validator=lambda value: None if value.strip() else "Username cannot be empty.",
+        validator=lambda value: accounts.username_problem(username=value),
     )
     if username is None:
         raise _Cancelled

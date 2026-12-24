@@ -46,6 +46,7 @@ async def _start_client(arguments: argparse.Namespace) -> None:
         format=log_formatter,
         colorize=logging_config.colorize,
         level=logging_config.level,
+        diagnose=logging_config.log_traceback_variables,
     )
 
     # Add default file based logging if specified
@@ -57,6 +58,13 @@ async def _start_client(arguments: argparse.Namespace) -> None:
             rotation=logging_config.rotation,
             retention=logging_config.retention,
             colorize=False,
+            diagnose=logging_config.log_traceback_variables,
+        )
+
+    if logging_config.log_traceback_variables:
+        logger.warning(
+            "log_traceback_variables is enabled: tracebacks will show the values of "
+            "variables, which can include passwords. Use for local debugging only."
         )
 
     # consortium.api is silent by default; the client wants its transport logs.

@@ -41,6 +41,7 @@ from consortium.server.server_middleware import (
     RemoteHostMiddleware,
     check_if_request_is_authenticated,
     check_if_server_is_shutting_down,
+    check_request_body_size,
     log_rest_api_requests_and_responses,
 )
 from consortium.server.server_services import ServerServices
@@ -95,6 +96,7 @@ class Server:
         app.add_middleware(
             BaseHTTPMiddleware, dispatch=check_if_server_is_shutting_down
         )
+        app.add_middleware(BaseHTTPMiddleware, dispatch=check_request_body_size)
         app.add_middleware(
             BaseHTTPMiddleware, dispatch=check_if_request_is_authenticated
         )

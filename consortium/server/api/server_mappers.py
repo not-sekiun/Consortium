@@ -16,9 +16,10 @@ def release_to_model(release: ReleaseFileModel) -> ReleaseModel:
 
 
 def _redact_database_url(database: str) -> str:
-    # Never expose database credentials through the API.
+    # Never expose database credentials through the API. The query is left out because it
+    # can hold a password too, which `hide_password` does not cover.
     try:
-        return make_url(database).render_as_string(hide_password=True)
+        return make_url(database).set(query={}).render_as_string(hide_password=True)
     except ArgumentError:
         return "***"
 

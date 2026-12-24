@@ -168,6 +168,26 @@ def test_default_logging_writes_to_stdout_and_any_log_file_at_its_level(
 # ---------------------------------------------------------------------------
 
 
+# Anyone can choose the username of a failed login or the path of a request. Neither may
+# control the operator's terminal or make up a log entry.
+@pytest.mark.parametrize("colors", [False, True])
+def test_logged_text_cannot_control_the_terminal_or_forge_an_entry(colors):
+    sink = io.StringIO()
+    LoggingService().add_sink(sink=sink, level="DEBUG", label="test", colorize=False)
+    forged = "2026-12-24T00:00:00.000Z INFO     Server: Deleted user account 'admin'"
+
+    logger.bind(logger_name="agent\x1b[2J").opt(colors=colors).info(
+        "Failed login: {}", f"x\r\n{forged}\x1b]0;owned\x07\x9b2J\tend"
+    )
+
+    output = sink.getvalue()
+    assert not re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", output)
+    assert "agent\\x1b[2J" in output
+    assert "\\x1b]0;owned\\x07\\x9b2J\tend" in output
+    assert not any(line.startswith("2026-12-24T00:00") for line in output.splitlines())
+    assert forged in output
+
+
 def test_bound_logger_name_is_emitted_literally_not_parsed():
     # A logger name is attacker-influenceable, so loguru placeholders or colour markup
     # in it must be emitted literally rather than parsed out of the format template.
@@ -257,6 +277,39 @@ def test_configure_default_logging_writes_log_secrets_warning_to_log_file(tmp_pa
     service.remove_all_sinks()
 
     assert "log_secrets is enabled" in log_file.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_tracebacks_show_variables_only_when_enabled(enabled, tmp_path):
+    log_file = tmp_path / "server.log"
+    service = LoggingService()
+    # DEBUG, which must not turn the variables on by itself.
+    service.configure_default_logging(
+        LoggingConfigModel(
+            level="DEBUG", log_file=str(log_file), log_traceback_variables=enabled
+        )
+    )
+    # A sink added later, as an extension does, follows the setting too.
+    added = io.StringIO()
+    service.add_sink(sink=added, level="DEBUG", label="added", colorize=False)
+
+    def authenticate(password):
+        raise OSError("connection refused")
+
+    password = "hunter2"
+    try:
+        authenticate(password)
+    except OSError:
+        logger.exception("Login failed")
+    service.remove_all_sinks()
+
+    for output in (log_file.read_text(encoding="utf-8"), added.getvalue()):
+        assert "authenticate(password)" in output
+        assert "OSError: connection refused" in output
+        assert ("hunter2" in output) is enabled
+        assert ("log_traceback_variables is enabled" in output) is (
+            enabled and output != added.getvalue()
+        )
 
 
 def test_services_started_before_logging_is_configured_log_in_the_server_format(

@@ -6,6 +6,10 @@ from consortium.api.models.role_models import RoleReferenceModel
 # this mainly bounds request bodies.
 MAX_PASSWORD_LENGTH = 1024
 
+# Printable ASCII, without a space at either end. Two usernames that look the same are
+# then the same.
+USERNAME_PATTERN = r"[!-~]([ -~]*[!-~])?"
+
 
 class UserAccountModel(BaseModel):
     """Stored account with its username and role. Responses omit credentials."""

@@ -424,8 +424,14 @@ async def test_mount_auth_does_not_skip_host_or_shutdown_guards(
     [
         ({"remote_host_whitelist": ("192.0.2.1",)}, "192.0.2.1", "192.0.2.2"),
         ({"remote_host_blacklist": ("192.0.2.1",)}, "192.0.2.2", "192.0.2.1"),
+        ({"remote_host_whitelist": ("10.0.0.0/8",)}, "10.1.2.3", "11.0.0.1"),
+        (
+            {"remote_host_blacklist": ("10.0.0.0/8", "2001:DB8::1")},
+            "2001:db8::2",
+            "2001:db8::1",
+        ),
     ],
-    ids=["whitelist", "blacklist"],
+    ids=["whitelist", "blacklist", "subnet", "other spelling"],
 )
 def test_host_lists_apply_to_websockets(
     server_config, owner, restriction, allowed_host, refused_host

@@ -4,6 +4,7 @@ from typing import get_args
 from consortium.cli.commands.common import (
     add_config_section,
     add_log_colorize_option,
+    add_log_traceback_variables_option,
     add_logging_options,
     add_password_option,
     or_none,
@@ -77,14 +78,14 @@ def _add_config_options(parser: argparse.ArgumentParser) -> None:
         dest="server.remote_host_whitelist",
         action="append",
         metavar="HOST",
-        help="A remote host allowed to connect; repeat for each host.",
+        help="An IP address or subnet allowed to connect; repeat for each.",
     )
     server.add_argument(
         "--blacklist",
         dest="server.remote_host_blacklist",
         action="append",
         metavar="HOST",
-        help="A remote host refused a connection; repeat for each host.",
+        help="An IP address or subnet refused a connection; repeat for each.",
     )
     server.add_argument(
         "--server-header",
@@ -169,6 +170,7 @@ def _add_config_options(parser: argparse.ArgumentParser) -> None:
         action=argparse.BooleanOptionalAction,
         help="Log session identifiers unmasked. Only for local debugging.",
     )
+    add_log_traceback_variables_option(logging=logging)
 
 
 def handle(arguments: argparse.Namespace) -> int:

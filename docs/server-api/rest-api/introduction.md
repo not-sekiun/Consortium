@@ -66,6 +66,13 @@ To quickly retrieve a token from the command line:
     (Invoke-RestMethod -Method Post -Uri "http://localhost:9999/api/login" -Body @{username="admin";password="admin"}).access_token
     ```
 
+### Request size
+
+A request body can be at most 1 MiB, or 64 KiB for `/api/login`, and must be sent with a
+`Content-Length` header rather than chunked. Anything else is refused with `413`, or an
+empty `401` for a login. `POST /api/assets/upload` has no size limit and can be chunked:
+upload large files as assets and refer to them by ID.
+
 ### Authorizing in Swagger UI
 
 1. Open `http://localhost:9999/docs`.

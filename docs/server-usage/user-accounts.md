@@ -55,7 +55,7 @@ for full details.
 | Field      | Description                                           | Restrictions                                                                                                                                                                            |
 |------------|-------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `username` | The username of the user.                             | - Cannot contain leading or trailing whitespace characters.<br>- Cannot be an empty string.<br>- Can only contain printable ASCII characters.<br>- Must be unique across user accounts. |
-| `password` | The password of the user.                             | - Cannot be an empty string.<br>- At most 1024 characters.<br>- Can only contain printable ASCII characters.                                                                            |
+| `password` | The password of the user.                             | - Cannot be an empty string.<br>- At most 1024 characters.                                                                            |
 | `role`     | The role controlling the user's access to the server. | - Must be a role stored in the database. Commands accept the role's name or ID.                                                                                                        |
 
 The `role` field determines the permissions a user has when connecting to the server. A new
