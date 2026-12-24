@@ -204,7 +204,7 @@ Apply either consistently across the affected base classes rather than one spot 
 
 #### Current State & Limitations
 
-* **No `to_json()` / `is_agent_type_registered()`.** Unlike the listener and agent templates, `BaseAgentHandler` has no `to_json()` and `AgentHandlersService` has no `is_agent_type_registered()`. Neither has a caller today: handlers are not serialized over any API route (templates are, which is why they carry `to_json`), and agent-type uniqueness and ownership are checked inline in the registration hooks (`agent_handler_kind`, `agent_profile_kind`) and in `agent_objects`. Adding either now would be dead code, which `AGENTS.md` forbids.
+* **No `to_json()` / `is_agent_type_registered()`.** Unlike the listener and agent templates, `BaseAgentHandler` has no `to_json()` and `AgentHandlersService` has no `is_agent_type_registered()`. Neither has a caller today: handlers are not serialized over any API route (templates are, which is why they carry `to_json`), and agent-type uniqueness and ownership are checked inline in the registration hooks (`agent_handler_kind`, `agent_template_kind`) and in `agent_objects`. Adding either now would be dead code, which `AGENTS.md` forbids.
 * **Registration errors in a service reference.** `DuplicateAgentTypeNameError` and `UndeclaredAgentHandlerError` appear in the agent-handlers service-error reference, but both are raised only in the loader's `on_register` hooks, never by a public service method. Whether a load-time registration error belongs in a *service* reference, per the public-surface rule in `writing-documentation.md`, is unresolved — the same question applies to the other kinds' registration errors.
 
 #### What It Will Take

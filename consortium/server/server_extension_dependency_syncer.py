@@ -4,6 +4,7 @@ import enum
 import json
 import os
 import pathlib
+import platform
 import re
 import shutil
 import signal
@@ -12,6 +13,8 @@ import sys
 from collections.abc import Collection
 from typing import NoReturn
 
+import packaging.requirements as requirements
+import packaging.specifiers as specifiers
 import tomlkit
 from pydantic import ValidationError
 from rich.console import Console
@@ -41,6 +44,8 @@ _ATTRIBUTABLE_UV_ERROR_MARKERS = (
     "Failed to parse",
     "is missing a `pyproject.toml`",
     "are both named",  # duplicate package name error
+    "Failed to build",
+    "Distribution not found at",  # a path in `tool.uv.sources` that does not exist
 )
 
 _MAX_FAILURE_DETAIL_CHARS = 1200
@@ -169,9 +174,8 @@ def _load_extension_pyproject_name(
 ) -> str | _ExtensionSyncFailure:
     """Read an extension's pyproject.toml and return its normalized project name.
 
-    Validates the minimum shape uv requires of a workspace member so that a broken
-    file becomes a per-extension failure here instead of a whole-workspace `uv lock`
-    error later.
+    Validates what uv requires of a workspace member so that a broken file becomes a
+    per-extension failure here instead of a whole-workspace `uv lock` error later.
     """
     try:
         with pyproject_path.open("r", encoding="utf-8") as f:
@@ -208,6 +212,47 @@ def _load_extension_pyproject_name(
                 "'[project]' table is missing a 'version' field. uv requires every "
                 "workspace member to declare a literal version, e.g. version = "
                 '"0.0.0"'
+            ),
+        )
+
+    dependencies = project.get("dependencies", [])
+    if not isinstance(dependencies, list):
+        return _ExtensionSyncFailure(
+            member=member,
+            reason="Invalid pyproject.toml",
+            detail="'dependencies' is not a list",
+        )
+    for dependency in dependencies:
+        try:
+            requirements.Requirement(dependency)
+        except (requirements.InvalidRequirement, TypeError) as exc:
+            return _ExtensionSyncFailure(
+                member=member,
+                reason="Invalid pyproject.toml",
+                detail=f"'{dependency}' in 'dependencies' is not valid: {exc}",
+            )
+
+    # uv lists every member when their Python requirements conflict, so its output does
+    # not tell which one is at fault.
+    requires_python = project.get("requires-python", "")
+    python_version = platform.python_version()
+    try:
+        is_compatible = specifiers.SpecifierSet(requires_python).contains(
+            python_version, prereleases=True
+        )
+    except (specifiers.InvalidSpecifier, TypeError, AttributeError) as exc:
+        return _ExtensionSyncFailure(
+            member=member,
+            reason="Invalid pyproject.toml",
+            detail=f"'requires-python' is not valid: {exc}",
+        )
+    if not is_compatible:
+        return _ExtensionSyncFailure(
+            member=member,
+            reason="Incompatible Python version",
+            detail=(
+                f"It requires Python {requires_python}, and the server runs on "
+                f"{python_version}"
             ),
         )
 
@@ -327,17 +372,17 @@ def _implicated_members(
     packages) and its folder path (parse/member errors name files), so both classes
     of failure attribute to an extension.
     """
-    normalized_output = _normalize_name(uv_output)
     implicated = []
     for name, member in name_to_member_map.items():
         if member not in active_members:
             continue
-        name_pattern = rf"\b{re.escape(name)}\b"
-        windows_member = member.replace("/", "\\")
-        if (
-            re.search(name_pattern, normalized_output)
-            or member in uv_output
-            or windows_member in uv_output
+        # Whole names and paths only: `acme-report` is not at fault for what uv says
+        # about `acme-report-pdf`. A full stop can end the sentence.
+        end = r"(?![\w-]|\.\w)"
+        name_pattern = r"(?<![\w.-])" + re.escape(name).replace(r"\-", "[-_.]+") + end
+        path_pattern = re.escape(member).replace("/", r"[\\/]") + end
+        if re.search(name_pattern, uv_output, re.IGNORECASE) or re.search(
+            path_pattern, uv_output
         ):
             implicated.append(member)
     return implicated

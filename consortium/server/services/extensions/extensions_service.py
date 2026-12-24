@@ -81,9 +81,9 @@ class DiscoveryResult:
 #
 # The order of `kinds` is the kinds' priority, and it matters: extensions that are
 # independent of each other load in that order, and shut down in the reverse of it. The
-# intended order is listener profile, agent handler, agent profile, event hook, plugin.
+# intended order is listener template, agent handler, agent template, event hook, plugin.
 # This lets hooks subscribe before plugins emit events from setup. On shutdown, plugins
-# stop and tear down before the hooks that listen to them and the profiles they use.
+# stop and tear down before the hooks that listen to them and the templates they use.
 class ExtensionsService:
     def __init__(
         self,
@@ -266,13 +266,13 @@ class ExtensionsService:
         return result
 
     @overload
-    async def load_extension_from_directory[EntryT: ExtensionMetadata, LoadedT](
+    async def load_extension_from_directory[ExtensionT: ExtensionMetadata](
         self,
         directory: pathlib.Path,
-        kind: ExtensionKind[EntryT, LoadedT],
+        kind: ExtensionKind[ExtensionT],
         ignore_enabled: bool = False,
         timeout: float | None = 5,
-    ) -> LoadedT | None: ...
+    ) -> ExtensionT | None: ...
 
     @overload
     async def load_extension_from_directory(
@@ -321,7 +321,7 @@ class ExtensionsService:
             ExtensionManifestFileNotFoundError: If `manifest.json` is missing.
             InvalidExtensionManifestFileJSONError: If `manifest.json` is not valid JSON.
             AgentHandlersServiceError: If handler registration fails or an agent
-                profile does not depend on the handler that owns its type.
+                template does not depend on the handler that owns its type.
             ExtensionLoadingError: A missing or incompatible dependency, duplicate
                 label or other generic loading error.
             ExtensionsFrameworkError: Whatever the extension itself raises when it
@@ -347,12 +347,12 @@ class ExtensionsService:
         )
 
     @log_and_propagate_error_on_service_method
-    async def load_extension[EntryT: ExtensionMetadata, LoadedT](
+    async def load_extension[ExtensionT: ExtensionMetadata](
         self,
-        loaded: LoadedT,
-        kind: ExtensionKind[EntryT, LoadedT],
+        loaded: ExtensionT,
+        kind: ExtensionKind[ExtensionT],
         timeout: float | None = 5,
-    ) -> LoadedT:
+    ) -> ExtensionT:
         """Loads an extension that is already instantiated, as `load_extension_from_directory` does.
 
         The extension is bound to the server's services, as one loaded from its
@@ -362,8 +362,8 @@ class ExtensionsService:
         undo the registration.
 
         Args:
-            loaded: The extension, as the kind keeps it (a plugin, an event hook, an
-                agent handler or a profile).
+            loaded: The extension (a plugin, an event hook, an agent handler or a
+                template).
             kind: Its kind.
             timeout: The seconds to wait for the extension to start. `None` waits
                 indefinitely.
@@ -374,7 +374,7 @@ class ExtensionsService:
         Raises:
             ExtensionsServiceShuttingDownError: If shutdown has begun.
             AgentHandlersServiceError: If handler registration fails or an agent
-                profile does not depend on the handler that owns its type.
+                template does not depend on the handler that owns its type.
             ExtensionLoadingError: A missing or incompatible dependency, duplicate
                 label or ID, or other generic loading error.
             ExtensionsFrameworkError: Whatever the extension itself raises when it
@@ -383,12 +383,10 @@ class ExtensionsService:
         self._registry.ensure_open()
         self._get_loader(kind)
         self._registry.ensure_not_registered(kind=kind, loaded=loaded)
-        # Bound to the object the author wrote (a profile's template), on the instance
-        # as the loader does, so other instances of the class are left alone. Services
-        # a caller bound already (a test's fakes) are kept.
-        entry = kind.get_entry(loaded)
-        if isinstance(entry, ExtensionServicesMixin) and entry._services is None:
-            entry._services = self._get_extension_services(entry.label)
+        # Bound on the instance as the loader does, so other instances of the class are
+        # left alone. Services a caller bound already (a test's fakes) are kept.
+        if isinstance(loaded, ExtensionServicesMixin) and loaded._services is None:
+            loaded._services = self._get_extension_services(loaded.label)
         return await self._register_and_start(
             kind=kind, extension=loaded, create=lambda: loaded, timeout=timeout
         )
@@ -516,12 +514,12 @@ class ExtensionsService:
                 event hook even if it does not tear down cleanly, or is still handling
                 an event when `timeout` runs out. Either is cancelled first: a plugin's
                 run, a hook's running handler (waited for up to `timeout` more, so a
-                forced hook unload can take twice `timeout`). Profiles and agent
+                forced hook unload can take twice `timeout`). Templates and agent
                 handlers ignore it.
             timeout: The seconds to wait for a plugin to finish starting, if it is
                 starting, and then to stop, or for an event hook's handlers that are
                 running to finish (it is unsubscribed first). `None` waits for as long
-                as it takes. Profiles and agent handlers ignore it.
+                as it takes. Templates and agent handlers ignore it.
 
         Returns:
             The unloaded extension.
@@ -832,8 +830,8 @@ class ExtensionsService:
            sees another torn down while it runs.
         3. Every extension is torn down, never before one that depends on it,
            whatever their kinds. Otherwise the kinds go in the reverse of their
-           priority (plugins, event hooks, agent profiles, agent handlers, listener
-           profiles). An event hook still receives events from plugins during teardown.
+           priority (plugins, event hooks, agent templates, agent handlers, listener
+           templates). An event hook still receives events from plugins during teardown.
            Within a kind the last loaded goes first. Before each,
            `before_teardown` runs, then `ExtensionKind.on_shutdown`, and the extension
            is removed. An event hook is unsubscribed, and its handlers that are running
@@ -949,7 +947,7 @@ class ExtensionsService:
     ) -> list[tuple[ExtensionKind, Any]]:
         # An extension is torn down only once nothing left to tear down depends on it.
         # Among those that are free, the kinds go in the reverse of their priority
-        # (plugins, event hooks, agent profiles, agent handlers, listener profiles),
+        # (plugins, event hooks, agent templates, agent handlers, listener templates),
         # so an event hook still receives the events plugins emit during teardown.
         # Within a kind, last loaded first. `entries` is in reverse load order.
         remaining = list(entries)
@@ -1095,9 +1093,9 @@ class ExtensionsService:
         return self._registry.get_entry(label)[1]
 
     @overload
-    def get_extensions[EntryT: ExtensionMetadata, LoadedT](
-        self, kind: ExtensionKind[EntryT, LoadedT]
-    ) -> list[LoadedT]: ...
+    def get_extensions[ExtensionT: ExtensionMetadata](
+        self, kind: ExtensionKind[ExtensionT]
+    ) -> list[ExtensionT]: ...
 
     @overload
     def get_extensions(self, kind: None = None) -> list[Any]: ...

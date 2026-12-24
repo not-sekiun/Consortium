@@ -44,7 +44,7 @@ router = APIRouter(
 _agent_template_not_found_error = (
     api_excs.AgentTemplateNotFoundError.from_consortium_exception(
         consortium_exception=svc_excs.AgentTemplateIDNotFoundError(
-            agent_template_id="<agent_template_id>"
+            extension_id="<agent_template_id>"
         )
     )
 )

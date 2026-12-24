@@ -26,7 +26,7 @@ from consortium.server.services.extensions.kinds.extension_kind import (
 )
 
 
-class PluginKind(ExtensionKind[BasePlugin, BasePlugin]):
+class PluginKind(ExtensionKind[BasePlugin]):
     manifest_type = "plugin"
     entry_point_type = BasePlugin
     # `ExtensionConfigurationError` is every kind's metadata error (a bad label, version,
@@ -37,9 +37,6 @@ class PluginKind(ExtensionKind[BasePlugin, BasePlugin]):
 
     def get_id(self, loaded: BasePlugin) -> uuid.UUID:
         return loaded.plugin_id
-
-    def assemble(self, entry: BasePlugin) -> BasePlugin:
-        return entry
 
     async def on_register(
         self,

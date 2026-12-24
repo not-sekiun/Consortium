@@ -44,7 +44,7 @@ router = APIRouter(
 _listener_template_not_found_error = (
     api_excs.ListenerTemplateNotFoundError.from_consortium_exception(
         consortium_exception=svc_excs.ListenerTemplateIDNotFoundError(
-            listener_template_id="<listener_template_id>"
+            extension_id="<listener_template_id>"
         )
     )
 )

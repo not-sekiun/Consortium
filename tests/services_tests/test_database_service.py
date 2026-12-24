@@ -341,30 +341,29 @@ async def test_a_plugin_database_is_bound_automatically(tmp_path, binding):
 
 
 @pytest.mark.anyio
-async def test_the_objects_of_a_profile_share_its_database_namespace(tmp_path):
+async def test_the_objects_of_a_template_share_its_database_namespace(tmp_path):
     services = _build_services(tmp_path=tmp_path)
     await services.extensions_service.load_extension_from_directory(
         directory=_API_MOCKS / "mock_handler_1"
     )
-    agent_profile = await services.extensions_service.load_extension_from_directory(
-        directory=_API_MOCKS / "mock_agent_1", kind=services.agent_profile_kind
+    agent_template = await services.extensions_service.load_extension_from_directory(
+        directory=_API_MOCKS / "mock_agent_1", kind=services.agent_template_kind
     )
-    listener_profile = await services.extensions_service.load_extension_from_directory(
-        directory=_API_MOCKS / "mock_listener_1", kind=services.listener_profile_kind
+    listener_template = await services.extensions_service.load_extension_from_directory(
+        directory=_API_MOCKS / "mock_listener_1", kind=services.listener_template_kind
     )
 
-    generator = agent_profile.agent_template.create_agent_generator(parameters={})
+    generator = agent_template.create_agent_generator(parameters={})
     agent_objects = [
-        agent_profile.agent_template,
+        agent_template,
         generator,
         *generator.agent_generator_build_steps,
     ]
     for agent_object in agent_objects:
         assert (
             agent_object.services.extension_database_service.namespace
-            == agent_profile.label
+            == agent_template.label
         )
-    listener_template = listener_profile.listener_template
     listener = listener_template.create_listener(
         parameters={
             name: option.default_value
@@ -377,7 +376,7 @@ async def test_the_objects_of_a_profile_share_its_database_namespace(tmp_path):
     ):
         assert (
             listener_object.services.extension_database_service.namespace
-            == listener_profile.label
+            == listener_template.label
         )
 
 

@@ -28,7 +28,7 @@ from consortium.server.services.extensions.kinds.extension_kind import (
 )
 
 
-class EventHookKind(ExtensionKind[BaseEventHook, BaseEventHook]):
+class EventHookKind(ExtensionKind[BaseEventHook]):
     manifest_type = "event-hook"
     entry_point_type = BaseEventHook
     # `ExtensionConfigurationError` is every kind's metadata error (a bad label, version,
@@ -42,9 +42,6 @@ class EventHookKind(ExtensionKind[BaseEventHook, BaseEventHook]):
 
     def get_id(self, loaded: BaseEventHook) -> uuid.UUID:
         return loaded.event_hook_id
-
-    def assemble(self, entry: BaseEventHook) -> BaseEventHook:
-        return entry
 
     async def on_register(
         self,
