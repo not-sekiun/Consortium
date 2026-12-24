@@ -93,7 +93,7 @@ sync, PostgreSQL setup, or account creation does not cause failure.
 | Git            | Always              | `git --version`                                                                      |
 | Python 3.14+   | Always              | `python3.14`, `python3`, then `python`, falling back to a `uv` managed interpreter   |
 | uv             | Always              | `uv --version`                                                                       |
-| PostgreSQL     | `--with-postgres`   | `psql --version` (also checking Homebrew's keg-only `postgresql@*` prefixes on macOS) |
+| PostgreSQL     | `--with-postgres`   | `psql --version` (also checking Homebrew's keg-only `postgresql@*` prefixes on macOS). On Linux the server has to be installed or answering as well, not only the client |
 | PostgreSQL svc | `--with-postgres`   | `pg_isready` succeeding against a running PostgreSQL service                         |
 | Docker         | Unless `--skip-docker` | `docker --version`                                                                |
 | Docker engine  | Unless `--skip-docker` | `docker info` succeeding, which only happens against a running engine             |
@@ -138,12 +138,15 @@ upstream supported way to install it on Linux, since it is not carried by apt. `
 added to the apt packages when it is needed for that and is not already present.
 
 `uv` installs into `~/.local/bin`, which is frequently not on the PATH of the shell that
-started the script, so the script adds it to its own PATH for the rest of the run.
+started the script, so the script adds it to its own PATH for the rest of the run. The `uv`
+installer adds it to your shell profile for new shells, and the script ends with the command
+that adds it to the current one.
 
-When `--with-postgres` is set and the PostgreSQL service is not running (and `systemctl`
-is available), it is enabled and started with `systemctl enable --now postgresql`. Unless
-`--skip-docker` is set, when the Docker engine is not running and `systemctl` is
-available, the engine is enabled and started with `systemctl enable --now docker`.
+When `--with-postgres` is set and the PostgreSQL service is not running, it is enabled and
+started with `systemctl enable --now postgresql`, or started with `service postgresql start`
+on a system without systemd. Unless `--skip-docker` is set, when the Docker engine is not
+running and `systemctl` is available, the engine is enabled and started with
+`systemctl enable --now docker`.
 
 ### macOS
 

@@ -817,6 +817,20 @@ Environment overrides:
 
         Push-Location -LiteralPath $script:RepoRoot
         try {
+            # Windows PowerShell turns redirected native stderr into terminating errors
+            $previousErrorAction = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                & uv run consortium.py account show admin > $null 2>&1
+            } finally {
+                $ErrorActionPreference = $previousErrorAction
+            }
+            if ($LASTEXITCODE -eq 0) {
+                Write-Ok "the account 'admin' already exists, nothing was changed"
+                Write-Note 'To set a new password: uv run consortium.py account passwd admin'
+                return $true
+            }
+
             $password = (& uv run python -c 'import secrets; print(secrets.token_urlsafe(18))' | Select-Object -Last 1)
             if ($LASTEXITCODE -ne 0 -or -not $password) {
                 Write-Fail 'could not generate a password'
@@ -828,7 +842,6 @@ Environment overrides:
             $password | & uv run consortium.py account create admin --role ADMIN --password | Out-Host
             if ($LASTEXITCODE -ne 0) {
                 Write-Fail "could not create the account 'admin'"
-                Write-Note 'If it already exists, set its password in data\client\client_config.yaml.'
                 return $false
             }
 
@@ -1041,7 +1054,12 @@ Environment overrides:
     }
 
     $venvExists = Test-Path -LiteralPath (Join-Path $script:RepoRoot '.venv') -PathType Container
-    if ($databaseReady -and ($script:SyncDone -or $venvExists)) {
+    if ($databaseReady -and -not $script:SyncDone -and -not $venvExists) {
+        Write-Host ''
+        Write-Note 'No ADMIN account was created, because the dependencies are not installed yet.'
+        Write-Note "Run 'uv sync --all-packages', then create one with:"
+        Write-Note 'uv run consortium.py account create <username> --role ADMIN'
+    } elseif ($databaseReady) {
         Write-Host ''
         if (Confirm-Action "Create an ADMIN account 'admin' and save its credentials in data\client\client_config.yaml?") {
             Initialize-AdminAccount | Out-Null
@@ -1051,7 +1069,7 @@ Environment overrides:
     }
 
     Write-Heading 'Result'
-    Write-Ok 'all prerequisites are present'
+    Write-Ok 'all prerequisites are installed'
     if ($WithPostgres -and $postgresDown) {
         Write-Miss 'the PostgreSQL service is not running'
         Write-Note 'Start the PostgreSQL Windows service (for example via services.msc), then'
