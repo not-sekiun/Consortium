@@ -1,10 +1,16 @@
 import functools
 import hashlib
+import io
+import lzma
+import ntpath
 import os
 import pathlib
 import shutil
+import tarfile
 import tempfile
 import uuid
+import zipfile
+import zlib
 from collections import deque
 from collections.abc import Generator
 from dataclasses import dataclass
@@ -46,6 +52,7 @@ class RepositoryResourceRecord:
 
 
 _DEFAULT_CHUNK_SIZE = 64000  # 64 KB, mimics shutil.copyfileobj default chunk size
+_MAX_NAMES_IN_ERROR = 10
 
 
 # The errors that mean "this resource is not on disk". Checking existence and then
@@ -99,11 +106,78 @@ def _is_link(entry: os.DirEntry) -> bool:
     return entry.is_symlink() or entry.is_junction()
 
 
-def _archive_extraction_filter(archive_file_format: str) -> dict[str, str]:
-    # Pin tar extraction to the 'data' filter instead of inheriting the interpreter
-    # default, which is version dependent. `zipfile` sanitizes member paths itself and
-    # its unpacker takes no filter argument.
-    return {} if archive_file_format == "zip" else {"filter": "data"}
+# What Python raises for an archive that is damaged, encrypted or of another format, or
+# that has a member outside the archive.
+_ARCHIVE_ERRORS = (
+    EOFError,
+    RuntimeError,
+    ValueError,
+    lzma.LZMAError,
+    tarfile.TarError,
+    zipfile.BadZipFile,
+    zlib.error,
+)
+
+
+def _unpack_archive(
+    archive: pathlib.Path, archive_file_format: str | None, directory: pathlib.Path
+) -> None:
+    try:
+        if os.name == "nt":
+            _check_windows_can_store_members(
+                archive=archive, archive_file_format=archive_file_format
+            )
+        shutil.unpack_archive(
+            filename=archive,
+            extract_dir=directory,
+            format=archive_file_format,
+            # Pinned instead of inheriting the interpreter's default, which depends on
+            # its version. The unpacker for zip archives takes no filter.
+            **({} if archive_file_format == "zip" else {"filter": "data"}),
+        )
+    except (OSError, *_ARCHIVE_ERRORS) as exc:
+        # An `OSError` about the content of an archive has no error number.
+        if isinstance(exc, OSError) and exc.errno is not None:
+            raise
+        raise InvalidRepositoryDirectoryArchiveFileFormatError(
+            reason=(
+                f"It is not a valid archive in the format '{archive_file_format}', is "
+                f"encrypted, or has members that would be unpacked outside of the "
+                f"directory."
+            )
+        ) from None
+
+
+# Windows cannot store some names that other systems can. Unpacking would leave those
+# members out, or overwrite one with another, without an error.
+def _check_windows_can_store_members(
+    archive: pathlib.Path, archive_file_format: str | None
+) -> None:
+    if archive_file_format == "zip":
+        with zipfile.ZipFile(archive) as zip_file:
+            members = zip_file.namelist()
+    else:
+        with tarfile.open(archive) as tar_file:
+            members = tar_file.getnames()
+
+    first_spellings: dict[str, str] = {}
+    refused = [
+        member
+        for member in members
+        # `./` keeps a name such as `a:b` from being read as a path on drive `a:`.
+        if ntpath.isreserved(f"./{member}")
+        or first_spellings.setdefault(ntpath.normcase(member), member) != member
+    ]
+    if refused:
+        names = ", ".join(repr(member) for member in refused[:_MAX_NAMES_IN_ERROR])
+        if len(refused) > _MAX_NAMES_IN_ERROR:
+            names += f" and {len(refused) - _MAX_NAMES_IN_ERROR} more"
+        raise InvalidRepositoryDirectoryArchiveFileFormatError(
+            reason=(
+                f"The server runs on Windows, which cannot store these names, or not "
+                f"next to a name that differs only in case: {names}."
+            )
+        )
 
 
 class RepositoryFile:
@@ -713,48 +787,22 @@ class RepositoryDirectory:
                     dst=path,
                     dirs_exist_ok=True,
                 )
-        elif hasattr(content, "read"):
-            # The archive format check stays innermost so that an unreadable or
-            # mismatched archive keeps reporting as an invalid archive format rather
-            # than being swallowed by the surrounding filesystem error wrapping
-            # (`shutil.ReadError` is itself an `OSError` subclass).
-            with _wrap_filesystem_errors(
-                operation="unpack the archive into the directory", path=path
+        elif content is not None:
+            stream = io.BytesIO(content) if isinstance(content, bytes) else content
+            with (
+                _wrap_filesystem_errors(
+                    operation="unpack the archive into the directory", path=path
+                ),
+                tempfile.TemporaryDirectory() as temp_dir_path,
             ):
-                try:
-                    with tempfile.TemporaryDirectory() as temp_dir_path:
-                        temp_file = pathlib.Path(temp_dir_path) / "archive"
-                        with temp_file.open("wb") as file:
-                            while chunk := content.read(_DEFAULT_CHUNK_SIZE):
-                                file.write(chunk)
-                        shutil.unpack_archive(
-                            filename=temp_file,
-                            extract_dir=path,
-                            format=archive_file_format,
-                            **_archive_extraction_filter(archive_file_format),
-                        )
-                except shutil.ReadError, ValueError:
-                    raise InvalidRepositoryDirectoryArchiveFileFormatError(
-                        archive_file_format=archive_file_format
-                    ) from None
-        elif isinstance(content, bytes):
-            with _wrap_filesystem_errors(
-                operation="unpack the archive into the directory", path=path
-            ):
-                try:
-                    with tempfile.TemporaryDirectory() as temp_dir_path:
-                        temp_file = pathlib.Path(temp_dir_path) / "archive"
-                        temp_file.write_bytes(content)
-                        shutil.unpack_archive(
-                            filename=temp_file,
-                            extract_dir=path,
-                            format=archive_file_format,
-                            **_archive_extraction_filter(archive_file_format),
-                        )
-                except shutil.ReadError, ValueError:
-                    raise InvalidRepositoryDirectoryArchiveFileFormatError(
-                        archive_file_format=archive_file_format
-                    ) from None
+                archive = pathlib.Path(temp_dir_path) / "archive"
+                with archive.open("wb") as file:
+                    shutil.copyfileobj(stream, file)
+                _unpack_archive(
+                    archive=archive,
+                    archive_file_format=archive_file_format,
+                    directory=path,
+                )
         # `content` is `None`, the only remaining option the check above lets through:
         # the directory made at the top of this method is the whole result.
 

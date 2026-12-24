@@ -40,7 +40,10 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
 from consortium.server.exceptions.api_exceptions.pydantic_validation_api_exceptions import (
     InvalidUUIDError,
 )
-from consortium.server.exceptions.object_exceptions import agent_object_exceptions
+from consortium.server.exceptions.object_exceptions import (
+    agent_object_exceptions,
+    repository_object_exceptions,
+)
 from consortium.server.exceptions.service_exceptions import (
     agent_generators_service_exceptions,
     authorization_service_exceptions,
@@ -311,8 +314,10 @@ _empty_role_name_error = (
 _archive_file_format_not_specified_error = (
     repository_api_exceptions.RepositoryDirectoryArchiveFileFormatNotSpecifiedError()
 )
-_invalid_archive_file_format_error = (
-    repository_api_exceptions.InvalidRepositoryDirectoryArchiveFileFormatError()
+_invalid_archive_file_format_error = repository_api_exceptions.InvalidRepositoryDirectoryArchiveFileFormatError.from_consortium_exception(
+    consortium_exception=repository_object_exceptions.InvalidRepositoryDirectoryArchiveFileFormatError(
+        reason="<reason>",
+    ),
 )
 _directory_file_not_archive_file_error = (
     repository_api_exceptions.RepositoryDirectoryFileNotArchiveFileError()

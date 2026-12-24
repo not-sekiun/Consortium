@@ -110,14 +110,15 @@ class RepositoryDirectoryDoesNotExistError(RepositoryDirectoryError):
 
 
 class InvalidRepositoryDirectoryArchiveFileFormatError(RepositoryDirectoryError):
-    """Raised when an unsupported archive file format is provided when attempting to
-    create a repository directory from an archive file.
+    """Raised when a repository directory cannot be created from an archive file, because
+    it is not in the given format, is damaged or encrypted, or has members with names that
+    the server cannot store.
     """
 
     code = "INVALID_REPOSITORY_DIRECTORY_ARCHIVE_FILE_FORMAT_ERROR"
 
-    def __init__(self, archive_file_format: str) -> None:
+    def __init__(self, reason: str) -> None:
         super().__init__(
             f"Failed to create a repository directory from the provided archive file. "
-            f"The archive file format '{archive_file_format}' is not supported.",
+            f"{reason}",
         )

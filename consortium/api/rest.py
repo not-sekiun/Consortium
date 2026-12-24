@@ -1615,7 +1615,8 @@ class RestAPI:
                 extension is not a supported archive format.
             RestAPIOperationError: 415
                 `INVALID_REPOSITORY_DIRECTORY_ARCHIVE_FILE_FORMAT_ERROR` if the archive
-                cannot be unpacked.
+                cannot be unpacked, or the server runs on Windows and cannot store the
+                names of all its members.
         """
         form_data: dict[str, Any] = {
             "file": file_object,
