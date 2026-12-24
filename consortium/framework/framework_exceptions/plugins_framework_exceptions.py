@@ -79,7 +79,7 @@ class PluginNotRunningError(
     PluginStateError,
 ):
     """Raised when an operation is attempted on a plugin that requires the plugin to
-    already be running but the plugin is not running.
+    already be running but the plugin is not running, or has not finished starting.
     """
 
     code = "PLUGIN_NOT_RUNNING_ERROR"
@@ -89,8 +89,8 @@ class PluginAlreadyRunningError(
     RunnableAlreadyRunningError,
     PluginStateError,
 ):
-    """Raised when an operation is attempted on a plugin that requires the plugin to not
-    already be started or running but the plugin is already started or running.
+    """Raised when an operation is attempted on a plugin that cannot be done while the
+    plugin is starting, running or stopping.
     """
 
     code = "PLUGIN_ALREADY_RUNNING_ERROR"

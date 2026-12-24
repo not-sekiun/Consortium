@@ -289,7 +289,7 @@ class ListenersService:
         Raises:
             ListenerNotFoundError: If no listener with the given ID exists.
             ListenerAlreadyRunningError: If a parameter update is attempted while the
-                listener is running.
+                listener is starting, running or stopping.
             InvalidListenerParameterNameError: If a key in `parameters` is not a valid
                 parameter for the creating listener template.
             InvalidListenerParameterValueError: If a value in `parameters` fails
