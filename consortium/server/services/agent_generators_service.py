@@ -354,7 +354,7 @@ class AgentGeneratorsService:
         Raises:
             AgentGeneratorNotFoundError: If no agent generator with the given ID exists.
             AgentGeneratorAlreadyRunningError: If a parameter update is attempted while
-                the agent generator is running.
+                the agent generator is starting, running or stopping.
             InvalidAgentGeneratorParameterNameError: If a key in `parameters` is not a
                 valid parameter for the creating agent template.
             InvalidAgentGeneratorParameterValueError: If a value in `parameters` fails
