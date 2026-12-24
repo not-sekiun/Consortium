@@ -1,3 +1,4 @@
+import ipaddress
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, get_args
@@ -51,6 +52,7 @@ class ServerConfigModel(BaseModel):
 
     local_host: str = "0.0.0.0"
     local_port: int = 9999
+    # IP addresses and subnets, such as 10.0.0.0/8.
     remote_host_whitelist: Sequence[str] = ()
     remote_host_blacklist: Sequence[str] = ()
     server_header: str | None = None
@@ -69,6 +71,15 @@ class ServerConfigModel(BaseModel):
             others = [] if value == "all" else [item for item in value if item != "all"]
             every_type = get_args(ExtensionType)
             return [*every_type, *(item for item in others if item not in every_type)]
+        return value
+
+    # An entry that is neither would never match a client, so a blacklist would silently
+    # let it in.
+    @field_validator("remote_host_whitelist", "remote_host_blacklist")
+    @classmethod
+    def _validate_hosts(cls, value: Sequence[str]) -> Sequence[str]:
+        for host in value:
+            ipaddress.ip_network(host)
         return value
 
     @field_validator(

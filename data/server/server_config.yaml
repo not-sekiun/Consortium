@@ -9,7 +9,8 @@
 server:
   local_host: 0.0.0.0
   local_port: 9999
-  # When not empty, only these hosts can connect.
+  # IP addresses or subnets, such as 10.0.0.0/8. When the whitelist is not empty, only
+  # the hosts on it can connect.
   remote_host_whitelist: []
   remote_host_blacklist: []
   # Value of the Server response header. null sends none.
