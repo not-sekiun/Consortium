@@ -810,7 +810,7 @@
         <p class="toc-group-label">Stage 2 · Remote gRPC</p>
         <ul class="toc-list">
           <li><a href="#grpc-runtime">06 · gRPC Runtime &amp; Config</a></li>
-          <li><a href="#registration-modes">07 · Templates vs. Direct Generators</a></li>
+          <li><a href="#registration-modes">07 · Registering Templates</a></li>
           <li><a href="#wire-protocol">08 · Protobuf Wire Protocol</a></li>
           <li><a href="#build-and-lifecycle">09 · Build Flow, Stop/Cancel &amp; Failures</a></li>
           <li><a href="#provider-dx">10 · Third-Party Provider DX &amp; API</a></li>
@@ -832,7 +832,7 @@
         <dl class="meta-strip">
           <div class="meta-item">
             <dt>Status</dt>
-            <dd>Stage 1 implemented, shared core handler deferred. <a href="#stage2-blockers">Stage 2 blocked</a></dd>
+            <dd>Stage 1 implemented, shared core handler deferred. Stage 2 not started, <a href="#stage2-blockers">blockers settled</a></dd>
           </div>
           <div class="meta-item">
             <dt>Worktree / Branch</dt>
@@ -867,7 +867,7 @@
         </p>
         <ol>
           <li><strong>Stage 1 — Decouple C2 Types &amp; Introduce <code>BaseAgentHandler</code>:</strong> Retire <code>BaseListenerType</code> and <code>BaseAgentType</code> into plain strings, add the standalone <code>agent-handler</code> extension kind (category folder <code>handlers/</code>), move Eula’s 15 canonical capabilities into a bundled <code>consortium_core</code> handler with selective capability subsetting, and verify both <code>eula_python</code> and <code>eula_golang</code> end-to-end.</li>
-          <li><strong>Stage 2 — Remote gRPC Generators:</strong> Add a first-class, opt-in <code>grpc.aio</code> server on Consortium’s existing <code>asyncio</code> event loop supporting both reusable template registration (Mode A) and direct generator registration (Mode B), starting authless with placeholder auth config before enforcing TLS/mTLS and bearer tokens.</li>
+          <li><strong>Stage 2 — Remote gRPC Generators:</strong> Add a first-class, opt-in <code>grpc.aio</code> server on Consortium’s existing <code>asyncio</code> event loop on which Remote Providers register reusable templates, starting authless with placeholder auth config before enforcing TLS/mTLS and bearer tokens.</li>
         </ol>
 
         <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="decisions-caption">
@@ -895,14 +895,6 @@
               <tr>
                 <th>Core capability reuse</th>
                 <td>Bundled <code>consortium_core</code> handler exporting reusable Python capability sets <em>plus</em> optional <code>supported_capabilities</code> subset narrowing on templates, payloads, and <code>RegistrationMessageModel</code>.</td>
-              </tr>
-              <tr>
-                <th>Mode B backing template</th>
-                <td>Synthesize an implicit 1:1 <code>RemoteAgentTemplate</code> and <strong>hide</strong> it from <code>GET /api/agent-templates/all</code> while keeping it resolvable by ID/label for <code>PayloadsService</code> and <code>AgentGeneratorModel</code>.</td>
-              </tr>
-              <tr>
-                <th>Mode B idle disconnect</th>
-                <td><strong>Smart auto-remove:</strong> auto-remove if 0 builds have run; retain (marked offline, rejecting <code>start()</code>) if ≥1 build ran so operators keep build logs, and rebind cleanly when the same <code>label</code> reconnects.</td>
               </tr>
               <tr>
                 <th>Stop vs. Cancel over gRPC</th>
@@ -962,11 +954,11 @@
               </tr>
               <tr>
                 <th>Remote Agent Template</th>
-                <td>A reusable template registered by a Remote Provider (Mode A: <code>RegisterTemplate</code>). Operators create <code>0..N</code> generator instances from it.</td>
+                <td>A reusable template registered by a Remote Provider (<code>RegisterTemplate</code>). Operators create <code>0..N</code> generator instances from it.</td>
               </tr>
               <tr>
                 <th>Remote Agent Generator</th>
-                <td>A runnable generator instance in <code>AgentGeneratorsService</code> backed by a Remote Provider—either created from a Remote Agent Template (Mode A) or registered directly (Mode B: <code>RegisterGenerator</code>).</td>
+                <td>A runnable generator instance in <code>AgentGeneratorsService</code> backed by a Remote Provider, created by an operator from a Remote Agent Template.</td>
               </tr>
               <tr>
                 <th>Build (Build Run)</th>
@@ -1268,17 +1260,16 @@
       <section id="grpc-runtime">
         <h2><span class="sec-num">06</span>gRPC Runtime, Configuration &amp; Auth Rollout</h2>
         <div class="callout callout--ochre" id="stage2-blockers">
-          <p class="callout-label">Blockers (Resolve Before Starting Stage 2)</p>
+          <p class="callout-label">Blockers, and How Each Is Settled (2026-12-25)</p>
           <ol>
-            <li><strong>Circular service dependency.</strong> <code>AgentTemplatesService</code> needs <code>RemoteProvidersService</code> for remote templates, which needs <code>AgentGeneratorsService</code> for Mode B, which needs <code>AgentTemplatesService</code>. They cannot all be built through their constructors. Decide which service owns remote templates.</li>
-            <li><strong>Cancel cleanup is in the wrong hook.</strong> <code>on_cancelled()</code> is skipped when the <code>cancel()</code> call is itself cancelled, so <code>CancelBuild</code> and the reservation release in section 09 would sometimes not happen. Do both in <code>on_running()</code>, in a <code>finally</code>. Releasing a payload reservation also has no method today; add one or let reservations lapse.</li>
-            <li><strong>A provider restart kills Mode A generators.</strong> Only Mode B rebinds on reconnect. Mode A generators stay tied to the template of the dead session and fail <code>start()</code> for good. Decide whether they rebind by template label.</li>
-            <li><strong>Validation cannot cross the wire.</strong> Option and template validating functions are Python callables, so <code>OptionSpec</code> cannot carry them, and <code>StartBuild</code> has no way to refuse. Add an accept or refuse reply to <code>StartBuild</code> that maps to <code>AgentGeneratorStartError</code>.</li>
-            <li><strong>Authless mode has no guardrails.</strong> Refuse <code>mode: none</code> on an address that is not loopback, and refuse <code>token</code> without TLS.</li>
+            <li><strong><code>AgentTemplatesService</code> holds the remote templates</strong>, next to the local ones. <code>RemoteProvidersService</code> depends on it, adds a template when a provider registers one, and removes it by ID when the session ends. A template keeps its session, so a generator reaches its provider through its template. No service that <code>RemoteProvidersService</code> depends on may depend on it, so there is no circular dependency.</li>
+            <li><strong>Build cleanup is in <code>on_running()</code>, in a <code>finally</code></strong>, because <code>on_cancelled()</code> is skipped when the <code>cancel()</code> call is itself cancelled. The cleanup closes the build and queues <code>CancelBuild</code>, unless the provider finished the build or accepted a stop. Commands go on the session's outgoing queue without waiting, so the cleanup cannot be interrupted. A payload ID that was reserved and not used is left to lapse: uploads for a closed build are refused, so nothing can claim it.</li>
+            <li><strong>Generators reconnect by template label.</strong> <code>on_started()</code> looks up the current template with its label, makes it the generator's template, and checks the parameters against it. With no such template, or parameters it no longer accepts, <code>start()</code> fails with <code>AgentGeneratorStartError</code>. While the old session still holds the label, a new registration of it is refused, and the provider retries (at most until the heartbeat timeout).</li>
+            <li><strong>A provider can refuse a build.</strong> It answers <code>StartBuild</code> with <code>StartBuildAck(build_id, accepted, error_message)</code>, and <code>on_started()</code> waits for it. A refusal, a timeout or a disconnect maps to <code>AgentGeneratorStartError</code>. If the start is refused, times out or is cancelled, <code>on_started()</code> closes the build itself, because <code>on_running()</code> never runs. The server still checks option types, required options and choices. The provider checks everything else, including whether it is busy.</li>
+            <li><strong>Without auth, only loopback is allowed.</strong> The server does not start with <code>mode: none</code> on an address that is not loopback, or with <code>mode: token</code> without TLS. Until Stage 2b, a provider on another machine needs a tunnel, such as SSH.</li>
           </ol>
-          <p><strong>Suggested cuts:</strong></p>
+          <p><strong>Suggested cuts, not decided:</strong></p>
           <ul>
-            <li>Mode B, unless there is a use case for it. It brings the hidden templates, the auto-remove rules and the rebinding with it.</li>
             <li>The placeholder <code>ssl</code> and <code>auth</code> settings in Stage 2a. Add them with the code that enforces them.</li>
             <li>The <code>grpclib</code> fallback. <code>grpcio</code> 1.86.1 has Python 3.14 wheels.</li>
           </ul>
@@ -1317,7 +1308,7 @@
               <rect x="14" y="20" width="236" height="172" rx="12" fill="var(--svg-panel)" stroke="var(--svg-stroke)" />
               <text x="30" y="44" font-size="10.5" font-weight="600" fill="var(--slate)" letter-spacing="0.06em">LINUX REMOTE PROVIDER (GO / DOCKER)</text>
               <rect x="28" y="58" width="208" height="48" rx="7" fill="var(--svg-bg)" stroke="var(--svg-stroke)" />
-              <text x="132" y="79" text-anchor="middle" font-size="12" font-weight="600" fill="var(--svg-ink)">Mode A · Template Provider</text>
+              <text x="132" y="79" text-anchor="middle" font-size="12" font-weight="600" fill="var(--svg-ink)">Template Provider</text>
               <text x="132" y="96" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">RegisterTemplate(spec)</text>
               <rect x="28" y="116" width="208" height="60" rx="7" fill="var(--svg-panel-alt)" stroke="var(--svg-stroke)" />
               <text x="132" y="138" text-anchor="middle" font-size="11" font-weight="500" fill="var(--svg-ink)">Local Toolchains</text>
@@ -1326,8 +1317,8 @@
               <rect x="14" y="216" width="236" height="172" rx="12" fill="var(--svg-panel)" stroke="var(--accent-border)" />
               <text x="30" y="240" font-size="10.5" font-weight="600" fill="var(--accent-text)" letter-spacing="0.06em">WINDOWS REMOTE PROVIDER (MSVC)</text>
               <rect x="28" y="254" width="208" height="48" rx="7" fill="var(--svg-bg)" stroke="var(--accent)" />
-              <text x="132" y="275" text-anchor="middle" font-size="12" font-weight="600" fill="var(--svg-ink)">Mode B · Direct Generator</text>
-              <text x="132" y="292" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">RegisterGenerator(spec)</text>
+              <text x="132" y="275" text-anchor="middle" font-size="12" font-weight="600" fill="var(--svg-ink)">Template Provider</text>
+              <text x="132" y="292" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">RegisterTemplate(spec)</text>
               <rect x="28" y="312" width="208" height="60" rx="7" fill="var(--svg-panel-alt)" stroke="var(--svg-stroke)" />
               <text x="132" y="334" text-anchor="middle" font-size="11" font-weight="500" fill="var(--svg-ink)">Native Windows SDK</text>
               <text x="132" y="352" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">cl.exe / signtool / .NET</text>
@@ -1361,7 +1352,7 @@
               <!-- Services column -->
               <rect x="606" y="58" width="200" height="58" rx="8" fill="var(--svg-bg)" stroke="var(--svg-stroke)" />
               <text x="706" y="81" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--svg-ink)">AgentTemplatesService</text>
-              <text x="706" y="99" text-anchor="middle" font-size="10" fill="var(--svg-muted)">Local + Remote (Mode B hidden)</text>
+              <text x="706" y="99" text-anchor="middle" font-size="10" fill="var(--svg-muted)">Local + Remote</text>
 
               <rect x="606" y="130" width="200" height="58" rx="8" fill="var(--svg-bg)" stroke="var(--svg-stroke)" />
               <text x="706" y="153" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--svg-ink)">AgentGeneratorsService</text>
@@ -1432,15 +1423,16 @@
 
       <!-- 07. REGISTRATION MODES -->
       <section id="registration-modes">
-        <h2><span class="sec-num">07</span>Templates vs. Direct Generators (Mode A &amp; Mode B)</h2>
+        <h2><span class="sec-num">07</span>Registering Templates</h2>
         <p>
-          Remote Providers can register either a reusable template or a standalone ready-to-run generator—no
-          subprocess-management boilerplate required on the provider in either mode:
+          Remote Providers register reusable templates, never generators. Registering a generator directly
+          ("Mode B") was dropped, along with its hidden templates, auto-removal and rebinding. See
+          <code>design/mode-b-notes.md</code>.
         </p>
 
         <div class="card-grid">
           <div class="card">
-            <p class="card-eyebrow card-eyebrow--slate">Mode A · Reusable Factory</p>
+            <p class="card-eyebrow card-eyebrow--slate">Reusable Factory</p>
             <h3><code>RegisterTemplate</code></h3>
             <p>
               Registers a visible <code>RemoteAgentTemplate</code> in <code>AgentTemplatesService</code>.
@@ -1448,35 +1440,20 @@
               simply dispatches stateless <code>StartBuild</code> commands to the Remote Provider.
             </p>
           </div>
-          <div class="card">
-            <p class="card-eyebrow card-eyebrow--accent">Mode B · Direct Standalone</p>
-            <h3><code>RegisterGenerator</code></h3>
-            <p>
-              Synthesizes a <strong>hidden</strong> implicit 1:1 <code>RemoteAgentTemplate</code> (omitted
-              from <code>GET /api/agent-templates/all</code>, still resolvable by ID/label for
-              <code>PayloadsService</code> and <code>AgentGeneratorModel</code>) and adds the
-              <code>RemoteAgentGenerator</code> straight into <code>AgentGeneratorsService</code> so
-              operators can immediately call <code>start</code>.
-            </p>
-          </div>
         </div>
 
         <figure>
           <div class="diagram-frame">
-            <svg viewBox="0 0 820 330" width="820" height="330" role="img" aria-labelledby="diag-modes-title">
-              <title id="diag-modes-title">Mode A RegisterTemplate vs Mode B RegisterGenerator with hidden implicit 1:1 backing template</title>
+            <svg viewBox="0 0 820 168" width="820" height="168" role="img" aria-labelledby="diag-modes-title">
+              <title id="diag-modes-title">A Remote Provider registers a template, and operators create generators from it</title>
               <defs>
                 <marker id="arrow-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
                   <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--svg-line)" />
                 </marker>
-                <marker id="arrow-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)" />
-                </marker>
               </defs>
 
-              <!-- Mode A -->
               <rect x="14" y="16" width="792" height="136" rx="12" fill="var(--svg-panel)" stroke="var(--svg-stroke)" />
-              <text x="32" y="42" font-size="11" font-weight="600" fill="var(--slate)" letter-spacing="0.06em">MODE A · REGISTER TEMPLATE (REUSABLE FACTORY)</text>
+              <text x="32" y="42" font-size="11" font-weight="600" fill="var(--slate)" letter-spacing="0.06em">REGISTER TEMPLATE (REUSABLE FACTORY)</text>
 
               <rect x="32" y="58" width="174" height="74" rx="8" fill="var(--svg-bg)" stroke="var(--slate)" stroke-width="1.5" />
               <text x="119" y="84" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--svg-ink)">Remote Provider</text>
@@ -1497,33 +1474,9 @@
               <text x="659" y="83" text-anchor="middle" font-size="12" font-weight="600" fill="var(--svg-ink)">AgentGeneratorsService</text>
               <text x="659" y="101" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">RemoteAgentGenerator (×N)</text>
               <text x="659" y="118" text-anchor="middle" font-size="10" fill="var(--sage)">start() → StartBuild → UploadPayload</text>
-
-              <!-- Mode B -->
-              <rect x="14" y="172" width="792" height="142" rx="12" fill="var(--svg-panel)" stroke="var(--accent-border)" />
-              <text x="32" y="198" font-size="11" font-weight="600" fill="var(--accent-text)" letter-spacing="0.06em">MODE B · REGISTER GENERATOR DIRECTLY (HIDDEN IMPLICIT TEMPLATE + SMART AUTO-REMOVE)</text>
-
-              <rect x="32" y="216" width="174" height="78" rx="8" fill="var(--svg-bg)" stroke="var(--accent)" stroke-width="1.5" />
-              <text x="119" y="242" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--svg-ink)">Remote Provider</text>
-              <text x="119" y="260" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">RegisterGenerator(spec)</text>
-              <text x="119" y="277" text-anchor="middle" font-size="10" fill="var(--accent-text)">zero template boilerplate</text>
-
-              <line x1="206" y1="255" x2="254" y2="255" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arrow-accent)" />
-
-              <rect x="260" y="216" width="214" height="78" rx="8" fill="var(--svg-panel-alt)" stroke="var(--svg-stroke)" stroke-dasharray="5 3" stroke-width="1.5" />
-              <text x="367" y="240" text-anchor="middle" font-size="12" font-weight="600" fill="var(--svg-ink)">Hidden 1:1 Template</text>
-              <text x="367" y="258" text-anchor="middle" font-size="10" fill="var(--svg-muted)">Omitted from /agent-templates/all</text>
-              <text x="367" y="275" text-anchor="middle" font-size="10" fill="var(--svg-muted)">Resolvable by ID/label internally</text>
-
-              <line x1="474" y1="255" x2="528" y2="255" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arrow-accent)" />
-              <text x="501" y="246" text-anchor="middle" font-size="10" fill="var(--accent-text)">auto-add</text>
-
-              <rect x="534" y="216" width="250" height="78" rx="8" fill="var(--svg-bg)" stroke="var(--sage)" stroke-width="1.5" />
-              <text x="659" y="240" text-anchor="middle" font-size="12" font-weight="600" fill="var(--svg-ink)">AgentGeneratorsService</text>
-              <text x="659" y="258" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">Immediately visible &amp; ready to start</text>
-              <text x="659" y="275" text-anchor="middle" font-size="10" fill="var(--sage)">0 builds on drop → auto-remove; ≥1 → keep</text>
             </svg>
           </div>
-          <figcaption><strong>Figure 4.</strong> Mode A and Mode B both drive the same <code>RemoteAgentGenerator</code> and <code>PayloadsService</code> path while keeping <code>AgentGeneratorModel</code> and <code>PersistentPayloadDataModel</code> unchanged.</figcaption>
+          <figcaption><strong>Figure 4.</strong> Remote templates use the same generator and <code>PayloadsService</code> path as local ones, keeping <code>AgentGeneratorModel</code> and <code>PersistentPayloadDataModel</code> unchanged.</figcaption>
         </figure>
       </section>
 
@@ -1534,6 +1487,9 @@
           Two small services under <code>consortium.provider.v1</code>: <code>ProviderControl</code> (one
           persistent bidirectional stream per Remote Provider) and <code>GeneratorBridge</code> (out-of-band
           chunked binary upload so large artifacts never block heartbeats, logs, or stop/cancel commands).
+          <strong>The listing below is the original draft.</strong> The contract is now
+          <code>proto/consortium/provider/v1/generator_provider.proto</code>, and section 4.7 of the
+          Markdown spec lists what changed.
         </p>
 
         <figure class="code-figure">
@@ -1559,14 +1515,14 @@
 <span class="tk-kw">message</span> <span class="tk-ty">ProviderEvent</span> {
   <span class="tk-kw">oneof</span> payload {
     <span class="tk-ty">ProviderHello</span>         hello              = <span class="tk-nu">1</span>;
-    <span class="tk-ty">RegisterTemplate</span>      register_template  = <span class="tk-nu">2</span>;  <span class="tk-cm">// Mode A</span>
-    <span class="tk-ty">RegisterGenerator</span>     register_generator = <span class="tk-nu">3</span>;  <span class="tk-cm">// Mode B</span>
-    <span class="tk-ty">UnregisterResource</span>    unregister         = <span class="tk-nu">4</span>;
-    <span class="tk-ty">StopBuildAck</span>          stop_build_ack     = <span class="tk-nu">5</span>;  <span class="tk-cm">// Cooperative stop accept/refuse</span>
-    <span class="tk-ty">BuildStepUpdate</span>       step_update        = <span class="tk-nu">6</span>;
-    <span class="tk-ty">EventLogMessage</span>       event_log          = <span class="tk-nu">7</span>;
-    <span class="tk-ty">BuildFinished</span>         build_finished     = <span class="tk-nu">8</span>;
-    <span class="tk-ty">Heartbeat</span>             heartbeat          = <span class="tk-nu">9</span>;
+    <span class="tk-ty">RegisterTemplate</span>      register_template  = <span class="tk-nu">2</span>;
+    <span class="tk-ty">UnregisterResource</span>    unregister         = <span class="tk-nu">3</span>;
+    <span class="tk-ty">StopBuildAck</span>          stop_build_ack     = <span class="tk-nu">4</span>;  <span class="tk-cm">// Cooperative stop accept/refuse</span>
+    <span class="tk-ty">BuildStepUpdate</span>       step_update        = <span class="tk-nu">5</span>;
+    <span class="tk-ty">EventLogMessage</span>       event_log          = <span class="tk-nu">6</span>;
+    <span class="tk-ty">BuildFinished</span>         build_finished     = <span class="tk-nu">7</span>;
+    <span class="tk-ty">Heartbeat</span>             heartbeat          = <span class="tk-nu">8</span>;
+    <span class="tk-ty">StartBuildAck</span>         start_build_ack    = <span class="tk-nu">9</span>;  <span class="tk-cm">// Accept/refuse a build</span>
   }
 }
 
@@ -1591,19 +1547,10 @@
   <span class="tk-kw">uint32</span> max_concurrency = <span class="tk-nu">12</span>;
 }
 
-<span class="tk-kw">message</span> <span class="tk-ty">RegisterGenerator</span> {
-  <span class="tk-kw">string</span> request_id = <span class="tk-nu">1</span>;
-  <span class="tk-kw">string</span> label = <span class="tk-nu">2</span>;
-  <span class="tk-kw">string</span> name = <span class="tk-nu">3</span>;
-  <span class="tk-kw">string</span> description = <span class="tk-nu">4</span>;
-  <span class="tk-kw">string</span> version = <span class="tk-nu">5</span>;
-  <span class="tk-kw">repeated string</span> authors = <span class="tk-nu">6</span>;
-  <span class="tk-kw">string</span> agent_type = <span class="tk-nu">7</span>;
-  <span class="tk-kw">repeated string</span> supported_capabilities = <span class="tk-nu">8</span>;
-  <span class="tk-kw">repeated string</span> compatible_listener_types = <span class="tk-nu">9</span>;
-  <span class="tk-kw">repeated</span> <span class="tk-ty">OptionSpec</span> options = <span class="tk-nu">10</span>;
-  <span class="tk-ty">google.protobuf.Struct</span> initial_parameters = <span class="tk-nu">11</span>;
-  <span class="tk-kw">repeated</span> <span class="tk-ty">BuildStepSpec</span> build_steps = <span class="tk-nu">12</span>;
+<span class="tk-kw">message</span> <span class="tk-ty">StartBuildAck</span> {
+  <span class="tk-kw">string</span> build_id = <span class="tk-nu">1</span>;
+  <span class="tk-kw">bool</span> accepted = <span class="tk-nu">2</span>;                        <span class="tk-cm">// false → maps to AgentGeneratorStartError</span>
+  <span class="tk-kw">string</span> error_message = <span class="tk-nu">3</span>;
 }
 
 <span class="tk-kw">message</span> <span class="tk-ty">StopBuildAck</span> {
@@ -1713,7 +1660,7 @@
               <text x="402" y="148" text-anchor="middle" font-size="10" fill="var(--svg-muted)">reserved UUID</text>
 
               <line x1="290" y1="194" x2="730" y2="194" stroke="var(--accent)" stroke-width="1.7" marker-end="url(#seq-arr-acc)" />
-              <text x="512" y="186" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--accent-text)">3. StartBuild(build_id, reserved_payload_id, parameters)</text>
+              <text x="512" y="186" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--accent-text)">3. StartBuild(build_id, payload_id, parameters) → StartBuildAck</text>
 
               <rect x="266" y="216" width="496" height="92" rx="8" fill="var(--svg-panel)" stroke="var(--svg-stroke)" />
               <text x="278" y="233" font-size="9.5" font-weight="600" fill="var(--svg-muted)" letter-spacing="0.06em">LOOP · BUILD STEPS &amp; LOG TELEMETRY</text>
@@ -1755,19 +1702,23 @@
               </tr>
               <tr>
                 <th>Operator calls <code>cancel()</code></th>
-                <td>Server sends <code>CancelBuild(build_id)</code> (non-refusable), immediately settles the local <code>RemoteAgentGenerator</code> to <code>CANCELLED</code>, releases the unused <code>payload_id</code> reservation, and ignores late updates/uploads for that <code>build_id</code>.</td>
+                <td>Server sends <code>CancelBuild(build_id)</code> (non-refusable), immediately settles the local <code>RemoteAgentGenerator</code> to <code>CANCELLED</code>, and ignores late updates/uploads for that <code>build_id</code>. This is done in the <code>finally</code> of <code>on_running()</code>, so it also happens if the <code>cancel()</code> call is itself cancelled.</td>
               </tr>
               <tr>
                 <th>Provider disconnects mid-build</th>
-                <td>Active <code>RemoteAgentGenerator</code> transitions to <code>ERRORED</code> (emitting <code>AGENT_GENERATOR_RUNTIME_ERRORED</code>), discards any in-flight upload spool, and releases the reservation. Already-committed payloads stay intact.</td>
+                <td>Active <code>RemoteAgentGenerator</code> transitions to <code>ERRORED</code> (emitting <code>AGENT_GENERATOR_RUNTIME_ERRORED</code>), and discards any in-flight upload spool. Already-committed payloads stay intact.</td>
               </tr>
               <tr>
-                <th>Mode B provider disconnects while idle</th>
-                <td><strong>Smart auto-remove:</strong> if 0 builds ever ran, remove from <code>AgentGeneratorsService</code> (<code>AGENT_GENERATOR_REMOVED</code>) and drop its hidden template. If ≥1 build ran, keep the generator marked offline so its <code>event_log</code> and step history remain readable; rebind/replace if the same <code>label</code> reconnects.</td>
+                <th>Provider disconnects while idle</th>
+                <td>Its templates are unregistered. Existing generators remain inspectable and fail <code>start()</code> with <code>AgentGeneratorStartError</code> until a provider registers a template with the same label.</td>
+              </tr>
+              <tr>
+                <th>Provider refuses a build, or does not answer</th>
+                <td><code>StartBuildAck</code> with <code>accepted=false</code>, or a timeout, fails <code>start()</code> with <code>AgentGeneratorStartError</code>. The generator can be started again.</td>
               </tr>
               <tr>
                 <th>Invalid <code>agent_type</code> or <code>supported_capabilities</code></th>
-                <td>Validated immediately on <code>RegisterTemplate</code> / <code>RegisterGenerator</code> against <code>AgentHandlersService</code>. Unknown handler or unknown capability name fails fast with <code>RegistrationResult(ok=false, error=...)</code>.</td>
+                <td>Validated immediately on <code>RegisterTemplate</code> against <code>AgentHandlersService</code>. Unknown handler or unknown capability name fails fast with <code>RegistrationResult(ok=false, error=...)</code>.</td>
               </tr>
               <tr>
                 <th>Unowned <code>build_id</code> / <code>payload_id</code> on upload</th>
@@ -1791,10 +1742,10 @@
         <ul>
           <li><code>session_id</code>, <code>provider_name</code>, <code>protocol_version</code>, <code>remote_address</code></li>
           <li><code>datetime_connected</code>, <code>datetime_last_heartbeat</code></li>
-          <li><code>registered_templates</code> (references to Mode A templates) and <code>registered_generators</code> (references to Mode B direct generators)</li>
+          <li><code>registered_templates</code></li>
         </ul>
 
-        <h3>Minimal Go Remote Provider (Mode B, Selective Core Opt-In)</h3>
+        <h3>Minimal Go Remote Provider (Selective Core Opt-In)</h3>
         <figure class="code-figure">
           <div class="code-header">
             <figcaption class="code-caption" id="go-dx-cap">Standalone Go provider targeting consortium_core with a 4-command subset (zero server Python)</figcaption>
@@ -1802,12 +1753,12 @@
           </div>
           <pre id="go-dx" role="region" aria-labelledby="go-dx-cap" tabindex="0"><code>stream, _ := controlClient.<span class="tk-fn">Connect</span>(ctx)
 
-<span class="tk-cm">// 1. Hello + Direct Generator registration opting into 4 commands of consortium_core</span>
+<span class="tk-cm">// 1. Hello + template registration opting into 4 commands of consortium_core</span>
 _ = stream.<span class="tk-fn">Send</span>(&amp;<span class="tk-ty">pb.ProviderEvent</span>{Payload: &amp;<span class="tk-ty">pb.ProviderEvent_Hello</span>{
     Hello: &amp;<span class="tk-ty">pb.ProviderHello</span>{ProviderName: <span class="tk-st">"win11-msvc-box"</span>, ProtocolVersion: <span class="tk-st">"1.0"</span>},
 }})
-_ = stream.<span class="tk-fn">Send</span>(&amp;<span class="tk-ty">pb.ProviderEvent</span>{Payload: &amp;<span class="tk-ty">pb.ProviderEvent_RegisterGenerator</span>{
-    RegisterGenerator: &amp;<span class="tk-ty">pb.RegisterGenerator</span>{
+_ = stream.<span class="tk-fn">Send</span>(&amp;<span class="tk-ty">pb.ProviderEvent</span>{Payload: &amp;<span class="tk-ty">pb.ProviderEvent_RegisterTemplate</span>{
+    RegisterTemplate: &amp;<span class="tk-ty">pb.RegisterTemplate</span>{
         RequestId: <span class="tk-st">"reg-1"</span>,
         Label:     <span class="tk-st">"acme.minimal_c_msvc"</span>,
         Name:      <span class="tk-st">"Minimal C Implant (MSVC x64)"</span>,
@@ -1842,7 +1793,7 @@ _ = stream.<span class="tk-fn">Send</span>(&amp;<span class="tk-ty">pb.ProviderE
         <h2><span class="sec-num">11</span>Staged Implementation Plan &amp; Deferred Work</h2>
         <ol>
           <li><strong>Stage 1 · Decouple <code>AgentHandler</code> &amp; String C2 Types:</strong> Retire <code>BaseListenerType</code>/<code>BaseAgentType</code>, add <code>BaseAgentHandler</code> + <code>handlers/consortium/core</code>, add <code>supported_capabilities</code> narrowing and payload <code>agent_type</code> persistence, migrate <code>eula_python</code>, <code>eula_golang</code>, <code>http</code>, API models, REPL, Harness, and tests. <em>Gate: both Eula agents pass end-to-end.</em></li>
-          <li><strong>Stage 2a · Authless gRPC Remote Generators:</strong> Verify <code>grpcio</code>/<code>protobuf</code> on Python 3.14; add <code>proto/</code> + stubs, <code>GrpcConfigModel</code> (with placeholder auth fields), <code>RemoteProvidersService</code>, <code>RemoteAgentTemplate</code>/<code>RemoteAgentGenerator</code> (Mode A + hidden-template Mode B with smart auto-remove), <code>StopBuild</code>/<code>CancelBuild</code>, spooled <code>UploadPayload</code>, <code>GET /api/remote-providers</code>, and end-to-end integration tests with a real external provider process.</li>
+          <li><strong>Stage 2a · Authless gRPC Remote Generators:</strong> Verify <code>grpcio</code>/<code>protobuf</code> on Python 3.14; add <code>proto/</code> + stubs, <code>GrpcConfigModel</code> (with placeholder auth fields), <code>RemoteProvidersService</code>, <code>RemoteAgentTemplate</code>/<code>RemoteAgentGenerator</code>, <code>StopBuild</code>/<code>CancelBuild</code>, spooled <code>UploadPayload</code>, <code>GET /api/remote-providers</code>, and end-to-end integration tests with a real external provider process.</li>
           <li><strong>Stage 2b · Transport &amp; Auth Hardening:</strong> Wire gRPC server TLS, mTLS client cert verification (<code>auth.mode="mtls"</code>), and bearer token interceptor (<code>auth.mode="token"</code>), plus non-loopback safety checks.</li>
         </ol>
 
