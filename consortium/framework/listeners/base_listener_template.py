@@ -227,8 +227,8 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
             ListenerTemplateValidatingFunctionError: If the template validating function
                 rejects the resolved options.
         """
-        if parameters is None:
-            parameters = {}
+        # Copied: the defaults are filled in below, and the caller may use its own again.
+        parameters = copy.deepcopy(parameters) if parameters is not None else {}
 
         # Check for missing required options before filling in defaults, so that
         # a required option with default_value=None is caught rather than silently

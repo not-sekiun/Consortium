@@ -1,5 +1,6 @@
 import pathlib
 import uuid
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -74,6 +75,10 @@ def _make_agent_template(
     agent_template.label = label
     agent_template.name = name
     agent_template.agent_type = MagicMock()
+    # As the real template does: the generator holds a copy with the defaults filled in.
+    agent_template.create_agent_generator.side_effect = lambda parameters: (
+        SimpleNamespace(parameters={"defaulted": True} | (parameters or {}))
+    )
     return agent_template
 
 
@@ -105,7 +110,7 @@ async def test_payload_create_get_and_delete_lifecycle_emits_events(
         "label": "test.label",
         "name": "Test Template",
     }
-    assert payload.data["build_parameters"] == {"foo": "bar"}
+    assert payload.data["build_parameters"] == {"defaulted": True, "foo": "bar"}
     assert payload.data["payload_data"] == {"baz": 1}
     assert len(events_service.events_of_type(EventType.PAYLOAD_CREATED)) == 1
     assert (
@@ -178,7 +183,7 @@ async def test_update_payload_with_agent_template_id_defaults_omitted_params_to_
         agent_template_id="ignored-by-mock",
     )
 
-    assert updated.data["build_parameters"] == {}
+    assert updated.data["build_parameters"] == {"defaulted": True}
     assert updated.data["payload_data"] == {}
     assert updated.data["agent_template"] == {
         "label": "test.label",

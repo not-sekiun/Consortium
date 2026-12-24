@@ -401,10 +401,12 @@ class AgentGeneratorsService:
                         agent_generator_str=str(agent_generator),
                         parameter_name=parameter_name,
                     )
+                option = agent_generator.creating_agent_template.options[parameter_name]
+                # Allow `None` for non-required options, as creation does.
+                if parameter_value is None and not option.required:
+                    continue
                 try:
-                    agent_generator.creating_agent_template.options[
-                        parameter_name
-                    ].validate_value(value=parameter_value)
+                    option.validate_value(value=parameter_value)
                 except OptionValueValidationError as exc:
                     raise InvalidAgentGeneratorParameterValueError(
                         agent_generator_str=str(agent_generator),
