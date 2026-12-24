@@ -12,6 +12,7 @@ from starlette.websockets import WebSocketClose
 from consortium.api.models.enums import State
 from consortium.framework._core.runnables import RunnableLifeCycle
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
+    ContentTooLargeError,
     InternalServerError,
     ServiceUnavailableError,
 )
@@ -27,6 +28,11 @@ if TYPE_CHECKING:
 _rest_api_logger = logger.bind(
     logger_name="REST API", logger_type=LoggerType.REST_API_LOGGER
 )
+
+# The longest password allowed takes about 12 KiB when percent-encoded.
+_MAX_LOGIN_BODY_BYTES = 64 * 1024
+# Requests carry settings and arguments. Files are uploaded as assets.
+_MAX_BODY_BYTES = 1024 * 1024
 
 
 # This middleware checks if the server is in the process of shutting down and if so
@@ -77,6 +83,26 @@ async def check_if_request_is_authenticated(request: Request, call_next) -> Resp
         if user is None:
             return Response(status_code=401)
         return await call_next(request)
+
+
+# This middleware refuses a request with a body larger than the API has a use for. FastAPI
+# reads the whole body before it checks the rate limit of a login or the permissions of a
+# user, so nothing later can. Uvicorn holds a body to its declared `Content-Length`, and a
+# chunked one declares no size.
+async def check_request_body_size(request: Request, call_next) -> Response:
+    # Uploads can be any size: they are written to disk as they are read.
+    if request.method == "POST" and request.url.path == "/api/assets/upload":
+        return await call_next(request)
+    is_login = request.url.path == "/api/login"
+    if "transfer-encoding" not in request.headers and int(
+        request.headers.get("content-length", 0)
+    ) <= (_MAX_LOGIN_BODY_BYTES if is_login else _MAX_BODY_BYTES):
+        return await call_next(request)
+    if is_login:
+        # Empty, like any other failed login.
+        return Response(status_code=401)
+    error = ContentTooLargeError()
+    return JSONResponse(status_code=error.status_code, content=error.to_json())
 
 
 # Sends every request for an extension's endpoint, HTTP or websocket, to the app of the

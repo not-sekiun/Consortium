@@ -86,6 +86,22 @@ class ConflictError(HTTPError):
         )
 
 
+class ContentTooLargeError(HTTPError):
+    status_code = 413
+    code = "CONTENT_TOO_LARGE_ERROR"
+
+    def __init__(
+        self,
+        message: str = "The request body is too large, or was sent without a "
+        "`Content-Length`.",
+        detail: dict[str, JsonValue] | None = None,
+    ) -> None:
+        super().__init__(
+            message=message,
+            detail=detail,
+        )
+
+
 class UnsupportedMediaTypeError(HTTPError):
     status_code = 415
     code = "UNSUPPORTED_MEDIA_TYPE_ERROR"
