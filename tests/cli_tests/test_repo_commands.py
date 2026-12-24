@@ -189,7 +189,7 @@ def test_list_summary_filters_and_no_checksums(
 def test_database_error_is_reported_as_operation_error(
     environment, capsys, monkeypatch
 ):
-    async def fail_load(self, reconcile=True):
+    async def fail_load(self):
         raise RepositoryDatabaseError(
             operation="read the assets repository metadata",
             underlying_error="database read failed",
@@ -357,7 +357,7 @@ def test_safe_export_name(seeded, environment, tmp_path, capsys, name, expected)
         async with environment.make_context() as context:
             services = await context.open_database()
             service = services.assets_repository_service
-            await service.load_repository_metadata(reconcile=False)
+            await service.load_repository_metadata()
             await service.update_resource_by_resource_id(resource_id=FILE_ID, name=name)
 
     asyncio.run(_rename())
@@ -682,7 +682,6 @@ def test_service_builder_and_engine_disposal(
     ) as load:
         invoke(capsys=capsys, arguments=arguments, expected=expected)
     assert load.call_count >= 1
-    assert all(call.kwargs == {"reconcile": False} for call in load.call_args_list)
     assert len(built_services) == 1
     assert not built_services[0].database_service.is_started
     assert environment.contexts[-1].get_server_services.called
@@ -707,7 +706,7 @@ def test_untracked_link_validation(seeded, environment, tmp_path):
         async with environment.make_context() as context:
             services = await context.open_database()
             service = services.assets_repository_service
-            await service.load_repository_metadata(reconcile=False)
+            await service.load_repository_metadata()
             for name, _target in links:
                 with pytest.raises(CLIUsageError):
                     repositories.resolve_untracked_path(
@@ -745,7 +744,7 @@ def test_untracked_junction_validation(seeded, environment, tmp_path, capsys):
         async with environment.make_context() as context:
             services = await context.open_database()
             service = services.assets_repository_service
-            await service.load_repository_metadata(reconcile=False)
+            await service.load_repository_metadata()
             for path in (
                 "escape",
                 "escape/keep.txt",
@@ -801,7 +800,8 @@ def test_nested_junctions_are_validated_before_inspection(seeded, capsys, target
         expected=0 if target == "valid" else 2,
     )
     if target == "valid":
-        assert result["size"] == 6 and result["md5_checksum"]
+        # What a link points to is not part of the directory.
+        assert result["size"] == 0 and result["md5_checksum"]
 
 
 def test_repo_open_failure_cleans_up_temp_dir(seeded, tmp_path, monkeypatch, capsys):

@@ -245,8 +245,10 @@ async def upload_asset(
                 description=description,
                 user_account_id=uploading_user.user_account_id,
             )
-    except obj_excs.InvalidRepositoryDirectoryArchiveFileFormatError:
-        raise api_excs.InvalidRepositoryDirectoryArchiveFileFormatError() from None
+    except obj_excs.InvalidRepositoryDirectoryArchiveFileFormatError as exc:
+        raise api_excs.InvalidRepositoryDirectoryArchiveFileFormatError.from_consortium_exception(
+            consortium_exception=exc,
+        ) from None
     except svc_excs.RepositoryDatabaseError:
         raise InternalServerError() from None
 

@@ -1,16 +1,23 @@
 import functools
 import hashlib
+import io
+import lzma
+import ntpath
 import os
 import pathlib
 import shutil
+import tarfile
 import tempfile
 import uuid
+import zipfile
+import zlib
 from collections import deque
 from collections.abc import Generator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import BinaryIO, Literal, Self, TextIO
 
+from loguru import logger
 from pydantic import JsonValue
 
 from consortium.framework._core.utils import utc_now
@@ -22,11 +29,14 @@ from consortium.server.exceptions.object_exceptions.repository_object_exceptions
     RepositoryFileDoesNotExistError,
     RepositoryResourceFileSystemError,
 )
+from consortium.server.models.logging_models import LoggerType
 from consortium.server.utils.filesystem_utils import (
     rmtree_clearing_readonly,
     unlink_clearing_readonly,
     wrap_filesystem_errors,
 )
+
+_logger = logger.bind(logger_name="Repository", logger_type=LoggerType.SERVICE_LOGGER)
 
 
 @dataclass(frozen=True)
@@ -46,6 +56,7 @@ class RepositoryResourceRecord:
 
 
 _DEFAULT_CHUNK_SIZE = 64000  # 64 KB, mimics shutil.copyfileobj default chunk size
+_MAX_NAMES_IN_ERROR = 10
 
 
 # The errors that mean "this resource is not on disk". Checking existence and then
@@ -93,11 +104,84 @@ def _stat_or_none(path: pathlib.Path, operation: str) -> os.stat_result | None:
         raise _filesystem_error(operation=operation, path=path, exc=exc) from exc
 
 
-def _archive_extraction_filter(archive_file_format: str) -> dict[str, str]:
-    # Pin tar extraction to the 'data' filter instead of inheriting the interpreter
-    # default, which is version dependent. `zipfile` sanitizes member paths itself and
-    # its unpacker takes no filter argument.
-    return {} if archive_file_format == "zip" else {"filter": "data"}
+# A link in a directory is never followed: it can lead back to a directory that contains it.
+# Its size is not counted, and its checksum is that of the path it points to.
+def _is_link(entry: os.DirEntry) -> bool:
+    return entry.is_symlink() or entry.is_junction()
+
+
+# What Python raises for an archive that is damaged, encrypted or of another format, or
+# that has a member outside the archive.
+_ARCHIVE_ERRORS = (
+    EOFError,
+    RuntimeError,
+    ValueError,
+    lzma.LZMAError,
+    tarfile.TarError,
+    zipfile.BadZipFile,
+    zlib.error,
+)
+
+
+def _unpack_archive(
+    archive: pathlib.Path, archive_file_format: str | None, directory: pathlib.Path
+) -> None:
+    try:
+        if os.name == "nt":
+            _check_windows_can_store_members(
+                archive=archive, archive_file_format=archive_file_format
+            )
+        shutil.unpack_archive(
+            filename=archive,
+            extract_dir=directory,
+            format=archive_file_format,
+            # Pinned instead of inheriting the interpreter's default, which depends on
+            # its version. The unpacker for zip archives takes no filter.
+            **({} if archive_file_format == "zip" else {"filter": "data"}),
+        )
+    except (OSError, *_ARCHIVE_ERRORS) as exc:
+        # An `OSError` about the content of an archive has no error number.
+        if isinstance(exc, OSError) and exc.errno is not None:
+            raise
+        raise InvalidRepositoryDirectoryArchiveFileFormatError(
+            reason=(
+                f"It is not a valid archive in the format '{archive_file_format}', is "
+                f"encrypted, or has members that would be unpacked outside of the "
+                f"directory."
+            )
+        ) from None
+
+
+# Windows cannot store some names that other systems can. Unpacking would leave those
+# members out, or overwrite one with another, without an error.
+def _check_windows_can_store_members(
+    archive: pathlib.Path, archive_file_format: str | None
+) -> None:
+    if archive_file_format == "zip":
+        with zipfile.ZipFile(archive) as zip_file:
+            members = zip_file.namelist()
+    else:
+        with tarfile.open(archive) as tar_file:
+            members = tar_file.getnames()
+
+    first_spellings: dict[str, str] = {}
+    refused = [
+        member
+        for member in members
+        # `./` keeps a name such as `a:b` from being read as a path on drive `a:`.
+        if ntpath.isreserved(f"./{member}")
+        or first_spellings.setdefault(ntpath.normcase(member), member) != member
+    ]
+    if refused:
+        names = ", ".join(repr(member) for member in refused[:_MAX_NAMES_IN_ERROR])
+        if len(refused) > _MAX_NAMES_IN_ERROR:
+            names += f" and {len(refused) - _MAX_NAMES_IN_ERROR} more"
+        raise InvalidRepositoryDirectoryArchiveFileFormatError(
+            reason=(
+                f"The server runs on Windows, which cannot store these names, or not "
+                f"next to a name that differs only in case: {names}."
+            )
+        )
 
 
 class RepositoryFile:
@@ -256,6 +340,8 @@ class RepositoryFile:
                 f"{type(content).__name__}"
             )
 
+        # Text is stored as given: without `newline=""`, Windows would write every line
+        # ending as `\r\n`, which breaks a shell script, for example.
         with _wrap_filesystem_errors(operation="create the file", path=path):
             path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -266,7 +352,8 @@ class RepositoryFile:
                 is_binary = isinstance(first_chunk, bytes)
                 mode = "wb" if is_binary else "w"
                 enc = None if is_binary else encoding
-                with path.open(mode=mode, encoding=enc) as file:
+                newline = None if is_binary else ""
+                with path.open(mode=mode, encoding=enc, newline=newline) as file:
                     if first_chunk:
                         file.write(first_chunk)
                     while chunk := content.read(_DEFAULT_CHUNK_SIZE):
@@ -277,7 +364,7 @@ class RepositoryFile:
             else:
                 # `content` is a `str`, the only remaining option the check above lets
                 # through.
-                with path.open(mode="w", encoding=encoding) as file:
+                with path.open(mode="w", encoding=encoding, newline="") as file:
                     file.write(content)
 
         return cls(path=path, name=name, description=description, data=data)
@@ -311,6 +398,9 @@ class RepositoryFile:
             operation="copy the file" if copy else "move the file",
             path=source_path,
         ):
+            # Moving takes either kind.
+            if source_path.is_dir():
+                raise IsADirectoryError("The path is a directory.")
             if copy:
                 shutil.copy2(str(source_path), path)
             else:
@@ -339,6 +429,7 @@ class RepositoryFile:
 
         mode = "rb" if binary else "r"
         encoding = None if binary else encoding
+        newline = None if binary else ""
 
         if chunk_size is not None:
             # Rebind `chunk_size` to `size` so type checker won't complain about it
@@ -352,7 +443,9 @@ class RepositoryFile:
                 # every subsequent read unguarded.
                 with _wrap_filesystem_errors(operation="read the file", path=self.path):
                     try:
-                        with self.path.open(mode=mode, encoding=encoding) as file:
+                        with self.path.open(
+                            mode=mode, encoding=encoding, newline=newline
+                        ) as file:
                             while chunk := file.read(size):
                                 yield chunk
                     except _RESOURCE_MISSING_ERRORS:
@@ -364,7 +457,9 @@ class RepositoryFile:
         else:
             with _wrap_filesystem_errors(operation="read the file", path=self.path):
                 try:
-                    with self.path.open(mode=mode, encoding=encoding) as file:
+                    with self.path.open(
+                        mode=mode, encoding=encoding, newline=newline
+                    ) as file:
                         return file.read()
                 except _RESOURCE_MISSING_ERRORS:
                     raise RepositoryFileDoesNotExistError(
@@ -383,9 +478,10 @@ class RepositoryFile:
         else:
             mode = "a" if append else "w"
         encoding = None if isinstance(data, bytes) else encoding
+        newline = None if binary else ""
 
         with _wrap_filesystem_errors(operation="write to the file", path=self.path):
-            with self.path.open(mode=mode, encoding=encoding) as file:
+            with self.path.open(mode=mode, encoding=encoding, newline=newline) as file:
                 return file.write(data)
 
     def delete(self):
@@ -499,7 +595,7 @@ class RepositoryDirectory:
                 results.append((current[prefix_len:], None, False))
 
             for entry in entries:
-                if entry.is_dir():
+                if entry.is_dir() and not _is_link(entry):
                     stack.append(entry.path)
                 else:
                     results.append((entry.path[prefix_len:], entry, True))
@@ -522,20 +618,18 @@ class RepositoryDirectory:
                 current = stack.pop()
                 with os.scandir(current) as it:
                     for entry in it:
+                        if _is_link(entry):
+                            continue
                         if entry.is_dir():
                             stack.append(entry.path)
                         else:
                             total += entry.stat().st_size
-        except _RESOURCE_MISSING_ERRORS:
-            # Either the directory itself is not on disk, or part of the tree was
-            # removed while it was being walked. A total that counts only the entries
-            # that happened to be visited before the removal would be a number nobody
-            # can act on, so both report as `None`.
+        except OSError:
+            # The directory is not on disk, part of it was removed while it was being
+            # walked, or part of it cannot be read. A total of the entries visited before
+            # that would be a number nobody can act on. Not an error, because listing and
+            # deleting resources read the size, and one directory must not stop those.
             return None
-        except OSError as exc:
-            raise _filesystem_error(
-                operation="read the size of the directory", path=self.path, exc=exc
-            ) from exc
         return total
 
     @property
@@ -572,6 +666,11 @@ class RepositoryDirectory:
 
             if is_file:
                 try:
+                    if _is_link(entry):
+                        overall_hash.update(rel_path.encode())
+                        overall_hash.update(os.fsencode(os.readlink(entry.path)))
+                        continue
+
                     stat_result = entry.stat()
                     size, mtime = stat_result.st_size, stat_result.st_mtime
 
@@ -695,48 +794,22 @@ class RepositoryDirectory:
                     dst=path,
                     dirs_exist_ok=True,
                 )
-        elif hasattr(content, "read"):
-            # The archive format check stays innermost so that an unreadable or
-            # mismatched archive keeps reporting as an invalid archive format rather
-            # than being swallowed by the surrounding filesystem error wrapping
-            # (`shutil.ReadError` is itself an `OSError` subclass).
-            with _wrap_filesystem_errors(
-                operation="unpack the archive into the directory", path=path
+        elif content is not None:
+            stream = io.BytesIO(content) if isinstance(content, bytes) else content
+            with (
+                _wrap_filesystem_errors(
+                    operation="unpack the archive into the directory", path=path
+                ),
+                tempfile.TemporaryDirectory() as temp_dir_path,
             ):
-                try:
-                    with tempfile.TemporaryDirectory() as temp_dir_path:
-                        temp_file = pathlib.Path(temp_dir_path) / "archive"
-                        with temp_file.open("wb") as file:
-                            while chunk := content.read(_DEFAULT_CHUNK_SIZE):
-                                file.write(chunk)
-                        shutil.unpack_archive(
-                            filename=temp_file,
-                            extract_dir=path,
-                            format=archive_file_format,
-                            **_archive_extraction_filter(archive_file_format),
-                        )
-                except shutil.ReadError, ValueError:
-                    raise InvalidRepositoryDirectoryArchiveFileFormatError(
-                        archive_file_format=archive_file_format
-                    ) from None
-        elif isinstance(content, bytes):
-            with _wrap_filesystem_errors(
-                operation="unpack the archive into the directory", path=path
-            ):
-                try:
-                    with tempfile.TemporaryDirectory() as temp_dir_path:
-                        temp_file = pathlib.Path(temp_dir_path) / "archive"
-                        temp_file.write_bytes(content)
-                        shutil.unpack_archive(
-                            filename=temp_file,
-                            extract_dir=path,
-                            format=archive_file_format,
-                            **_archive_extraction_filter(archive_file_format),
-                        )
-                except shutil.ReadError, ValueError:
-                    raise InvalidRepositoryDirectoryArchiveFileFormatError(
-                        archive_file_format=archive_file_format
-                    ) from None
+                archive = pathlib.Path(temp_dir_path) / "archive"
+                with archive.open("wb") as file:
+                    shutil.copyfileobj(stream, file)
+                _unpack_archive(
+                    archive=archive,
+                    archive_file_format=archive_file_format,
+                    directory=path,
+                )
         # `content` is `None`, the only remaining option the check above lets through:
         # the directory made at the top of this method is the whole result.
 
@@ -770,6 +843,9 @@ class RepositoryDirectory:
             operation="copy the directory" if copy else "move the directory",
             path=source_path,
         ):
+            # Moving takes either kind.
+            if source_path.is_file():
+                raise NotADirectoryError("The path is a file.")
             if copy:
                 shutil.copytree(str(source_path), path)
             else:
@@ -783,15 +859,31 @@ class RepositoryDirectory:
         )
 
     def delete(self) -> None:
-        # Reported from the removal itself rather than from a preceding existence check,
-        # for the same reason as `RepositoryFile.delete`.
+        # Renamed first, which either takes the whole directory away or fails and changes
+        # nothing. Removing it in place could stop half way, at a file in use, and leave
+        # a resource that looks intact but has lost files.
+        #
+        # A missing directory is reported from the rename itself rather than from a
+        # preceding existence check, for the same reason as `RepositoryFile.delete`.
+        removed_path = self.path.with_name(f"{self.path.name}.deleting")
         with _wrap_filesystem_errors(operation="delete the directory", path=self.path):
             try:
-                rmtree_clearing_readonly(path=self.path)
+                self.path.rename(removed_path)
             except _RESOURCE_MISSING_ERRORS:
                 raise RepositoryDirectoryDoesNotExistError(
                     repository_directory_str=str(self),
                 ) from None
+        try:
+            rmtree_clearing_readonly(path=removed_path)
+        except OSError as exc:
+            _logger.warning(
+                "Deleted directory {}, but some of its files could not be removed from "
+                "'{}'. {}: {}",
+                self,
+                removed_path,
+                type(exc).__name__,
+                exc,
+            )
 
     def to_json(
         self, include_checksum: bool = False, force_checksum_refresh: bool = False

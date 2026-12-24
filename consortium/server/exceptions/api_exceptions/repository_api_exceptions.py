@@ -60,19 +60,7 @@ class RepositoryDirectoryArchiveFileFormatNotSpecifiedError(UnsupportedMediaType
         )
 
 
-class InvalidRepositoryDirectoryArchiveFileFormatError(UnsupportedMediaTypeError):
-    code = "INVALID_REPOSITORY_DIRECTORY_ARCHIVE_FILE_FORMAT_ERROR"
-
-    def __init__(
-        self,
-    ) -> None:
-        super().__init__(
-            message=(
-                "Failed to unpack uploaded repository directory archive file. The "
-                "provided repository directory archive file is not valid. Check that "
-                "the archive file is not corrupted or invalidly formatted."
-            ),
-        )
+class InvalidRepositoryDirectoryArchiveFileFormatError(UnsupportedMediaTypeError): ...
 
 
 class RepositoryDirectoryFileNotArchiveFileError(UnsupportedMediaTypeError):
