@@ -22,6 +22,10 @@ Commands take an extension's path relative to `consortium/extensions/`, such as
 `plugins/example` or `listeners/consortium/http`, or its short name when that is
 unambiguous. An ambiguous short name lists the matches and exits with code `2`.
 
+`show`, `enable`, `disable` and `uninstall` also take the path or short name of a
+[bundle](#extension-bundles), such as `bundles/acme_status`, which stands for all of its
+extensions.
+
 Types are written `plugin`, `event-hook`, `listener`, `agent` and `agent-handler`.
 
 ## How extensions are discovered
@@ -35,7 +39,7 @@ hidden directories, `__pycache__` and symlinks are skipped. The extension's type
 `list` and `show` report a manifest with no `"type"`, or an unknown one, as **invalid** and
 say why.
 
-The folders (`plugins/`, `event_hooks/`, `listeners/`, `agents/`, `handlers/`) are a
+The folders (`plugins/`, `event_hooks/`, `listeners/`, `agents/`, `handlers/`, `bundles/`) are a
 convention that `create` and `install` follow by default. They are never enforced: an
 extension in another folder works, and a type that differs from the folder it is in is not
 an error.
@@ -133,7 +137,8 @@ uv run consortium.py extension install --interactive
 ```
 
 `install` copies existing extension projects into the extensions tree. An extension project
-is any directory containing a `manifest.json`.
+is any directory containing a `manifest.json`. A source can also hold
+[bundles](#extension-bundles), each of which is installed as a single project.
 
 | Option           | Description                                                                                                         |
 |------------------|---------------------------------------------------------------------------------------------------------------------|
@@ -164,11 +169,91 @@ destination is outside the type's usual folder.
 - Each project is staged outside extension discovery and moved into place only once it is
   complete. Temporary clones and extracts are always cleaned up.
 
+## Extension bundles
+
+A bundle ships several extensions that belong together, such as a plugin and an event hook
+that depends on it, as one folder with a `bundle.json` at its root:
+
+```text
+acme_status/
+├── bundle.json
+├── README.md
+├── status_hook/
+│   ├── manifest.json
+│   └── event_hook.py
+└── status_plugin/
+    ├── manifest.json
+    ├── plugin.py
+    └── shared.py
+```
+
+```json
+{
+    "name": "acme_status",
+    "description": "Tracks agent status and reports changes."
+}
+```
+
+| Field         | Description                                                                     |
+|---------------|---------------------------------------------------------------------------------|
+| `name`        | Required. The folder the bundle is installed in. Must be a Python package name. |
+| `description` | Optional. Shown by `extension show <bundle>`.                                   |
+
+Every extension inside the folder is part of the bundle, so `bundle.json` does not list them.
+Each one stays a complete extension with its own manifest, version and settings.
+
+`install` needs no extra options for a bundle, whether the source is a local folder, a Git
+repository or an archive:
+
+```shell
+uv run consortium.py extension install ./acme_status
+uv run consortium.py extension install https://github.com/acme/status.git --ref v1.0
+uv run consortium.py extension install https://github.com/acme/status/archive/refs/heads/main.zip
+```
+
+The whole folder goes to `consortium/extensions/bundles/<name>/` in one step, so either all
+of it is installed or none of it is. `--name` and `--destination` apply to the bundle's folder.
+A bundle is refused if any of its extensions is invalid (unless you pass `--allow-invalid`), if
+a folder on the way to an extension is not a Python package name, if it contains another
+bundle, or if `bundle.json` is next to a `manifest.json`.
+
+A bundle does not declare dependencies. If one of its extensions needs another, list it in
+[`extension_dependencies`](../framework-api/framework-api-overview.md#extension-dependencies-on-other-extensions)
+as usual: that is what makes the server load them in the right order. Because the folder is
+kept whole, extensions of a bundle can also import helpers and constants from each other:
+
+```python
+from ..status_plugin.shared import PLUGIN_LABEL, format_status
+```
+
+Do not share state this way. The server imports each extension afresh, so two extensions can
+end up with separate copies of the same module, with separate variables and classes. Keep the
+state on the plugin, and get the running plugin from the services:
+
+```python
+plugin = self.services.plugins_service.get_plugin_by_label(PLUGIN_LABEL)
+```
+
 ## Uninstalling an extension
 
 ```shell
 uv run consortium.py extension uninstall <extension> [<extension> ...] [--yes] [--dry-run] [--json]
 ```
+
+`uninstall` removes exactly what you name. For a [bundle](#extension-bundles):
+
+| Command                                        | Removes                                               |
+|------------------------------------------------|-------------------------------------------------------|
+| `uninstall bundles/acme_status`                | The whole bundle.                                     |
+| `uninstall bundles/acme_status/status_hook`    | That extension only. The rest of the bundle stays.    |
+| `uninstall` with every extension of the bundle | The whole bundle, as nothing would be left in it.     |
+
+A bundle that has another bundle in its folder is not removed until you uninstall or move the
+inner one.
+
+The command does not check whether another extension needs what you remove. At its next start,
+the server skips an extension whose dependency is missing, or that imports from one that is
+gone, and logs the reason.
 
 `uninstall` permanently deletes each extension's whole directory, including invalid ones. It
 asks for confirmation first, defaulting to **No**. Pass `--yes` to skip the prompt (or

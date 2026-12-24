@@ -39,6 +39,7 @@ def render_extensions():
                 valid=True,
                 enabled=True,
                 error=None,
+                bundle=None,
             ),
             SimpleNamespace(
                 identifier="other/example",
@@ -46,6 +47,7 @@ def render_extensions():
                 valid=False,
                 enabled=False,
                 error="Bad [type]",
+                bundle=None,
             ),
         ],
     )

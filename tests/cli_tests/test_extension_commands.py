@@ -1145,6 +1145,310 @@ def test_failed_clone_is_cleaned_up(
     assert not extension_root.exists()
 
 
+# --- Bundles ---
+
+
+def bundle(directory, name="acme_status", extensions=("status_hook", "status_plugin")):
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "bundle.json").write_text(
+        json.dumps({"name": name, "description": "Status tools"}), encoding="utf-8"
+    )
+    for extension in extensions:
+        project(
+            directory=directory / extension,
+            kind="event-hook" if extension.endswith("hook") else "plugin",
+        )
+    return directory
+
+
+def identifiers(result) -> list[str]:
+    return [item["identifier"] for item in result["result"]["successes"]]
+
+
+def test_a_bundle_installs_whole_under_its_own_name(extension_root, tmp_path, capsys):
+    source = bundle(directory=tmp_path / "checkout-main")
+    (source / "README.md").write_text("Status tools", encoding="utf-8")
+    code, result = invoke(
+        capsys=capsys, arguments=["install", str(source), "--dry-run"]
+    )
+    assert code == 0 and not extension_root.exists()
+
+    code, result = invoke(capsys=capsys, arguments=["install", str(source)])
+    assert code == 0
+    assert identifiers(result) == [
+        "bundles/acme_status",
+        "bundles/acme_status/status_hook",
+        "bundles/acme_status/status_plugin",
+    ]
+    installed = extension_root / "bundles" / "acme_status"
+    assert (installed / "bundle.json").exists() and (installed / "README.md").exists()
+
+    code, result = invoke(capsys=capsys, arguments=["list"])
+    assert [(item["identifier"], item["bundle"]) for item in result["result"]] == [
+        ("bundles/acme_status/status_hook", "bundles/acme_status"),
+        ("bundles/acme_status/status_plugin", "bundles/acme_status"),
+    ]
+    code, result = invoke(capsys=capsys, arguments=["show", "acme_status"])
+    assert code == 0 and result["result"]["description"] == "Status tools"
+    assert len(result["result"]["extensions"]) == 2
+
+    # Installing never overwrites, for a bundle as for an extension.
+    code, _result = invoke(capsys=capsys, arguments=["install", str(source)])
+    assert code == 1
+
+
+def test_text_output_names_the_bundle(extension_root, capsys):
+    bundle(directory=extension_root / "bundles" / "acme_status")
+    assert run(argv=["extension", "list"]) == 0
+    assert "bundle: bundles/acme_status" in capsys.readouterr().out
+    assert run(argv=["extension", "show", "acme_status"]) == 0
+    output = capsys.readouterr().out
+    assert "Status tools" in output and "bundles/acme_status/status_hook" in output
+    assert run(argv=["extension", "show", "status_hook"]) == 0
+    assert "Bundle: bundles/acme_status" in capsys.readouterr().out
+    # A bundle has no class to load.
+    assert run(argv=["extension", "show", "acme_status", "--load"]) == 2
+
+
+def test_a_source_can_mix_bundles_and_extensions(extension_root, tmp_path, capsys):
+    source = tmp_path / "source"
+    bundle(directory=source / "status")
+    project(directory=source / "alone")
+    code, result = invoke(capsys=capsys, arguments=["install", str(source)])
+    assert code == 2 and not extension_root.exists()
+
+    code, result = invoke(
+        capsys=capsys,
+        arguments=["install", str(source), "--select", "status", "--name", "renamed"],
+    )
+    assert code == 0 and identifiers(result)[0] == "bundles/renamed"
+    code, result = invoke(capsys=capsys, arguments=["install", str(source), "--all"])
+    assert code == 0
+    assert (extension_root / "plugins" / "alone" / "manifest.json").exists()
+    assert (extension_root / "bundles" / "acme_status" / "bundle.json").exists()
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "https://example.test/status.git",
+        "git@example.test:status",
+        "https://example.test/archive/main.zip",
+    ],
+)
+def test_a_bundle_installs_from_a_remote_source(
+    extension_root, acquisition_directory, capsys, remote, source
+):
+    remote.clone = lambda directory: bundle(directory=directory)
+    # Hosting services put the repository in a folder named after it and the branch.
+    remote.archive = zip_archive(
+        {
+            "status-main/bundle.json": json.dumps({"name": "acme_status"}),
+            "status-main/status_hook/manifest.json": json.dumps(
+                {**PLUGIN_MANIFEST, "type": "event-hook"}
+            ),
+            "status-main/status_plugin/manifest.json": json.dumps(PLUGIN_MANIFEST),
+        }
+    )
+    code, result = invoke(capsys=capsys, arguments=["install", source])
+    assert code == 0
+    assert identifiers(result) == [
+        "bundles/acme_status",
+        "bundles/acme_status/status_hook",
+        "bundles/acme_status/status_plugin",
+    ]
+    assert (extension_root / "bundles" / "acme_status" / "bundle.json").exists()
+    assert not list(acquisition_directory.iterdir())
+
+
+def _break_manifest(source):
+    (source / "status_hook" / "manifest.json").write_text("{", encoding="utf-8")
+
+
+def _break_bundle_file(source):
+    (source / "bundle.json").write_text('{"name": 1}', encoding="utf-8")
+
+
+def _unusable_name(source):
+    bundle(directory=source, name="../escape")
+
+
+def _unusable_folder(source):
+    project(directory=source / "not-a-package")
+
+
+def _manifest_beside_bundle_file(source):
+    project(directory=source)
+
+
+def _nested_bundle(source):
+    bundle(directory=source / "inner", name="inner")
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        _break_manifest,
+        _break_bundle_file,
+        _unusable_name,
+        _unusable_folder,
+        _manifest_beside_bundle_file,
+        _nested_bundle,
+    ],
+)
+def test_a_bundle_that_is_not_sound_is_not_installed_at_all(
+    extension_root, tmp_path, capsys, spoil
+):
+    source = bundle(directory=tmp_path / "source")
+    spoil(source)
+    code, result = invoke(
+        capsys=capsys, arguments=["install", str(source), "--select", "."]
+    )
+    assert code in (1, 2) and result["errors"]
+    assert not extension_root.exists()
+
+
+@pytest.mark.parametrize("selection", [[], ["--select", "inner"], ["--all"]])
+def test_a_nested_bundle_cannot_be_installed_on_its_own(
+    extension_root, tmp_path, capsys, selection
+):
+    # The outer bundle has no extension of its own, so only the inner one holds any.
+    source = bundle(directory=tmp_path / "source", extensions=())
+    bundle(directory=source / "inner", name="inner")
+    code, result = invoke(capsys=capsys, arguments=["install", str(source), *selection])
+    assert code in (1, 2) and result["errors"]
+    assert not extension_root.exists()
+
+
+def test_a_bundle_cannot_be_installed_inside_another(extension_root, tmp_path, capsys):
+    installed = bundle(directory=extension_root / "bundles" / "outer")
+    source = bundle(directory=tmp_path / "source")
+    code, _result = invoke(
+        capsys=capsys,
+        arguments=["install", str(source), "--destination", "bundles/outer/inner"],
+    )
+    assert code == 2 and not (installed / "inner").exists()
+
+
+def test_a_bundle_copy_that_fails_leaves_nothing_behind(
+    extension_root, tmp_path, capsys, monkeypatch
+):
+    source = bundle(directory=tmp_path / "source")
+    original = shutil.copytree
+
+    # A copy that fails partway, as a full disk would. `copytree` calls itself for each
+    # folder, so the first extension of the bundle is copied and the second is not.
+    def copy(src, dst, *args, **kwargs):
+        if pathlib.Path(src).name == "status_plugin":
+            raise OSError("copy failed")
+        return original(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "copytree", copy)
+    code, result = invoke(capsys=capsys, arguments=["install", str(source)])
+    assert code == 1 and identifiers(result) == []
+    assert not any(path.is_file() for path in extension_root.rglob("*"))
+
+
+def test_enable_and_disable_accept_a_bundle(extension_root, capsys):
+    installed = bundle(directory=extension_root / "bundles" / "acme_status")
+    other = project(directory=extension_root / "plugins" / "other")
+    code, result = invoke(
+        capsys=capsys, arguments=["disable", "acme_status", "status_hook"]
+    )
+    assert code == 0 and len(identifiers(result)) == 2
+    assert not manifest(directory=installed / "status_hook")["enabled"]
+    assert not manifest(directory=installed / "status_plugin")["enabled"]
+    assert manifest(directory=other)["enabled"]
+
+
+@pytest.mark.parametrize(
+    ("selectors", "removed", "kept"),
+    [
+        (["acme_status"], ["acme_status"], ["other"]),
+        (["acme_status", "status_hook"], ["acme_status"], ["other"]),
+        (["status_hook"], ["acme_status/status_hook"], ["acme_status/status_plugin"]),
+        # Nothing would be left in the bundle, so it goes too.
+        (["status_hook", "status_plugin"], ["acme_status"], ["other"]),
+    ],
+)
+def test_uninstall_removes_what_is_named(
+    extension_root, capsys, selectors, removed, kept
+):
+    bundles = extension_root / "bundles"
+    bundle(directory=bundles / "acme_status")
+    project(directory=bundles / "other")
+    code, planned = invoke(
+        capsys=capsys, arguments=["uninstall", *selectors, "--dry-run"]
+    )
+    assert code == 0 and all((bundles / path).exists() for path in removed + kept)
+    code, result = invoke(capsys=capsys, arguments=["uninstall", *selectors, "--yes"])
+    assert code == 0 and result["result"] == planned["result"]
+    assert identifiers(result)[0] == f"bundles/{removed[0]}"
+    assert not any((bundles / path).exists() for path in removed)
+    assert all((bundles / path).exists() for path in kept)
+
+
+def test_uninstall_confirmation_says_what_happens_to_the_bundle(
+    extension_root, capsys, monkeypatch
+):
+    installed = bundle(directory=extension_root / "bundles" / "acme_status")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    confirmation = Mock(return_value=False)
+    monkeypatch.setattr(widgets, "confirm", confirmation)
+
+    code, _result = invoke(capsys=capsys, arguments=["uninstall", "acme_status"])
+    message = confirmation.call_args.kwargs["message"]
+    assert code == 130 and "status_hook" in message and "status_plugin" in message
+    code, _result = invoke(capsys=capsys, arguments=["uninstall", "status_hook"])
+    message = confirmation.call_args.kwargs["message"]
+    assert code == 130 and "bundles/acme_status stays" in message
+    assert (installed / "status_hook").exists()
+
+
+def test_uninstall_never_takes_a_nested_bundle_along(extension_root, capsys):
+    outer = bundle(directory=extension_root / "bundles" / "outer", extensions=("a",))
+    inner = bundle(directory=outer / "inner", extensions=("b",))
+    code, _result = invoke(capsys=capsys, arguments=["uninstall", "outer", "--yes"])
+    assert code == 2 and (outer / "a").exists() and (inner / "b").exists()
+
+    # `a` is the last extension of the outer bundle, but its folder is still in use.
+    code, result = invoke(capsys=capsys, arguments=["uninstall", "a", "--yes"])
+    assert code == 0 and identifiers(result) == ["bundles/outer/a"]
+    assert not (outer / "a").exists() and (inner / "b").exists()
+
+
+def test_uninstall_removes_only_what_was_confirmed(extension_root, capsys, monkeypatch):
+    installed = bundle(directory=extension_root / "bundles" / "acme_status")
+
+    # While the prompt is open, the other extension of the bundle stops being one, which
+    # would make `status_hook` the last of the bundle.
+    def confirm(**_kwargs):
+        (installed / "status_plugin" / "manifest.json").unlink()
+        return True
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(widgets, "confirm", confirm)
+    code, result = invoke(capsys=capsys, arguments=["uninstall", "status_hook"])
+    assert code == 0 and identifiers(result) == ["bundles/acme_status/status_hook"]
+    assert not (installed / "status_hook").exists()
+    assert (installed / "status_plugin" / "entry.py").exists()
+
+
+def test_the_extensions_directory_is_never_a_bundle(extension_root, tmp_path, capsys):
+    # Uninstalling it would remove every extension.
+    bundle(directory=extension_root)
+    code, result = invoke(capsys=capsys, arguments=["list"])
+    assert code == 0 and [item["bundle"] for item in result["result"]] == [None, None]
+    code, _result = invoke(capsys=capsys, arguments=["uninstall", ".", "--yes"])
+    assert code == 2 and (extension_root / "status_hook").exists()
+    # Nor does it count as the bundle that another one would be installed inside.
+    source = bundle(directory=tmp_path / "source", name="other")
+    code, _result = invoke(capsys=capsys, arguments=["install", str(source)])
+    assert code == 0 and (extension_root / "bundles" / "other").exists()
+
+
 # --- Interactive create, install and uninstall ---
 
 
@@ -1226,3 +1530,24 @@ def test_interactive_install_plan_and_confirmation(
     )
     assert code == 0 and result["ok"]
     assert (extension_root / "listeners" / "renamed" / "manifest.json").exists()
+
+
+def test_interactive_install_offers_a_bundle_as_one_choice(
+    extension_root, tmp_path, capsys, monkeypatch
+):
+    source = tmp_path / "source"
+    bundle(directory=source / "status-main")
+    project(directory=source / "alone")
+    monkeypatch.setattr(widgets, "is_interactive_tty", lambda: True)
+    selection = Mock(return_value=["status-main"])
+    monkeypatch.setattr(widgets, "select_many", selection)
+    # Accept the suggested folder name.
+    monkeypatch.setattr(widgets, "prompt_text", lambda message, default: default)
+    monkeypatch.setattr(widgets, "confirm", Mock(return_value=True))
+    code, _result = invoke(
+        capsys=capsys, arguments=["install", str(source), "--interactive"]
+    )
+    assert code == 0
+    options = [value for value, _label in selection.call_args.kwargs["options"]]
+    assert options == ["alone", "status-main"]
+    assert (extension_root / "bundles" / "acme_status" / "bundle.json").exists()

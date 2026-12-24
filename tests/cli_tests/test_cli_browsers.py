@@ -243,7 +243,7 @@ def test_extension_details_real_operations(
         "enable": "set_extensions_enabled",
         "disable": "set_extensions_enabled",
         "load": "load_extension_metadata",
-        "uninstall": "uninstall_extensions",
+        "uninstall": "uninstall_targets",
     }[action]
     operation = Mock(wraps=getattr(extensions, operation_name))
     monkeypatch.setattr(extensions, operation_name, operation)
@@ -285,6 +285,29 @@ def test_extension_details_real_operations(
     assert (
         browser.call_args_list[0].kwargs["state"]
         is browser.call_args_list[1].kwargs["state"]
+    )
+
+
+def test_an_extension_of_a_bundle_offers_to_uninstall_the_whole_bundle(
+    extension_environment, ui, monkeypatch, capsys
+):
+    bundle = extension_environment.directory / "bundles" / "acme"
+    for name in ("one", "two"):
+        _project(directory=bundle / name)
+    (bundle / "bundle.json").write_text('{"name": "acme"}', encoding="utf-8")
+    _menus(
+        monkeypatch=monkeypatch,
+        events=[("open", "bundles/acme/one"), ("back", None)],
+        choices=["uninstall-bundle"],
+    )
+    assert (
+        extension_browser.run_extension_browser(context=extension_environment.context)
+        == 0
+    )
+    assert not bundle.exists()
+    assert (
+        "Tip: consortium extension uninstall bundles/acme --yes"
+        in capsys.readouterr().out
     )
 
 
