@@ -35,6 +35,11 @@ async def test_get_server_config(client):
             "super-secret-db-pass",
             "postgresql+asyncpg://consortium:***@127.0.0.1:5432/consortium",
         ),
+        (
+            "postgresql+asyncpg://127.0.0.1/consortium?user=u&password=secret-pass",
+            "secret-pass",
+            "postgresql+asyncpg://127.0.0.1/consortium",
+        ),
         ("not-a-valid-url://user:secret-pass@host", "secret-pass", "***"),
     ],
 )
