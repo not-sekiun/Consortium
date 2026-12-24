@@ -111,8 +111,12 @@ type:
 |-------------|------------------------------------------------------------|--------------------------------------|
 | `plugin`    | `plugin.py`                                                | `plugin:Plugin`                      |
 | `event-hook`| `event_hook.py`                                            | `event_hook:EventHook`               |
-| `listener`  | `listener_type.py`, `listener_template.py`, `listener.py`  | `listener_template:ListenerTemplate` |
-| `agent`     | `agent_type.py`, `agent_generator.py`, `agent_template.py` | `agent_template:AgentTemplate`       |
+| `listener`  | `listener_template.py`, `listener.py`                      | `listener_template:ListenerTemplate` |
+| `agent`     | `agent_generator.py`, `agent_template.py`                  | `agent_template:AgentTemplate`       |
+| `agent-handler` | `agent_handler.py`                                     | `agent_handler:AgentHandler`         |
+
+A generated agent depends on the agent handler `consortium.handlers.<folder>` and does not
+load without it. `create agent-handler` with the same name generates that handler.
 
 `--destination` is refused if the path is outside `consortium/extensions/`, if any part of it is
 not a Python package name, or if it is inside another extension. When it is outside the type's

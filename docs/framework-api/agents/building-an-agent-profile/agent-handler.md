@@ -1,13 +1,47 @@
-# AgentType
+# AgentHandler
 
-`AgentType` groups all capabilities belonging to a single agent family under one name.
-It is what the framework uses to resolve which capabilities are available when an agent
-of that type connects and receives tasks.
+An agent handler runs the tasks of one type of agent. It owns the **agent type**, the name
+agents of that type register with, and the capabilities they can be tasked with. When an
+agent registers, the framework finds the loaded handler that owns its agent type and
+dispatches the agent's tasks to that handler's capabilities.
 
-## Declaring an agent type
+A handler is an extension of its own, separate from the agent profiles that build agents.
+Several agent profiles can depend on one handler, so agents built in different ways (a
+Python script and a Go binary, for example) can speak the same protocol without repeating
+its capabilities.
+
+## Setting up the project files
+
+!!! tip "Scaffold it instead"
+
+    `consortium extension create agent-handler <name>` generates a ready-to-edit agent
+    handler (see
+    [Managing Extensions](../../../cli-usage/managing-extensions.md#creating-an-extension)).
+
+Each agent handler lives in its own directory under `consortium/extensions/handlers/`:
+
+```
+consortium/extensions/handlers/recon_agent/
+├── manifest.json
+├── agent_capabilities.py  (declares the capabilities)
+└── agent_handler.py       (declares the AgentHandler)
+```
+
+`manifest.json` points the loader at the entry class, which must be named `AgentHandler`
+by convention:
+
+```json
+{
+  "entry_point": "agent_handler:AgentHandler",
+  "enabled": true,
+  "type": "agent-handler"
+}
+```
+
+## Declaring an agent handler
 
 ```python
-from consortium.framework.agents import BaseAgentType
+from consortium.framework.agents import BaseAgentHandler
 
 from .agent_capabilities import (
     DownloadCapability,
@@ -17,9 +51,16 @@ from .agent_capabilities import (
 )
 
 
-class AgentType(BaseAgentType):
-    name = "recon_agent"
-    agent_capabilities = {
+class AgentHandler(BaseAgentHandler):
+    label = "consortium.handlers.recon_agent"
+    name = "Recon Agent Handler"
+    description = "..."
+    version = "0.1.0"
+    compatible_framework_version = ">=0.1.0a1"
+    authors = {"Your Name"}
+
+    agent_type = "recon_agent"
+    capabilities = {
         InfoCapability,
         ShellCapability,
         PingCapability,
@@ -27,24 +68,35 @@ class AgentType(BaseAgentType):
     }
 ```
 
-`name` is the type identifier used during agent registration. An agent binary that
-self-identifies by type passes `agent_type="recon_agent"` in its registration message.
-Agents generated from a payload use their `payload_id` instead, which the framework
-resolves to the correct type automatically.
+Besides the [shared metadata](../../framework-api-overview.md#shared-metadata), a handler
+declares:
 
-`agent_capabilities` is declared as a set of capability classes. The framework converts
-it to a name-keyed dict at class definition time, keyed by each capability's `name`
-attribute. Task dispatch looks up capabilities by name from this dict.
+| Attribute      | Type  | Required | Description                                       |
+|----------------|-------|----------|---------------------------------------------------|
+| `agent_type`   | `str` | Yes      | The agent type this handler owns, a non-empty name |
+| `capabilities` | `set` | No       | The capability classes agents of this type support |
 
-## Required attributes
+An agent type has exactly one owner: a handler whose `agent_type` is already owned by a
+loaded handler is refused and not loaded.
 
-| Attribute            | Type  | Required | Description                                    |
-|----------------------|-------|----------|------------------------------------------------|
-| `name`               | `str` | Yes      | Unique type identifier across the installation |
-| `agent_capabilities` | `set` | Yes      | All capabilities this agent type supports      |
+`capabilities` is declared as a set of capability classes with distinct names. The
+framework converts it to a dict keyed by each capability's `name` at class definition time,
+and task dispatch looks capabilities up by name in this dict.
 
-`name` must be non-empty; the framework validates that at class definition time. When a
-profile loads, the framework refuses it if a distinct agent type class of an already
-loaded profile uses the same name. To reuse another profile's agent type instead, name
-it as a string in the template; see
-[Sharing another profile's agent type](agent-template.md#sharing-another-profiles-agent-type).
+Capabilities run with the handler's `self.services`, plus an `agent_file_manager_service`
+for the agent being tasked. Data they
+[persist](../../persisting-extension-data.md) belongs to the handler, whichever agent
+profile built the agent.
+
+## How agents are matched to a handler
+
+An agent identifies itself in one of two ways when it registers:
+
+- With the `payload_id` of the payload it was generated from. The framework uses the agent
+  type recorded on the payload.
+- With an `agent_type`, for an agent that was not generated by the framework.
+
+Registration is refused if no loaded handler owns the agent type.
+
+An agent profile uses a handler by naming its agent type and depending on it. Continue to
+[AgentTemplate](agent-template.md#the-agent-type) to link the two.

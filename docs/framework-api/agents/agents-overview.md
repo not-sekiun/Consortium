@@ -1,28 +1,32 @@
 # Agents Overview
 
-An agent profile defines everything the framework needs to generate an agent payload and
-handle its commands once deployed. A profile is made up of five cooperating classes that
-cover two distinct concerns: how to **build** the agent (the template, generator, and
-build steps), and what the agent can **do** once running (the agent type and its
-capabilities).
+Supporting a new kind of agent covers two distinct concerns, each with its own extension:
 
-## Agent profile components
+- An **agent profile** defines how to **build** the agent: a template, a generator and its
+  build steps.
+- An **agent handler** defines what the agent can **do** once running: the agent type it
+  registers as, and the capabilities it can be tasked with.
+
+They are separate so that several agent profiles can share one handler.
+
+## Components
 
 | Class                     | Base                          | Role                                                                                                 |
 |---------------------------|-------------------------------|------------------------------------------------------------------------------------------------------|
-| `AgentType`               | `BaseAgentType`               | Names the agent family; groups all its executable capabilities                                       |
+| `AgentHandler`            | `BaseAgentHandler`            | Owns an agent type; groups all the capabilities agents of that type support                          |
 | `AgentCapability`         | `BaseAgentCapability`         | A single command the agent can execute                                                               |
 | `AgentTemplate`           | `BaseAgentTemplate`           | Configuration schema and factory; creates `AgentGenerator` instances                                 |
 | `AgentGenerator`          | `BaseAgentGenerator`          | Orchestrates a pipeline of `AgentGeneratorBuildStep` classes to produce the deployable agent payload |
 | `AgentGeneratorBuildStep` | `BaseAgentGeneratorBuildStep` | One discrete stage in the build pipeline                                                             |
 
-The template links everything together:
+The template links the two together:
 
 ```python
 class AgentTemplate(BaseAgentTemplate):
     ...
     agent_generator = AgentGenerator  # class that builds the payload
-    agent_type = AgentType  # capabilities the generated agent exposes
+    agent_type = "recon_agent"  # owned by the agent handler it depends on
+    extension_dependencies = {"consortium.handlers.recon_agent"}
     compatible_listener_types = {"tcp_json"}  # listener types it can connect through
 ```
 
@@ -34,14 +38,19 @@ flowchart LR
         Template["AgentTemplate"]
         Generator["AgentGenerator"]
         Steps["AgentGeneratorBuildStep(s)"]
-        Type["AgentType"]
-        Capability["AgentCapability"]
 
         Template -->|"creates generator runs"| Generator
         Generator -->|"runs sequentially"| Steps
-        Template -->|"selects the agent family"| Type
-        Type -->|"groups and dispatches"| Capability
     end
+
+    subgraph HandlerExtension["Agent handler"]
+        Handler["AgentHandler"]
+        Capability["AgentCapability"]
+
+        Handler -->|"groups and dispatches"| Capability
+    end
+
+    Template -->|"names the agent type of"| Handler
 
     Generator -->|"builds"| Payload["Generated payload"]
     Payload -->|"identifies at registration"| Agent["Connected agent"]
@@ -49,26 +58,24 @@ flowchart LR
 ```
 
 `AgentTemplate` is the profile's composition point: it defines how to build an agent and
-which commands the resulting agent type supports. A generator run produces a payload;
-when that payload connects, the framework resolves it to the profile's agent type and
-uses that type's capabilities to dispatch tasks.
+names its agent type. A generator run produces a payload that records the agent type. When
+that payload connects, the framework finds the agent handler that owns the type and
+dispatches tasks to the handler's capabilities.
 
 ## How agent and listener profiles are linked
 
-`compatible_listener_types` on the agent template is a set of listener type `name`
-strings. `C2TypesService` reads this set across loaded agent profiles to resolve
-compatibility between listener types and agent types, for example powering
-`ListenerType.registered_compatible_agent_types` on listeners and listener templates
-returned by the server.
+`compatible_listener_types` on the agent template is a set of listener type names. The
+server uses it to list the `compatible_agent_templates` of each listener and listener
+template it returns.
 
 Creating an agent generator from an `AgentTemplate` does not select a listener or
 validate listener-type compatibility; the operator supplies the template's configuration
 options (such as remote host, port, and transport paths) directly.
 
 ```python
-# Listener type (from listener profile)
-class ListenerType(BaseListenerType):
-    name = "tcp_json"
+# Listener template (from listener profile)
+class ListenerTemplate(BaseListenerTemplate):
+    listener_type = "tcp_json"
 
 
 # Agent template (from agent profile) -- links to the listener type by name
@@ -81,18 +88,19 @@ class AgentTemplate(BaseAgentTemplate):
 !!! tip "Scaffold it instead"
 
     Rather than creating these files by hand, you can generate a ready-to-edit agent
-    profile (directory, `manifest.json`, and commented `agent_type.py`,
-    `agent_generator.py`, and `agent_template.py` files) with
+    handler and agent profile with `consortium extension create agent-handler <name>` and
     `consortium extension create agent <name>` (see
-    [Managing Extensions](../../cli-usage/managing-extensions.md#creating-an-extension)). This
-    section is still worth reading to understand what the generated files do.
+    [Managing Extensions](../../cli-usage/managing-extensions.md#creating-an-extension)).
+    Given the same name, the profile already uses the handler. This section is still worth
+    reading to understand what the generated files do.
 
+An agent handler lives in its own directory under `consortium/extensions/handlers/`; see
+[AgentHandler](building-an-agent-profile/agent-handler.md#setting-up-the-project-files).
 Each agent profile lives in its own directory under `consortium/extensions/agents/`:
 
 ```
 consortium/extensions/agents/my_agent/
 ├── manifest.json
-├── agent_type.py      (declares capabilities and the AgentType)
 ├── agent_template.py  (declares the AgentTemplate)
 └── agent_generator.py (declares the AgentGenerator and its build steps)
 ```
@@ -107,14 +115,12 @@ consortium/extensions/agents/my_agent/
 }
 ```
 
-The entry point class must be named `AgentTemplate` by convention. Capabilities are
-typically declared in the same file as `AgentType` or in a dedicated
-`agent_capabilities/` subdirectory.
+The entry point class must be named `AgentTemplate` by convention.
 
 ## Capability dispatch
 
 When an operator tasks an agent with a command, the framework resolves the capability
-by matching the task's `command` field against `AgentType.agent_capabilities` (a
+by matching the task's `command` field against the `capabilities` of the agent's handler (a
 name-keyed dict after class definition). The matching `BaseAgentCapability` subclass is
 instantiated and its `execute()` method is called. This calls `on_launch()` to prepare
 the task message, sends that message to the agent, and then calls `on_execute()` to

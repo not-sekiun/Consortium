@@ -2,9 +2,9 @@
 
 `AgentTemplate` is the configuration schema and factory for `AgentGenerator` instances.
 Its structure mirrors `ListenerTemplate`: it declares options, validates parameters, and
-links the profile's generator and type together. It also declares which listener
-families
-the generated agent can connect through.
+links the profile's generator to the [agent handler](agent-handler.md) that runs the
+generated agents' tasks. It also declares which listener types the generated agent can
+connect through.
 
 ## Required class attributes
 
@@ -13,7 +13,6 @@ from consortium.framework.agents import BaseAgentTemplate
 from consortium.framework.options import ChoiceValueOption, SingleValueOption
 
 from .agent_generator import AgentGenerator
-from .agent_type import AgentType
 
 
 class AgentTemplate(BaseAgentTemplate):
@@ -25,43 +24,40 @@ class AgentTemplate(BaseAgentTemplate):
     authors = {"Your Name"}
 
     agent_generator = AgentGenerator  # class that builds the payload -- not an instance
-    agent_type = AgentType  # capabilities the generated agent exposes
+    agent_type = "recon_agent"  # owned by the agent handler below
+    extension_dependencies = {"consortium.handlers.recon_agent"}
     compatible_listener_types = {"tcp_json"}
 ```
 
-`agent_generator` and `agent_type` must be the classes themselves, not instances.
-`agent_type` can instead name another profile's agent type; see
-[Sharing another profile's agent type](#sharing-another-profiles-agent-type).
+`agent_generator` must be the class itself, not an instance.
 `create_agent_generator()` binds each generator to its `creating_agent_template`.
 The generator's `agent_type` and `compatible_listener_types` properties read from
 that template. Read these values from the created instance, since multiple templates
 can share the same generator class.
 
-## Sharing another profile's agent type
+## The agent type
 
-A profile can reuse the agent type of another agent profile by giving its `name` as a
-string instead of a class. List the profile that defines it in `extension_dependencies`,
-so that profile loads first:
+`agent_type` names the type of the generated agents. The
+[agent handler](agent-handler.md) that owns it decides what those agents can be tasked
+with. The handler is a separate extension, so list its label in `extension_dependencies`:
 
 ```python
-class AgentTemplate(BaseAgentTemplate):
-    label = "consortium.agents.recon_agent_lite"
-    ...
-    extension_dependencies = {"consortium.agents.recon_agent"}
-    agent_type = "recon_agent"  # the name of the recon agent profile's AgentType
+extension_dependencies = {"consortium.handlers.recon_agent"}
+agent_type = "recon_agent"
 ```
 
-Both profiles then share one agent type instance. If no profile in
-`extension_dependencies` defines an agent type with that name, the profile is refused
-and not loaded.
+If none of the `extension_dependencies` is an agent handler that owns the agent type, the
+profile is refused and not loaded. Any number of agent profiles can use the same handler.
+The handler cannot be unloaded while a loaded profile depends on it.
+
+To give an agent capabilities of its own, write a handler for it with its own agent type.
 
 ## compatible_listener_types
 
-`compatible_listener_types` is a set of `ListenerType.name` strings. It declares which
-listener families the generated agent can connect through. `C2TypesService` inspects
-this set across all loaded agent profiles to answer compatibility lookups, for example
-computing `ListenerType.registered_compatible_agent_types` on listeners and listener
-templates returned by the server.
+`compatible_listener_types` is a set of listener type names: the `listener_type` strings
+of listener templates. It declares which listeners the generated agent can connect through.
+Listeners and listener templates returned by the server list the agent templates that name
+their listener type, under `compatible_agent_templates`.
 
 Creating an agent generator via `create_agent_generator()` or the agent-templates REST
 API takes only the template ID, options, and optional name/description; it does not bind
@@ -72,7 +68,7 @@ compatible_listener_types = {"tcp_json"}
 ```
 
 If an agent supports multiple transports (e.g. HTTP and raw TCP) and you have separate
-implementations, list all listener type names the agent can connect through.
+implementations, list all the listener types the agent can connect through.
 
 ## Options
 
@@ -146,7 +142,6 @@ from consortium.framework.agents import BaseAgentTemplate
 from consortium.framework.options import ChoiceValueOption, SingleValueOption
 
 from .agent_generator import AgentGenerator
-from .agent_type import AgentType
 
 
 class AgentTemplate(BaseAgentTemplate):
@@ -161,7 +156,8 @@ class AgentTemplate(BaseAgentTemplate):
     authors = {"Your Name"}
 
     agent_generator = AgentGenerator
-    agent_type = AgentType
+    agent_type = "recon_agent"
+    extension_dependencies = {"consortium.handlers.recon_agent"}
     compatible_listener_types = {"tcp_json"}
 
     options = {
