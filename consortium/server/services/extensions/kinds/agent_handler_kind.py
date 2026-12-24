@@ -24,7 +24,7 @@ from consortium.server.services.extensions.kinds.extension_kind import (
 )
 
 
-class AgentHandlerKind(ExtensionKind[BaseAgentHandler, BaseAgentHandler]):
+class AgentHandlerKind(ExtensionKind[BaseAgentHandler]):
     manifest_type = "agent-handler"
     entry_point_type = BaseAgentHandler
     framework_error = (
@@ -39,9 +39,6 @@ class AgentHandlerKind(ExtensionKind[BaseAgentHandler, BaseAgentHandler]):
 
     def get_id(self, loaded: BaseAgentHandler) -> uuid.UUID:
         return loaded.agent_handler_id
-
-    def assemble(self, entry: BaseAgentHandler) -> BaseAgentHandler:
-        return entry
 
     # Agents identify a handler by type. Templates must also depend on its label.
     # A handler without a type runs no agents, so any number can load.

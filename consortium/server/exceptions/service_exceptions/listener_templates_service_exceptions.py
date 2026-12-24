@@ -8,6 +8,9 @@ Exception hierarchy:
             - [`ListenerTemplateLabelNotFoundError`][consortium.server.exceptions.service_exceptions.listener_templates_service_exceptions.ListenerTemplateLabelNotFoundError]
 """
 
+from consortium.server.exceptions.service_exceptions import (
+    extensions_service_exceptions as ext_excs,
+)
 from consortium.server.exceptions.service_exceptions.base_service_exception import (
     BaseServiceError,
 )
@@ -35,22 +38,21 @@ class ListenerTemplateNotFoundError(ListenerTemplatesServiceError):
     code = "LISTENER_TEMPLATE_NOT_FOUND_ERROR"
 
 
-class ListenerTemplateIDNotFoundError(ListenerTemplateNotFoundError):
+class ListenerTemplateIDNotFoundError(
+    ListenerTemplateNotFoundError,
+    ext_excs.ExtensionNotFoundError,
+):
     """Raised when the requested listener template with the provided listener template ID
     was not found in the listener templates service.
     """
 
     code = "LISTENER_TEMPLATE_ID_NOT_FOUND_ERROR"
 
-    def __init__(self, listener_template_id: str):
-        super().__init__(
-            message=(
-                f"Failed to find the requested listener template. No listener template "
-                f"was found with the provided listener template ID "
-                f"'{listener_template_id}'."
-            ),
-            detail={"listener_template_id": listener_template_id},
-        )
+    _EXTENSION_TYPE = "listener template"
+
+    def __init__(self, extension_id: str):
+        super().__init__(extension_id=extension_id)
+        self.detail = {"listener_template_id": extension_id}
 
 
 class ListenerTemplateLabelNotFoundError(ListenerTemplateNotFoundError):

@@ -10,17 +10,16 @@ from consortium.framework.framework_exceptions.extensions_framework_exceptions i
 from consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions import (
     UndeclaredAgentHandlerError,
 )
-from consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions import (
-    AgentProfileNotFoundError,
+from consortium.server.exceptions.service_exceptions.agent_templates_service_exceptions import (
+    AgentTemplateIDNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
     ExtensionDependencyNotFoundError,
     ExtensionHasDependentsError,
 )
-from consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions import (
-    ListenerProfileNotFoundError,
+from consortium.server.exceptions.service_exceptions.listener_templates_service_exceptions import (
+    ListenerTemplateIDNotFoundError,
 )
-from consortium.server.services.agent_profiles_service import AgentProfilesService
 from consortium.server.services.agent_templates_service import AgentTemplatesService
 from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
@@ -29,13 +28,15 @@ from consortium.server.services.extensions.extensions_service import ExtensionsS
 from consortium.server.services.extensions.kinds.agent_handler_kind import (
     AgentHandlerKind,
 )
-from consortium.server.services.extensions.kinds.agent_profile_kind import (
-    AgentProfileKind,
+from consortium.server.services.extensions.kinds.agent_template_kind import (
+    AgentTemplateKind,
 )
-from consortium.server.services.extensions.kinds.listener_profile_kind import (
-    ListenerProfileKind,
+from consortium.server.services.extensions.kinds.listener_template_kind import (
+    ListenerTemplateKind,
 )
-from consortium.server.services.listener_profiles_service import ListenerProfilesService
+from consortium.server.services.listener_templates_service import (
+    ListenerTemplatesService,
+)
 from consortium.server.services.release_service import ReleaseService
 from tests.extension_services_helpers import make_extension_services
 from tests.services_tests.conftest import make_app_service
@@ -51,12 +52,11 @@ _SECOND_AGENT_LABEL = "consortium.agents.mock_2"
 _HANDLER_LABEL = "consortium.handlers.mock_1"
 _LISTENER_TYPE = "mock_consortium_1"
 
-# The agent and listener profile services wired as the server wires them: views over one
-# registry, loaded by one extensions service, and the agent templates service loaded
-# listeners reach through `services`. The profiles, and the handler of the agent's type,
-# are copies of the API suite's mocks written into a temporary root, so each test imports
-# fresh classes, and the agent's template is edited to declare the listener's type
-# compatible.
+# The agent and listener templates services wired as the server wires them: views over one
+# registry, loaded by one extensions service. The templates, and the handler of the
+# agent's type, are copies of the API suite's mocks written into a temporary root, so each
+# test imports fresh classes, and the agent's template is edited to declare the listener's
+# type compatible.
 
 
 @pytest.fixture
@@ -84,11 +84,11 @@ def c2(extension_directory):
     )
     registry = ExtensionRegistry()
     handler_kind = AgentHandlerKind()
-    agent_kind = AgentProfileKind(
+    agent_kind = AgentTemplateKind(
         extension_registry=registry,
         agent_handler_kind=handler_kind,
     )
-    listener_kind = ListenerProfileKind()
+    listener_kind = ListenerTemplateKind()
     extensions_service = ExtensionsService(
         kinds=[listener_kind, handler_kind, agent_kind],
         registry=registry,
@@ -100,12 +100,9 @@ def c2(extension_directory):
         get_extension_services=lambda extension_label: extension_services,
         extensions_directory=extension_directory,
     )
-    agent_profiles_service = AgentProfilesService(
-        extension_registry=registry,
-        agent_profile_kind=agent_kind,
-    )
     agent_templates_service = AgentTemplatesService(
-        agent_profiles_service=agent_profiles_service,
+        extension_registry=registry,
+        agent_template_kind=agent_kind,
     )
     extension_services = make_extension_services(
         agent_templates_service=agent_templates_service,
@@ -113,11 +110,10 @@ def c2(extension_directory):
         agents_service=SimpleNamespace(get_all_agents=lambda: []),
     )
     return SimpleNamespace(
-        agents=agent_profiles_service,
-        templates=agent_templates_service,
-        listeners=ListenerProfilesService(
+        agents=agent_templates_service,
+        listeners=ListenerTemplatesService(
             extension_registry=registry,
-            listener_profile_kind=listener_kind,
+            listener_template_kind=listener_kind,
         ),
         extensions=extensions_service,
         agent_kind=agent_kind,
@@ -149,49 +145,48 @@ async def _load_listener(c2):
 
 
 def _compatible_agent_templates(c2) -> list:
-    return c2.templates.get_agent_templates_by_compatible_listener_type(
+    return c2.agents.get_agent_templates_by_compatible_listener_type(
         listener_type=_LISTENER_TYPE
     )
 
 
 @pytest.mark.parametrize("listener_first", [True, False], ids=["listener", "agent"])
-async def test_compatibility_holds_whichever_profile_loads_first(c2, listener_first):
+async def test_compatibility_holds_whichever_template_loads_first(c2, listener_first):
     await _load_handler(c2)
     loads = [_load_listener, _load_agent]
     for load in loads if listener_first else reversed(loads):
         await load(c2)
 
-    (agent_profile,) = c2.agents.get_all_agent_profiles()
-    (listener_profile,) = c2.listeners.get_all_listener_profiles()
-    assert _compatible_agent_templates(c2) == [agent_profile.agent_template]
-    assert listener_profile.listener_template.to_json()[
-        "compatible_agent_templates"
-    ] == [agent_profile.agent_template.to_json_reference()]
+    (agent_template,) = c2.agents.get_all_agent_templates()
+    (listener_template,) = c2.listeners.get_all_listener_templates()
+    assert _compatible_agent_templates(c2) == [agent_template]
+    assert listener_template.to_json()["compatible_agent_templates"] == [
+        agent_template.to_json_reference()
+    ]
 
 
 @pytest.mark.parametrize("kind", ["agent", "listener"])
-async def test_a_reloaded_profile_keeps_its_compatibility(c2, kind):
+async def test_a_reloaded_template_keeps_its_compatibility(c2, kind):
     await _load_handler(c2)
     agent = await _load_agent(c2)
     listener = await _load_listener(c2)
 
     if kind == "agent":
         reloaded = await c2.extensions.reload_extension(label=agent.label)
-        assert c2.agents.get_all_agent_profiles() == [reloaded]
+        assert c2.agents.get_all_agent_templates() == [reloaded]
     else:
         reloaded = await c2.extensions.reload_extension(label=listener.label)
-        assert c2.listeners.get_all_listener_profiles() == [reloaded]
+        assert c2.listeners.get_all_listener_templates() == [reloaded]
 
-    (agent_profile,) = c2.agents.get_all_agent_profiles()
-    (listener_profile,) = c2.listeners.get_all_listener_profiles()
-    assert listener_profile.listener_template.to_json()[
-        "compatible_agent_templates"
-    ] == [agent_profile.agent_template.to_json_reference()]
+    (agent_template,) = c2.agents.get_all_agent_templates()
+    (listener_template,) = c2.listeners.get_all_listener_templates()
+    assert listener_template.to_json()["compatible_agent_templates"] == [
+        agent_template.to_json_reference()
+    ]
 
 
-async def test_compatible_agent_templates_on_the_wire_follow_agent_profile_loads(c2):
-    listener_profile = await _load_listener(c2)
-    template = listener_profile.listener_template
+async def test_compatible_agent_templates_on_the_wire_follow_agent_template_loads(c2):
+    template = await _load_listener(c2)
     listener = template.create_listener(
         parameters={
             name: option.default_value for name, option in template.options.items()
@@ -212,22 +207,19 @@ async def test_compatible_agent_templates_on_the_wire_follow_agent_profile_loads
     agent = await _load_agent(c2)
     # An agent template that does not declare the listener type is not listed.
     await _load_second_agent(c2)
-    assert (
-        wire_compatible_agent_templates()
-        == [[agent.agent_template.to_json_reference()]] * 2
-    )
+    assert wire_compatible_agent_templates() == [[agent.to_json_reference()]] * 2
 
     await c2.extensions.unload_extension(label=agent.label)
     assert wire_compatible_agent_templates() == [[], []]
 
 
-async def test_unloaded_profiles_are_gone(c2):
+async def test_unloaded_templates_are_gone(c2):
     await _load_handler(c2)
     agent = await _load_agent(c2)
     listener = await _load_listener(c2)
     assert (
-        c2.agents.get_agent_profile_by_agent_profile_id(
-            agent_profile_id=agent.agent_profile_id
+        c2.agents.get_agent_template_by_agent_template_id(
+            agent_template_id=agent.agent_template_id
         )
         is agent
     )
@@ -235,15 +227,15 @@ async def test_unloaded_profiles_are_gone(c2):
     await c2.extensions.unload_extension(label=agent.label)
     await c2.extensions.unload_extension(label=listener.label)
 
-    assert c2.agents.get_all_agent_profiles() == []
-    assert c2.listeners.get_all_listener_profiles() == []
-    with pytest.raises(AgentProfileNotFoundError):
-        c2.agents.get_agent_profile_by_agent_profile_id(
-            agent_profile_id=agent.agent_profile_id
+    assert c2.agents.get_all_agent_templates() == []
+    assert c2.listeners.get_all_listener_templates() == []
+    with pytest.raises(AgentTemplateIDNotFoundError):
+        c2.agents.get_agent_template_by_agent_template_id(
+            agent_template_id=agent.agent_template_id
         )
-    with pytest.raises(ListenerProfileNotFoundError):
-        c2.listeners.get_listener_profile_by_listener_profile_id(
-            listener_profile_id=listener.listener_profile_id
+    with pytest.raises(ListenerTemplateIDNotFoundError):
+        c2.listeners.get_listener_template_by_listener_template_id(
+            listener_template_id=listener.listener_template_id
         )
 
 
@@ -283,14 +275,14 @@ async def _load_second_agent(c2, **replacements):
 
 
 def _loaded_labels(c2) -> list[str]:
-    return sorted(profile.label for profile in c2.agents.get_all_agent_profiles())
+    return sorted(template.label for template in c2.agents.get_all_agent_templates())
 
 
 async def test_a_handler_stays_loaded_while_templates_of_its_agent_type_are(c2):
     handler = await _load_handler(c2)
     agent = await _load_agent(c2)
     second = await _load_second_agent(c2)
-    assert c2.agents.get_all_agent_profiles() == [agent, second]
+    assert c2.agents.get_all_agent_templates() == [agent, second]
 
     for change in (c2.extensions.reload_extension, c2.extensions.unload_extension):
         with pytest.raises(ExtensionHasDependentsError):
@@ -301,7 +293,7 @@ async def test_a_handler_stays_loaded_while_templates_of_its_agent_type_are(c2):
     await c2.extensions.unload_extension(label=agent.label)
     await c2.extensions.reload_extension(label=handler.label)
     reloaded = await _load_agent(c2)
-    assert c2.agents.get_all_agent_profiles() == [reloaded]
+    assert c2.agents.get_all_agent_templates() == [reloaded]
 
 
 @pytest.mark.parametrize(
@@ -328,18 +320,18 @@ async def test_a_template_that_does_not_depend_on_its_handler_is_refused(
     with pytest.raises(error):
         await _load_second_agent(c2, agent_type=agent_type, dependencies=dependencies)
 
-    assert c2.agents.get_all_agent_profiles() == [agent]
+    assert c2.agents.get_all_agent_templates() == [agent]
 
 
 async def test_a_template_loaded_before_its_handler_is_refused_until_it_loads(c2):
     with pytest.raises(ExtensionDependencyNotFoundError):
         await _load_agent(c2)
-    assert c2.agents.get_all_agent_profiles() == []
+    assert c2.agents.get_all_agent_templates() == []
 
     await _load_handler(c2)
     agent = await _load_agent(c2)
 
-    assert c2.agents.get_all_agent_profiles() == [agent]
+    assert c2.agents.get_all_agent_templates() == [agent]
 
 
 @pytest.mark.parametrize(
@@ -350,7 +342,7 @@ async def test_a_template_loaded_before_its_handler_is_refused_until_it_loads(c2
     ],
     ids=["refused agent type", "missing dependency"],
 )
-async def test_a_refused_profile_does_not_stop_the_framework_load(c2, replacements):
+async def test_a_refused_template_does_not_stop_the_framework_load(c2, replacements):
     # Found before "agent", so "agent" only loads if the framework load carries on.
     _write_second_agent(c2, directory_name="a_bad_agent", **replacements)
 
@@ -370,7 +362,7 @@ async def test_the_framework_load_uses_an_already_loaded_handler(c2):
     assert _loaded_labels(c2) == [_AGENT_LABEL]
 
 
-async def test_a_dependency_cycle_skips_only_the_profiles_in_it(c2):
+async def test_a_dependency_cycle_skips_only_the_templates_in_it(c2):
     third_label = "consortium.agents.mock_3"
     _write_second_agent(c2, dependencies=(_HANDLER_LABEL, third_label))
     _write_second_agent(
@@ -385,7 +377,7 @@ async def test_a_dependency_cycle_skips_only_the_profiles_in_it(c2):
     assert _loaded_labels(c2) == [_AGENT_LABEL]
 
 
-async def test_a_profile_that_depends_on_itself_does_not_stop_the_framework_load(c2):
+async def test_a_template_that_depends_on_itself_does_not_stop_the_framework_load(c2):
     _write_second_agent(c2, dependencies=(_HANDLER_LABEL, _SECOND_AGENT_LABEL))
 
     await c2.extensions.load_framework_extensions()
@@ -393,7 +385,7 @@ async def test_a_profile_that_depends_on_itself_does_not_stop_the_framework_load
     assert _loaded_labels(c2) == [_AGENT_LABEL]
 
 
-async def test_profiles_sharing_a_label_are_all_skipped_by_the_framework_load(c2):
+async def test_templates_sharing_a_label_are_all_skipped_by_the_framework_load(c2):
     _write_second_agent(c2, directory_name="first_copy")
     _write_second_agent(c2, directory_name="second_copy")
 

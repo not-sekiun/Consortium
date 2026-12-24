@@ -8,7 +8,6 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     ExtensionHasDependentsError,
 )
 from consortium.server.services.agent_handlers_service import AgentHandlersService
-from consortium.server.services.agent_profiles_service import AgentProfilesService
 from consortium.server.services.agent_templates_service import AgentTemplatesService
 from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
@@ -17,15 +16,14 @@ from consortium.server.services.extensions.extensions_service import ExtensionsS
 from consortium.server.services.extensions.kinds.agent_handler_kind import (
     AgentHandlerKind,
 )
-from consortium.server.services.extensions.kinds.agent_profile_kind import (
-    AgentProfileKind,
+from consortium.server.services.extensions.kinds.agent_template_kind import (
+    AgentTemplateKind,
 )
 from consortium.server.services.extensions.kinds.event_hook_kind import EventHookKind
-from consortium.server.services.extensions.kinds.listener_profile_kind import (
-    ListenerProfileKind,
+from consortium.server.services.extensions.kinds.listener_template_kind import (
+    ListenerTemplateKind,
 )
 from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
-from consortium.server.services.listener_profiles_service import ListenerProfilesService
 from consortium.server.services.listener_templates_service import (
     ListenerTemplatesService,
 )
@@ -66,30 +64,24 @@ _EULA_CAPABILITY_NAMES = {
 def env():
     registry = ExtensionRegistry()
     handler_kind = AgentHandlerKind()
-    agent_kind = AgentProfileKind(
+    agent_kind = AgentTemplateKind(
         extension_registry=registry,
         agent_handler_kind=handler_kind,
     )
-    listener_kind = ListenerProfileKind()
+    listener_kind = ListenerTemplateKind()
     event_hook_kind = EventHookKind(events_service=RecordingEventsService())
     plugin_kind = PluginKind()
     agent_handlers_service = AgentHandlersService(
         extension_registry=registry,
         agent_handler_kind=handler_kind,
     )
-    agent_profiles_service = AgentProfilesService(
-        extension_registry=registry,
-        agent_profile_kind=agent_kind,
-    )
     agent_templates_service = AgentTemplatesService(
-        agent_profiles_service=agent_profiles_service,
-    )
-    listener_profiles_service = ListenerProfilesService(
         extension_registry=registry,
-        listener_profile_kind=listener_kind,
+        agent_template_kind=agent_kind,
     )
     listener_templates_service = ListenerTemplatesService(
-        listener_profiles_service=listener_profiles_service,
+        extension_registry=registry,
+        listener_template_kind=listener_kind,
     )
     extension_services = make_extension_services(
         agent_handlers_service=agent_handlers_service,

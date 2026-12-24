@@ -40,9 +40,6 @@ class _Kind(ExtensionKind):
     def get_id(self, loaded):
         return loaded.id
 
-    def assemble(self, entry):
-        return entry
-
 
 class _OtherKind(_Kind):
     manifest_type = "agent"

@@ -52,9 +52,9 @@ if TYPE_CHECKING:
 # `__init__` is the author's code and can act on the server, so it must not run for an
 # extension that is then skipped.
 @dataclass(frozen=True)
-class DiscoveredExtension[EntryT: ExtensionMetadata, LoadedT]:
-    kind: ExtensionKind[EntryT, LoadedT]
-    extension_class: type[EntryT]
+class DiscoveredExtension[ExtensionT: ExtensionMetadata]:
+    kind: ExtensionKind[ExtensionT]
+    extension_class: type[ExtensionT]
     directory: pathlib.Path
 
     def __str__(self) -> str:
@@ -77,16 +77,16 @@ class DiscoveredExtension[EntryT: ExtensionMetadata, LoadedT]:
 
 # Default base service that loads extensions from directories. Expects to
 # load a single extension from each directory. What differs per kind of extension
-# (manifest type, entry point base class, not-found error, assembly) comes from the
+# (manifest type, entry point base class, not-found error) comes from the
 # `ExtensionKind` it is built with.
-class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
+class ExtensionLoaderService[ExtensionT: ExtensionMetadata]:
     @property
-    def kind(self) -> ExtensionKind[EntryT, LoadedT]:
+    def kind(self) -> ExtensionKind[ExtensionT]:
         return self._kind
 
     def __init__(
         self,
-        kind: ExtensionKind[EntryT, LoadedT],
+        kind: ExtensionKind[ExtensionT],
         release_service: ReleaseService,
         paths_service: PathsService,
         get_extension_services: Callable[[str], ExtensionServices],
@@ -178,6 +178,9 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
             try:
                 # Check dependency entry is valid
                 dependency = requirements.Requirement(entry)
+                # One for another platform is not installed on this one.
+                if dependency.marker is not None and not dependency.marker.evaluate():
+                    continue
                 # Check dependency exists and is a compatible version without importing
                 # the module.
                 dependency_version = importlib.metadata.version(dependency.name)
@@ -203,9 +206,9 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
 
     @staticmethod
     def _attach_third_party_dependencies_to_extension_class(
-        extension_class: type[EntryT],
+        extension_class: type[ExtensionT],
         dependencies: set[requirements.Requirement],
-    ) -> type[EntryT]:
+    ) -> type[ExtensionT]:
         extension_class.third_party_dependencies = dependencies
         return extension_class
 
@@ -214,7 +217,7 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
         extension_directory: pathlib.Path,
         extension_module: str,
         extension_symbol: str,
-    ) -> type[EntryT]:
+    ) -> type[ExtensionT]:
         # Check for a valid extension directory structure as specified by the manifest
         # file.
         extension_file = pathlib.Path(
@@ -334,13 +337,13 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
 
     @staticmethod
     def _get_extension_framework_version_compatibility(
-        extension_class: type[EntryT],
+        extension_class: type[ExtensionT],
     ) -> version.Version:
         return extension_class.compatible_framework_version
 
     def _validate_extension_framework_version_compatibility(
         self,
-        extension_class: type[EntryT],
+        extension_class: type[ExtensionT],
     ) -> None:
         extension_framework_version = (
             self._get_extension_framework_version_compatibility(
@@ -377,10 +380,10 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
 
     # Creates a discovered extension, which runs its `__init__`.
     def create_extension(
-        self, discovered: DiscoveredExtension[EntryT, LoadedT]
-    ) -> LoadedT:
+        self, discovered: DiscoveredExtension[ExtensionT]
+    ) -> ExtensionT:
         try:
-            entry = construct_bound(
+            return construct_bound(
                 cls=discovered.extension_class,
                 bind=lambda extension: {
                     "_services": self._get_extension_services(discovered.label)
@@ -396,7 +399,6 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
                 extension_directory=str(discovered.directory),
                 internal_error_message=str(exc),
             ) from None
-        return self._kind.assemble(entry)
 
     # Imports and validates the extension in a directory without creating it. Returns
     # `None` if it is disabled.
@@ -404,7 +406,7 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
         self,
         directory: pathlib.Path,
         ignore_enabled_extension_flag: bool = False,
-    ) -> DiscoveredExtension[EntryT, LoadedT] | None:
+    ) -> DiscoveredExtension[ExtensionT] | None:
         manifest = self._validate_manifest_json_file(
             extension_directory=directory,
             manifest_file_path=self._get_manifest_json_file_path(
