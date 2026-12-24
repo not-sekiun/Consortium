@@ -71,6 +71,10 @@ class BaseEventHook(ExtensionServicesMixin, ExtensionMetadata):
     # tracked by the events service, behind `subscribed_event_types`.
     event_types: set[EventType] | None = None
 
+    # Set by the server while the hook is set up: from when `on_setup` returns until it is
+    # unloaded.
+    _is_set_up: bool = False
+
     def __init__(self):
         self.event_hook_id: uuid.UUID = uuid.uuid4()
         self.logger = logger.bind(
@@ -139,7 +143,7 @@ class BaseEventHook(ExtensionServicesMixin, ExtensionMetadata):
         """
         return frozenset(
             self.services.events_service.get_event_types_from_registered_event_handler(
-                event_handler=self.on_triggered,
+                event_handler=self._handle_event,
             )
         )
 
@@ -149,6 +153,13 @@ class BaseEventHook(ExtensionServicesMixin, ExtensionMetadata):
         Override to perform any setup or resource allocation required before
         the hook begins handling events.
         """
+
+    # What is subscribed to events, rather than `on_triggered` itself: a hook is
+    # subscribed before `on_setup` runs, so that `on_setup` can change what it is
+    # subscribed to, but `on_triggered` may need what `on_setup` prepares.
+    async def _handle_event(self, event: Event) -> None:
+        if self._is_set_up:
+            await self.on_triggered(event)
 
     async def on_triggered(self, event: Event) -> None:
         """Called whenever one of the subscribed event types fires.
@@ -215,7 +226,7 @@ class BaseEventHook(ExtensionServicesMixin, ExtensionMetadata):
         try:
             self.services.events_service.register_event_handler_to_event_type(
                 event_type=event_type,
-                event_handler=self.on_triggered,
+                event_handler=self._handle_event,
             )
         except EventHandlerAlreadyRegisteredError:
             return
@@ -241,7 +252,7 @@ class BaseEventHook(ExtensionServicesMixin, ExtensionMetadata):
         try:
             self.services.events_service.deregister_event_handler_from_event_type(
                 event_type=event_type,
-                event_handler=self.on_triggered,
+                event_handler=self._handle_event,
             )
         except EventHandlerNotRegisteredError:
             return
