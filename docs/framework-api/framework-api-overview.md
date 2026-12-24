@@ -22,22 +22,23 @@ shared by plugins, listeners and agent generators.
 
     `consortium extension create` (see
     [Managing Extensions](../cli-usage/managing-extensions.md#creating-an-extension))
-    generates a ready-to-edit project for any of the four extension types, with the
+    generates a ready-to-edit project for any of the five extension types, with the
     directory, `manifest.json`, and commented reference stubs already in place. The
     concepts below still apply, and understanding them makes the generated files much
     easier to work with.
 
-## The four extension types
+## The five extension types
 
 | Type       | Directory                   | Entry point                          | What it does                                                    |
 |------------|-----------------------------|--------------------------------------|-----------------------------------------------------------------|
 | Listener   | `extensions/listeners/`     | `listener_template:ListenerTemplate` | Runs a network server that agents connect through               |
-| Agent      | `extensions/agents/`        | `agent_template:AgentTemplate`       | Builds agent payloads and handles their tasks and results       |
+| Agent      | `extensions/agents/`        | `agent_template:AgentTemplate`       | Builds agent payloads                                           |
+| Agent handler | `extensions/handlers/`   | `agent_handler:AgentHandler`         | Handles the tasks and results of one type of agent              |
 | Plugin     | `extensions/plugins/`       | `plugin:Plugin`                      | Runs a persistent background loop alongside the server          |
 | Event hook | `extensions/event_hooks/`   | `event_hook:EventHook`               | Reacts to discrete framework events as they fire                |
 
 Listeners and agents are **profiles**: several cooperating classes spread across a few
-files. Plugins and event hooks are a single class in a single file. Regardless of type,
+files. Agent handlers, plugins and event hooks have a single entry class. Regardless of type,
 every extension follows the same discovery and identity rules described below.
 
 ## Extension project structure
@@ -120,7 +121,8 @@ acme.agents.recon_agent
 - `<namespace>` is a vendor or author namespace (the built-in extensions use
   `consortium`). Pick your own for extensions you publish, so your labels never collide
   with anyone else's.
-- `<extension-type>` is one of `listeners`, `agents`, `plugins`, or `event_hooks`.
+- `<extension-type>` is one of `listeners`, `agents`, `handlers`, `plugins`, or
+  `event_hooks`.
 - `<extension-name>` is a `snake_case` name for the specific extension.
 
 The label is deliberately **not** derived from the directory path or the file name, so
@@ -160,13 +162,14 @@ durable references.
 
 !!! note "Type names are a different thing"
 
-    `ListenerType.name` and `AgentType.name` (for example `tcp_json` or `recon_agent`)
-    are not extension labels. They name a transport or agent *family* and are used to
-    match agents to the listeners they may connect through (an agent template lists
-    `compatible_listener_types = {"tcp_json"}`). A type name identifies a family across
-    profiles; a label identifies a single extension project. See
-    [ListenerType](listeners/building-a-listener-profile/listener-type.md) and
-    [AgentType](agents/building-an-agent-profile/agent-type.md).
+    A `listener_type` or `agent_type` (for example `tcp_json` or `recon_agent`) is not an
+    extension label. A listener type names a transport, and matches agents to the listeners
+    they may connect through (an agent template lists
+    `compatible_listener_types = {"tcp_json"}`). An agent type names a family of agents,
+    and matches them to the agent handler that owns it. Several profiles can share a type
+    name; a label identifies a single extension project. See
+    [The listener type](listeners/building-a-listener-profile/listener-template.md#the-listener-type)
+    and [AgentHandler](agents/building-an-agent-profile/agent-handler.md).
 
 ## Shared metadata
 
@@ -286,8 +289,8 @@ graph. Each skipped extension is logged with the reason.
 
 An extension can depend on an extension of any type: an event hook on a plugin, a plugin
 on an agent profile, a listener profile on an event hook, and so on. Extensions that do
-not depend on each other load in the order listener profiles, agent profiles, event
-hooks, plugins.
+not depend on each other load in the order listener profiles, agent handlers, agent
+profiles, event hooks, plugins.
 
 ## How the server loads and shuts down extensions
 
@@ -315,8 +318,8 @@ agent generators, then shuts the extensions down:
    (5 seconds by default), or refuses to, is cancelled.
 2. Every extension is torn down (`on_teardown()` for plugins and event hooks), one at a time and never before an
    extension that depends on it, whatever their types. Otherwise plugins go first, then
-   event hooks, agent profiles and listener profiles, last loaded first. So an event
-   hook still receives the events plugins emit while they tear down. See
+   event hooks, agent profiles, agent handlers and listener profiles, last loaded first. So
+   an event hook still receives the events plugins emit while they tear down. See
    [Event Hook Teardown](event-hooks/building-an-event-hook/event-hook-teardown.md) for
    what happens to a hook's running handlers.
 

@@ -102,7 +102,6 @@ nav = [
             "framework-api/listeners/listeners-overview.md",
             { "Building a Listener Profile" = [
                 "framework-api/listeners/building-a-listener-profile/project-setup.md",
-                "framework-api/listeners/building-a-listener-profile/listener-type.md",
                 "framework-api/listeners/building-a-listener-profile/listener-template.md",
                 "framework-api/listeners/building-a-listener-profile/listener-protocol.md",
                 "framework-api/listeners/building-a-listener-profile/task-message-muxing.md",
@@ -118,7 +117,7 @@ nav = [
             "framework-api/agents/agents-overview.md",
             { "Building an Agent Profile" = [
                 "framework-api/agents/building-an-agent-profile/agent-capabilities.md",
-                "framework-api/agents/building-an-agent-profile/agent-type.md",
+                "framework-api/agents/building-an-agent-profile/agent-handler.md",
                 "framework-api/agents/building-an-agent-profile/agent-template.md",
                 "framework-api/agents/building-an-agent-profile/agent-generator.md",
                 "framework-api/agents/building-an-agent-profile/complete-agent-profile.md"

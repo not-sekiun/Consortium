@@ -1,16 +1,19 @@
 # Complete Agent Profile
 
-Bringing all profile files together for the Recon Agent. This is the full source for a
-minimal but complete agent profile.
+Bringing all the files together for the Recon Agent. This is the full source for a
+minimal but complete agent: the agent handler that runs its tasks, and the agent profile
+that builds it.
 
-## agent_type.py
+## The agent handler
+
+`consortium/extensions/handlers/recon_agent/agent_handler.py`:
 
 ```python
 import pathlib
 
 from consortium.framework.agents import (
     BaseAgentCapability,
-    BaseAgentType,
+    BaseAgentHandler,
     Failure,
     Success,
 )
@@ -74,16 +77,25 @@ class DownloadCapability(BaseAgentCapability):
         return Success(message="Download complete.")
 
 
-class AgentType(BaseAgentType):
-    name = "recon_agent"
-    agent_capabilities = {
+class AgentHandler(BaseAgentHandler):
+    label = "consortium.handlers.recon_agent"
+    name = "Recon Agent Handler"
+    description = "Runs the tasks of recon agents."
+    version = "0.1.0"
+    compatible_framework_version = ">=0.1.0a1"
+    authors = {"Your Name"}
+
+    agent_type = "recon_agent"
+    capabilities = {
         InfoCapability,
         ShellCapability,
         DownloadCapability,
     }
 ```
 
-## agent_generator.py
+## The agent profile
+
+`consortium/extensions/agents/recon_agent/agent_generator.py`:
 
 ```python
 from consortium.framework.agents import BaseAgentGenerator, BaseAgentGeneratorBuildStep
@@ -114,14 +126,13 @@ class AgentGenerator(BaseAgentGenerator):
     agent_generator_build_steps = [BuildScript]
 ```
 
-## agent_template.py
+`consortium/extensions/agents/recon_agent/agent_template.py`:
 
 ```python
 from consortium.framework.agents import BaseAgentTemplate
 from consortium.framework.options import ChoiceValueOption, SingleValueOption
 
 from .agent_generator import AgentGenerator
-from .agent_type import AgentType
 
 
 class AgentTemplate(BaseAgentTemplate):
@@ -136,7 +147,8 @@ class AgentTemplate(BaseAgentTemplate):
     authors = {"Your Name"}
 
     agent_generator = AgentGenerator
-    agent_type = AgentType
+    agent_type = "recon_agent"
+    extension_dependencies = {"consortium.handlers.recon_agent"}
     compatible_listener_types = {"tcp_json"}
 
     options = {

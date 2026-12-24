@@ -1,18 +1,8 @@
 # Complete Listener Profile
 
-Here are the three files of the TCP JSON Listener combining every concept covered in
+Here are the two files of the TCP JSON Listener combining every concept covered in
 [Project Setup](project-setup.md) through [Listener Conventions](listener-conventions.md).
 This is the full source for a minimal but complete listener profile.
-
-## listener_type.py
-
-```python
-from consortium.framework.listeners import BaseListenerType
-
-
-class ListenerType(BaseListenerType):
-    name = "tcp_json"
-```
 
 ## listener_template.py
 
@@ -22,7 +12,6 @@ from consortium.framework.listeners import BaseListenerTemplate
 from consortium.framework.options import SingleValueOption
 
 from .listener import Listener
-from .listener_type import ListenerType
 
 
 def _validate_loopback_warning(parameters: dict) -> None:
@@ -45,7 +34,7 @@ class ListenerTemplate(BaseListenerTemplate):
     authors = {"Your Name"}
 
     listener = Listener
-    listener_type = ListenerType
+    listener_type = "tcp_json"
     validating_function = _validate_loopback_warning
     options = {
         SingleValueOption(
