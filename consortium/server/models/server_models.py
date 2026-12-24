@@ -5,6 +5,7 @@ from typing import Any, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
+from consortium.api.models.user_account_models import USERNAME_PATTERN
 from consortium.server.models.config_path_types import ProjectFilePath
 from consortium.server.models.extension_models import ExtensionType
 from consortium.server.models.logging_models import LoggingConfigModel
@@ -26,7 +27,7 @@ class SSLConfigModel(BaseModel):
 class InMemoryAdminConfigModel(BaseModel):
     model_config = _CONFIG_SECTION
 
-    username: str = Field(default="admin", min_length=1)
+    username: str = Field(default="admin", pattern=f"^{USERNAME_PATTERN}$")
     password: SecretStr = Field(default=SecretStr("admin"), min_length=1)
 
 

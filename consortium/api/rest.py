@@ -1232,8 +1232,8 @@ class RestAPI:
         Raises:
             RestAPIOperationError: 409 `USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR`
                 if the username is taken.
-            RestAPIOperationError: 422 `EMPTY_USER_ACCOUNT_USERNAME_ERROR` if the
-                username is empty.
+            RestAPIOperationError: 422 `INVALID_USER_ACCOUNT_USERNAME_ERROR` if the
+                username is not valid.
             RestAPIOperationError: 422 `EMPTY_USER_ACCOUNT_PASSWORD_ERROR` if the
                 password is empty.
             RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the password
@@ -1281,8 +1281,8 @@ class RestAPI:
                 has no user account or the account has been deleted.
             RestAPIOperationError: 409 `USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR`
                 if the username is taken.
-            RestAPIOperationError: 422 `EMPTY_USER_ACCOUNT_USERNAME_ERROR` if the
-                username is empty.
+            RestAPIOperationError: 422 `INVALID_USER_ACCOUNT_USERNAME_ERROR` if the
+                username is not valid.
             RestAPIOperationError: 422 `EMPTY_USER_ACCOUNT_PASSWORD_ERROR` if the
                 new password is empty.
             RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if either
@@ -1331,8 +1331,8 @@ class RestAPI:
                 account has that ID.
             RestAPIOperationError: 409 `USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR`
                 if the username is taken.
-            RestAPIOperationError: 422 `EMPTY_USER_ACCOUNT_USERNAME_ERROR` if the
-                username is empty.
+            RestAPIOperationError: 422 `INVALID_USER_ACCOUNT_USERNAME_ERROR` if the
+                username is not valid.
             RestAPIOperationError: 422 `EMPTY_USER_ACCOUNT_PASSWORD_ERROR` if the
                 password is empty.
             RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the password

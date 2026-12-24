@@ -6,7 +6,10 @@ from dataclasses import dataclass, field
 
 from pydantic import ValidationError
 
-from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
+from consortium.api.models.user_account_models import (
+    MAX_PASSWORD_LENGTH,
+    USERNAME_PATTERN,
+)
 from consortium.cli.context import CLIContext
 from consortium.cli.operations import roles
 from consortium.cli.operations.extensions import BatchResult, ItemFailure, ItemSuccess
@@ -16,8 +19,8 @@ from consortium.server.exceptions.service_exceptions.base_service_exception impo
 )
 from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
     EmptyUserAccountPasswordError,
-    EmptyUserAccountUsernameError,
     InvalidUserAccountRoleError,
+    InvalidUserAccountUsernameError,
     UserAccountNotFoundError,
     UserAccountPasswordTooLongError,
 )
@@ -75,6 +78,23 @@ class AccountDeleteResult(BatchResult):
     no_accounts_remain: bool = False
 
 
+# What is wrong with a username, or None. Also validates the interactive prompts, and a dry
+# run, which never gets to the service's own check.
+def username_problem(username: str) -> str | None:
+    if re.fullmatch(USERNAME_PATTERN, username):
+        return None
+    return (
+        "The username can only contain printable ASCII characters, and cannot be empty "
+        "or start or end with a space."
+    )
+
+
+def _check_username(username: str) -> None:
+    problem = username_problem(username=username)
+    if problem is not None:
+        raise CLIUsageError(problem)
+
+
 def _check_password_length(password: str | None) -> None:
     # The message never includes the password itself.
     if password is not None and len(password) > MAX_PASSWORD_LENGTH:
@@ -99,7 +119,7 @@ def _translate_service_errors() -> Generator[None]:
     except (
         UserAccountNotFoundError,
         InvalidUserAccountRoleError,
-        EmptyUserAccountUsernameError,
+        InvalidUserAccountUsernameError,
         EmptyUserAccountPasswordError,
         UserAccountPasswordTooLongError,
     ) as error:
@@ -206,8 +226,7 @@ async def create_account(
     dry_run: bool = False,
 ) -> AccountEntry:
     resolved_role = await require_role(context=context, role=role)
-    if not username or not username.strip():
-        raise CLIUsageError("Username cannot be empty.")
+    _check_username(username=username)
     if password == "" or (password is None and not dry_run):
         raise CLIUsageError("Password cannot be empty.")
     _check_password_length(password=password)
@@ -242,8 +261,8 @@ async def update_account(
         raise CLIUsageError(
             "Nothing to update; supply --username, --role or a password."
         )
-    if username is not None and not username.strip():
-        raise CLIUsageError("Username cannot be empty.")
+    if username is not None:
+        _check_username(username=username)
     if password == "":
         raise CLIUsageError("Password cannot be empty.")
     _check_password_length(password=password)

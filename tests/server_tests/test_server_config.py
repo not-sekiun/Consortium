@@ -146,6 +146,10 @@ logging:
         ),
         ("server: {remote_host_blacklist: [evil.example]}", "remote_host_blacklist"),
         ("server: {remote_host_whitelist: [10.0.0.1/8]}", "remote_host_whitelist"),
+        (
+            "server: {database: {in_memory_admin: {username: ' admin'}}}",
+            "in_memory_admin.username",
+        ),
         ("sever: {}", "sever: .*type=extra_forbidden"),
         ("server: {ssl: {keyfle: a}}", "server.ssl.keyfle: .*type=extra_forbidden"),
         ("logging: {levle: INFO}", "logging.levle: .*type=extra_forbidden"),
