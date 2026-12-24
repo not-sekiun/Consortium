@@ -108,17 +108,12 @@ class PayloadsService:
         return payload
 
     @log_and_propagate_error_on_service_method
-    async def load_repository_metadata(self, reconcile: bool = True) -> None:
+    async def load_repository_metadata(self) -> None:
         """Reloads the payloads from the database, replacing those held in memory.
 
-        The server calls this when it starts. With `reconcile`, payloads whose files or
-        directories are missing from disk are warned about, dropped, and deleted from
-        the database. Without it the database is left untouched and those payloads stay
-        loaded with `exists_on_disk` false. If loading fails, the payloads already
-        held in memory are kept.
-
-        Args:
-            reconcile: Whether to drop and delete payloads that are missing from disk.
+        The server calls this when it starts. Payloads whose files or directories are
+        missing from disk are warned about and stay loaded with `exists_on_disk` false.
+        If loading fails, the payloads already held in memory are kept.
 
         Raises:
             RepositoryResourceDataSchemaError: If a stored payload's data fails
@@ -127,7 +122,7 @@ class PayloadsService:
                 inspected.
             RepositoryDatabaseError: If the database cannot be read.
         """
-        await self._repository_service.load_repository_metadata(reconcile=reconcile)
+        await self._repository_service.load_repository_metadata()
         self._logger.debug("Loaded payloads repository metadata")
 
     @log_and_propagate_error_on_service_method

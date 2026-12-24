@@ -124,18 +124,13 @@ class RepositoryService:
             f"repository_name={self.repository_name!r})"
         )
 
-    async def load_repository_metadata(self, reconcile: bool = True) -> None:
+    async def load_repository_metadata(self) -> None:
         """Loads repository resource metadata from the SQL database.
 
-        Replaces the current in-memory index with the validated records. When
-        `reconcile` is `True` (default), records whose files or directories are missing
-        from disk are warned about, dropped from the index, and deleted from SQL. When
-        `reconcile` is `False`, the database is left untouched and missing-on-disk
-        records remain in the loaded index with `exists_on_disk == False`. Validation
-        or database failures leave the previous in-memory index untouched.
-
-        Args:
-            reconcile: Whether to drop and delete missing-on-disk records from SQL.
+        Replaces the current in-memory index with the validated records. Records whose
+        files or directories are missing from disk are warned about and stay in the
+        index with `exists_on_disk == False`. Validation or database failures leave the
+        previous in-memory index untouched.
 
         Raises:
             RepositoryResourceDataSchemaError: If a persisted `data` field fails
@@ -167,21 +162,19 @@ class RepositoryService:
 
             # Stage the replacement so validation or inspection failures preserve the
             # live index.
-            unsynced_resource_ids: list[uuid.UUID] = []
             hydrated: dict[str, RepositoryFile | RepositoryDirectory] = {}
             for record in records:
                 resource_id_str = str(record.resource_id)
                 # Storage paths use the resource ID, never the display name.
                 resource_path = self.repository_directory_path / resource_id_str
-                exists = await asyncio.to_thread(_stat_exists, resource_path)
-                if not exists and reconcile:
-                    unsynced_resource_ids.append(record.resource_id)
+                # The record is kept: the file can come back, for example when its drive
+                # is mounted again, but a deleted record cannot.
+                if not await asyncio.to_thread(_stat_exists, resource_path):
                     self._logger.warning(
-                        "Dropping missing repository resource '{}' at '{}'",
+                        "Repository resource '{}' is missing from disk at '{}'",
                         resource_id_str,
                         resource_path,
                     )
-                    continue
 
                 resource_type = (
                     RepositoryDirectory if record.is_directory else RepositoryFile
@@ -191,18 +184,6 @@ class RepositoryService:
                 )
 
             self._resources = hydrated
-            if unsynced_resource_ids:
-                try:
-                    await self._repository_database.delete_resources_by_resource_ids(
-                        repository=self.repository_name,
-                        resource_ids=unsynced_resource_ids,
-                    )
-                except Exception:
-                    self._logger.exception(
-                        "Failed to delete reconciled repository metadata for '{}'; "
-                        "surviving resources remain available in memory",
-                        self.repository_name,
-                    )
 
     def reserve_resource_id(self) -> uuid.UUID:
         """Generates and reserves a resource ID to be claimed during resource creation.
@@ -677,9 +658,9 @@ class RepositoryService:
         """Deletes a repository resource from disk and removes it from SQL and memory.
 
         Deleted bytes cannot be rolled back: a failed database delete leaves the
-        resource deregistered in memory and a stale SQL row that the next load with
-        `reconcile=True` reconciles. A failed directory deletion may leave partially
-        deleted contents. This is not a crash-consistent transaction.
+        resource deregistered in memory and a stale SQL row that the next load lists as
+        missing from disk. A failed directory deletion may leave partially deleted
+        contents. This is not a crash-consistent transaction.
 
         A resource whose file or directory is already missing from the repository
         directory is deleted successfully rather than reported as an error. The caller
@@ -731,7 +712,7 @@ class RepositoryService:
             except Exception:
                 self._logger.exception(
                     "Resource '{}' was deleted from disk but its SQL metadata in '{}' "
-                    "could not be removed; the next load will reconcile its missing bytes",
+                    "could not be removed; the next load will list it as missing",
                     resource_id_str,
                     self.repository_name,
                 )

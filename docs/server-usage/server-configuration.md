@@ -104,7 +104,7 @@ The database stores accounts, roles, extension data and metadata for all three
 repositories. Resource files stay on disk under `data/server/`. Changing databases
 can therefore change which files the server recognizes. See
 [repository entries](../cli-usage/managing-repositories.md#entries) for how the
-server handles missing files at startup.
+server handles missing files.
 
 !!! warning
     When `server.database.url` is `null` or omitted (and no environment or command line override is
