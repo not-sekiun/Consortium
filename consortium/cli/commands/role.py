@@ -31,7 +31,7 @@ from consortium.cli.output import (
 
 SERVER_CONFIG_HELP = (
     "Server configuration file naming the database to use. Defaults to "
-    "data/server/server_config.json."
+    "data/server/server_config.yaml."
 )
 PERMISSION_HELP = "A permission the role grants; repeat for each permission"
 LIVE_SERVER_NOTE = (

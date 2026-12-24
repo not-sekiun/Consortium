@@ -12,7 +12,6 @@ from consortium.cli.commands.common import PASSWORD_FROM_INPUT
 from consortium.cli.output import EXIT_USAGE
 from consortium.server import start_server
 from consortium.server.exceptions.infrastructure_exceptions.config_exceptions import (
-    LoggingConfigLoadError,
     ServerConfigLoadError,
 )
 
@@ -23,49 +22,46 @@ def _server_arguments(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(["server", *argv])
 
 
-@pytest.mark.parametrize("failing_config", ["server", "logging", None])
-def test_start_server_loads_config_and_handles_load_errors(
-    failing_config, monkeypatch, capsys
-):
-    arguments = _server_arguments(["-s", "server.json", "-l", "logging.json", "-d"])
-    server_config = Mock()
-    logging_config = Mock()
-    load_server = Mock(return_value=server_config)
-    load_logging = Mock(return_value=logging_config)
-    if failing_config == "server":
-        load_server.side_effect = ServerConfigLoadError(message="Server config failed")
-    elif failing_config == "logging":
-        load_logging.side_effect = LoggingConfigLoadError(
-            message="Logging config failed"
-        )
+def test_start_server_hands_each_section_to_the_services(monkeypatch, capsys):
+    config = Mock()
+    load_server = Mock(return_value=config)
     builder = Mock()
     server = Mock(start_server=AsyncMock())
     server_factory = Mock(return_value=server)
     monkeypatch.setattr(start_server, "load_server_config", load_server)
-    monkeypatch.setattr(start_server, "load_logging_config", load_logging)
     monkeypatch.setattr(start_server, "build_server_services", builder)
     monkeypatch.setattr(start_server, "Server", server_factory)
 
-    asyncio.run(start_server._start_server(arguments=arguments))
+    asyncio.run(
+        start_server._start_server(
+            arguments=_server_arguments(["-s", "server.yaml", "-d"])
+        )
+    )
 
-    load_server.assert_called_once_with("server.json", overrides={})
-    if failing_config == "server":
-        load_logging.assert_not_called()
-    else:
-        load_logging.assert_called_once_with("logging.json", debug=True)
-    if failing_config:
-        assert capsys.readouterr().out == (
-            f"Failed to start server. {failing_config.capitalize()} config failed\n"
-        )
-        builder.assert_not_called()
-        server_factory.assert_not_called()
-    else:
-        assert capsys.readouterr().out == ""
-        builder.assert_called_once_with(
-            server_config=server_config, logging_config=logging_config
-        )
-        server_factory.assert_called_once_with(services=builder.return_value)
-        server.start_server.assert_awaited_once_with()
+    load_server.assert_called_once_with(
+        "server.yaml", overrides={"logging.level": "DEBUG"}
+    )
+    assert capsys.readouterr().out == ""
+    builder.assert_called_once_with(
+        server_config=config.server, logging_config=config.logging
+    )
+    server_factory.assert_called_once_with(services=builder.return_value)
+    server.start_server.assert_awaited_once_with()
+
+
+def test_start_server_reports_a_config_that_cannot_be_loaded(monkeypatch, capsys):
+    monkeypatch.setattr(
+        start_server,
+        "load_server_config",
+        Mock(side_effect=ServerConfigLoadError(message="Server config failed")),
+    )
+    builder = Mock()
+    monkeypatch.setattr(start_server, "build_server_services", builder)
+
+    asyncio.run(start_server._start_server(arguments=_server_arguments([])))
+
+    assert capsys.readouterr().out == "Failed to start server. Server config failed\n"
+    builder.assert_not_called()
 
 
 def test_start_server_uses_default_config_paths(monkeypatch, tmp_path):
@@ -76,7 +72,7 @@ def test_start_server_uses_default_config_paths(monkeypatch, tmp_path):
 
     asyncio.run(start_server._start_server(arguments=arguments))
 
-    load_server.assert_called_once_with(tmp_path / "server_config.json", overrides={})
+    load_server.assert_called_once_with(tmp_path / "server_config.yaml", overrides={})
 
 
 def test_start_server_passes_command_line_overrides(monkeypatch, tmp_path):
@@ -108,6 +104,16 @@ def test_start_server_passes_command_line_overrides(monkeypatch, tmp_path):
             "plugin",
             "--disable-extensions",
             "event-hook",
+            "--log-level",
+            "warning",
+            "--log-file",
+            "server.log",
+            "--log-rotation",
+            "none",
+            "--log-retention",
+            "3",
+            "--no-log-colorize",
+            "--log-secrets",
         ]
     )
     load_server = Mock(side_effect=ServerConfigLoadError(message="stop here"))
@@ -116,21 +122,24 @@ def test_start_server_passes_command_line_overrides(monkeypatch, tmp_path):
     asyncio.run(start_server._start_server(arguments=arguments))
 
     assert load_server.call_args.kwargs["overrides"] == {
-        "local_host": "127.0.0.1",
-        "local_port": 1234,
-        "remote_host_whitelist": ["10.0.0.1", "10.0.0.2"],
-        "remote_host_blacklist": ["10.0.0.3"],
-        "server_header": "nginx",
-        "ssl_keyfile": str(tmp_path.resolve() / "key.pem"),
-        "ssl_certfile": str(tmp_path.resolve() / "cert.pem"),
-        "database": "sqlite+aiosqlite:///:memory:",
-        "in_memory_admin_username": "root",
-        "in_memory_admin_password": "hunter2",
-        "disabled_extension_types": ["plugin", "event-hook"],
+        "server.local_host": "127.0.0.1",
+        "server.local_port": 1234,
+        "server.remote_host_whitelist": ["10.0.0.1", "10.0.0.2"],
+        "server.remote_host_blacklist": ["10.0.0.3"],
+        "server.server_header": "nginx",
+        "server.disabled_extension_types": ["plugin", "event-hook"],
+        "server.ssl.keyfile": str(tmp_path / "key.pem"),
+        "server.ssl.certfile": str(tmp_path / "cert.pem"),
+        "server.database.url": "sqlite+aiosqlite:///:memory:",
+        "server.database.in_memory_admin.username": "root",
+        "server.database.in_memory_admin.password": "hunter2",
+        "logging.level": "WARNING",
+        "logging.log_file": str(tmp_path / "server.log"),
+        "logging.rotation": None,
+        "logging.retention": 3,
+        "logging.colorize": False,
+        "logging.log_secrets": True,
     }
-    assert _server_arguments(["--database", "postgresql+asyncpg://db"]).database == (
-        "postgresql+asyncpg://db"
-    )
 
 
 @pytest.mark.parametrize(
@@ -147,14 +156,12 @@ def test_start_server_warns_about_admin_options_a_persistent_database_ignores(
     arguments = _server_arguments(
         ["--admin-username", "root", "--admin-password", "hunter2"]
     )
-    server_config = Mock(database=database)
+    config = Mock()
+    config.server.database.url = database
     server = Mock(start_server=AsyncMock())
     server_factory = Mock(return_value=server)
     monkeypatch.setattr(start_server, "default_server_data_directory", lambda: tmp_path)
-    monkeypatch.setattr(
-        start_server, "load_server_config", Mock(return_value=server_config)
-    )
-    monkeypatch.setattr(start_server, "load_logging_config", Mock())
+    monkeypatch.setattr(start_server, "load_server_config", Mock(return_value=config))
     monkeypatch.setattr(start_server, "build_server_services", Mock())
     monkeypatch.setattr(start_server, "Server", server_factory)
     warnings: list[str] = []
@@ -184,11 +191,8 @@ def test_start_server_warns_about_admin_options_a_persistent_database_ignores(
 def test_the_dependency_sync_skips_the_disabled_extension_types(
     monkeypatch, tmp_path, flags, expected
 ):
-    path = tmp_path / "server.json"
-    path.write_text(
-        '{"local_host": "127.0.0.1", "disabled_extension_types": ["plugin"]}',
-        encoding="utf-8",
-    )
+    path = tmp_path / "server.yaml"
+    path.write_text("server: {disabled_extension_types: [plugin]}", encoding="utf-8")
     sync = AsyncMock()
     monkeypatch.setattr(start_server.server_extension_dependency_syncer, "main", sync)
 
@@ -214,7 +218,7 @@ def test_an_invalid_server_config_stops_startup_before_the_dependency_sync(
 
     with pytest.raises(SystemExit) as exited:
         start_server.sync_extension_dependencies(
-            arguments=_server_arguments(argv=["-s", str(tmp_path / "missing.json")])
+            arguments=_server_arguments(argv=["-s", str(tmp_path / "missing.yaml")])
         )
 
     assert exited.value.code == 1
@@ -243,7 +247,8 @@ def test_server_command_reads_a_bare_admin_password_from_stdin(reload, monkeypat
     assert stdin_positions_at_sync == [0]
     # With --reload the server subprocess reads the password itself.
     expected = PASSWORD_FROM_INPUT if reload else "piped-secret"
-    assert started.call_args.kwargs["arguments"].admin_password == expected
+    arguments = vars(started.call_args.kwargs["arguments"])
+    assert arguments["server.database.in_memory_admin.password"] == expected
 
 
 def test_server_command_refuses_an_overlong_admin_password(monkeypatch, capsys):

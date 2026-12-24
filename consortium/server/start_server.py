@@ -10,56 +10,43 @@ import consortium.server.server_extension_dependency_syncer as server_extension_
 import consortium.server.server_reloader as server_reloader
 from consortium.server.database.engine import is_in_memory_sqlite_url
 from consortium.server.exceptions.infrastructure_exceptions.config_exceptions import (
-    LoggingConfigLoadError,
     ServerConfigLoadError,
 )
 from consortium.server.exceptions.service_exceptions.logging_service_exceptions import (
     LoggingServiceError,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.models.server_models import ServerConfigModel
+from consortium.server.models.server_models import ServerConfigFileModel
 from consortium.server.server import Server
-from consortium.server.server_config import load_logging_config, load_server_config
+from consortium.server.server_config import load_server_config
 from consortium.server.server_services import build_server_services
 from consortium.server.services.paths_service import (
-    LOGGING_CONFIG_FILE_NAME,
     SERVER_CONFIG_FILE_NAME,
     default_server_data_directory,
 )
 
 _logger = logger.bind(logger_name="Server", logger_type=LoggerType.SERVER_LOGGER)
 
-
-def _server_config_overrides(arguments: argparse.Namespace) -> dict[str, Any]:
-    # Paths given on the command line are relative to the working directory, while
-    # relative paths in the config file are relative to the project root.
-    overrides = {
-        "local_host": arguments.host,
-        "local_port": arguments.port,
-        "remote_host_whitelist": arguments.whitelist,
-        "remote_host_blacklist": arguments.blacklist,
-        "server_header": arguments.server_header,
-        "ssl_keyfile": arguments.ssl_keyfile
-        and str(pathlib.Path(arguments.ssl_keyfile).resolve()),
-        "ssl_certfile": arguments.ssl_certfile
-        and str(pathlib.Path(arguments.ssl_certfile).resolve()),
-        "database": arguments.database,
-        "in_memory_admin_username": arguments.admin_username or None,
-        # Not a string yet if it is to be read from standard input, which happens after
-        # the dependency sync has loaded the config.
-        "in_memory_admin_password": (arguments.admin_password or None)
-        if isinstance(arguments.admin_password, str)
-        else None,
-        "disabled_extension_types": arguments.disable_extensions,
-    }
-    return {field: value for field, value in overrides.items() if value is not None}
+_ADMIN_USERNAME_SETTING = "server.database.in_memory_admin.username"
+_ADMIN_PASSWORD_SETTING = "server.database.in_memory_admin.password"
 
 
-def _load_server_config(arguments: argparse.Namespace) -> ServerConfigModel:
+# The options that override a setting are stored under the path of that setting, such as
+# `server.ssl.keyfile`, and only when they are given.
+def _config_overrides(arguments: argparse.Namespace) -> dict[str, Any]:
+    overrides = {name: value for name, value in vars(arguments).items() if "." in name}
+    # Not a string yet if it is to be read from standard input, which happens after the
+    # dependency sync has loaded the config.
+    if not isinstance(overrides.get(_ADMIN_PASSWORD_SETTING, ""), str):
+        del overrides[_ADMIN_PASSWORD_SETTING]
+    return overrides
+
+
+def _load_server_config(arguments: argparse.Namespace) -> ServerConfigFileModel:
     return load_server_config(
         arguments.server_config
         or default_server_data_directory() / SERVER_CONFIG_FILE_NAME,
-        overrides=_server_config_overrides(arguments=arguments),
+        overrides=_config_overrides(arguments=arguments),
     )
 
 
@@ -68,13 +55,13 @@ def sync_extension_dependencies(arguments: argparse.Namespace) -> None:
     # password): a sync that installs packages restarts the server with the same
     # arguments, and the restarted server has to be the one that reads it.
     try:
-        server_config = _load_server_config(arguments=arguments)
+        config = _load_server_config(arguments=arguments)
     except ServerConfigLoadError as exc:
         print(f"Failed to start server. {exc.message}")
         sys.exit(1)
     asyncio.run(
         server_extension_dependency_syncer.main(
-            disabled_types=server_config.disabled_extension_types
+            disabled_types=config.server.disabled_extension_types
         )
     )
 
@@ -93,47 +80,42 @@ async def _start_server(arguments: argparse.Namespace) -> None:
         server_reloader.main(consortium_root=consortium_root)
         return
 
-    # Default config paths come from the paths_service module's plain values, not from
-    # a `PathsService` instance: constructing the service logs, and logging is not
-    # configured until the logging config below has been loaded (see the comment at the
-    # top of paths_service.py). `build_server_services` builds the service afterwards.
-    logging_config_path = (
-        arguments.logging_config
-        or default_server_data_directory() / LOGGING_CONFIG_FILE_NAME
-    )
-
+    # The default config path comes from the paths_service module's plain values, not
+    # from a `PathsService` instance: constructing the service logs, and logging is not
+    # configured until the config below has been loaded (see the comment at the top of
+    # paths_service.py). `build_server_services` builds the service afterwards.
     try:
-        server_config = _load_server_config(arguments=arguments)
-        logging_config = load_logging_config(logging_config_path, debug=arguments.debug)
-    except (ServerConfigLoadError, LoggingConfigLoadError) as exc:
+        config = _load_server_config(arguments=arguments)
+    except ServerConfigLoadError as exc:
         print(f"Failed to start server. {exc.message}")
         return
 
     try:
         services = build_server_services(
-            server_config=server_config,
-            logging_config=logging_config,
+            server_config=config.server,
+            logging_config=config.logging,
         )
     # The logging service wraps loguru's own errors, so an invalid rotation or
     # retention value arrives here as a `SinkConfigurationError` and an unopenable log
     # file path as a `SinkFileSystemError`. Both are caught through their common base so
-    # a bad logging configuration file still aborts with a readable message rather than
+    # a bad logging configuration still aborts with a readable message rather than
     # a traceback.
     except LoggingServiceError as exc:
         print(
-            f"Failed to start server. The provided logging configuration file "
-            f"'{logging_config_path}' "
-            f"contains invalid values: {exc}",
+            f"Failed to start server. The logging configuration contains invalid "
+            f"values: {exc}",
         )
         return
 
-    admin_options_given = (
-        arguments.admin_username is not None or arguments.admin_password is not None
+    admin_options_given = any(
+        hasattr(arguments, setting)
+        for setting in (_ADMIN_USERNAME_SETTING, _ADMIN_PASSWORD_SETTING)
     )
+    database_url = config.server.database.url
     if (
         admin_options_given
-        and server_config.database is not None
-        and not is_in_memory_sqlite_url(url=server_config.database)
+        and database_url is not None
+        and not is_in_memory_sqlite_url(url=database_url)
     ):
         _logger.warning(
             "--admin-username and --admin-password only apply to an in-memory "

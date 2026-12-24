@@ -34,7 +34,7 @@ def account_env(server_data_directory):
 
     Returns the config file's path, for the tests that pass it with `-s`.
     """
-    config = server_data_directory / "server_config.json"
+    config = server_data_directory / "server_config.yaml"
     write_server_config(config, server_data_directory.parent / "consortium.db")
 
     async def seed(services):

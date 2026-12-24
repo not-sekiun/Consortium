@@ -1,17 +1,15 @@
-import json
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+import yaml
 from pydantic import SecretStr
 
 from consortium.server.exceptions.infrastructure_exceptions.config_exceptions import (
-    LoggingConfigLoadError,
     ServerConfigLoadError,
 )
-from consortium.server.models.logging_models import LoggingConfigModel
-from consortium.server.models.server_models import ServerConfigModel
-from consortium.server.server_config import load_logging_config, load_server_config
+from consortium.server.models.server_models import ServerConfigFileModel
+from consortium.server.server_config import load_server_config
 
 
 @pytest.fixture(autouse=True)
@@ -19,148 +17,158 @@ def clear_database_environment(monkeypatch):
     monkeypatch.delenv("CONSORTIUM_DATABASE_URL", raising=False)
 
 
-@pytest.fixture(
-    params=[
-        (load_server_config, ServerConfigLoadError, "server_config.json"),
-        (load_logging_config, LoggingConfigLoadError, "logging_config.json"),
-    ],
-    ids=["server", "logging"],
-)
-def loader_case(request):
-    return request.param
+@pytest.fixture
+def path(tmp_path) -> Path:
+    return tmp_path / "server_config.yaml"
 
 
 @pytest.mark.parametrize("as_string", [False, True])
-def test_accepts_path_or_string(loader_case, as_string, tmp_path):
-    loader, _, filename = loader_case
-    path = tmp_path / filename
+def test_accepts_path_or_string(as_string, path):
     path.write_text("{}", encoding="utf-8")
 
-    config = loader(str(path) if as_string else path)
+    assert load_server_config(str(path) if as_string else path) == (
+        ServerConfigFileModel()
+    )
 
-    assert isinstance(config, (ServerConfigModel, LoggingConfigModel))
 
-
-def test_missing_file_is_an_error(loader_case, tmp_path):
-    loader, error_type, filename = loader_case
-    path = tmp_path / filename
-
-    with pytest.raises(error_type, match="does not exist") as exc_info:
-        loader(path)
+def test_missing_file_is_an_error(path):
+    with pytest.raises(ServerConfigLoadError, match="does not exist") as exc_info:
+        load_server_config(path)
 
     assert exc_info.value.detail == {"path": str(path)}
     assert str(path) in exc_info.value.message
 
 
-def test_missing_ok_server_config_uses_defaults(tmp_path):
-    config = load_server_config(tmp_path / "server_config.json", missing_ok=True)
+def test_missing_ok_uses_defaults(path):
+    config = load_server_config(path, missing_ok=True)
 
     assert config.model_dump() == {
-        "local_host": "0.0.0.0",
-        "local_port": 9999,
-        "remote_host_whitelist": (),
-        "remote_host_blacklist": (),
-        "server_header": None,
-        "ssl_keyfile": None,
-        "ssl_certfile": None,
-        "database": None,
-        "in_memory_admin_username": "admin",
-        "in_memory_admin_password": SecretStr("admin"),
-        "disabled_extension_types": (),
-    }
-
-
-def test_logging_defaults(tmp_path):
-    path = tmp_path / "logging_config.json"
-    path.write_text("{}", encoding="utf-8")
-
-    config = load_logging_config(path)
-
-    assert config.model_dump() == {
-        "level": "INFO",
-        "log_file": None,
-        "rotation": None,
-        "retention": 1,
-        "colorize": True,
-        "log_secrets": False,
-    }
-
-
-def test_server_config_values_and_utf8(tmp_path):
-    path = tmp_path / "server_config.json"
-    path.write_text(
-        json.dumps(
-            {
-                "local_host": "127.0.0.1",
-                "local_port": 8080,
-                "remote_host_whitelist": ["127.0.0.1"],
-                "remote_host_blacklist": ["192.0.2.1"],
-                "server_header": "\u670d\u52a1\u5668",
-                "database": "sqlite+aiosqlite:///custom.db",
+        "server": {
+            "local_host": "0.0.0.0",
+            "local_port": 9999,
+            "remote_host_whitelist": (),
+            "remote_host_blacklist": (),
+            "server_header": None,
+            "disabled_extension_types": (),
+            "ssl": {"keyfile": None, "certfile": None},
+            "database": {
+                "url": None,
+                "in_memory_admin": {
+                    "username": "admin",
+                    "password": SecretStr("admin"),
+                },
             },
-            ensure_ascii=False,
-        ),
+        },
+        "logging": {
+            "level": "INFO",
+            "log_file": None,
+            "rotation": None,
+            "retention": 1,
+            "colorize": True,
+            "log_secrets": False,
+        },
+    }
+
+
+def test_values_and_utf8(path, tmp_path):
+    log_file = tmp_path / "{time}.log"
+    path.write_text(
+        f"""
+server:
+  local_host: 127.0.0.1
+  local_port: 8080
+  remote_host_whitelist: [127.0.0.1]
+  remote_host_blacklist: ["::1"]
+  server_header: 服务器
+  database:
+    url: sqlite+aiosqlite:///custom.db
+    in_memory_admin: {{username: root, password: "0123"}}
+logging:
+  level: WARNING
+  log_file: '{log_file}'
+  rotation: 1 MB
+  retention: 3
+  colorize: false
+  log_secrets: true
+""",
         encoding="utf-8",
     )
 
     config = load_server_config(path)
 
-    assert config.local_host == "127.0.0.1"
-    assert config.local_port == 8080
-    assert config.remote_host_whitelist == ("127.0.0.1",)
-    assert config.remote_host_blacklist == ("192.0.2.1",)
-    assert config.server_header == "\u670d\u52a1\u5668"
-    assert config.database == "sqlite+aiosqlite:///custom.db"
-
-
-def test_logging_config_values(tmp_path):
-    path = tmp_path / "logging_config.json"
-    values = {
+    assert config.server.local_host == "127.0.0.1"
+    assert config.server.local_port == 8080
+    assert config.server.remote_host_whitelist == ("127.0.0.1",)
+    assert config.server.remote_host_blacklist == ("::1",)
+    assert config.server.server_header == "服务器"
+    assert config.server.database.url == "sqlite+aiosqlite:///custom.db"
+    in_memory_admin = config.server.database.in_memory_admin
+    assert in_memory_admin.username == "root"
+    assert in_memory_admin.password == SecretStr("0123")
+    assert config.logging.model_dump() == {
         "level": "WARNING",
-        "log_file": str(tmp_path / "server.log"),
+        "log_file": log_file,
         "rotation": "1 MB",
         "retention": 3,
         "colorize": False,
         "log_secrets": True,
     }
-    path.write_text(json.dumps(values), encoding="utf-8")
-
-    config = load_logging_config(path)
-
-    assert config.model_dump() == {**values, "log_file": Path(values["log_file"])}
 
 
 @pytest.mark.parametrize(
-    ("content", "error_type_code"),
+    ("content", "error"),
     [
-        ("{", "json_invalid"),
-        ("", "json_invalid"),
-        ("[]", "model_type"),
-        ("null", "model_type"),
-        ('"text"', "model_type"),
-        ("42", "model_type"),
-        ("true", "model_type"),
+        ("server: {", r"not valid YAML \(line 1\)"),
+        ("server:\n  local_host: a: b", r"not valid YAML \(line 2\)"),
+        ("server: {server_header: 2026-13-01}", "not valid YAML"),
+        ("", "type=model_type"),
+        ("[]", "type=model_type"),
+        ("text", "type=model_type"),
+        ("server:", "server: .*type=model_type"),
+        ("server: {local_port: bad}", "server.local_port: .*type=int_parsing"),
+        ("logging: {level: bad}", "logging.level: .*type=literal_error"),
+        ("sever: {}", "sever: .*type=extra_forbidden"),
+        ("server: {ssl: {keyfle: a}}", "server.ssl.keyfle: .*type=extra_forbidden"),
+        ("logging: {levle: INFO}", "logging.levle: .*type=extra_forbidden"),
     ],
 )
-def test_invalid_json_roots(loader_case, content, error_type_code, tmp_path):
-    loader, error_type, filename = loader_case
-    path = tmp_path / filename
+@pytest.mark.parametrize("missing_ok", [False, True])
+def test_invalid_files_are_typed_errors(content, error, missing_ok, path):
     path.write_text(content, encoding="utf-8")
 
-    with pytest.raises(error_type, match=f"type={error_type_code}") as exc_info:
-        loader(path)
+    with pytest.raises(ServerConfigLoadError, match=error) as exc_info:
+        load_server_config(path, missing_ok=missing_ok)
 
     assert exc_info.value.detail == {"path": str(path)}
     assert str(path) in exc_info.value.message
 
 
-def test_non_utf8_file_is_a_typed_error(loader_case, tmp_path):
-    loader, error_type, filename = loader_case
-    path = tmp_path / filename
+@pytest.mark.parametrize(
+    "content",
+    [
+        # PyYAML quotes the line, and an undefined alias by its name.
+        "server: {database: {url: postgresql://u:hunter2@h/db, url: : }",
+        "server: {database: {in_memory_admin: {password: *hunter2}}}",
+        # A valid document whose values have the wrong type.
+        "server: {database: {url: [postgresql://u:hunter2@h/db]}}",
+        "server: {database: {in_memory_admin: {password: [hunter2]}}, local_port: x}",
+    ],
+)
+def test_errors_do_not_reveal_credentials(content, path):
+    path.write_text(content, encoding="utf-8")
+
+    with pytest.raises(ServerConfigLoadError) as exc_info:
+        load_server_config(path)
+
+    assert "hunter2" not in exc_info.value.message
+    assert exc_info.value.__suppress_context__
+
+
+def test_non_utf8_file_is_a_typed_error(path):
     path.write_bytes(bytes([0xFF, 0xFE]) + b"{}")
 
-    with pytest.raises(error_type, match="valid UTF-8 text") as exc_info:
-        loader(path)
+    with pytest.raises(ServerConfigLoadError, match="valid UTF-8 text") as exc_info:
+        load_server_config(path)
 
     assert exc_info.value.detail == {"path": str(path)}
 
@@ -172,138 +180,91 @@ def test_non_utf8_file_is_a_typed_error(loader_case, tmp_path):
         (OSError("read failed"), "Could not read.*read failed"),
     ],
 )
-def test_filesystem_errors(loader_case, error, message, monkeypatch, tmp_path):
-    loader, error_type, filename = loader_case
-    path = tmp_path / filename
+@pytest.mark.parametrize("missing_ok", [False, True])
+def test_filesystem_errors(error, message, missing_ok, monkeypatch, path):
     monkeypatch.setattr("builtins.open", Mock(side_effect=error))
 
-    with pytest.raises(error_type, match=message) as exc_info:
-        loader(path)
+    with pytest.raises(ServerConfigLoadError, match=message) as exc_info:
+        load_server_config(path, missing_ok=missing_ok)
 
     assert exc_info.value.detail == {"path": str(path)}
     assert str(path) in exc_info.value.message
-
-
-@pytest.mark.parametrize("content", ["{", "[]", '{"local_port": "bad"}'])
-def test_missing_ok_does_not_ignore_invalid_files(content, tmp_path):
-    path = tmp_path / "server_config.json"
-    path.write_text(content, encoding="utf-8")
-
-    with pytest.raises(ServerConfigLoadError) as exc_info:
-        load_server_config(path, missing_ok=True)
-
-    assert exc_info.value.detail == {"path": str(path)}
-
-
-@pytest.mark.parametrize("error", [PermissionError("denied"), OSError("read failed")])
-def test_missing_ok_does_not_ignore_read_errors(error, monkeypatch, tmp_path):
-    monkeypatch.setattr("builtins.open", Mock(side_effect=error))
-
-    with pytest.raises(ServerConfigLoadError):
-        load_server_config(tmp_path / "server_config.json", missing_ok=True)
-
-
-@pytest.mark.parametrize(
-    ("loader", "error_type", "values", "field", "error_code"),
-    [
-        (
-            load_server_config,
-            ServerConfigLoadError,
-            {"local_port": "bad"},
-            "local_port",
-            "int_parsing",
-        ),
-        (
-            load_logging_config,
-            LoggingConfigLoadError,
-            {"level": "bad"},
-            "level",
-            "literal_error",
-        ),
-    ],
-)
-def test_validation_errors_are_formatted(
-    loader, error_type, values, field, error_code, tmp_path
-):
-    path = tmp_path / "config.json"
-    path.write_text(json.dumps(values), encoding="utf-8")
-
-    with pytest.raises(error_type) as exc_info:
-        loader(path)
-
-    assert exc_info.value.detail == {"path": str(path)}
-    assert str(path) in exc_info.value.message
-    assert "1 validation error:" in exc_info.value.message
-    assert f"  - {field}:" in exc_info.value.message
-    assert f"(type={error_code})" in exc_info.value.message
 
 
 @pytest.mark.parametrize("environment_url", [None, "", "sqlite+aiosqlite:///env.db"])
-def test_database_environment_override(environment_url, monkeypatch, tmp_path):
+def test_database_environment_override(environment_url, monkeypatch, path):
     file_url = "sqlite+aiosqlite:///file.db"
-    path = tmp_path / "server_config.json"
-    path.write_text(json.dumps({"database": file_url}), encoding="utf-8")
+    path.write_text(f"server: {{database: {{url: '{file_url}'}}}}", encoding="utf-8")
     if environment_url is not None:
         monkeypatch.setenv("CONSORTIUM_DATABASE_URL", environment_url)
 
     config = load_server_config(path)
 
-    assert config.database == (environment_url or file_url)
+    assert config.server.database.url == (environment_url or file_url)
 
 
-def test_database_environment_override_with_missing_ok(monkeypatch, tmp_path):
+def test_database_environment_override_with_missing_ok(monkeypatch, path):
     monkeypatch.setenv("CONSORTIUM_DATABASE_URL", "sqlite+aiosqlite:///env.db")
 
-    config = load_server_config(tmp_path / "server_config.json", missing_ok=True)
+    config = load_server_config(path, missing_ok=True)
 
-    assert config.database == "sqlite+aiosqlite:///env.db"
-
-
-@pytest.mark.parametrize("values", [{}, {"level": "ERROR"}])
-def test_debug_overrides_configured_logging_level(values, tmp_path):
-    path = tmp_path / "logging_config.json"
-    path.write_text(json.dumps(values), encoding="utf-8")
-
-    config = load_logging_config(path, debug=True)
-
-    assert config.level == "DEBUG"
+    assert config.server.database.url == "sqlite+aiosqlite:///env.db"
 
 
-def test_debug_still_rejects_invalid_configured_logging_level(tmp_path):
-    path = tmp_path / "logging_config.json"
-    path.write_text(json.dumps({"level": "invalid"}), encoding="utf-8")
-
-    with pytest.raises(LoggingConfigLoadError, match="type=literal_error") as exc_info:
-        load_logging_config(path, debug=True)
-
-    assert exc_info.value.detail == {"path": str(path)}
-
-
-def test_overrides_take_precedence_over_the_environment_and_file(monkeypatch, tmp_path):
-    path = tmp_path / "server_config.json"
+def test_overrides_take_precedence_over_the_environment_and_file(
+    monkeypatch, path, tmp_path
+):
+    certificate, key = tmp_path / "file.crt", tmp_path / "flag.key"
+    certificate.touch()
+    key.touch()
     path.write_text(
-        json.dumps({"local_port": 8080, "database": "sqlite+aiosqlite:///file.db"}),
+        yaml.safe_dump(
+            {
+                "server": {
+                    "local_port": 8080,
+                    "ssl": {"certfile": str(certificate)},
+                    "database": {"url": "sqlite+aiosqlite:///file.db"},
+                }
+            }
+        ),
         encoding="utf-8",
     )
     monkeypatch.setenv("CONSORTIUM_DATABASE_URL", "sqlite+aiosqlite:///env.db")
 
-    assert load_server_config(path).database == "sqlite+aiosqlite:///env.db"
     config = load_server_config(
         path,
-        overrides={"database": "sqlite+aiosqlite:///flag.db", "local_host": "::1"},
+        overrides={
+            "server.database.url": "sqlite+aiosqlite:///flag.db",
+            "server.local_host": "::1",
+            "server.ssl.keyfile": str(key),
+            "logging.level": "DEBUG",
+        },
     )
 
-    assert config.database == "sqlite+aiosqlite:///flag.db"
-    assert config.local_host == "::1"
-    assert config.local_port == 8080
+    assert config.server.database.url == "sqlite+aiosqlite:///flag.db"
+    assert config.server.local_host == "::1"
+    assert config.logging.level == "DEBUG"
+    # The settings next to an overridden one keep their values.
+    assert config.server.local_port == 8080
+    assert config.server.ssl.certfile == certificate
+    assert config.server.ssl.keyfile == key
 
 
-def test_invalid_override_is_a_typed_error(tmp_path):
+def test_an_override_does_not_hide_an_invalid_file(path):
+    path.write_text("logging: {level: invalid}", encoding="utf-8")
+
+    with pytest.raises(ServerConfigLoadError, match="type=literal_error") as exc_info:
+        load_server_config(path, overrides={"logging.level": "DEBUG"})
+
+    assert exc_info.value.detail == {"path": str(path)}
+
+
+def test_invalid_override_is_a_typed_error(path, tmp_path):
     with pytest.raises(ServerConfigLoadError, match="Invalid server option") as error:
         load_server_config(
-            tmp_path / "server_config.json",
+            path,
             missing_ok=True,
-            overrides={"ssl_keyfile": str(tmp_path / "missing.pem")},
+            overrides={"server.ssl.keyfile": str(tmp_path / "missing.pem")},
         )
 
-    assert error.value.detail == {"overrides": ["ssl_keyfile"]}
+    assert error.value.detail == {"overrides": ["server.ssl.keyfile"]}

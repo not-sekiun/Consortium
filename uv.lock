@@ -529,6 +529,7 @@ dependencies = [
     { name = "prompt-toolkit" },
     { name = "pydantic" },
     { name = "pyjwt" },
+    { name = "pyyaml" },
     { name = "rich" },
     { name = "slowapi" },
     { name = "sqlalchemy", extra = ["asyncio"] },
@@ -547,7 +548,6 @@ dev = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "pytest-xdist" },
-    { name = "pyyaml" },
     { name = "ruff" },
     { name = "schemathesis" },
     { name = "ty" },
@@ -559,25 +559,21 @@ docs = [
 harness = [
     { name = "langchain" },
     { name = "langgraph" },
-    { name = "pyyaml" },
 ]
 harness-anthropic = [
     { name = "langchain" },
     { name = "langchain-anthropic" },
     { name = "langgraph" },
-    { name = "pyyaml" },
 ]
 harness-ollama = [
     { name = "langchain" },
     { name = "langchain-ollama" },
     { name = "langgraph" },
-    { name = "pyyaml" },
 ]
 harness-openai = [
     { name = "langchain" },
     { name = "langchain-openai" },
     { name = "langgraph" },
-    { name = "pyyaml" },
 ]
 
 [package.metadata]
@@ -594,6 +590,7 @@ requires-dist = [
     { name = "prompt-toolkit", specifier = ">=3.0.53" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pyjwt", specifier = ">=2.15.1" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "rich", specifier = ">=15.0.0" },
     { name = "slowapi", specifier = ">=0.1.10" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.9" },
@@ -612,7 +609,6 @@ dev = [
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-cov", specifier = ">=7.1.0" },
     { name = "pytest-xdist", specifier = ">=3.8.0" },
-    { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "ruff", specifier = ">=0.17.6" },
     { name = "schemathesis", specifier = ">=4.33.4" },
     { name = "ty", specifier = ">=1.2.0" },
@@ -624,25 +620,21 @@ docs = [
 harness = [
     { name = "langchain", specifier = ">=1.5.2" },
     { name = "langgraph", specifier = ">=1.2.25" },
-    { name = "pyyaml", specifier = ">=6.0.4" },
 ]
 harness-anthropic = [
     { name = "langchain", specifier = ">=1.5.2" },
     { name = "langchain-anthropic", specifier = ">=1.7.12" },
     { name = "langgraph", specifier = ">=1.2.25" },
-    { name = "pyyaml", specifier = ">=6.0.4" },
 ]
 harness-ollama = [
     { name = "langchain", specifier = ">=1.5.2" },
     { name = "langchain-ollama", specifier = ">=1.2.0" },
     { name = "langgraph", specifier = ">=1.2.25" },
-    { name = "pyyaml", specifier = ">=6.0.4" },
 ]
 harness-openai = [
     { name = "langchain", specifier = ">=1.5.2" },
     { name = "langchain-openai", specifier = ">=1.8.5" },
     { name = "langgraph", specifier = ">=1.2.25" },
-    { name = "pyyaml", specifier = ">=6.0.4" },
 ]
 
 [[package]]

@@ -25,7 +25,7 @@
 
 .PARAMETER WithPostgres
     Also install PostgreSQL, create the 'consortium' role/database, and configure
-    data\server\server_config.json to use it.
+    data\server\server_config.yaml to use it.
 
 .PARAMETER SkipDocker
     Skip checking and installing Docker Desktop (only needed for agent generators that
@@ -120,7 +120,7 @@ Options:
   -Yes               Answer yes to every prompt (unattended run).
   -CheckOnly         Only report what is found and missing, then exit.
   -WithPostgres      Also install PostgreSQL, create the 'consortium' role/database,
-                     and configure data\server\server_config.json to use it.
+                     and configure data\server\server_config.yaml to use it.
   -SkipDocker        Skip checking and installing Docker Desktop (only needed for
                      agent generators that compile payloads in containers).
   -SkipSync          Do not offer to run 'uv sync --all-packages' afterwards.
@@ -740,16 +740,13 @@ Environment overrides (useful with `irm ... | iex`):
     }
 
     function Set-ServerPostgresConfig {
-        Write-Host "  > set database in data\server\server_config.json to $($script:PostgresDatabaseUrl)" -ForegroundColor DarkGray
+        Write-Host "  > set database in data\server\server_config.yaml to $($script:PostgresDatabaseUrl)" -ForegroundColor DarkGray
         Push-Location -LiteralPath $script:RepoRoot
         try {
-            $saveCode = "import json, os, pathlib; path = pathlib.Path('data/server/server_config.json'); " +
-                "config = json.loads(path.read_text(encoding='utf-8')); " +
-                "config['database'] = os.environ['CONSORTIUM_DB_URL']; " +
-                "path.write_text(json.dumps(config, indent=4) + chr(10), encoding='utf-8')"
             $env:CONSORTIUM_DB_URL = $script:PostgresDatabaseUrl
             try {
-                & uv run --no-project python -c $saveCode | Out-Host
+                & uv run --no-project --with ruamel.yaml python scripts/set_config_values.py `
+                    data/server/server_config.yaml server.database.url=CONSORTIUM_DB_URL | Out-Host
                 $exitCode = $LASTEXITCODE
             } finally {
                 Remove-Item Env:\CONSORTIUM_DB_URL -ErrorAction SilentlyContinue
@@ -758,11 +755,11 @@ Environment overrides (useful with `irm ... | iex`):
             Pop-Location
         }
         if ($exitCode -eq 0) {
-            Write-Ok 'configured data\server\server_config.json to use PostgreSQL'
+            Write-Ok 'configured data\server\server_config.yaml to use PostgreSQL'
             return $true
         }
-        Write-Fail 'could not update data\server\server_config.json'
-        Write-Note "Set `"database`" to `"$($script:PostgresDatabaseUrl)`" in data\server\server_config.json manually."
+        Write-Fail 'could not update data\server\server_config.yaml'
+        Write-Note "Set `"server.database.url`" to `"$($script:PostgresDatabaseUrl)`" in data\server\server_config.yaml manually."
         return $false
     }
 
@@ -1055,10 +1052,10 @@ Environment overrides (useful with `irm ... | iex`):
     if ($WithPostgres) {
         if (-not $postgresDown) {
             Write-Host ''
-            if (Confirm-Action "Create PostgreSQL role/database 'consortium' and configure data\server\server_config.json?") {
+            if (Confirm-Action "Create PostgreSQL role/database 'consortium' and configure data\server\server_config.yaml?") {
                 $databaseReady = Initialize-PostgresDatabase
             } else {
-                Write-Note "skipped, create PostgreSQL role/database 'consortium' and update data\server\server_config.json before starting the server"
+                Write-Note "skipped, create PostgreSQL role/database 'consortium' and update data\server\server_config.yaml before starting the server"
             }
         }
     } else {
@@ -1081,7 +1078,7 @@ Environment overrides (useful with `irm ... | iex`):
         Write-Miss 'the PostgreSQL service is not running'
         Write-Note 'Start the PostgreSQL Windows service (for example via services.msc), then'
         Write-Note 're-run this script with -WithPostgres to provision the database, configure'
-        Write-Note 'data\server\server_config.json, and create an administrator account.'
+        Write-Note 'data\server\server_config.yaml, and create an administrator account.'
     }
     if (-not $SkipDocker -and $engineDown) {
         Write-Miss 'the Docker engine is not running'

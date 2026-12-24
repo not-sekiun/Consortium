@@ -73,7 +73,7 @@ services:
       - ./consortium/extensions:/consortium/consortium/extensions
     environment:
       # Points the server at the PostgreSQL sidecar instead of the host loopback
-      # default in data/server/server_config.json.
+      # default in data/server/server_config.yaml.
       - CONSORTIUM_DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-consortium}:${POSTGRES_PASSWORD:-consortium}@postgres:5432/${POSTGRES_DB:-consortium}
       # Points the docker client bundled into the image at the sidecar. Agent
       # generators shell out to that client as a subprocess and inherit this

@@ -4,7 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from consortium.server.models.logging_models import LoggingConfigModel
-from consortium.server.models.server_models import ServerConfigModel
+from consortium.server.models.server_models import ServerConfigModel, SSLConfigModel
 
 
 @pytest.fixture
@@ -18,10 +18,10 @@ def server_config_data():
     }
 
 
-@pytest.mark.parametrize("field", ["ssl_keyfile", "ssl_certfile"])
+@pytest.mark.parametrize("field", ["keyfile", "certfile"])
 @pytest.mark.parametrize("relative", [True, False])
 def test_tls_config_paths_resolve_before_file_validation(
-    server_config_data, tmp_path, monkeypatch, field, relative
+    tmp_path, monkeypatch, field, relative
 ):
     project_root = Path(__file__).parents[2]
     if relative:
@@ -34,22 +34,22 @@ def test_tls_config_paths_resolve_before_file_validation(
     working_directory.mkdir()
     monkeypatch.chdir(path=working_directory)
 
-    config = ServerConfigModel(**server_config_data, **{field: input_path})
+    config = SSLConfigModel(**{field: input_path})
 
     expected_path = project_root / input_path
     assert getattr(config, field) == expected_path
     assert config.model_dump(mode="json")[field] == str(expected_path)
 
 
-@pytest.mark.parametrize("field", ["ssl_keyfile", "ssl_certfile"])
+@pytest.mark.parametrize("field", ["keyfile", "certfile"])
 @pytest.mark.parametrize("directory", [True, False])
 def test_tls_config_paths_reject_missing_files_and_directories(
-    server_config_data, tmp_path, field, directory
+    tmp_path, field, directory
 ):
     path = tmp_path if directory else tmp_path / "missing.pem"
 
     with pytest.raises(ValidationError) as exc_info:
-        ServerConfigModel(**server_config_data, **{field: path})
+        SSLConfigModel(**{field: path})
 
     error = exc_info.value.errors()[0]
     assert error["loc"] == (field,)

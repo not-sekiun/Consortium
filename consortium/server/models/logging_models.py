@@ -1,12 +1,14 @@
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from consortium.server.models.config_path_types import ProjectPath
 
 
 class LoggingConfigModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
     level: Literal[
         "TRACE",
         "DEBUG",

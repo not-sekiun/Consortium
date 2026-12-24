@@ -64,7 +64,7 @@ def test_help_and_noninteractive_imports_are_lazy(tmp_path):
     """Help and non-interactive list commands never pull in heavy server/client/TUI modules."""
     data_dir = tmp_path / "data"
     data_dir.mkdir(exist_ok=True)
-    write_server_config(data_dir / "server_config.json", tmp_path / "consortium.db")
+    write_server_config(data_dir / "server_config.yaml", tmp_path / "consortium.db")
     result = _run_python(
         code=_REDIRECT_DATA_DIRECTORY.format(directory=str(data_dir))
         + """
@@ -147,18 +147,15 @@ def entry_point(monkeypatch):
             [],
             {
                 "server_config": None,
-                "logging_config": None,
-                "debug": False,
                 "reload": False,
             },
         ),
         (
             "server",
-            ["-s", "server.json", "-l", "logging.json", "-d", "-r"],
+            ["-s", "server.yaml", "-d", "-r"],
             {
-                "server_config": "server.json",
-                "logging_config": "logging.json",
-                "debug": True,
+                "server_config": "server.yaml",
+                "logging.level": "DEBUG",
                 "reload": True,
             },
         ),
@@ -166,26 +163,21 @@ def entry_point(monkeypatch):
             "server",
             [
                 "--server-config",
-                "server.json",
-                "--logging-config",
-                "logging.json",
+                "server.yaml",
                 "--debug",
                 "--reload",
             ],
             {
-                "server_config": "server.json",
-                "logging_config": "logging.json",
-                "debug": True,
+                "server_config": "server.yaml",
+                "logging.level": "DEBUG",
                 "reload": True,
             },
         ),
         (
             "server",
-            ["-s", "-l"],
+            ["-s"],
             {
                 "server_config": None,
-                "logging_config": None,
-                "debug": False,
                 "reload": False,
             },
         ),
@@ -312,7 +304,7 @@ def test_direct_commands_report_usage_errors_in_their_json_envelope(capsys):
 def test_direct_commands_accept_verbose(group, server_data_directory, capsys):
     if group == "repo":
         write_server_config(
-            server_data_directory / "server_config.json",
+            server_data_directory / "server_config.yaml",
             server_data_directory.parent / "consortium.db",
         )
     assert run(argv=[group, "list", "--json", "--verbose"]) == output.EXIT_OK
@@ -338,7 +330,7 @@ def test_account_commands_load_the_server_config_like_the_server(
     database_file = server_data_directory.parent / "consortium.db"
     explicit = server_data_directory.parent / "custom.json"
     if config == "default":
-        write_server_config(server_data_directory / "server_config.json", database_file)
+        write_server_config(server_data_directory / "server_config.yaml", database_file)
     elif config == "explicit":
         write_server_config(explicit, database_file)
     if env_database:
@@ -360,7 +352,7 @@ def test_account_commands_load_the_server_config_like_the_server(
 def test_context_opens_the_database_strictly_and_stops_it_on_close(
     server_data_directory,
 ):
-    config = server_data_directory / "server_config.json"
+    config = server_data_directory / "server_config.yaml"
 
     async def exercise():
         write_server_config(config, None)

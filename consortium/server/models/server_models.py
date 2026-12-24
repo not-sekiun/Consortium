@@ -2,32 +2,55 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, get_args
 
-from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 from consortium.server.models.config_path_types import ProjectFilePath
 from consortium.server.models.extension_models import ExtensionType
+from consortium.server.models.logging_models import LoggingConfigModel
+
+# The models below mirror the sections of server_config.yaml. A misspelt setting is an
+# error, and errors never repeat the values they are about, which can be credentials.
+_CONFIG_SECTION = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+
+class SSLConfigModel(BaseModel):
+    model_config = _CONFIG_SECTION
+
+    # Relative paths are resolved from the project root before file validation.
+    keyfile: ProjectFilePath | None = None
+    certfile: ProjectFilePath | None = None
+
+
+# The ADMIN account created in an in-memory database, which starts empty every time.
+class InMemoryAdminConfigModel(BaseModel):
+    model_config = _CONFIG_SECTION
+
+    username: str = Field(default="admin", min_length=1)
+    password: SecretStr = Field(default=SecretStr("admin"), min_length=1)
+
+
+class DatabaseConfigModel(BaseModel):
+    model_config = _CONFIG_SECTION
+
+    # SQLAlchemy async connection string. When None (or when setup fails), falls back
+    # to an in-memory aiosqlite database.
+    url: str | None = None
+    in_memory_admin: InMemoryAdminConfigModel = InMemoryAdminConfigModel()
 
 
 class ServerConfigModel(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config = _CONFIG_SECTION
 
     local_host: str = "0.0.0.0"
     local_port: int = 9999
     remote_host_whitelist: Sequence[str] = ()
     remote_host_blacklist: Sequence[str] = ()
     server_header: str | None = None
-    # Relative paths are resolved from the project root before file validation.
-    ssl_keyfile: ProjectFilePath | None = None
-    ssl_certfile: ProjectFilePath | None = None
-    # SQLAlchemy async connection string. When None (or when setup fails), falls back
-    # to an in-memory aiosqlite database.
-    database: str | None = None
-    # The ADMIN account created in an in-memory database, which starts empty every time.
-    in_memory_admin_username: str = "admin"
-    in_memory_admin_password: SecretStr = SecretStr("admin")
     # Extensions of these types are not loaded at startup, whatever their manifests say.
     # "all", in place of the list or in it, stands for every type.
     disabled_extension_types: Sequence[ExtensionType] = ()
+    ssl: SSLConfigModel = SSLConfigModel()
+    database: DatabaseConfigModel = DatabaseConfigModel()
 
     @field_validator("disabled_extension_types", mode="before")
     @classmethod
@@ -48,6 +71,15 @@ class ServerConfigModel(BaseModel):
     @classmethod
     def _freeze_sequences(cls, value: Sequence[str]) -> tuple[str, ...]:
         return tuple(value)
+
+
+# The whole of server_config.yaml. Only the loader and startup see it: they hand each
+# section to what needs it.
+class ServerConfigFileModel(BaseModel):
+    model_config = _CONFIG_SECTION
+
+    server: ServerConfigModel = ServerConfigModel()
+    logging: LoggingConfigModel = LoggingConfigModel()
 
 
 # The schema of the release.json file, loaded by the release service. Served to clients

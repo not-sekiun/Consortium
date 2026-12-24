@@ -1,7 +1,7 @@
-import json
 import pathlib
 
 import pytest
+import yaml
 
 from consortium.server.services import paths_service
 
@@ -30,4 +30,6 @@ def write_server_config(path: pathlib.Path, database_file: pathlib.Path | None) 
         if database_file is None
         else f"sqlite+aiosqlite:///{database_file.as_posix()}"
     )
-    path.write_text(json.dumps({"database": database}), encoding="utf-8")
+    path.write_text(
+        yaml.safe_dump({"server": {"database": {"url": database}}}), encoding="utf-8"
+    )

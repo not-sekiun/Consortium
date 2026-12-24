@@ -33,7 +33,7 @@ from consortium.server.models.repository_models import RepositoryName
 
 SERVER_CONFIG_HELP = (
     "Server configuration file naming the database to use. Defaults to "
-    "data/server/server_config.json."
+    "data/server/server_config.yaml."
 )
 INDEX_NOTE = (
     "Repository changes are saved to the database immediately, but an already-running "

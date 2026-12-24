@@ -83,7 +83,7 @@ def repository_environment(tmp_path, monkeypatch):
     data = tmp_path / "server-data"
     data.mkdir(parents=True, exist_ok=True)
     database_file = tmp_path / "consortium.db"
-    write_server_config(data / "server_config.json", database_file)
+    write_server_config(data / "server_config.yaml", database_file)
 
     def context_factory(**kwargs):
         return CLIContext(server_data_directory=data, **kwargs)

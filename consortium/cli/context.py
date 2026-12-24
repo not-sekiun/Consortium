@@ -94,7 +94,7 @@ class CLIContext:
                 self._server_config_path
                 or server_data_directory / SERVER_CONFIG_FILE_NAME,
                 missing_ok=self._server_config_path is None,
-            )
+            ).server
         except ServerConfigLoadError as exc:
             raise CLIUsageError(exc.message) from None
 
