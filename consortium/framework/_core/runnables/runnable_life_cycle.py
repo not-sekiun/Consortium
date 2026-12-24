@@ -137,6 +137,8 @@ class RunnableLifeCycle(abc.ABC):
         # and rolled back. wait_until_started() blocks on this so a failed start cannot
         # leave a waiter spinning on the ambiguous INITIALIZED state.
         self._start_concluded = asyncio.Event()
+        # Set by the server on a runnable that it unloads, which refuses every start.
+        self._is_unloaded = False
         # Internal framework observers called when a run ends on its own: COMPLETED,
         # ERRORED or FATAL. Registered by owning services (e.g. ListenersService,
         # AgentGeneratorsService) so server events fire even when a subclass overrides
@@ -176,6 +178,12 @@ class RunnableLifeCycle(abc.ABC):
             if self.status.state in (State.RUNNING, State.STARTED):
                 raise self._runnable_life_cycle_exceptions.already_running(
                     runnable_str=str(self),
+                )
+            if self._is_unloaded:
+                raise self._runnable_life_cycle_exceptions.start(
+                    runnable_str=str(self),
+                    error_message="It is unloaded, or being unloaded.",
+                    detail={},
                 )
 
             self.stop_event.clear()
