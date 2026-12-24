@@ -487,15 +487,14 @@ class ListenersService:
         Raises:
             ListenerNotFoundError: If no listener with the given ID exists.
             ListenerNotRunningError: If the listener is not currently running.
-            ListenerStopError: If the listener fails to stop cleanly.
+            ListenerStopError: If the listener fails to stop cleanly, or does not
+                stop within 30 seconds.
             ListenerFatalError: If an unhandled exception escapes the listener's
                 `on_stopped` hook, leaving the listener in a fatal state.
         """
         listener = self.get_listener_by_listener_id(listener_id=listener_id)
 
-        await listener.stop()
-        if blocking:
-            await listener.wait_until_stopped()
+        await listener._stop_within_time_limit(blocking=blocking)
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(

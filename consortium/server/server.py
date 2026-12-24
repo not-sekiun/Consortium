@@ -1,4 +1,6 @@
 import asyncio
+import functools
+from collections.abc import Awaitable, Callable
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -60,6 +62,10 @@ _PENDING_START_TIMEOUT_SECONDS = 5.0
 # How long shutdown lets the requests and websockets that are still open finish before it
 # cancels them.
 _OPEN_REQUESTS_TIMEOUT_SECONDS = 5
+# How long shutdown gives the handlers of the server stop event, which is when extensions
+# save their state, and each listener and agent generator to stop, and to end once it is
+# cancelled for not stopping.
+_STOP_TIMEOUT_SECONDS = 10.0
 
 
 class Server:
@@ -153,69 +159,49 @@ class Server:
 
         # Signal to event hooks that the server is stopping first.
         try:
-            await self._services.events_service.trigger_event(
-                event_type=EventType.STOP_SERVER,
-                message="Stopping server",
+            async with asyncio.timeout(_STOP_TIMEOUT_SECONDS):
+                await self._services.events_service.trigger_event(
+                    event_type=EventType.STOP_SERVER,
+                    message="Stopping server",
+                )
+        except TimeoutError:
+            self._logger.warning(
+                "The server stop event was still being handled after {} seconds. "
+                "Shutdown goes on without waiting for it.",
+                _STOP_TIMEOUT_SECONDS,
             )
         except Exception as exc:
             self._logger.opt(exception=exc).error("Failed to emit server stop event")
 
-        # TODO: Add `timeout` to prevent hanging during shutdown. Do not replace
-        #  `blocking` because we want non block (false, Any), block with finite timeout
-        #  (true, float), block forever (true, None).
         self._logger.info("Stopping all running listeners...")
-        # Gracefully stop all running listeners.
         for listener in self._services.listeners_service.get_all_listeners():
-            await self._wait_for_pending_start(listener)
-            if listener.status.state == State.RUNNING:
-                try:
-                    await self._services.listeners_service.stop_listener_by_listener_id(
-                        listener_id=listener.listener_id,
-                        blocking=True,
-                    )
-                    self._logger.success(
-                        "- Stopped listener: {}.",
-                        listener,
-                    )
-                except Exception as exc:
-                    self._logger.error(
-                        "- Failed to stop listener {} due to error: {}",
-                        listener,
-                        exc,
-                    )
-            else:
-                self._logger.info(
-                    "- Listener {} is not running, skipped stop procedure.",
-                    listener,
-                )
+            await self._stop_or_cancel(
+                runnable=listener,
+                stop=functools.partial(
+                    self._services.listeners_service.stop_listener_by_listener_id,
+                    listener_id=listener.listener_id,
+                ),
+                cancel=functools.partial(
+                    self._services.listeners_service.cancel_listener_by_listener_id,
+                    listener_id=listener.listener_id,
+                ),
+            )
 
-        # Gracefully stop all running agent generators.
         self._logger.info("Stopping all running agent generators...")
         for (
             agent_generator
         ) in self._services.agent_generators_service.get_all_agent_generators():
-            await self._wait_for_pending_start(agent_generator)
-            if agent_generator.status.state == State.RUNNING:
-                try:
-                    await self._services.agent_generators_service.stop_agent_generator_by_agent_generator_id(
-                        agent_generator_id=agent_generator.agent_generator_id,
-                        blocking=True,
-                    )
-                    self._logger.success(
-                        "  - Stopped agent generator: {}.",
-                        agent_generator,
-                    )
-                except Exception as exc:
-                    self._logger.error(
-                        "  - Failed to stop agent generator {} due to error: {}",
-                        agent_generator,
-                        exc,
-                    )
-            else:
-                self._logger.info(
-                    "  - Agent generator {} is not running, skipped stop procedure.",
-                    agent_generator,
-                )
+            await self._stop_or_cancel(
+                runnable=agent_generator,
+                stop=functools.partial(
+                    self._services.agent_generators_service.stop_agent_generator_by_agent_generator_id,
+                    agent_generator_id=agent_generator.agent_generator_id,
+                ),
+                cancel=functools.partial(
+                    self._services.agent_generators_service.cancel_agent_generator_by_agent_generator_id,
+                    agent_generator_id=agent_generator.agent_generator_id,
+                ),
+            )
 
         # Stop and tear down every extension: every plugin is stopped first, so a
         # running plugin never sees another one torn down, then every extension is torn
@@ -241,6 +227,57 @@ class Server:
             self._logger.opt(exception=exc).error("Failed to stop the database")
 
         self._status = ServerStatus.STOPPED
+
+    # Stops a listener or an agent generator. One that refuses to stop or does not stop in
+    # time is cancelled, as the extensions service does with plugins, so that it does not go
+    # on while the extensions it uses are torn down.
+    async def _stop_or_cancel(
+        self,
+        runnable: RunnableLifeCycle,
+        stop: Callable[[], Awaitable[object]],
+        cancel: Callable[[], Awaitable[object]],
+    ) -> None:
+        await self._wait_for_pending_start(runnable)
+        # One stopped just before shutdown can still be finishing its run.
+        if (
+            runnable.status.state != State.RUNNING
+            and runnable._runtime_loop_task is None
+        ):
+            self._logger.info("- {} is not running, skipped stop procedure.", runnable)
+            return
+        try:
+            async with asyncio.timeout(_STOP_TIMEOUT_SECONDS):
+                if runnable.status.state == State.RUNNING:
+                    await stop()
+                await runnable.wait_until_stopped()
+            self._logger.success("- Stopped: {}.", runnable)
+            return
+        except TimeoutError:
+            self._logger.warning(
+                "- {} did not stop within {} seconds.", runnable, _STOP_TIMEOUT_SECONDS
+            )
+        except Exception as exc:
+            self._logger.error("- Failed to stop {} due to error: {}", runnable, exc)
+        try:
+            async with asyncio.timeout(_STOP_TIMEOUT_SECONDS):
+                if runnable.status.state == State.RUNNING:
+                    # Its stop timed out in, or was refused by, `on_stopped`.
+                    await cancel()
+                    self._logger.warning("- Cancelled: {}.", runnable)
+                elif await runnable._cancel_run_still_draining():
+                    # Its stop was committed, or went FATAL, but its run went on.
+                    self._logger.warning(
+                        "- Cancelled the run of {}, which went on after it was stopped.",
+                        runnable,
+                    )
+        except TimeoutError:
+            self._logger.error(
+                "- {} was still running {} seconds after it was cancelled.",
+                runnable,
+                _STOP_TIMEOUT_SECONDS,
+            )
+        except Exception as exc:
+            self._logger.error("- Failed to cancel {} due to error: {}", runnable, exc)
 
     async def _wait_for_pending_start(self, runnable: RunnableLifeCycle) -> None:
         # A runnable that is still starting (its `on_started` is running, or its run

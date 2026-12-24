@@ -568,7 +568,8 @@ class AgentGeneratorsService:
             AgentGeneratorNotFoundError: If no agent generator with the given ID exists.
             AgentGeneratorNotRunningError: If the agent generator is not currently
                 running.
-            AgentGeneratorStopError: If the agent generator fails to stop cleanly.
+            AgentGeneratorStopError: If the agent generator fails to stop cleanly, or does not
+                stop within 30 seconds.
             AgentGeneratorFatalError: If an unhandled exception escapes the agent
                 generator's `on_stopped` hook, leaving it in a fatal state.
         """
@@ -576,9 +577,7 @@ class AgentGeneratorsService:
             agent_generator_id=agent_generator_id,
         )
 
-        await agent_generator.stop()
-        if blocking:
-            await agent_generator.wait_until_stopped()
+        await agent_generator._stop_within_time_limit(blocking=blocking)
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(

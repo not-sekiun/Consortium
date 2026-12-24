@@ -44,8 +44,8 @@ If `on_running()` returns while the state is still `RUNNING`, the framework ente
 | Operation | What happens |
 |---|---|
 | Normal stop | `stop()` enters `STOPPING` and awaits `on_stopped()`. On success it sets `stop_event` and enters `STOPPED`. The running task may still be finishing. |
-| Refused stop | If `on_stopped()` signals a refusal, or its caller cancels the stop while the hook is pending, the state returns to `RUNNING` and `stop_event` stays unset. |
-| Cancel the run | `cancel()` cancels the running task. When cancellation succeeds, the framework enters `CANCELLED` and calls `on_cancelled()`. |
+| Refused stop | If `on_stopped()` signals a refusal, or its caller cancels the stop while the hook is pending, the state returns to `RUNNING` and `stop_event` stays unset. A stop that an operator asks for is cancelled, and reported as an error, after 30 seconds. |
+| Cancel the run | `cancel()` cancels the running task. When cancellation succeeds, the framework enters `CANCELLED` and calls `on_cancelled()`. A stopped run whose task is still finishing can be cancelled too: it stays `STOPPED` and no hook is called. |
 
 !!! warning "Avoid a deadlock"
     Never wait inside `on_stopped()` for `stop_event` or for work that needs it.

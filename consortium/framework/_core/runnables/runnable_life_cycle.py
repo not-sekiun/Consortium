@@ -67,6 +67,10 @@ _PHASE_TO_OPERATION_MAP = {
 }
 
 
+# How long an operator waits for a runnable to stop.
+_STOP_TIMEOUT_SECONDS = 30.0
+
+
 async def _wait_for_task(task: asyncio.Task) -> None:
     # Waits for a task to end, without passing a cancellation of the caller on to it.
     # `asyncio.wait` neither cancels the task nor raises the task's own cancellation,
@@ -280,6 +284,27 @@ class RunnableLifeCycle(abc.ABC):
             self.status._transition_to_stopped()
             await self._on_stop_committed()
 
+    async def _stop_within_time_limit(self, blocking: bool) -> None:
+        """Framework hook: `stop()` as an operator asks for it, refused if it takes too long.
+
+        One whose on_stopped() does not return is RUNNING again afterwards, and one whose
+        run does not end (which only `blocking` waits for) STOPPED. Both can be cancelled.
+        """
+        try:
+            async with asyncio.timeout(_STOP_TIMEOUT_SECONDS):
+                await self.stop()
+                if blocking:
+                    await self.wait_until_stopped()
+        except TimeoutError:
+            raise self._runnable_life_cycle_exceptions.stop(
+                runnable_str=str(self),
+                error_message=(
+                    f"It did not stop within {_STOP_TIMEOUT_SECONDS:g} seconds. Cancel it "
+                    f"to end it without waiting."
+                ),
+                detail={},
+            ) from None
+
     def _roll_back_uncommitted_stop(self) -> None:
         # A stop refused or cancelled in on_stopped() was never committed. The run may
         # have ended on its own meanwhile: on_running() raising takes it FATAL, which is
@@ -304,6 +329,12 @@ class RunnableLifeCycle(abc.ABC):
 
     async def cancel(self) -> None:
         async with self._lifecycle_lock:
+            # A run that goes on after it was stopped would hold up the next start forever.
+            if (
+                self.status.state is State.STOPPED
+                and await self._cancel_run_still_draining()
+            ):
+                return
             if self.status.state != State.RUNNING:
                 raise self._runnable_life_cycle_exceptions.not_running(
                     runnable_str=str(self),

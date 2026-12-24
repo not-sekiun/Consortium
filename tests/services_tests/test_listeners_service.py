@@ -6,6 +6,10 @@ import pytest
 
 from consortium.api.models.enums import EventType, State
 from consortium.api.models.listener_models import ListenerModel
+from consortium.framework._core.runnables import runnable_life_cycle
+from consortium.framework.framework_exceptions.listeners_framework_exceptions import (
+    ListenerStopError,
+)
 from consortium.framework.listeners import (
     BaseListener,
     BaseListenerTemplate,
@@ -78,6 +82,27 @@ class _FailingOnErroredTemplate(_ListenerTemplate):
 class _FatalTemplate(_ListenerTemplate):
     label = "consortium.listeners.fatal_test"
     listener = _FatalListener
+
+
+class _StuckInHookListener(BaseListener):
+    async def on_running(self) -> None:
+        await self.stop_event.wait()
+
+    async def on_stopped(self) -> None:
+        await asyncio.Event().wait()
+
+
+class _StuckInRunListener(BaseListener):
+    async def on_running(self) -> None:
+        await asyncio.Event().wait()
+
+
+class _StuckInHookTemplate(_ListenerTemplate):
+    listener = _StuckInHookListener
+
+
+class _StuckInRunTemplate(_ListenerTemplate):
+    listener = _StuckInRunListener
 
 
 def _make_template(template_cls: type[BaseListenerTemplate]) -> BaseListenerTemplate:
@@ -213,3 +238,31 @@ async def test_unhandled_listener_exception_does_not_emit_runtime_errored_event(
 
     assert listener.status.state is State.FATAL
     assert events_service.events_of_type(EventType.LISTENER_RUNTIME_ERRORED) == []
+
+
+# `state` is the one it is left in: the stop itself did not happen, or only its run goes on.
+@pytest.mark.parametrize(
+    ("template", "state"),
+    [(_StuckInHookTemplate, State.RUNNING), (_StuckInRunTemplate, State.STOPPED)],
+)
+async def test_a_listener_that_does_not_stop_in_time_can_be_cancelled(
+    template, state, monkeypatch
+):
+    # The limit has no public setting; shortened so the test does not take seconds.
+    monkeypatch.setattr(runnable_life_cycle, "_STOP_TIMEOUT_SECONDS", 0.1)
+    service, _ = _make_service(_make_template(template))
+    listener = service.create_listener_from_listener_template_by_listener_template_id(
+        listener_template_id=uuid.uuid4(), parameters={}
+    )
+    listener_id = listener.listener_id
+
+    async with asyncio.timeout(5):
+        await service.start_listener_by_listener_id(listener_id, blocking=True)
+        with pytest.raises(ListenerStopError):
+            await service.stop_listener_by_listener_id(listener_id, blocking=True)
+        assert listener.status.state is state
+
+        await service.cancel_listener_by_listener_id(listener_id, blocking=True)
+        # Would wait for a run that still goes on.
+        await service.start_listener_by_listener_id(listener_id, blocking=True)
+        await service.cancel_listener_by_listener_id(listener_id, blocking=True)

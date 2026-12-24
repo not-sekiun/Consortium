@@ -26,6 +26,10 @@ from consortium.server.utils.error_utils import (
 )
 from consortium.server.utils.http_utils import use_route_name_as_operation_id
 
+# How long the lifespan of a mount can take to start, and to exit.
+_LIFESPAN_STARTUP_TIMEOUT_SECONDS = 60.0
+_LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS = 10.0
+
 
 @dataclass(frozen=True)
 class HttpRegistration:
@@ -475,13 +479,14 @@ class AppService:
         """Async context manager that enters and exits explicit mounted ASGI lifespans.
 
         Enters each mounted application's configured `lifespan` in registration order
-        on startup and exits them in reverse order on shutdown. One that fails is logged
-        and makes only its own mount unavailable.
+        on startup and exits them in reverse order on shutdown. One that fails, or does
+        not start within 60 seconds, is logged and makes only its own mount unavailable.
+        One that does not exit within 10 seconds is logged and cancelled.
 
         Args:
             app: The parent FastAPI application running this lifespan.
         """
-        running: list[tuple[asyncio.Event, asyncio.Task]] = []
+        running: list[tuple[HttpRegistration, asyncio.Event, asyncio.Task]] = []
         try:
             for registration in self._registrations.values():
                 if registration.lifespan is None:
@@ -495,13 +500,40 @@ class AppService:
                         stop=stop,
                     )
                 )
-                running.append((stop, task))
-                await entered.wait()
+                running.append((registration, stop, task))
+                try:
+                    async with asyncio.timeout(_LIFESPAN_STARTUP_TIMEOUT_SECONDS):
+                        await entered.wait()
+                except TimeoutError:
+                    self._logger.error(
+                        "The HTTP mount at {!r} of extension {} is unavailable: its "
+                        "lifespan did not start within {} seconds",
+                        registration.prefix,
+                        registration.extension_label,
+                        _LIFESPAN_STARTUP_TIMEOUT_SECONDS,
+                    )
+                    self._failed_prefixes.add(registration.prefix)
+                    task.cancel()
             yield
         finally:
-            for stop, task in reversed(running):
+            for registration, stop, task in reversed(running):
                 stop.set()
-                await asyncio.wait({task})
+                _, still_running = await asyncio.wait(
+                    {task}, timeout=_LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS
+                )
+                if still_running:
+                    self._logger.error(
+                        "The lifespan of the HTTP mount at {!r} of extension {} did not "
+                        "exit within {} seconds",
+                        registration.prefix,
+                        registration.extension_label,
+                        _LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS,
+                    )
+                    # Bounded, as a lifespan can ignore its cancellation.
+                    task.cancel()
+                    await asyncio.wait(
+                        {task}, timeout=_LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS
+                    )
 
     # Runs in a task of its own: a lifespan has to be exited by the task that entered it,
     # and one that is cancelled from the inside must not take the server with it.

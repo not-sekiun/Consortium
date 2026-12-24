@@ -314,7 +314,8 @@ skipped for a dependency or label conflict never runs. Any HTTP routes an extens
 registered before it failed to load are removed.
 
 At shutdown the server first emits `STOP_SERVER` and stops the running listeners and
-agent generators, then shuts the extensions down:
+agent generators. One that does not stop within 10 seconds, or refuses to, is cancelled.
+Then it shuts the extensions down:
 
 1. Every running plugin is stopped, last loaded first, so a plugin never sees one it
    depends on stop before it. A plugin that does not stop within the shutdown timeout

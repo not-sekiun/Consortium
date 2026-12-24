@@ -629,7 +629,7 @@ class RestAPI:
             RestAPIOperationError: 409 `LISTENER_NOT_RUNNING_ERROR` if the listener is
                 not running.
             RestAPIOperationError: 409 `LISTENER_STOP_ERROR` if the listener refuses to
-                stop.
+                stop, or does not stop within 30 seconds.
             RestAPIOperationError: 500 `INTERNAL_SERVER_ERROR` if the listener's stop
                 hook fails unexpectedly, leaving it in the FATAL state.
         """
@@ -894,7 +894,7 @@ class RestAPI:
             RestAPIOperationError: 409 `AGENT_GENERATOR_NOT_RUNNING_ERROR` if the agent
                 generator is not running.
             RestAPIOperationError: 409 `AGENT_GENERATOR_STOP_ERROR` if the agent
-                generator refuses to stop.
+                generator refuses to stop, or does not stop within 30 seconds.
             RestAPIOperationError: 500 `INTERNAL_SERVER_ERROR` if the generator's stop
                 hook fails unexpectedly, leaving it in the FATAL state.
         """

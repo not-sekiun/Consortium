@@ -206,8 +206,10 @@ class Plugin(BasePlugin):
 Some ASGI applications need their lifespan run to work, for example to start a session
 manager. Mounted applications' own lifespans are not run automatically. Pass the lifespan
 explicitly as `lifespan`: the server enters it when HTTP starts, and exits mounts' lifespans
-in reverse order on shutdown. State that it yields is available as `request.state`. If a lifespan raises, the error is logged and only that mount
-stops answering: its requests get `503 Service Unavailable`. The bundled `consortium_mcp` plugin does this to serve MCP at
+in reverse order on shutdown. State that it yields is available as `request.state`. If a
+lifespan raises, or takes more than 60 seconds to start, the error is logged and only that
+mount stops answering: its requests get `503 Service Unavailable`. The bundled
+`consortium_mcp` plugin does this to serve MCP at
 `/mcp`:
 
 ```python
