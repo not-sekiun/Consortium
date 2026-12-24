@@ -39,10 +39,10 @@ from consortium.server.server_exception_handlers import (
 from consortium.server.server_middleware import (
     ExtensionDispatcher,
     RemoteHostMiddleware,
+    RequestLogMiddleware,
     check_if_request_is_authenticated,
     check_if_server_is_shutting_down,
     check_request_body_size,
-    log_rest_api_requests_and_responses,
 )
 from consortium.server.server_services import ServerServices
 from consortium.server.utils.background_task_utils import wait_for_background_tasks
@@ -102,9 +102,7 @@ class Server:
         )
         app.add_middleware(ExtensionDispatcher)
         app.add_middleware(RemoteHostMiddleware)
-        app.add_middleware(
-            BaseHTTPMiddleware, dispatch=log_rest_api_requests_and_responses
-        )
+        app.add_middleware(RequestLogMiddleware)
         register_server_exception_handlers(app=app)
 
         # A session that ends after the middleware checked it is refused by a dependency.
