@@ -1,5 +1,6 @@
 import asyncio
 from argparse import ArgumentParser
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -125,7 +126,9 @@ async def test_alias_input_is_tokenized_parsed_and_dispatched(
     command = _InspectCommand()
     command.run = AsyncMock(return_value=SwitchHomeInterpreterSignal())
     interpreter = await _interpreter(command, client_sessions if connected else None)
-    interpreter.repl_state.aliases["short"] = Alias(command="inspect", is_global=False)
+    interpreter.repl_state.aliases["short"] = Alias(
+        command="inspect", is_global=False, source=Path("aliases.json")
+    )
     raw_input = "short '42'"
 
     signal = await _type(interpreter, raw_input)
@@ -178,7 +181,9 @@ async def test_argument_content_survives_alias_expansion_and_dispatch(
     command = _TextCommand()
     command.run = AsyncMock(return_value=ContinueSignal())
     interpreter = await _interpreter(command)
-    interpreter.repl_state.aliases["short"] = Alias(command="text", is_global=False)
+    interpreter.repl_state.aliases["short"] = Alias(
+        command="text", is_global=False, source=Path("aliases.json")
+    )
 
     await _type(interpreter, raw_input)
 

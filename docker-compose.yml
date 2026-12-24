@@ -132,7 +132,7 @@ services:
       - ./workspace:/consortium/workspace
     # Share the server's network namespace so the client reaches the API on
     # 127.0.0.1, matching the remote_host/remote_port in the shared
-    # data/client/client_config.json that a host run client would also use.
+    # data/client/client_config.yaml that a host run client would also use.
     network_mode: "service:server"
     stdin_open: true
     tty: true

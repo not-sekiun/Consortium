@@ -14,7 +14,7 @@ llm:
 # The Consortium servers the harness can log in to, each under a name you choose. It
 # connects to the first at startup, and to the others with /connect <name>, or when the
 # agent asks to and you approve. The agent sees the names, never the passwords. This one
-# matches the REPL client's defaults in data/client/client_config.json.
+# matches the REPL client's defaults in data/client/client_config.yaml.
 servers:
   local:
     remote_host: 127.0.0.1

@@ -1,36 +1,36 @@
 import json
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
+import yaml
 from pydantic import BaseModel, ValidationError
 
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
-from consortium.client.models.alias_models import Alias, AliasesConfig
+from consortium.client.models.alias_models import Alias, AliasesConfig, AliasFile
 from consortium.client.models.client_models import ClientConfig, Release
-from consortium.client.models.logging_models import LoggingConfigModel
 from consortium.client.utils.formatter_utils import format_validation_error
 
 # File directory path related config variables. This is necessary since it allows the
 # client to be portable and not rely on hardcoded file paths even if they are relative
 CONSORTIUM_ROOT = Path(__file__).resolve().parents[2]
 RELEASE_JSON_FILE = CONSORTIUM_ROOT / "data" / "release.json"
-CLIENT_CONFIG_JSON_FILE = CONSORTIUM_ROOT / "data" / "client" / "client_config.json"
+# Edited by the user, and never written by the client.
+CLIENT_CONFIG_YAML_FILE = CONSORTIUM_ROOT / "data" / "client" / "client_config.yaml"
+# The aliases set at the prompt, written by the client. Missing until there is one.
 ALIASES_JSON_FILE = CONSORTIUM_ROOT / "data" / "client" / "aliases.json"
-LOGGING_CONFIG_JSON_FILE = CONSORTIUM_ROOT / "data" / "client" / "logging_config.json"
 
 _cached_client_release: tuple[Path, Release] | None = None
 
 
 # The default paths are read from the module constants above inside each function body,
 # not bound as default argument values, so monkeypatching a constant takes effect.
-def _load_json_config[T: BaseModel](
-    path: str | Path,
-    model: type[T],
-    description: str,
-) -> T:
+def _read_file(
+    path: str | Path, description: str, parse: Callable[[TextIO], Any]
+) -> Any:
     try:
         with open(path, encoding="utf-8") as file:
-            data = json.load(file)
+            return parse(file)
     except FileNotFoundError as exc:
         raise ConfigLoadError(
             f"Could not find the {description} file at '{path}'."
@@ -55,7 +55,19 @@ def _load_json_config[T: BaseModel](
         raise ConfigLoadError(
             f"Could not read the {description} file at '{path}': {exc}"
         ) from exc
+    # PyYAML raises a plain ValueError for an impossible date, such as 2026-13-01. Its
+    # messages can quote the file, which holds a password, so only the place is reported.
+    except (yaml.YAMLError, ValueError) as exc:
+        mark = getattr(exc, "problem_mark", None)
+        place = "" if mark is None else f" (line {mark.line + 1})"
+        raise ConfigLoadError(
+            f"The {description} file '{path}' is not valid YAML{place}."
+        ) from None
 
+
+def _validate[T: BaseModel](
+    data: Any, model: type[T], path: str | Path, description: str
+) -> T:
     try:
         return model.model_validate(data)
     except ValidationError as exc:
@@ -68,49 +80,74 @@ def _load_json_config[T: BaseModel](
 def load_client_config(
     path: str | Path | None = None, overrides: dict[str, Any] | None = None
 ) -> ClientConfig:
-    # overrides (the client command's flags) replace the matching fields of the file.
-    config = _load_json_config(
-        path or CLIENT_CONFIG_JSON_FILE, ClientConfig, "client configuration"
+    # overrides (the client command's flags) maps the path of a setting, such as
+    # `connection.username`, to the value that replaces the one in the file.
+    path = path or CLIENT_CONFIG_YAML_FILE
+    description = "client configuration"
+    data = _read_file(path=path, description=description, parse=yaml.safe_load)
+    config = _validate(
+        data=data, model=ClientConfig, path=path, description=description
     )
-    # Relative to the project root in the file, but to the working directory in a flag.
-    if config.tls_ca_file is not None:
-        config.tls_ca_file = str(CONSORTIUM_ROOT / config.tls_ca_file)
-    if not overrides:
-        return config
-    try:
-        return ClientConfig.model_validate(config.model_dump() | overrides)
-    except ValidationError as exc:
-        raise ConfigLoadError(
-            f"Invalid client option:\n{format_validation_error(exc)}"
-        ) from exc
+    if overrides:
+        # Applied after the file is validated, so an error here is about an override.
+        for setting, value in overrides.items():
+            *sections, field = setting.split(".")
+            section = data
+            for name in sections:
+                section = section.setdefault(name, {})
+            section[field] = value
+        try:
+            config = ClientConfig.model_validate(data)
+        except ValidationError as exc:
+            raise ConfigLoadError(
+                f"Invalid client option:\n{format_validation_error(exc)}"
+            ) from exc
 
-
-def load_client_logging_config(
-    path: str | Path | None = None, *, debug: bool = False
-) -> LoggingConfigModel:
-    # debug forces level DEBUG, after validation, so an invalid configured level is
-    # still reported.
-    config = _load_json_config(
-        path or LOGGING_CONFIG_JSON_FILE, LoggingConfigModel, "logging configuration"
-    )
-    if debug:
-        config = config.model_copy(update={"level": "DEBUG"})
+    if config.connection.tls_ca_file is not None:
+        config.connection.tls_ca_file = str(
+            CONSORTIUM_ROOT / config.connection.tls_ca_file
+        )
+    if config.logging.log_file is not None:
+        config.logging.log_file = str(CONSORTIUM_ROOT / config.logging.log_file)
     return config
 
 
-def load_aliases(path: str | Path | None = None) -> dict[str, Alias]:
-    config = _load_json_config(
-        path or ALIASES_JSON_FILE, AliasesConfig, "alias configuration"
-    )
-    aliases = {
-        name: Alias(command=command, is_global=False)
-        for name, command in config.local_aliases.items()
+# An alias that is in both groups is global.
+def _build_aliases(
+    local: dict[str, str], global_: dict[str, str], source: Path
+) -> dict[str, Alias]:
+    return {
+        name: Alias(command=command, is_global=False, source=source)
+        for name, command in local.items()
+    } | {
+        name: Alias(command=command, is_global=True, source=source)
+        for name, command in global_.items()
     }
-    aliases.update(
-        (name, Alias(command=command, is_global=True))
-        for name, command in config.global_aliases.items()
+
+
+def aliases_from_config(config: AliasesConfig, source: Path) -> dict[str, Alias]:
+    return _build_aliases(local=config.local, global_=config.global_, source=source)
+
+
+def load_aliases(path: str | Path) -> dict[str, Alias]:
+    description = "alias configuration"
+    data = _read_file(path=path, description=description, parse=json.load)
+    file = _validate(data=data, model=AliasFile, path=path, description=description)
+    return _build_aliases(
+        local=file.local_aliases, global_=file.global_aliases, source=Path(path)
     )
-    return aliases
+
+
+def load_saved_aliases() -> dict[str, Alias]:
+    return load_aliases(path=ALIASES_JSON_FILE) if ALIASES_JSON_FILE.exists() else {}
+
+
+def save_aliases(aliases: dict[str, Alias]) -> None:
+    file = AliasFile(local_aliases={}, global_aliases={})
+    for name, alias in aliases.items():
+        group = file.global_aliases if alias.is_global else file.local_aliases
+        group[name] = alias.command
+    ALIASES_JSON_FILE.write_text(file.model_dump_json(indent=4), encoding="utf-8")
 
 
 def get_client_release() -> Release:
@@ -122,6 +159,10 @@ def get_client_release() -> Release:
     ):
         return _cached_client_release[1]
 
-    release = _load_json_config(RELEASE_JSON_FILE, Release, "client release metadata")
+    description = "client release metadata"
+    data = _read_file(path=RELEASE_JSON_FILE, description=description, parse=json.load)
+    release = _validate(
+        data=data, model=Release, path=RELEASE_JSON_FILE, description=description
+    )
     _cached_client_release = (RELEASE_JSON_FILE, release)
     return release

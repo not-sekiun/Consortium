@@ -813,23 +813,19 @@ setup_admin_account() {
     run_echo 'uv run consortium.py account create admin --role ADMIN --password'
     if ! (cd "$REPO_ROOT" && printf '%s\n' "$password" | uv run consortium.py account create admin --role ADMIN --password); then
         fail "could not create the account 'admin'"
-        note 'If it already exists, set its password in data/client/client_config.json.'
+        note 'If it already exists, set its password in data/client/client_config.yaml.'
         return 1
     fi
-    run_echo 'save the credentials in data/client/client_config.json'
-    if ! (cd "$REPO_ROOT" && CONSORTIUM_ADMIN_PASSWORD="$password" uv run python -c '
-import json, os, pathlib
-path = pathlib.Path("data/client/client_config.json")
-config = json.loads(path.read_text(encoding="utf-8"))
-config.update(username="admin", password=os.environ["CONSORTIUM_ADMIN_PASSWORD"])
-path.write_text(json.dumps(config, indent=4) + "\n", encoding="utf-8")
-'); then
-        fail 'could not save the credentials in data/client/client_config.json'
+    run_echo 'save the credentials in data/client/client_config.yaml'
+    if ! (cd "$REPO_ROOT" && CONSORTIUM_ADMIN_USERNAME=admin CONSORTIUM_ADMIN_PASSWORD="$password" uv run --no-project --with ruamel.yaml \
+        python scripts/set_config_values.py data/client/client_config.yaml \
+        connection.username=CONSORTIUM_ADMIN_USERNAME connection.password=CONSORTIUM_ADMIN_PASSWORD); then
+        fail 'could not save the credentials in data/client/client_config.yaml'
         note 'The account was created; its password could not be saved. Reset it with:'
         note 'uv run consortium.py account passwd admin'
         return 1
     fi
-    ok "created ADMIN account 'admin'; its password is saved in data/client/client_config.json"
+    ok "created ADMIN account 'admin'; its password is saved in data/client/client_config.yaml"
     return 0
 }
 
@@ -1019,7 +1015,7 @@ main() {
 
     if [ "$DATABASE_READY" -eq 1 ] && { [ "$SYNC_DONE" -eq 1 ] || [ -d "$REPO_ROOT/.venv" ]; }; then
         printf '\n'
-        if confirm "Create an ADMIN account 'admin' and save its credentials in data/client/client_config.json?"; then
+        if confirm "Create an ADMIN account 'admin' and save its credentials in data/client/client_config.yaml?"; then
             setup_admin_account || true
         else
             note "skipped, create an account with: uv run consortium.py account create <username> --role ADMIN"

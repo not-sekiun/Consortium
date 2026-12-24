@@ -5,7 +5,7 @@ from pydantic import SecretStr
 
 import consortium.client.client_singletons as client_singletons
 from consortium.api.exceptions import ConsortiumAPIError
-from consortium.client.client_config import CLIENT_CONFIG_JSON_FILE, load_client_config
+from consortium.client.client_config import CLIENT_CONFIG_YAML_FILE, load_client_config
 from consortium.client.client_session import ClientSession
 from consortium.client.exceptions.client_session_exceptions import (
     BaseClientSessionError,
@@ -92,7 +92,7 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
                 """
                 Examples:
                   session connect  # Connect using the default filepath to the client configuration file.
-                  session connect -c path/to/client_config.json  # Connect using a custom configuration file.
+                  session connect -c path/to/client_config.yaml  # Connect using a custom configuration file.
                   session connect -u username  # Override the username from the default configuration file.
                   session connect -u username -p password -rh server.com -rp 1234  # Connect through manually provided connection details.
                   session connect -u username -p password -rh server.com -rp 1234 --tls  # Connect to a server that uses TLS.
@@ -108,7 +108,7 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
             "--config",
             help=(
                 "Filepath of the client configuration file to use when connecting to a "
-                "server. If omitted, `data/client/client_config.json` fills in any "
+                "server. If omitted, `data/client/client_config.yaml` fills in any "
                 "missing connection details."
             ),
             default=None,
@@ -286,13 +286,12 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
         if config_path is None and any(
             value is None for value in connection_details.values()
         ):
-            config_path = CLIENT_CONFIG_JSON_FILE
+            config_path = CLIENT_CONFIG_YAML_FILE
 
         config_data = {}
         if config_path is not None:
             try:
-                client_config = load_client_config(config_path)
-                config_data = client_config.model_dump()
+                config_data = load_client_config(config_path).connection.model_dump()
             except ConfigLoadError as exc:
                 print_error(str(exc))
                 return ContinueSignal()

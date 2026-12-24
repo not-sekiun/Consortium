@@ -4,10 +4,8 @@ import aiohttp
 import pytest
 
 import consortium.client.interpreters.agents_interpreter as agents_interpreter
-from consortium.client.client import Client
 from consortium.client.commands.core_commands.exit import ExitCommand
 from consortium.client.interpreters.agents_interpreter import AgentsInterpreter
-from consortium.client.models.client_models import ClientConfig
 from consortium.client.models.interpreter_signal_models import (
     ExitClientSessionSignal,
     ExitClientSignal,
@@ -17,7 +15,7 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
     BaseDisconnectedInterpreter,
 )
-from tests.client_tests.conftest import connect_session, typed_input
+from tests.client_tests.conftest import build_client, connect_session, typed_input
 
 pytestmark = pytest.mark.anyio
 
@@ -149,14 +147,7 @@ def test_bottom_toolbars_reflect_connected_and_disconnected_modes():
 
 @pytest.fixture
 def client(alias_file):
-    return Client(
-        ClientConfig(
-            username="operator",
-            password="operator-password",
-            remote_host="localhost",
-            remote_port=9999,
-        )
-    )
+    return build_client(username="operator", password="operator-password")
 
 
 @pytest.mark.parametrize("failure", ["malformed", "dropped", "unavailable"])

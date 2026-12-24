@@ -1,5 +1,4 @@
 import argparse
-import json
 
 from rich.table import Table
 
@@ -11,6 +10,7 @@ from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     InterpreterSignal,
 )
+from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_command import (
     BaseCommand,
 )
@@ -42,48 +42,42 @@ class AliasCommand(BaseCommand[AnyContext]):
           expand anywhere else. This is the default behavior.
 
           A global alias will expand as a token anywhere.
-          Loading replaces the active aliases. Without a path, the default alias
-          file is reloaded. Loading does not write to the default alias file.
+
+          Aliases come from the client configuration file, which this command never
+          changes, and from the alias file that `set` and `unset` save to. An alias
+          that is set replaces one of the same name from the configuration file until
+          it is unset.
+
+          Loading a file replaces the active aliases, without saving them. Without a
+          path, the client configuration and the alias file are loaded again.
         """,
     )
     autocompletes = {"list": None, "load": None, "set": None, "unset": None}
 
     @staticmethod
     def _handle_load_sub_command(
-        parsed_args: argparse.Namespace, aliases: dict[str, Alias]
+        parsed_args: argparse.Namespace, repl_state: ReplState
     ) -> InterpreterSignal:
-        path = (
-            client_config.ALIASES_JSON_FILE
-            if parsed_args.path is None
-            else parsed_args.path
-        )
         try:
-            loaded_aliases = client_config.load_aliases(path)
+            if parsed_args.path is not None:
+                base_aliases = client_config.load_aliases(path=parsed_args.path)
+                saved_aliases = {}
+            else:
+                config = client_config.load_client_config(path=repl_state.config_path)
+                base_aliases = client_config.aliases_from_config(
+                    config=config.aliases, source=repl_state.config_path
+                )
+                saved_aliases = client_config.load_saved_aliases()
         except ConfigLoadError as exc:
             print_error(str(exc))
             return ContinueSignal()
 
-        aliases.clear()
-        aliases.update(loaded_aliases)
-        print_success(f"Loaded {len(aliases)} aliases from '{path}'.")
+        repl_state.base_aliases = base_aliases
+        repl_state.aliases.clear()
+        repl_state.aliases.update(base_aliases | saved_aliases)
+        source = "" if parsed_args.path is None else f" from '{parsed_args.path}'"
+        print_success(f"Loaded {len(repl_state.aliases)} aliases{source}.")
         return ContinueSignal()
-
-    @staticmethod
-    def _write_aliases_to_alias_file(aliases: dict[str, Alias]) -> None:
-        aliases_data = {
-            "local_aliases": {
-                alias: alias_obj.command
-                for alias, alias_obj in aliases.items()
-                if not alias_obj.is_global
-            },
-            "global_aliases": {
-                alias: alias_obj.command
-                for alias, alias_obj in aliases.items()
-                if alias_obj.is_global
-            },
-        }
-        with open(client_config.ALIASES_JSON_FILE, "w") as file:
-            file.write(json.dumps(aliases_data, indent=4))
 
     @staticmethod
     def _handle_list_sub_command(aliases: dict[str, Alias]) -> InterpreterSignal:
@@ -91,17 +85,25 @@ class AliasCommand(BaseCommand[AnyContext]):
         table.add_column("Alias")
         table.add_column("Command")
         table.add_column("Global")
+        table.add_column("Source")
 
         for alias_name, alias in aliases.items():
-            add_table_row(table, alias_name, alias.command, str(alias.is_global))
+            add_table_row(
+                table,
+                alias_name,
+                alias.command,
+                str(alias.is_global),
+                alias.source.name,
+            )
 
         console.print(table)
 
         return ContinueSignal()
 
     async def _handle_set_sub_command(
-        self, parsed_args, aliases: dict[str, Alias]
+        self, parsed_args, repl_state: ReplState
     ) -> InterpreterSignal:
+        aliases = repl_state.aliases
         alias = parsed_args.alias[0]
         command = parsed_args.command[0]
         is_global = parsed_args.is_global
@@ -113,25 +115,57 @@ class AliasCommand(BaseCommand[AnyContext]):
                 print_info(f"Did not overwrite alias '{alias}'")
                 return ContinueSignal()
 
-        aliases[alias] = Alias(command=command, is_global=is_global)
-        self._write_aliases_to_alias_file(aliases)
+        new_alias = Alias(
+            command=command,
+            is_global=is_global,
+            source=client_config.ALIASES_JSON_FILE,
+        )
+        # Only what is set at the prompt is saved, not every active alias.
+        try:
+            saved_aliases = client_config.load_saved_aliases()
+        except ConfigLoadError as exc:
+            print_error(str(exc))
+            return ContinueSignal()
+        saved_aliases[alias] = new_alias
+        client_config.save_aliases(saved_aliases)
+        aliases[alias] = new_alias
         print_success(
             f"Added alias '{alias}' to command '{command}' (global={is_global})"
         )
         return ContinueSignal()
 
     def _handle_unset_sub_command(
-        self, parsed_args, aliases: dict[str, Alias]
+        self, parsed_args, repl_state: ReplState
     ) -> InterpreterSignal:
+        aliases = repl_state.aliases
         alias = parsed_args.alias[0]
 
         if alias not in aliases:
             print_error(f"Alias '{alias}' not found")
             return ContinueSignal()
 
+        source = aliases[alias].source
+        if source != client_config.ALIASES_JSON_FILE:
+            print_error(
+                f"Alias '{alias}' comes from '{source}'. Edit that file to remove it."
+            )
+            return ContinueSignal()
+
+        try:
+            saved_aliases = client_config.load_saved_aliases()
+        except ConfigLoadError as exc:
+            print_error(str(exc))
+            return ContinueSignal()
+        saved_aliases.pop(alias, None)
+        client_config.save_aliases(saved_aliases)
         del aliases[alias]
-        self._write_aliases_to_alias_file(aliases)
         print_success(f"Unset alias '{alias}'")
+        if alias in repl_state.base_aliases:
+            aliases[alias] = repl_state.base_aliases[alias]
+            print_info(
+                f"Alias '{alias}' is '{aliases[alias].command}' again, from "
+                f"'{aliases[alias].source}'."
+            )
         return ContinueSignal()
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
@@ -144,13 +178,16 @@ class AliasCommand(BaseCommand[AnyContext]):
 
         parser_load = subparsers.add_parser(
             "load",
-            help="Replace active aliases from a file (defaults to the alias file).",
+            help="Replace the active aliases with those in a file, or reload them.",
         )
         parser_load.add_argument(
             "path",
             nargs="?",
             default=None,
-            help="Alias file to load. Omit to reload the default alias file.",
+            help=(
+                "Alias file to load. Omit to reload the client configuration and the "
+                "saved aliases."
+            ),
         )
 
         # set sub-command
@@ -196,16 +233,10 @@ class AliasCommand(BaseCommand[AnyContext]):
         if parsed_args.sub_command == "list":
             return self._handle_list_sub_command(context.repl_state.aliases)
         elif parsed_args.sub_command == "load":
-            return self._handle_load_sub_command(
-                parsed_args, context.repl_state.aliases
-            )
+            return self._handle_load_sub_command(parsed_args, context.repl_state)
         elif parsed_args.sub_command == "set":
-            return await self._handle_set_sub_command(
-                parsed_args, context.repl_state.aliases
-            )
+            return await self._handle_set_sub_command(parsed_args, context.repl_state)
         elif parsed_args.sub_command == "unset":
-            return self._handle_unset_sub_command(
-                parsed_args, context.repl_state.aliases
-            )
+            return self._handle_unset_sub_command(parsed_args, context.repl_state)
         else:
             raise AssertionError(f"Unknown alias sub-command {parsed_args.sub_command}")

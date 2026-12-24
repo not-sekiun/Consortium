@@ -23,6 +23,8 @@ data/server/logs/**
 data/server/consortium.db
 data/server/consortium.db-*
 
+# The aliases set at the client's prompt
+data/client/aliases.json
 # Client logs and gitkeeps for git tracking
 data/client/logs/**
 !data/client/logs/.gitkeep

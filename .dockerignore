@@ -16,4 +16,5 @@ tests/
 scripts/
 test_agents/
 data/**/logs/*.log
+data/client/aliases.json
 workspace/

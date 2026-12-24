@@ -1,4 +1,5 @@
 import asyncio
+from pathlib import Path
 
 import pytest
 
@@ -52,7 +53,7 @@ class _RecordContext(BaseCommand[AnyContext]):
         self._seen.append(context)
         if len(self._seen) == 1:
             context.repl_state.aliases["shortcut"] = Alias(
-                command="help", is_global=False
+                command="help", is_global=False, source=Path("aliases.json")
             )
             context.repl_state.resource_commands.append("record")
         return ContinueSignal()
@@ -127,7 +128,9 @@ def test_default_repl_state_is_not_shared():
     first = ReplState()
     second = ReplState()
 
-    first.aliases["help"] = Alias(command="help", is_global=False)
+    first.aliases["help"] = Alias(
+        command="help", is_global=False, source=Path("aliases.json")
+    )
     first.resource_commands.append("help")
     first.history.append_string("help")
 

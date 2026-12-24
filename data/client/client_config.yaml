@@ -1,0 +1,42 @@
+# Configuration of the Consortium client. Restart the client to apply changes.
+#
+# Every setting here except the aliases has a command line flag that overrides it for one
+# run:
+#   consortium client --help
+#
+# Relative file paths are resolved from the Consortium project root. Quote text that YAML
+# would read as something else, such as a password of only digits: "123456".
+
+# The server to log in to at startup. `session connect` also uses these for the details
+# it is not given.
+connection:
+  username: admin
+  password: admin
+  remote_host: 127.0.0.1
+  remote_port: 9999
+  # Set to true for a server that has TLS turned on. If its certificate is self-signed,
+  # point `tls_ca_file` at a copy of it.
+  use_tls: false
+  tls_ca_file: null
+
+logging:
+  # TRACE, DEBUG, INFO, SUCCESS, WARNING, ERROR or CRITICAL.
+  level: INFO
+  # null logs to the terminal only. {time} is replaced with the time the client started.
+  log_file: "data/client/logs/{time}.log"
+  # When to start a new file, such as "10 MB" or "1 day". null never does.
+  rotation: null
+  # How many old files to keep, or for how long, such as "7 days". null keeps them all.
+  retention: 1
+  # Color the terminal output.
+  colorize: true
+
+# Aliases that are always there. The ones set with `alias set` are kept in
+# data/client/aliases.json, and replace the ones here that have the same name.
+aliases:
+  # Expanded only as the first word of a command.
+  local:
+    "?": help
+    "!": exec
+  # Expanded anywhere in a command.
+  global: {}
