@@ -1,7 +1,8 @@
 # Notes: do we need Mode B?
 
-Status: open, to revisit. Nothing here is in the spec yet. The Stage 2 blockers it refers
-to are in section 4.0 of `remote-grpc-generators.md`.
+Status: Mode B was dropped on 2026-12-25 and is out of the spec. The `create_generator` flag
+is left out of the first version. The blockers this refers to, and how each was settled, are in
+section 4.0 of `remote-grpc-generators.md`.
 
 ## The question
 
@@ -31,7 +32,7 @@ that is blocker 3.
 
 ## Suggestion
 
-Drop Mode B. Add a `create_generator` flag to `RegisterTemplate`: when it is set and no
+Add a `create_generator` flag to `RegisterTemplate`: when it is set and no
 generator exists for that template label, the server creates one.
 
 What the flag costs:
@@ -44,8 +45,8 @@ What the flag costs:
 - Leftovers: an unused generator stays listed as offline after the worker disconnects, and
   keeps its old parameters if the worker's defaults change. The operator deletes it.
 
-The flag does not remove the circular dependency (blocker 1), because registering still
-creates a generator. Letting `AgentTemplatesService` hold the remote templates, with the
+The flag brings back the circular dependency (blocker 1), because registering would create
+a generator. Letting `AgentTemplatesService` hold the remote templates, with the
 provider service adding them there, does.
 
 ## Not covered
@@ -54,7 +55,6 @@ The simulation only tests the shape of the protocol. Uploads, heartbeats and rec
 are left out, and are the same in every version. A small SDK could reduce any of the workers
 to the build function.
 
-## To decide
+## If the flag is added later
 
-- Replace Mode B with the flag?
-- Should the generator only be ready on connect, or also start its first build by itself?
+Decide whether the generator is only ready on connect, or also starts its first build by itself.
