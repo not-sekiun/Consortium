@@ -1,5 +1,3 @@
-import json
-
 from aiohttp import MultipartWriter, web
 
 from consortium.framework.agents import Payload, PayloadTooLargeError
@@ -54,9 +52,7 @@ class Listener(BaseListener):
             # while an oversized body arrives as `HTTPRequestEntityTooLarge` from
             # `client_max_size`.
             try:
-                registration = RegistrationMessageModel.model_validate(
-                    await request.json()
-                )
+                registration = RegistrationMessageModel.from_json(await request.read())
             except ValueError, web.HTTPRequestEntityTooLarge:
                 return reject(request, "sent a malformed or oversized registration.")
 
@@ -155,7 +151,7 @@ class Listener(BaseListener):
             try:
                 # Handle results that do not include multipart payloads and only have JSON
                 if request.content_type == "application/json":
-                    task_output_message_json = await request.json()
+                    task_output_message_json = await request.read()
                     payload = None
                 # Handle results that include multipart payloads
                 elif request.content_type == "multipart/form-data":
@@ -167,10 +163,7 @@ class Listener(BaseListener):
                     # "payload"
                     async for part in reader:
                         if part.name == "json":
-                            json_bytes = await part.read()
-                            task_output_message_json = json.loads(
-                                json_bytes.decode("utf-8")
-                            )
+                            task_output_message_json = await part.read()
                         elif part.name == "payload":
                             try:
                                 payload = await Payload.from_async_iterable(

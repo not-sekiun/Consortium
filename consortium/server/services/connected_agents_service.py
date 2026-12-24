@@ -119,7 +119,8 @@ class ConnectedAgentsService:
         Raises:
             AgentTypeResolutionError: Raised if the agent type cannot be resolved from
                 the reported payload ID or agent type.
-            AgentCreationParameterTypeError: Raised if a parameter has an invalid type.
+            AgentCreationParameterTypeError: Raised if a parameter has an invalid type,
+                or holds text that UTF-8 cannot encode.
             ListenerNotFoundError: Raised if the listener that owns this service no
                 longer exists. The agent construction path looks the listener up by ID
                 and rejects registration against a listener that has been deleted.
@@ -411,14 +412,12 @@ class ConnectedAgentsService:
 
         Raises:
             ValueError: Raised if neither `task_output_message` nor both of `task_id`
-                and `success` were given, so there is no result to submit.
+                and `success` were given, or if a field is invalid, for example when
+                `data` is not JSON or `payload` is not a supported binary type.
             AgentNotFoundError: Raised if the agent does not exist or is not connected
                 to this listener.
             AgentTaskNotFoundError: Raised if the task ID does not correspond to a
                 running task for this agent.
-            ValidationError: Raised by pydantic if the dispatched output message fails
-                model validation, for example when `data` holds values that are not
-                JSON-serializable or `payload` is not a supported binary type.
         """
         # Assembled here rather than deeper down so that the running-task check below
         # sees the same task ID that will be dispatched, whichever way it was supplied.
@@ -428,11 +427,13 @@ class ConnectedAgentsService:
                     "dispatch_task_output_message requires either a "
                     "'task_output_message', or both a 'task_id' and a 'success'."
                 )
-            task_output_message = TaskOutputMessageModel(
-                task_id=task_id,
-                success=success,
-                message=message,
-                data=data if data is not None else {},
+            task_output_message = TaskOutputMessageModel.from_json(
+                message_json={
+                    "task_id": str(task_id),
+                    "success": success,
+                    "message": message,
+                    "data": data if data is not None else {},
+                },
                 payload=payload,
             )
 

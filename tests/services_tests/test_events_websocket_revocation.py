@@ -57,8 +57,8 @@ class FakeWebSocket:
             raise KeyError("text")
         return json.loads(text)
 
-    async def send_json(self, data: Any) -> None:
-        self.sent_json.append(data)
+    async def send_text(self, data: str) -> None:
+        self.sent_json.append(json.loads(data))
         self._sent_event.set()
 
     async def wait_for_sent_count(self, count: int, timeout: float = 2.0) -> None:
