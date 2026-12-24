@@ -116,19 +116,10 @@ from consortium.framework.agents import BaseAgentGenerator
 class AgentGenerator(BaseAgentGenerator):
     agent_generator_build_steps = []
 """,
-    "agent_type.py": """\
-from consortium.framework.agents import BaseAgentType
-
-
-class AgentType(BaseAgentType):
-    name = {type_name!r}
-    agent_capabilities = set()
-""",
     "agent_template.py": """\
 from consortium.framework.agents import BaseAgentTemplate
 
 from .agent_generator import AgentGenerator
-{agent_type_import}
 
 
 class AgentTemplate(BaseAgentTemplate):
@@ -139,7 +130,7 @@ class AgentTemplate(BaseAgentTemplate):
     compatible_framework_version = ">=0.1.0a1"
     authors = {{"test"}}
     agent_generator = AgentGenerator
-    agent_type = {agent_type}
+    agent_type = {type_name!r}
     compatible_listener_types = set()
     extension_dependencies = {dependencies!r}
     options = set()
@@ -185,7 +176,6 @@ def write_fake_extension(
     autostart: bool = False,
     enabled: bool = True,
     declare_type: bool = True,
-    agent_type_reference: str | None = None,
     agent_type: str | None = None,
 ) -> pathlib.Path:
     """Writes a fake extension to `root/directory_name` and returns its directory.
@@ -200,10 +190,9 @@ def write_fake_extension(
         autostart: Whether a plugin starts automatically.
         enabled: The `enabled` flag of the manifest.
         declare_type: Whether the manifest declares the `type`.
-        agent_type_reference: For an agent, the name of another agent's agent type, to
-            refer to by name, instead of declaring one of its own.
-        agent_type: For an agent handler, the agent type it owns, instead of one named
-            after its label.
+        agent_type: The agent type an agent names or an agent handler owns, instead of
+            one named after its label. An agent only loads if one of its `dependencies`
+            is a handler that owns its agent type.
     """
     directory = root / directory_name
     directory.mkdir(parents=True)
@@ -214,16 +203,6 @@ def write_fake_extension(
         "dependencies": dependencies or set(),
         "autostart": autostart,
         "type_name": agent_type or f"type_of_{label}",
-        "agent_type_import": (
-            ""
-            if agent_type_reference is not None
-            else "from .agent_type import AgentType"
-        ),
-        "agent_type": (
-            repr(agent_type_reference)
-            if agent_type_reference is not None
-            else "AgentType"
-        ),
     }
     if kind == "plugin":
         files = {"plugin.py": _PLUGIN}
@@ -236,8 +215,6 @@ def write_fake_extension(
     else:
         files = _AGENT
     for file_name, source in files.items():
-        if agent_type_reference is not None and file_name == "agent_type.py":
-            continue
         (directory / file_name).write_text(source.format(**fields), encoding="utf-8")
     manifest = {"entry_point": _ENTRY_POINTS[kind], "enabled": enabled}
     if declare_type:

@@ -89,7 +89,7 @@ def _defaults(template):
 
 
 async def _create_listener_and_generator(services):
-    for folder in ("mock_listener_1", "mock_agent_1"):
+    for folder in ("mock_listener_1", "mock_handler_1", "mock_agent_1"):
         await services.extensions_service.load_extension_from_directory(
             directory=_MOCK_PROFILES / folder
         )

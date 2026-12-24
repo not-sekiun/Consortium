@@ -104,7 +104,7 @@ async def test_create_artifact_records_agent_attribution(
     agent_id = uuid.uuid4()
     mock_agent = MagicMock(agent_id=agent_id)
     mock_agent.name = "agent-name"
-    mock_agent.agent_type.name = "test_agent_type"
+    mock_agent.agent_type = "test_agent_type"
     mock_agent.to_json.return_value = {"agent_id": str(agent_id), "name": "agent-name"}
     agents_service.get_agent_by_agent_id.return_value = mock_agent
 

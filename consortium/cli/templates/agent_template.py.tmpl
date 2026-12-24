@@ -2,7 +2,6 @@ from consortium.framework.agents import BaseAgentTemplate
 from consortium.framework.options import SingleValueOption
 
 from .agent_generator import AgentGenerator
-from .agent_type import AgentType
 
 
 class AgentTemplate(BaseAgentTemplate):
@@ -13,9 +12,12 @@ class AgentTemplate(BaseAgentTemplate):
     compatible_framework_version = %%COMPAT%%
     authors = %%AUTHORS%%
 
-    # The pipeline that builds the payload and the capabilities it exposes.
+    # The pipeline that builds the payload.
     agent_generator = AgentGenerator
-    agent_type = AgentType
+    # The agent handler that owns this agent_type runs the agent's tasks. The template
+    # only loads if that handler is one of its extension_dependencies.
+    agent_type = %%TYPE_NAME%%
+    extension_dependencies = {%%HANDLER_LABEL%%}
     # Listener type names this agent can connect through.
     compatible_listener_types = {"tcp_json"}
 

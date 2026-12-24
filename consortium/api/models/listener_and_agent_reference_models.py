@@ -1,14 +1,12 @@
 from pydantic import BaseModel
 
-from consortium.api.models.c2_type_models import AgentTypeModel
-
 
 class LiveAgentReferenceModel(BaseModel):
-    """Agent identity and full type information as reported by a listener."""
+    """Agent identity and type name as reported by a listener."""
 
     agent_id: str
     name: str
-    agent_type: AgentTypeModel
+    agent_type: str
 
 
 class ListenerReferenceModel(BaseModel):

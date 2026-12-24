@@ -7,7 +7,6 @@ from consortium.framework.agents import (
     BaseAgentGenerator,
     BaseAgentGeneratorBuildStep,
     BaseAgentTemplate,
-    BaseAgentType,
 )
 from consortium.framework.event_hooks import BaseEventHook
 from consortium.framework.framework_exceptions.agent_templates_framework_exceptions import (
@@ -33,16 +32,6 @@ from consortium.framework.signal_exceptions.options_signal_exceptions import (
 from tests.extension_services_helpers import make_extension_services
 
 
-class _AgentTypeA(BaseAgentType):
-    name = "type_a"
-    agent_capabilities = set()
-
-
-class _AgentTypeB(BaseAgentType):
-    name = "type_b"
-    agent_capabilities = set()
-
-
 class _SharedAgentGenerator(BaseAgentGenerator):
     agent_generator_build_steps = []
 
@@ -61,7 +50,7 @@ class _AgentTemplateA(BaseAgentTemplate):
     label = "consortium.agents.binding_a"
     name = "Binding Agent A"
     agent_generator = _SharedAgentGenerator
-    agent_type = _AgentTypeA
+    agent_type = "type_a"
     compatible_listener_types = {"listener_a"}
     options = {
         ListValueOption("flags", required=False, default_value=["initial"]),
@@ -75,7 +64,7 @@ class _AgentTemplateB(BaseAgentTemplate):
     label = "consortium.agents.binding_b"
     name = "Binding Agent B"
     agent_generator = _SharedAgentGenerator
-    agent_type = _AgentTypeB
+    agent_type = "type_b"
     compatible_listener_types = {"listener_b"}
     options = set()
 
@@ -123,8 +112,8 @@ def test_shared_agent_generator_class_binds_per_instance():
 
     assert generator_a.creating_agent_template is template_a
     assert generator_b.creating_agent_template is template_b
-    assert generator_a.agent_type is _AgentTypeA
-    assert generator_b.agent_type is _AgentTypeB
+    assert generator_a.agent_type == "type_a"
+    assert generator_b.agent_type == "type_b"
     assert generator_a.compatible_listener_types == {"listener_a"}
     assert generator_b.compatible_listener_types == {"listener_b"}
 
@@ -314,7 +303,7 @@ def test_listener_template_validation_signal_is_translated():
 _VALID_TEMPLATE_BODIES = {
     BaseAgentTemplate: {
         "agent_generator": _SharedAgentGenerator,
-        "agent_type": _AgentTypeA,
+        "agent_type": "type_a",
         "compatible_listener_types": {"listener_a"},
         "options": set(),
     },

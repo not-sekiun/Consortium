@@ -22,7 +22,7 @@ async def test_the_checked_in_event_describes_this_check_in():
         task_runtime_service=MagicMock(),
         listeners_service=MagicMock(),
         payloads_service=MagicMock(),
-        c2_types_service=MagicMock(),
+        agent_handlers_service=MagicMock(),
     )
     agent = service.register_agent(
         listener_id=uuid.uuid4(), agent_type="mock_alpha", endpoint="127.0.0.1"

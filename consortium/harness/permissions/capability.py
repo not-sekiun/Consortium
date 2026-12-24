@@ -411,11 +411,11 @@ class CapabilityResolver:
     ) -> dict[str, CapabilityMetadata | None]:
         capabilities: dict[str, CapabilityMetadata | None] = {
             name: CapabilityMetadata.from_model(
-                agent_type=agent.agent_type.name,
+                agent_type=agent.agent_type,
                 command=name,
                 capability=capability,
             )
-            for name, capability in agent.agent_type.agent_capabilities.items()
+            for name, capability in agent.capabilities.items()
         }
         now = self._clock()
         entry = _CachedAgent(

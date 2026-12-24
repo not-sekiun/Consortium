@@ -5,6 +5,7 @@ Exception hierarchy:
     - [`AgentHandlersServiceError`][consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions.AgentHandlersServiceError]
         - [`AgentHandlerNotFoundError`][consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions.AgentHandlerNotFoundError]
         - [`DuplicateAgentTypeNameError`][consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions.DuplicateAgentTypeNameError]
+        - [`UndeclaredAgentHandlerError`][consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions.UndeclaredAgentHandlerError]
 
 The errors of loading an agent handler (an invalid manifest, a missing dependency, a
 duplicate label, ...) are the generic errors of `extensions_service_exceptions`: one
@@ -67,5 +68,23 @@ class DuplicateAgentTypeNameError(AgentHandlersServiceError):
                 f"'{agent_type}' is already owned by agent handler "
                 f"{conflicting_agent_handler_str}. Give each agent handler its own "
                 f"agent type."
+            ),
+        )
+
+
+class UndeclaredAgentHandlerError(AgentHandlersServiceError):
+    """Raised when an agent template's `extension_dependencies` do not include the agent
+    handler that owns its agent type.
+    """
+
+    code = "UNDECLARED_AGENT_HANDLER_ERROR"
+
+    def __init__(self, agent_template_str: str, agent_type: str):
+        super().__init__(
+            message=(
+                f"Failed to load agent template {agent_template_str}. None of its "
+                f"`extension_dependencies` is an agent handler that owns its agent type "
+                f"'{agent_type}'. Add the label of the agent handler that owns it to "
+                f"`extension_dependencies`."
             ),
         )

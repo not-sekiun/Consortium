@@ -29,7 +29,6 @@ from consortium.server.services.app_service import AppService
 from consortium.server.services.artifacts_service import ArtifactsService
 from consortium.server.services.assets_service import AssetsService
 from consortium.server.services.authorization_service import AuthorizationService
-from consortium.server.services.c2_types_service import C2TypesService
 from consortium.server.services.connected_agents_service import ConnectedAgentsService
 from consortium.server.services.database_service import DatabaseService
 from consortium.server.services.event_hooks_service import EventHooksService
@@ -97,7 +96,6 @@ class ExtensionServices:
     listener_profiles_service: ListenerProfilesService
     listener_templates_service: ListenerTemplatesService
     listeners_service: ListenersService
-    c2_types_service: C2TypesService
     tasks_service: TasksService
     agents_service: AgentsService
     payloads_service: PayloadsService
@@ -193,7 +191,6 @@ class ServerServices:
     listener_profiles_service: ListenerProfilesService
     listener_templates_service: ListenerTemplatesService
     listeners_service: ListenersService
-    c2_types_service: C2TypesService
     task_runtime_service: TaskRuntimeService
     tasks_service: TasksService
     payloads_service: PayloadsService
@@ -230,7 +227,6 @@ class ServerServices:
             listener_profiles_service=self.listener_profiles_service,
             listener_templates_service=self.listener_templates_service,
             listeners_service=self.listeners_service,
-            c2_types_service=self.c2_types_service,
             tasks_service=self.tasks_service,
             agents_service=self.agents_service,
             payloads_service=self.payloads_service,
@@ -326,7 +322,6 @@ def build_server_services(
     app_service = AppService()
     event_hook_kind = EventHookKind(events_service=events_service)
     agent_handler_kind = AgentHandlerKind()
-    agent_profile_kind = AgentProfileKind()
     listener_profile_kind = ListenerProfileKind()
     plugin_kind = PluginKind()
     # One registry holds every kind of extension, and the extensions service is the one
@@ -336,6 +331,10 @@ def build_server_services(
     # hooks come before plugins so a hook is subscribed before a plugin emits events
     # from its setup, and are torn down after the plugins that emit them.
     extension_registry = ExtensionRegistry()
+    agent_profile_kind = AgentProfileKind(
+        extension_registry=extension_registry,
+        agent_handler_kind=agent_handler_kind,
+    )
     extensions_service = ExtensionsService(
         kinds=[
             listener_profile_kind,
@@ -357,10 +356,6 @@ def build_server_services(
         event_hook_kind=event_hook_kind,
     )
 
-    c2_types_service = C2TypesService(
-        extension_registry=extension_registry,
-        agent_profile_kind=agent_profile_kind,
-    )
     agent_handlers_service = AgentHandlersService(
         extension_registry=extension_registry,
         agent_handler_kind=agent_handler_kind,
@@ -413,7 +408,7 @@ def build_server_services(
         task_runtime_service=task_runtime_service,
         listeners_service=listeners_service,
         payloads_service=payloads_service,
-        c2_types_service=c2_types_service,
+        agent_handlers_service=agent_handlers_service,
     )
     assets_repository_service = RepositoryService(
         repository_directory_path=paths_service.assets_directory,
@@ -464,7 +459,6 @@ def build_server_services(
         listener_profiles_service=listener_profiles_service,
         listener_templates_service=listener_templates_service,
         listeners_service=listeners_service,
-        c2_types_service=c2_types_service,
         task_runtime_service=task_runtime_service,
         tasks_service=tasks_service,
         payloads_service=payloads_service,

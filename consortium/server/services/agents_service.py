@@ -19,7 +19,7 @@ from consortium.server.exceptions.service_exceptions.agents_service_exceptions i
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.agent_objects import Agent
 from consortium.server.objects.task_objects import Task
-from consortium.server.services.c2_types_service import C2TypesService
+from consortium.server.services.agent_handlers_service import AgentHandlersService
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.listeners_service import ListenersService
 from consortium.server.services.payloads_service import PayloadsService
@@ -40,14 +40,14 @@ class AgentsService:
         task_runtime_service: TaskRuntimeService,
         listeners_service: ListenersService,
         payloads_service: PayloadsService,
-        c2_types_service: C2TypesService,
+        agent_handlers_service: AgentHandlersService,
     ) -> None:
         self._events_service = events_service
         self._tasks_service = tasks_service
         self._task_runtime_service = task_runtime_service
         self._listeners_service = listeners_service
         self._payloads_service = payloads_service
-        self._c2_types_service = c2_types_service
+        self._agent_handlers_service = agent_handlers_service
         self._agents = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
@@ -136,7 +136,7 @@ class AgentsService:
             AgentTypeResolutionError: If the agent's type cannot be resolved, either
                 because neither `payload_id` nor `agent_type` was provided, because
                 `payload_id` does not correspond to a known payload, or because
-                `agent_type` does not name a known agent type.
+                no loaded agent handler owns the agent type.
         """
         # A whole message wins over the individual fields rather than merging with them:
         # the two describe the same agent, and a merge would silently mix a validated
@@ -163,7 +163,7 @@ class AgentsService:
             task_runtime_service=self._task_runtime_service,
             listeners_service=self._listeners_service,
             payloads_service=self._payloads_service,
-            c2_types_service=self._c2_types_service,
+            agent_handlers_service=self._agent_handlers_service,
             listener_id=listener_id,
             payload_id=payload_id,
             agent_type=agent_type,

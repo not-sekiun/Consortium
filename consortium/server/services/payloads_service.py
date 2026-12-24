@@ -68,7 +68,7 @@ class PayloadsService:
         )
         return {
             "agent_template": agent_template_reference.model_dump(mode="json"),
-            "agent_type": agent_template.agent_type.name,
+            "agent_type": agent_template.agent_type,
             "build_parameters": build_parameters,
             "payload_data": payload_data if payload_data is not None else {},
         }

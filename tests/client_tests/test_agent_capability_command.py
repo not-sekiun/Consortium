@@ -95,11 +95,9 @@ def _interpreter(session, *capabilities: dict) -> InteractAgentInterpreter:
             AgentModel,
             agent_id="agent-1",
             name="Agent",
-            agent_type={
-                "name": "TestAgent",
-                "agent_capabilities": {
-                    capability["name"]: capability for capability in capabilities
-                },
+            agent_type="TestAgent",
+            capabilities={
+                capability["name"]: capability for capability in capabilities
             },
         ),
     )
