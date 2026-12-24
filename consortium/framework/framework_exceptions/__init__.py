@@ -66,9 +66,6 @@ from consortium.framework.framework_exceptions.c2_types_framework_exceptions imp
     C2TypesFrameworkError,
     DuplicateAgentCapabilityNameError,
     EmptyAgentTypeNameError,
-    EmptyListenerTypeNameError,
-    ListenerTypeConfigurationError,
-    ListenerTypeConfigurationParameterTypeError,
 )
 from consortium.framework.framework_exceptions.event_hooks_framework_exceptions import (
     EventHooksFrameworkError,
@@ -94,6 +91,7 @@ from consortium.framework.framework_exceptions.extensions_framework_exceptions i
 )
 from consortium.framework.framework_exceptions.listener_templates_framework_exceptions import (
     DuplicateListenerTemplateOptionNameError,
+    EmptyListenerTypeNameError,
     ListenerTemplateOptionError,
     ListenerTemplateOptionNotFoundError,
     ListenerTemplateOptionValueValidationError,
@@ -195,9 +193,6 @@ __all__ = [
     "AgentTemplateOptionValueValidationError",
     "MissingRequiredAgentTemplateOptionError",
     "C2TypesFrameworkError",
-    "ListenerTypeConfigurationError",
-    "ListenerTypeConfigurationParameterTypeError",
-    "EmptyListenerTypeNameError",
     "AgentTypeConfigurationError",
     "AgentTypeConfigurationParameterTypeError",
     "EmptyAgentTypeNameError",
@@ -222,6 +217,7 @@ __all__ = [
     "RunnableAlreadyRunningError",
     "ListenerTemplatesFrameworkError",
     "DuplicateListenerTemplateOptionNameError",
+    "EmptyListenerTypeNameError",
     "ListenerTemplateOptionError",
     "ListenerTemplateValidatingFunctionError",
     "ListenerTemplateOptionNotFoundError",

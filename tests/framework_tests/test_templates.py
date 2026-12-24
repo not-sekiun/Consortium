@@ -14,15 +14,16 @@ from consortium.framework.framework_exceptions.agent_templates_framework_excepti
     AgentTemplateValidatingFunctionError,
 )
 from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
+    InvalidExtensionConfigurationParameterTypeError,
     InvalidExtensionLabelError,
 )
 from consortium.framework.framework_exceptions.listener_templates_framework_exceptions import (
+    EmptyListenerTypeNameError,
     ListenerTemplateValidatingFunctionError,
 )
 from consortium.framework.listeners import (
     BaseListener,
     BaseListenerTemplate,
-    BaseListenerType,
 )
 from consortium.framework.options import DictionaryValueOption, ListValueOption
 from consortium.framework.plugins import BasePlugin
@@ -44,14 +45,6 @@ class _AgentTypeB(BaseAgentType):
 
 class _SharedAgentGenerator(BaseAgentGenerator):
     agent_generator_build_steps = []
-
-
-class _ListenerTypeA(BaseListenerType):
-    name = "listener_type_a"
-
-
-class _ListenerTypeB(BaseListenerType):
-    name = "listener_type_b"
 
 
 class _SharedListener(BaseListener):
@@ -91,7 +84,7 @@ class _ListenerTemplateA(BaseListenerTemplate):
     label = "consortium.listeners.binding_a"
     name = "Binding Listener A"
     listener = _SharedListener
-    listener_type = _ListenerTypeA
+    listener_type = "listener_type_a"
     options = {
         ListValueOption("flags", required=False, default_value=["initial"]),
         DictionaryValueOption(
@@ -107,7 +100,7 @@ class _ListenerTemplateB(BaseListenerTemplate):
     label = "consortium.listeners.binding_b"
     name = "Binding Listener B"
     listener = _SharedListener
-    listener_type = _ListenerTypeB
+    listener_type = "listener_type_b"
     options = set()
 
     def resolve_listener_endpoint(self, parameters) -> str:
@@ -145,8 +138,8 @@ def test_shared_listener_class_binds_per_instance():
 
     assert listener_a.creating_listener_template is template_a
     assert listener_b.creating_listener_template is template_b
-    assert listener_a.listener_type is _ListenerTypeA
-    assert listener_b.listener_type is _ListenerTypeB
+    assert listener_a.listener_type == "listener_type_a"
+    assert listener_b.listener_type == "listener_type_b"
 
 
 @pytest.mark.anyio
@@ -327,7 +320,7 @@ _VALID_TEMPLATE_BODIES = {
     },
     BaseListenerTemplate: {
         "listener": _SharedListener,
-        "listener_type": _ListenerTypeA,
+        "listener_type": "listener_type_a",
         "options": set(),
         "resolve_listener_endpoint": lambda self, parameters: "",
     },
@@ -345,3 +338,21 @@ def test_each_kind_refuses_an_invalid_label(base):
 
     with pytest.raises(InvalidExtensionLabelError, match="'bad label'"):
         type("_BadLabel", (base,), {**body, "label": "bad label"})
+
+
+@pytest.mark.parametrize(
+    ("listener_type", "error"),
+    [
+        ("", EmptyListenerTypeNameError),
+        (123, InvalidExtensionConfigurationParameterTypeError),
+    ],
+)
+def test_a_listener_template_refuses_an_invalid_listener_type(listener_type, error):
+    body = {
+        **_VALID_TEMPLATE_BODIES[BaseListenerTemplate],
+        "__module__": __name__,
+        "label": "tests.bad_listener_type",
+        "listener_type": listener_type,
+    }
+    with pytest.raises(error):
+        type("_BadListenerType", (BaseListenerTemplate,), body)

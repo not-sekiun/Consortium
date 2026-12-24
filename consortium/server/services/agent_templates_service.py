@@ -101,6 +101,33 @@ class AgentTemplatesService:
         )
 
     @log_and_propagate_error_on_service_method
+    def get_agent_templates_by_compatible_listener_type(
+        self, listener_type: str
+    ) -> list[BaseAgentTemplate]:
+        """Returns the agent templates that declare a listener type compatible.
+
+        Args:
+            listener_type: The listener type to look for in each template's
+                `compatible_listener_types`.
+
+        Returns:
+            The compatible agent templates, in the order they were loaded. Empty if
+            there are none.
+        """
+        agent_templates = [
+            agent_profile.agent_template
+            for agent_profile in self._agent_profiles_service.get_all_agent_profiles()
+            if listener_type in agent_profile.agent_template.compatible_listener_types
+        ]
+        self._logger.debug(
+            "Retrieved agent templates compatible with listener type '{}' ({} agent "
+            "template(s) retrieved)",
+            listener_type,
+            len(agent_templates),
+        )
+        return agent_templates
+
+    @log_and_propagate_error_on_service_method
     def get_all_agent_templates(self) -> list[BaseAgentTemplate]:
         """Returns all agent templates across all loaded agent profiles.
 

@@ -1,10 +1,8 @@
 from loguru import logger
 
 from consortium.framework.agents.base_agent_type import BaseAgentType
-from consortium.framework.listeners.base_listener_type import BaseListenerType
 from consortium.server.exceptions.service_exceptions.c2_types_service_exceptions import (
     AgentTypeNotFoundError,
-    ListenerTypeNotFoundError,
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.services.extensions.extension_registry import (
@@ -13,26 +11,21 @@ from consortium.server.services.extensions.extension_registry import (
 from consortium.server.services.extensions.kinds.agent_profile_kind import (
     AgentProfileKind,
 )
-from consortium.server.services.extensions.kinds.listener_profile_kind import (
-    ListenerProfileKind,
-)
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
 
 
-# The agent and listener types are read off the profiles loaded in the shared extension
+# The agent types are read off the profiles loaded in the shared extension
 # registry each time they are asked for, never kept in an index of their own, so they
 # cannot go stale when a profile is unloaded or reloaded.
 class C2TypesService:
     def __init__(
         self,
         extension_registry: ExtensionRegistry,
-        listener_profile_kind: ListenerProfileKind,
         agent_profile_kind: AgentProfileKind,
     ) -> None:
         self._extension_registry = extension_registry
-        self._listener_profile_kind = listener_profile_kind
         self._agent_profile_kind = agent_profile_kind
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
@@ -44,49 +37,6 @@ class C2TypesService:
 
     def __repr__(self) -> str:
         return "C2TypesService()"
-
-    @log_and_propagate_error_on_service_method
-    def get_all_listener_types(self) -> list[BaseListenerType]:
-        """Returns all unique listener types across all loaded listener profiles.
-
-        Returns:
-            A deduplicated list of all listener types. Empty if no listener profiles
-            are loaded.
-        """
-        listener_types = []
-        for listener_profile in self._extension_registry.get_extensions(
-            self._listener_profile_kind
-        ):
-            if listener_profile.listener_type not in listener_types:
-                listener_types.append(listener_profile.listener_type)
-        self._logger.debug(
-            "Retrieved all listener types ({} listener type(s) retrieved)",
-            len(listener_types),
-        )
-        return listener_types
-
-    @log_and_propagate_error_on_service_method
-    def get_listener_type_by_name(self, listener_type_name: str) -> BaseListenerType:
-        """Returns a listener type by its name.
-
-        Args:
-            listener_type_name: The name of the listener type to retrieve.
-
-        Returns:
-            The matching listener type.
-
-        Raises:
-            ListenerTypeNotFoundError: If no listener type with the given name is
-                registered.
-        """
-        for listener_type in self.get_all_listener_types():
-            if str(listener_type.name) == listener_type_name:
-                self._logger.debug(
-                    "Retrieved listener type: {!r}",
-                    listener_type,
-                )
-                return listener_type
-        raise ListenerTypeNotFoundError(listener_type_name=listener_type_name)
 
     @log_and_propagate_error_on_service_method
     def get_all_agent_types(self) -> list[BaseAgentType]:
@@ -131,81 +81,6 @@ class C2TypesService:
         raise AgentTypeNotFoundError(agent_type_name=agent_type_name)
 
     @log_and_propagate_error_on_service_method
-    def get_compatible_listener_types_from_agent_type_name(
-        self, agent_type_name: str
-    ) -> list[str]:
-        """Returns the names of all listener types compatible with the specified
-        agent type.
-
-        Compatibility is determined by the `compatible_listener_types` attribute of the
-        agent template. A single agent type can be declared by more than one agent
-        template, in which case the result is the union of what each of them declares.
-
-        Args:
-            agent_type_name: The name of the agent type to look up.
-
-        Returns:
-            A deduplicated list of compatible listener type names. Empty if the agent
-            type is not registered or has no compatible listener types.
-        """
-        compatible_listener_types = []
-        for agent_profile in self._extension_registry.get_extensions(
-            self._agent_profile_kind
-        ):
-            if str(agent_profile.agent_type.name) == agent_type_name:
-                # Read off the template, not the agent type: `compatible_listener_types`
-                # is declared by `BaseAgentTemplate` and `BaseAgentType` has no such
-                # attribute, so going through the agent type raises `AttributeError`.
-                declared = agent_profile.agent_template.compatible_listener_types
-                for listener_type_name in declared:
-                    if listener_type_name not in compatible_listener_types:
-                        compatible_listener_types.append(listener_type_name)
-        self._logger.debug(
-            "Retrieved compatible listener types from agent type '{}'"
-            " ({} compatible listener type(s) retrieved)",
-            agent_type_name,
-            len(compatible_listener_types),
-        )
-        return compatible_listener_types
-
-    @log_and_propagate_error_on_service_method
-    def get_compatible_agent_type_names(self, listener_type_name: str) -> list[str]:
-        """Returns the names of the loaded agent types compatible with the specified
-        listener type.
-
-        This is the reverse of `get_compatible_listener_types_from_agent_type_name`. It
-        is worked out from the agent profiles loaded at the time of the call: an agent
-        type is compatible when the template of a loaded agent profile with that agent
-        type declares the listener type in its `compatible_listener_types`.
-
-        Args:
-            listener_type_name: The name of the listener type to look up.
-
-        Returns:
-            A deduplicated list of compatible agent type names, in agent profile load
-            order. Empty if no loaded agent profile declares the listener type
-            compatible.
-        """
-        compatible_agent_type_names = []
-        for agent_profile in self._extension_registry.get_extensions(
-            self._agent_profile_kind
-        ):
-            agent_type_name = agent_profile.agent_type.name
-            if (
-                listener_type_name
-                in agent_profile.agent_template.compatible_listener_types
-                and agent_type_name not in compatible_agent_type_names
-            ):
-                compatible_agent_type_names.append(agent_type_name)
-        self._logger.debug(
-            "Retrieved compatible agent types of listener type '{}'"
-            " ({} compatible agent type(s) retrieved)",
-            listener_type_name,
-            len(compatible_agent_type_names),
-        )
-        return compatible_agent_type_names
-
-    @log_and_propagate_error_on_service_method
     def is_agent_type_registered(self, agent_type_name: str) -> bool:
         """Returns whether an agent type with the given name is currently registered.
 
@@ -228,78 +103,3 @@ class C2TypesService:
             agent_type_name,
         )
         return False
-
-    @log_and_propagate_error_on_service_method
-    def is_listener_type_registered(self, listener_type_name: str) -> bool:
-        """Returns whether a listener type with the given name is currently registered.
-
-        Args:
-            listener_type_name: The name of the listener type to check.
-
-        Returns:
-            `True` if a listener type with the given name is registered, `False`
-            otherwise.
-        """
-        for listener_type in self.get_all_listener_types():
-            if str(listener_type.name) == listener_type_name:
-                self._logger.debug(
-                    "Checked that listener type '{}' is registered",
-                    listener_type_name,
-                )
-                return True
-        self._logger.debug(
-            "Checked that listener type '{}' is not registered",
-            listener_type_name,
-        )
-        return False
-
-    @log_and_propagate_error_on_service_method
-    def are_c2_types_compatible(
-        self,
-        agent_type_name: str,
-        listener_type_name: str,
-    ) -> bool:
-        """Returns whether the specified agent type and listener type are compatible.
-
-        Args:
-            agent_type_name: The name of the agent type to check.
-            listener_type_name: The name of the listener type to check.
-
-        Returns:
-            `True` if the agent type declares the listener type as compatible,
-            `False` otherwise.
-
-        Raises:
-            AgentTypeNotFoundError: If no agent type with the given name is registered.
-            ListenerTypeNotFoundError: If no listener type with the given name is
-                registered.
-        """
-        # Both lookups are kept for their side effect of raising when either type is not
-        # registered, which is part of this method's contract.
-        self.get_agent_type_by_name(agent_type_name)
-        listener_type = self.get_listener_type_by_name(listener_type_name)
-
-        compatible_listener_type_names = (
-            self.get_compatible_listener_types_from_agent_type_name(
-                agent_type_name=agent_type_name,
-            )
-        )
-
-        # Compared by name rather than by object. A template declares its compatible
-        # listener types as a set of names, and listener types define no `__eq__`, so
-        # testing an instance for membership compares by identity against strings and
-        # can never match.
-        if listener_type.name in compatible_listener_type_names:
-            self._logger.debug(
-                "Checked that agent type '{}' and listener type '{}' are compatible",
-                agent_type_name,
-                listener_type_name,
-            )
-            return True
-        else:
-            self._logger.debug(
-                "Checked that agent type '{}' and listener type '{}' are not compatible",
-                agent_type_name,
-                listener_type_name,
-            )
-            return False

@@ -196,7 +196,7 @@ def summarize_listener(listener: ListenerModel) -> dict[str, Any]:
         "name": listener.name,
         "description": listener.description,
         "endpoint": listener.endpoint,
-        "listener_type": listener.listener_type.name,
+        "listener_type": listener.listener_type,
         "status": listener.status.model_dump(mode="json"),
         "connected_agents_count": len(listener.connected_agents),
         "datetime_created": listener.datetime_created,
@@ -210,7 +210,7 @@ def summarize_listener_template(template: ListenerTemplateModel) -> dict[str, An
         "name": template.name,
         "description": template.description,
         "version": template.version,
-        "listener_type": template.listener_type.name,
+        "listener_type": template.listener_type,
     }
 
 

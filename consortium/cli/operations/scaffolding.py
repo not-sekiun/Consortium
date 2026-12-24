@@ -28,7 +28,7 @@ TEMPLATES = pathlib.Path(__file__).resolve().parent.parent / "templates"
 TYPE_FILES = {
     "plugin": ["plugin.py"],
     "event-hook": ["event_hook.py"],
-    "listener": ["listener_template.py", "listener_type.py", "listener.py"],
+    "listener": ["listener_template.py", "listener.py"],
     "agent": ["agent_template.py", "agent_type.py", "agent_generator.py"],
 }
 ENTRY_POINTS = {

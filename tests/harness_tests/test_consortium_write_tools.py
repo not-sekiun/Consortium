@@ -62,10 +62,7 @@ _AGENT_TYPE: dict[str, Any] = {
     "agent_capabilities": {},
 }
 
-_LISTENER_TYPE: dict[str, Any] = {
-    "name": "consortium/http",
-    "registered_compatible_agent_types": ["consortium/eula/python"],
-}
+_LISTENER_TYPE = "consortium/http"
 
 _EVENT_LOG: dict[str, Any] = {
     "current_progress": None,
@@ -121,6 +118,7 @@ def _sample_listener(**overrides: Any) -> dict[str, Any]:
         "description": "Primary HTTP listener",
         "endpoint": "0.0.0.0:8080",
         "listener_type": _LISTENER_TYPE,
+        "compatible_agent_templates": [],
         "parameters": {"local_host": "0.0.0.0", "local_port": 8080},
         "status": {"state": "INITIALIZED", "error": None},
         "event_log": _EVENT_LOG,

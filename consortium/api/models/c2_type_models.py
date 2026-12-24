@@ -23,13 +23,6 @@ class OpSecLevelModel(BaseModel):
     reason: str | None
 
 
-class ListenerTypeModel(BaseModel):
-    """Listener type and names of compatible agent types registered on the server."""
-
-    name: str
-    registered_compatible_agent_types: list[str]
-
-
 class AgentCapabilityModel(BaseModel):
     """Capability metadata and option definitions keyed by option name."""
 

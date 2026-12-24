@@ -24,7 +24,6 @@ from consortium.framework.agents import (
 from consortium.framework.listeners import (
     BaseListener,
     BaseListenerTemplate,
-    BaseListenerType,
 )
 from consortium.framework.signal_exceptions import (
     AgentGeneratorBuildStepRuntimeError as SignalBuildStepRuntimeError,
@@ -581,9 +580,6 @@ async def test_disconnect_deregisters_event_handlers(ws, admin_client, services)
 async def test_listener_runtime_error_is_delivered_over_events_websocket(
     ws, admin_client, services
 ):
-    class _ErrListenerType(BaseListenerType):
-        name = f"ws_err_listener_type_{uuid.uuid4().hex[:8]}"
-
     class _ErrListener(BaseListener):
         async def on_running(self) -> None:
             raise SignalListenerRuntimeError("listener boom", detail={"reason": "test"})
@@ -596,7 +592,7 @@ async def test_listener_runtime_error_is_delivered_over_events_websocket(
         compatible_framework_version = ">=0.1.0a1"
         authors = {"test"}
         listener = _ErrListener
-        listener_type = _ErrListenerType
+        listener_type = "ws_err_listener_type"
         options = set()
 
         def resolve_listener_endpoint(self, parameters: dict) -> str:
@@ -604,8 +600,6 @@ async def test_listener_runtime_error_is_delivered_over_events_websocket(
 
     template = _ErrListenerTemplate()
     extension_services = services.to_extension_services(extension_label=template.label)
-    template.listener_type = template.listener_type()
-    template.listener_type._services = extension_services
     template._services = extension_services
     listener = template.create_listener(name="ws-err-listener", parameters={})
     services.listeners_service.add_listener(listener)

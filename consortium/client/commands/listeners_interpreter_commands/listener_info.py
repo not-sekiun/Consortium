@@ -95,15 +95,16 @@ class ListenerInfoCommand(BaseConnectedCommand):
         add_table_row(
             table,
             "Listener Type",
-            listener.listener_type.name,
+            listener.listener_type,
         )
-        # Imprecise wording for this row but improves UX by hiding technical
-        # implementation details
         add_table_row(
             table,
-            "Compatible Agent Types",
+            "Compatible Agent Templates",
             format_list_as_multi_line_bulleted_string(
-                input_list=listener.listener_type.registered_compatible_agent_types
+                input_list=[
+                    agent_template.name
+                    for agent_template in listener.compatible_agent_templates
+                ]
             ),
         )
         status_text = Text.from_markup(

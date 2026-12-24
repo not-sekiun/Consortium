@@ -8,7 +8,6 @@ from consortium.framework.options import (
 )
 
 from .listener import Listener
-from .listener_type import ListenerType
 
 
 class ListenerTemplate(BaseListenerTemplate):
@@ -19,7 +18,7 @@ class ListenerTemplate(BaseListenerTemplate):
     compatible_framework_version = ">=0.1.0a1"
     authors = {"test"}
     listener = Listener
-    listener_type = ListenerType
+    listener_type = "mock_consortium_1"
     options = {
         # Deliberately named "name" to keep the tests honest: a template option called
         # "name" is an ordinary option like any other and must never be conflated with

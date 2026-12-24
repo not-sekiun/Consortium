@@ -13,7 +13,6 @@ from consortium.framework.agents.base_agent_template import BaseAgentTemplate
 from consortium.framework.agents.base_agent_type import BaseAgentType
 from consortium.framework.listeners.base_listener import BaseListener
 from consortium.framework.listeners.base_listener_template import BaseListenerTemplate
-from consortium.framework.listeners.base_listener_type import BaseListenerType
 
 
 class ListenerProfile:
@@ -21,7 +20,7 @@ class ListenerProfile:
         self,
         listener: type[BaseListener],
         listener_template: BaseListenerTemplate,
-        listener_type: BaseListenerType,
+        listener_type: str,
     ):
         self.listener_profile_id = uuid.uuid4()
         self.listener = listener

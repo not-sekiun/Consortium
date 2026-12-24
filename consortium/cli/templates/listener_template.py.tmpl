@@ -2,7 +2,6 @@ from consortium.framework.listeners import BaseListenerTemplate
 from consortium.framework.options import SingleValueOption
 
 from .listener import Listener
-from .listener_type import ListenerType
 
 
 class ListenerTemplate(BaseListenerTemplate):
@@ -13,9 +12,10 @@ class ListenerTemplate(BaseListenerTemplate):
     compatible_framework_version = %%COMPAT%%
     authors = %%AUTHORS%%
 
-    # The class to instantiate and the transport family it belongs to.
+    # The class to instantiate and the name of the transport it speaks. Agent templates
+    # name it in their compatible_listener_types.
     listener = Listener
-    listener_type = ListenerType
+    listener_type = %%TYPE_NAME%%
 
     # Parameters an operator supplies when creating a listener instance.
     options = {

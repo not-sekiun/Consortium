@@ -375,7 +375,6 @@ async def test_the_objects_of_a_profile_share_its_database_namespace(tmp_path):
     )
     for listener_object in (
         listener_template,
-        listener_profile.listener_type,
         listener,
     ):
         assert (

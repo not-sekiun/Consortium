@@ -9,7 +9,6 @@ from consortium.api.models.listener_models import ListenerModel
 from consortium.framework.listeners import (
     BaseListener,
     BaseListenerTemplate,
-    BaseListenerType,
 )
 from consortium.framework.signal_exceptions import (
     ListenerRuntimeError as SignalListenerRuntimeError,
@@ -22,10 +21,6 @@ from tests.services_tests.conftest import (
 )
 
 pytestmark = pytest.mark.anyio
-
-
-class _ListenerType(BaseListenerType):
-    name = "runtime_error_listener_type"
 
 
 class _RuntimeErrorListener(BaseListener):
@@ -63,7 +58,7 @@ class _ListenerTemplate(BaseListenerTemplate):
     compatible_framework_version = ">=0.1.0a1"
     authors = {"test"}
     listener = _RuntimeErrorListener
-    listener_type = _ListenerType
+    listener_type = "runtime_error_listener_type"
     options = set()
 
     def resolve_listener_endpoint(self, parameters: dict) -> str:
@@ -87,17 +82,9 @@ class _FatalTemplate(_ListenerTemplate):
 
 def _make_template(template_cls: type[BaseListenerTemplate]) -> BaseListenerTemplate:
     template = template_cls()
-    template.listener_type = template.listener_type()
     agents_service = MagicMock()
     agents_service.get_all_agents.return_value = []
-    c2_types_service = MagicMock()
-    c2_types_service.get_compatible_agent_type_names.return_value = set()
-    services = make_extension_services(
-        agents_service=agents_service,
-        c2_types_service=c2_types_service,
-    )
-    template._services = services
-    template.listener_type._services = services
+    template._services = make_extension_services(agents_service=agents_service)
     return template
 
 
