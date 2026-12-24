@@ -730,13 +730,11 @@ async def test_an_extension_that_is_still_loading_counts_as_a_dependent(env):
 async def test_an_event_hook_is_unsubscribed_when_it_is_unloaded(env):
     directory = write(env, "hook", "event-hook", "fake.hook")
     hook = await env.service.load_extension_from_directory(directory)
-    assert env.events.get_event_types_from_registered_event_handler(hook.on_triggered)
+    assert hook.subscribed_event_types
 
     await env.service.unload_extension("fake.hook")
 
-    assert not env.events.get_event_types_from_registered_event_handler(
-        hook.on_triggered
-    )
+    assert not hook.subscribed_event_types
     assert recorder.labels_of("teardown") == ["fake.hook"]
 
 
@@ -1121,9 +1119,7 @@ async def test_shutdown_stops_everything_before_tearing_down_in_reverse_order(en
     subscribed_during_teardown = []
 
     async def record_subscriptions():
-        subscribed_during_teardown.append(
-            env.events.get_event_types_from_registered_event_handler(hook.on_triggered)
-        )
+        subscribed_during_teardown.append(hook.subscribed_event_types)
 
     async def before_teardown():
         recorder.calls.append(("before_teardown", ""))
@@ -1134,7 +1130,7 @@ async def test_shutdown_stops_everything_before_tearing_down_in_reverse_order(en
 
     assert recorder.calls == _SHUTDOWN_CALLS
     # The hook was unsubscribed before its own teardown ran.
-    assert subscribed_during_teardown == [[]]
+    assert subscribed_during_teardown == [frozenset()]
     assert labels(env) == []
     assert registry_is_idle(env)
 
@@ -1157,9 +1153,7 @@ async def test_errors_during_shutdown_do_not_stop_it(env):
     assert recorder.calls == _SHUTDOWN_CALLS
     assert labels(env) == []
     # The hook is unsubscribed whatever its teardown does.
-    assert not env.events.get_event_types_from_registered_event_handler(
-        hook.on_triggered
-    )
+    assert not hook.subscribed_event_types
     assert registry_is_idle(env)
 
 
@@ -1899,10 +1893,7 @@ async def test_an_event_hook_unload_left_to_itself_that_is_refused_shuts_the_hoo
         async with asyncio.timeout(2):
             await asyncio.gather(trigger, return_exceptions=True)
     assert recorder.labels_of("teardown") == ["fake.hook"]
-    assert (
-        env.events.get_event_types_from_registered_event_handler(hook.on_triggered)
-        == []
-    )
+    assert not hook.subscribed_event_types
     assert labels(env) == []
     assert registry_is_idle(env)
 

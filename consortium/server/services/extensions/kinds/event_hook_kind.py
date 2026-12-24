@@ -62,7 +62,7 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
         for event_type in type(loaded).event_types:
             self._events_service.register_event_handler_to_event_type(
                 event_type=event_type,
-                event_handler=loaded.on_triggered,
+                event_handler=loaded._handle_event,
             )
 
         try:
@@ -91,6 +91,7 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
             self._deregister_all_event_types(loaded)
             raise
 
+        loaded._is_set_up = True
         return loaded
 
     async def on_unregister(
@@ -108,14 +109,14 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
         # Filled in as the subscriptions are removed, so a cancelled wait still leaves
         # what to restore. Starts with what is subscribed now.
         removed = self._events_service.get_event_types_from_registered_event_handler(
-            event_handler=loaded.on_triggered,
+            event_handler=loaded._handle_event,
         )
         try:
             (
                 _,
                 drained,
             ) = await self._events_service.deregister_event_handler_from_all_event_types_and_wait(
-                event_handler=loaded.on_triggered,
+                event_handler=loaded._handle_event,
                 timeout=timeout,
                 deregistered=removed,
             )
@@ -173,6 +174,8 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
         # it, can have subscribed the hook again. Drop anything added while tearing
         # down so an unloaded hook never stays registered.
         self._deregister_all_event_types(loaded)
+        # The same instance can be loaded, and set up, again.
+        loaded._is_set_up = False
         return loaded
 
     async def on_shutdown(self, loaded: BaseEventHook, context: dict) -> None:
@@ -186,7 +189,7 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
                 _,
                 drained,
             ) = await self._events_service.deregister_event_handler_from_all_event_types_and_wait(
-                event_handler=loaded.on_triggered,
+                event_handler=loaded._handle_event,
                 timeout=timeout,
             )
             if not drained:
@@ -234,7 +237,7 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
         deregistered: list[EventType] | None = None,
     ) -> None:
         if not await self._events_service._cancel_in_flight_invocations(
-            event_handler=loaded.on_triggered,
+            event_handler=loaded._handle_event,
             timeout=timeout,
             deregistered=deregistered,
         ):
@@ -250,7 +253,7 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
     # not needed.
     def _deregister_all_event_types(self, loaded: BaseEventHook) -> None:
         self._events_service.deregister_event_handler_from_all_event_types(
-            event_handler=loaded.on_triggered,
+            event_handler=loaded._handle_event,
         )
 
     def _restore_event_types(
@@ -260,7 +263,7 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
             try:
                 self._events_service.register_event_handler_to_event_type(
                     event_type=event_type,
-                    event_handler=loaded.on_triggered,
+                    event_handler=loaded._handle_event,
                 )
             except EventHandlerAlreadyRegisteredError:
                 # Subscribed again meanwhile (by its own teardown, for example).

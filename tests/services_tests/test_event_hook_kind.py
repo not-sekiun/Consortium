@@ -111,12 +111,8 @@ def hook_factory(events_service):
     return _make
 
 
-def _subscriptions(events_service, hook) -> set[EventType]:
-    return set(
-        events_service.get_event_types_from_registered_event_handler(
-            event_handler=hook.on_triggered
-        )
-    )
+def _subscriptions(hook) -> set[EventType]:
+    return set(hook.subscribed_event_types)
 
 
 async def _trigger_all(events_service, *event_types):
@@ -160,7 +156,38 @@ async def test_a_hook_that_fails_setup_is_not_loaded_or_subscribed(
         await _load(registry, hook)
 
     assert _loaded(registry) == []
-    assert _subscriptions(events_service, hook) == set()
+    assert _subscriptions(hook) == set()
+
+
+async def test_no_event_reaches_a_hook_until_its_setup_has_finished(
+    registry, events_service, hook_factory
+):
+    hook = hook_factory()
+
+    async def load_with_an_event_during_setup():
+        setting_up, finish = asyncio.Event(), asyncio.Event()
+
+        async def on_setup():
+            setting_up.set()
+            await finish.wait()
+
+        hook.on_setup = on_setup
+        loading = asyncio.create_task(_load(registry, hook))
+        await setting_up.wait()
+        await _trigger_all(events_service, EventType.AGENT_REGISTERED)
+        finish.set()
+        await loading
+
+    await load_with_an_event_during_setup()
+    assert hook.triggered == []
+    await _trigger_all(events_service, EventType.AGENT_REGISTERED)
+    assert hook.triggered == [EventType.AGENT_REGISTERED]
+
+    # Nor when the same hook is loaded again.
+    await registry.service.unload_extension(label=hook.label)
+    hook.triggered.clear()
+    await load_with_an_event_during_setup()
+    assert hook.triggered == []
 
 
 async def test_an_unloaded_hook_is_unsubscribed(registry, events_service, hook_factory):
@@ -184,7 +211,7 @@ async def test_a_hook_that_fails_teardown_stays_loaded_and_subscribed(
         await registry.service.unload_extension(label=hook.label)
 
     assert _loaded(registry) == [hook]
-    assert _subscriptions(events_service, hook) == {EventType.AGENT_REGISTERED}
+    assert _subscriptions(hook) == {EventType.AGENT_REGISTERED}
 
 
 # An unload never lets `on_triggered` run during or after `on_teardown`: the hook is
@@ -261,7 +288,7 @@ async def test_an_unload_waits_for_the_running_handler_before_tearing_down(
 
     assert slow_hook.calls == ["triggered", "handled", "teardown"]
     assert _loaded(registry) == []
-    assert _subscriptions(events_service, slow_hook) == set()
+    assert _subscriptions(slow_hook) == set()
 
 
 async def test_an_unload_is_refused_when_the_handler_runs_past_the_timeout(
@@ -279,7 +306,7 @@ async def test_an_unload_is_refused_when_the_handler_runs_past_the_timeout(
         # Nothing changed: not torn down, still loaded and subscribed.
         assert slow_hook.calls == ["triggered"]
         assert _loaded(registry) == [slow_hook]
-        assert _subscriptions(events_service, slow_hook) == {EventType.AGENT_REGISTERED}
+        assert _subscriptions(slow_hook) == {EventType.AGENT_REGISTERED}
     finally:
         slow_hook.gate.set()
         async with asyncio.timeout(2):
@@ -303,7 +330,7 @@ async def test_a_forced_unload_cancels_the_handler_running_past_the_timeout_then
 
     assert slow_hook.calls == ["triggered", "cancelled", "teardown"]
     assert _loaded(registry) == []
-    assert _subscriptions(events_service, slow_hook) == set()
+    assert _subscriptions(slow_hook) == set()
 
 
 async def test_a_forced_unload_goes_ahead_when_teardown_fails(
@@ -315,7 +342,7 @@ async def test_a_forced_unload_goes_ahead_when_teardown_fails(
     await registry.service.unload_extension(label=hook.label, force=True)
 
     assert _loaded(registry) == []
-    assert _subscriptions(events_service, hook) == set()
+    assert _subscriptions(hook) == set()
 
 
 async def test_a_cancelled_unload_leaves_the_hook_loaded_and_subscribed(
@@ -335,7 +362,7 @@ async def test_a_cancelled_unload_leaves_the_hook_loaded_and_subscribed(
                 await unload
 
         assert _loaded(registry) == [slow_hook]
-        assert _subscriptions(events_service, slow_hook) == {EventType.AGENT_REGISTERED}
+        assert _subscriptions(slow_hook) == {EventType.AGENT_REGISTERED}
     finally:
         slow_hook.gate.set()
         unload.cancel()
@@ -413,7 +440,7 @@ async def test_a_cancelled_unload_restores_what_a_running_handler_subscribed_to(
                 await unload
 
         assert _loaded(registry) == [hook]
-        assert _subscriptions(events_service, hook) == {
+        assert _subscriptions(hook) == {
             EventType.AGENT_REGISTERED,
             EventType.PAYLOAD_CREATED,
         }
@@ -447,7 +474,7 @@ async def test_shutdown_waits_for_a_running_handler_before_tearing_the_hook_down
             await asyncio.gather(shutdown, trigger, return_exceptions=True)
 
     assert slow_hook.calls == ["triggered", "handled", "teardown"]
-    assert _subscriptions(events_service, slow_hook) == set()
+    assert _subscriptions(slow_hook) == set()
 
 
 async def test_shutdown_cancels_a_handler_running_past_the_timeout_then_tears_down(
@@ -464,133 +491,39 @@ async def test_shutdown_cancels_a_handler_running_past_the_timeout_then_tears_do
             await trigger
 
     assert slow_hook.calls == ["triggered", "cancelled", "teardown"]
-    assert _subscriptions(events_service, slow_hook) == set()
-
-
-async def test_a_load_refused_by_shutdown_waits_only_for_the_shutdown_timeout(
-    registry, events_service, slow_hook
-):
-    # The hook is subscribed before its setup runs, so an event can reach it while it
-    # is still loading. Shutdown begins meanwhile and gives up waiting for the load.
-    setup_gate = asyncio.Event()
-
-    async def on_setup():
-        await setup_gate.wait()
-
-    slow_hook.on_setup = on_setup
-    load = asyncio.create_task(_load(registry, slow_hook))
-    trigger = None
-    try:
-        await _until(lambda: _subscriptions(events_service, slow_hook))
-        trigger = await _hold_in_on_triggered(events_service, slow_hook)
-        async with asyncio.timeout(1):
-            await registry.service.shutdown_framework_extensions(timeout=0.01)
-
-        setup_gate.set()
-        # Refused its commit, it tears itself down, after shutdown's timeout and not the
-        # default 5 seconds.
-        with pytest.raises(ExtensionsServiceShuttingDownError):
-            async with asyncio.timeout(1):
-                await load
-    finally:
-        setup_gate.set()
-        slow_hook.gate.set()
-        tasks = [t for t in (load, trigger) if t is not None]
-        async with asyncio.timeout(2):
-            await asyncio.gather(*tasks, return_exceptions=True)
-
-    assert slow_hook.calls == ["triggered", "cancelled", "teardown"]
+    assert _subscriptions(slow_hook) == set()
 
 
 async def test_shutdown_waits_for_a_refused_load_to_finish_tearing_down(
-    registry, events_service, slow_hook
+    registry, slow_hook
 ):
-    # The load settles while shutdown waits for it, and is refused its commit. Its hook
-    # is still handling an event, so its cleanup outlasts shutdown's wait for loads:
-    # shutdown still waits for the cleanup before it returns.
+    # The load settles while shutdown waits for it, and is refused its commit. Its
+    # teardown outlasts shutdown's wait for loads: shutdown still waits for it before it
+    # returns.
     setup_gate = asyncio.Event()
 
     async def on_setup():
+        slow_hook.calls.append("setup")
         await setup_gate.wait()
 
+    async def on_teardown():
+        await asyncio.sleep(0.25)
+        slow_hook.calls.append("torn down")
+
     slow_hook.on_setup = on_setup
+    slow_hook.on_teardown = on_teardown
     load = asyncio.create_task(_load(registry, slow_hook))
-    trigger = None
-    shutdown = None
-    try:
-        await _until(lambda: _subscriptions(events_service, slow_hook))
-        trigger = await _hold_in_on_triggered(events_service, slow_hook)
-        shutdown = asyncio.create_task(
-            registry.service.shutdown_framework_extensions(timeout=0.1)
-        )
-        await asyncio.sleep(0.05)
-        setup_gate.set()
+    await _until(lambda: slow_hook.calls)
+    shutdown = asyncio.create_task(
+        registry.service.shutdown_framework_extensions(timeout=0.2)
+    )
+    await asyncio.sleep(0.01)
+    setup_gate.set()
 
-        async with asyncio.timeout(2):
-            await shutdown
-        calls_at_return = list(slow_hook.calls)
-    finally:
-        setup_gate.set()
-        slow_hook.gate.set()
-        tasks = [t for t in (shutdown, load, trigger) if t is not None]
-        async with asyncio.timeout(2):
-            await asyncio.gather(*tasks, return_exceptions=True)
+    async with asyncio.timeout(2):
+        await shutdown
 
-    assert calls_at_return == ["triggered", "cancelled", "teardown"]
-    with pytest.raises(ExtensionsServiceShuttingDownError):
-        await load
-
-
-async def test_shutdown_waits_for_a_refused_load_cleanup_that_winds_down_on_cancel(
-    registry, events_service
-):
-    # A refused hook load's cleanup drains for up to `timeout` and then cancels and
-    # waits up to `timeout` more. Even when the load settles partway through shutdown's
-    # first wait and its handler winds down on cancellation, shutdown waits for the
-    # full cleanup before returning.
-    class _SlowWindDownHook(_SlowHook):
-        def __init__(self):
-            super().__init__()
-            self.setup_gate = asyncio.Event()
-
-        async def on_setup(self):
-            await self.setup_gate.wait()
-
-        async def on_triggered(self, event):
-            self.calls.append("triggered")
-            try:
-                await self.gate.wait()
-            except asyncio.CancelledError:
-                self.calls.append("cancelling")
-                await asyncio.sleep(0.06)  # < timeout=0.1 cancel budget
-                self.calls.append("cancelled")
-                raise
-
-    hook = _SlowWindDownHook()
-    hook._services = SimpleNamespace(events_service=events_service)
-    load = asyncio.create_task(_load(registry, hook))
-    trigger = None
-    shutdown = None
-    try:
-        await _until(lambda: _subscriptions(events_service, hook))
-        trigger = await _hold_in_on_triggered(events_service, hook)
-        shutdown = asyncio.create_task(
-            registry.service.shutdown_framework_extensions(timeout=0.1)
-        )
-        await asyncio.sleep(0.05)
-        hook.setup_gate.set()
-
-        async with asyncio.timeout(2):
-            await shutdown
-        calls_at_return = list(hook.calls)
-    finally:
-        hook.setup_gate.set()
-        hook.gate.set()
-        tasks = [t for t in (shutdown, load, trigger) if t is not None]
-        async with asyncio.timeout(2):
-            await asyncio.gather(*tasks, return_exceptions=True)
-
-    assert calls_at_return == ["triggered", "cancelling", "cancelled", "teardown"]
+    assert slow_hook.calls == ["setup", "torn down"]
     with pytest.raises(ExtensionsServiceShuttingDownError):
         await load
 
@@ -664,7 +597,7 @@ async def test_a_forced_unload_undoes_a_subscription_made_while_the_handler_is_c
             await asyncio.gather(trigger, return_exceptions=True)
 
     assert _loaded(registry) == []
-    assert _subscriptions(events_service, hook) == set()
+    assert _subscriptions(hook) == set()
 
 
 async def test_a_forced_unload_leaves_no_subscription_added_during_teardown(
@@ -707,7 +640,7 @@ async def test_a_forced_unload_leaves_no_subscription_added_during_teardown(
             await asyncio.gather(trigger, return_exceptions=True)
 
     assert _loaded(registry) == []
-    assert _subscriptions(events_service, hook) == set()
+    assert _subscriptions(hook) == set()
 
 
 @pytest.mark.parametrize(
@@ -733,4 +666,4 @@ async def test_a_subscription_added_by_teardown_is_removed(
         await registry.service.shutdown_framework_extensions(timeout=1)
 
     assert _loaded(registry) == []
-    assert _subscriptions(events_service, hook) == set()
+    assert _subscriptions(hook) == set()
