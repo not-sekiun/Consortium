@@ -1,0 +1,1946 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Final Design RFC — Agent Handler Decoupling &amp; Remote gRPC Generators | Consortium</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      color-scheme: light dark;
+
+      /* Anthropic Editorial Light Palette */
+      --bg-page: #faf9f5;
+      --bg-surface: #ffffff;
+      --bg-subtle: #f3f1e9;
+      --bg-wash: #ebe8dc;
+      --bg-code: #1f1e1c;
+      --bg-code-header: #282724;
+
+      --ink-primary: #141413;
+      --ink-body: #2c2b28;
+      --ink-secondary: #5c5a52;
+      --ink-muted: #78756c;
+      --ink-code: #f2efe9;
+
+      --accent: #d97757;
+      --accent-text: #b25537;
+      --accent-soft: #f6e7e0;
+      --accent-border: #e6c2b4;
+
+      --sage: #3f6f50;
+      --sage-soft: #e7f0ea;
+      --slate: #3f5e7a;
+      --slate-soft: #e7eef4;
+      --ochre: #9a651f;
+      --ochre-soft: #f6eedc;
+      --rust: #9b3e3e;
+      --rust-soft: #f6e6e6;
+
+      --border-subtle: #e5e1d6;
+      --border-strong: #d3cec0;
+
+      --font-serif: "Newsreader", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --shadow-sm: 0 1px 2px rgba(20, 20, 19, 0.04), 0 1px 1px rgba(20, 20, 19, 0.02);
+      --shadow-md: 0 6px 20px rgba(20, 20, 19, 0.05), 0 1px 3px rgba(20, 20, 19, 0.04);
+
+      /* SVG diagram tokens */
+      --svg-bg: #ffffff;
+      --svg-panel: #faf9f5;
+      --svg-panel-alt: #f3f1e9;
+      --svg-stroke: #d3cec0;
+      --svg-line: #78756c;
+      --svg-ink: #141413;
+      --svg-muted: #5c5a52;
+    }
+
+    :root[data-theme="dark"] {
+      --bg-page: #181715;
+      --bg-surface: #21201d;
+      --bg-subtle: #282622;
+      --bg-wash: #312f2a;
+      --bg-code: #131210;
+      --bg-code-header: #1d1c19;
+
+      --ink-primary: #f3f1ea;
+      --ink-body: #dfddd4;
+      --ink-secondary: #a8a498;
+      --ink-muted: #8a867b;
+      --ink-code: #f2efe9;
+
+      --accent: #e08365;
+      --accent-text: #ea987d;
+      --accent-soft: rgba(217, 119, 87, 0.16);
+      --accent-border: rgba(217, 119, 87, 0.42);
+
+      --sage: #86b896;
+      --sage-soft: rgba(74, 124, 89, 0.2);
+      --slate: #8fb1d0;
+      --slate-soft: rgba(74, 107, 138, 0.22);
+      --ochre: #ddb064;
+      --ochre-soft: rgba(181, 124, 46, 0.2);
+      --rust: #e08a8a;
+      --rust-soft: rgba(158, 71, 71, 0.22);
+
+      --border-subtle: #33312b;
+      --border-strong: #46433b;
+
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
+      --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.32);
+
+      --svg-bg: #21201d;
+      --svg-panel: #1b1a17;
+      --svg-panel-alt: #282622;
+      --svg-stroke: #46433b;
+      --svg-line: #9a968b;
+      --svg-ink: #f3f1ea;
+      --svg-muted: #b3afa4;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      font-size: 16px;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+    }
+
+    body {
+      margin: 0;
+      background-color: var(--bg-page);
+      color: var(--ink-body);
+      font-family: var(--font-sans);
+      line-height: 1.7;
+    }
+
+    .skip-link {
+      position: absolute;
+      inset-block-start: -48px;
+      inset-inline-start: 16px;
+      z-index: 100;
+      background: var(--ink-primary);
+      color: var(--bg-page);
+      padding: 8px 14px;
+      border-radius: var(--radius-sm);
+      font-size: 0.875rem;
+      font-weight: 500;
+      text-decoration: none;
+    }
+    .skip-link:focus { inset-block-start: 12px; }
+
+    /* Top header */
+    .site-header {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 40;
+      background: color-mix(in srgb, var(--bg-page) 88%, transparent);
+      backdrop-filter: blur(10px);
+      border-block-end: 1px solid var(--border-subtle);
+    }
+
+    .header-inner {
+      max-width: 1280px;
+      margin-inline: auto;
+      padding: 14px 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-serif);
+      font-size: 1.05rem;
+      font-weight: 600;
+      color: var(--ink-primary);
+      letter-spacing: -0.01em;
+    }
+
+    .brand-mark {
+      inline-size: 24px;
+      block-size: 24px;
+      border-radius: 6px;
+      background: var(--accent);
+      display: inline-grid;
+      place-items: center;
+      color: #ffffff;
+      font-family: var(--font-serif);
+      font-size: 0.9rem;
+      font-weight: 600;
+    }
+
+    .brand-sep { color: var(--border-strong); font-family: var(--font-sans); font-weight: 400; }
+    .brand-doc { font-family: var(--font-sans); font-size: 0.85rem; font-weight: 500; color: var(--ink-secondary); }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .pill-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.75rem;
+      font-weight: 500;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--sage-soft);
+      color: var(--sage);
+      border: 1px solid color-mix(in srgb, var(--sage) 30%, transparent);
+      letter-spacing: 0.01em;
+    }
+
+    .theme-btn {
+      appearance: none;
+      background: var(--bg-surface);
+      color: var(--ink-secondary);
+      border: 1px solid var(--border-subtle);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-family: var(--font-sans);
+      font-size: 0.78rem;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .theme-btn:hover {
+      border-color: var(--border-strong);
+      color: var(--ink-primary);
+      background: var(--bg-subtle);
+    }
+
+    .theme-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    /* Shell */
+    .page-shell {
+      max-width: 1280px;
+      margin-inline: auto;
+      padding: 48px 28px 96px;
+      display: grid;
+      grid-template-columns: 248px minmax(0, 1fr);
+      gap: 56px;
+      align-items: start;
+    }
+
+    @media (max-width: 1060px) {
+      .page-shell {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 32px;
+        padding: 32px 20px 72px;
+      }
+      .toc-aside {
+        position: static !important;
+        max-block-size: none !important;
+        border-block-end: 1px solid var(--border-subtle);
+        padding-block-end: 20px;
+      }
+    }
+
+    .toc-aside {
+      position: sticky;
+      inset-block-start: 84px;
+      max-block-size: calc(100vh - 108px);
+      overflow-y: auto;
+      padding-inline-end: 12px;
+    }
+
+    .toc-title {
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--ink-muted);
+      margin: 0 0 10px;
+    }
+
+    .toc-group-label {
+      font-size: 0.68rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent-text);
+      margin: 14px 0 6px;
+    }
+
+    .toc-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      border-inline-start: 1px solid var(--border-subtle);
+    }
+
+    .toc-list a {
+      display: block;
+      padding: 4px 0 4px 14px;
+      margin-inline-start: -1px;
+      border-inline-start: 2px solid transparent;
+      color: var(--ink-secondary);
+      text-decoration: none;
+      font-size: 0.82rem;
+      line-height: 1.4;
+      transition: color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .toc-list a:hover { color: var(--ink-primary); }
+    .toc-list a[aria-current="location"] {
+      color: var(--accent-text);
+      border-inline-start-color: var(--accent);
+      font-weight: 500;
+    }
+
+    /* Article */
+    .article-main {
+      min-inline-size: 0;
+      max-inline-size: 860px;
+    }
+
+    .doc-hero {
+      padding-block-end: 32px;
+      margin-block-end: 42px;
+      border-block-end: 1px solid var(--border-subtle);
+    }
+
+    .doc-kicker {
+      font-size: 0.78rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.09em;
+      color: var(--accent-text);
+      margin: 0 0 14px;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(2.1rem, 4vw, 3rem);
+      font-weight: 500;
+      line-height: 1.13;
+      letter-spacing: -0.025em;
+      color: var(--ink-primary);
+      margin: 0 0 18px;
+    }
+
+    .doc-subtitle {
+      font-family: var(--font-serif);
+      font-size: 1.22rem;
+      line-height: 1.55;
+      color: var(--ink-secondary);
+      margin: 0 0 28px;
+      max-inline-size: 64ch;
+    }
+
+    .meta-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 16px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 16px 20px;
+      margin: 0;
+    }
+
+    .meta-item dt {
+      font-size: 0.7rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--ink-muted);
+      margin: 0 0 4px;
+    }
+
+    .meta-item dd {
+      margin: 0;
+      font-size: 0.86rem;
+      font-weight: 500;
+      color: var(--ink-primary);
+    }
+
+    /* Part banners */
+    .part-divider {
+      margin: 56px 0 32px;
+      padding: 18px 22px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-subtle);
+      border-inline-start: 4px solid var(--accent);
+      border-radius: var(--radius-md);
+    }
+
+    .part-divider--slate { border-inline-start-color: var(--slate); }
+
+    .part-eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent-text);
+      margin: 0 0 4px;
+    }
+
+    .part-divider--slate .part-eyebrow { color: var(--slate); }
+
+    .part-title {
+      font-family: var(--font-serif);
+      font-size: 1.45rem;
+      font-weight: 500;
+      color: var(--ink-primary);
+      margin: 0 0 4px;
+    }
+
+    .part-desc {
+      margin: 0;
+      font-size: 0.9rem;
+      color: var(--ink-secondary);
+      max-inline-size: 66ch;
+    }
+
+    section {
+      margin-block-end: 52px;
+      scroll-margin-top: 84px;
+    }
+
+    h2 {
+      font-family: var(--font-serif);
+      font-size: 1.72rem;
+      font-weight: 500;
+      line-height: 1.25;
+      letter-spacing: -0.02em;
+      color: var(--ink-primary);
+      margin: 0 0 16px;
+      padding-block-end: 10px;
+      border-block-end: 1px solid var(--border-subtle);
+    }
+
+    .sec-num {
+      font-family: var(--font-mono);
+      font-size: 0.84rem;
+      color: var(--accent-text);
+      margin-inline-end: 10px;
+      font-weight: 500;
+      vertical-align: 0.1em;
+    }
+
+    h3 {
+      font-family: var(--font-serif);
+      font-size: 1.26rem;
+      font-weight: 500;
+      line-height: 1.32;
+      letter-spacing: -0.01em;
+      color: var(--ink-primary);
+      margin: 28px 0 10px;
+    }
+
+    p { margin: 0 0 16px; max-inline-size: 70ch; }
+    ul, ol { margin: 0 0 18px; padding-inline-start: 22px; max-inline-size: 70ch; }
+    li { margin-block-end: 8px; }
+    strong { color: var(--ink-primary); font-weight: 600; }
+
+    a { color: var(--accent-text); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    a:hover { color: var(--accent); }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.84em;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-subtle);
+      color: var(--ink-primary);
+      padding: 0.1em 0.38em;
+      border-radius: 5px;
+    }
+
+    /* Callouts */
+    .callout {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-inline-start: 3px solid var(--accent);
+      border-radius: var(--radius-md);
+      padding: 18px 22px;
+      margin: 22px 0 26px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .callout--sage { border-inline-start-color: var(--sage); }
+    .callout--slate { border-inline-start-color: var(--slate); }
+    .callout--ochre { border-inline-start-color: var(--ochre); }
+
+    .callout-label {
+      font-size: 0.74rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--accent-text);
+      margin: 0 0 6px;
+    }
+    .callout--sage .callout-label { color: var(--sage); }
+    .callout--slate .callout-label { color: var(--slate); }
+    .callout--ochre .callout-label { color: var(--ochre); }
+    .callout > :last-child { margin-block-end: 0; }
+
+    /* Cards */
+    .card-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 18px;
+      margin: 20px 0 26px;
+    }
+
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 20px 22px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .card-eyebrow {
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin: 0 0 6px;
+    }
+    .card-eyebrow--accent { color: var(--accent-text); }
+    .card-eyebrow--sage { color: var(--sage); }
+    .card-eyebrow--slate { color: var(--slate); }
+
+    .card h3 { margin: 0 0 10px; font-size: 1.15rem; }
+    .card p, .card ul { font-size: 0.92rem; margin-block-end: 10px; }
+    .card > :last-child { margin-block-end: 0; }
+
+    /* Diagrams */
+    figure { margin: 26px 0 32px; }
+
+    .diagram-frame {
+      background: var(--svg-bg);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 22px 18px;
+      box-shadow: var(--shadow-md);
+      overflow-x: auto;
+    }
+
+    .diagram-frame svg {
+      display: block;
+      margin-inline: auto;
+      max-inline-size: 100%;
+      block-size: auto;
+      font-family: var(--font-sans);
+    }
+
+    figcaption {
+      margin-block-start: 10px;
+      font-size: 0.84rem;
+      color: var(--ink-muted);
+      line-height: 1.5;
+    }
+    figcaption strong { color: var(--ink-secondary); }
+
+    /* Code blocks */
+    .code-figure {
+      margin: 22px 0 28px;
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      border: 1px solid var(--border-subtle);
+      box-shadow: var(--shadow-sm);
+      background: var(--bg-code);
+    }
+
+    .code-header {
+      background: var(--bg-code-header);
+      padding: 9px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      border-block-end: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .code-caption {
+      margin: 0;
+      font-family: var(--font-mono);
+      font-size: 0.77rem;
+      color: #c9c4b8;
+    }
+
+    .copy-btn {
+      appearance: none;
+      background: rgba(255, 255, 255, 0.07);
+      color: #d8d4c8;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 5px;
+      padding: 3px 9px;
+      font-family: var(--font-sans);
+      font-size: 0.72rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+    .copy-btn:hover { background: rgba(255, 255, 255, 0.15); color: #ffffff; }
+    .copy-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    .code-figure pre {
+      margin: 0;
+      padding: 18px 20px;
+      overflow-x: auto;
+      background: var(--bg-code);
+      color: var(--ink-code);
+      font-family: var(--font-mono);
+      font-size: 0.81rem;
+      line-height: 1.62;
+      tab-size: 2;
+    }
+    .code-figure pre:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .code-figure pre code { background: none; border: none; padding: 0; color: inherit; font-size: inherit; }
+
+    .tk-kw { color: #e89274; }
+    .tk-ty { color: #e5c07b; }
+    .tk-st { color: #9ec49f; }
+    .tk-cm { color: #8c887d; font-style: italic; }
+    .tk-nu { color: #d6a4c7; }
+    .tk-fn { color: #8fb8de; }
+
+    /* Responsive tables */
+    .table-wrapper {
+      overflow-x: auto;
+      max-inline-size: 100%;
+      margin: 20px 0 28px;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      box-shadow: var(--shadow-sm);
+      container-type: inline-size;
+    }
+    .table-wrapper:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    table {
+      inline-size: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 0.88rem;
+      line-height: 1.55;
+    }
+
+    caption {
+      text-align: start;
+      padding: 12px 16px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      background: var(--bg-subtle);
+      border-block-end: 1px solid var(--border-subtle);
+    }
+
+    thead { position: sticky; inset-block-start: 0; z-index: 1; }
+    thead th {
+      text-align: start;
+      padding: 11px 16px;
+      font-size: 0.74rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-muted);
+      background: var(--bg-subtle);
+      border-block-end: 1px solid var(--border-subtle);
+      white-space: nowrap;
+    }
+
+    tbody th, tbody td {
+      padding: 12px 16px;
+      vertical-align: top;
+      border-block-end: 1px solid var(--border-subtle);
+    }
+    tbody th { text-align: start; font-weight: 600; color: var(--ink-primary); background: var(--bg-surface); }
+    tbody tr:last-child th, tbody tr:last-child td { border-block-end: none; }
+
+    .chip {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .chip--sage { background: var(--sage-soft); color: var(--sage); }
+    .chip--slate { background: var(--slate-soft); color: var(--slate); }
+    .chip--ochre { background: var(--ochre-soft); color: var(--ochre); }
+    .chip--rust { background: var(--rust-soft); color: var(--rust); }
+    .chip--accent { background: var(--accent-soft); color: var(--accent-text); }
+
+    /* Disclosures */
+    .disclosure-group { display: flex; flex-direction: column; gap: 10px; margin: 20px 0 28px; }
+
+    details {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-sm);
+      overflow: hidden;
+    }
+
+    summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 14px 18px;
+      font-weight: 600;
+      font-size: 0.94rem;
+      color: var(--ink-primary);
+      cursor: pointer;
+      user-select: none;
+    }
+    summary::-webkit-details-marker { display: none; }
+    summary::before {
+      content: "";
+      inline-size: 0.55em;
+      block-size: 0.55em;
+      border-inline-end: 2px solid var(--accent-text);
+      border-block-end: 2px solid var(--accent-text);
+      transform: rotate(-45deg);
+      flex-shrink: 0;
+      margin-inline-end: 4px;
+    }
+    details[open] > summary::before { transform: rotate(45deg); }
+    summary:hover { background: var(--bg-subtle); }
+    summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+    @media (prefers-reduced-motion: no-preference) {
+      summary::before { transition: transform 0.2s ease; }
+      details::details-content {
+        interpolate-size: allow-keywords;
+        overflow: clip;
+        contain: layout;
+        transition: block-size 0.25s ease, content-visibility 0.25s ease allow-discrete;
+      }
+      details:not([open])::details-content { block-size: 0; }
+    }
+
+    .details-body {
+      padding: 4px 20px 18px 36px;
+      border-block-start: 1px solid var(--border-subtle);
+      font-size: 0.92rem;
+    }
+    .details-body > :first-child { margin-block-start: 14px; }
+    .details-body > :last-child { margin-block-end: 0; }
+
+    .site-footer {
+      max-width: 1280px;
+      margin-inline: auto;
+      padding: 28px 28px 56px;
+      border-block-start: 1px solid var(--border-subtle);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 0.82rem;
+      color: var(--ink-muted);
+    }
+
+    @media print {
+      .site-header, .toc-aside, .copy-btn { display: none !important; }
+      .page-shell { display: block; padding: 0; }
+      body { background: #ffffff; color: #141413; }
+    }
+  </style>
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Skip to design document</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">C</span>
+        <span>Consortium</span>
+        <span class="brand-sep" aria-hidden="true">/</span>
+        <span class="brand-doc">Final Design RFC</span>
+      </div>
+      <div class="header-actions">
+        <span class="pill-badge">Approved Blueprint · 2 Stages</span>
+        <button type="button" class="theme-btn" id="theme-toggle" aria-pressed="false">
+          <span id="theme-label">Dark mode</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="toc-aside" aria-label="Table of contents">
+      <p class="toc-title">On this page</p>
+      <nav>
+        <p class="toc-group-label">Overview</p>
+        <ul class="toc-list" id="toc-list">
+          <li><a href="#summary">01 · Executive Summary &amp; Decisions</a></li>
+          <li><a href="#glossary">02 · Canonical Glossary</a></li>
+        </ul>
+        <p class="toc-group-label">Stage 1 · Decouple</p>
+        <ul class="toc-list">
+          <li><a href="#decouple-types">03 · String Types &amp; Agent Handlers</a></li>
+          <li><a href="#selective-core">04 · Core Handler &amp; Selective Subsets</a></li>
+          <li><a href="#stage1-migration">05 · Stage 1 Migration &amp; Acceptance</a></li>
+        </ul>
+        <p class="toc-group-label">Stage 2 · Remote gRPC</p>
+        <ul class="toc-list">
+          <li><a href="#grpc-runtime">06 · gRPC Runtime &amp; Config</a></li>
+          <li><a href="#registration-modes">07 · Templates vs. Direct Generators</a></li>
+          <li><a href="#wire-protocol">08 · Protobuf Wire Protocol</a></li>
+          <li><a href="#build-and-lifecycle">09 · Build Flow, Stop/Cancel &amp; Failures</a></li>
+          <li><a href="#provider-dx">10 · Third-Party Provider DX &amp; API</a></li>
+          <li><a href="#roadmap">11 · Staged Rollout &amp; Deferred Work</a></li>
+        </ul>
+      </nav>
+    </aside>
+
+    <main id="main-content" class="article-main">
+      <div class="doc-hero">
+        <p class="doc-kicker">Consortium Architecture RFC · Final Specification</p>
+        <h1>Decoupled Agent Handlers &amp; Remote gRPC Generators</h1>
+        <p class="doc-subtitle">
+          A two-stage architecture that first replaces heavyweight type objects with string-addressed
+          <code>BaseAgentHandler</code> extensions and selective core capabilities, then layers first-class
+          in-loop <code>grpc.aio</code> remote payload generators cleanly on top.
+        </p>
+
+        <dl class="meta-strip">
+          <div class="meta-item">
+            <dt>Status</dt>
+            <dd>Stage 1 implemented, shared core handler deferred. <a href="#stage2-blockers">Stage 2 blocked</a></dd>
+          </div>
+          <div class="meta-item">
+            <dt>Worktree / Branch</dt>
+            <dd><code>feature/remote-grpc-generators</code></dd>
+          </div>
+          <div class="meta-item">
+            <dt>Execution Order</dt>
+            <dd>Stage 1 Decouple → Stage 2 gRPC</dd>
+          </div>
+          <div class="meta-item">
+            <dt>Companion Agent Spec</dt>
+            <dd><code>design/remote-grpc-generators.md</code></dd>
+          </div>
+        </dl>
+      </div>
+
+      <!-- 01. EXECUTIVE SUMMARY -->
+      <section id="summary">
+        <h2><span class="sec-num">01</span>Executive Summary &amp; Locked-In Decisions</h2>
+        <p>
+          Designing remote third-party gRPC generators exposed a deeper structural coupling in Consortium:
+          today, an <code>AgentType</code> (the server-side <code>BaseAgentCapability</code> handlers) cannot
+          exist without being glued onto an <code>AgentProfile</code> that also owns a
+          <code>BaseAgentTemplate</code> and <code>BaseAgentGenerator</code>, while
+          <code>BaseListenerType</code> is a 5-line class wrapper around a single string. Furthermore, binding
+          every agent of a type to every capability prevents implants from adopting selective subsets of a
+          shared core protocol or evolving language-specific commands independently.
+        </p>
+        <p>
+          Rather than working around that coupling with dummy templates, this RFC executes in
+          <strong>two clean stages</strong>:
+        </p>
+        <ol>
+          <li><strong>Stage 1 — Decouple C2 Types &amp; Introduce <code>BaseAgentHandler</code>:</strong> Retire <code>BaseListenerType</code> and <code>BaseAgentType</code> into plain strings, add the standalone <code>agent-handler</code> extension kind (category folder <code>handlers/</code>), move Eula’s 15 canonical capabilities into a bundled <code>consortium_core</code> handler with selective capability subsetting, and verify both <code>eula_python</code> and <code>eula_golang</code> end-to-end.</li>
+          <li><strong>Stage 2 — Remote gRPC Generators:</strong> Add a first-class, opt-in <code>grpc.aio</code> server on Consortium’s existing <code>asyncio</code> event loop supporting both reusable template registration (Mode A) and direct generator registration (Mode B), starting authless with placeholder auth config before enforcing TLS/mTLS and bearer tokens.</li>
+        </ol>
+
+        <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="decisions-caption">
+          <table>
+            <caption id="decisions-caption">Summary of locked-in architectural decisions</caption>
+            <thead>
+              <tr>
+                <th>Area</th>
+                <th>Decision</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>Extension kind &amp; folder</th>
+                <td>New kind <code>agent-handler</code>, base class <code>BaseAgentHandler</code>, default category directory <code>consortium/extensions/handlers/</code>.</td>
+              </tr>
+              <tr>
+                <th>C2 type representation &amp; <code>C2TypesService</code></th>
+                <td>Plain strings everywhere: <code>listener_type: str</code> and <code>agent_type: str</code>. Retire <code>BaseListenerType</code>, <code>BaseAgentType</code>, <code>C2TypesService</code>, and <code>c2_types_service_exceptions.py</code> (moving handler exceptions onto <code>AgentHandlersService</code>).</td>
+              </tr>
+              <tr>
+                <th>Compatibility ownership</th>
+                <td>Strictly one-way on <code>BaseAgentTemplate</code> (<code>compatible_listener_types: set[str]</code>); <code>BaseAgentHandler</code> is transport-agnostic. Reverse discovery for <code>listener info</code> / <code>listener_template info</code> is computed via <code>AgentTemplatesService</code> as <code>compatible_agent_templates</code> (automatically covering local + remote templates).</td>
+              </tr>
+              <tr>
+                <th>Core capability reuse</th>
+                <td>Bundled <code>consortium_core</code> handler exporting reusable Python capability sets <em>plus</em> optional <code>supported_capabilities</code> subset narrowing on templates, payloads, and <code>RegistrationMessageModel</code>.</td>
+              </tr>
+              <tr>
+                <th>Mode B backing template</th>
+                <td>Synthesize an implicit 1:1 <code>RemoteAgentTemplate</code> and <strong>hide</strong> it from <code>GET /api/agent-templates/all</code> while keeping it resolvable by ID/label for <code>PayloadsService</code> and <code>AgentGeneratorModel</code>.</td>
+              </tr>
+              <tr>
+                <th>Mode B idle disconnect</th>
+                <td><strong>Smart auto-remove:</strong> auto-remove if 0 builds have run; retain (marked offline, rejecting <code>start()</code>) if ≥1 build ran so operators keep build logs, and rebind cleanly when the same <code>label</code> reconnects.</td>
+              </tr>
+              <tr>
+                <th>Stop vs. Cancel over gRPC</th>
+                <td>Explicit <code>StopBuild</code> (cooperative, refusable → <code>stop()</code>) and <code>CancelBuild</code> (immediate abort → <code>cancel()</code>).</td>
+              </tr>
+              <tr>
+                <th>gRPC Auth rollout</th>
+                <td>Start <strong>authless</strong> with dummy/placeholder auth config fields validated in <code>server_config.yaml</code>, validate full build/upload flow first, then enable mTLS + bearer token enforcement on top.</td>
+              </tr>
+              <tr>
+                <th>Operator visibility</th>
+                <td>Include a read-only <code>GET /api/remote-providers</code> endpoint listing connected Remote Providers and their registered templates/generators.</td>
+              </tr>
+              <tr>
+                <th>Multi-entry <code>manifest.json</code></th>
+                <td>Deferred to a later RFC (Option A long-term; Stage 1 keeps 1 manifest = 1 extension).</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 02. GLOSSARY -->
+      <section id="glossary">
+        <h2><span class="sec-num">02</span>Canonical Glossary</h2>
+        <p>
+          To keep server code, Protobuf definitions, REST routes, and documentation consistent across
+          Phase 1 (generators) and future Phase 2 (listeners), this design standardizes on the following
+          terms and retires ad-hoc words like “worker”:
+        </p>
+
+        <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="glossary-caption">
+          <table>
+            <caption id="glossary-caption">Canonical terminology across Stage 1 and Stage 2</caption>
+            <thead>
+              <tr>
+                <th>Term</th>
+                <th>Definition</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th><code>listener_type</code></th>
+                <td>A plain string identifying a C2 transport protocol (e.g. <code>"http_consortium"</code>). Declared by listeners and referenced in generator templates’ <code>compatible_listener_types</code>.</td>
+              </tr>
+              <tr>
+                <th><code>agent_type</code></th>
+                <td>A plain string identifying an implant command protocol (e.g. <code>"eula_multi"</code>). Links generators, payloads, and checking-in agents to an <code>AgentHandler</code>.</td>
+              </tr>
+              <tr>
+                <th>Agent Handler (<code>BaseAgentHandler</code>)</th>
+                <td>A server-side extension (<code>type: "agent-handler"</code>) that maps an <code>agent_type</code> string to its set of <code>BaseAgentCapability</code> classes. Owns runtime tasking behavior—independent of how payloads are built.</td>
+              </tr>
+              <tr>
+                <th>Remote Provider</th>
+                <td>An external process or VM connected outbound to Consortium over a single gRPC <code>ProviderControl.Connect</code> stream. Umbrella term covering remote generator providers (Stage 2) and future remote listener providers.</td>
+              </tr>
+              <tr>
+                <th>Remote Agent Template</th>
+                <td>A reusable template registered by a Remote Provider (Mode A: <code>RegisterTemplate</code>). Operators create <code>0..N</code> generator instances from it.</td>
+              </tr>
+              <tr>
+                <th>Remote Agent Generator</th>
+                <td>A runnable generator instance in <code>AgentGeneratorsService</code> backed by a Remote Provider—either created from a Remote Agent Template (Mode A) or registered directly (Mode B: <code>RegisterGenerator</code>).</td>
+              </tr>
+              <tr>
+                <th>Build (Build Run)</th>
+                <td>A single execution of a <code>RemoteAgentGenerator</code> triggered by <code>start()</code>, uniquely identified by <code>build_id</code> and bound to a pre-reserved <code>payload_id</code>.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- PART I BANNER -->
+      <div class="part-divider part-divider--slate">
+        <p class="part-eyebrow">Stage 1 · Prerequisite Refactor</p>
+        <p class="part-title">Decoupling Agent Handlers, String C2 Types &amp; Selective Core Capabilities</p>
+        <p class="part-desc">Lands first. Retires BaseListenerType and BaseAgentType, introduces BaseAgentHandler + consortium_core, and ensures eula_python and eula_golang pass end-to-end before any gRPC code is added.</p>
+      </div>
+
+      <!-- 03. DECOUPLE TYPES -->
+      <section id="decouple-types">
+        <h2><span class="sec-num">03</span>String Types &amp; Standalone Agent Handlers</h2>
+        <p>
+          Modeled on how HTTP MIME types, USB device class drivers, and VS Code language IDs decouple
+          <em>Transport</em>, <em>Producer</em>, and <em>Runtime Handler</em>, Consortium separates its three
+          C2 concerns cleanly and connects them exclusively through string protocol names:
+        </p>
+
+        <figure>
+          <div class="diagram-frame">
+            <svg viewBox="0 0 840 310" width="840" height="310" role="img" aria-labelledby="diag-decouple-title">
+              <title id="diag-decouple-title">Architecture showing decoupled Listeners, Generators, and Agent Handlers coordinated only by listener_type and agent_type strings</title>
+              <defs>
+                <marker id="d-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--svg-line)" />
+                </marker>
+                <marker id="d-arr-acc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)" />
+                </marker>
+                <marker id="d-arr-sage" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--sage)" />
+                </marker>
+              </defs>
+
+              <!-- Column 1: Listeners -->
+              <rect x="16" y="18" width="230" height="196" rx="12" fill="var(--svg-panel)" stroke="var(--slate)" stroke-width="1.4" />
+              <text x="32" y="42" font-size="10.5" font-weight="600" fill="var(--slate)" letter-spacing="0.06em">1. TRANSPORT (LISTENERS)</text>
+              <rect x="30" y="56" width="202" height="58" rx="8" fill="var(--svg-bg)" stroke="var(--svg-stroke)" />
+              <text x="131" y="79" text-anchor="middle" font-size="12" font-weight="600" fill="var(--svg-ink)">http_consortium (Local)</text>
+              <text x="131" y="97" text-anchor="middle" font-size="10.5" fill="var(--slate)">listener_type = "http_consortium"</text>
+              <rect x="30" y="126" width="202" height="72" rx="8" fill="var(--svg-panel-alt)" stroke="var(--svg-stroke)" stroke-dasharray="4 3" />
+              <text x="131" y="150" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--svg-muted)">Future Remote Listener</text>
+              <text x="131" y="168" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">Can also declare</text>
+              <text x="131" y="184" text-anchor="middle" font-size="10.5" fill="var(--slate)">"http_consortium" or "dns"</text>
+
+              <!-- Column 2: Generators -->
+              <rect x="294" y="18" width="252" height="196" rx="12" fill="var(--svg-panel)" stroke="var(--accent)" stroke-width="1.4" />
+              <text x="310" y="42" font-size="10.5" font-weight="600" fill="var(--accent-text)" letter-spacing="0.06em">2. BUILDERS (GENERATORS)</text>
+              <rect x="308" y="56" width="224" height="42" rx="7" fill="var(--svg-bg)" stroke="var(--svg-stroke)" />
+              <text x="420" y="75" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--svg-ink)">eula_python · eula_golang (Local)</text>
+              <text x="420" y="90" text-anchor="middle" font-size="10" fill="var(--svg-muted)">agent_type = "consortium_core"</text>
+
+              <rect x="308" y="108" width="224" height="44" rx="7" fill="var(--svg-bg)" stroke="var(--accent)" />
+              <text x="420" y="127" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--svg-ink)">Remote gRPC Provider (Stage 2)</text>
+              <text x="420" y="143" text-anchor="middle" font-size="10" fill="var(--accent-text)">agent_type = "consortium_core" + subset</text>
+
+              <rect x="308" y="162" width="224" height="38" rx="7" fill="var(--svg-panel-alt)" stroke="var(--svg-stroke)" stroke-dasharray="4 3" />
+              <text x="420" y="185" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">Out-of-band / BYO manual implant</text>
+
+              <!-- Column 3: Agent Handlers -->
+              <rect x="594" y="18" width="230" height="196" rx="12" fill="var(--svg-panel)" stroke="var(--sage)" stroke-width="1.4" />
+              <text x="610" y="42" font-size="10.5" font-weight="600" fill="var(--sage)" letter-spacing="0.06em">3. RUNTIME (AGENT HANDLERS)</text>
+              <rect x="608" y="56" width="202" height="66" rx="8" fill="var(--svg-bg)" stroke="var(--sage)" stroke-width="1.3" />
+              <text x="709" y="78" text-anchor="middle" font-size="12" font-weight="600" fill="var(--svg-ink)">consortium_core</text>
+              <text x="709" y="95" text-anchor="middle" font-size="10" fill="var(--sage)">15 canonical capabilities</text>
+              <text x="709" y="110" text-anchor="middle" font-size="9.5" fill="var(--svg-muted)">shell · fs · upload · download · ctrl</text>
+
+              <rect x="608" y="134" width="202" height="64" rx="8" fill="var(--svg-bg)" stroke="var(--svg-stroke)" />
+              <text x="709" y="156" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--svg-ink)">Specialized Handlers</text>
+              <text x="709" y="173" text-anchor="middle" font-size="10" fill="var(--svg-muted)">e.g. eula_python, eula_golang</text>
+              <text x="709" y="188" text-anchor="middle" font-size="9.5" fill="var(--sage)">CORE_CAPABILITIES | {extra}</text>
+
+              <!-- String contract pills between columns -->
+              <line x1="294" y1="86" x2="252" y2="86" stroke="var(--slate)" stroke-width="1.5" marker-end="url(#d-arr)" />
+              <line x1="546" y1="86" x2="588" y2="86" stroke="var(--sage)" stroke-width="1.5" marker-end="url(#d-arr-sage)" />
+
+              <!-- Bottom bar: Payload & Agent resolution -->
+              <rect x="16" y="238" width="808" height="54" rx="10" fill="var(--svg-panel-alt)" stroke="var(--svg-stroke)" />
+              <text x="420" y="261" text-anchor="middle" font-size="12" font-weight="600" fill="var(--svg-ink)">String-Only Runtime Binding at Payload Creation &amp; Agent Check-In</text>
+              <text x="420" y="280" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">Payload persists immutable (agent_type: str, supported_capabilities) → Agent resolves AgentHandler by string + narrows capabilities</text>
+            </svg>
+          </div>
+          <figcaption><strong>Figure 1.</strong> The three orthogonal C2 concerns after Stage 1. Listeners, generators, and agent handlers never import each other’s classes—they coordinate purely through <code>listener_type: str</code> and <code>agent_type: str</code>.</figcaption>
+        </figure>
+
+        <h3>What Gets Retired vs. What Gets Added</h3>
+        <ul>
+          <li><strong>Retire <code>BaseListenerType</code>:</strong> <code>BaseListenerTemplate.listener_type</code> becomes a plain non-empty <code>str</code> (e.g., <code>listener_type = "http_consortium"</code>). Delete <code>listener_type.py</code> from <code>consortium/extensions/listeners/consortium/http/</code>.</li>
+          <li><strong>Retire <code>BaseAgentType</code>:</strong> <code>BaseAgentTemplate.agent_type</code> becomes a plain non-empty <code>str</code> (e.g., <code>agent_type = "consortium_core"</code>). Delete the <code>type[BaseAgentType] | str</code> union, <code>AgentProfileKind._resolve_agent_type_reference()</code>, and identity-sharing workarounds.</li>
+          <li><strong>Add <code>BaseAgentHandler</code>:</strong> New framework primitive under <code>consortium/framework/agents/base_agent_handler.py</code> inheriting <code>ExtensionServicesMixin</code> and <code>ExtensionMetadata</code>, declaring:
+            <ul>
+              <li><code>agent_type: str</code> (unique across loaded handlers; validated on register)</li>
+              <li><code>capabilities: set[type[BaseAgentCapability]]</code> (converted to a name-keyed <code>dict[str, type[BaseAgentCapability]]</code> at subclass definition time, mirroring how <code>BaseAgentType</code> previously worked)</li>
+            </ul>
+          </li>
+          <li><strong>Add <code>AgentHandlerKind</code> &amp; <code>AgentHandlersService</code>:</strong> Manifest type <code>"agent-handler"</code>, default category folder <code>handlers/</code> (<code>EXTENSION_DIRECTORIES["agent-handler"] = "handlers"</code>). Load priority in <code>ExtensionsService</code>: <code>agent-handler</code> → <code>listener</code> → <code>agent</code> → <code>event-hook</code> → <code>plugin</code>, so handlers are always registered before local templates reference their <code>agent_type</code>.</li>
+          <li><strong>Retire <code>C2TypesService</code>:</strong> Across the entire codebase, <code>C2TypesService</code> only has two production callers (<code>BaseListenerType.registered_compatible_agent_types</code> and <code>Agent.__init__</code>). Once <code>BaseListenerType</code> is removed and <code>Agent</code> resolves capabilities via <code>AgentHandlersService</code>, <code>C2TypesService</code> has zero remaining callers and is removed from <code>ServerServices</code> and <code>ExtensionServices</code>. <code>DuplicateAgentTypeNameError</code> and <code>AgentHandlerNotFoundError</code> move to <code>agent_handlers_service_exceptions.py</code>; <code>ListenerTypeNotFoundError</code> and <code>UnresolvableAgentTypeReferenceError</code> are deleted.</li>
+          <li><strong>Compatibility stays one-way on <code>AgentTemplate</code>:</strong> <code>BaseAgentHandler</code> is strictly transport-agnostic (it never lists listener types) and <code>BaseListenerTemplate</code> only declares <code>listener_type: str</code>. <code>BaseAgentTemplate</code> (local or remote) is the single source of truth for both <code>agent_type: str</code> and <code>compatible_listener_types: set[str]</code>. Reverse discovery for <code>listener info</code> and <code>listener_template info</code> moves to <code>AgentTemplatesService.get_agent_templates_by_compatible_listener_type()</code> and is surfaced directly as <code>compatible_agent_templates</code> on <code>ListenerModel</code> / <code>ListenerTemplateModel</code>—which remains accurate even when multiple templates share <code>"consortium_core"</code> over different transports and automatically includes Stage 2 remote templates.</li>
+          <li><strong>Persist <code>agent_type: str</code> on <code>PersistentPayloadDataModel</code>:</strong> Payloads record <code>agent_type: str</code> and <code>supported_capabilities: list[str] | None = None</code> immutably at creation time. Even if a remote generator disconnects later or a local template is unloaded, an agent checking in with <code>payload_id</code> still resolves its handler cleanly.</li>
+        </ul>
+      </section>
+
+      <!-- 04. SELECTIVE CORE HANDLER -->
+      <section id="selective-core">
+        <h2><span class="sec-num">04</span>Core Consortium Handler &amp; Selective Capability Subsets</h2>
+        <p>
+          Two real-world needs push beyond a rigid 1-to-1 capability table:
+        </p>
+        <ol>
+          <li><strong>Language-divergent agents:</strong> Python Eula and Golang Eula share a 15-command core today, but Python will add native script execution while Go will add async task killing or BOF execution. Neither should copy-paste core capabilities.</li>
+          <li><strong>Minimal / stripped / third-party implants:</strong> A small C or Rust implant compiled remotely over gRPC might only implement <code>shell</code>, <code>upload</code>, <code>download</code>, and <code>sleep</code>—yet still wants Consortium’s rich server-side streaming <code>UploadCapability</code> and <code>DownloadCapability</code> without writing any Python on the server.</li>
+        </ol>
+
+        <div class="card-grid">
+          <div class="card">
+            <p class="card-eyebrow card-eyebrow--sage">Layer 1 · Python Composition</p>
+            <h3>Bundled <code>consortium_core</code> + Exported Sets</h3>
+            <p>
+              <code>consortium/extensions/handlers/consortium/core/</code> registers
+              <code>agent_type = "consortium_core"</code> with all 15 canonical capabilities and exports
+              reusable capability sets (<code>CORE_CAPABILITIES</code>, plus logical subsets like
+              <code>CORE_FILESYSTEM_CAPABILITIES</code>, <code>CORE_TRANSFER_CAPABILITIES</code>,
+              <code>CORE_LIFECYCLE_CAPABILITIES</code>).
+            </p>
+            <p>
+              Specialized handlers compose via standard Python set algebra (<code>|</code>, <code>-</code>,
+              <code>&amp;</code>)—no custom inheritance DSL required.
+            </p>
+          </div>
+
+          <div class="card">
+            <p class="card-eyebrow card-eyebrow--accent">Layer 2 · Zero-Python Narrowing</p>
+            <h3>Optional <code>supported_capabilities</code> Subset</h3>
+            <p>
+              Templates (local or remote gRPC), persisted payloads, and
+              <code>RegistrationMessageModel</code> all accept an optional
+              <code>supported_capabilities: list[str] | None = None</code>.
+            </p>
+            <p>
+              When <code>None</code>, the agent receives every capability on its handler (100% backwards
+              compatible). When specified, the server narrows the handler’s capabilities via set
+              <strong>intersection</strong>.
+            </p>
+          </div>
+        </div>
+
+        <figure class="code-figure">
+          <div class="code-header">
+            <figcaption class="code-caption" id="core-comp-cap">Composing specialized handlers vs. zero-Python selective opt-in</figcaption>
+            <button type="button" class="copy-btn" data-copy-target="core-comp-code">Copy</button>
+          </div>
+          <pre id="core-comp-code" role="region" aria-labelledby="core-comp-cap" tabindex="0"><code><span class="tk-cm"># 1. Today: both eula_python and eula_golang target "consortium_core" directly</span>
+<span class="tk-kw">class</span> <span class="tk-ty">AgentTemplate</span>(<span class="tk-ty">BaseAgentTemplate</span>):
+    label = <span class="tk-st">"consortium.agents.eula_golang"</span>
+    agent_type = <span class="tk-st">"consortium_core"</span>
+    compatible_listener_types = {<span class="tk-st">"http_consortium"</span>}
+    <span class="tk-cm"># Optional: declare a strict subset if this template only implements some commands</span>
+    supported_capabilities = <span class="tk-nu">None</span>  <span class="tk-cm"># None → all capabilities in "consortium_core"</span>
+
+<span class="tk-cm"># 2. Later, when Go &amp; Python diverge — zero rewritten core capabilities:</span>
+<span class="tk-kw">class</span> <span class="tk-ty">EulaGolangHandler</span>(<span class="tk-ty">BaseAgentHandler</span>):
+    label = <span class="tk-st">"consortium.handlers.eula_golang"</span>
+    name = <span class="tk-st">"Consortium Golang Eula Handler"</span>
+    version = <span class="tk-st">"0.1.0"</span>
+    compatible_framework_version = <span class="tk-st">"&gt;=0.1.0a1"</span>
+    agent_type = <span class="tk-st">"eula_golang"</span>
+    capabilities = CORE_CAPABILITIES | {<span class="tk-ty">KillTaskCapability</span>}
+
+<span class="tk-cm"># 3. Minimal third-party Rust/C implant (ZERO server Python):</span>
+<span class="tk-cm">#    Template or RegistrationMessageModel sets:</span>
+<span class="tk-cm">#      agent_type = "consortium_core"</span>
+<span class="tk-cm">#      supported_capabilities = ["shell", "upload", "download", "sleep"]</span>
+<span class="tk-cm">#    → Agent effective capabilities = handler.capabilities ∩ {"shell", "upload", "download", "sleep"}</span></code></pre>
+        </figure>
+
+        <figure>
+          <div class="diagram-frame">
+            <svg viewBox="0 0 820 220" width="820" height="220" role="img" aria-labelledby="diag-cap-res-title">
+              <title id="diag-cap-res-title">Capability resolution pipeline showing handler lookup followed by payload and registration intersection narrowing</title>
+              <defs>
+                <marker id="c-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--svg-line)" />
+                </marker>
+                <marker id="c-arr-sage" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--sage)" />
+                </marker>
+              </defs>
+
+              <rect x="18" y="34" width="176" height="118" rx="10" fill="var(--svg-panel)" stroke="var(--sage)" stroke-width="1.4" />
+              <text x="106" y="60" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--svg-ink)">1. Handler Lookup</text>
+              <text x="106" y="80" text-anchor="middle" font-size="10.5" fill="var(--sage)">agent_type: str</text>
+              <text x="106" y="102" text-anchor="middle" font-size="10" fill="var(--svg-muted)">AgentHandlersService</text>
+              <text x="106" y="118" text-anchor="middle" font-size="10" fill="var(--svg-muted)">returns base dict (15 caps)</text>
+              <text x="106" y="138" text-anchor="middle" font-size="9.5" fill="var(--svg-muted)">(fails if handler missing)</text>
+
+              <line x1="194" y1="93" x2="234" y2="93" stroke="var(--svg-line)" stroke-width="1.5" marker-end="url(#c-arr)" />
+
+              <rect x="240" y="34" width="176" height="118" rx="10" fill="var(--svg-panel)" stroke="var(--svg-stroke)" stroke-width="1.4" />
+              <text x="328" y="60" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--svg-ink)">2. Payload Filter</text>
+              <text x="328" y="80" text-anchor="middle" font-size="10.5" fill="var(--slate)">Optional subset</text>
+              <text x="328" y="102" text-anchor="middle" font-size="10" fill="var(--svg-muted)">If registered via payload_id</text>
+              <text x="328" y="118" text-anchor="middle" font-size="10" fill="var(--svg-muted)">and payload defines subset:</text>
+              <text x="328" y="138" text-anchor="middle" font-size="10" font-weight="600" fill="var(--svg-ink)">caps &amp;= payload.caps</text>
+
+              <line x1="416" y1="93" x2="456" y2="93" stroke="var(--svg-line)" stroke-width="1.5" marker-end="url(#c-arr)" />
+
+              <rect x="462" y="34" width="176" height="118" rx="10" fill="var(--svg-panel)" stroke="var(--accent)" stroke-width="1.4" />
+              <text x="550" y="60" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--svg-ink)">3. Implant Filter</text>
+              <text x="550" y="80" text-anchor="middle" font-size="10.5" fill="var(--accent-text)">RegistrationMessage</text>
+              <text x="550" y="102" text-anchor="middle" font-size="10" fill="var(--svg-muted)">If implant advertises</text>
+              <text x="550" y="118" text-anchor="middle" font-size="10" fill="var(--svg-muted)">supported_capabilities:</text>
+              <text x="550" y="138" text-anchor="middle" font-size="10" font-weight="600" fill="var(--svg-ink)">caps &amp;= reg.caps</text>
+
+              <line x1="638" y1="93" x2="672" y2="93" stroke="var(--sage)" stroke-width="1.5" marker-end="url(#c-arr-sage)" />
+
+              <rect x="678" y="34" width="124" height="118" rx="10" fill="var(--sage-soft)" stroke="var(--sage)" stroke-width="1.5" />
+              <text x="740" y="68" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--sage)">Agent</text>
+              <text x="740" y="88" text-anchor="middle" font-size="10.5" fill="var(--svg-ink)">Effective</text>
+              <text x="740" y="104" text-anchor="middle" font-size="10.5" fill="var(--svg-ink)">capabilities</text>
+              <text x="740" y="128" text-anchor="middle" font-size="9.5" fill="var(--sage)">REPL · Harness · API</text>
+
+              <text x="410" y="190" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">Security invariant: Intersection can only NARROW capabilities—an untrusted implant can never invent or escalate outside its AgentHandler.</text>
+            </svg>
+          </div>
+          <figcaption><strong>Figure 2.</strong> Per-agent capability resolution. Template-level <code>supported_capabilities</code> are validated against the handler at template registration (fail-fast on typos); implant-reported unknown capability names are logged and ignored during intersection.</figcaption>
+        </figure>
+      </section>
+
+      <!-- 05. STAGE 1 MIGRATION & ACCEPTANCE -->
+      <section id="stage1-migration">
+        <h2><span class="sec-num">05</span>Stage 1 Surface Changes &amp; Acceptance Criteria</h2>
+        <p>
+          Per Consortium’s no-compatibility-shims rule, Stage 1 removes the old heavyweight type classes
+          cleanly across framework, server, wire models, client, harness, and tests rather than leaving
+          deprecated aliases behind.
+        </p>
+
+        <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="stage1-table-cap">
+          <table>
+            <caption id="stage1-table-cap">Stage 1 codebase changes across packages</caption>
+            <thead>
+              <tr>
+                <th>Package / File</th>
+                <th>Summary of Changes</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th><code>consortium/framework/</code></th>
+                <td>Add <code>BaseAgentHandler</code>; remove <code>BaseAgentType</code> and <code>BaseListenerType</code>; change <code>BaseAgentTemplate.agent_type</code> and <code>BaseListenerTemplate.listener_type</code> to <code>str</code>; add optional <code>BaseAgentTemplate.supported_capabilities: set[str] | None = None</code>; add optional <code>RegistrationMessageModel.supported_capabilities: list[str] | None = None</code>.</td>
+              </tr>
+              <tr>
+                <th><code>consortium/server/services/</code></th>
+                <td>Add <code>AgentHandlerKind</code> (<code>type: "agent-handler"</code>, folder <code>handlers/</code>) and <code>AgentHandlersService</code>; retire <code>C2TypesService</code> and <code>c2_types_service_exceptions.py</code>; simplify <code>AgentProfileKind</code> &amp; <code>ListenerProfileKind</code>; add <code>get_agent_templates_by_compatible_listener_type()</code> to <code>AgentTemplatesService</code>; update <code>PersistentPayloadDataModel</code> to store <code>agent_type: str</code> and <code>supported_capabilities: list[str] | None</code>; update <code>Agent</code> to resolve handler + effective <code>capabilities</code>.</td>
+              </tr>
+              <tr>
+                <th><code>consortium/api/models/</code></th>
+                <td>Remove <code>ListenerTypeModel</code> and <code>AgentTypeModel</code>; use <code>listener_type: str</code> + <code>compatible_agent_templates: list[LiveAgentTemplateReferenceModel]</code> on listener/listener-template models, <code>agent_type: str</code> + <code>supported_capabilities: list[str] | None</code> on template/generator models, and <code>agent_type: str</code> + <code>capabilities: dict[str, AgentCapabilityModel]</code> on <code>AgentModel</code>.</td>
+              </tr>
+              <tr>
+                <th><code>consortium/extensions/</code></th>
+                <td>Create <code>extensions/handlers/consortium/core/</code> with <code>manifest.json</code> (<code>type: "agent-handler"</code>) and the 15 capabilities from <code>eula</code>; update <code>eula/python</code> and <code>eula/golang</code> to reference <code>agent_type = "consortium_core"</code>; update <code>http</code> listener to use <code>listener_type = "http_consortium"</code>.</td>
+              </tr>
+              <tr>
+                <th><code>consortium/client/</code> &amp; <code>consortium/harness/</code></th>
+                <td>Update displays, completions, and tasking lookups from <code>agent.agent_type.agent_capabilities</code>, <code>listener_type.name</code>, and <code>listener_type.registered_compatible_agent_types</code> to <code>agent.capabilities</code>, <code>listener_type</code> string, and <code>compatible_agent_templates</code>.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout--sage">
+          <p class="callout-label">Stage 1 Acceptance Criteria (Must Pass Before Stage 2 Begins)</p>
+          <ul>
+            <li><strong><code>eula_python</code> works end-to-end:</strong> builds payload, registers against <code>http_consortium</code>, checks in, executes capabilities (including file transfer), and reports results.</li>
+            <li><strong><code>eula_golang</code> works end-to-end:</strong> builds payload, registers against <code>http_consortium</code>, checks in, and executes capabilities cleanly.</li>
+            <li><strong>Selective core subsetting verified:</strong> automated tests confirm that a template/agent targeting <code>consortium_core</code> with <code>supported_capabilities = ["shell", "sleep"]</code> exposes only those 2 capabilities and rejects others with <code>AgentCapabilityNotFoundError</code>, while unknown implant-reported capability names are ignored safely.</li>
+            <li><strong>Full suite green:</strong> <code>uv run pytest --tb=short</code>, <code>tests/architecture_tests</code>, and <code>uv run pre-commit run --all-files</code> pass cleanly.</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- PART II BANNER -->
+      <div class="part-divider">
+        <p class="part-eyebrow">Stage 2 · Remote gRPC Generators</p>
+        <p class="part-title">First-Class In-Loop gRPC Provider Plane for Remote Templates &amp; Generators</p>
+        <p class="part-desc">Built cleanly on top of Stage 1’s string agent_type and BaseAgentHandler architecture. Starts authless with placeholder auth config, then layers mTLS/token enforcement once validated.</p>
+      </div>
+
+      <!-- 06. GRPC RUNTIME & CONFIG -->
+      <section id="grpc-runtime">
+        <h2><span class="sec-num">06</span>gRPC Runtime, Configuration &amp; Auth Rollout</h2>
+        <div class="callout callout--ochre" id="stage2-blockers">
+          <p class="callout-label">Blockers (Resolve Before Starting Stage 2)</p>
+          <ol>
+            <li><strong>Circular service dependency.</strong> <code>AgentTemplatesService</code> needs <code>RemoteProvidersService</code> for remote templates, which needs <code>AgentGeneratorsService</code> for Mode B, which needs <code>AgentTemplatesService</code>. They cannot all be built through their constructors. Decide which service owns remote templates.</li>
+            <li><strong>Cancel cleanup is in the wrong hook.</strong> <code>on_cancelled()</code> is skipped when the <code>cancel()</code> call is itself cancelled, so <code>CancelBuild</code> and the reservation release in section 09 would sometimes not happen. Do both in <code>on_running()</code>, in a <code>finally</code>. Releasing a payload reservation also has no method today; add one or let reservations lapse.</li>
+            <li><strong>A provider restart kills Mode A generators.</strong> Only Mode B rebinds on reconnect. Mode A generators stay tied to the template of the dead session and fail <code>start()</code> for good. Decide whether they rebind by template label.</li>
+            <li><strong>Validation cannot cross the wire.</strong> Option and template validating functions are Python callables, so <code>OptionSpec</code> cannot carry them, and <code>StartBuild</code> has no way to refuse. Add an accept or refuse reply to <code>StartBuild</code> that maps to <code>AgentGeneratorStartError</code>.</li>
+            <li><strong>Authless mode has no guardrails.</strong> Refuse <code>mode: none</code> on an address that is not loopback, and refuse <code>token</code> without TLS.</li>
+          </ol>
+          <p><strong>Suggested cuts:</strong></p>
+          <ul>
+            <li>Mode B, unless there is a use case for it. It brings the hidden templates, the auto-remove rules and the rebinding with it.</li>
+            <li>The placeholder <code>ssl</code> and <code>auth</code> settings in Stage 2a. Add them with the code that enforces them.</li>
+            <li>The <code>grpclib</code> fallback. <code>grpcio</code> 1.86.1 has Python 3.14 wheels.</li>
+          </ul>
+          <p><strong>What Stage 1 did differently from this spec:</strong></p>
+          <ul>
+            <li>The shared core handler (<code>consortium_core</code>) is deferred. The 15 capabilities moved to a handler for Eula instead, <code>consortium/extensions/handlers/consortium/eula/</code> (<code>consortium.handlers.eula</code>), and both Eula templates use its <code>agent_type = "eula_multi"</code>. Read <code>consortium_core</code> as <code>eula_multi</code> wherever it appears.</li>
+            <li><code>supported_capabilities</code> and the capability subgroup sets are not implemented. An agent with its own set of capabilities gets its own handler. Read past them wherever they appear in Stage 2.</li>
+            <li>A template must list its handler in <code>extension_dependencies</code>, or it does not load.</li>
+            <li>The Go acceptance test in section 05 cannot pass as written: the Go agent registers, runs <code>ls</code> once locally and exits. It has no task loop.</li>
+          </ul>
+        </div>
+
+        <p>
+          Consortium runs a single <code>asyncio</code> event loop in
+          <code>Server._serve()</code> (<code>consortium/server/server.py</code>). Because Uvicorn serves
+          HTTP/1.1 ASGI and does not speak HTTP/2 trailers, Consortium starts a
+          <code>grpc.aio.server()</code> on its own separately configured address/port
+          <strong>inside the same event loop</strong>, sharing <code>ServerServices</code> directly in
+          memory.
+        </p>
+
+        <figure>
+          <div class="diagram-frame">
+            <svg viewBox="0 0 840 420" width="840" height="420" role="img" aria-labelledby="diag-arch-title">
+              <title id="diag-arch-title">System architecture showing Consortium Server running Uvicorn and grpc.aio on the same asyncio event loop with Remote Providers connecting outbound</title>
+              <defs>
+                <marker id="arr-dark" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--svg-line)" />
+                </marker>
+                <marker id="arr-terracotta" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)" />
+                </marker>
+              </defs>
+
+              <!-- Left: Remote Providers -->
+              <rect x="14" y="20" width="236" height="172" rx="12" fill="var(--svg-panel)" stroke="var(--svg-stroke)" />
+              <text x="30" y="44" font-size="10.5" font-weight="600" fill="var(--slate)" letter-spacing="0.06em">LINUX REMOTE PROVIDER (GO / DOCKER)</text>
+              <rect x="28" y="58" width="208" height="48" rx="7" fill="var(--svg-bg)" stroke="var(--svg-stroke)" />
+              <text x="132" y="79" text-anchor="middle" font-size="12" font-weight="600" fill="var(--svg-ink)">Mode A · Template Provider</text>
+              <text x="132" y="96" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">RegisterTemplate(spec)</text>
+              <rect x="28" y="116" width="208" height="60" rx="7" fill="var(--svg-panel-alt)" stroke="var(--svg-stroke)" />
+              <text x="132" y="138" text-anchor="middle" font-size="11" font-weight="500" fill="var(--svg-ink)">Local Toolchains</text>
+              <text x="132" y="156" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">garble / cargo / mingw / Docker</text>
+
+              <rect x="14" y="216" width="236" height="172" rx="12" fill="var(--svg-panel)" stroke="var(--accent-border)" />
+              <text x="30" y="240" font-size="10.5" font-weight="600" fill="var(--accent-text)" letter-spacing="0.06em">WINDOWS REMOTE PROVIDER (MSVC)</text>
+              <rect x="28" y="254" width="208" height="48" rx="7" fill="var(--svg-bg)" stroke="var(--accent)" />
+              <text x="132" y="275" text-anchor="middle" font-size="12" font-weight="600" fill="var(--svg-ink)">Mode B · Direct Generator</text>
+              <text x="132" y="292" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">RegisterGenerator(spec)</text>
+              <rect x="28" y="312" width="208" height="60" rx="7" fill="var(--svg-panel-alt)" stroke="var(--svg-stroke)" />
+              <text x="132" y="334" text-anchor="middle" font-size="11" font-weight="500" fill="var(--svg-ink)">Native Windows SDK</text>
+              <text x="132" y="352" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">cl.exe / signtool / .NET</text>
+
+              <!-- Outbound gRPC connections -->
+              <path d="M 250 104 C 292 104, 292 225, 344 225" fill="none" stroke="var(--accent)" stroke-width="2" marker-end="url(#arr-terracotta)" />
+              <path d="M 250 282 C 292 282, 292 250, 344 250" fill="none" stroke="var(--accent)" stroke-width="2" marker-end="url(#arr-terracotta)" />
+              <rect x="256" y="156" width="84" height="40" rx="6" fill="var(--accent-soft)" stroke="var(--accent-border)" />
+              <text x="298" y="173" text-anchor="middle" font-size="10" font-weight="600" fill="var(--accent-text)">Outbound</text>
+              <text x="298" y="187" text-anchor="middle" font-size="9.5" fill="var(--accent-text)">HTTP/2 gRPC</text>
+
+              <!-- Right: Consortium Server Process -->
+              <rect x="348" y="16" width="478" height="388" rx="14" fill="var(--svg-panel)" stroke="var(--svg-stroke)" stroke-width="1.5" />
+              <text x="368" y="42" font-size="11" font-weight="600" fill="var(--svg-ink)" letter-spacing="0.06em">CONSORTIUM SERVER PROCESS (SINGLE ASYNCIO EVENT LOOP)</text>
+
+              <!-- Uvicorn -->
+              <rect x="368" y="58" width="206" height="96" rx="9" fill="var(--svg-bg)" stroke="var(--slate)" stroke-width="1.5" />
+              <text x="471" y="81" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--svg-ink)">Uvicorn / FastAPI</text>
+              <text x="471" y="99" text-anchor="middle" font-size="10.5" fill="var(--slate)">:9999 · HTTP/1.1 + WS</text>
+              <text x="471" y="118" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">Operator REST + /remote-providers</text>
+              <text x="471" y="135" text-anchor="middle" font-size="10" fill="var(--svg-muted)">JWT Sessions + Flat RBAC</text>
+
+              <!-- grpc.aio -->
+              <rect x="368" y="176" width="206" height="120" rx="9" fill="var(--svg-bg)" stroke="var(--accent)" stroke-width="1.5" />
+              <text x="471" y="199" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--svg-ink)">grpc.aio Server</text>
+              <text x="471" y="217" text-anchor="middle" font-size="10.5" fill="var(--accent-text)">:50051 · HTTP/2 gRPC</text>
+              <text x="471" y="238" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">ProviderControl (bidi stream)</text>
+              <text x="471" y="255" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">GeneratorBridge (upload stream)</text>
+              <text x="471" y="276" text-anchor="middle" font-size="10" fill="var(--svg-muted)">Authless first → mTLS / Token</text>
+
+              <!-- Services column -->
+              <rect x="606" y="58" width="200" height="58" rx="8" fill="var(--svg-bg)" stroke="var(--svg-stroke)" />
+              <text x="706" y="81" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--svg-ink)">AgentTemplatesService</text>
+              <text x="706" y="99" text-anchor="middle" font-size="10" fill="var(--svg-muted)">Local + Remote (Mode B hidden)</text>
+
+              <rect x="606" y="130" width="200" height="58" rx="8" fill="var(--svg-bg)" stroke="var(--svg-stroke)" />
+              <text x="706" y="153" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--svg-ink)">AgentGeneratorsService</text>
+              <text x="706" y="171" text-anchor="middle" font-size="10" fill="var(--svg-muted)">Local + RemoteAgentGenerator</text>
+
+              <rect x="606" y="202" width="200" height="62" rx="8" fill="var(--svg-bg)" stroke="var(--accent)" stroke-width="1.3" />
+              <text x="706" y="225" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--svg-ink)">RemoteProvidersService</text>
+              <text x="706" y="243" text-anchor="middle" font-size="10" fill="var(--svg-muted)">Sessions · Scoping · Heartbeats</text>
+              <text x="706" y="257" text-anchor="middle" font-size="9.5" fill="var(--accent-text)">Core-only (not in ExtensionServices)</text>
+
+              <rect x="606" y="278" width="200" height="54" rx="8" fill="var(--svg-bg)" stroke="var(--sage)" />
+              <text x="706" y="300" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--svg-ink)">PayloadsService</text>
+              <text x="706" y="317" text-anchor="middle" font-size="10" fill="var(--sage)">Persists agent_type + subset</text>
+
+              <rect x="368" y="314" width="206" height="72" rx="8" fill="var(--svg-panel-alt)" stroke="var(--sage)" />
+              <text x="471" y="338" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--svg-ink)">AgentHandlersService</text>
+              <text x="471" y="357" text-anchor="middle" font-size="10" fill="var(--svg-muted)">Validates agent_type &amp; subsets</text>
+              <text x="471" y="372" text-anchor="middle" font-size="10" fill="var(--sage)">e.g. "consortium_core"</text>
+
+              <rect x="606" y="346" width="200" height="40" rx="8" fill="var(--svg-panel-alt)" stroke="var(--svg-stroke)" />
+              <text x="706" y="370" text-anchor="middle" font-size="10.5" font-weight="500" fill="var(--svg-muted)">SQLite / PostgreSQL + data/server/payloads</text>
+
+              <line x1="574" y1="90" x2="602" y2="90" stroke="var(--svg-line)" stroke-width="1.3" marker-end="url(#arr-dark)" />
+              <line x1="574" y1="125" x2="602" y2="152" stroke="var(--svg-line)" stroke-width="1.3" marker-end="url(#arr-dark)" />
+              <line x1="574" y1="232" x2="602" y2="232" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-terracotta)" />
+              <line x1="574" y1="274" x2="602" y2="302" stroke="var(--svg-line)" stroke-width="1.3" marker-end="url(#arr-dark)" />
+              <line x1="706" y1="202" x2="706" y2="192" stroke="var(--svg-line)" stroke-width="1.2" marker-end="url(#arr-dark)" />
+              <line x1="706" y1="332" x2="706" y2="342" stroke="var(--svg-line)" stroke-width="1.2" marker-end="url(#arr-dark)" />
+            </svg>
+          </div>
+          <figcaption><strong>Figure 3.</strong> Stage 2 server runtime layout. <code>grpc.aio</code> shares the same event loop and <code>ServerServices</code> as Uvicorn, while keeping remote provider traffic isolated on its own address and port.</figcaption>
+        </figure>
+
+        <h3>Configuration Schema (Authless-First With Dummy Auth Config)</h3>
+        <p>
+          Configured under <code>server.grpc</code> in <code>data/server/server_config.yaml</code> (disabled
+          by default). To validate the entire end-to-end build/upload pipeline quickly without getting bogged
+          down in PKI setup, Stage 2a ships <strong>authless first</strong> (<code>auth.mode: "none"</code>)
+          while putting the typed auth config fields (<code>ssl</code>, <code>auth.token</code>,
+          <code>auth.mode</code>) in place and schema-validated up front; Stage 2b wires the interceptor to
+          enforce <code>"token"</code> and <code>"mtls"</code>.
+        </p>
+
+        <figure class="code-figure">
+          <div class="code-header">
+            <figcaption class="code-caption" id="cfg-yaml-cap">data/server/server_config.yaml — server.grpc configuration</figcaption>
+            <button type="button" class="copy-btn" data-copy-target="cfg-yaml">Copy</button>
+          </div>
+          <pre id="cfg-yaml" role="region" aria-labelledby="cfg-yaml-cap" tabindex="0"><code><span class="tk-kw">server</span>:
+  <span class="tk-kw">local_host</span>: <span class="tk-st">"0.0.0.0"</span>
+  <span class="tk-kw">local_port</span>: <span class="tk-nu">9999</span>
+
+  <span class="tk-kw">grpc</span>:
+    <span class="tk-kw">enabled</span>: <span class="tk-nu">false</span>
+    <span class="tk-kw">local_host</span>: <span class="tk-st">"127.0.0.1"</span>
+    <span class="tk-kw">local_port</span>: <span class="tk-nu">50051</span>
+    <span class="tk-kw">max_payload_bytes</span>: <span class="tk-nu">536870912</span>       <span class="tk-cm"># 512 MiB cap enforced during UploadPayload</span>
+    <span class="tk-kw">heartbeat_timeout_seconds</span>: <span class="tk-nu">30</span>
+    <span class="tk-kw">ssl</span>:
+      <span class="tk-kw">keyfile</span>: <span class="tk-nu">null</span>                    <span class="tk-cm"># Placeholder in Stage 2a; enforced in Stage 2b</span>
+      <span class="tk-kw">certfile</span>: <span class="tk-nu">null</span>
+      <span class="tk-kw">client_ca_file</span>: <span class="tk-nu">null</span>             <span class="tk-cm"># mTLS client cert CA bundle</span>
+    <span class="tk-kw">auth</span>:
+      <span class="tk-kw">mode</span>: <span class="tk-st">"none"</span>                     <span class="tk-cm"># "none" (Stage 2a) | "token" | "mtls" (Stage 2b)</span>
+      <span class="tk-kw">token</span>: <span class="tk-nu">null</span>                      <span class="tk-cm"># SecretStr bearer token for mode="token"</span></code></pre>
+        </figure>
+      </section>
+
+      <!-- 07. REGISTRATION MODES -->
+      <section id="registration-modes">
+        <h2><span class="sec-num">07</span>Templates vs. Direct Generators (Mode A &amp; Mode B)</h2>
+        <p>
+          Remote Providers can register either a reusable template or a standalone ready-to-run generator—no
+          subprocess-management boilerplate required on the provider in either mode:
+        </p>
+
+        <div class="card-grid">
+          <div class="card">
+            <p class="card-eyebrow card-eyebrow--slate">Mode A · Reusable Factory</p>
+            <h3><code>RegisterTemplate</code></h3>
+            <p>
+              Registers a visible <code>RemoteAgentTemplate</code> in <code>AgentTemplatesService</code>.
+              Consortium owns every <code>RemoteAgentGenerator</code> instance operators create from it and
+              simply dispatches stateless <code>StartBuild</code> commands to the Remote Provider.
+            </p>
+          </div>
+          <div class="card">
+            <p class="card-eyebrow card-eyebrow--accent">Mode B · Direct Standalone</p>
+            <h3><code>RegisterGenerator</code></h3>
+            <p>
+              Synthesizes a <strong>hidden</strong> implicit 1:1 <code>RemoteAgentTemplate</code> (omitted
+              from <code>GET /api/agent-templates/all</code>, still resolvable by ID/label for
+              <code>PayloadsService</code> and <code>AgentGeneratorModel</code>) and adds the
+              <code>RemoteAgentGenerator</code> straight into <code>AgentGeneratorsService</code> so
+              operators can immediately call <code>start</code>.
+            </p>
+          </div>
+        </div>
+
+        <figure>
+          <div class="diagram-frame">
+            <svg viewBox="0 0 820 330" width="820" height="330" role="img" aria-labelledby="diag-modes-title">
+              <title id="diag-modes-title">Mode A RegisterTemplate vs Mode B RegisterGenerator with hidden implicit 1:1 backing template</title>
+              <defs>
+                <marker id="arrow-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--svg-line)" />
+                </marker>
+                <marker id="arrow-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)" />
+                </marker>
+              </defs>
+
+              <!-- Mode A -->
+              <rect x="14" y="16" width="792" height="136" rx="12" fill="var(--svg-panel)" stroke="var(--svg-stroke)" />
+              <text x="32" y="42" font-size="11" font-weight="600" fill="var(--slate)" letter-spacing="0.06em">MODE A · REGISTER TEMPLATE (REUSABLE FACTORY)</text>
+
+              <rect x="32" y="58" width="174" height="74" rx="8" fill="var(--svg-bg)" stroke="var(--slate)" stroke-width="1.5" />
+              <text x="119" y="84" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--svg-ink)">Remote Provider</text>
+              <text x="119" y="102" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">RegisterTemplate(spec)</text>
+              <text x="119" y="119" text-anchor="middle" font-size="10" fill="var(--slate)">stateless build callback</text>
+
+              <line x1="206" y1="95" x2="254" y2="95" stroke="var(--svg-line)" stroke-width="1.5" marker-end="url(#arrow-muted)" />
+
+              <rect x="260" y="58" width="214" height="74" rx="8" fill="var(--svg-bg)" stroke="var(--svg-stroke)" stroke-width="1.5" />
+              <text x="367" y="83" text-anchor="middle" font-size="12" font-weight="600" fill="var(--svg-ink)">RemoteAgentTemplate</text>
+              <text x="367" y="101" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">Listed in /agent-templates/all</text>
+              <text x="367" y="118" text-anchor="middle" font-size="10" fill="var(--svg-muted)">Operator creates 0..N instances</text>
+
+              <line x1="474" y1="95" x2="528" y2="95" stroke="var(--svg-line)" stroke-width="1.5" marker-end="url(#arrow-muted)" />
+              <text x="501" y="86" text-anchor="middle" font-size="10" fill="var(--svg-muted)">create</text>
+
+              <rect x="534" y="58" width="250" height="74" rx="8" fill="var(--svg-bg)" stroke="var(--sage)" stroke-width="1.5" />
+              <text x="659" y="83" text-anchor="middle" font-size="12" font-weight="600" fill="var(--svg-ink)">AgentGeneratorsService</text>
+              <text x="659" y="101" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">RemoteAgentGenerator (×N)</text>
+              <text x="659" y="118" text-anchor="middle" font-size="10" fill="var(--sage)">start() → StartBuild → UploadPayload</text>
+
+              <!-- Mode B -->
+              <rect x="14" y="172" width="792" height="142" rx="12" fill="var(--svg-panel)" stroke="var(--accent-border)" />
+              <text x="32" y="198" font-size="11" font-weight="600" fill="var(--accent-text)" letter-spacing="0.06em">MODE B · REGISTER GENERATOR DIRECTLY (HIDDEN IMPLICIT TEMPLATE + SMART AUTO-REMOVE)</text>
+
+              <rect x="32" y="216" width="174" height="78" rx="8" fill="var(--svg-bg)" stroke="var(--accent)" stroke-width="1.5" />
+              <text x="119" y="242" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--svg-ink)">Remote Provider</text>
+              <text x="119" y="260" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">RegisterGenerator(spec)</text>
+              <text x="119" y="277" text-anchor="middle" font-size="10" fill="var(--accent-text)">zero template boilerplate</text>
+
+              <line x1="206" y1="255" x2="254" y2="255" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arrow-accent)" />
+
+              <rect x="260" y="216" width="214" height="78" rx="8" fill="var(--svg-panel-alt)" stroke="var(--svg-stroke)" stroke-dasharray="5 3" stroke-width="1.5" />
+              <text x="367" y="240" text-anchor="middle" font-size="12" font-weight="600" fill="var(--svg-ink)">Hidden 1:1 Template</text>
+              <text x="367" y="258" text-anchor="middle" font-size="10" fill="var(--svg-muted)">Omitted from /agent-templates/all</text>
+              <text x="367" y="275" text-anchor="middle" font-size="10" fill="var(--svg-muted)">Resolvable by ID/label internally</text>
+
+              <line x1="474" y1="255" x2="528" y2="255" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arrow-accent)" />
+              <text x="501" y="246" text-anchor="middle" font-size="10" fill="var(--accent-text)">auto-add</text>
+
+              <rect x="534" y="216" width="250" height="78" rx="8" fill="var(--svg-bg)" stroke="var(--sage)" stroke-width="1.5" />
+              <text x="659" y="240" text-anchor="middle" font-size="12" font-weight="600" fill="var(--svg-ink)">AgentGeneratorsService</text>
+              <text x="659" y="258" text-anchor="middle" font-size="10.5" fill="var(--svg-muted)">Immediately visible &amp; ready to start</text>
+              <text x="659" y="275" text-anchor="middle" font-size="10" fill="var(--sage)">0 builds on drop → auto-remove; ≥1 → keep</text>
+            </svg>
+          </div>
+          <figcaption><strong>Figure 4.</strong> Mode A and Mode B both drive the same <code>RemoteAgentGenerator</code> and <code>PayloadsService</code> path while keeping <code>AgentGeneratorModel</code> and <code>PersistentPayloadDataModel</code> unchanged.</figcaption>
+        </figure>
+      </section>
+
+      <!-- 08. WIRE PROTOCOL -->
+      <section id="wire-protocol">
+        <h2><span class="sec-num">08</span>Protobuf Wire Protocol</h2>
+        <p>
+          Two small services under <code>consortium.provider.v1</code>: <code>ProviderControl</code> (one
+          persistent bidirectional stream per Remote Provider) and <code>GeneratorBridge</code> (out-of-band
+          chunked binary upload so large artifacts never block heartbeats, logs, or stop/cancel commands).
+        </p>
+
+        <figure class="code-figure">
+          <div class="code-header">
+            <figcaption class="code-caption" id="proto-cap">proto/consortium/provider/v1/generator_provider.proto</figcaption>
+            <button type="button" class="copy-btn" data-copy-target="proto-code">Copy</button>
+          </div>
+          <pre id="proto-code" role="region" aria-labelledby="proto-cap" tabindex="0"><code><span class="tk-kw">syntax</span> = <span class="tk-st">"proto3"</span>;
+<span class="tk-kw">package</span> consortium.provider.v1;
+
+<span class="tk-kw">import</span> <span class="tk-st">"google/protobuf/struct.proto"</span>;
+
+<span class="tk-kw">service</span> <span class="tk-ty">ProviderControl</span> {
+  <span class="tk-kw">rpc</span> <span class="tk-fn">Connect</span>(<span class="tk-kw">stream</span> <span class="tk-ty">ProviderEvent</span>) <span class="tk-kw">returns</span> (<span class="tk-kw">stream</span> <span class="tk-ty">ServerCommand</span>);
+}
+
+<span class="tk-kw">service</span> <span class="tk-ty">GeneratorBridge</span> {
+  <span class="tk-kw">rpc</span> <span class="tk-fn">UploadPayload</span>(<span class="tk-kw">stream</span> <span class="tk-ty">UploadPayloadRequest</span>) <span class="tk-kw">returns</span> (<span class="tk-ty">UploadPayloadResponse</span>);
+}
+
+<span class="tk-cm">// ───────────────────────── Provider → Server ───────────────────────</span>
+
+<span class="tk-kw">message</span> <span class="tk-ty">ProviderEvent</span> {
+  <span class="tk-kw">oneof</span> payload {
+    <span class="tk-ty">ProviderHello</span>         hello              = <span class="tk-nu">1</span>;
+    <span class="tk-ty">RegisterTemplate</span>      register_template  = <span class="tk-nu">2</span>;  <span class="tk-cm">// Mode A</span>
+    <span class="tk-ty">RegisterGenerator</span>     register_generator = <span class="tk-nu">3</span>;  <span class="tk-cm">// Mode B</span>
+    <span class="tk-ty">UnregisterResource</span>    unregister         = <span class="tk-nu">4</span>;
+    <span class="tk-ty">StopBuildAck</span>          stop_build_ack     = <span class="tk-nu">5</span>;  <span class="tk-cm">// Cooperative stop accept/refuse</span>
+    <span class="tk-ty">BuildStepUpdate</span>       step_update        = <span class="tk-nu">6</span>;
+    <span class="tk-ty">EventLogMessage</span>       event_log          = <span class="tk-nu">7</span>;
+    <span class="tk-ty">BuildFinished</span>         build_finished     = <span class="tk-nu">8</span>;
+    <span class="tk-ty">Heartbeat</span>             heartbeat          = <span class="tk-nu">9</span>;
+  }
+}
+
+<span class="tk-kw">message</span> <span class="tk-ty">ProviderHello</span> {
+  <span class="tk-kw">string</span> provider_name = <span class="tk-nu">1</span>;
+  <span class="tk-kw">string</span> protocol_version = <span class="tk-nu">2</span>;              <span class="tk-cm">// "1.0"</span>
+  <span class="tk-kw">string</span> framework_version = <span class="tk-nu">3</span>;             <span class="tk-cm">// PEP 440 specifier, e.g. "&gt;=0.1.0a1"</span>
+}
+
+<span class="tk-kw">message</span> <span class="tk-ty">RegisterTemplate</span> {
+  <span class="tk-kw">string</span> request_id = <span class="tk-nu">1</span>;
+  <span class="tk-kw">string</span> label = <span class="tk-nu">2</span>;
+  <span class="tk-kw">string</span> name = <span class="tk-nu">3</span>;
+  <span class="tk-kw">string</span> description = <span class="tk-nu">4</span>;
+  <span class="tk-kw">string</span> version = <span class="tk-nu">5</span>;
+  <span class="tk-kw">repeated string</span> authors = <span class="tk-nu">6</span>;
+  <span class="tk-kw">string</span> agent_type = <span class="tk-nu">7</span>;                    <span class="tk-cm">// Registered AgentHandler string (e.g. "consortium_core")</span>
+  <span class="tk-kw">repeated string</span> supported_capabilities = <span class="tk-nu">8</span>; <span class="tk-cm">// Empty = all handler capabilities; non-empty = strict subset</span>
+  <span class="tk-kw">repeated string</span> compatible_listener_types = <span class="tk-nu">9</span>;
+  <span class="tk-kw">repeated</span> <span class="tk-ty">OptionSpec</span> options = <span class="tk-nu">10</span>;
+  <span class="tk-kw">repeated</span> <span class="tk-ty">BuildStepSpec</span> build_steps = <span class="tk-nu">11</span>;
+  <span class="tk-kw">uint32</span> max_concurrency = <span class="tk-nu">12</span>;
+}
+
+<span class="tk-kw">message</span> <span class="tk-ty">RegisterGenerator</span> {
+  <span class="tk-kw">string</span> request_id = <span class="tk-nu">1</span>;
+  <span class="tk-kw">string</span> label = <span class="tk-nu">2</span>;
+  <span class="tk-kw">string</span> name = <span class="tk-nu">3</span>;
+  <span class="tk-kw">string</span> description = <span class="tk-nu">4</span>;
+  <span class="tk-kw">string</span> version = <span class="tk-nu">5</span>;
+  <span class="tk-kw">repeated string</span> authors = <span class="tk-nu">6</span>;
+  <span class="tk-kw">string</span> agent_type = <span class="tk-nu">7</span>;
+  <span class="tk-kw">repeated string</span> supported_capabilities = <span class="tk-nu">8</span>;
+  <span class="tk-kw">repeated string</span> compatible_listener_types = <span class="tk-nu">9</span>;
+  <span class="tk-kw">repeated</span> <span class="tk-ty">OptionSpec</span> options = <span class="tk-nu">10</span>;
+  <span class="tk-ty">google.protobuf.Struct</span> initial_parameters = <span class="tk-nu">11</span>;
+  <span class="tk-kw">repeated</span> <span class="tk-ty">BuildStepSpec</span> build_steps = <span class="tk-nu">12</span>;
+}
+
+<span class="tk-kw">message</span> <span class="tk-ty">StopBuildAck</span> {
+  <span class="tk-kw">string</span> build_id = <span class="tk-nu">1</span>;
+  <span class="tk-kw">bool</span> accepted = <span class="tk-nu">2</span>;                        <span class="tk-cm">// false → maps to AgentGeneratorStopError</span>
+  <span class="tk-kw">string</span> error_message = <span class="tk-nu">3</span>;
+}
+
+<span class="tk-cm">// ───────────────────────── Server → Provider ───────────────────────</span>
+
+<span class="tk-kw">message</span> <span class="tk-ty">ServerCommand</span> {
+  <span class="tk-kw">oneof</span> payload {
+    <span class="tk-ty">Welcome</span>               welcome       = <span class="tk-nu">1</span>;
+    <span class="tk-ty">RegistrationResult</span>    reg_result    = <span class="tk-nu">2</span>;
+    <span class="tk-ty">StartBuild</span>            start_build   = <span class="tk-nu">3</span>;
+    <span class="tk-ty">StopBuild</span>             stop_build    = <span class="tk-nu">4</span>;  <span class="tk-cm">// Cooperative stop (maps to stop())</span>
+    <span class="tk-ty">CancelBuild</span>           cancel_build  = <span class="tk-nu">5</span>;  <span class="tk-cm">// Immediate abort (maps to cancel())</span>
+    <span class="tk-ty">HeartbeatAck</span>          heartbeat_ack = <span class="tk-nu">6</span>;
+  }
+}
+
+<span class="tk-kw">message</span> <span class="tk-ty">StartBuild</span> {
+  <span class="tk-kw">string</span> build_id = <span class="tk-nu">1</span>;
+  <span class="tk-kw">string</span> generator_id = <span class="tk-nu">2</span>;
+  <span class="tk-kw">string</span> resource_label = <span class="tk-nu">3</span>;
+  <span class="tk-kw">string</span> reserved_payload_id = <span class="tk-nu">4</span>;
+  <span class="tk-ty">google.protobuf.Struct</span> parameters = <span class="tk-nu">5</span>;
+}
+
+<span class="tk-kw">message</span> <span class="tk-ty">StopBuild</span>   { <span class="tk-kw">string</span> build_id = <span class="tk-nu">1</span>; }
+<span class="tk-kw">message</span> <span class="tk-ty">CancelBuild</span> { <span class="tk-kw">string</span> build_id = <span class="tk-nu">1</span>; }
+
+<span class="tk-cm">// ───────────────────────── Streaming Upload ────────────────────────</span>
+
+<span class="tk-kw">message</span> <span class="tk-ty">UploadPayloadRequest</span> {
+  <span class="tk-kw">oneof</span> part {
+    <span class="tk-ty">UploadPayloadHeader</span> header = <span class="tk-nu">1</span>;
+    <span class="tk-kw">bytes</span> chunk = <span class="tk-nu">2</span>;
+  }
+}
+
+<span class="tk-kw">message</span> <span class="tk-ty">UploadPayloadHeader</span> {
+  <span class="tk-kw">string</span> session_id = <span class="tk-nu">1</span>;
+  <span class="tk-kw">string</span> build_id = <span class="tk-nu">2</span>;
+  <span class="tk-kw">string</span> payload_id = <span class="tk-nu">3</span>;
+  <span class="tk-kw">string</span> name = <span class="tk-nu">4</span>;
+  <span class="tk-kw">string</span> description = <span class="tk-nu">5</span>;
+  <span class="tk-kw">bool</span> is_directory_archive = <span class="tk-nu">6</span>;
+  <span class="tk-kw">string</span> archive_format = <span class="tk-nu">7</span>;
+  <span class="tk-kw">string</span> sha256_hex = <span class="tk-nu">8</span>;
+  <span class="tk-ty">google.protobuf.Struct</span> payload_data = <span class="tk-nu">9</span>;
+}
+
+<span class="tk-kw">message</span> <span class="tk-ty">UploadPayloadResponse</span> {
+  <span class="tk-kw">string</span> payload_id = <span class="tk-nu">1</span>;
+  <span class="tk-kw">uint64</span> bytes_written = <span class="tk-nu">2</span>;
+}</code></pre>
+        </figure>
+      </section>
+
+      <!-- 09. BUILD FLOW, STOP/CANCEL & FAILURES -->
+      <section id="build-and-lifecycle">
+        <h2><span class="sec-num">09</span>End-to-End Build Flow, Stop/Cancel &amp; Failures</h2>
+
+        <figure>
+          <div class="diagram-frame">
+            <svg viewBox="0 0 840 490" width="840" height="490" role="img" aria-labelledby="diag-seq-title">
+              <title id="diag-seq-title">Sequence diagram showing operator starting a remote generator, server reserving payload ID, provider streaming steps and uploading payload, and server completing the build</title>
+              <defs>
+                <marker id="seq-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--svg-line)" />
+                </marker>
+                <marker id="seq-arr-acc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)" />
+                </marker>
+                <marker id="seq-arr-sage" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--sage)" />
+                </marker>
+              </defs>
+
+              <rect x="20" y="16" width="136" height="42" rx="7" fill="var(--svg-panel-alt)" stroke="var(--svg-stroke)" />
+              <text x="88" y="42" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--svg-ink)">Operator (REPL/API)</text>
+
+              <rect x="206" y="16" width="168" height="42" rx="7" fill="var(--svg-panel-alt)" stroke="var(--slate)" />
+              <text x="290" y="35" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--svg-ink)">RemoteAgentGenerator</text>
+              <text x="290" y="50" text-anchor="middle" font-size="9.5" fill="var(--slate)">AgentGeneratorsService</text>
+
+              <rect x="432" y="16" width="166" height="42" rx="7" fill="var(--svg-panel-alt)" stroke="var(--sage)" />
+              <text x="515" y="35" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--svg-ink)">PayloadsService</text>
+              <text x="515" y="50" text-anchor="middle" font-size="9.5" fill="var(--sage)">SQL + Disk Repo</text>
+
+              <rect x="652" y="16" width="168" height="42" rx="7" fill="var(--svg-panel-alt)" stroke="var(--accent)" />
+              <text x="736" y="35" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--svg-ink)">Remote Provider VM</text>
+              <text x="736" y="50" text-anchor="middle" font-size="9.5" fill="var(--accent-text)">Go / Rust / MSVC / Py</text>
+
+              <line x1="88" y1="58" x2="88" y2="472" stroke="var(--svg-stroke)" stroke-dasharray="4 4" />
+              <line x1="290" y1="58" x2="290" y2="472" stroke="var(--svg-stroke)" stroke-dasharray="4 4" />
+              <line x1="515" y1="58" x2="515" y2="472" stroke="var(--svg-stroke)" stroke-dasharray="4 4" />
+              <line x1="736" y1="58" x2="736" y2="472" stroke="var(--svg-stroke)" stroke-dasharray="4 4" />
+
+              <line x1="88" y1="92" x2="284" y2="92" stroke="var(--svg-line)" stroke-width="1.5" marker-end="url(#seq-arr)" />
+              <text x="186" y="85" text-anchor="middle" font-size="10.5" fill="var(--svg-ink)">1. POST /agent-generators/{id}/start</text>
+
+              <line x1="290" y1="130" x2="509" y2="130" stroke="var(--sage)" stroke-width="1.5" marker-end="url(#seq-arr-sage)" />
+              <text x="402" y="123" text-anchor="middle" font-size="10.5" fill="var(--sage)">2. reserve_payload_id()</text>
+              <line x1="515" y1="154" x2="296" y2="154" stroke="var(--sage)" stroke-dasharray="4 2" stroke-width="1.2" marker-end="url(#seq-arr-sage)" />
+              <text x="402" y="148" text-anchor="middle" font-size="10" fill="var(--svg-muted)">reserved UUID</text>
+
+              <line x1="290" y1="194" x2="730" y2="194" stroke="var(--accent)" stroke-width="1.7" marker-end="url(#seq-arr-acc)" />
+              <text x="512" y="186" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--accent-text)">3. StartBuild(build_id, reserved_payload_id, parameters)</text>
+
+              <rect x="266" y="216" width="496" height="92" rx="8" fill="var(--svg-panel)" stroke="var(--svg-stroke)" />
+              <text x="278" y="233" font-size="9.5" font-weight="600" fill="var(--svg-muted)" letter-spacing="0.06em">LOOP · BUILD STEPS &amp; LOG TELEMETRY</text>
+              <line x1="736" y1="256" x2="296" y2="256" stroke="var(--svg-line)" stroke-width="1.4" marker-end="url(#seq-arr)" />
+              <text x="516" y="249" text-anchor="middle" font-size="10.5" fill="var(--svg-ink)">4a. BuildStepUpdate(step_name, STARTED / COMPLETED)</text>
+              <line x1="736" y1="288" x2="296" y2="288" stroke="var(--svg-line)" stroke-width="1.4" marker-end="url(#seq-arr)" />
+              <text x="516" y="281" text-anchor="middle" font-size="10.5" fill="var(--svg-ink)">4b. EventLogMessage(level, message, progress_percent)</text>
+
+              <line x1="736" y1="342" x2="521" y2="342" stroke="var(--accent)" stroke-width="1.8" marker-end="url(#seq-arr-acc)" />
+              <text x="628" y="334" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--accent-text)">5. UploadPayload(header + chunks)</text>
+              <rect x="448" y="352" width="134" height="32" rx="5" fill="var(--sage-soft)" stroke="var(--sage)" />
+              <text x="515" y="372" text-anchor="middle" font-size="10" font-weight="500" fill="var(--sage)">Spool → SHA256 → commit</text>
+              <line x1="515" y1="398" x2="730" y2="398" stroke="var(--sage)" stroke-dasharray="4 2" stroke-width="1.2" marker-end="url(#seq-arr-sage)" />
+              <text x="628" y="392" text-anchor="middle" font-size="10" fill="var(--svg-muted)">UploadPayloadResponse(payload_id)</text>
+
+              <line x1="736" y1="430" x2="296" y2="430" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#seq-arr-acc)" />
+              <text x="516" y="423" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--accent-text)">6. BuildFinished(build_id, success=true)</text>
+
+              <line x1="290" y1="458" x2="94" y2="458" stroke="var(--sage)" stroke-width="1.5" marker-end="url(#seq-arr-sage)" />
+              <text x="190" y="451" text-anchor="middle" font-size="10.5" fill="var(--sage)">7. PAYLOAD_CREATED &amp; state=COMPLETED</text>
+            </svg>
+          </div>
+          <figcaption><strong>Figure 5.</strong> End-to-end build sequence from operator start to committed payload. Binary bytes stream into a <code>SpooledTemporaryFile</code> via <code>GeneratorBridge.UploadPayload</code> before committing to <code>PayloadsService</code>.</figcaption>
+        </figure>
+
+        <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="edge-cases-caption">
+          <table>
+            <caption id="edge-cases-caption">Lifecycle &amp; failure semantics</caption>
+            <thead>
+              <tr>
+                <th>Scenario</th>
+                <th>Server Behavior</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>Operator calls <code>stop()</code></th>
+                <td>Server sends <code>StopBuild(build_id)</code> and awaits <code>StopBuildAck</code> (with timeout). If <code>accepted=false</code>, rolls back to <code>RUNNING</code> and raises <code>AgentGeneratorStopError</code>. If <code>accepted=true</code>, transitions to <code>STOPPED</code> as the provider winds down cleanly.</td>
+              </tr>
+              <tr>
+                <th>Operator calls <code>cancel()</code></th>
+                <td>Server sends <code>CancelBuild(build_id)</code> (non-refusable), immediately settles the local <code>RemoteAgentGenerator</code> to <code>CANCELLED</code>, releases the unused <code>payload_id</code> reservation, and ignores late updates/uploads for that <code>build_id</code>.</td>
+              </tr>
+              <tr>
+                <th>Provider disconnects mid-build</th>
+                <td>Active <code>RemoteAgentGenerator</code> transitions to <code>ERRORED</code> (emitting <code>AGENT_GENERATOR_RUNTIME_ERRORED</code>), discards any in-flight upload spool, and releases the reservation. Already-committed payloads stay intact.</td>
+              </tr>
+              <tr>
+                <th>Mode B provider disconnects while idle</th>
+                <td><strong>Smart auto-remove:</strong> if 0 builds ever ran, remove from <code>AgentGeneratorsService</code> (<code>AGENT_GENERATOR_REMOVED</code>) and drop its hidden template. If ≥1 build ran, keep the generator marked offline so its <code>event_log</code> and step history remain readable; rebind/replace if the same <code>label</code> reconnects.</td>
+              </tr>
+              <tr>
+                <th>Invalid <code>agent_type</code> or <code>supported_capabilities</code></th>
+                <td>Validated immediately on <code>RegisterTemplate</code> / <code>RegisterGenerator</code> against <code>AgentHandlersService</code>. Unknown handler or unknown capability name fails fast with <code>RegistrationResult(ok=false, error=...)</code>.</td>
+              </tr>
+              <tr>
+                <th>Unowned <code>build_id</code> / <code>payload_id</code> on upload</th>
+                <td>Rejected at <code>UploadPayloadHeader</code> with gRPC <code>PERMISSION_DENIED</code> before reading binary chunks.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 10. PROVIDER DX & API -->
+      <section id="provider-dx">
+        <h2><span class="sec-num">10</span>Operator API &amp; Third-Party Provider DX</h2>
+
+        <h3>Read-Only Operator Visibility: <code>GET /api/remote-providers</code></h3>
+        <p>
+          Adds a lightweight read-only endpoint (gated by a new
+          <code>UserPermissions.READ_ALL_REMOTE_PROVIDERS</code> permission) returning all currently
+          connected Remote Providers:
+        </p>
+        <ul>
+          <li><code>session_id</code>, <code>provider_name</code>, <code>protocol_version</code>, <code>remote_address</code></li>
+          <li><code>datetime_connected</code>, <code>datetime_last_heartbeat</code></li>
+          <li><code>registered_templates</code> (references to Mode A templates) and <code>registered_generators</code> (references to Mode B direct generators)</li>
+        </ul>
+
+        <h3>Minimal Go Remote Provider (Mode B, Selective Core Opt-In)</h3>
+        <figure class="code-figure">
+          <div class="code-header">
+            <figcaption class="code-caption" id="go-dx-cap">Standalone Go provider targeting consortium_core with a 4-command subset (zero server Python)</figcaption>
+            <button type="button" class="copy-btn" data-copy-target="go-dx">Copy</button>
+          </div>
+          <pre id="go-dx" role="region" aria-labelledby="go-dx-cap" tabindex="0"><code>stream, _ := controlClient.<span class="tk-fn">Connect</span>(ctx)
+
+<span class="tk-cm">// 1. Hello + Direct Generator registration opting into 4 commands of consortium_core</span>
+_ = stream.<span class="tk-fn">Send</span>(&amp;<span class="tk-ty">pb.ProviderEvent</span>{Payload: &amp;<span class="tk-ty">pb.ProviderEvent_Hello</span>{
+    Hello: &amp;<span class="tk-ty">pb.ProviderHello</span>{ProviderName: <span class="tk-st">"win11-msvc-box"</span>, ProtocolVersion: <span class="tk-st">"1.0"</span>},
+}})
+_ = stream.<span class="tk-fn">Send</span>(&amp;<span class="tk-ty">pb.ProviderEvent</span>{Payload: &amp;<span class="tk-ty">pb.ProviderEvent_RegisterGenerator</span>{
+    RegisterGenerator: &amp;<span class="tk-ty">pb.RegisterGenerator</span>{
+        RequestId: <span class="tk-st">"reg-1"</span>,
+        Label:     <span class="tk-st">"acme.minimal_c_msvc"</span>,
+        Name:      <span class="tk-st">"Minimal C Implant (MSVC x64)"</span>,
+        AgentType: <span class="tk-st">"consortium_core"</span>,
+        SupportedCapabilities:   []<span class="tk-kw">string</span>{<span class="tk-st">"shell"</span>, <span class="tk-st">"upload"</span>, <span class="tk-st">"download"</span>, <span class="tk-st">"sleep"</span>},
+        CompatibleListenerTypes: []<span class="tk-kw">string</span>{<span class="tk-st">"http_consortium"</span>},
+        BuildSteps: []*<span class="tk-ty">pb.BuildStepSpec</span>{
+            {Name: <span class="tk-st">"Compile"</span>, Description: <span class="tk-st">"Compile C implant with cl.exe"</span>},
+            {Name: <span class="tk-st">"Upload"</span>,  Description: <span class="tk-st">"Stream binary back to Consortium"</span>},
+        },
+    },
+}})
+
+<span class="tk-cm">// 2. Dispatch StartBuild / StopBuild / CancelBuild</span>
+<span class="tk-kw">for</span> {
+    cmd, err := stream.<span class="tk-fn">Recv</span>()
+    <span class="tk-kw">if</span> err != <span class="tk-kw">nil</span> { <span class="tk-kw">break</span> }
+    <span class="tk-kw">switch</span> c := cmd.Payload.(<span class="tk-kw">type</span>) {
+    <span class="tk-kw">case</span> *<span class="tk-ty">pb.ServerCommand_StartBuild</span>:
+        <span class="tk-kw">go</span> <span class="tk-fn">runBuild</span>(stream, bridgeClient, sessionID, c.StartBuild)
+    <span class="tk-kw">case</span> *<span class="tk-ty">pb.ServerCommand_StopBuild</span>:
+        <span class="tk-fn">requestGracefulStop</span>(stream, c.StopBuild.BuildId)
+    <span class="tk-kw">case</span> *<span class="tk-ty">pb.ServerCommand_CancelBuild</span>:
+        <span class="tk-fn">killBuildProcess</span>(c.CancelBuild.BuildId)
+    }
+}</code></pre>
+        </figure>
+      </section>
+
+      <!-- 11. ROADMAP & DEFERRED -->
+      <section id="roadmap">
+        <h2><span class="sec-num">11</span>Staged Implementation Plan &amp; Deferred Work</h2>
+        <ol>
+          <li><strong>Stage 1 · Decouple <code>AgentHandler</code> &amp; String C2 Types:</strong> Retire <code>BaseListenerType</code>/<code>BaseAgentType</code>, add <code>BaseAgentHandler</code> + <code>handlers/consortium/core</code>, add <code>supported_capabilities</code> narrowing and payload <code>agent_type</code> persistence, migrate <code>eula_python</code>, <code>eula_golang</code>, <code>http</code>, API models, REPL, Harness, and tests. <em>Gate: both Eula agents pass end-to-end.</em></li>
+          <li><strong>Stage 2a · Authless gRPC Remote Generators:</strong> Verify <code>grpcio</code>/<code>protobuf</code> on Python 3.14; add <code>proto/</code> + stubs, <code>GrpcConfigModel</code> (with placeholder auth fields), <code>RemoteProvidersService</code>, <code>RemoteAgentTemplate</code>/<code>RemoteAgentGenerator</code> (Mode A + hidden-template Mode B with smart auto-remove), <code>StopBuild</code>/<code>CancelBuild</code>, spooled <code>UploadPayload</code>, <code>GET /api/remote-providers</code>, and end-to-end integration tests with a real external provider process.</li>
+          <li><strong>Stage 2b · Transport &amp; Auth Hardening:</strong> Wire gRPC server TLS, mTLS client cert verification (<code>auth.mode="mtls"</code>), and bearer token interceptor (<code>auth.mode="token"</code>), plus non-loopback safety checks.</li>
+        </ol>
+
+        <section class="disclosure-group" aria-label="Deferred future work">
+          <details>
+            <summary>Deferred Future Work (Explicitly Out of Scope Here)</summary>
+            <div class="details-body">
+              <ul>
+                <li><strong>Shared core handler:</strong> The <code>consortium_core</code> handler, its capability sets and <code>supported_capabilities</code>.</li>
+                <li><strong>Multi-entry <code>manifest.json</code> bundles (Option A packaging):</strong> Allowing one installed extension directory to contribute both an <code>agent-handler</code> and local <code>agent</code> generators under one <code>pyproject.toml</code>.</li>
+                <li><strong>Remote gRPC Listeners (Phase 2):</strong> Extending <code>ProviderControl</code> + adding <code>ListenerBridge</code> wrapping <code>ConnectedAgentsService</code> with reconnect grace windows.</li>
+                <li><strong>Remote Declarative <code>AgentHandler</code>s:</strong> Optional registration of pass-through capability schemas over gRPC for simple custom commands beyond <code>consortium_core</code>.</li>
+              </ul>
+            </div>
+          </details>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <footer class="site-footer">
+    <span>Consortium Final Architecture RFC · Decoupled Agent Handlers &amp; Remote gRPC Generators</span>
+    <span>Worktree: <code>.worktrees/remote-grpc-generators</code> · Markdown spec: <code>design/remote-grpc-generators.md</code></span>
+  </footer>
+
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const toggleBtn = document.getElementById("theme-toggle");
+      const toggleLabel = document.getElementById("theme-label");
+
+      const applyTheme = (theme) => {
+        if (theme === "dark") {
+          root.setAttribute("data-theme", "dark");
+          toggleBtn.setAttribute("aria-pressed", "true");
+          toggleLabel.textContent = "Light mode";
+        } else {
+          root.removeAttribute("data-theme");
+          toggleBtn.setAttribute("aria-pressed", "false");
+          toggleLabel.textContent = "Dark mode";
+        }
+      };
+
+      if (localStorage.getItem("consortium-rfc-theme") === "dark") {
+        applyTheme("dark");
+      }
+
+      toggleBtn.addEventListener("click", () => {
+        const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+        localStorage.setItem("consortium-rfc-theme", next);
+        applyTheme(next);
+      });
+
+      for (const btn of document.querySelectorAll(".copy-btn[data-copy-target]")) {
+        btn.addEventListener("click", async () => {
+          const codeEl = document.getElementById(btn.getAttribute("data-copy-target"));
+          if (!codeEl) return;
+          try {
+            await navigator.clipboard.writeText(codeEl.textContent);
+            const prev = btn.textContent;
+            btn.textContent = "Copied";
+            setTimeout(() => { btn.textContent = prev; }, 1600);
+          } catch {
+            btn.textContent = "Unavailable";
+          }
+        });
+      }
+
+      const tocLinks = Array.from(document.querySelectorAll(".toc-list a"));
+      const sections = tocLinks
+        .map((link) => document.querySelector(link.getAttribute("href")))
+        .filter(Boolean);
+
+      if ("IntersectionObserver" in window && sections.length > 0) {
+        const setCurrent = (id) => {
+          for (const link of tocLinks) {
+            if (link.getAttribute("href") === `#${id}`) {
+              link.setAttribute("aria-current", "location");
+            } else {
+              link.removeAttribute("aria-current");
+            }
+          }
+        };
+
+        const observer = new IntersectionObserver(
+          (entries) => {
+            const visible = entries
+              .filter((e) => e.isIntersecting)
+              .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+            if (visible.length > 0) setCurrent(visible[0].target.id);
+          },
+          { rootMargin: "-15% 0px -70% 0px", threshold: 0 }
+        );
+
+        for (const section of sections) observer.observe(section);
+        setCurrent(sections[0].id);
+      }
+    })();
+  </script>
+</body>
+</html>
