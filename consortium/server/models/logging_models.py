@@ -26,6 +26,9 @@ class LoggingConfigModel(BaseModel):
     # session ids) are logged in the clear instead of masked. Passwords and password
     # hashes are never logged either way. Intended for local debugging only.
     log_secrets: bool = False
+    # When true, tracebacks in the logs show the values of the variables on each line,
+    # which can include passwords. Intended for local debugging only.
+    log_traceback_variables: bool = False
 
 
 # Provide a custom logger type to color mapping. So that we can specially highlight log

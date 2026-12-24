@@ -175,7 +175,9 @@ class CLIContext:
             return
         from loguru import logger
 
-        logger.add(sys.stderr, level="DEBUG")
+        # Loguru turns `diagnose` on by default, which prints the values of variables in
+        # tracebacks, such as the password of an account being created.
+        logger.add(sys.stderr, level="DEBUG", diagnose=False)
 
     def _close_logging(self) -> None:
         if self._logging_configured:

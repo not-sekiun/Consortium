@@ -67,6 +67,7 @@ def test_missing_ok_uses_defaults(path):
             "retention": 1,
             "colorize": True,
             "log_secrets": False,
+            "log_traceback_variables": False,
         },
     }
 
@@ -91,6 +92,7 @@ logging:
   retention: 3
   colorize: false
   log_secrets: true
+  log_traceback_variables: true
 """,
         encoding="utf-8",
     )
@@ -113,6 +115,7 @@ logging:
         "retention": 3,
         "colorize": False,
         "log_secrets": True,
+        "log_traceback_variables": True,
     }
 
 

@@ -381,6 +381,25 @@ logger.error("after-command-marker")
         assert result.stderr == ""
 
 
+def test_verbose_tracebacks_do_not_show_variables(server_data_directory, capsys):
+    from loguru import logger
+
+    def create_account(password):
+        raise OSError("connection refused")
+
+    password = "hunter2"
+    with CLIContext(verbose=True) as context:
+        context.get_server_services()
+        try:
+            create_account(password)
+        except OSError:
+            logger.exception("Failed to create the account")
+
+    stderr = capsys.readouterr().err
+    assert "create_account(password)" in stderr
+    assert "hunter2" not in stderr
+
+
 @pytest.mark.parametrize("ok", [False, True])
 def test_json_envelope(ok, capsys):
     result = {"text": "[red]plain[/red]", "values": [1, 2]}
