@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import pathlib
+import signal
 import sys
 from typing import Any
 
@@ -66,19 +67,27 @@ def sync_extension_dependencies(arguments: argparse.Namespace) -> None:
     )
 
 
-async def _start_server(arguments: argparse.Namespace) -> None:
-    # The reloader re-runs the entry point script, so it needs the project root.
-    consortium_root = pathlib.Path(__file__).parents[2]
+# Makes the signals that `kill`, systemd and Docker (SIGTERM) and Ctrl+Break and closing the
+# console on Windows (SIGBREAK) send stop the server as Ctrl+C does. By default they end
+# the process at once, before the server has shut down. One that is repeated is ignored: a
+# second Ctrl+C is what gives up on the shutdown.
+def _stop_on_termination_signals() -> None:
+    loop, task = asyncio.get_running_loop(), asyncio.current_task()
 
-    # First thing we check is if reloading is enabled. If the reload flag is set, we
-    # essentially just run the entire server again (through the entry point script)
-    # with all the same arguments as before just without the reload flag (otherwise
-    # this exact same behaviour would be called again recursively). The server this
-    # time is run in a subprocess that is terminated and started whenever file changes
-    # are detected.
-    if arguments.reload:
-        server_reloader.main(consortium_root=consortium_root)
-        return
+    def stop() -> None:
+        if not task.cancelling():
+            task.cancel()
+
+    for name in ("SIGTERM", "SIGBREAK"):
+        if hasattr(signal, name):
+            signal.signal(
+                getattr(signal, name),
+                lambda signal_number, frame: loop.call_soon_threadsafe(stop),
+            )
+
+
+async def _start_server(arguments: argparse.Namespace) -> None:
+    _stop_on_termination_signals()
 
     # The default config path comes from the paths_service module's plain values, not
     # from a `PathsService` instance: constructing the service logs, and logging is not
@@ -126,7 +135,15 @@ async def _start_server(arguments: argparse.Namespace) -> None:
 
 
 def main(arguments: argparse.Namespace) -> None:
+    # With the reload flag, the entire server is run again (through the entry point
+    # script) with all the same arguments except that flag, in a subprocess that is
+    # stopped and started whenever a file changes. Not inside `asyncio.run`, which would
+    # keep the first Ctrl+C from the reloader.
+    if arguments.reload:
+        # The reloader re-runs the entry point script, so it needs the project root.
+        server_reloader.main(consortium_root=pathlib.Path(__file__).parents[2])
+        return
     try:
         asyncio.run(_start_server(arguments=arguments))
-    except KeyboardInterrupt:
+    except KeyboardInterrupt, asyncio.CancelledError:
         pass

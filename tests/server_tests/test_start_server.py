@@ -1,6 +1,10 @@
 import argparse
 import asyncio
 import io
+import os
+import signal
+import subprocess
+import sys
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -47,6 +51,45 @@ def test_start_server_hands_each_section_to_the_services(monkeypatch, capsys):
     )
     server_factory.assert_called_once_with(services=builder.return_value)
     server.start_server.assert_awaited_once_with()
+
+
+# What `kill` and `docker stop` send. On Windows, Ctrl+Break is the closest: a process can
+# only be sent that or be ended.
+def test_a_termination_signal_shuts_the_server_down(tmp_path):
+    config = tmp_path / "server.yaml"
+    config.write_text("server: {}", encoding="utf-8")
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import sys\n"
+            "from consortium.cli import main\n"
+            "from consortium.server import start_server\n"
+            "start_server.sync_extension_dependencies = lambda arguments: None\n"
+            "sys.exit(main.main(sys.argv[1:]))",
+            *["server", "-s", str(config), "--host", "127.0.0.1", "--port", "0"],
+            *["-db", "--disable-extensions", "all", "--log-level", "debug"],
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+    )
+    try:
+        output = ""
+        for line in process.stdout:
+            output += line
+            if "Loaded framework extensions" in line:
+                process.send_signal(
+                    signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGTERM
+                )
+        process.wait(timeout=30)
+    finally:
+        process.kill()
+
+    assert "Server shutdown complete" in output, output
+    assert process.returncode == 0
 
 
 def test_start_server_reports_a_config_that_cannot_be_loaded(monkeypatch, capsys):

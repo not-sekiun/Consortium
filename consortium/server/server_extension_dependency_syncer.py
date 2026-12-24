@@ -506,16 +506,10 @@ async def _check_environment(sync_command: list[str]) -> tuple[bool, str]:
 def _restart_command(consortium_root_path: pathlib.Path) -> list[str]:
     # Run the entry point script by its absolute path with the original arguments, so
     # the restarted server keeps the flags it was started with and resolves relative
-    # paths against the same working directory. --no-sync stops `uv run` from syncing
-    # the root project again; the environment was just synced.
-    uv_path = shutil.which("uv") or "uv"
+    # paths against the same working directory. Not through `uv run`, which on Windows
+    # ends on Ctrl+Break and takes the server with it before it has shut down.
     return [
-        uv_path,
-        "run",
-        "--no-sync",
-        "--project",
-        str(consortium_root_path),
-        "python",
+        sys.executable,
         str(consortium_root_path / "consortium.py"),
         *sys.argv[1:],
     ]
@@ -525,27 +519,25 @@ async def _restart_into_server() -> NoReturn:
     _console.print("[bold]Dependencies changed, restarting server...[/]\n")
     sys.stdout.flush()
     sys.stderr.flush()
+    command = _restart_command(_consortium_root_path())
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *_restart_command(_consortium_root_path())
-        )
+        if os.name != "nt":
+            # Takes the place of this process, so that a signal sent to it, as `kill` and
+            # `docker stop` do, reaches the server. Windows has no equivalent.
+            os.execv(command[0], command)
+        proc = await asyncio.create_subprocess_exec(*command)
     except OSError as exc:
         error_text = Text("Failed to launch server process:", style="bold red")
         error_text.append(f"\n {exc}")
         _console.print(error_text)
         sys.exit(1)
-    # Ignore SIGINT ourselves for the duration of the wait. The server is in the
-    # same foreground process group and receives the same Ctrl-C directly, so it
-    # already handles its own shutdown - we don't need to react to the signal at
-    # all. (An earlier version of this tried to catch KeyboardInterrupt/CancelledError
-    # around the wait and retry, but with asyncio that exception doesn't reliably
-    # land inside this specific try/except; ignoring the signal outright avoids
-    # depending on exactly where the interrupt would otherwise surface.)
-    previous_handler = signal.signal(signal.SIGINT, signal.SIG_IGN)
-    try:
-        returncode = await proc.wait()
-    finally:
-        signal.signal(signal.SIGINT, previous_handler)
+    # Ctrl+C and Ctrl+Break reach the server too, because it is attached to the same console,
+    # and it shuts down by itself. This process ignores them, to wait for that. (An earlier
+    # version caught KeyboardInterrupt/CancelledError around the wait and retried, but with
+    # asyncio that exception does not reliably surface here.)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGBREAK, signal.SIG_IGN)
+    returncode = await proc.wait()
     sys.exit(returncode)  # forward the server's exit code as our own
 
 
