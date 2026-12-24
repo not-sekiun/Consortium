@@ -16,7 +16,7 @@ that. The mode then decides whether a call runs, waits for your approval, or is 
 |---------|-------------|
 | `mode`  | `allow_all`, `ask_risky` or `ask_all`. `--permission-mode` overrides it, and `/permissions` changes it while the harness runs. |
 | `rules` | The tool checks the call first. If it forbids the call, rules cannot change that. Otherwise the first matching rule sets the risk. With no match, the tool's classification stands. |
-| `audit_log` | The folder for the [audit log](audit-log.md), relative to the config file's folder unless absolute. Defaults to `logs`; `null` turns the log off. |
+| `audit_log` | The folder for the [audit log](audit-log.md), relative to the project root unless absolute. Defaults to `data/harness/logs`; `null` turns the log off. |
 | `max_tool_calls_per_turn` | End a turn that makes more tool calls than this, so a model stuck in a loop stops by itself. Refused and rejected calls count too. Defaults to 50. |
 
 ## Permission rules

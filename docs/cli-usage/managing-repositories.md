@@ -9,7 +9,7 @@ tracked in Git), while repository metadata is stored in the server's SQL databas
 uv run consortium.py repo                      # interactive browser
 uv run consortium.py repo browse assets        # browser opened on one repository
 uv run consortium.py repo list assets --json   # direct command
-uv run consortium.py repo list -s server.json  # explicit server configuration
+uv run consortium.py repo list -s server.yaml  # explicit server configuration
 ```
 
 Pass an optional repository name (`assets`, `artifacts` or `payloads`) to `repo browse` to

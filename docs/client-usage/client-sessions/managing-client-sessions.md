@@ -40,16 +40,16 @@ session connect --help   # show the arguments and examples for one sub-command
 connection details:
 
 ```text
-session connect                                      # connect using the default client_config.json
+session connect                                      # connect using the default client_config.yaml
 session connect -u operator                          # override the username from the default configuration file
-session connect -c path/to/client_config.json        # connect using a custom configuration file
+session connect -c path/to/client_config.yaml        # connect using a custom configuration file
 session connect -u admin -p admin -rh 127.0.0.1 -rp 9999  # connect directly, without reading a configuration file
 session connect -u admin -p admin -rh 10.0.0.5 -rp 9999 --tls --tls-ca-file server.pem  # connect to a server that uses TLS
 ```
 
 When only some connection flags (`-u`, `-p`, `-rh`, `-rp`) are supplied, the default
-`data/client/client_config.json` fills in the missing details. Supplied flags override
-the matching fields from the file. When all four flags are supplied, the default file
+`data/client/client_config.yaml` fills in the missing details. Supplied flags override
+the matching `connection` settings from the file. When all four flags are supplied, the default file
 is not read, so a manual connection works even if that file is missing or invalid.
 
 `--tls` enables TLS. `--tls-ca-file` selects the certificates to trust and requires

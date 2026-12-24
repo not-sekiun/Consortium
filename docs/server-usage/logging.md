@@ -1,26 +1,28 @@
 # Logging
 
-The server reads `data/server/logging_config.json`. The shipped file enables console
-and file logging. It omits `log_secrets`, so the server masks session identifiers.
+The server, client and harness each have a `logging` section in their own configuration
+file. The server's is in `data/server/server_config.yaml`:
 
-```json title="logging_config.json"
-{
-    "level": "INFO",
-    "log_file": "data/server/logs/{time}.log",
-    "rotation": null,
-    "retention": 1,
-    "colorize": true
-}
+```yaml title="data/server/server_config.yaml"
+logging:
+  level: INFO
+  log_file: "data/server/logs/{time}.log"
+  rotation: null
+  retention: 1
+  colorize: true
+  log_secrets: false
 ```
 
-The client reads `data/client/logging_config.json`. Its shipped file uses
-`data/client/logs/{time}.log`. Both files use the defaults below for omitted fields.
-Only the server accepts `log_secrets` as a logging setting.
+| Component | File | Ships with `log_file` | Differences |
+|-----------|------|-----------------------|-------------|
+| Server | `data/server/server_config.yaml` | `data/server/logs/{time}.log` | The only one with `log_secrets` |
+| [Client](../client-usage/client-usage-overview.md) | `data/client/client_config.yaml` | `data/client/logs/{time}.log` | |
+| [Harness](../harness-usage/configuration.md#logging-section-optional) | `data/harness/harness_config.yaml` | `data/harness/logs/{time}.log` | Logs to the file only, so it has no `colorize` |
 
-| Field         | Description                                                                                                                                                          | If omitted |
+| Setting       | Description                                                                                                                                                          | If omitted |
 |---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------|
 | `level`       | The minimum logging level for messages to be logged. One of: `TRACE`, `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`, or `SUCCESS`.                                 | `"INFO"`                        |
-| `log_file`    | Path relative to the project root or an absolute path. Supports placeholders such as `{time}`. Use `null` for console-only logging. | `null` |
+| `log_file`    | Path relative to the project root or an absolute path. Supports placeholders such as `{time}`. Use `null` to write no file. | `null` |
 | `rotation`    | The condition for rotating log files. A file size (e.g. `"10 MB"`), a time period (e.g. `"1 day"`), a specific time (e.g. `"00:00"`), or `null` to disable rotation. | `null`                          |
 | `retention`   | The number of log files to retain before deletion, or a time period (e.g. `"1 week"`). An integer or string, or `null` to keep all logs indefinitely.                | `1`                             |
 | `colorize`    | Whether to enable colorized output in the terminal/console. `true` to enable colored log messages in stdout, or `false` to disable.                                  | `true`                          |
@@ -50,12 +52,23 @@ The server and client protect credentials in their logs.
   failed write or `422` validation error response cannot echo or leak the password it
   carried.
 
-To load a logging configuration file from a different location, use the `-l/--logging-config`
-flag when starting the server. Passing `--debug` at startup overrides `level` and raises it
-to `DEBUG` for that run.
+## Command line flags
+
+`consortium server`, `consortium client` and `consortium harness` take the same flags to
+override the section for one run:
+
+| Flag | Setting | Description |
+|------|---------|-------------|
+| `--log-level <level>` | `level` | Lowest severity to log. |
+| `-d`, `--debug` | `level` | Same as `--log-level DEBUG`. |
+| `--log-file <path>` | `log_file` | File to log to, relative to the current working directory. `none` turns file logging off. |
+| `--log-rotation <when>` | `rotation` | When to start a new file, or `none`. |
+| `--log-retention <keep>` | `retention` | How many old files to keep, or for how long, or `none`. |
+| `--log-colorize`, `--no-log-colorize` | `colorize` | Color the terminal output. Server and client only. |
+| `--log-secrets`, `--no-log-secrets` | `log_secrets` | Log session identifiers unmasked. Server only. |
 
 ```shell
-uv run consortium.py server -l path/to/custom_logging_config.json
+uv run consortium.py server --debug --log-file none
 ```
 
 ??? note "More on logging configuration"

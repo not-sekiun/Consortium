@@ -11,7 +11,7 @@ uv run consortium.py account list --json       # direct command
 ## Which database is used
 
 `account` finds the database the same way `consortium server` does: from
-`data/server/server_config.json`, or the file passed with `-s`/`--server-config`, with
+`data/server/server_config.yaml`, or the file passed with `-s`/`--server-config`, with
 `CONSORTIUM_DATABASE_URL` taking precedence over both. See
 [Server Configuration](../server-usage/server-configuration.md).
 

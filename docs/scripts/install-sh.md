@@ -9,7 +9,7 @@ when run outside an existing checkout, and then offers to install dependencies w
 
 Local installs use the shipped SQLite database (`data/server/consortium.db`) by default.
 Pass `--with-postgres` to also install PostgreSQL, create the `consortium` role and
-database, and configure `data/server/server_config.json` to use PostgreSQL.
+database, and configure `data/server/server_config.yaml` to use PostgreSQL.
 
 The script only ever adds tools. It does not upgrade, reconfigure, or remove anything that
 is already installed.
@@ -67,7 +67,7 @@ as root altogether.
 |----------------------|-----------------------------------------------------------------------------------------------------------|
 | `-y`, `--yes`        | Answer yes to every prompt, for an unattended run. Also installs Homebrew in its `NONINTERACTIVE` mode.   |
 | `-c`, `--check-only` | Report what is found and what is missing, then exit without installing or cloning anything.               |
-| `--with-postgres`    | Also install PostgreSQL, create the `consortium` role/database, and configure `data/server/server_config.json` to use it. |
+| `--with-postgres`    | Also install PostgreSQL, create the `consortium` role/database, and configure `data/server/server_config.yaml` to use it. |
 | `--skip-docker`      | Skip checking and installing Docker (only needed for agent generators that compile payloads in containers). |
 | `--skip-sync`        | Do not offer to run `uv sync --all-packages` once the prerequisites and repository are in place.          |
 | `--dir <path>`       | Directory to clone Consortium into when run outside a checkout (default: `./Consortium`).                 |
@@ -196,12 +196,12 @@ Once prerequisites are ready:
    the repository root to install the framework and bundled extension dependencies.
 3. If `--with-postgres` was passed and PostgreSQL is running, the script offers to create
    the `consortium` role (password `consortium`) and `consortium` database, and updates
-   `database` in `data/server/server_config.json` to
+   `server.database.url` in `data/server/server_config.yaml` to
    `postgresql+asyncpg://consortium:consortium@127.0.0.1:5432/consortium`.
 4. With the environment synced and database ready (SQLite by default, or PostgreSQL when
    `--with-postgres` succeeded), the script offers to create an administrator account
    `admin` with the `ADMIN` role and a generated password, and saves those credentials in
-   `data/client/client_config.json` so `uv run consortium.py client` logs in without
+   `data/client/client_config.yaml` so `uv run consortium.py client` logs in without
    further setup. If the account already exists, nothing is changed.
 
 ## Exit codes

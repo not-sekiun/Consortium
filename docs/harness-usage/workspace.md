@@ -7,7 +7,7 @@ enables file tools and a shell. Without it the agent has neither.
 
 | Field | Description |
 |-------|-------------|
-| `root` | The folder the file tools are kept to, relative to the config file's folder unless absolute. Created if missing. The shipped config uses the project's `workspace/` folder. |
+| `root` | The folder the file tools are kept to, relative to the project root unless absolute. Created if missing. The shipped config uses the project's `workspace/` folder. |
 | `command_timeout_seconds` | Time limit for foreground commands in seconds. Defaults to 120. Background jobs have no time limit. |
 
 | Tool | Description | Risk |

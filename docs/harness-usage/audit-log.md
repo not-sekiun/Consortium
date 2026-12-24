@@ -1,7 +1,7 @@
 # Audit Log
 
 Each decision is written as one JSON line to `audit-<date>.jsonl` in the [`permissions.audit_log`](permissions.md#permissions-section-optional)
-folder (`data/harness/logs/` with the shipped config). Each line has the time (UTC), a
+folder (`data/harness/logs/` by default). Each line has the time (UTC), a
 session ID shared by one harness run, and the call's ID, tool, arguments, risk and
 reason. There are two kinds of line:
 
