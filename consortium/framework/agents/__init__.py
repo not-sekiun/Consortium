@@ -30,6 +30,7 @@ from consortium.framework.agents.base_agent_generator import (
     BaseAgentGenerator,
     BaseAgentGeneratorBuildStep,
 )
+from consortium.framework.agents.base_agent_handler import BaseAgentHandler
 from consortium.framework.agents.base_agent_template import BaseAgentTemplate
 from consortium.framework.agents.base_agent_type import BaseAgentType
 from consortium.framework.agents.opsec import OpSec
@@ -43,6 +44,7 @@ from consortium.framework.signal_exceptions.agent_capabilties_signal_exception i
 __all__ = [
     "BaseAgentGenerator",
     "BaseAgentGeneratorBuildStep",
+    "BaseAgentHandler",
     "BaseAgentTemplate",
     "BaseAgentType",
     "SupportedOS",

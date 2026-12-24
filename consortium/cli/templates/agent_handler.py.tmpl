@@ -1,0 +1,34 @@
+from consortium.framework.agents import BaseAgentCapability, BaseAgentHandler
+from consortium.framework.options import SingleValueOption
+
+
+# A single command agents of this type can execute. Subclass BaseAgentCapability
+# to declare the options and metadata for each capability.
+class ShellCapability(BaseAgentCapability):
+    name = "shell"
+    description = "Execute a shell command on the agent."
+    authors = %%AUTHORS%%
+    options = {
+        SingleValueOption(
+            name="command",
+            description="Shell command to execute.",
+            required=True,
+            value_type=str,
+        ),
+    }
+
+
+class AgentHandler(BaseAgentHandler):
+    label = %%LABEL%%
+    name = %%NAME%%
+    description = %%DESCRIPTION%%
+    version = %%VERSION%%
+    compatible_framework_version = %%COMPAT%%
+    authors = %%AUTHORS%%
+
+    # The name agents of this type register with. An agent template uses this handler by
+    # naming the same agent_type and listing this label in its extension_dependencies.
+    agent_type = %%TYPE_NAME%%
+    capabilities = {
+        ShellCapability,
+    }

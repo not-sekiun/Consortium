@@ -48,7 +48,7 @@ flags that accept it.
 | `--whitelist <host>`     | `server.remote_host_whitelist` | Remote host allowed to connect; repeat for each host.                                          |
 | `--blacklist <host>`     | `server.remote_host_blacklist` | Remote host refused a connection; repeat for each host.                                        |
 | `--server-header <val>`  | `server.server_header`         | Value of the `Server` HTTP response header.                                                    |
-| `--disable-extensions <type>` | `server.disabled_extension_types` | Extension type not to load (`plugin`, `event-hook`, `listener`, `agent` or `all`); repeat for each type. |
+| `--disable-extensions <type>` | `server.disabled_extension_types` | Extension type not to load (`plugin`, `event-hook`, `listener`, `agent`, `agent-handler` or `all`); repeat for each type. |
 | `--ssl-keyfile <path>`   | `server.ssl.keyfile`           | TLS private key file, or `none`.                                                               |
 | `--ssl-certfile <path>`  | `server.ssl.certfile`          | TLS certificate file, or `none`.                                                               |
 | `--session-lifetime-hours <hours>` | `server.sessions.lifetime_hours` | End a session this many hours after its login.                                     |

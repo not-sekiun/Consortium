@@ -2,7 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
-ExtensionType = Literal["plugin", "event-hook", "listener", "agent"]
+ExtensionType = Literal["plugin", "event-hook", "listener", "agent", "agent-handler"]
 
 
 class ExtensionManifestModel(BaseModel):

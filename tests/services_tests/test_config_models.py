@@ -61,8 +61,11 @@ def test_tls_config_paths_reject_missing_files_and_directories(
     [
         ([], set()),
         (["plugin", "event-hook"], {"plugin", "event-hook"}),
-        ("all", {"plugin", "event-hook", "listener", "agent"}),
-        (["plugin", "all"], {"plugin", "event-hook", "listener", "agent"}),
+        ("all", {"plugin", "event-hook", "listener", "agent", "agent-handler"}),
+        (
+            ["plugin", "all"],
+            {"plugin", "event-hook", "listener", "agent", "agent-handler"},
+        ),
     ],
 )
 def test_extension_types_can_be_disabled_by_name_or_all_at_once(

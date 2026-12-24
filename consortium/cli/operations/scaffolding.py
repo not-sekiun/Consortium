@@ -30,12 +30,14 @@ TYPE_FILES = {
     "event-hook": ["event_hook.py"],
     "listener": ["listener_template.py", "listener.py"],
     "agent": ["agent_template.py", "agent_type.py", "agent_generator.py"],
+    "agent-handler": ["agent_handler.py"],
 }
 ENTRY_POINTS = {
     "plugin": "plugin:Plugin",
     "event-hook": "event_hook:EventHook",
     "listener": "listener_template:ListenerTemplate",
     "agent": "agent_template:AgentTemplate",
+    "agent-handler": "agent_handler:AgentHandler",
 }
 
 
