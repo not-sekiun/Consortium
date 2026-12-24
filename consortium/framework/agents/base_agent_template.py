@@ -23,6 +23,7 @@ from consortium.framework.framework_exceptions.agent_templates_framework_excepti
     AgentTemplateOptionValueValidationError,
     AgentTemplateValidatingFunctionError,
     DuplicateAgentTemplateOptionNameError,
+    EmptyTemplateAgentTypeNameError,
     MissingRequiredAgentTemplateOptionError,
 )
 from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
@@ -106,6 +107,9 @@ class BaseAgentTemplate(ExtensionServicesMixin, ExtensionMetadata):
         cls.compatible_listener_types = cls.compatible_listener_types or set()
 
         cls._validate_metadata()
+
+        if not cls.agent_type:
+            raise EmptyTemplateAgentTypeNameError(agent_template_str=cls.name)
 
         # Check that options do not have duplicate names.
         option_names = []
