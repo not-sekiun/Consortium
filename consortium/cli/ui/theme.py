@@ -45,7 +45,7 @@ PLAIN_STYLE = Style.from_dict({"selected": "reverse", "destructive": "reverse"})
 
 
 def menu_style() -> Style:
-    return PLAIN_STYLE if "NO_COLOR" in os.environ else MENU_STYLE
+    return PLAIN_STYLE if os.environ.get("NO_COLOR") else MENU_STYLE
 
 
 def question(message: str, *, danger: bool = False) -> FormattedText:

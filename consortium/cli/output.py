@@ -16,11 +16,12 @@ EXIT_CANCELLED = 130
 
 
 def _console(*, stderr: bool = False) -> Console:
-    # Rich normally retains bold and dim ANSI sequences with NO_COLOR.
+    # Rich normally retains bold and dim ANSI sequences with NO_COLOR. An empty value
+    # does not count: see https://no-color.org.
     return Console(
         stderr=stderr,
         emoji=False,
-        color_system=None if "NO_COLOR" in os.environ else "auto",
+        color_system=None if os.environ.get("NO_COLOR") else "auto",
     )
 
 
