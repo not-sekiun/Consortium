@@ -146,6 +146,8 @@ Have the framework own the rule for labels and the database follow it, so that e
 
 #### Current State & Limitations
 
+The cause is shared by every kind of extension: the class attribute an author declares and the value the framework uses at runtime are the same attribute. Defining a class overwrites the declaration with the runtime form, so a subclass inherits the runtime form and cannot tell it from something its author wrote. The type coercion gaps in the next item come from the same design, so fix the two together.
+
 An extension base class validates its declared metadata in `__init_subclass__`, then normalizes some attributes into a more convenient runtime form and leaves that form on the class. When a concrete extension is itself subclassed, `__init_subclass__` runs again, re-reads the inherited (already-normalized) value, and re-validates it against the originally declared type. `_as_declared_value` exists to make this round-trip idempotent, but it only reverses the normalizations it knows about — a `version` string coerced to `Version`, a framework specifier to `SpecifierSet`, a dependency entry to `Requirement`, and it recurses into sets — so those fields, and the event hook's `frozenset`, subclass cleanly.
 
 The normalizations that run *after* `_validate_metadata`, turning a declared `set` into a different type, are not reversed, so subclassing a concrete extension that declared any of them fails with `InvalidExtensionConfigurationParameterTypeError`:
@@ -156,16 +158,21 @@ The normalizations that run *after* `_validate_metadata`, turning a declared `se
 * `BaseAgentCapability.options`: `set → dict` keyed by option name.
 * `BaseAgentCapability.mitre_attack_techniques`: `set[str] → list` of resolved `MitreAttackTechnique` objects.
 
-`BasePlugin` (no normalization) and `BaseEventHook` (its `frozenset` round-trips through validation) are unaffected. The impact is low: bundled extensions subclass the `Base*` classes directly, not each other, so the broken path is only reached by subclassing an already-concrete extension (for example to reuse one with a different label).
+Two problems affect every kind, including `BasePlugin` and `BaseEventHook`, which otherwise subclass cleanly:
+
+* **The default `name` is inherited as if it were declared.** `name` defaults to `label`, and the default is written to the class. A subclass that sets only a new `label` keeps the parent's label as its `name`.
+* **A shared base class cannot be partial.** Every subclass is validated as a complete extension, so a class that holds common code or metadata without a `label` (or a capability without a `name`) raises a missing-parameter error. Only a mixin that does not inherit from the `Base*` class works.
+
+The impact is low: bundled extensions subclass the `Base*` classes directly, not each other, so the broken paths are only reached by subclassing an already-concrete extension (for example to reuse one with a different label) or by sharing a base class between extensions.
 
 #### Goal
 
-Make re-validation on subclass idempotent for every declared attribute, so subclassing a concrete extension works the same as subclassing its base.
+Make re-validation on subclass idempotent for every declared attribute, so subclassing a concrete extension works the same as subclassing its base. Decide separately whether a partial base class should be allowed, and how one is marked.
 
 #### Options
 
-1. **Validate against the declared form (preferred so far):** snapshot each attribute's declared value before normalizing it, and have validation read the snapshot, so the value validation sees never changes type. `BaseAgentCapability` validates inline rather than through `_validate_metadata`, so it needs the same treatment.
-2. **Reverse the remaps in `_as_declared_value`:** map a `dict` back to `set(values())` (and the resolved-technique list back to IDs) during validation. Smaller, but fragile, and does not help `BaseAgentCapability`, which bypasses `_as_declared_value`.
+1. **Validate against the declared form (preferred so far):** snapshot each attribute's declared value before normalizing it, and have validation read the snapshot, so the value validation sees never changes type. `BaseAgentCapability` validates inline rather than through `_validate_metadata`, so it needs the same treatment. A throwaway prototype used one helper that restores the declared values at the start of each `__init_subclass__`, which replaces `_as_declared_value`. It fixed every case above except the partial base class. The framework, extension, service, server, API and CLI tests passed apart from `test_metadata_validation_survives_revalidation_and_inheritance`, which calls `_validate_metadata` directly and so skips the restore.
+2. **Reverse the remaps in `_as_declared_value`:** map a `dict` back to `set(values())` (and the resolved-technique list back to IDs) during validation. Smaller, but fragile, and does not help `BaseAgentCapability`, which bypasses `_as_declared_value`, or the inherited default `name`.
 
 Either way the public attribute must keep its normalized form: the dict shape of `options` / `capabilities` is documented and relied on by task dispatch and `to_json`, so the fix changes how validation reads the attribute, not what consumers see.
 
@@ -180,12 +187,12 @@ Either way the public attribute must keep its normalized form: the dict shape of
 Two gaps let a mis-typed declaration slip past the validation meant to catch it. Both are author mistakes in fully-trusted extension code, so the impact is low, but they defeat the check's purpose:
 
 * **Falsy declarations collapse to empty.** The `cls.<attr> = cls.<attr> or set()` idiom — used for `capabilities`, `options`, `authors`, `extension_dependencies`, `mitre_attack_techniques`, `compatible_listener_types`, `supported_oses` — treats any falsy value like `None`. A declaration of `False`, `0` or `""` silently becomes an empty set instead of being rejected as the wrong type.
-* **Coerced string values are discarded.** `_validate_metadata` validates with Pydantic but does not assign the coerced result back for the `str` fields, so a value Pydantic lax-coerces to `str` (for example `agent_type = b"..."`, or a `bytes` `label`/`name`/`description`) passes validation while the class attribute keeps its original non-`str` type.
+* **Coerced values are discarded.** `_validate_metadata` validates with Pydantic, which converts compatible types, but the converted result is not assigned back. The declaration passes while the class attribute keeps its original type. For example, `agent_type = b"abc"` stays `bytes`, `authors = ["x"]` stays a `list`, and a plugin's `autostart = "yes"` stays a `str`.
 
 #### Options
 
 1. Default only `None` to an empty set (`if cls.<attr> is None: cls.<attr> = set()`), so a wrong-typed declaration reaches validation and is rejected.
-2. Make the `str` metadata fields strict (Pydantic `strict=True`) or assign the validated values back, so the public attributes match their declared types. This is every `str` field, not just `agent_type`.
+2. Make the metadata models strict (Pydantic `strict=True`) or assign the validated values back, so the public attributes match their declared types. This is every field, not just the `str` ones.
 
 Apply either consistently across the affected base classes rather than one spot at a time; it shares a file and a mechanism with the normalization/subclassing item above.
 
