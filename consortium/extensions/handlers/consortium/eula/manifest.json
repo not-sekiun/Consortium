@@ -1,0 +1,5 @@
+{
+    "entry_point": "agent_handler:AgentHandler",
+    "enabled": true,
+    "type": "agent-handler"
+}

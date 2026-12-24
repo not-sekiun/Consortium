@@ -176,8 +176,10 @@ run; persist that state through the appropriate service instead.
 ## Real-world examples
 
 The bundled Eula agent profiles under `consortium/extensions/agents/consortium/eula/`
-(`python/` and `golang/`, sharing `eula/agent_type.py` and `eula/agent_capabilities/`)
-are the canonical reference implementations. Together they demonstrate:
+(`python/` and `golang/`) and their shared handler under
+`consortium/extensions/handlers/consortium/eula/` (`agent_handler.py` and
+`agent_capabilities/`) are the canonical reference implementations. Together they
+demonstrate:
 
 - Multiple `BaseAgentCapability` subclasses, from simple default request-response
   capabilities to custom `on_launch()` validation/argument stripping and multi-message
