@@ -178,6 +178,9 @@ class ExtensionLoaderService[EntryT: ExtensionMetadata, LoadedT]:
             try:
                 # Check dependency entry is valid
                 dependency = requirements.Requirement(entry)
+                # One for another platform is not installed on this one.
+                if dependency.marker is not None and not dependency.marker.evaluate():
+                    continue
                 # Check dependency exists and is a compatible version without importing
                 # the module.
                 dependency_version = importlib.metadata.version(dependency.name)

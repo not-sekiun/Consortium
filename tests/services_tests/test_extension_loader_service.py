@@ -119,6 +119,24 @@ def test_a_broken_plugin_is_refused_with_its_error(plugin_loader, mock_plugin, e
         plugin_loader.discover_extension(_MOCK_PLUGINS / mock_plugin)
 
 
+def test_a_dependency_that_does_not_apply_to_this_platform_is_not_required(
+    plugin_loader, tmp_path
+):
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(
+        "[project]\n"
+        "dependencies = [\"no-such-package-xyz; sys_platform == 'atari'\", "
+        "\"packaging; python_version >= '3'\"]\n",
+        encoding="utf-8",
+    )
+
+    dependencies = plugin_loader._validate_pyproject_toml_file_third_party_dependencies(
+        extension_directory=tmp_path, pyproject_filepath=pyproject
+    )
+
+    assert [dependency.name for dependency in dependencies] == ["packaging"]
+
+
 def test_an_extensions_init_runs_when_it_is_created_not_when_it_is_discovered(
     plugin_loader,
 ):
