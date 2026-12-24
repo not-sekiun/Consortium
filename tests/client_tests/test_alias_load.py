@@ -202,3 +202,21 @@ async def test_a_broken_alias_file_is_not_overwritten(
     assert await type_lines(line) == before
     assert alias_file.read_text(encoding="utf-8") == "{"
     assert "valid JSON data" in capsys.readouterr().out
+
+
+async def test_a_global_alias_can_be_replaced_and_unset_by_name(alias_file, type_lines):
+    aliases = await type_lines("alias set -g srv help", "alias set -g srv home", "y")
+    assert aliases == {"srv": "home"}
+
+    assert await type_lines("alias unset srv") == {}
+    assert _saved(alias_file) == {"local_aliases": {}, "global_aliases": {}}
+
+
+async def test_an_alias_for_the_alias_command_takes_names_as_typed(
+    alias_file, type_lines
+):
+    aliases = await type_lines(
+        "alias set al alias", "al set -g srv help", "al unset srv"
+    )
+
+    assert aliases == {"al": "alias"}
