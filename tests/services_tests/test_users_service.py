@@ -1,18 +1,27 @@
+import asyncio
 import dataclasses
+import datetime
 import uuid
+from typing import cast
 
 import pytest
 
+from consortium.api.models.enums import EventType
 from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
     EmptyUserUsernameError,
     UserIDNotFoundError,
 )
+from consortium.server.objects import user_objects
 from consortium.server.objects.role_objects import RoleReference
 from consortium.server.objects.user_account_objects import UserAccount
 from consortium.server.objects.user_objects import User
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.logging_service import LoggingService
 from consortium.server.services.users_service import UsersService
+from tests.services_tests.conftest import (
+    RecordingEventsService,
+    flush_background_tasks,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -146,6 +155,39 @@ async def test_delete_user_by_user_id(users_service: UsersService):
     assert not users_service.has_active_session(user_id=user.user_id)
     with pytest.raises(UserIDNotFoundError):
         users_service.get_user_by_user_id(user_id=user.user_id)
+
+
+async def test_session_ends_once_when_its_token_expires(monkeypatch):
+    events_service = RecordingEventsService()
+    users_service = UsersService(
+        events_service=cast(EventsService, events_service),
+        logging_service=LoggingService(),
+    )
+    lasting_user = users_service.create_user(username="lasting", role=ADMIN)
+    monkeypatch.setattr(
+        user_objects,
+        "JSON_WEB_TOKEN_EXPIRATION_DURATION",
+        datetime.timedelta(seconds=0.1),
+    )
+    expiring_user = users_service.create_user(username="expiring", role=ADMIN)
+    # Logged out before it expires, so its expiry must not end it a second time.
+    deleted_user = users_service.create_user(username="deleted", role=ADMIN)
+    users_service.delete_user_by_user_id(user_id=deleted_user.user_id)
+    assert users_service.has_active_session(user_id=expiring_user.user_id)
+
+    loop_errors = []
+    asyncio.get_running_loop().set_exception_handler(
+        lambda _loop, context: loop_errors.append(context)
+    )
+    await asyncio.sleep(0.3)
+    await flush_background_tasks()
+
+    assert loop_errors == []
+    assert users_service.get_all_users() == [lasting_user]
+    assert [
+        event.data["user_id"]
+        for event in events_service.events_of_type(EventType.USER_LOGGED_OUT)
+    ] == [str(deleted_user.user_id), str(expiring_user.user_id)]
 
 
 async def test_delete_users_by_user_account_id(users_service: UsersService):
