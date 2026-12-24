@@ -1,9 +1,25 @@
 import uuid
 
 from loguru import logger
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
+from packaging.version import InvalidVersion, Version
 
+from consortium.api.models.enums import State
+from consortium.framework._core.extensions import is_valid_extension_label
+from consortium.server.exceptions.service_exceptions.remote_providers_service_exceptions import (
+    InvalidRemoteAgentTemplateError,
+    RemoteAgentTemplateNotFoundError,
+)
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.remote_provider_objects import RemoteProviderSession
+from consortium.server.remote.remote_agent_template import (
+    RemoteAgentTemplate,
+    RemoteAgentTemplateRegistration,
+)
+from consortium.server.services.agent_handlers_service import AgentHandlersService
+from consortium.server.services.agent_templates_service import AgentTemplatesService
+from consortium.server.services.payloads_service import PayloadsService
+from consortium.server.services.release_service import ReleaseService
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
@@ -11,7 +27,17 @@ from consortium.server.utils.error_utils import (
 
 # Knows nothing of gRPC, which is an optional dependency: the gRPC server calls it.
 class RemoteProvidersService:
-    def __init__(self):
+    def __init__(
+        self,
+        release_service: ReleaseService,
+        agent_handlers_service: AgentHandlersService,
+        agent_templates_service: AgentTemplatesService,
+        payloads_service: PayloadsService,
+    ):
+        self._release_service = release_service
+        self._agent_handlers_service = agent_handlers_service
+        self._agent_templates_service = agent_templates_service
+        self._payloads_service = payloads_service
         self._sessions: dict[uuid.UUID, RemoteProviderSession] = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
@@ -35,7 +61,103 @@ class RemoteProvidersService:
             "Remote provider {} connected from {}", session, session.remote_address
         )
 
+    # Its generators stay. They can start again once a provider registers their template.
     @log_and_propagate_error_on_service_method
     def remove_remote_provider_session(self, session: RemoteProviderSession) -> None:
         del self._sessions[session.session_id]
+        for agent_template in session.agent_templates.values():
+            self._agent_templates_service.remove_remote_agent_template_by_agent_template_id(
+                agent_template_id=agent_template.agent_template_id
+            )
+        for build in session.builds.values():
+            build.finish(
+                state=State.ERRORED,
+                error_message="The remote provider disconnected.",
+            )
         self._logger.info("Remote provider {} disconnected", session)
+
+    @log_and_propagate_error_on_service_method
+    def add_remote_agent_template(
+        self,
+        session: RemoteProviderSession,
+        registration: RemoteAgentTemplateRegistration,
+    ) -> RemoteAgentTemplate:
+        self._validate_registration(registration=registration)
+        # Raises if no handler of this type is loaded.
+        self._agent_handlers_service.get_agent_handler_by_agent_type(
+            agent_type=registration.agent_type
+        )
+        agent_template = RemoteAgentTemplate(
+            session=session,
+            agent_templates_service=self._agent_templates_service,
+            payloads_service=self._payloads_service,
+            registration=registration,
+        )
+        self._agent_templates_service.add_remote_agent_template(
+            agent_template=agent_template
+        )
+        session.agent_templates[agent_template.label] = agent_template
+        self._logger.info(
+            "Remote provider {} registered agent template {}", session, agent_template
+        )
+        return agent_template
+
+    # Builds that are running go on.
+    @log_and_propagate_error_on_service_method
+    def remove_remote_agent_template(
+        self, session: RemoteProviderSession, label: str
+    ) -> None:
+        if label not in session.agent_templates:
+            raise RemoteAgentTemplateNotFoundError(label=label)
+        agent_template = session.agent_templates.pop(label)
+        self._agent_templates_service.remove_remote_agent_template_by_agent_template_id(
+            agent_template_id=agent_template.agent_template_id
+        )
+        self._logger.info(
+            "Remote provider {} unregistered agent template {}", session, agent_template
+        )
+
+    # What the metadata of an extension class is checked for when it is defined or loaded.
+    def _validate_registration(
+        self, registration: RemoteAgentTemplateRegistration
+    ) -> None:
+        def refuse(reason: str) -> InvalidRemoteAgentTemplateError:
+            return InvalidRemoteAgentTemplateError(
+                label=registration.label, reason=reason
+            )
+
+        if not is_valid_extension_label(registration.label):
+            raise refuse(
+                "A label may contain only ASCII letters, digits, '.', '_' and '-', and "
+                "must start and end with a letter or digit."
+            )
+        try:
+            if registration.version:
+                Version(registration.version)
+        except InvalidVersion:
+            raise refuse(
+                f"'{registration.version}' is not a valid version (PEP 440)."
+            ) from None
+        required_version = registration.compatible_framework_version
+        current_version = self._release_service.release.version
+        try:
+            is_compatible = not required_version or Version(
+                current_version
+            ) in SpecifierSet(required_version)
+        except InvalidSpecifier:
+            raise refuse(
+                f"'{required_version}' is not a valid version specifier (PEP 440)."
+            ) from None
+        if not is_compatible:
+            raise refuse(
+                f"It requires a framework version of '{required_version}', and this "
+                f"server has {current_version}."
+            )
+        for kind, names in (
+            ("option", [option.name for option in registration.options]),
+            ("build step", [name for name, _ in registration.build_steps]),
+        ):
+            if "" in names:
+                raise refuse(f"It has a {kind} without a name.")
+            if len(set(names)) != len(names):
+                raise refuse(f"It has more than one {kind} with the same name.")

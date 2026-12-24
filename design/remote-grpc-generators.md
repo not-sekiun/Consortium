@@ -259,7 +259,23 @@ What Stage 1 did differently from section 3:
 
 ### 4.7 Progress and changes to this spec
 
-Built, with tests: the `grpc` extra, the `.proto` file and its generated code, `GrpcConfigModel`, `RemoteProvidersService`, and a gRPC server that handles hello, heartbeats and disconnects. Also the conversion between the option messages and the option classes, which nothing calls until templates can be registered. `Server` does not start it yet, and `GrpcConfigModel` is not a setting of `server_config.yaml` yet. Any other event, and any upload, gets `UNIMPLEMENTED`.
+Built, with tests: the `grpc` extra, the `.proto` file and its generated code, `GrpcConfigModel`, `RemoteProvidersService`, and a gRPC server that handles hello, heartbeats, templates, builds and disconnects. Remote templates and generators work through `AgentTemplatesService` and `AgentGeneratorsService`, as local ones do.
+
+Not built: uploading payloads (`UNIMPLEMENTED`), so a build can finish but not deliver anything. `Server` does not start gRPC yet, `GrpcConfigModel` is not a setting of `server_config.yaml` yet, and `GET /api/remote-providers` does not exist yet.
+
+How remote generators differ from section 4.3, or add to it:
+
+- A `RemoteBuild` holds one run: the answers of the provider, and how the build ended. The session has the open builds and the queue of commands.
+- `on_started()` waits 10 seconds for `StartBuildAck`. `on_stopped()` has no limit of its own, because the services already limit a stop to 30 seconds.
+- An accepted `StopBuildAck` that comes after `stop()` gave up ends the run as `ERRORED`, because nobody stopped it.
+- Unregistering a template does not end its running builds.
+- When a template changes after a reconnect, a generator can be updated to fit new options. If an option was removed, the generator has to be created again.
+- A report about an unknown build step, or a progress that is not from 0 to 100, becomes a warning in the generator's event log.
+
+Known gaps:
+
+- The persistence plugin restores generators when the server starts, before any provider has connected. It skips remote generators, and they are gone from its file after the next save.
+- An extension that is loaded later can take the label of a remote template. The extension then wins, and generators of the remote template cannot start.
 
 `proto/consortium/provider/v1/generator_provider.proto` replaces the messages listed in the HTML version. It differs from them:
 
