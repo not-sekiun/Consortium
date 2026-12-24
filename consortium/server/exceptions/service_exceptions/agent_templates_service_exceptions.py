@@ -7,7 +7,6 @@ Exception hierarchy:
             - [`AgentTemplateIDNotFoundError`][consortium.server.exceptions.service_exceptions.agent_templates_service_exceptions.AgentTemplateIDNotFoundError]
             - [`AgentTemplateLabelNotFoundError`][consortium.server.exceptions.service_exceptions.agent_templates_service_exceptions.AgentTemplateLabelNotFoundError]
 """
-# TODO: The docstring generator tool for some reason missed out on InvalidFrameworkVersionSpecifierError agent template, listener template, event hooks and plugins exceptions
 
 from consortium.server.exceptions.service_exceptions import (
     extensions_service_exceptions as ext_excs,
