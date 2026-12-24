@@ -10,6 +10,7 @@ from fastapi.security.utils import get_authorization_scheme_param
 from loguru import logger
 from starlette.background import BackgroundTask
 
+from consortium.framework._core.utils import utc_now
 from consortium.server.exceptions.api_exceptions.repository_api_exceptions import (
     UnsyncedRepositoryResourceError,
 )
@@ -56,7 +57,8 @@ websocket_logger = logger.bind(
 
 
 # The one place a request's JSON Web Token is turned into the session it belongs to.
-# Returns None for every request that is not logged in, whatever the reason.
+# Returns None for every request that is not logged in, whatever the reason. A request that
+# is logged in counts as activity on its session.
 def get_logged_in_user(
     conn: HTTPConnection, users_service: UsersService
 ) -> User | None:
@@ -72,18 +74,20 @@ def get_logged_in_user(
             algorithms=JSON_WEB_TOKEN_ALGORITHMS,
             options={"require": ["sub"]},
         )
-        return users_service.get_user_by_access_token(
+        user = users_service.get_user_by_access_token(
             access_token=decoded_json_web_token["sub"]
         )
     except jwt.InvalidTokenError, UserAccessTokenNotFoundError:
         return None
+    user.datetime_last_active = utc_now()
+    return user
 
 
 # A handshake carries its credential in exactly one place, a ticket in the query string,
 # because that is the only place a browser can put one (it can set neither headers nor a
 # body on a handshake). This redeems the ticket into the user ID of the session it was
 # issued for and resolves that session. The ticket is then spent, so it can be called only
-# once for a connection.
+# once for a connection. Like a logged in request, it counts as activity on the session.
 #
 # Raises `WebSocketException` with `WS_1008_POLICY_VIOLATION` on any failure. Every reason
 # closes with that same code, as a missing permission does, and nothing distinguishes them
@@ -99,13 +103,15 @@ def get_websocket_user(websocket: WebSocket) -> User:
     # redeemed ID back into an authenticated user, and its failure is what rejects a
     # handshake presenting a ticket for a session that has since ended.
     try:
-        return services.users_service.get_user_by_user_id(user_id=user_id)
+        user = services.users_service.get_user_by_user_id(user_id=user_id)
     except UserIDNotFoundError:
         websocket_logger.debug(
             "Failed to authorize the WebSocket connection request. The user ID the "
             "ticket was issued for belongs to no logged-in session.",
         )
         raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION) from None
+    user.datetime_last_active = utc_now()
+    return user
 
 
 def _resolve_websocket_user_id(
