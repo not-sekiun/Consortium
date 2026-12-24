@@ -1,3 +1,4 @@
+import sqlite3
 import uuid
 from typing import Any
 
@@ -87,16 +88,21 @@ def create_engine(connection_string: str, **kwargs: Any) -> AsyncEngine:
 
 
 def _create_in_memory_engine() -> AsyncEngine:
-    # A single-slot queue pool keeps the `:memory:` SQLite connection alive across
-    # checkouts while serializing concurrent sessions so overlapping transactions never
-    # share one connection and clobber each other's commits or rollbacks.
-    return create_engine(
-        "sqlite+aiosqlite:///:memory:",
+    # A `:memory:` database belongs to one connection, and SQLAlchemy closes the
+    # connection of a query that is cancelled. A named one in SQLite's memdb file system
+    # lasts as long as any connection to it, so one is held open until the engine is
+    # disposed of.
+    uri = f"file:/{uuid.uuid4().hex}?vfs=memdb"
+    holder = sqlite3.connect(uri, uri=True, check_same_thread=False)
+    # The single-slot queue pool serializes concurrent sessions.
+    engine = create_engine(
+        f"sqlite+aiosqlite:///{uri}&uri=true",
         poolclass=AsyncAdaptedQueuePool,
         pool_size=1,
         max_overflow=0,
-        connect_args={"check_same_thread": False},
     )
+    event.listen(engine.sync_engine, "engine_disposed", lambda _: holder.close())
+    return engine
 
 
 def create_session_factory(
@@ -155,16 +161,14 @@ async def _populate_database(engine: AsyncEngine) -> None:
 
 
 def is_in_memory_sqlite_url(url: str | URL) -> bool:
-    # SQLite treats an empty database path as `:memory:`. A URL that cannot be parsed
-    # names no database at all.
+    # SQLite treats an empty database path as `:memory:`, and `_create_in_memory_engine`
+    # uses the memdb file system. A URL that cannot be parsed names no database at all.
     try:
         parsed = make_url(url)
     except ArgumentError:
         return False
-    return parsed.drivername == "sqlite+aiosqlite" and parsed.database in (
-        None,
-        "",
-        ":memory:",
+    return parsed.drivername == "sqlite+aiosqlite" and (
+        parsed.database in (None, "", ":memory:") or parsed.query.get("vfs") == "memdb"
     )
 
 

@@ -23,6 +23,7 @@ from consortium.server.database.database_models import (
 from consortium.server.database.engine import (
     create_session_factory,
     initialize_database,
+    is_in_memory_sqlite_url,
 )
 from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
     IncompatibleDatabaseSchemaError,
@@ -86,7 +87,7 @@ async def test_initialize_database_defaults_to_in_memory_aiosqlite():
         try:
             assert isinstance(engine, AsyncEngine)
             assert engine.url.drivername == "sqlite+aiosqlite"
-            assert engine.url.database == ":memory:"
+            assert is_in_memory_sqlite_url(url=engine.url)
             assert any("in-memory aiosqlite database" in w for w in warnings)
         finally:
             await engine.dispose()
@@ -179,13 +180,55 @@ async def test_configured_in_memory_database_uses_the_in_memory_engine(
     try:
         engine = await initialize_database(connection_string=connection_string)
         try:
-            assert engine.url.database == ":memory:"
+            assert is_in_memory_sqlite_url(url=engine.url)
             assert engine.pool.size() == 1
             assert warnings == []
         finally:
             await engine.dispose()
     finally:
         logger.remove(sink_id)
+
+
+# SQLAlchemy closes the connection of a cancelled query. When it falls in the window
+# between two loop turns depends on timing, so every one of them is tried.
+@pytest.mark.anyio
+async def test_the_in_memory_database_outlives_a_cancelled_query():
+    engine = await initialize_database(connection_string=None)
+
+    async def _query() -> None:
+        async with engine.begin() as connection:
+            await connection.execute(select(RoleDBModel))
+
+    try:
+        for loop_turns in range(40):
+            task = asyncio.create_task(_query())
+            for _ in range(loop_turns):
+                await asyncio.sleep(0)
+            task.cancel()
+            await asyncio.wait({task})
+            async with engine.begin() as connection:
+                roles = (await connection.execute(select(RoleDBModel))).all()
+            assert len(roles) == len(DEFAULT_ROLES)
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_in_memory_databases_are_separate_and_discarded():
+    engines = [await initialize_database(connection_string=None) for _ in range(2)]
+    try:
+        async with engines[0].begin() as connection:
+            await connection.execute(delete(RoleDBModel))
+        async with engines[1].begin() as connection:
+            assert (await connection.execute(select(RoleDBModel))).all()
+    finally:
+        for engine in engines:
+            await engine.dispose()
+
+    async with engines[1].begin() as connection:
+        tables = await connection.run_sync(lambda sync: inspect(sync).get_table_names())
+    await engines[1].dispose()
+    assert tables == []
 
 
 @pytest.mark.anyio
