@@ -23,7 +23,8 @@ nav = [
     { "Getting Started" = [
         "getting-started/installation.md",
         "getting-started/quick-start.md",
-        "getting-started/updating.md"
+        "getting-started/updating.md",
+        "getting-started/environment-variables.md"
     ] },
     { "Usage" = [
         { "Server" = [
