@@ -84,15 +84,13 @@ class PluginsService:
         Raises:
             PluginNotFoundError: If no plugin with the given ID is registered.
             PluginNotRunningError: If the plugin is not running.
-            PluginStopError: If the plugin fails to stop.
+            PluginStopError: If the plugin fails to stop, or does not
+                stop within 30 seconds.
             PluginFatalError: If an unhandled exception escapes the plugin's `on_stopped`
                 hook, leaving the plugin in a fatal state.
         """
         plugin = self.get_plugin_by_plugin_id(plugin_id=plugin_id)
-        await plugin.stop()
-
-        if blocking:
-            await plugin.wait_until_stopped()
+        await plugin._stop_within_time_limit(blocking=blocking)
 
         self._logger.debug("Stopped plugin: {!r}", plugin)
 

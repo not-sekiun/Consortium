@@ -125,7 +125,6 @@ class Listener(BaseListener):
     async def on_stopped(self) -> None:
         if hasattr(self.environment, "server"):
             self.environment.server.close()
-            await self.environment.server.wait_closed()
         self.logger.info("Stopped.")
 
     async def on_cancelled(self) -> None:
