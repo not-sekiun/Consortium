@@ -30,6 +30,7 @@ class AgentOutboxes:
         self._agent_id = agent_id
         self._tasks_service = tasks_service
         self._outboxes: dict[uuid.UUID, TaskMessagesQueue] = {}
+        self._closed = False
         # The one signal every reader waits on. Each outbox notifies it when a message is
         # put or its stream ends, always after releasing its own lock, and a reader never
         # holds it while touching an outbox's lock, so the two are never held together.
@@ -38,8 +39,12 @@ class AgentOutboxes:
     def add(self, task_id: uuid.UUID, outbox: TaskMessagesQueue) -> None:
         self._outboxes[task_id] = outbox
 
-    def clear(self) -> None:
+    # Drops every message and ends every read, for an agent that is gone.
+    async def close(self) -> None:
+        self._closed = True
         self._outboxes.clear()
+        async with self.activity:
+            self.activity.notify_all()
 
     async def get_next_task_message_by_task_id(
         self,
@@ -67,9 +72,9 @@ class AgentOutboxes:
 
     async def get_next_task_message_sequential(
         self, timeout: float | None = None
-    ) -> OutboxMessage | None:
+    ) -> OutboxMessage | None | object:
         # Finishes the earliest task's messages before starting on the next task's. New
-        # tasks can always arrive, so this has no end of stream.
+        # tasks can always arrive, so END_OF_STREAM only means that the agent is gone.
         def _select() -> uuid.UUID | None:
             self._drop_ended_outboxes()
             for task_id, outbox in self._outboxes.items():
@@ -80,9 +85,9 @@ class AgentOutboxes:
 
     async def get_next_task_message_any(
         self, timeout: float | None = None
-    ) -> OutboxMessage | None:
+    ) -> OutboxMessage | None | object:
         # Takes from the earliest task that has a message waiting. New tasks can always
-        # arrive, so this has no end of stream.
+        # arrive, so END_OF_STREAM only means that the agent is gone.
         def _select() -> uuid.UUID | None:
             self._drop_ended_outboxes()
             for task_id, outbox in self._outboxes.items():
@@ -103,11 +108,17 @@ class AgentOutboxes:
 
     async def drain_task_messages_sequential(self) -> AsyncGenerator[OutboxMessage]:
         while True:
-            yield await self.get_next_task_message_sequential()
+            task_message = await self.get_next_task_message_sequential()
+            if task_message is END_OF_STREAM:
+                return
+            yield task_message
 
     async def drain_task_messages_any(self) -> AsyncGenerator[OutboxMessage]:
         while True:
-            yield await self.get_next_task_message_any()
+            task_message = await self.get_next_task_message_any()
+            if task_message is END_OF_STREAM:
+                return
+            yield task_message
 
     def _drop_ended_outboxes(self) -> None:
         for task_id, outbox in list(self._outboxes.items()):
@@ -126,7 +137,7 @@ class AgentOutboxes:
 
         while True:
             async with self.activity:
-                while (selected := select()) is None:
+                while not self._closed and (selected := select()) is None:
                     remaining = None if deadline is None else deadline - loop.time()
                     if remaining is not None and remaining <= 0:
                         return None
@@ -134,7 +145,7 @@ class AgentOutboxes:
                         await asyncio.wait_for(self.activity.wait(), remaining)
                     except TimeoutError:
                         return None
-            if selected is END_OF_STREAM:
+            if self._closed or selected is END_OF_STREAM:
                 return END_OF_STREAM
 
             task_message = await self._take(task_id=selected)

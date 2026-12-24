@@ -241,8 +241,8 @@ class ConnectedAgentsService:
             timeout elapsed before a message was produced.
 
         Raises:
-            AgentNotFoundError: Raised if the agent does not exist or is not connected
-                to this listener.
+            AgentNotFoundError: Raised if the agent does not exist, is not connected to
+                this listener, or is removed while waiting.
 
         Note:
             Reading a task message counts as the agent making contact, so this performs an
@@ -278,8 +278,8 @@ class ConnectedAgentsService:
             elapsed before a message was produced.
 
         Raises:
-            AgentNotFoundError: Raised if the agent does not exist or is not connected
-                to this listener.
+            AgentNotFoundError: Raised if the agent does not exist, is not connected to
+                this listener, or is removed while waiting.
 
         Note:
             Reading a task message counts as the agent making contact, so this performs an
@@ -331,8 +331,8 @@ class ConnectedAgentsService:
         a time.
 
         Yields messages from the earliest started capability until it completes before
-        moving on to the next one, preserving a strict per-capability ordering. Loops
-        indefinitely, waiting for new capabilities to start as needed.
+        moving on to the next one, preserving a strict per-capability ordering. Waits for
+        new capabilities to start as needed, and ends when the agent is removed.
 
         Args:
             agent_id: The agent ID of the agent to drain task messages from.
@@ -358,8 +358,8 @@ class ConnectedAgentsService:
         listener.
 
         Yields messages from any running capability, interleaving (muxing) them in the
-        order they become available. Loops indefinitely, waiting for new capabilities to
-        start as needed.
+        order they become available. Waits for new capabilities to start as needed, and
+        ends when the agent is removed.
 
         Args:
             agent_id: The agent ID of the agent to drain task messages from.
