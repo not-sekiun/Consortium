@@ -2,6 +2,8 @@ import asyncio
 import io
 import json
 import pathlib
+import subprocess
+import sys
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -129,12 +131,8 @@ def test_restart_command_keeps_the_original_arguments(monkeypatch):
 
     command = syncer._restart_command(root)
 
-    assert command[1:] == [
-        "run",
-        "--no-sync",
-        "--project",
-        str(root),
-        "python",
+    assert command == [
+        sys.executable,
         str(root / "consortium.py"),
         "server",
         "--port",
@@ -296,3 +294,35 @@ def test_an_extension_is_found_by_any_spelling_of_its_name(monkeypatch, tmp_path
     )
 
     assert (accepted, dropped) == (["ext/b"], ["ext/a"])
+
+
+# `kill` and `docker stop` signal the process that was started, not the restarted server.
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows starts a second process")
+def test_the_restarted_server_gets_the_signals_sent_to_the_process():
+    server = (
+        "import signal, sys\n"
+        "signal.signal(signal.SIGTERM, lambda *_: sys.exit('stopped'))\n"
+        "print('running', flush=True)\n"
+        "signal.pause()\n"
+    )
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import asyncio\n"
+            "from consortium.server import server_extension_dependency_syncer as syncer\n"
+            f"command = {[sys.executable, '-c', server]!r}\n"
+            "syncer._restart_command = lambda consortium_root_path: command\n"
+            "asyncio.run(syncer._restart_into_server())",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        for line in process.stdout:
+            if line == "running\n":
+                process.terminate()
+        assert process.communicate(timeout=30)[1].endswith("stopped\n")
+    finally:
+        process.kill()

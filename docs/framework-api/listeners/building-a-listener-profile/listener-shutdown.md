@@ -9,9 +9,14 @@ before closing anything if the listener must keep running. Waiting for
     async def on_stopped(self) -> None:
         if hasattr(self.environment, "server"):
             self.environment.server.close()
-            await self.environment.server.wait_closed()
             self.logger.info("TCP JSON Listener stopped.")
 ```
+
+Do not await `wait_closed()` on an asyncio server here. It waits for every open connection to
+end, and an agent that stays connected would keep the listener from stopping.
+
+A listener that runs uvicorn has to check that its port is free first, as the bundled HTTP
+listener does: uvicorn calls `sys.exit()` on a busy port, which stops the Consortium server.
 
 ## on_cancelled
 
