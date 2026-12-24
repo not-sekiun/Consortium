@@ -173,10 +173,14 @@ def _listener_template(template_id=_LISTENER_TEMPLATE_ID, name="ListenerTpl"):
             "version": "1.0.0",
             "compatible_framework_version": "0.1.0",
             "authors": ["author1"],
-            "listener_type": {
-                "name": "http",
-                "registered_compatible_agent_types": ["type_a"],
-            },
+            "listener_type": "http",
+            "compatible_agent_templates": [
+                {
+                    "agent_template_id": _AGENT_TEMPLATE_ID,
+                    "label": "agent_tpl",
+                    "name": "AgentTpl",
+                }
+            ],
             "options": _sample_options(),
         },
     )

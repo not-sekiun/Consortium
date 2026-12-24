@@ -85,18 +85,10 @@ class Listener(BaseListener):
     async def on_cancelled(self) -> None:
         pass
 """,
-    "listener_type.py": """\
-from consortium.framework.listeners import BaseListenerType
-
-
-class ListenerType(BaseListenerType):
-    name = {type_name!r}
-""",
     "listener_template.py": """\
 from consortium.framework.listeners import BaseListenerTemplate
 
 from .listener import Listener
-from .listener_type import ListenerType
 
 
 class ListenerTemplate(BaseListenerTemplate):
@@ -107,7 +99,7 @@ class ListenerTemplate(BaseListenerTemplate):
     compatible_framework_version = ">=0.1.0a1"
     authors = {{"test"}}
     listener = Listener
-    listener_type = ListenerType
+    listener_type = {type_name!r}
     extension_dependencies = {dependencies!r}
     options = set()
 

@@ -10,7 +10,6 @@ from consortium.framework.agents import (
 from consortium.framework.listeners import (
     BaseListener,
     BaseListenerTemplate,
-    BaseListenerType,
 )
 from consortium.framework.options import SingleValueOption
 from consortium.server.services.agent_generators_service import AgentGeneratorsService
@@ -66,10 +65,6 @@ class _AgentTemplate(BaseAgentTemplate):
     options = _options()
 
 
-class _ListenerType(BaseListenerType):
-    name = "mutation_listener_type"
-
-
 class _Listener(BaseListener):
     pass
 
@@ -82,7 +77,7 @@ class _ListenerTemplate(BaseListenerTemplate):
     compatible_framework_version = ">=0.1.0a1"
     authors = {"test"}
     listener = _Listener
-    listener_type = _ListenerType
+    listener_type = "mutation_listener_type"
     compatible_agent_types = set()
     options = _options()
 
@@ -121,8 +116,6 @@ async def test_updating_a_generator_leaves_the_caller_parameters_alone():
 async def test_updating_a_listener_leaves_the_caller_parameters_alone():
     template = _ListenerTemplate()
     template._services = make_extension_services()
-    template.listener_type = _ListenerType()
-    template.listener_type._services = template._services
     listener = template.create_listener(parameters={"host": "127.0.0.1"})
 
     service = ListenersService(

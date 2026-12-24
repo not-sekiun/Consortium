@@ -20,7 +20,7 @@ def display_all_listener_templates(
         add_table_row(
             table,
             listener_template.listener_template_id,
-            listener_template.listener_type.name,
+            listener_template.listener_type,
             listener_template.name,
         )
     console.print(table, "")
@@ -62,13 +62,16 @@ async def display_listener_template_info(
     add_table_row(
         table,
         "Listener Type",
-        listener_template.listener_type.name,
+        listener_template.listener_type,
     )
     add_table_row(
         table,
-        "Compatible Agent Types",
+        "Compatible Agent Templates",
         format_list_as_multi_line_bulleted_string(
-            input_list=listener_template.listener_type.registered_compatible_agent_types
+            input_list=[
+                agent_template.name
+                for agent_template in listener_template.compatible_agent_templates
+            ]
         ),
     )
     console.print(table, "")

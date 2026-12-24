@@ -9,48 +9,6 @@ class C2TypesFrameworkError(BaseFrameworkError):
     code = "C2_TYPES_FRAMEWORK_ERROR"
 
 
-class ListenerTypeConfigurationError(C2TypesFrameworkError):
-    """Base exception for all errors that occur when a listener type fails to be configured."""
-
-    code = "LISTENER_TYPE_CONFIGURATION_ERROR"
-
-
-class ListenerTypeConfigurationParameterTypeError(ListenerTypeConfigurationError):
-    """Raised when a provided listener type parameter is not of the expected type during
-    listener type configuration.
-    """
-
-    code = "LISTENER_TYPE_CONFIGURATION_PARAMETER_TYPE_ERROR"
-
-    def __init__(
-        self,
-        listener_type_filepath: str,
-        parameter_name: str | None = None,
-        parameter_type: str | None = None,
-    ):
-        super().__init__(
-            message=(
-                f"Failed to configure the listener type defined at "
-                f"'{listener_type_filepath}'. The parameter '{parameter_name}' "
-                f"must be of type '{parameter_type}' in the listener type's "
-                f"definition."
-            ),
-        )
-
-
-class EmptyListenerTypeNameError(ListenerTypeConfigurationError):
-    """Raised when an empty name is provided for a listener type during configuration."""
-
-    code = "EMPTY_LISTENER_TYPE_NAME_ERROR"
-
-    def __init__(self, listener_type_filepath: str):
-        super().__init__(
-            f"Failed to configure the listener type defined at "
-            f"'{listener_type_filepath}'. The name provided in the listener type's "
-            f"definition during configuration cannot be empty.",
-        )
-
-
 class AgentTypeConfigurationError(C2TypesFrameworkError):
     """Base exception for all errors that occur when an agent type fails to be configured."""
 

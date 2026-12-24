@@ -344,7 +344,6 @@ def build_server_services(
 
     c2_types_service = C2TypesService(
         extension_registry=extension_registry,
-        listener_profile_kind=listener_profile_kind,
         agent_profile_kind=agent_profile_kind,
     )
     agent_profiles_service = AgentProfilesService(

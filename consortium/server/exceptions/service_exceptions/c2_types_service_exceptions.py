@@ -3,7 +3,6 @@ Exception hierarchy:
 
 - [`BaseServiceError`][consortium.server.exceptions.service_exceptions.base_service_exception.BaseServiceError]
     - [`C2TypesServiceError`][consortium.server.exceptions.service_exceptions.c2_types_service_exceptions.C2TypesServiceError]
-        - [`ListenerTypeNotFoundError`][consortium.server.exceptions.service_exceptions.c2_types_service_exceptions.ListenerTypeNotFoundError]
         - [`AgentTypeNotFoundError`][consortium.server.exceptions.service_exceptions.c2_types_service_exceptions.AgentTypeNotFoundError]
         - [`DuplicateAgentTypeNameError`][consortium.server.exceptions.service_exceptions.c2_types_service_exceptions.DuplicateAgentTypeNameError]
         - [`UnresolvableAgentTypeReferenceError`][consortium.server.exceptions.service_exceptions.c2_types_service_exceptions.UnresolvableAgentTypeReferenceError]
@@ -26,21 +25,6 @@ class C2TypesServiceError(BaseServiceError):
     """
 
     code = "C2_TYPES_SERVICE_ERROR"
-
-
-class ListenerTypeNotFoundError(C2TypesServiceError):
-    """Raised when the requested listener type was not found in the C2 types service."""
-
-    code = "LISTENER_TYPE_NOT_FOUND_ERROR"
-
-    def __init__(self, listener_type_name: str):
-        super().__init__(
-            message=(
-                f"Failed to find the requested listener type. No listener type "
-                f"could be found with the provided listener type name "
-                f"'{listener_type_name}'."
-            ),
-        )
 
 
 class AgentTypeNotFoundError(C2TypesServiceError):

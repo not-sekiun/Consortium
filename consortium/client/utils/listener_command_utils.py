@@ -20,7 +20,7 @@ def display_all_listeners(all_listeners: list[ListenerModel]) -> None:
         add_table_row(
             table,
             listener.listener_id,
-            listener.listener_type.name,
+            listener.listener_type,
             listener.name,
             listener.endpoint,
             Text.from_markup(

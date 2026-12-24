@@ -331,7 +331,7 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
             _model(
                 ListenerModel,
                 listener_id="33333333-3333-4333-8333-333333333333",
-                listener_type={"name": "HTTP"},
+                listener_type="HTTP",
                 name=adversarial,
                 endpoint="http://127.0.0.1:8080",
                 status={"state": "RUNNING", "error": None},

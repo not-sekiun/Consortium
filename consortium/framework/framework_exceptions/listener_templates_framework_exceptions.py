@@ -35,6 +35,22 @@ class DuplicateListenerTemplateOptionNameError(
         )
 
 
+class EmptyListenerTypeNameError(
+    ExtensionConfigurationError, ListenerTemplatesFrameworkError
+):
+    """Raised when a listener template's listener type is empty."""
+
+    code = "EMPTY_LISTENER_TYPE_NAME_ERROR"
+
+    def __init__(self, listener_template_str: str):
+        super().__init__(
+            message=(
+                f"Failed to configure the listener template '{listener_template_str}'. "
+                f"Its `listener_type` cannot be empty."
+            ),
+        )
+
+
 class ListenerTemplateOptionError(ListenerTemplatesFrameworkError):
     """Base exception for all errors related to listener template options."""
 

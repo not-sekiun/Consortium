@@ -24,7 +24,7 @@ class AgentTemplateModel(BaseModel):
 
 
 class LiveAgentTemplateReferenceModel(BaseModel):
-    """Identity of the currently loaded template associated with a generator."""
+    """Identity of a currently loaded agent template."""
 
     agent_template_id: UUID4
     label: str

@@ -7,17 +7,11 @@ import pytest
 from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     InvalidExtensionConfigurationParameterTypeError,
 )
-from consortium.framework.listeners import (
-    BaseListener,
-    BaseListenerTemplate,
-    BaseListenerType,
-)
 from consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions import (
     AgentProfileNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.c2_types_service_exceptions import (
     DuplicateAgentTypeNameError,
-    ListenerTypeNotFoundError,
     UnresolvableAgentTypeReferenceError,
 )
 from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
@@ -27,8 +21,8 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
 from consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions import (
     ListenerProfileNotFoundError,
 )
-from consortium.server.objects.c2_profile_objects import ListenerProfile
 from consortium.server.services.agent_profiles_service import AgentProfilesService
+from consortium.server.services.agent_templates_service import AgentTemplatesService
 from consortium.server.services.c2_types_service import C2TypesService
 from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
@@ -56,8 +50,8 @@ _SECOND_AGENT_LABEL = "consortium.agents.mock_2"
 _LISTENER_TYPE = "mock_consortium_1"
 
 # The agent and listener profile services wired as the server wires them: views over one
-# registry, loaded by one extensions service, and one C2TypesService, which is also what
-# loaded templates reach through `services`. The profiles are copies of the API suite's mocks written into a
+# registry, loaded by one extensions service, and the agent templates service loaded
+# listeners reach through `services`. The profiles are copies of the API suite's mocks written into a
 # temporary root, so each test imports fresh classes, and the agent's template is edited
 # to declare the listener's type compatible.
 
@@ -99,20 +93,24 @@ def c2(extension_directory):
     )
     c2_types = C2TypesService(
         extension_registry=registry,
-        listener_profile_kind=listener_kind,
         agent_profile_kind=agent_kind,
     )
+    agent_profiles_service = AgentProfilesService(
+        extension_registry=registry,
+        agent_profile_kind=agent_kind,
+    )
+    agent_templates_service = AgentTemplatesService(
+        agent_profiles_service=agent_profiles_service,
+    )
     extension_services = make_extension_services(
-        c2_types_service=c2_types,
+        agent_templates_service=agent_templates_service,
         # A listener lists its connected agents when serialized; there are none here.
         agents_service=SimpleNamespace(get_all_agents=lambda: []),
     )
     return SimpleNamespace(
         types=c2_types,
-        agents=AgentProfilesService(
-            extension_registry=registry,
-            agent_profile_kind=agent_kind,
-        ),
+        agents=agent_profiles_service,
+        templates=agent_templates_service,
         listeners=ListenerProfilesService(
             extension_registry=registry,
             listener_profile_kind=listener_kind,
@@ -138,8 +136,10 @@ async def _load_listener(c2):
     )
 
 
-def _compatible_agent_types(c2) -> list[str]:
-    return c2.types.get_compatible_agent_type_names(listener_type_name=_LISTENER_TYPE)
+def _compatible_agent_templates(c2) -> list:
+    return c2.templates.get_agent_templates_by_compatible_listener_type(
+        listener_type=_LISTENER_TYPE
+    )
 
 
 @pytest.mark.parametrize("listener_first", [True, False], ids=["listener", "agent"])
@@ -148,13 +148,12 @@ async def test_compatibility_holds_whichever_profile_loads_first(c2, listener_fi
     for load in loads if listener_first else reversed(loads):
         await load(c2)
 
-    assert _compatible_agent_types(c2) == [_AGENT_TYPE]
-    assert c2.types.get_compatible_listener_types_from_agent_type_name(
-        agent_type_name=_AGENT_TYPE
-    ) == [_LISTENER_TYPE]
-    assert c2.types.are_c2_types_compatible(
-        agent_type_name=_AGENT_TYPE, listener_type_name=_LISTENER_TYPE
-    )
+    (agent_profile,) = c2.agents.get_all_agent_profiles()
+    (listener_profile,) = c2.listeners.get_all_listener_profiles()
+    assert _compatible_agent_templates(c2) == [agent_profile.agent_template]
+    assert listener_profile.listener_template.to_json()[
+        "compatible_agent_templates"
+    ] == [agent_profile.agent_template.to_json_reference()]
 
 
 @pytest.mark.parametrize("kind", ["agent", "listener"])
@@ -169,15 +168,14 @@ async def test_a_reloaded_profile_keeps_its_compatibility(c2, kind):
         reloaded = await c2.extensions.reload_extension(label=listener.label)
         assert c2.listeners.get_all_listener_profiles() == [reloaded]
 
-    assert _compatible_agent_types(c2) == [_AGENT_TYPE]
+    (agent_profile,) = c2.agents.get_all_agent_profiles()
     (listener_profile,) = c2.listeners.get_all_listener_profiles()
-    assert listener_profile.listener_template.to_json()["listener_type"] == {
-        "name": _LISTENER_TYPE,
-        "registered_compatible_agent_types": [_AGENT_TYPE],
-    }
+    assert listener_profile.listener_template.to_json()[
+        "compatible_agent_templates"
+    ] == [agent_profile.agent_template.to_json_reference()]
 
 
-async def test_compatible_agent_types_on_the_wire_follow_agent_profile_loads(c2):
+async def test_compatible_agent_templates_on_the_wire_follow_agent_profile_loads(c2):
     listener_profile = await _load_listener(c2)
     template = listener_profile.listener_template
     listener = template.create_listener(
@@ -186,70 +184,26 @@ async def test_compatible_agent_types_on_the_wire_follow_agent_profile_loads(c2)
         }
     )
 
-    def wire_listener_types() -> list:
+    def wire_compatible_agent_templates() -> list:
         return [
-            listener_profile.listener_type.to_json(),
-            template.to_json()["listener_type"],
-            listener.to_json()["listener_type"],
-            listener.to_json_reference()["listener_type"],
+            template.to_json()["compatible_agent_templates"],
+            listener.to_json()["compatible_agent_templates"],
         ]
 
-    def expected(compatible: list[str]) -> list:
-        return 4 * [
-            {"name": _LISTENER_TYPE, "registered_compatible_agent_types": compatible}
-        ]
-
-    assert listener_profile.listener_type.registered_compatible_agent_types == []
-    assert wire_listener_types() == expected([])
+    assert template.to_json()["listener_type"] == _LISTENER_TYPE
+    assert listener.to_json()["listener_type"] == _LISTENER_TYPE
+    assert wire_compatible_agent_templates() == [[], []]
 
     agent = await _load_agent(c2)
-    assert listener_profile.listener_type.registered_compatible_agent_types == [
-        _AGENT_TYPE
-    ]
-    assert wire_listener_types() == expected([_AGENT_TYPE])
-
-    await c2.extensions.unload_extension(label=agent.label)
-    assert listener_profile.listener_type.registered_compatible_agent_types == []
-    assert wire_listener_types() == expected([])
-
-
-async def test_pre_instantiated_listener_profile_binds_services_to_its_listener_type(
-    c2,
-):
-    class _DirectListener(BaseListener):
-        pass
-
-    class _DirectListenerType(BaseListenerType):
-        name = _LISTENER_TYPE
-
-    class _DirectListenerTemplate(BaseListenerTemplate):
-        label = "consortium.listeners.direct"
-        name = "Direct Listener"
-        listener = _DirectListener
-        listener_type = _DirectListenerType
-        options = set()
-
-        def resolve_listener_endpoint(self, parameters) -> str:
-            return ""
-
-    template = _DirectListenerTemplate()
-    listener_type = _DirectListenerType()
-    template.listener_type = listener_type
-    profile = ListenerProfile(
-        listener=_DirectListener,
-        listener_template=template,
-        listener_type=listener_type,
+    # An agent template that does not declare the listener type is not listed.
+    await _load_second_agent(c2, "class:other_type")
+    assert (
+        wire_compatible_agent_templates()
+        == [[agent.agent_template.to_json_reference()]] * 2
     )
 
-    await c2.extensions.load_extension(loaded=profile, kind=c2.listener_kind)
-    assert listener_type.registered_compatible_agent_types == []
-
-    await _load_agent(c2)
-    assert listener_type.registered_compatible_agent_types == [_AGENT_TYPE]
-    assert listener_type.to_json() == {
-        "name": _LISTENER_TYPE,
-        "registered_compatible_agent_types": [_AGENT_TYPE],
-    }
+    await c2.extensions.unload_extension(label=agent.label)
+    assert wire_compatible_agent_templates() == [[], []]
 
 
 async def test_unloaded_profiles_and_their_types_are_gone(c2):
@@ -276,8 +230,6 @@ async def test_unloaded_profiles_and_their_types_are_gone(c2):
         c2.listeners.get_listener_profile_by_listener_profile_id(
             listener_profile_id=listener.listener_profile_id
         )
-    with pytest.raises(ListenerTypeNotFoundError):
-        c2.types.get_listener_type_by_name(listener_type_name=_LISTENER_TYPE)
 
 
 # A second agent profile, copied from the API suite's other mock agent, whose template's
