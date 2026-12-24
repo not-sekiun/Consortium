@@ -333,9 +333,11 @@ class ExtensionsService:
         if kind is None:
             kind = self._find_kind_of_extension(directory=directory)
         loader = self._get_loader(kind)
+        # It can have been loaded, or have failed to load, before its files changed.
         discovered = loader.discover_extension(
             directory=directory,
             ignore_enabled_extension_flag=ignore_enabled,
+            reimport=True,
         )
         if discovered is None:
             return None
@@ -514,12 +516,12 @@ class ExtensionsService:
                 event hook even if it does not tear down cleanly, or is still handling
                 an event when `timeout` runs out. Either is cancelled first: a plugin's
                 run, a hook's running handler (waited for up to `timeout` more, so a
-                forced hook unload can take twice `timeout`). Templates and agent
-                handlers ignore it.
+                forced unload can take twice `timeout`). Templates and agent handlers
+                ignore it.
             timeout: The seconds to wait for a plugin to finish starting, if it is
-                starting, and then to stop, or for an event hook's handlers that are
-                running to finish (it is unsubscribed first). `None` waits for as long
-                as it takes. Templates and agent handlers ignore it.
+                starting, and then to stop and finish its run, or for an event hook's
+                handlers that are running to finish (it is unsubscribed first). `None`
+                waits for as long as it takes. Templates and agent handlers ignore it.
 
         Returns:
             The unloaded extension.
@@ -537,7 +539,8 @@ class ExtensionsService:
             ExtensionUnloadingError: Whatever its kind refuses the unload with (a
                 plugin that does not stop in time, that fails
                 to tear down, an event hook still handling an event after `timeout`,
-                ...). The extension stays loaded, and an event hook subscribed.
+                ...). The extension stays loaded, and an event hook subscribed. A plugin
+                that had already accepted the stop stays stopped.
         """
         kind, loaded = await self._registry.begin_unload(label)
         try:
@@ -814,8 +817,9 @@ class ExtensionsService:
 
         Never raises: what fails is logged and the shutdown goes on. The steps:
 
-        1. The registry is closed: from now on every load, unload and reload is refused
-           with `ExtensionsServiceShuttingDownError`. Loads and unloads already under
+        1. The registry is closed: from now on every load, unload and reload, and every
+           start of a plugin through the plugins service, is refused with
+           `ExtensionsServiceShuttingDownError`. Loads and unloads already under
            way are waited for, up to `timeout` seconds, so that nothing is torn down
            under a load that is about to commit. A load that settles after the registry
            closed is refused its commit, and tears itself down (see `_register`), and an
@@ -1014,7 +1018,11 @@ class ExtensionsService:
                 runnable,
                 timeout,
             )
-        if runnable.status.state != State.RUNNING:
+        # One stopped just before shutdown can still be finishing its run.
+        if (
+            runnable.status.state != State.RUNNING
+            and runnable._runtime_loop_task is None
+        ):
             self._logger.info(
                 "  - {} is not running, skipped stop procedure.",
                 runnable,
@@ -1025,7 +1033,8 @@ class ExtensionsService:
         # work before reclaiming what it uses, as a forced unload does.
         try:
             async with asyncio.timeout(timeout):
-                await runnable.stop()
+                if runnable.status.state == State.RUNNING:
+                    await runnable.stop()
                 await runnable.wait_until_stopped()
             self._logger.success("  - Stopped: {}.", runnable)
             return

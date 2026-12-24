@@ -34,6 +34,11 @@ again, as after a refusal. A plain unload is then refused; a forced unload, and 
 cancel the plugin instead (`on_cancelled()` runs) before tearing it down. The same
 happens to a plugin that refuses to stop.
 
+The same timeout covers what `on_running()` still does after `stop_event` is set, and
+`on_teardown()` does not run until `on_running()` has returned. If it is still running when
+the timeout ends, a plain unload is refused and the plugin stays loaded but `STOPPED`. A
+forced unload, and shutdown, cancel `on_running()`, without calling `on_cancelled()`.
+
 ## on_completed
 
 `on_completed()` fires when `on_running()` returns normally while the plugin is still

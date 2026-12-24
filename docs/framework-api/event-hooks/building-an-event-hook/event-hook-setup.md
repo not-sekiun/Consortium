@@ -1,6 +1,7 @@
 # Event Hook Setup
 
-`on_setup()` is called once when the event hook is registered, before any events fire.
+`on_setup()` is called once when the event hook is registered. The hook receives no events
+until it returns: those emitted meanwhile are not delivered to it later.
 Use it to initialise state in `self.environment` and load any external configuration.
 
 ```python

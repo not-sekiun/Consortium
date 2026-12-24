@@ -76,7 +76,9 @@ class _Plugin(BasePlugin):
         await self._run("on_started")
 
     async def on_running(self):
-        await asyncio.Event().wait()
+        if self._failures.get("on_running") == "hang":
+            await asyncio.Event().wait()
+        await self.stop_event.wait()
 
     async def on_stopped(self):
         await self._run("on_stopped")
@@ -270,7 +272,7 @@ async def test_a_plugin_that_fails_to_stop_is_only_unloaded_when_forced(
 
 # Shutdown never tears a plugin down while it still runs: one that refuses to stop, or
 # whose on_stopped hangs, is cancelled; one whose run goes on after its stop was
-# committed (this plugin's on_running ignores stop_event) has that run cancelled.
+# committed (its on_running ignores stop_event) has that run cancelled.
 @pytest.mark.parametrize(
     ("on_stopped", "expected_state"),
     [
@@ -283,7 +285,9 @@ async def test_a_plugin_that_fails_to_stop_is_only_unloaded_when_forced(
 async def test_shutdown_cancels_a_plugin_that_does_not_stop(
     registry, on_stopped, expected_state
 ):
-    failures = {} if on_stopped is None else {"on_stopped": on_stopped}
+    failures = (
+        {"on_running": "hang"} if on_stopped is None else {"on_stopped": on_stopped}
+    )
     plugin = await _running(registry, _Plugin(autostart=True, **failures))
 
     async with asyncio.timeout(2):
