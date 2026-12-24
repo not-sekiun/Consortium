@@ -83,7 +83,7 @@ def use_color(choice):
     if choice == "never":
         return False
     # 'auto'
-    return sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
+    return sys.stdout.isatty() and not os.environ.get("NO_COLOR")
 
 
 class DocstringInfo:
