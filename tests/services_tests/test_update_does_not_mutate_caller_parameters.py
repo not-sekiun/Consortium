@@ -140,3 +140,57 @@ async def test_updating_a_listener_leaves_the_caller_parameters_alone():
     assert caller_parameters == {"host": "10.0.0.1"}
     assert listener.parameters["host"] == "10.0.0.1"
     assert listener.parameters["secret"] == "original-secret"
+
+
+def _agent_template() -> _AgentTemplate:
+    template = _AgentTemplate()
+    template._services = make_extension_services()
+    template.agent_type = _AgentType()
+    return template
+
+
+def _listener_template() -> _ListenerTemplate:
+    template = _ListenerTemplate()
+    template._services = make_extension_services(
+        agents_service=MagicMock(get_all_agents=MagicMock(return_value=[]))
+    )
+    template.listener_type = _ListenerType()
+    template.listener_type._services = make_extension_services(
+        c2_types_service=MagicMock(
+            get_compatible_agent_type_names=MagicMock(return_value=set())
+        )
+    )
+    return template
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", ["listener", "generator"])
+async def test_objects_created_from_one_dictionary_do_not_share_it(kind):
+    create = (
+        _listener_template().create_listener
+        if kind == "listener"
+        else _agent_template().create_agent_generator
+    )
+    parameters = {"host": "10.0.0.1"}
+    first = create(parameters=parameters)
+    parameters["host"] = "10.0.0.2"
+    second = create(parameters=parameters)
+
+    assert parameters == {"host": "10.0.0.2"}
+    assert first.parameters["host"] == "10.0.0.1"
+    assert second.parameters["host"] == "10.0.0.2"
+
+
+# What an event hook receives: changing it must not change the listener.
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", ["listener", "generator"])
+async def test_serialized_parameters_are_a_copy(kind):
+    created = (
+        _listener_template().create_listener()
+        if kind == "listener"
+        else _agent_template().create_agent_generator()
+    )
+
+    created.to_json()["parameters"].pop("host")
+
+    assert created.parameters["host"] == "127.0.0.1"

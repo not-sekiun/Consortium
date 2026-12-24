@@ -19,6 +19,8 @@ async def on_triggered(self, event) -> None:
 | `event.message`    | `str`       | Human-readable description of what happened           |
 | `event.data`       | `dict`      | Structured data payload (contents vary by event type) |
 
+Every hook receives the same `Event`. Copy `event.data` before you change it.
+
 `event.to_json()` returns `{"event_type": str, "message": str, "data": dict}`.
 
 ## Branching on event type
