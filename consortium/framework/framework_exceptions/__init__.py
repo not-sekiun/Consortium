@@ -39,6 +39,9 @@ from consortium.framework.framework_exceptions.agent_generators_framework_except
     MissingAgentGeneratorConfigurationParameterError,
     RequiredAgentGeneratorBuildStepConfigurationParameterNotDeclaredError,
 )
+from consortium.framework.framework_exceptions.agent_handlers_framework_exceptions import (
+    AgentHandlersFrameworkError,
+)
 from consortium.framework.framework_exceptions.agent_messages_framework_exceptions import (
     AgentIncomingMessageRejectedError,
     AgentMessagesFrameworkError,
@@ -178,6 +181,7 @@ __all__ = [
     "AgentGeneratorStateError",
     "AgentGeneratorNotRunningError",
     "AgentGeneratorAlreadyRunningError",
+    "AgentHandlersFrameworkError",
     "AgentMessagesFrameworkError",
     "AgentIncomingMessageRejectedError",
     "MalformedAgentMessageError",

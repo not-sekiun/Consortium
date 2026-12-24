@@ -187,7 +187,7 @@ def test_start_server_warns_about_admin_options_a_persistent_database_ignores(
         (["--disable-extensions", "agent"], {"agent"}),
         (
             ["--disable-extensions", "all"],
-            {"plugin", "event-hook", "listener", "agent"},
+            {"plugin", "event-hook", "listener", "agent", "agent-handler"},
         ),
     ],
 )

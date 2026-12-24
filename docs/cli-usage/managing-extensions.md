@@ -30,13 +30,15 @@ The whole `consortium/extensions/` directory is searched recursively for `manife
 files, whatever folders they are in, with the same rules the server uses: a directory that
 holds a manifest is an extension, and manifests nested inside it are not separate extensions;
 hidden directories, `__pycache__` and symlinks are skipped. The extension's type is the
-`"type"` field of its manifest (`plugin`, `event-hook`, `listener` or `agent`), which is
-required: the server will not load an extension without one, so `list` and `show` report a
-manifest with no `"type"`, or an unknown one, as **invalid** and say why.
+`"type"` field of its manifest (`plugin`, `event-hook`, `listener`, `agent` or
+`agent-handler`), which is required: the server will not load an extension without one, so
+`list` and `show` report a manifest with no `"type"`, or an unknown one, as **invalid** and
+say why.
 
-The folders (`plugins/`, `event_hooks/`, `listeners/`, `agents/`) are a convention that
-`create` and `install` follow by default. They are never enforced: an extension in another
-folder works, and a type that differs from the folder it is in is not an error.
+The folders (`plugins/`, `event_hooks/`, `listeners/`, `agents/`, `handlers/`) are a
+convention that `create` and `install` follow by default. They are never enforced: an
+extension in another folder works, and a type that differs from the folder it is in is not
+an error.
 
 Manifests that cannot be parsed or fail validation are listed with the state **invalid**
 rather than hidden, so you can find and fix or uninstall them.

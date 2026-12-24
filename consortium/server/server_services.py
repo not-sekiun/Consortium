@@ -18,6 +18,7 @@ from consortium.server.services.agent_file_manager_service import (
     AgentFileManagerService,
 )
 from consortium.server.services.agent_generators_service import AgentGeneratorsService
+from consortium.server.services.agent_handlers_service import AgentHandlersService
 from consortium.server.services.agent_profiles_service import AgentProfilesService
 from consortium.server.services.agent_templates_payloads_service import (
     AgentTemplatesPayloadsService,
@@ -43,6 +44,9 @@ from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
 )
 from consortium.server.services.extensions.extensions_service import ExtensionsService
+from consortium.server.services.extensions.kinds.agent_handler_kind import (
+    AgentHandlerKind,
+)
 from consortium.server.services.extensions.kinds.agent_profile_kind import (
     AgentProfileKind,
 )
@@ -86,6 +90,7 @@ class ExtensionServices:
     release_service: ReleaseService
     events_service: EventsService
     event_hooks_service: EventHooksService
+    agent_handlers_service: AgentHandlersService
     agent_profiles_service: AgentProfilesService
     agent_templates_service: AgentTemplatesService
     agent_generators_service: AgentGeneratorsService
@@ -181,6 +186,7 @@ class ServerServices:
     events_websocket_service: EventsWebsocketService
     websocket_tickets_service: WebsocketTicketsService
     event_hooks_service: EventHooksService
+    agent_handlers_service: AgentHandlersService
     agent_profiles_service: AgentProfilesService
     agent_templates_service: AgentTemplatesService
     agent_generators_service: AgentGeneratorsService
@@ -204,6 +210,7 @@ class ServerServices:
     # what they load (`load_extension` of an already-instantiated extension).
     plugin_kind: PluginKind
     event_hook_kind: EventHookKind
+    agent_handler_kind: AgentHandlerKind
     agent_profile_kind: AgentProfileKind
     listener_profile_kind: ListenerProfileKind
 
@@ -216,6 +223,7 @@ class ServerServices:
             release_service=self.release_service,
             events_service=self.events_service,
             event_hooks_service=self.event_hooks_service,
+            agent_handlers_service=self.agent_handlers_service,
             agent_profiles_service=self.agent_profiles_service,
             agent_templates_service=self.agent_templates_service,
             agent_generators_service=self.agent_generators_service,
@@ -317,6 +325,7 @@ def build_server_services(
     websocket_tickets_service = WebsocketTicketsService()
     app_service = AppService()
     event_hook_kind = EventHookKind(events_service=events_service)
+    agent_handler_kind = AgentHandlerKind()
     agent_profile_kind = AgentProfileKind()
     listener_profile_kind = ListenerProfileKind()
     plugin_kind = PluginKind()
@@ -328,7 +337,13 @@ def build_server_services(
     # from its setup, and are torn down after the plugins that emit them.
     extension_registry = ExtensionRegistry()
     extensions_service = ExtensionsService(
-        kinds=[listener_profile_kind, agent_profile_kind, event_hook_kind, plugin_kind],
+        kinds=[
+            listener_profile_kind,
+            agent_handler_kind,
+            agent_profile_kind,
+            event_hook_kind,
+            plugin_kind,
+        ],
         registry=extension_registry,
         release_service=release_service,
         paths_service=paths_service,
@@ -345,6 +360,10 @@ def build_server_services(
     c2_types_service = C2TypesService(
         extension_registry=extension_registry,
         agent_profile_kind=agent_profile_kind,
+    )
+    agent_handlers_service = AgentHandlersService(
+        extension_registry=extension_registry,
+        agent_handler_kind=agent_handler_kind,
     )
     agent_profiles_service = AgentProfilesService(
         extension_registry=extension_registry,
@@ -438,6 +457,7 @@ def build_server_services(
         events_websocket_service=events_websocket_service,
         websocket_tickets_service=websocket_tickets_service,
         event_hooks_service=event_hooks_service,
+        agent_handlers_service=agent_handlers_service,
         agent_profiles_service=agent_profiles_service,
         agent_templates_service=agent_templates_service,
         agent_generators_service=agent_generators_service,
@@ -458,6 +478,7 @@ def build_server_services(
         extensions_service=extensions_service,
         plugin_kind=plugin_kind,
         event_hook_kind=event_hook_kind,
+        agent_handler_kind=agent_handler_kind,
         agent_profile_kind=agent_profile_kind,
         listener_profile_kind=listener_profile_kind,
     )

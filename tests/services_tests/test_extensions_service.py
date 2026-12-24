@@ -47,6 +47,9 @@ from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
 )
 from consortium.server.services.extensions.extensions_service import ExtensionsService
+from consortium.server.services.extensions.kinds.agent_handler_kind import (
+    AgentHandlerKind,
+)
 from consortium.server.services.extensions.kinds.agent_profile_kind import (
     AgentProfileKind,
 )
@@ -90,19 +93,26 @@ def log_messages():
 
 @pytest.fixture
 def env(extension_directory):
-    """An ExtensionsService over the four real kinds, loading from a temporary root."""
+    """An ExtensionsService over the five real kinds, loading from a temporary root."""
     app_service = make_app_service()
     events_service = EventsService()
     kinds = SimpleNamespace(
         plugin=PluginKind(),
         event_hook=EventHookKind(events_service=events_service),
         listener=ListenerProfileKind(),
+        agent_handler=AgentHandlerKind(),
         agent=AgentProfileKind(),
     )
     service = ExtensionsService(
         # In priority order: independent extensions load in it and shut down in the
         # reverse of it.
-        kinds=[kinds.listener, kinds.agent, kinds.event_hook, kinds.plugin],
+        kinds=[
+            kinds.listener,
+            kinds.agent_handler,
+            kinds.agent,
+            kinds.event_hook,
+            kinds.plugin,
+        ],
         registry=ExtensionRegistry(),
         release_service=ReleaseService(
             release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
@@ -1007,7 +1017,9 @@ async def test_an_extension_refused_its_label_is_never_created(env):
 
 
 @pytest.mark.parametrize("force", [False, True])
-@pytest.mark.parametrize("kind", ["plugin", "event-hook", "listener", "agent"])
+@pytest.mark.parametrize(
+    "kind", ["plugin", "event-hook", "listener", "agent", "agent-handler"]
+)
 async def test_an_extension_of_any_kind_with_http_routes_cannot_be_unloaded(
     env, kind, force
 ):

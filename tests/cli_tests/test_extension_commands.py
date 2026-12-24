@@ -410,7 +410,9 @@ def test_uninstall_removes_readonly_files(extension_root, capsys):
 # --- Create ---
 
 
-@pytest.mark.parametrize("kind", ["plugin", "event-hook", "listener", "agent"])
+@pytest.mark.parametrize(
+    "kind", ["plugin", "event-hook", "listener", "agent", "agent-handler"]
+)
 def test_create_safe_templates_all_types(extension_root, capsys, kind):
     name = 'Quoted "Name" line\nnext'
     code, result = invoke(

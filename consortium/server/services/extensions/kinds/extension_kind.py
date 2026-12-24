@@ -13,11 +13,11 @@ from consortium.server.models.extension_models import ExtensionType
 
 
 # What differs between kinds of extension (plugins, event hooks, listener profiles, agent
-# profiles), and nothing else. The loader and the registry are the same for every kind:
-# they are built with a kind and read these from it. `EntryT` is the class an extension
-# author writes (what the manifest entry point names) and `LoadedT` is what the server
-# keeps once it is assembled: the same object for plugins and event hooks, a profile
-# wrapping the template for listeners and agents.
+# handlers, agent profiles), and nothing else. The loader and the registry are the same
+# for every kind: they are built with a kind and read these from it. `EntryT` is the
+# class an extension author writes (what the manifest entry point names) and `LoadedT` is
+# what the server keeps once it is assembled: the same object for plugins, event hooks and
+# agent handlers, a profile wrapping the template for listeners and agents.
 class ExtensionKind[EntryT: ExtensionMetadata, LoadedT](ABC):
     # The `type` a manifest of this kind declares.
     manifest_type: ExtensionType
@@ -51,7 +51,7 @@ class ExtensionKind[EntryT: ExtensionMetadata, LoadedT](ABC):
     # The object the author wrote, inside what the server keeps: the template a profile
     # wraps, or the extension itself. Services are bound to it.
     def get_entry(self, loaded: LoadedT) -> EntryT:
-        # Plugins and event hooks keep the object as it was written.
+        # Plugins, event hooks and agent handlers keep the object as it was written.
         return cast(EntryT, loaded)
 
     # Runs after the registration checks and before the extension is committed to the
