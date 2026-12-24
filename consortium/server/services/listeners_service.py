@@ -283,6 +283,8 @@ class ListenersService:
                 parameter for the creating listener template.
             InvalidListenerParameterValueError: If a value in `parameters` fails
                 validation against the creating listener template.
+            ListenerTemplateValidatingFunctionError: If the creating listener template's
+                validating function rejects the updated set of parameters.
         """
         listener = self.get_listener_by_listener_id(listener_id=listener_id)
 
@@ -323,10 +325,12 @@ class ListenersService:
                         listener_str=str(listener),
                         parameter_name=parameter_name,
                     )
+                option = listener.creating_listener_template.options[parameter_name]
+                # Allow `None` for non-required options, as creation does.
+                if parameter_value is None and not option.required:
+                    continue
                 try:
-                    listener.creating_listener_template.options[
-                        parameter_name
-                    ].validate_value(value=parameter_value)
+                    option.validate_value(value=parameter_value)
                 except OptionValueValidationError as exc:
                     raise InvalidListenerParameterValueError(
                         listener_str=str(listener),

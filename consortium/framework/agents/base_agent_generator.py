@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import pathlib
 import types
 import uuid
@@ -817,7 +818,7 @@ class BaseAgentGenerator(
             "agent_generator_id": str(self.agent_generator_id),
             "name": self.name,
             "description": self.description,
-            "parameters": self.parameters,
+            "parameters": copy.deepcopy(self.parameters),
             "status": self.status.to_json(),
             "event_log": self.event_logger.to_json(
                 limit=limit, offset=offset, include_entries=include_event_log_entries

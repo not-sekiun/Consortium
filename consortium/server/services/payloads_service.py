@@ -87,10 +87,13 @@ class PayloadsService:
                 agent_template_id=agent_template_id,
             )
         )
-        agent_template.create_agent_generator(parameters=build_parameters)
+        # Validates the parameters and fills in the defaults of those left out.
+        agent_generator = agent_template.create_agent_generator(
+            parameters=build_parameters
+        )
         data = self._build_payload_resource_data(
             agent_template=agent_template,
-            build_parameters=build_parameters,
+            build_parameters=agent_generator.parameters,
             payload_data=payload_data,
         )
         resource = await operation(data=data, **kwargs)
@@ -480,14 +483,12 @@ class PayloadsService:
                     agent_template_id=agent_template_id,
                 )
             )
-            agent_template.create_agent_generator(
-                parameters=build_parameters if build_parameters is not None else {},
+            agent_generator = agent_template.create_agent_generator(
+                parameters=build_parameters
             )
             data = self._build_payload_resource_data(
                 agent_template=agent_template,
-                build_parameters=build_parameters
-                if build_parameters is not None
-                else {},
+                build_parameters=agent_generator.parameters,
                 payload_data=payload_data,
             )
 
