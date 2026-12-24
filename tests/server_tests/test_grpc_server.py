@@ -13,6 +13,7 @@ from consortium.server.grpc.generated import (
 from consortium.server.grpc.grpc_server import start_grpc_server
 from consortium.server.models.server_models import GrpcConfigModel
 from consortium.server.services.remote_providers_service import RemoteProvidersService
+from tests.server_tests.conftest import unused_port
 
 HELLO = pb2.ProviderEvent(
     hello=pb2.ProviderHello(provider_name="build-box", protocol_version="1.0")
@@ -30,49 +31,6 @@ def anyio_backend():
 @pytest.fixture(scope="module", autouse=True)
 async def event_loop_of_module(anyio_backend):
     yield
-
-
-def _unused_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
-@pytest.fixture
-def remote_providers_service():
-    return RemoteProvidersService()
-
-
-@pytest.fixture
-async def start_server(anyio_backend, remote_providers_service):
-    servers = []
-
-    async def start(**config) -> tuple[grpc.aio.Server, int]:
-        port = _unused_port()
-        server = await start_grpc_server(
-            grpc_config=GrpcConfigModel(local_port=port, **config),
-            remote_providers_service=remote_providers_service,
-        )
-        servers.append(server)
-        return server, port
-
-    yield start
-    for server in servers:
-        await server.stop(grace=None)
-
-
-@pytest.fixture
-async def connect(anyio_backend):
-    channels = []
-
-    async def open_stream(port: int):
-        channel = grpc.aio.insecure_channel(f"127.0.0.1:{port}")
-        channels.append(channel)
-        return pb2_grpc.ProviderControlStub(channel).Connect()
-
-    yield open_stream
-    for channel in channels:
-        await channel.close()
 
 
 async def _welcome(stream) -> pb2.Welcome:
@@ -199,12 +157,13 @@ from consortium.server.grpc.generated import (
 )
 from consortium.server.grpc.grpc_server import start_grpc_server
 from consortium.server.models.server_models import GrpcConfigModel
-from consortium.server.services.remote_providers_service import RemoteProvidersService
+from tests.server_tests.conftest import make_remote_provider_services
 
 async def main(port):
+    services = await make_remote_provider_services()
     server = await start_grpc_server(
         grpc_config=GrpcConfigModel(local_port=port),
-        remote_providers_service=RemoteProvidersService(),
+        remote_providers_service=services.providers,
     )
     hello = pb2.ProviderHello(provider_name="build-box", protocol_version="1.0")
     for _ in range(10):
@@ -226,7 +185,7 @@ gc.collect()
 # Needs a process of its own, because it hangs on Windows when this is broken.
 def test_a_process_that_served_grpc_can_exit():
     subprocess.run(
-        [sys.executable, "-c", _END_WITH_PROVIDERS_CONNECTED, str(_unused_port())],
+        [sys.executable, "-c", _END_WITH_PROVIDERS_CONNECTED, str(unused_port())],
         timeout=20,
         check=True,
         capture_output=True,

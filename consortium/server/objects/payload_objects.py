@@ -12,6 +12,7 @@ from consortium.server.objects.repository_objects import (
 )
 
 if TYPE_CHECKING:
+    from consortium.server.remote.remote_agent_template import RemoteAgentTemplate
     from consortium.server.services.agent_templates_service import AgentTemplatesService
 
 
@@ -68,7 +69,7 @@ class Payload:
         return self._resource.data["agent_type"]
 
     @property
-    def resolved_agent_template(self) -> BaseAgentTemplate | None:
+    def resolved_agent_template(self) -> BaseAgentTemplate | RemoteAgentTemplate | None:
         """The live agent template that generated this payload, or `None` if it cannot
         be resolved.
 
