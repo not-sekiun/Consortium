@@ -237,7 +237,7 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
                     try:
                         parameters = {
                             name: option_value_to_message(
-                                option=build.options[name], value=value
+                                option=build.agent_template.options[name], value=value
                             )
                             for name, value in build.parameters.items()
                             if value is not None
@@ -250,7 +250,7 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
                     message = pb2.ServerCommand(
                         start_build=pb2.StartBuild(
                             build_id=build_id,
-                            template_label=build.template_label,
+                            template_label=build.agent_template.label,
                             payload_id=str(build.payload_id),
                             parameters=parameters,
                         )

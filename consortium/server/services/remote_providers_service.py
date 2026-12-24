@@ -1,4 +1,5 @@
 import uuid
+from typing import Any, BinaryIO
 
 from loguru import logger
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
@@ -9,13 +10,16 @@ from consortium.framework._core.extensions import is_valid_extension_label
 from consortium.server.exceptions.service_exceptions.remote_providers_service_exceptions import (
     InvalidRemoteAgentTemplateError,
     RemoteAgentTemplateNotFoundError,
+    RemoteBuildNotFoundError,
 )
 from consortium.server.models.logging_models import LoggerType
+from consortium.server.objects.payload_objects import Payload
 from consortium.server.objects.remote_provider_objects import RemoteProviderSession
 from consortium.server.remote.remote_agent_template import (
     RemoteAgentTemplate,
     RemoteAgentTemplateRegistration,
 )
+from consortium.server.remote.remote_build import RemoteBuild
 from consortium.server.services.agent_handlers_service import AgentHandlersService
 from consortium.server.services.agent_templates_service import AgentTemplatesService
 from consortium.server.services.payloads_service import PayloadsService
@@ -116,6 +120,59 @@ class RemoteProvidersService:
         self._logger.info(
             "Remote provider {} unregistered agent template {}", session, agent_template
         )
+
+    # Only the provider that runs a build knows all three IDs.
+    @log_and_propagate_error_on_service_method
+    def get_remote_build(
+        self, session_id: str, build_id: str, payload_id: str
+    ) -> RemoteBuild:
+        for session in self._sessions.values():
+            build = session.builds.get(build_id)
+            if (
+                str(session.session_id) == session_id
+                and build is not None
+                and not build.finished.done()
+                and str(build.payload_id) == payload_id
+            ):
+                return build
+        raise RemoteBuildNotFoundError(build_id=build_id)
+
+    # `content` is an archive of a directory if there is an `archive_format`.
+    @log_and_propagate_error_on_service_method
+    async def create_payload(
+        self,
+        build: RemoteBuild,
+        content: BinaryIO,
+        archive_format: str | None,
+        name: str | None,
+        description: str,
+        payload_data: dict[str, Any],
+    ) -> Payload:
+        if archive_format is None:
+            payload = await self._payloads_service.create_payload_file(
+                agent_template_id=build.agent_template.agent_template_id,
+                build_parameters=build.parameters,
+                content=content,
+                payload_data=payload_data,
+                resource_id=build.payload_id,
+                name=name,
+                description=description,
+            )
+        else:
+            payload = await self._payloads_service.create_payload_directory(
+                agent_template_id=build.agent_template.agent_template_id,
+                build_parameters=build.parameters,
+                content=content,
+                payload_data=payload_data,
+                resource_id=build.payload_id,
+                archive_file_format=archive_format,
+                name=name,
+                description=description,
+            )
+        build.event_logger.artifact(
+            message=f"Uploaded payload '{payload.name}' ({build.payload_id})"
+        )
+        return payload
 
     # What the metadata of an extension class is checked for when it is defined or loaded.
     def _validate_registration(

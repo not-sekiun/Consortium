@@ -1,13 +1,13 @@
 import grpc
 
 from consortium.server.grpc.generated import generator_provider_pb2_grpc as pb2_grpc
+from consortium.server.grpc.generator_bridge_servicer import GeneratorBridgeServicer
 from consortium.server.grpc.provider_control_servicer import ProviderControlServicer
 from consortium.server.models.server_models import GrpcConfigModel
 from consortium.server.services.remote_providers_service import RemoteProvidersService
 
 
-# The caller stops the server it gets. GeneratorBridge is not served yet, so an upload
-# fails with UNIMPLEMENTED.
+# The caller stops the server it gets.
 async def start_grpc_server(
     grpc_config: GrpcConfigModel,
     remote_providers_service: RemoteProvidersService,
@@ -24,6 +24,14 @@ async def start_grpc_server(
         ProviderControlServicer(
             remote_providers_service=remote_providers_service,
             heartbeat_timeout_seconds=grpc_config.heartbeat_timeout_seconds,
+        ),
+        server,
+    )
+    pb2_grpc.add_GeneratorBridgeServicer_to_server(
+        GeneratorBridgeServicer(
+            remote_providers_service=remote_providers_service,
+            max_payload_bytes=grpc_config.max_payload_bytes,
+            read_timeout_seconds=grpc_config.heartbeat_timeout_seconds,
         ),
         server,
     )

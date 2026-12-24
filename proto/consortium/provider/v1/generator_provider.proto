@@ -16,7 +16,8 @@ service ProviderControl {
 
 service GeneratorBridge {
   // Uploads the payload of a running build. The first message is the header, and every
-  // later one a chunk. Finish the upload before sending BuildFinished.
+  // later one a chunk. Finish the upload before sending BuildFinished. A build has one
+  // payload, but an upload that failed can be tried again.
   rpc UploadPayload(stream UploadPayloadRequest) returns (UploadPayloadResponse);
 }
 
@@ -66,6 +67,7 @@ message RegisterTemplate {
   repeated BuildStepSpec build_steps = 11;
 }
 
+// Builds of the template that are running go on, but cannot upload a payload any more.
 message UnregisterTemplate {
   string label = 1;
 }

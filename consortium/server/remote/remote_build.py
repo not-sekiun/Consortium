@@ -1,7 +1,7 @@
 import asyncio
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import JsonValue
 
@@ -12,6 +12,9 @@ from consortium.framework._core.utils import utc_now
 from consortium.framework.framework_exceptions.agent_generators_framework_exceptions import (
     AgentGeneratorBuildStepRuntimeError,
 )
+
+if TYPE_CHECKING:
+    from consortium.server.remote.remote_agent_template import RemoteAgentTemplate
 
 
 # What a provider reports of one of its build steps. The step itself runs over there.
@@ -71,16 +74,14 @@ class RemoteAgentGeneratorBuildStep:
 class RemoteBuild:
     def __init__(
         self,
-        template_label: str,
-        options: dict[str, Any],
+        agent_template: RemoteAgentTemplate,
         parameters: dict[str, Any],
         payload_id: uuid.UUID,
         build_steps: list[RemoteAgentGeneratorBuildStep],
         event_logger: EventLogger,
     ):
         self.build_id = uuid.uuid4()
-        self.template_label = template_label
-        self.options = options
+        self.agent_template = agent_template
         self.parameters = parameters
         self.payload_id = payload_id
         self.build_steps = build_steps

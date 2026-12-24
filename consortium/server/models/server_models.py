@@ -54,7 +54,9 @@ class GrpcConfigModel(BaseModel):
 
     local_host: str = "127.0.0.1"
     local_port: int = Field(default=50051, ge=1, le=65535)
+    # Also how long a payload upload may pause.
     heartbeat_timeout_seconds: float = Field(default=30, gt=0)
+    max_payload_bytes: int = Field(default=512 * 1024 * 1024, gt=0)
 
     # Nothing authenticates a remote provider, so only this machine may reach the port.
     @field_validator("local_host")

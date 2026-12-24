@@ -33,3 +33,16 @@ class RemoteAgentTemplateNotFoundError(RemoteProvidersServiceError):
                 f"'{label}'."
             )
         )
+
+
+class RemoteBuildNotFoundError(RemoteProvidersServiceError):
+    """Raised when a remote provider has no running build with the given IDs."""
+
+    code = "REMOTE_BUILD_NOT_FOUND_ERROR"
+
+    def __init__(self, build_id: str):
+        super().__init__(
+            message=(
+                f"The session has no running build '{build_id}' with this payload ID."
+            )
+        )

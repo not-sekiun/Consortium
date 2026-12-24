@@ -100,6 +100,13 @@ async def test_a_provider_that_never_says_hello_is_disconnected(start_server, co
 
 
 @pytest.mark.anyio
+async def test_an_upload_that_sends_nothing_is_ended(start_server, open_channel):
+    _, port = await start_server(heartbeat_timeout_seconds=0.2)
+    upload = pb2_grpc.GeneratorBridgeStub(await open_channel(port)).UploadPayload()
+    assert await upload.code() == grpc.StatusCode.DEADLINE_EXCEEDED
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     "event",
     [
@@ -157,15 +164,18 @@ from consortium.server.grpc.generated import (
 )
 from consortium.server.grpc.grpc_server import start_grpc_server
 from consortium.server.models.server_models import GrpcConfigModel
+from tests.database_helpers import create_in_memory_test_engine
 from tests.server_tests.conftest import make_remote_provider_services
 
 async def main(port):
-    services = await make_remote_provider_services()
+    engine = await create_in_memory_test_engine()
+    services = await make_remote_provider_services(engine=engine, payloads_directory=None)
     server = await start_grpc_server(
         grpc_config=GrpcConfigModel(local_port=port),
         remote_providers_service=services.providers,
     )
     hello = pb2.ProviderHello(provider_name="build-box", protocol_version="1.0")
+    await engine.dispose()
     for _ in range(10):
         channel = grpc.aio.insecure_channel(f"127.0.0.1:{port}")
         stream = pb2_grpc.ProviderControlStub(channel).Connect()

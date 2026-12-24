@@ -129,8 +129,7 @@ class RemoteAgentGenerator(RunnableLifeCycle):
         self.agent_generator_build_steps = self._create_build_steps()
         self.event_logger.clear_progress()
         self._build = build = RemoteBuild(
-            template_label=agent_template.label,
-            options=agent_template.options,
+            agent_template=agent_template,
             parameters=self.parameters,
             payload_id=agent_template.reserve_payload_id(),
             build_steps=self.agent_generator_build_steps,
