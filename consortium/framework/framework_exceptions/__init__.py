@@ -62,6 +62,7 @@ from consortium.framework.framework_exceptions.agent_templates_framework_excepti
     AgentTemplatesFrameworkError,
     AgentTemplateValidatingFunctionError,
     DuplicateAgentTemplateOptionNameError,
+    EmptyTemplateAgentTypeNameError,
     MissingRequiredAgentTemplateOptionError,
 )
 from consortium.framework.framework_exceptions.base_framework_exception import (
@@ -192,6 +193,7 @@ __all__ = [
     "UnresolvableAgentTypeError",
     "AgentTemplatesFrameworkError",
     "DuplicateAgentTemplateOptionNameError",
+    "EmptyTemplateAgentTypeNameError",
     "AgentTemplateOptionError",
     "AgentTemplateValidatingFunctionError",
     "AgentTemplateOptionNotFoundError",
