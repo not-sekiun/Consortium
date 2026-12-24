@@ -1,6 +1,8 @@
 import argparse
 import asyncio
+import functools
 import io
+import sqlite3
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -62,6 +64,58 @@ def test_start_server_reports_a_config_that_cannot_be_loaded(monkeypatch, capsys
 
     assert capsys.readouterr().out == "Failed to start server. Server config failed\n"
     builder.assert_not_called()
+
+
+def _run_with_database(database, monkeypatch, tmp_path):
+    config = tmp_path / "server.yaml"
+    config.write_text(
+        "server:\n"
+        "  local_host: 127.0.0.1\n"
+        "  local_port: 0\n"
+        "  disabled_extension_types: all\n"
+        f"  database: {{url: 'sqlite+aiosqlite:///{database.as_posix()}'}}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("CONSORTIUM_DATABASE_URL", raising=False)
+    monkeypatch.setattr(
+        start_server,
+        "build_server_services",
+        functools.partial(
+            start_server.build_server_services, server_data_directory=tmp_path
+        ),
+    )
+    start_server.main(arguments=_server_arguments(["-s", str(config)]))
+
+
+def test_the_server_exits_when_the_configured_database_cannot_be_opened(
+    monkeypatch, tmp_path, capsys
+):
+    database = tmp_path / "missing" / "consortium.db"
+
+    with pytest.raises(SystemExit) as exited:
+        _run_with_database(database, monkeypatch, tmp_path)
+
+    assert exited.value.code == 1
+    output = capsys.readouterr().out
+    assert "Failed to start server." in output
+    assert database.name in output
+    # It must not have started on an in-memory database, whose admin has a known password.
+    assert "created user account" not in output
+
+
+def test_the_server_exits_when_the_database_schema_is_incompatible(
+    monkeypatch, tmp_path, capsys
+):
+    database = tmp_path / "old.db"
+    connection = sqlite3.connect(database)
+    connection.execute("CREATE TABLE user_accounts (username TEXT, password TEXT)")
+    connection.close()
+
+    with pytest.raises(SystemExit) as exited:
+        _run_with_database(database, monkeypatch, tmp_path)
+
+    assert exited.value.code == 1
+    assert "Failed to start server." in capsys.readouterr().out
 
 
 def test_start_server_uses_default_config_paths(monkeypatch, tmp_path):

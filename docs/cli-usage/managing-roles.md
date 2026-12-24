@@ -10,7 +10,7 @@ uv run consortium.py role show OPERATOR --json
 ```
 
 `role` finds the database the same way [`account`](managing-accounts.md#which-database-is-used)
-does, and like it never falls back to an in-memory database. Unlike `account`, `role` has no
+does, and like it refuses an in-memory database. Unlike `account`, `role` has no
 interactive browser; running it without a subcommand prints its help.
 
 ## Identifying roles

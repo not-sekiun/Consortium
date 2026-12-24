@@ -1,7 +1,8 @@
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.orm.exc import StaleDataError
 
 from consortium.server.database.database_models import ExtensionStoreEntryDBModel
@@ -55,6 +56,8 @@ class ExtensionStoreDatabase(BaseDatabase):
                         )
                     else:
                         entry.value = value
+                        # SQLAlchemy skips a value equal to the old one, as 1 is to True.
+                        flag_modified(entry, "value")
                         entry.datetime_updated = now
                 return
             except DatabaseIntegrityError:
@@ -85,8 +88,10 @@ class ExtensionStoreDatabase(BaseDatabase):
             ExtensionStoreEntryDBModel.collection == collection,
         )
         if key_prefix:
+            # Not `startswith()`: SQLite's LIKE ignores case.
             statement = statement.where(
-                ExtensionStoreEntryDBModel.key.startswith(key_prefix, autoescape=True)
+                func.substr(ExtensionStoreEntryDBModel.key, 1, len(key_prefix))
+                == key_prefix
             )
         statement = statement.order_by(ExtensionStoreEntryDBModel.key)
         async with self._session(

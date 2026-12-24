@@ -60,9 +60,8 @@ The flags for the `logging` section are listed in [Logging](logging.md#command-l
 
 ### In-memory database account
 
-When the server runs against an in-memory database (either selected directly or entered by
-fallback), it creates an account with the `ADMIN` role at startup. The username and
-password both default to `admin`. Set them under `server.database.in_memory_admin` in the
+When the server runs against an in-memory database, it creates an account with the
+`ADMIN` role at startup. The username and password both default to `admin`. Set them under `server.database.in_memory_admin` in the
 [configuration file](server-configuration.md), or with `--admin-username` and
 `--admin-password`. The server ignores these settings on a persistent database and logs a
 warning if you pass either flag with one.

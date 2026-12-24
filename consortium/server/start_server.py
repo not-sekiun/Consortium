@@ -12,6 +12,10 @@ from consortium.server.database.engine import is_in_memory_sqlite_url
 from consortium.server.exceptions.infrastructure_exceptions.config_exceptions import (
     ServerConfigLoadError,
 )
+from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
+    IncompatibleDatabaseSchemaError,
+    PersistentDatabaseUnavailableError,
+)
 from consortium.server.exceptions.service_exceptions.logging_service_exceptions import (
     LoggingServiceError,
 )
@@ -119,8 +123,7 @@ async def _start_server(arguments: argparse.Namespace) -> None:
     ):
         _logger.warning(
             "--admin-username and --admin-password only apply to an in-memory "
-            "database, so they are ignored unless the configured database cannot be "
-            "used and the server falls back to one."
+            "database, so they are ignored."
         )
     await Server(services=services).start_server()
 
@@ -130,3 +133,9 @@ def main(arguments: argparse.Namespace) -> None:
         asyncio.run(_start_server(arguments=arguments))
     except KeyboardInterrupt:
         pass
+    except (
+        PersistentDatabaseUnavailableError,
+        IncompatibleDatabaseSchemaError,
+    ) as exc:
+        print(f"Failed to start server. {exc.message}")
+        sys.exit(1)

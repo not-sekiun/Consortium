@@ -44,8 +44,8 @@ For example, `user_account create alice secretpass OPERATOR` creates an `OPERATO
 for full details.
 
 !!! note
-    An in-memory database (whether selected with `-db`/`--database` or entered by fallback;
-    see [Server Configuration](server-configuration.md#database)) starts empty every time
+    An in-memory database (used with `-db`/`--database`, or when none is configured; see
+    [Server Configuration](server-configuration.md#database)) starts empty every time
     and cannot be reached by `consortium account`, so the server creates an `ADMIN` account
     in it at startup. The [in-memory account settings](server-usage-overview.md#in-memory-database-account)
     control its username and password. The database is discarded when the server stops.
@@ -73,8 +73,7 @@ successful login.
 
 !!! important "Upgrading from a pre-hashing database"
     Databases created by an earlier version that stored a plaintext `password` column are
-    rejected at startup with `IncompatibleDatabaseSchemaError`. Neither the server nor
-    `consortium account` falls back to an in-memory database for this error. Point the
+    rejected by both the server and `consortium account`. Point the
     server at a new database, or drop the `user_accounts` table and recreate accounts with
     `consortium account create`.
 
