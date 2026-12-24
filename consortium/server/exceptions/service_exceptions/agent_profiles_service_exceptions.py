@@ -5,10 +5,10 @@ Exception hierarchy:
     - [`AgentProfilesServiceError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.AgentProfilesServiceError]
         - [`AgentProfileNotFoundError`][consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions.AgentProfileNotFoundError]
 
-The errors of loading an agent profile (an invalid manifest, a missing dependency, a
-duplicate label, ...) are the generic errors of `extensions_service_exceptions`: one
-extension loader serves every kind of extension. Only the not-found error is agent
-profile specific.
+Invalid manifests, missing dependencies and duplicate labels raise the generic errors
+of `extensions_service_exceptions`. A profile whose dependencies do not include the
+handler that owns its agent type raises
+[`UndeclaredAgentHandlerError`][consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions.UndeclaredAgentHandlerError].
 """
 
 from consortium.server.exceptions.service_exceptions import (

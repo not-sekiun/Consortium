@@ -41,7 +41,7 @@ class AgentTaskingError(AgentsObjectError):
 
 class AgentCapabilityNotFoundError(AgentTaskingError):
     """Raised when the agent tasking references a command that does not match any
-    capability of the agent's type.
+    capability of the agent's handler.
     """
 
     code = "AGENT_CAPABILITY_NOT_FOUND_ERROR"

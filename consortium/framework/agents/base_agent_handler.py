@@ -26,9 +26,9 @@ class _AgentHandlerMetadataModel(ExtensionMetadataModel):
 
 
 class BaseAgentHandler(ExtensionServicesMixin, ExtensionMetadata):
-    """Base class for agent handlers, which run the tasks of one type of agent.
+    """Base class for handlers that own an agent type or just share capabilities.
 
-    An agent handler owns an agent type and the capabilities the server runs for agents
+    A handler with an agent type provides the capabilities the server runs for agents
     of that type. Agent templates build the agents, and name the agent type of the
     handler that runs their tasks. Several templates can share one handler, so agents
     built in different ways can speak the same protocol without repeating its
@@ -37,17 +37,15 @@ class BaseAgentHandler(ExtensionServicesMixin, ExtensionMetadata):
     Attributes:
         agent_handler_id: Unique identifier for this agent handler instance, generated
             as a UUID4.
-        agent_type: Name of the agent type this handler runs tasks for. Agents register
-            with it and agent templates refer to it. Required, must be non-empty, and
-            only one loaded handler can own it. `None` for a handler that runs no agents
-            and only holds capabilities for other handlers to reuse.
-        capabilities: The capability classes agents of this type can be tasked with, and
-            references to the capabilities of other handlers. Declared as a set at the
-            class level; converted to a name-keyed dict of the handler's own capability
-            classes at class definition time. The referenced ones are added to the
-            handler when it is loaded, after `__init__`.
-        capability_references: The references declared in `capabilities`. Set at class
-            definition time.
+        agent_type: Required. A non-empty type name or `None` for a handler that only
+            shares capabilities. Agents register with the name and agent templates
+            refer to it. Only one loaded handler can own a given name.
+        capabilities: A set of capability classes and `CapabilityReference` objects.
+            At class definition time this becomes a name-keyed dict of the handler's
+            own capability classes. Referenced classes are added to the instance's
+            dict when the handler loads, after `__init__`.
+        capability_references: A frozenset of the references declared in `capabilities`,
+            collected at class definition time.
         root_directory: Filesystem path to the project directory containing this agent
             handler's source code.
         services: Namespace providing programmatic access to server-level framework

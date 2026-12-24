@@ -70,10 +70,6 @@ class ArtifactsService:
             return {"agent": None}
 
         agent = self._agents_service.get_agent_by_agent_id(agent_id=agent_id)
-        # The persistent reference is built here rather than from the agent's own
-        # `to_json_reference`, which is the live form embedding the full agent type
-        # descriptor. Only the agent type's name is recorded: the descriptor itself
-        # belongs to the live agent type registry and would go stale once on disk.
         agent_reference = PersistentAgentReferenceModel(
             agent_id=str(agent.agent_id),
             name=agent.name,

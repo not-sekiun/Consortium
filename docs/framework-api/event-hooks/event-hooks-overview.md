@@ -37,7 +37,7 @@ reference.
 
 ## Project structure
 
-Each event hook lives in its own directory under `consortium/extensions/event_hooks/`,
+By default, a standalone event hook lives under `consortium/extensions/event_hooks/`,
 containing at minimum a `manifest.json` and an `event_hook.py`. See
 [Project Setup](building-an-event-hook/project-setup.md) for the full directory layout
 and manifest format.

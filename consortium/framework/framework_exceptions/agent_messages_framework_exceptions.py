@@ -131,8 +131,8 @@ class UnresolvableAgentTypeError(AgentIncomingMessageRejectedError):
 
     A registering agent identifies itself by exactly one of the payload it was built from
     or the agent type it claims to be, and neither is verified. This is that claim naming
-    nothing the framework knows: an unknown payload ID, or an agent type name that no
-    loaded agent type answers to.
+    nothing the framework knows, either an unknown payload ID or an agent type that no
+    loaded handler owns.
     """
 
     code = "UNRESOLVABLE_AGENT_TYPE_ERROR"

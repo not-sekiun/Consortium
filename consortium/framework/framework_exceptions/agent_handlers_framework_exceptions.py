@@ -31,7 +31,7 @@ class EmptyAgentTypeNameError(ExtensionConfigurationError, AgentHandlersFramewor
 class DuplicateAgentCapabilityNameError(
     ExtensionConfigurationError, AgentHandlersFrameworkError
 ):
-    """Raised when two of an agent handler's capabilities have the same name."""
+    """Raised when two capability classes declared directly on a handler share a name."""
 
     code = "DUPLICATE_AGENT_CAPABILITY_NAME_ERROR"
 

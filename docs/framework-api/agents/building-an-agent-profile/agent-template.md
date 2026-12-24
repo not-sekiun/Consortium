@@ -37,7 +37,7 @@ can share the same generator class.
 
 ## The agent type
 
-`agent_type` names the type of the generated agents. The
+`agent_type` must be a non-empty string naming the type of the generated agents. The
 [agent handler](agent-handler.md) that owns it decides what those agents can be tasked
 with. The handler is a separate extension, so list its label in `extension_dependencies`:
 

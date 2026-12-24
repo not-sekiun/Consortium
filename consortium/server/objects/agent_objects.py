@@ -313,7 +313,7 @@ class Agent:
 
         Args:
             command: The name of the capability to run, matched against the capabilities
-                of this agent's type.
+                of this agent's handler.
             arguments: The arguments to run the capability with, keyed by option name.
                 Omitted optional options are filled in from their declared defaults. The
                 provided dictionary is not mutated.
@@ -323,7 +323,7 @@ class Agent:
 
         Raises:
             AgentCapabilityNotFoundError: If command does not name a capability of this
-                agent's type.
+                agent's handler.
             MissingRequiredAgentCapabilityOptionError: If a required option is absent
                 from arguments.
             AgentCapabilityOptionNotFoundError: If arguments contains an unknown option
@@ -1131,7 +1131,7 @@ class Agent:
                 )
             )
 
-        # Capabilities run with the services of the handler that declares them.
+        # Reused capabilities run with the services of this agent's handler.
         # Imported here: the server services import this module.
         from consortium.server.server_services import AgentCapabilityServices
 

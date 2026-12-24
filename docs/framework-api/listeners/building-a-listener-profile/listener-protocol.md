@@ -41,10 +41,11 @@ agent = self.services.connected_agents_service.register_agent(
 # agent.agent_id is the UUID the framework assigned; send it back to the agent
 ```
 
-Exactly one of `payload_id` or `agent_type` must be provided. `payload_id` is preferred:
-it links the registered agent back to the generated payload and resolves the agent type
-automatically. `agent_type` is a fallback for agents that self-identify by type name. All
-other fields are optional system metadata that improve the agent's detail view.
+A `RegistrationMessageModel` requires exactly one of `payload_id` or `agent_type`.
+When passed as individual arguments, at least one is required. The server looks up any
+supplied `payload_id` and uses the recorded type unless `agent_type` is also supplied.
+`payload_id` is preferred, as it links the registered agent back to the generated payload.
+All other fields are optional system metadata that improve the agent's detail view.
 
 `register_agent` is synchronous. The `Agent` it returns has `agent.agent_id` (a
 `uuid.UUID`) which must be sent back to the agent as its identity token.

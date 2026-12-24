@@ -43,8 +43,8 @@ class AgentHandlerKind(ExtensionKind[BaseAgentHandler, BaseAgentHandler]):
     def assemble(self, entry: BaseAgentHandler) -> BaseAgentHandler:
         return entry
 
-    # An agent type names exactly one handler, so agents and templates can refer to it by
-    # that name alone. A handler without one runs no agents, so any number can load.
+    # Agents identify a handler by type. Templates must also depend on its label.
+    # A handler without a type runs no agents, so any number can load.
     async def on_register(
         self,
         loaded: BaseAgentHandler,

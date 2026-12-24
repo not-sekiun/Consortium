@@ -19,7 +19,8 @@ The objects an extension creates share its namespace, so they all see the same d
 | Event hook     | The event hook                                                                 |
 
 A capability always runs with the namespace of its agent handler, whichever agent profile
-built the agent.
+built the agent. For a reused capability, this is the namespace of the handler that
+owns the agent's type.
 
 ## Collections, keys and values
 

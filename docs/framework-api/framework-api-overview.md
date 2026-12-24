@@ -12,6 +12,7 @@ information on each type of extension, check the following pages:
 
 - [Listeners Overview](listeners/listeners-overview.md)
 - [Agents Overview](agents/agents-overview.md)
+- [AgentHandler](agents/building-an-agent-profile/agent-handler.md)
 - [Plugins Overview](plugins/plugins-overview.md)
 - [Event Hooks Overview](event-hooks/event-hooks-overview.md)
 
@@ -33,7 +34,7 @@ shared by plugins, listeners and agent generators.
 |------------|-----------------------------|--------------------------------------|-----------------------------------------------------------------|
 | Listener   | `extensions/listeners/`     | `listener_template:ListenerTemplate` | Runs a network server that agents connect through               |
 | Agent      | `extensions/agents/`        | `agent_template:AgentTemplate`       | Builds agent payloads                                           |
-| Agent handler | `extensions/handlers/`   | `agent_handler:AgentHandler`         | Handles the tasks and results of one type of agent              |
+| Agent handler | `extensions/handlers/`   | `agent_handler:AgentHandler`         | Provides capabilities for one agent type or shares them with other handlers |
 | Plugin     | `extensions/plugins/`       | `plugin:Plugin`                      | Runs a persistent background loop alongside the server          |
 | Event hook | `extensions/event_hooks/`   | `event_hook:EventHook`               | Reacts to discrete framework events as they fire                |
 
@@ -44,8 +45,9 @@ every extension follows the same discovery and identity rules described below.
 ## Extension project structure
 
 Each extension is a directory under `consortium/extensions/`, by convention in its type's
-folder. Every extension directory contains a `manifest.json`, plus the module file(s) that
-hold the entry point class:
+folder. Extensions installed as a [bundle](../cli-usage/managing-extensions.md#extension-bundles)
+stay together under `consortium/extensions/bundles/<name>/` by default. Every extension
+directory contains a `manifest.json`, plus the module file(s) that hold the entry point class.
 
 ```
 consortium/extensions/plugins/my_plugin/
@@ -135,7 +137,7 @@ The `name` is the human-readable display text shown in the client and logs. It i
 free-form and can be changed at any time without consequence, because nothing references
 an extension by its name.
 
-- For plugins and event hooks, `name` is a class attribute the author sets.
+- For plugins, event hooks and agent handlers, `name` is a class attribute the author sets.
 - Listener and agent profiles also have a class-level `name`, but that is the name of
   the profile. Each running listener or agent has its own separate instance name,
   supplied when it is created or registered and editable by the operator. A single
@@ -146,9 +148,10 @@ name.
 
 ### ID
 
-An **ID** identifies a single running instance, not the extension definition. Each running
-plugin, listener, agent, or event hook is assigned a `uuid.UUID` (`self.plugin_id`,
-`self.listener_id`, `self.agent_id`, `self.event_hook_id`) when it is instantiated. IDs
+An **ID** identifies a single running instance, not the extension definition. Each
+plugin, listener, agent, agent handler, or event hook is assigned a `uuid.UUID`
+(`self.plugin_id`, `self.listener_id`, `self.agent_id`, `self.agent_handler_id`,
+`self.event_hook_id`) when it is instantiated. IDs
 are generated fresh every time and are **not** stable across restarts, so they are only
 useful for addressing a live instance during the current server session, never for
 durable references.
@@ -331,7 +334,8 @@ file under `consortium/extensions/` changes.
 ## Where to go next
 
 - Build one end to end: [Listeners](listeners/listeners-overview.md),
-  [Agents](agents/agents-overview.md), [Plugins](plugins/plugins-overview.md),
+  [Agents](agents/agents-overview.md),
+  [Agent handlers](agents/building-an-agent-profile/agent-handler.md), [Plugins](plugins/plugins-overview.md),
   [Event Hooks](event-hooks/event-hooks-overview.md).
 - Store data that survives restarts:
   [Persisting Extension Data](persisting-extension-data.md).

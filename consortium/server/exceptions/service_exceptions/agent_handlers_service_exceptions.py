@@ -10,9 +10,9 @@ Exception hierarchy:
         - [`ReferencedAgentCapabilityNotFoundError`][consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions.ReferencedAgentCapabilityNotFoundError]
         - [`ConflictingAgentCapabilityNameError`][consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions.ConflictingAgentCapabilityNameError]
 
-The errors of loading an agent handler (an invalid manifest, a missing dependency, a
-duplicate label, ...) are the generic errors of `extensions_service_exceptions`: one
-extension loader serves every kind of extension.
+Invalid manifests, missing dependencies and duplicate labels raise the generic errors
+of `extensions_service_exceptions`. Duplicate agent types and errors resolving capability
+references raise the handler errors listed above.
 """
 
 from consortium.server.exceptions.service_exceptions import (

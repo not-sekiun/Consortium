@@ -80,8 +80,8 @@ class BaseAgentTemplate(ExtensionServicesMixin, ExtensionMetadata):
     Attributes:
         agent_generator: The generator class that this template instantiates when
             creating a new agent generator.
-        agent_type: Name of the agent type of the generated agents. The agent handler
-            that owns it runs their tasks, and must be listed in
+        agent_type: Non-empty string naming the type of the generated agents. The
+            handler that owns it runs their tasks and must be listed in
             `extension_dependencies` or the template does not load.
         compatible_listener_types: Names of listener types that agents generated from
             this template can connect through.
