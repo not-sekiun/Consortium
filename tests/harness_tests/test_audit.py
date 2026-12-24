@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 from langchain.messages import AIMessage, ToolMessage
 
-from consortium.harness.config import load_config
+from consortium.harness.config import CONSORTIUM_ROOT, load_config
 from consortium.harness.engine import Engine
 from consortium.harness.exceptions import ModelConfigError
 from consortium.harness.permissions.audit import AuditLog
@@ -332,24 +332,12 @@ def test_a_forbidden_call_the_bypass_flag_lets_through_is_logged(tmp_path):
     assert (forbidden["outcome"], forbidden["decided_by"]) == ("allowed", "bypass_flag")
 
 
-def test_a_relative_folder_is_under_the_config_files_folder(tmp_path):
-    config = tmp_path / "harness.yaml"
-    config.write_text(
-        "llm: {provider: ollama, model: m}\npermissions: {audit_log: audit}\n",
-        encoding="utf-8",
-    )
-    model = ScriptedModel.replying(tool_call("act", {"command": "safe ls"}), "Done.")
-    with patch("consortium.harness.engine.load_model", return_value=model):
-        engine = Engine(config_path=config, tools=[act])
-    _ask(engine)
-
-    assert [event["tool"] for event in _lines(tmp_path / "audit")] == ["act"]
-
-
 def test_the_log_is_on_by_default_and_can_be_turned_off(tmp_path):
     config = tmp_path / "harness.yaml"
     config.write_text("llm: {provider: ollama, model: m}\n", encoding="utf-8")
-    assert load_config(config).permissions.audit_log == "logs"
+    assert load_config(config).permissions.audit_log == str(
+        CONSORTIUM_ROOT / "data" / "harness" / "logs"
+    )
     config.write_text(
         "llm: {provider: ollama, model: m}\npermissions: {audit_log: null}\n",
         encoding="utf-8",

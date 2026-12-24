@@ -1,3 +1,12 @@
+# Configuration of the Consortium harness. Restart the harness to apply changes.
+#
+# Every setting here except `llm.options`, `servers` and `permissions.rules` has a command
+# line flag that overrides it for one run:
+#   consortium harness --help
+#
+# Relative file paths are resolved from the Consortium project root. Quote text that YAML
+# would read as something else, such as a password of only digits: "123456".
+
 # Install the selected backend, then open the harness UI:
 #   uv sync --all-packages --group harness-ollama
 #   uv run python consortium.py harness
@@ -22,7 +31,7 @@ servers:
     username: admin
     password: admin
     # Set to true for a server that has TLS turned on. If its certificate is self-signed,
-    # point `tls_ca_file` at a copy of it, relative to this file's folder.
+    # point `tls_ca_file` at a copy of it.
     use_tls: false
     tls_ca_file: null
 
@@ -69,19 +78,17 @@ permissions:
   #       tactics: [discovery]
   #     risk: safe
   # Every call that runs or is refused, and every answer at the review prompt, is
-  # logged as one JSON line in <folder>/audit-<date>.jsonl. The folder is relative to
-  # this file's folder; null turns the log off.
-  audit_log: logs
+  # logged as one JSON line in <folder>/audit-<date>.jsonl. null turns the log off.
+  audit_log: data/harness/logs
   # A turn that makes more tool calls than this is ended, so a model stuck in a loop
   # stops by itself.
   max_tool_calls_per_turn: 50
 
-# The folder the agent's file tools are kept to, relative to this file's folder. Shell
-# commands start in it but can reach everything your account can, which is why they
+# The folder the agent's file tools are kept to. Shell commands start in it but can reach everything your account can, which is why they
 # always ask first unless a rule above or the mode says otherwise. Remove this section
 # to load neither the file tools nor the shell.
 workspace:
-  root: ../../workspace
+  root: workspace
   command_timeout_seconds: 120
 
 # How long the conversation can grow. Once it reaches about `summarize_at_tokens`, the
@@ -92,6 +99,18 @@ workspace:
 history:
   summarize_at_tokens: 24000
   keep_tokens: 6000
+
+# The harness's own log, mostly of its requests to the Consortium servers: set the level
+# to DEBUG to see them all. It is only written to the file, never to the terminal.
+logging:
+  # TRACE, DEBUG, INFO, SUCCESS, WARNING, ERROR or CRITICAL.
+  level: INFO
+  # null turns the log off. {time} is replaced with the time the harness started.
+  log_file: "data/harness/logs/{time}.log"
+  # When to start a new file, such as "10 MB" or "1 day". null never does.
+  rotation: null
+  # How many old files to keep, or for how long, such as "7 days". null keeps them all.
+  retention: 1
 
 # OpenAI alternative (set OPENAI_API_KEY in your environment):
 #   uv sync --all-packages --group harness-openai

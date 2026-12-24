@@ -1,16 +1,17 @@
 import asyncio
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 from unittest.mock import ANY, AsyncMock, patch
 
 import pytest
 from langchain.messages import AIMessage, ToolMessage
 from langchain.tools import BaseTool, tool
 
-from consortium.cli.commands.harness import PERMISSION_MODES
+from consortium.cli.commands.harness import PERMISSION_MODES, PROVIDERS
 from consortium.cli.main import run
 from consortium.cli.output import EXIT_CANCELLED, EXIT_OK, EXIT_USAGE
+from consortium.harness.config import LLMConfig
 from consortium.harness.engine import Engine
 from consortium.harness.exceptions import (
     AgentRunError,
@@ -46,7 +47,7 @@ def test_runs_hello_world_through_real_agent_graph() -> None:
         patch("consortium.harness.engine.load_model", return_value=model) as loader,
     ):
         engine = Engine(config_path="config.yaml")
-    loader.assert_called_once_with(config_path="config.yaml")
+    loader.assert_called_once_with(config_path="config.yaml", overrides=None)
     assert engine.run() == "Hello, world!"
     assert model.prompts[-1][-1].content == "Say hello world."
 
@@ -140,7 +141,10 @@ def test_cli_harness_without_a_prompt_opens_the_ui_with_the_default_config() -> 
         exit_code = run(argv=["harness"])
     assert exit_code == EXIT_OK
     ui_cls.assert_called_once_with(
-        config_path=HARNESS_CONFIG_YAML_FILE, permissions=ANY
+        config_path=HARNESS_CONFIG_YAML_FILE,
+        engine_factory=ANY,
+        permissions=ANY,
+        overrides={},
     )
     permissions = ui_cls.call_args.kwargs["permissions"]
     assert (permissions.mode, permissions.bypass) == (Mode.ASK_RISKY, False)
@@ -171,7 +175,10 @@ def test_cli_harness_prompt_runs_once_with_the_default_config(capsys) -> None:
         exit_code = run(argv=["harness", "-p", "Say hello world."])
     assert exit_code == EXIT_OK
     engine_cls.assert_called_once_with(
-        config_path=HARNESS_CONFIG_YAML_FILE, permissions=ANY, servers=ANY
+        config_path=HARNESS_CONFIG_YAML_FILE,
+        permissions=ANY,
+        servers=ANY,
+        overrides={},
     )
     engine_cls.return_value.arun.assert_awaited_once_with(
         prompt="Say hello world.", reviewer=ANY
@@ -196,7 +203,9 @@ def test_cli_harness_runs_with_custom_config_and_prompt(
         engine_cls.return_value.close = AsyncMock()
         exit_code = run(argv=["harness", "-c", str(config), "-p", "Ping"])
     assert exit_code == EXIT_OK
-    engine_cls.assert_called_once_with(config_path=config, permissions=ANY, servers=ANY)
+    engine_cls.assert_called_once_with(
+        config_path=config, permissions=ANY, servers=ANY, overrides={}
+    )
     engine_cls.return_value.arun.assert_awaited_once_with(prompt="Ping", reviewer=ANY)
     engine_cls.return_value.close.assert_awaited_once()
     assert capsys.readouterr().out == "Pong\n"
@@ -254,28 +263,72 @@ def test_cli_harness_still_closes_servers_when_engine_close_fails() -> None:
 
 
 def test_cli_harness_passes_the_permission_flags() -> None:
+    permissions = _permissions_for(
+        ["--permission-mode", "ask_all", "--dangerously-skip-permissions"]
+    )
+    assert (permissions.mode, permissions.bypass) == (Mode.ASK_ALL, True)
+
+
+# Runs `consortium harness` on a config file without a `logging:` section, up to where
+# the model or the UI would start; returns the overrides that was given.
+def _overrides_for(tmp_path: Path, argv: list[str]) -> dict[str, Any]:
+    config = tmp_path / "harness.yaml"
+    config.write_text("llm: {provider: ollama, model: m}\n", encoding="utf-8")
     with (
         patch("consortium.harness.start_harness.Engine") as engine_cls,
-        patch(
-            "consortium.harness.start_harness.load_config",
-            return_value=harness_config(),
-        ),
+        patch("consortium.harness.ui.harness_ui.HarnessUI") as ui_cls,
+        patch("consortium.harness.start_harness._has_terminal", return_value=True),
     ):
+        ui_cls.return_value.run = AsyncMock()
         engine_cls.return_value.arun = AsyncMock(return_value="Done")
         engine_cls.return_value.close = AsyncMock()
-        exit_code = run(
-            argv=[
-                "harness",
-                "--permission-mode",
-                "ask_all",
-                "--dangerously-skip-permissions",
-                "-p",
-                "Go",
-            ]
-        )
-    assert exit_code == EXIT_OK
-    permissions: Permissions = engine_cls.call_args.kwargs["permissions"]
-    assert (permissions.mode, permissions.bypass) == (Mode.ASK_ALL, True)
+        assert run(argv=["harness", "-c", str(config), *argv]) == EXIT_OK
+        if "-p" in argv:
+            return engine_cls.call_args.kwargs["overrides"]
+        ui = ui_cls.call_args.kwargs
+        # The engine that the UI builds is given the same ones.
+        ui["engine_factory"](config, ui["permissions"], None)
+        assert engine_cls.call_args.kwargs["overrides"] == ui["overrides"]
+        return ui["overrides"]
+
+
+@pytest.mark.parametrize("prompt", [[], ["-p", "Go"]], ids=["ui", "prompt"])
+def test_the_options_override_the_config(tmp_path: Path, monkeypatch, prompt) -> None:
+    monkeypatch.chdir(tmp_path)
+    overrides = _overrides_for(
+        tmp_path,
+        [
+            *["--provider", "openai", "--model", "gpt"],
+            *["--audit-log", "none", "--max-tool-calls", "3"],
+            *["--workspace", "ws", "--command-timeout", "5"],
+            *["--summarize-at-tokens", "none", "--keep-tokens", "10"],
+            *prompt,
+        ],
+    )
+    assert overrides == {
+        "llm.provider": "openai",
+        "llm.model": "gpt",
+        "permissions.audit_log": None,
+        "permissions.max_tool_calls_per_turn": 3,
+        "workspace.root": str(tmp_path / "ws"),
+        "workspace.command_timeout_seconds": 5,
+        "history.summarize_at_tokens": None,
+        "history.keep_tokens": 10,
+    }
+
+
+def test_the_harness_logs_only_to_its_file(tmp_path: Path, harness_logger) -> None:
+    _overrides_for(tmp_path, ["-p", "Go"])
+    harness_logger.remove.assert_called_once_with()
+    harness_logger.add.assert_not_called()
+
+    log_file = str(tmp_path / "harness.log")
+    _overrides_for(tmp_path, ["-d", "--log-file", log_file, "-p", "Go"])
+    harness_logger.enable.assert_called_once_with("consortium.api")
+    harness_logger.add.assert_called_once()
+    options = harness_logger.add.call_args.kwargs
+    assert (options["sink"], options["level"]) == (log_file, "DEBUG")
+    assert options["diagnose"] is False
 
 
 def test_cli_harness_refuses_an_unknown_permission_mode(capsys) -> None:
@@ -305,6 +358,10 @@ def _permissions_for(argv: list[str]) -> Permissions:
         assert run(argv=["harness", *argv, "-p", "Go"]) == EXIT_OK
     engine_cls.assert_not_called()
     return run_once.call_args.kwargs["permissions"]
+
+
+def test_the_cli_offers_every_provider() -> None:
+    assert PROVIDERS == get_args(LLMConfig.model_fields["provider"].annotation)
 
 
 def test_the_permission_mode_comes_from_the_config(tmp_path: Path) -> None:

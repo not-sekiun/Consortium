@@ -1231,7 +1231,7 @@ async def test_engine_wires_workspace_into_consortium_tools_and_enforces_review(
             "  mode: ask_risky\n"
             "  audit_log: null\n"
             "workspace:\n"
-            "  root: ws\n",
+            f"  root: '{tmp_path / 'ws'}'\n",
             encoding="utf-8",
         )
         model = ScriptedModel.replying(

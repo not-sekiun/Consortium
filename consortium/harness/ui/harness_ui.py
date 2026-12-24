@@ -18,7 +18,7 @@ import time
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
@@ -161,11 +161,13 @@ class HarnessUI:
         ] = fetch_server_details,
         terminal: TerminalSupport | None = None,
         permissions: Permissions | None = None,
+        overrides: dict[str, Any] | None = None,
         *,
         clock: Callable[[], float] = time.monotonic,
         approval_guard_seconds: float = DEFAULT_APPROVAL_GUARD_SECONDS,
     ) -> None:
         self._config_path = Path(config_path)
+        self._overrides = overrides
         self._permissions = Permissions() if permissions is None else permissions
         # Without permissions from the caller, the config file sets the mode.
         self._mode_from_config = permissions is None
@@ -405,7 +407,9 @@ class HarnessUI:
     # Reading the file is quick, so the status bar names the model from the start.
     def _load_config(self) -> None:
         try:
-            config = load_config(self._config_path)
+            config = load_config(
+                config_path=self._config_path, overrides=self._overrides
+            )
         except HarnessError as exc:
             self._model_error = str(exc)
             return
