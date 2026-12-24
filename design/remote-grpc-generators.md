@@ -259,7 +259,7 @@ What Stage 1 did differently from section 3:
 
 ### 4.7 Progress and changes to this spec
 
-Built, with tests: the `grpc` extra, the `.proto` file and its generated code, `GrpcConfigModel`, `RemoteProvidersService`, and a gRPC server that handles hello, heartbeats and disconnects. `Server` does not start it yet, and `GrpcConfigModel` is not a setting of `server_config.yaml` yet. Any other event, and any upload, gets `UNIMPLEMENTED`.
+Built, with tests: the `grpc` extra, the `.proto` file and its generated code, `GrpcConfigModel`, `RemoteProvidersService`, and a gRPC server that handles hello, heartbeats and disconnects. Also the conversion between the option messages and the option classes, which nothing calls until templates can be registered. `Server` does not start it yet, and `GrpcConfigModel` is not a setting of `server_config.yaml` yet. Any other event, and any upload, gets `UNIMPLEMENTED`.
 
 `proto/consortium/provider/v1/generator_provider.proto` replaces the messages listed in the HTML version. It differs from them:
 
