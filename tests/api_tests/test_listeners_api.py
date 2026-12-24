@@ -3,6 +3,7 @@ import uuid
 import pytest
 
 from consortium.api.models.listener_models import ListenerModel
+from consortium.framework.signal_exceptions import OptionValueValidationError
 from tests.api_tests.utils import create_listener_from_template, validate_response
 
 pytestmark = pytest.mark.anyio
@@ -228,3 +229,25 @@ async def test_delete_needs_admin_or_operator(
             expected_error_code="LISTENER_NOT_FOUND_ERROR",
             expected_status_code=404,
         )
+
+
+async def test_update_reports_why_the_template_rejects_the_parameters(
+    admin_client, services, listener, monkeypatch
+):
+    def _reject(parameters):
+        raise OptionValueValidationError("these do not go together")
+
+    listener_id = listener["listener_id"]
+    template = services.listeners_service.get_listener_by_listener_id(
+        listener_id
+    ).creating_listener_template
+    monkeypatch.setattr(template, "validating_function", _reject)
+
+    validate_response(
+        test_response=await admin_client.patch(
+            f"/api/listeners/{listener_id}", json={"parameters": {"name": "other"}}
+        ),
+        expected_error_code="LISTENER_TEMPLATE_VALIDATING_FUNCTION_ERROR",
+        expected_status_code=422,
+        validator_function=lambda r: "these do not go together" in r.text,
+    )

@@ -1,3 +1,4 @@
+import copy
 import uuid
 from datetime import datetime
 from types import SimpleNamespace
@@ -358,7 +359,7 @@ class BaseListener(ExtensionServicesMixin["ListenerServices"], RunnableLifeCycle
                     listener_type=self.listener_type,
                 )
             ],
-            "parameters": self.parameters,
+            "parameters": copy.deepcopy(self.parameters),
             "status": self.status.to_json(),
             "event_log": self.event_logger.to_json(
                 limit=limit, offset=offset, include_entries=include_event_log_entries

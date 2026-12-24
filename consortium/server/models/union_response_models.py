@@ -376,6 +376,7 @@ ListenerUpdateValidationErrorResponse = _create_union_response_model(
         _invalid_uuid_error,
         _invalid_listener_parameter_name_error,
         _invalid_listener_parameter_value_error,
+        _listener_template_validating_function_error,
         _unprocessable_entity_error,
     ),
 )
@@ -397,6 +398,7 @@ AgentGeneratorUpdateValidationErrorResponse = _create_union_response_model(
         _invalid_uuid_error,
         _invalid_agent_generator_parameter_name_error,
         _invalid_agent_generator_parameter_value_error,
+        _agent_template_validating_function_error,
         _unprocessable_entity_error,
     ),
 )
