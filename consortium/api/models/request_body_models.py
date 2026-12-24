@@ -1,6 +1,4 @@
-from typing import Any
-
-from pydantic import UUID4, BaseModel, Field, JsonValue
+from pydantic import UUID4, BaseModel, ConfigDict, Field, JsonValue
 
 from consortium.api.models.enums import UserPermissions
 from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
@@ -9,8 +7,11 @@ from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
 class AgentTaskRequestBodyModel(BaseModel):
     """Command and arguments in a task request."""
 
+    # NaN and infinity cannot be written back as JSON.
+    model_config = ConfigDict(allow_inf_nan=False)
+
     command: str
-    arguments: dict[str, Any] | list[Any]
+    arguments: dict[str, JsonValue] | list[JsonValue]
 
 
 class CreateUserAccountRequestBodyModel(BaseModel):
@@ -32,7 +33,10 @@ class CreateRoleRequestBodyModel(BaseModel):
 class CreateListenerRequestBodyModel(BaseModel):
     """Listener template options and separate display name and description."""
 
-    options: dict[str, Any]
+    # NaN and infinity cannot be written back as JSON.
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    options: dict[str, JsonValue]
     name: str | None = None
     description: str = ""
 
@@ -40,7 +44,10 @@ class CreateListenerRequestBodyModel(BaseModel):
 class CreateAgentGeneratorRequestBodyModel(BaseModel):
     """Generator template options and separate display name and description."""
 
-    options: dict[str, Any]
+    # NaN and infinity cannot be written back as JSON.
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    options: dict[str, JsonValue]
     name: str | None = None
     description: str = ""
 
@@ -55,13 +62,19 @@ class UpdateAgentRequestBodyModel(BaseModel):
 class UpdateAgentGeneratorRequestBodyModel(BaseModel):
     """Generator changes. Omitted parameter keys retain their current values."""
 
+    # NaN and infinity cannot be written back as JSON.
+    model_config = ConfigDict(allow_inf_nan=False)
+
     name: str | None = None
     description: str | None = None
-    parameters: dict[str, Any] | None = None
+    parameters: dict[str, JsonValue] | None = None
 
 
 class UpdateListenerRequestBodyModel(BaseModel):
     """Listener changes. Omitted parameter keys retain their current values."""
+
+    # NaN and infinity cannot be written back as JSON.
+    model_config = ConfigDict(allow_inf_nan=False)
 
     name: str | None = None
     description: str | None = None
