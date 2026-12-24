@@ -394,6 +394,9 @@ class RepositoryFile:
             operation="copy the file" if copy else "move the file",
             path=source_path,
         ):
+            # Moving takes either kind.
+            if source_path.is_dir():
+                raise IsADirectoryError("The path is a directory.")
             if copy:
                 shutil.copy2(str(source_path), path)
             else:
@@ -836,6 +839,9 @@ class RepositoryDirectory:
             operation="copy the directory" if copy else "move the directory",
             path=source_path,
         ):
+            # Moving takes either kind.
+            if source_path.is_file():
+                raise NotADirectoryError("The path is a file.")
             if copy:
                 shutil.copytree(str(source_path), path)
             else:

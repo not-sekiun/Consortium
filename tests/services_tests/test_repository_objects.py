@@ -80,6 +80,22 @@ def test_an_existing_path_is_moved_or_copied_and_keeps_its_name(
     assert source.exists() is copy
 
 
+# Moving takes a file and a directory alike, so without a check the resource could be read
+# as neither, nor be deleted.
+@pytest.mark.parametrize("copy", [False, True])
+def test_an_existing_path_of_the_other_kind_is_refused_and_stays(
+    kind, source, tmp_path, copy
+):
+    other_class = _KINDS["directory" if kind == "file" else "file"][0]
+    target = tmp_path / "target"
+
+    with pytest.raises(RepositoryResourceFileSystemError):
+        other_class.from_existing_path(source_path=source, path=target, copy=copy)
+
+    assert _content(source, kind) == "content"
+    assert not target.exists()
+
+
 def test_a_missing_existing_path_is_a_filesystem_error(resource_class, tmp_path):
     with pytest.raises(RepositoryResourceFileSystemError) as exc_info:
         resource_class.from_existing_path(
