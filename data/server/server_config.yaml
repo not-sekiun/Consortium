@@ -32,8 +32,7 @@ server:
     # server stops. The CONSORTIUM_DATABASE_URL environment variable overrides it.
     # A relative SQLite path is resolved from the directory the server is started in.
     url: sqlite+aiosqlite:///data/server/consortium.db
-    # The ADMIN account created in an in-memory database, including when the server falls
-    # back to one because the database above cannot be used. Ignored otherwise.
+    # The ADMIN account created in an in-memory database. Ignored otherwise.
     in_memory_admin:
       username: admin
       password: admin

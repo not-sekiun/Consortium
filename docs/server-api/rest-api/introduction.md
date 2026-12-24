@@ -35,9 +35,7 @@ authentication (unauthenticated remote requests receive `401 Unauthorized`).
 
 !!! note
     Runtime database failures on account and authentication endpoints return HTTP `500`
-    without exposing database error details. The fallback to in-memory SQLite applies
-    only during startup (see [Server Configuration](../../server-usage/server-configuration.md#database)).
-    Account endpoints never return passwords or password hashes, and `422` validation
+    without exposing database error details. Account endpoints never return passwords or password hashes, and `422` validation
     errors omit rejected password inputs.
 
 Most endpoints require a Bearer token. Obtain one by sending a `POST` request to

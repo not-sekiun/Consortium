@@ -15,8 +15,8 @@ class CLIContext:
     """Lazy services for a CLI process that owns its Loguru configuration.
 
     Service construction replaces process log sinks with optional stderr debug
-    logging. The database is opened only by `open_database`, which refuses to fall back
-    to a throwaway in-memory database. Database use must happen inside one event loop
+    logging. The database is opened only by `open_database`, which refuses a
+    throwaway in-memory database. Database use must happen inside one event loop
     that also calls `aclose()` (for example through `async with context`), so the
     engine is disposed on the loop that created it.
     """
@@ -124,14 +124,14 @@ class CLIContext:
         return self._server_services
 
     async def open_database(self) -> ServerServices:
-        """Starts the database strictly (no in-memory fallback) and returns services.
+        """Starts the database, refusing an in-memory one, and returns services.
 
         Raises:
             PersistentDatabaseUnavailableError: If no persistent database is usable.
         """
         services = self.get_server_services()
         if not self._database_open:
-            await services.database_service.start(allow_in_memory_fallback=False)
+            await services.database_service.start(require_persistent=True)
             self._database_open = True
         return services
 

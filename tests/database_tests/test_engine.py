@@ -95,6 +95,7 @@ async def test_initialize_database_defaults_to_in_memory_aiosqlite():
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("require_persistent", [False, True])
 @pytest.mark.parametrize(
     "bad_connection_string",
     [
@@ -103,16 +104,14 @@ async def test_initialize_database_defaults_to_in_memory_aiosqlite():
         "unknown_dialect+driver://localhost/db",
     ],
 )
-async def test_initialize_database_falls_back_to_in_memory_aiosqlite_on_creation_error(
-    bad_connection_string: str,
+async def test_initialize_database_rejects_an_invalid_connection_string(
+    bad_connection_string: str, require_persistent: bool
 ):
-    engine = await initialize_database(connection_string=bad_connection_string)
-    try:
-        assert isinstance(engine, AsyncEngine)
-        assert engine.url.drivername == "sqlite+aiosqlite"
-        assert engine.url.database == ":memory:"
-    finally:
-        await engine.dispose()
+    with pytest.raises(PersistentDatabaseUnavailableError):
+        await initialize_database(
+            connection_string=bad_connection_string,
+            require_persistent=require_persistent,
+        )
 
 
 @pytest.mark.anyio
@@ -279,7 +278,6 @@ async def test_failed_first_seed_does_not_suppress_subsequent_seeding(
     with pytest.raises(PersistentDatabaseUnavailableError):
         await initialize_database(
             connection_string=connection_string,
-            allow_in_memory_fallback=False,
         )
 
     monkeypatch.setattr(engine_module, "DEFAULT_ROLES", DEFAULT_ROLES)
@@ -291,7 +289,7 @@ async def test_failed_first_seed_does_not_suppress_subsequent_seeding(
 
 
 @pytest.mark.anyio
-async def test_fallback_engine_is_disposed_when_fallback_setup_fails(
+async def test_the_engine_is_disposed_when_setup_fails(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -307,86 +305,53 @@ async def test_fallback_engine_is_disposed_when_fallback_setup_fails(
 
     monkeypatch.setattr(AsyncEngine, "dispose", tracking_dispose)
 
-    with pytest.raises(IntegrityError):
+    with pytest.raises(PersistentDatabaseUnavailableError):
         await initialize_database(connection_string=connection_string)
 
-    assert len(disposed_engines) == 2
+    assert len(disposed_engines) == 1
 
 
 @pytest.mark.anyio
-async def test_initialize_database_falls_back_to_in_memory_on_setup_error(
-    tmp_path: pathlib.Path,
+@pytest.mark.parametrize(
+    "connection_string",
+    [None, "sqlite+aiosqlite:///:memory:", "sqlite+aiosqlite://"],
+)
+async def test_initialize_database_can_refuse_an_in_memory_database(
+    connection_string: str | None,
+):
+    with pytest.raises(PersistentDatabaseUnavailableError):
+        await initialize_database(
+            connection_string=connection_string,
+            require_persistent=True,
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("require_persistent", [False, True])
+async def test_initialize_database_raises_when_the_database_cannot_be_opened(
+    tmp_path: pathlib.Path, require_persistent: bool
 ):
     # Point at a file inside a non-existent directory so SQLite fails when opening it.
     connection_string = _sqlite_connection_string(
         path=tmp_path / "does_not_exist" / "nested" / "consortium.db"
     )
 
-    warnings: list[str] = []
-    sink_id = logger.add(
-        lambda message: warnings.append(str(message)),
-        level="WARNING",
-    )
-    try:
-        engine = await initialize_database(connection_string=connection_string)
-        try:
-            assert engine.url.drivername == "sqlite+aiosqlite"
-            assert engine.url.database == ":memory:"
-            assert any(
-                "Falling back to an in-memory aiosqlite database" in w for w in warnings
-            )
-            assert await _get_role_names(engine=engine) == DEFAULT_ROLE_NAMES
-        finally:
-            await engine.dispose()
-    finally:
-        logger.remove(sink_id)
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    "connection_string",
-    [
-        None,
-        "sqlite+aiosqlite:///:memory:",
-        "sqlite+aiosqlite://",
-        "not-a-valid-url",
-        "unknown_dialect+driver://localhost/db",
-    ],
-)
-async def test_initialize_database_strict_rejects_unconfigured_in_memory_or_invalid(
-    connection_string: str | None,
-):
     with pytest.raises(PersistentDatabaseUnavailableError):
         await initialize_database(
             connection_string=connection_string,
-            allow_in_memory_fallback=False,
+            require_persistent=require_persistent,
         )
 
 
 @pytest.mark.anyio
-async def test_initialize_database_strict_raises_on_unreachable_db(
-    tmp_path: pathlib.Path,
-):
-    connection_string = _sqlite_connection_string(
-        path=tmp_path / "does_not_exist" / "nested" / "consortium.db"
-    )
-
-    with pytest.raises(PersistentDatabaseUnavailableError):
-        await initialize_database(
-            connection_string=connection_string,
-            allow_in_memory_fallback=False,
-        )
-
-
-@pytest.mark.anyio
-async def test_initialize_database_strict_opens_file_backed_sqlite(
+async def test_requiring_a_persistent_database_opens_file_backed_sqlite(
     tmp_path: pathlib.Path,
 ):
     db_file = tmp_path / "strict.db"
 
     engine = await initialize_database(
         connection_string=_sqlite_connection_string(path=db_file),
-        allow_in_memory_fallback=False,
+        require_persistent=True,
     )
     try:
         assert db_file.exists()
@@ -421,18 +386,17 @@ def _create_old_plaintext_database(path: pathlib.Path) -> None:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("allow_in_memory_fallback", [True, False])
+@pytest.mark.parametrize("require_persistent", [False, True])
 async def test_initialize_database_rejects_a_plaintext_password_schema(
-    tmp_path: pathlib.Path, allow_in_memory_fallback: bool
+    tmp_path: pathlib.Path, require_persistent: bool
 ):
     db_file = tmp_path / "old.db"
     _create_old_plaintext_database(path=db_file)
 
-    # Neither mode may fall back to an empty in-memory database.
     with pytest.raises(IncompatibleDatabaseSchemaError) as error:
         await initialize_database(
             connection_string=_sqlite_connection_string(path=db_file),
-            allow_in_memory_fallback=allow_in_memory_fallback,
+            require_persistent=require_persistent,
         )
 
     assert "plaintext" in str(error.value)

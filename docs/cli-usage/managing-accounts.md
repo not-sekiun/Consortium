@@ -15,10 +15,9 @@ uv run consortium.py account list --json       # direct command
 `CONSORTIUM_DATABASE_URL` taking precedence over both. See
 [Server Configuration](../server-usage/server-configuration.md).
 
-Unlike the server, `account` never falls back to a temporary in-memory database. If the
-configured database cannot be reached or uses an incompatible pre-hashing schema, the
-command fails instead of appearing to succeed against a database that is thrown away when
-it exits.
+Unlike the server, `account` refuses an in-memory database, which would be thrown away
+when the command exits. Like the server, it fails if the configured database cannot be
+reached or uses an incompatible pre-hashing schema.
 
 A new database has no user accounts. Create the first one with `account create` (see
 [User Accounts](../server-usage/user-accounts.md#creating-the-first-account)).
