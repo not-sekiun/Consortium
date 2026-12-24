@@ -226,12 +226,18 @@ Environment overrides:
             Write-Host "$Question [Y/n] y (assumed)"
             return $true
         }
-        if (-not [Environment]::UserInteractive) {
-            Write-Host "$Question [Y/n] n (not interactive, re-run with -Yes to proceed)"
-            return $false
-        }
         while ($true) {
-            $answer = Read-Host "$Question [Y/n]"
+            # Read-Host returns $null when no input is left and '' when enter is pressed. It
+            # throws under -NonInteractive
+            try {
+                $answer = Read-Host "$Question [Y/n]"
+            } catch {
+                $answer = $null
+            }
+            if ($null -eq $answer) {
+                Write-Host "$Question [Y/n] n (not interactive, re-run with -Yes to proceed)"
+                return $false
+            }
             if ([string]::IsNullOrWhiteSpace($answer)) { return $true }
             switch ($answer.Trim().ToLowerInvariant()) {
                 'y' { return $true }
@@ -250,8 +256,22 @@ Environment overrides:
         )
 
         Write-Host "  > $File $($Arguments -join ' ')" -ForegroundColor DarkGray
-        & $File @Arguments
+        # shown rather than returned, so that the exit code is the only thing returned
+        & $File @Arguments | Out-Host
         return $LASTEXITCODE
+    }
+
+    # runs a command only for its exit code. Windows PowerShell turns redirected native
+    # stderr into terminating errors under 'Stop'
+    function Test-NativeSuccess {
+        param(
+            [string]$File,
+            [string[]]$Arguments
+        )
+
+        $ErrorActionPreference = 'Continue'
+        & $File @Arguments > $null 2>&1
+        return ($LASTEXITCODE -eq 0)
     }
 
     # ---------------------------------------------------------------------------
@@ -400,6 +420,14 @@ Environment overrides:
             Select-Object -First 1)
     }
 
+    function Test-PostgresReady {
+        $binDir = Get-PostgresBinPath
+        if (-not $binDir) { return $false }
+        $pgIsReady = Join-Path $binDir 'pg_isready.exe'
+        if (-not (Test-Path -LiteralPath $pgIsReady)) { return $false }
+        return (Test-NativeSuccess -File $pgIsReady -Arguments @('-h', '127.0.0.1', '-p', '5432'))
+    }
+
     function New-Requirements {
         $items = [System.Collections.Generic.List[object]]::new()
         $items.Add([pscustomobject]@{
@@ -507,32 +535,24 @@ Environment overrides:
                             $requirement.Detail = 'not found'
                         }
                     }
+                    # the client can be installed on its own. A server that answers counts as
+                    # well, however it was installed
+                    if ($requirement.Found -and -not (Get-PostgresService) -and -not (Test-PostgresReady)) {
+                        $requirement.Found = $false
+                        $requirement.Detail = 'found the psql client, but not the server'
+                    }
                 }
                 'postgres-service' {
                     $service = Get-PostgresService
-                    $binDir = Get-PostgresBinPath
-                    if (-not $service -and -not $binDir) {
+                    if (-not $service -and -not (Get-PostgresBinPath)) {
                         $requirement.Found = $false
                         $requirement.Detail = 'not running (PostgreSQL is not installed)'
                     } elseif ($service -and $service.Status -eq 'Running') {
                         $requirement.Found = $true
                         $requirement.Detail = "running ($($service.Name))"
-                    } elseif ($binDir -and (Test-Path -LiteralPath (Join-Path $binDir 'pg_isready.exe'))) {
-                        $previousErrorAction = $ErrorActionPreference
-                        $ErrorActionPreference = 'Continue'
-                        try {
-                            & (Join-Path $binDir 'pg_isready.exe') -h 127.0.0.1 -p 5432 > $null 2>&1
-                            $pgReadyExit = $LASTEXITCODE
-                        } finally {
-                            $ErrorActionPreference = $previousErrorAction
-                        }
-                        if ($pgReadyExit -eq 0) {
-                            $requirement.Found = $true
-                            $requirement.Detail = 'running'
-                        } else {
-                            $requirement.Found = $false
-                            $requirement.Detail = 'not running'
-                        }
+                    } elseif (Test-PostgresReady) {
+                        $requirement.Found = $true
+                        $requirement.Detail = 'running'
                     } else {
                         $requirement.Found = $false
                         $requirement.Detail = 'not running'
@@ -557,8 +577,7 @@ Environment overrides:
                         $requirement.Detail = 'not running (Docker Desktop is not installed)'
                     } else {
                         # docker info only succeeds when the client can reach a running engine
-                        & docker info --format '{{.ServerVersion}}' > $null 2>&1
-                        if ($LASTEXITCODE -eq 0) {
+                        if (Test-NativeSuccess -File 'docker' -Arguments @('info', '--format', '{{.ServerVersion}}')) {
                             $requirement.Found = $true
                             $requirement.Detail = 'running'
                         } else {
@@ -696,7 +715,8 @@ Environment overrides:
         param(
             [string]$PsqlPath,
             [string]$Sql,
-            [string]$Password = $null
+            # untyped, because [string] turns $null into '' and that would replace PGPASSWORD
+            $Password = $null
         )
 
         $hadPassword = Test-Path Env:PGPASSWORD
@@ -755,6 +775,11 @@ Environment overrides:
         $password = $null
 
         $probe = Invoke-PsqlAdmin -PsqlPath $psqlPath -Sql 'SELECT 1'
+        if ($probe.ExitCode -ne 0) {
+            # the password the winget package sets
+            $password = 'postgres'
+            $probe = Invoke-PsqlAdmin -PsqlPath $psqlPath -Sql 'SELECT 1' -Password $password
+        }
         if ($probe.ExitCode -ne 0) {
             if (-not $Yes -and [Environment]::UserInteractive) {
                 $secure = Read-Host -AsSecureString "Enter PostgreSQL 'postgres' superuser password"
@@ -817,15 +842,7 @@ Environment overrides:
 
         Push-Location -LiteralPath $script:RepoRoot
         try {
-            # Windows PowerShell turns redirected native stderr into terminating errors
-            $previousErrorAction = $ErrorActionPreference
-            $ErrorActionPreference = 'Continue'
-            try {
-                & uv run consortium.py account show admin > $null 2>&1
-            } finally {
-                $ErrorActionPreference = $previousErrorAction
-            }
-            if ($LASTEXITCODE -eq 0) {
+            if (Test-NativeSuccess -File 'uv' -Arguments @('run', 'consortium.py', 'account', 'show', 'admin')) {
                 Write-Ok "the account 'admin' already exists, nothing was changed"
                 Write-Note 'To set a new password: uv run consortium.py account passwd admin'
                 return $true
@@ -1044,7 +1061,11 @@ Environment overrides:
         if (-not $postgresDown) {
             Write-Host ''
             if (Confirm-Action "Create PostgreSQL role/database 'consortium' and configure data\server\server_config.yaml?") {
-                $databaseReady = Initialize-PostgresDatabase
+                if (-not (Initialize-PostgresDatabase)) {
+                    Write-Note 'The server is not set up to use PostgreSQL. Fix this, then run this script again.'
+                    return 1
+                }
+                $databaseReady = $true
             } else {
                 Write-Note "skipped, create PostgreSQL role/database 'consortium' and update data\server\server_config.yaml before starting the server"
             }
