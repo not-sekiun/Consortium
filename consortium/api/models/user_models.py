@@ -17,6 +17,8 @@ class UserModel(BaseModel):
 
     Each session has its own `user_id` and `display_name`. Multiple sessions
     can share an account. `user_account` is `None` for a session without one.
+    `datetime_last_active` is when the session last made an authenticated request
+    or opened a websocket.
     """
 
     user_id: UUID4 = Field(examples=["string"])

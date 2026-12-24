@@ -288,6 +288,7 @@ def test_required_auth_needs_a_ticket_for_a_websocket(app_service, owner, kind):
     def get_user_by_user_id(user_id):
         if user_id != live_user_id:
             raise UserIDNotFoundError(user_id=user_id)
+        return SimpleNamespace(user_id=user_id)
 
     services.users_service.get_user_by_user_id.side_effect = get_user_by_user_id
     issue_ticket = services.websocket_tickets_service.issue_ticket
