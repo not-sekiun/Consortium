@@ -17,11 +17,11 @@ from enum import StrEnum
 from typing import Any
 
 from consortium.api.exceptions import ConsortiumAPIError, RestAPIOperationError
-from consortium.api.models.agent_models import AgentModel
-from consortium.api.models.c2_type_models import (
+from consortium.api.models.agent_capability_models import (
     AgentCapabilityModel,
     MitreAttackTechniqueModel,
 )
+from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.enums import OpSecLevel
 from consortium.harness.exceptions import HarnessError, ServerNotConnectedError
 from consortium.harness.servers import Servers

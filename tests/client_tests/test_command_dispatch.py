@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from consortium.api.models.c2_type_models import AgentCapabilityModel
+from consortium.api.models.agent_capability_models import AgentCapabilityModel
 from consortium.client.commands.core_commands.client_session import (
     ConnectedSessionCommand,
     DisconnectedSessionCommand,

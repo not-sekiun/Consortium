@@ -4,7 +4,7 @@ import pytest
 from rich.console import Console
 
 import consortium.client.commands.core_commands.help as help_module
-from consortium.api.models.c2_type_models import AgentCapabilityModel
+from consortium.api.models.agent_capability_models import AgentCapabilityModel
 from consortium.client.commands.core_commands.help import HelpCommand
 from consortium.client.commands.interact_agent_interpreter_commands.agent_capability_command import (
     construct_agent_capability_command,

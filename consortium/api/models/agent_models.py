@@ -2,7 +2,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from consortium.api.models.c2_type_models import AgentCapabilityModel
+from consortium.api.models.agent_capability_models import AgentCapabilityModel
 from consortium.api.models.enums import AgentStatus
 from consortium.api.models.listener_and_agent_reference_models import (
     ListenerReferenceModel,

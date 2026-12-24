@@ -1,6 +1,9 @@
 import pytest
 
-from consortium.api.models.c2_type_models import AgentCapabilityModel, OpSecLevelModel
+from consortium.api.models.agent_capability_models import (
+    AgentCapabilityModel,
+    OpSecLevelModel,
+)
 from consortium.api.models.enums import OpSecLevel
 from consortium.framework.agents import BaseAgentCapability, OpSec
 from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
