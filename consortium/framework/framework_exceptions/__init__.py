@@ -43,6 +43,8 @@ from consortium.framework.framework_exceptions.agent_handlers_framework_exceptio
     AgentHandlersFrameworkError,
     DuplicateAgentCapabilityNameError,
     EmptyAgentTypeNameError,
+    InvalidCapabilityReferenceError,
+    UndeclaredCapabilityReferenceDependencyError,
 )
 from consortium.framework.framework_exceptions.agent_messages_framework_exceptions import (
     AgentIncomingMessageRejectedError,
@@ -179,6 +181,8 @@ __all__ = [
     "AgentHandlersFrameworkError",
     "EmptyAgentTypeNameError",
     "DuplicateAgentCapabilityNameError",
+    "InvalidCapabilityReferenceError",
+    "UndeclaredCapabilityReferenceDependencyError",
     "AgentMessagesFrameworkError",
     "AgentIncomingMessageRejectedError",
     "MalformedAgentMessageError",
