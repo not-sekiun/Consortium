@@ -598,12 +598,7 @@ async def test_events_emitted_during_shutdown_arrive_before_teardown(
     assert steps.index(f"event hook got {EventType.LISTENER_REMOVED}") < steps.index(
         "teardown event hook"
     )
-    assert (
-        events_service.get_event_types_from_registered_event_handler(
-            event_handler=event_hook.on_triggered
-        )
-        == []
-    )
+    assert not event_hook.subscribed_event_types
 
 
 @pytest.mark.anyio
