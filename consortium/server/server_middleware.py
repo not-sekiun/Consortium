@@ -1,6 +1,5 @@
 import functools
 import ipaddress
-import json
 from collections.abc import Sequence
 from http.client import responses
 from typing import TYPE_CHECKING
@@ -8,8 +7,9 @@ from typing import TYPE_CHECKING
 from fastapi import Request, Response, WebSocket, WebSocketException, status
 from fastapi.responses import JSONResponse
 from loguru import logger
+from starlette.datastructures import Headers
 from starlette.requests import HTTPConnection
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocketClose
 
 from consortium.api.models.enums import State
@@ -160,6 +160,10 @@ class ExtensionDispatcher:
             )
             await refusal(scope, receive, send)
         else:
+            lifespan_state = services.app_service.get_lifespan_state(
+                registration=registration
+            )
+            scope["state"] = {**scope.get("state", {}), **lifespan_state}
             await registration.app(scope, receive, send)
 
 
@@ -241,66 +245,89 @@ def _is_listed(host: str, hosts: Sequence[str]) -> bool:
 # exception handler for any unhandled exceptions that occur within the server and
 # returns an error response with a 500 Internal Server Error status code when an
 # unhandled exception occurs
-async def log_rest_api_requests_and_responses(
-    request: Request,
-    call_next,
-) -> JSONResponse | Response:
-    # color map is to map HTTP status codes to their respective ANSI color codes for
-    # display in the console
-    color_map = {
-        "1": ("<bold><blue>", "</></>"),
-        "2": ("<bold><green>", "</></>"),
-        "3": ("<bold><blue>", "</></>"),
-        "4": ("<bold><yellow>", "</></>"),
-        "5": ("<bold><red>", "</></>"),
+#
+# A plain ASGI middleware, because `BaseHTTPMiddleware` ends a response normally when its
+# body fails half way, so the client takes what it got for all of it.
+class RequestLogMiddleware:
+    # Maps the first digit of an HTTP status code to its color in the console and to the
+    # level it is logged at.
+    _STYLES = {
+        1: ("blue", "INFO"),
+        2: ("green", "INFO"),
+        3: ("blue", "INFO"),
+        4: ("yellow", "WARNING"),
     }
-    try:
-        response = await call_next(request)
-        format_string = (
-            "{}:{} <bold><blue>{}</></> {} - "
-            + color_map[str(response.status_code)[0]][0]
-            + "{} {}"
-            + color_map[str(response.status_code)[0]][1]
-            + " {}"
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+
+        response_started = False
+
+        async def send_and_log(message: Message) -> None:
+            nonlocal response_started
+            await send(message)
+            if message["type"] == "http.response.start":
+                response_started = True
+                self._log_response(scope=scope, message=message)
+
+        try:
+            await self._app(scope, receive, send_and_log)
+        except Exception as exc:
+            if response_started:
+                self._log(
+                    scope=scope,
+                    color="red",
+                    level="ERROR",
+                    outcome="Failed after the response had started",
+                    exc=exc,
+                )
+                # The server closes the connection, which tells the client that the
+                # response is not complete.
+                raise
+            error = InternalServerError()
+            response = JSONResponse(
+                status_code=error.status_code, content=error.to_json()
+            )
+            self._log(
+                scope=scope,
+                color="red",
+                level="ERROR",
+                outcome=f"500 Internal Server Error {len(response.body)}",
+                exc=exc,
+            )
+            await response(scope, receive, send)
+
+    def _log_response(self, scope: Scope, message: Message) -> None:
+        status_code = message["status"]
+        color, level = self._STYLES.get(status_code // 100, ("red", "ERROR"))
+        # For empty responses like in the case of 204 on certain DELETE endpoints
+        # `content-length` is entirely omitted
+        content_length = Headers(raw=message["headers"]).get("content-length", 0)
+        self._log(
+            scope=scope,
+            color=color,
+            level=level,
+            # An extension can answer with a code that has no standard phrase.
+            outcome=f"{status_code} {responses.get(status_code, '')} {content_length}",
+            exc=None,
         )
 
-        if 100 <= response.status_code < 400:
-            rest_api_log_function = _rest_api_logger.opt(colors=True).info
-        elif 400 <= response.status_code < 500:
-            rest_api_log_function = _rest_api_logger.opt(colors=True).warning
-        elif 500 <= response.status_code < 600:
-            rest_api_log_function = _rest_api_logger.opt(colors=True).error
-        else:
-            raise ValueError("Invalid HTTP status code")
-
-        rest_api_log_function(
-            format_string,
-            request.client.host,
-            request.client.port,
-            request.method,
-            request.url.path,
-            response.status_code,
-            responses[response.status_code],
-            # For empty responses like in the case of 204 on certain DELETE endpoints
-            # `content-length` is entirely omitted
-            response.headers.get("content-length", 0),
-        )
-
-        return response
-    except Exception as exc:
-        _rest_api_logger.opt(colors=True, exception=exc).error(
-            (
-                "{}:{} <bold><blue>{}</></> {} - <bold><red>500 Internal Server Error"
-                "</></> {}"
-            ),
-            request.client.host,
-            request.client.port,
-            request.method,
-            request.url.path,
-            # max_length of the response as a JSON string
-            len(json.dumps(InternalServerError().to_json())),
-        )
-        return JSONResponse(
-            status_code=InternalServerError().status_code,
-            content=InternalServerError().to_json(),
+    @staticmethod
+    def _log(
+        scope: Scope, color: str, level: str, outcome: str, exc: Exception | None
+    ) -> None:
+        host, port = scope["client"]
+        _rest_api_logger.opt(colors=True, exception=exc).log(
+            level,
+            f"{{}}:{{}} <bold><blue>{{}}</></> {{}} - <bold><{color}>{{}}</></>",
+            host,
+            port,
+            scope["method"],
+            scope["path"],
+            outcome,
         )

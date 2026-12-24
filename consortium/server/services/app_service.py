@@ -1,8 +1,8 @@
 import asyncio
-from collections.abc import AsyncGenerator, Iterable
+from collections.abc import AsyncGenerator, Iterable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.routing import APIRoute, iter_route_contexts
@@ -57,6 +57,8 @@ class AppService:
         self._frozen = False
         # Maps prefix -> registration.
         self._registrations: dict[str, HttpRegistration] = {}
+        # Maps the prefix of a mount to the state that its lifespan yielded.
+        self._lifespan_states: dict[str, Mapping[str, Any]] = {}
         # The prefixes that cannot be served in this run. They stay registered, so their
         # requests are refused rather than passed on to a shorter prefix.
         self._failed_prefixes: set[str] = set()
@@ -400,6 +402,17 @@ class AppService:
             for route in registration.app.routes
         ]
 
+    def get_lifespan_state(self, registration: HttpRegistration) -> Mapping[str, Any]:
+        """Returns the state that the lifespan of a mount yielded, for `request.state`.
+
+        Args:
+            registration: The registration to return the state of.
+
+        Returns:
+            The state, empty if the registration has none.
+        """
+        return self._lifespan_states.get(registration.prefix, {})
+
     def is_available(self, registration: HttpRegistration) -> bool:
         """Returns whether a registration can be served.
 
@@ -500,7 +513,8 @@ class AppService:
         stop: asyncio.Event,
     ) -> None:
         try:
-            async with lifespan(registration.mounted_app):
+            async with lifespan(registration.mounted_app) as state:
+                self._lifespan_states[registration.prefix] = state or {}
                 entered.set()
                 await stop.wait()
         except Exception as exc:
@@ -524,6 +538,7 @@ class AppService:
         self._frozen = False
         self._is_shutting_down = False
         self._registrations = {}
+        self._lifespan_states = {}
         self._failed_prefixes = set()
 
     @property
