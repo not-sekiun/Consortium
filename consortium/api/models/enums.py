@@ -164,7 +164,9 @@ class EventType(StrEnum):
         LISTENER_STARTED: A listener starts.
         LISTENER_STOPPED: A listener stops.
         LISTENER_CANCELLED: A listener is cancelled.
+        LISTENER_COMPLETED: A listener finishes on its own.
         LISTENER_RUNTIME_ERRORED: A listener runtime error occurs.
+        LISTENER_FATAL: A listener crashes.
         AGENT_GENERATOR_CREATED: An agent generator instance is created.
         AGENT_GENERATOR_ADDED: An agent generator is added to the server.
         AGENT_GENERATOR_UPDATED: An agent generator's configuration is updated.
@@ -172,7 +174,9 @@ class EventType(StrEnum):
         AGENT_GENERATOR_STARTED: An agent generator starts.
         AGENT_GENERATOR_STOPPED: An agent generator stops.
         AGENT_GENERATOR_CANCELLED: An agent generator is cancelled.
+        AGENT_GENERATOR_COMPLETED: An agent generator finishes its build.
         AGENT_GENERATOR_RUNTIME_ERRORED: An agent-generator runtime error occurs.
+        AGENT_GENERATOR_FATAL: An agent generator crashes.
         AGENT_REGISTERED: An agent registers with the server.
         AGENT_CHECKED_IN: An agent checks in with the server.
         AGENT_UPDATED: An agent's metadata is updated.
@@ -204,7 +208,9 @@ class EventType(StrEnum):
     LISTENER_STARTED = "LISTENER_STARTED"
     LISTENER_STOPPED = "LISTENER_STOPPED"
     LISTENER_CANCELLED = "LISTENER_CANCELLED"
+    LISTENER_COMPLETED = "LISTENER_COMPLETED"
     LISTENER_RUNTIME_ERRORED = "LISTENER_RUNTIME_ERRORED"
+    LISTENER_FATAL = "LISTENER_FATAL"
 
     AGENT_GENERATOR_CREATED = "AGENT_GENERATOR_CREATED"
     AGENT_GENERATOR_ADDED = "AGENT_GENERATOR_ADDED"
@@ -213,7 +219,9 @@ class EventType(StrEnum):
     AGENT_GENERATOR_STARTED = "AGENT_GENERATOR_STARTED"
     AGENT_GENERATOR_STOPPED = "AGENT_GENERATOR_STOPPED"
     AGENT_GENERATOR_CANCELLED = "AGENT_GENERATOR_CANCELLED"
+    AGENT_GENERATOR_COMPLETED = "AGENT_GENERATOR_COMPLETED"
     AGENT_GENERATOR_RUNTIME_ERRORED = "AGENT_GENERATOR_RUNTIME_ERRORED"
+    AGENT_GENERATOR_FATAL = "AGENT_GENERATOR_FATAL"
 
     AGENT_REGISTERED = "AGENT_REGISTERED"
     AGENT_CHECKED_IN = "AGENT_CHECKED_IN"

@@ -89,6 +89,15 @@ class _FatalTemplate(_ListenerTemplate):
     listener = _FatalListener
 
 
+class _CompletingListener(BaseListener):
+    async def on_running(self) -> None:
+        pass
+
+
+class _CompletingTemplate(_ListenerTemplate):
+    listener = _CompletingListener
+
+
 class _StuckInHookListener(BaseListener):
     async def on_running(self) -> None:
         await self.stop_event.wait()
@@ -237,9 +246,22 @@ async def test_added_listener_emits_runtime_error_on_repeated_runs_until_removed
     assert len(events_service.events_of_type(EventType.LISTENER_RUNTIME_ERRORED)) == 2
 
 
-async def test_unhandled_listener_exception_does_not_emit_runtime_errored_event():
-    template = _make_template(_FatalTemplate)
-    service, events_service = _make_service(template)
+@pytest.mark.parametrize(
+    ("template_cls", "event_type", "state", "message"),
+    [
+        (_FatalTemplate, EventType.LISTENER_FATAL, State.FATAL, "unhandled crash"),
+        (
+            _CompletingTemplate,
+            EventType.LISTENER_COMPLETED,
+            State.COMPLETED,
+            "Completed listener",
+        ),
+    ],
+)
+async def test_a_listener_that_crashes_or_completes_emits_its_event(
+    template_cls, event_type, state, message
+):
+    service, events_service = _make_service(_make_template(template_cls))
 
     listener = service.create_listener_from_listener_template_by_listener_template_id(
         listener_template_id=uuid.uuid4(),
@@ -249,8 +271,10 @@ async def test_unhandled_listener_exception_does_not_emit_runtime_errored_event(
     await asyncio.wait_for(listener.wait_until_stopped(), timeout=5)
     await flush_background_tasks()
 
-    assert listener.status.state is State.FATAL
     assert events_service.events_of_type(EventType.LISTENER_RUNTIME_ERRORED) == []
+    [event] = events_service.events_of_type(event_type)
+    assert message in event.message
+    assert ListenerModel.model_validate(event.data).status.state is state
 
 
 # `state` is the one it is left in: the stop itself did not happen, or only its run goes on.

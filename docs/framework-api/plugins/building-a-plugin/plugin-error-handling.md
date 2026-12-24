@@ -28,7 +28,7 @@ async def on_running(self) -> None:
 
 async def on_errored(self, error) -> None:
     # The default implementation logs the error at the error level.
-    # Override to add alerting, restart logic, or other custom handling.
+    # Override to add alerting or other custom handling.
     self.logger.error("Plugin error: {}", error.message)
 ```
 
@@ -53,7 +53,7 @@ from consortium.framework._core.runnables import RunnableLifeCyclePhase
 
 async def on_fatal(self, exc: Exception, phase: RunnableLifeCyclePhase) -> None:
     # The default logs the full traceback. Override to add a monitoring webhook
-    # call, send an alert, or attempt some form of recovery.
+    # call or send an alert.
     self.logger.error(
         "Fatal error during {}: {}: {}",
         phase,
@@ -66,6 +66,9 @@ The values of `RunnableLifeCyclePhase` are `START`, `RUNNING`, `STOP`,
 `CANCEL`, and `ERROR` (fatal during `on_errored`). None of the built-in plugins
 override it: they rely on the default `on_fatal` implementation from `BasePlugin`, which
 logs the full traceback. Override it only when you need behaviour beyond logging.
+
+To restart the plugin from one of these hooks, see
+[Restarting after an error](../../runnable-lifecycle.md#restarting-after-an-error).
 
 Continue to [Plugin Conventions](plugin-conventions.md) for guidance on structuring
 plugin code.
