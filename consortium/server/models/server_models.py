@@ -9,6 +9,7 @@ from consortium.api.models.user_account_models import USERNAME_PATTERN
 from consortium.server.models.config_path_types import ProjectFilePath
 from consortium.server.models.extension_models import ExtensionType
 from consortium.server.models.logging_models import LoggingConfigModel
+from consortium.server.utils.environment_utils import is_loopback_address
 
 # The models below mirror the sections of server_config.yaml. A misspelt setting is an
 # error, and errors never repeat the values they are about, which can be credentials.
@@ -45,6 +46,27 @@ class DatabaseConfigModel(BaseModel):
     # SQLAlchemy async connection string. None uses an in-memory aiosqlite database.
     url: str | None = None
     in_memory_admin: InMemoryAdminConfigModel = InMemoryAdminConfigModel()
+
+
+# Not a setting of server_config.yaml yet: the server does not start gRPC.
+class GrpcConfigModel(BaseModel):
+    model_config = _CONFIG_SECTION
+
+    local_host: str = "127.0.0.1"
+    local_port: int = Field(default=50051, ge=1, le=65535)
+    heartbeat_timeout_seconds: float = Field(default=30, gt=0)
+
+    # Nothing authenticates a remote provider, so only this machine may reach the port.
+    @field_validator("local_host")
+    @classmethod
+    def _validate_loopback(cls, value: str) -> str:
+        if not is_loopback_address(value):
+            raise ValueError(
+                "gRPC has no authentication yet, so it can only listen on a loopback "
+                "address, such as 127.0.0.1. Use a tunnel, such as SSH, to reach it from "
+                "another machine."
+            )
+        return value
 
 
 class ServerConfigModel(BaseModel):

@@ -4,7 +4,11 @@ import pytest
 from pydantic import ValidationError
 
 from consortium.server.models.logging_models import LoggingConfigModel
-from consortium.server.models.server_models import ServerConfigModel, SSLConfigModel
+from consortium.server.models.server_models import (
+    GrpcConfigModel,
+    ServerConfigModel,
+    SSLConfigModel,
+)
 
 
 @pytest.fixture
@@ -106,3 +110,17 @@ def test_log_config_path_accepts_existing_file(tmp_path):
     config = LoggingConfigModel(log_file=log_file)
 
     assert config.log_file == log_file
+
+
+@pytest.mark.parametrize("local_host", ["127.0.0.1", "127.0.0.2", "::1", "localhost"])
+def test_grpc_can_listen_on_a_loopback_address(local_host):
+    assert GrpcConfigModel(local_host=local_host).local_host == local_host
+
+
+@pytest.mark.parametrize(
+    "local_host", ["0.0.0.0", "::", "10.0.0.5", "build.example.com", ""]
+)
+def test_grpc_cannot_listen_on_any_other_address(local_host):
+    with pytest.raises(ValidationError) as exc_info:
+        GrpcConfigModel(local_host=local_host)
+    assert exc_info.value.errors()[0]["loc"] == ("local_host",)

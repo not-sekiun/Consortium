@@ -1,0 +1,307 @@
+// How a remote provider registers agent templates with a Consortium server and builds
+// payloads for it. The provider connects to the server, never the other way around.
+//
+// After changing this file run: uv run tools/generate_grpc_code.py
+syntax = "proto3";
+
+package consortium.provider.v1;
+
+import "google/protobuf/struct.proto";
+
+service ProviderControl {
+  // Open for as long as the provider is connected. The first event is ProviderHello, which
+  // the server answers with Welcome.
+  rpc Connect(stream ProviderEvent) returns (stream ServerCommand);
+}
+
+service GeneratorBridge {
+  // Uploads the payload of a running build. The first message is the header, and every
+  // later one a chunk. Finish the upload before sending BuildFinished.
+  rpc UploadPayload(stream UploadPayloadRequest) returns (UploadPayloadResponse);
+}
+
+// ---- Provider to server ----
+
+message ProviderEvent {
+  oneof payload {
+    ProviderHello hello = 1;
+    Heartbeat heartbeat = 2;
+    RegisterTemplate register_template = 3;
+    UnregisterTemplate unregister_template = 4;
+    StartBuildAck start_build_ack = 5;
+    StopBuildAck stop_build_ack = 6;
+    BuildStepUpdate build_step_update = 7;
+    BuildLogEntry build_log_entry = 8;
+    BuildProgress build_progress = 9;
+    BuildFinished build_finished = 10;
+  }
+}
+
+message ProviderHello {
+  // Shown to operators. Does not have to be unique.
+  string provider_name = 1;
+  // "<major>.<minor>". The server refuses a major version other than its own.
+  string protocol_version = 2;
+}
+
+// The server disconnects a provider it has not heard from for the time given in Welcome.
+// Any event counts, so a heartbeat is only needed when there is nothing else to send.
+message Heartbeat {}
+
+message RegisterTemplate {
+  // Repeated in the RegistrationResult.
+  string request_id = 1;
+  // Unique on the server. Generators find their template by it after a reconnect.
+  string label = 2;
+  string name = 3;
+  string description = 4;
+  string version = 5;
+  // PEP 440 specifier, such as ">=0.1.0a1".
+  string compatible_framework_version = 6;
+  repeated string authors = 7;
+  // The type of an agent handler that is loaded on the server.
+  string agent_type = 8;
+  repeated string compatible_listener_types = 9;
+  repeated OptionSpec options = 10;
+  repeated BuildStepSpec build_steps = 11;
+}
+
+message UnregisterTemplate {
+  string label = 1;
+}
+
+message BuildStepSpec {
+  // Unique within its template.
+  string name = 1;
+  string description = 2;
+}
+
+// Answers StartBuild. Refuse for any reason the server cannot check, such as parameters
+// that do not go together or being busy with another build.
+message StartBuildAck {
+  string build_id = 1;
+  bool accepted = 2;
+  // Shown to the operator when the build is refused.
+  string error_message = 3;
+}
+
+// Answers StopBuild. A build whose stop is refused goes on.
+message StopBuildAck {
+  string build_id = 1;
+  bool accepted = 2;
+  // Shown to the operator when the stop is refused.
+  string error_message = 3;
+}
+
+message BuildStepUpdate {
+  string build_id = 1;
+  string step_name = 2;
+  BuildStepState state = 3;
+  // Set when the state is BUILD_STEP_STATE_ERRORED.
+  string error_message = 4;
+}
+
+enum BuildStepState {
+  BUILD_STEP_STATE_UNSPECIFIED = 0;
+  BUILD_STEP_STATE_RUNNING = 1;
+  BUILD_STEP_STATE_COMPLETED = 2;
+  BUILD_STEP_STATE_ERRORED = 3;
+}
+
+message BuildLogEntry {
+  string build_id = 1;
+  LogEntryType type = 2;
+  string message = 3;
+}
+
+enum LogEntryType {
+  LOG_ENTRY_TYPE_UNSPECIFIED = 0;
+  LOG_ENTRY_TYPE_INFO = 1;
+  LOG_ENTRY_TYPE_SUCCESS = 2;
+  LOG_ENTRY_TYPE_WARNING = 3;
+  LOG_ENTRY_TYPE_FAILURE = 4;
+  LOG_ENTRY_TYPE_ERROR = 5;
+  LOG_ENTRY_TYPE_ARTIFACT = 6;
+}
+
+message BuildProgress {
+  string build_id = 1;
+  // From 0 to 100.
+  double percent_complete = 2;
+  string message = 3;
+}
+
+message BuildFinished {
+  string build_id = 1;
+  bool success = 2;
+  // Shown to the operator when the build failed.
+  string error_message = 3;
+}
+
+// ---- Server to provider ----
+
+message ServerCommand {
+  oneof payload {
+    Welcome welcome = 1;
+    RegistrationResult registration_result = 2;
+    StartBuild start_build = 3;
+    StopBuild stop_build = 4;
+    CancelBuild cancel_build = 5;
+  }
+}
+
+message Welcome {
+  // Identifies this connection in UploadPayloadHeader.
+  string session_id = 1;
+  double heartbeat_timeout_seconds = 2;
+}
+
+message RegistrationResult {
+  string request_id = 1;
+  bool accepted = 2;
+  string error_message = 3;
+}
+
+// Answer with StartBuildAck.
+message StartBuild {
+  string build_id = 1;
+  string template_label = 2;
+  // The ID the payload of this build has to be uploaded with.
+  string payload_id = 3;
+  // By option name. An option without a value is left out.
+  map<string, OptionValue> parameters = 4;
+}
+
+// Asks the provider to end a build. Answer with StopBuildAck.
+message StopBuild {
+  string build_id = 1;
+}
+
+// Ends a build at once. The server ignores anything it still gets about the build, and a
+// provider ignores a build that it does not know.
+message CancelBuild {
+  string build_id = 1;
+}
+
+// ---- Options ----
+
+// The types and constraints that the server checks before it starts a build.
+message OptionSpec {
+  string name = 1;
+  string description = 2;
+  bool required = 3;
+  oneof type {
+    SingleValueOption single_value = 4;
+    ListValueOption list_value = 5;
+    ChoiceValueOption choice_value = 6;
+    ToggleableChoicesValueOption toggleable_choices_value = 7;
+    DictionaryValueOption dictionary_value = 8;
+  }
+}
+
+message SingleValueOption {
+  Primitive default_value = 1;
+  PrimitiveConstraints constraints = 2;
+}
+
+message ListValueOption {
+  PrimitiveList default_value = 1;
+  // Apply to each element.
+  PrimitiveConstraints constraints = 2;
+  bool allow_duplicates = 3;
+  optional uint32 minimum_elements = 4;
+  optional uint32 maximum_elements = 5;
+}
+
+message ChoiceValueOption {
+  Primitive default_value = 1;
+  repeated Primitive available_values = 2;
+}
+
+message ToggleableChoicesValueOption {
+  map<string, bool> default_value = 1;
+  repeated string available_values = 2;
+}
+
+message DictionaryValueOption {
+  PrimitiveMap default_value = 1;
+  optional string key_regex = 2;
+  ValueType value_type = 3;
+  optional string value_regex = 4;
+}
+
+message PrimitiveConstraints {
+  ValueType value_type = 1;
+  // For strings.
+  optional uint32 minimum_length = 2;
+  optional uint32 maximum_length = 3;
+  optional string regex = 4;
+  // For numbers.
+  optional double greater_than = 5;
+  optional double less_than = 6;
+  optional double greater_than_or_equal_to = 7;
+  optional double less_than_or_equal_to = 8;
+}
+
+enum ValueType {
+  // Any type of value.
+  VALUE_TYPE_UNSPECIFIED = 0;
+  VALUE_TYPE_STRING = 1;
+  VALUE_TYPE_INTEGER = 2;
+  VALUE_TYPE_FLOAT = 3;
+  VALUE_TYPE_BOOLEAN = 4;
+}
+
+// google.protobuf.Value would turn every integer into a double.
+message Primitive {
+  oneof value {
+    string string_value = 1;
+    int64 integer_value = 2;
+    double float_value = 3;
+    bool boolean_value = 4;
+  }
+}
+
+message PrimitiveList {
+  repeated Primitive values = 1;
+}
+
+message PrimitiveMap {
+  map<string, Primitive> values = 1;
+}
+
+message OptionValue {
+  oneof value {
+    Primitive primitive = 1;
+    PrimitiveList list = 2;
+    PrimitiveMap map = 3;
+  }
+}
+
+// ---- Payload upload ----
+
+message UploadPayloadRequest {
+  oneof part {
+    UploadPayloadHeader header = 1;
+    bytes chunk = 2;
+  }
+}
+
+message UploadPayloadHeader {
+  string session_id = 1;
+  string build_id = 2;
+  string payload_id = 3;
+  string name = 4;
+  string description = 5;
+  // When set, the content is an archive in this format, such as "zip" or "gztar", and the
+  // payload is the directory in it.
+  optional string archive_format = 6;
+  // Of the uploaded content. The server refuses content that does not match.
+  optional string sha256_hex = 7;
+  // Stored with the payload.
+  google.protobuf.Struct payload_data = 8;
+}
+
+message UploadPayloadResponse {
+  uint64 bytes_received = 1;
+}
