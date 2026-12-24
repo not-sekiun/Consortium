@@ -308,6 +308,9 @@ order, then loads them in two stages:
    is always started after the plugins it depends on. A plugin that fails to start stays
    registered, and so do the extensions that depend on it.
 
+`on_setup()` has 60 seconds to finish. After that it is cancelled, and the extension fails to
+load.
+
 An extension that cannot be discovered, resolved or registered is logged and skipped,
 together with what depends on it; the others still load. The `__init__()` of an extension
 skipped for a dependency or label conflict never runs. Any HTTP routes an extension
@@ -323,7 +326,9 @@ Then it shuts the extensions down:
 2. Every extension is torn down (`on_teardown()` for plugins and event hooks), one at a time and never before an
    extension that depends on it, whatever their types. Otherwise plugins go first, then
    event hooks, agent profiles, agent handlers and listener profiles, last loaded first. So
-   an event hook still receives the events plugins emit while they tear down. See
+   an event hook still receives the events plugins emit while they tear down.
+   `on_teardown()` has 10 seconds to finish. After that it is cancelled and the shutdown
+   goes on. See
    [Event Hook Teardown](event-hooks/building-an-event-hook/event-hook-teardown.md) for
    what happens to a hook's running handlers.
 

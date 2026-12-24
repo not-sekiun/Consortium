@@ -24,7 +24,11 @@ from consortium.server.exceptions.service_exceptions.events_service_exceptions i
 )
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.extensions.kinds.extension_kind import (
+    SETUP_TIMEOUT_SECONDS,
+    TEARDOWN_TIMEOUT_SECONDS,
+    ExtensionHookInterruptedError,
     ExtensionKind,
+    run_extension_hook,
 )
 
 
@@ -66,8 +70,13 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
             )
 
         try:
-            await loaded.on_setup()
-        except event_hook_framework_excs.EventHookSetupError as exc:
+            await run_extension_hook(
+                hook=loaded.on_setup(), timeout=SETUP_TIMEOUT_SECONDS
+            )
+        except (
+            event_hook_framework_excs.EventHookSetupError,
+            ExtensionHookInterruptedError,
+        ) as exc:
             self._deregister_all_event_types(loaded)
             raise EventHookSetupError(
                 event_hook_str=str(loaded),
@@ -139,8 +148,13 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
                     loaded=loaded, timeout=timeout, logger=logger, deregistered=removed
                 )
             try:
-                await loaded.on_teardown()
-            except event_hook_framework_excs.EventHookTeardownError as exc:
+                await run_extension_hook(
+                    hook=loaded.on_teardown(), timeout=TEARDOWN_TIMEOUT_SECONDS
+                )
+            except (
+                event_hook_framework_excs.EventHookTeardownError,
+                ExtensionHookInterruptedError,
+            ) as exc:
                 if not force_unload:
                     raise EventHookTeardownError(
                         event_hook_str=str(loaded),
@@ -209,7 +223,9 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
                 exc,
             )
         try:
-            await loaded.on_teardown()
+            await run_extension_hook(
+                hook=loaded.on_teardown(), timeout=TEARDOWN_TIMEOUT_SECONDS
+            )
         except Exception as exc:
             logger.error(
                 "  - Failed to tear down event hook {} due to error: {}",

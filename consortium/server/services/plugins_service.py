@@ -57,7 +57,7 @@ class PluginsService:
             ExtensionsServiceShuttingDownError: If the server is shutting down.
             PluginNotFoundError: If no plugin with the given ID is registered.
             PluginAlreadyRunningError: If the plugin is already running.
-            PluginStartError: If the plugin fails to start.
+            PluginStartError: If the plugin fails to start, or is being unloaded.
             PluginFatalError: If an unhandled exception escapes the plugin's `on_started`
                 hook, leaving the plugin in a fatal state.
         """
@@ -123,7 +123,8 @@ class PluginsService:
             PluginStopError: If `blocking` is `True` and the plugin fails to stop.
             PluginAlreadyRunningError: If `blocking` is `True` and the plugin is already
                 running when the restart attempts to start it.
-            PluginStartError: If `blocking` is `True` and the plugin fails to start.
+            PluginStartError: If `blocking` is `True` and the plugin fails to start, or
+                is being unloaded.
             PluginFatalError: If `blocking` is `True` and an unhandled exception escapes
                 the plugin's `on_stopped` or `on_started` hook, leaving the plugin in a
                 fatal state.

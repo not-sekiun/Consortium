@@ -10,6 +10,9 @@ from loguru import logger
 
 from consortium.api.models.enums import State
 from consortium.framework.event_hooks import EventType
+from consortium.framework.framework_exceptions.plugins_framework_exceptions import (
+    PluginStartError,
+)
 from consortium.framework.plugins import BasePlugin
 from consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions import (
     EventHookTeardownError,
@@ -47,6 +50,11 @@ from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
 )
 from consortium.server.services.extensions.extensions_service import ExtensionsService
+from consortium.server.services.extensions.kinds import (
+    event_hook_kind,
+    extension_kind,
+    plugin_kind as plugin_kind_module,
+)
 from consortium.server.services.extensions.kinds.agent_handler_kind import (
     AgentHandlerKind,
 )
@@ -1444,29 +1452,27 @@ def test_without_a_priority_the_load_order_breaks_ties_by_label_alone():
 # --- Shutdown: no event reaches an event hook once its teardown has begun ---
 
 
-async def test_a_queued_event_emitted_by_a_hooks_teardown_does_not_reach_a_hook_once_its_teardown_begins(
-    env,
-):
+async def test_a_queued_event_does_not_reach_a_hook_once_its_teardown_begins(env):
     write(env, "first", "event-hook", "fake.a_hook")
     write(env, "second", "event-hook", "fake.b_hook")
     await env.service.load_framework_extensions()
     emitted: list[asyncio.Task] = []
 
-    async def emit_and_let_the_handlers_be_queued():
-        # What a hook's teardown that emits an event amounts to: the handlers of the
-        # event are picked and queued, and only run once the teardown has returned.
-        emitted.append(
-            asyncio.create_task(env.events.trigger_event(EventType.AGENT_REGISTERED))
-        )
-        await asyncio.sleep(0)
+    # The other hook is torn down first. This one is then still subscribed, so its handler
+    # is picked for the event and queued, and its teardown begins before the handler runs.
+    async def emit_and_let_the_handler_be_queued():
+        if recorder.labels_of("teardown") == ["fake.b_hook"]:
+            emitted.append(
+                asyncio.create_task(
+                    env.events.trigger_event(EventType.AGENT_REGISTERED)
+                )
+            )
+            await asyncio.sleep(0)
 
-    # Torn down in reverse load order, so this hook goes first, and the other is
-    # subscribed when its handler is queued.
-    recorder.callbacks[("teardown", "fake.b_hook")] = (
-        emit_and_let_the_handlers_be_queued
+    await env.service.shutdown_framework_extensions(
+        before_teardown=emit_and_let_the_handler_be_queued
     )
-
-    await env.service.shutdown_framework_extensions()
+    assert len(emitted) == 1
     await asyncio.gather(*emitted)
 
     assert recorder.labels_of("teardown") == ["fake.b_hook", "fake.a_hook"]
@@ -2066,6 +2072,178 @@ async def test_a_rollback_that_raises_does_not_replace_the_original_exception(
 
     assert raised.value is original
     assert recorder.labels_of("teardown") == ["fake.plugin"]
+
+
+# --- Hooks that hang or let a cancellation out ---
+
+
+@pytest.fixture
+def short_hook_limits(monkeypatch):
+    for module in (plugin_kind_module, event_hook_kind):
+        monkeypatch.setattr(module, "SETUP_TIMEOUT_SECONDS", 0.05)
+        monkeypatch.setattr(module, "TEARDOWN_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(extension_kind, "_CANCEL_TIMEOUT_SECONDS", 0.05)
+
+
+# What a hook can do instead of returning, each with what the log says about it.
+def _misbehave(hook, label, problem) -> str:
+    if problem == "cancellation":
+        # What awaiting a task that it has cancelled raises. Nothing cancelled the server.
+        recorder.failures[(hook, label)] = asyncio.CancelledError()
+        return "A task that it was waiting for was cancelled."
+    if problem == "hang":
+        Gate(hook, label)
+        return "It did not finish within 0.05 seconds and was cancelled."
+
+    async def ignore_its_cancellation():
+        # Ends in the end, so that it does not outlive the test.
+        async with asyncio.timeout(1):
+            while True:
+                try:
+                    await asyncio.sleep(0.2)
+                    return
+                except asyncio.CancelledError:
+                    continue
+
+    recorder.callbacks[(hook, label)] = ignore_its_cancellation
+    return "It was still running 0.05 seconds later."
+
+
+_PROBLEMS = pytest.mark.parametrize(
+    "problem", ["cancellation", "hang", "hang-and-ignore-the-cancellation"]
+)
+
+
+@pytest.mark.parametrize("kind", ["plugin", "event-hook"])
+@_PROBLEMS
+async def test_a_setup_that_does_not_finish_fails_only_its_own_extension(
+    env, short_hook_limits, log_messages, kind, problem
+):
+    write(env, "bad", kind, "fake.a_bad")
+    write(env, "good", kind, "fake.b_good")
+    logged = _misbehave("setup", "fake.a_bad", problem)
+
+    async with asyncio.timeout(2):
+        await env.service.load_framework_extensions()
+
+    assert labels(env) == ["fake.b_good"]
+    assert any(logged in message for message in log_messages)
+    # What it acquired until then is released, where a cancelled setup does that.
+    assert recorder.labels_of("teardown") == (
+        ["fake.a_bad"] if kind == "plugin" else []
+    )
+    assert registry_is_idle(env)
+
+
+@pytest.mark.parametrize("kind", ["plugin", "event-hook"])
+@_PROBLEMS
+async def test_a_teardown_that_does_not_finish_does_not_stop_the_shutdown(
+    env, short_hook_limits, log_messages, kind, problem
+):
+    write(env, "good", kind, "fake.a_good")
+    write(env, "bad", kind, "fake.b_bad")
+    await env.service.load_framework_extensions()
+    logged = _misbehave("teardown", "fake.b_bad", problem)
+
+    async with asyncio.timeout(2):
+        await env.service.shutdown_framework_extensions()
+
+    assert recorder.labels_of("teardown") == ["fake.b_bad", "fake.a_good"]
+    assert labels(env) == []
+    assert any(logged in message for message in log_messages)
+
+
+@pytest.mark.parametrize("kind", ["plugin", "event-hook"])
+@pytest.mark.parametrize("force", [False, True])
+@_PROBLEMS
+async def test_a_teardown_that_does_not_finish_refuses_an_unload_unless_forced(
+    env, short_hook_limits, kind, force, problem
+):
+    await env.service.load_extension_from_directory(write(env, "bad", kind, "fake.bad"))
+    message = _misbehave("teardown", "fake.bad", problem)
+
+    async with asyncio.timeout(2):
+        if force:
+            await env.service.unload_extension("fake.bad", force=True)
+        else:
+            with pytest.raises(
+                (PluginTeardownError, EventHookTeardownError), match=message
+            ):
+                await env.service.unload_extension("fake.bad")
+
+    assert labels(env) == ([] if force else ["fake.bad"])
+    assert registry_is_idle(env)
+
+
+async def test_a_cancelled_shutdown_is_not_taken_for_a_cancellation_of_a_hook(env):
+    write(env, "plugin", "plugin", "fake.plugin")
+    await env.service.load_framework_extensions()
+    gate = Gate("teardown", "fake.plugin")
+
+    shutting_down = asyncio.create_task(env.service.shutdown_framework_extensions())
+    await gate.entered()
+    shutting_down.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await shutting_down
+
+
+# --- Starting a plugin that is being unloaded ---
+
+
+def _plugins_service(env) -> PluginsService:
+    return PluginsService(extension_registry=env.registry, plugin_kind=env.kinds.plugin)
+
+
+async def test_a_plugin_that_is_being_unloaded_cannot_be_started(env):
+    directory = write(env, "plugin", "plugin", "fake.plugin")
+    plugin = await env.service.load_extension_from_directory(directory)
+    gate = Gate("teardown", "fake.plugin")
+    unloading = asyncio.create_task(env.service.unload_extension("fake.plugin"))
+    await gate.entered()
+
+    with pytest.raises(PluginStartError, match="being unloaded"):
+        await _plugins_service(env).start_plugin_by_plugin_id(plugin.plugin_id)
+    gate.open()
+    await unloading
+
+    # Nor by whoever still holds it once it is unloaded.
+    with pytest.raises(PluginStartError, match="being unloaded"):
+        await plugin.start()
+    assert recorder.labels_of("start") == []
+
+
+# A start waits for the last run to end, so one from before the unload can still be waiting.
+async def test_a_start_that_waited_since_before_the_unload_is_refused(env):
+    plugin = await _load_draining_plugin(env)
+    draining = Gate("drain", plugin.label)
+    await plugin.stop()
+    starting = asyncio.create_task(plugin.start())
+    await draining.entered()
+    unloading = asyncio.create_task(env.service.unload_extension(plugin.label))
+    # Long enough for both to wait for the run to end.
+    await asyncio.sleep(0.01)
+    draining.open()
+
+    with pytest.raises(PluginStartError, match="being unloaded"):
+        await starting
+    await unloading
+    assert recorder.labels_of("start") == []
+    assert labels(env) == []
+
+
+async def test_a_plugin_whose_unload_failed_can_be_started(env):
+    directory = write(env, "plugin", "plugin", "fake.plugin")
+    plugin = await env.service.load_extension_from_directory(directory)
+    recorder.failures[("teardown", "fake.plugin")] = RuntimeError("not yet")
+    with pytest.raises(PluginTeardownError):
+        await env.service.unload_extension("fake.plugin")
+
+    await _plugins_service(env).start_plugin_by_plugin_id(plugin.plugin_id)
+    await running(plugin)
+
+    recorder.failures.clear()
+    await env.service.unload_extension("fake.plugin")
 
 
 # --- Cancelling a start ---
