@@ -138,6 +138,91 @@ Have the framework own the rule for labels and the database follow it, so that e
 
 * Whether to keep `delete_namespace` and `list_namespaces` on `ExtensionStoreService`. Only tests call them today, but an administrator could use `delete_namespace` to remove an extension's stored data.
 
+### Idempotent Subclassing of Normalized Extension Metadata
+
+**Status:** known pre-existing issue, not decided. Surfaced again by the `feature/decouple-agent-handlers` review, December 2026.
+
+**Touches:** `consortium/framework` (`ExtensionMetadata._validate_metadata` / `_as_declared_value`, `BaseAgentHandler`, `BaseAgentTemplate`, `BaseListenerTemplate`, `BaseAgentCapability`).
+
+#### Current State & Limitations
+
+An extension base class validates its declared metadata in `__init_subclass__`, then normalizes some attributes into a more convenient runtime form and leaves that form on the class. When a concrete extension is itself subclassed, `__init_subclass__` runs again, re-reads the inherited (already-normalized) value, and re-validates it against the originally declared type. `_as_declared_value` exists to make this round-trip idempotent, but it only reverses the normalizations it knows about — a `version` string coerced to `Version`, a framework specifier to `SpecifierSet`, a dependency entry to `Requirement`, and it recurses into sets — so those fields, and the event hook's `frozenset`, subclass cleanly.
+
+The normalizations that run *after* `_validate_metadata`, turning a declared `set` into a different type, are not reversed, so subclassing a concrete extension that declared any of them fails with `InvalidExtensionConfigurationParameterTypeError`:
+
+* `BaseAgentHandler.capabilities`: `set → dict` keyed by capability name.
+* `BaseAgentTemplate.options`: `set → dict` keyed by option name.
+* `BaseListenerTemplate.options`: `set → dict` keyed by option name.
+* `BaseAgentCapability.options`: `set → dict` keyed by option name.
+* `BaseAgentCapability.mitre_attack_techniques`: `set[str] → list` of resolved `MitreAttackTechnique` objects.
+
+`BasePlugin` (no normalization) and `BaseEventHook` (its `frozenset` round-trips through validation) are unaffected. The impact is low: bundled extensions subclass the `Base*` classes directly, not each other, so the broken path is only reached by subclassing an already-concrete extension (for example to reuse one with a different label).
+
+#### Goal
+
+Make re-validation on subclass idempotent for every declared attribute, so subclassing a concrete extension works the same as subclassing its base.
+
+#### Options
+
+1. **Validate against the declared form (preferred so far):** snapshot each attribute's declared value before normalizing it, and have validation read the snapshot, so the value validation sees never changes type. `BaseAgentCapability` validates inline rather than through `_validate_metadata`, so it needs the same treatment.
+2. **Reverse the remaps in `_as_declared_value`:** map a `dict` back to `set(values())` (and the resolved-technique list back to IDs) during validation. Smaller, but fragile, and does not help `BaseAgentCapability`, which bypasses `_as_declared_value`.
+
+Either way the public attribute must keep its normalized form: the dict shape of `options` / `capabilities` is documented and relied on by task dispatch and `to_json`, so the fix changes how validation reads the attribute, not what consumers see.
+
+### Stricter Extension Metadata Declaration Validation
+
+**Status:** known pre-existing issue, low priority. Surfaced by the `feature/decouple-agent-handlers` review, December 2026.
+
+**Touches:** `consortium/framework` (`ExtensionMetadata._validate_metadata`; the `or set()` normalizations in each kind's `__init_subclass__`).
+
+#### Current State & Limitations
+
+Two gaps let a mis-typed declaration slip past the validation meant to catch it. Both are author mistakes in fully-trusted extension code, so the impact is low, but they defeat the check's purpose:
+
+* **Falsy declarations collapse to empty.** The `cls.<attr> = cls.<attr> or set()` idiom — used for `capabilities`, `options`, `authors`, `extension_dependencies`, `mitre_attack_techniques`, `compatible_listener_types`, `supported_oses` — treats any falsy value like `None`. A declaration of `False`, `0` or `""` silently becomes an empty set instead of being rejected as the wrong type.
+* **Coerced string values are discarded.** `_validate_metadata` validates with Pydantic but does not assign the coerced result back for the `str` fields, so a value Pydantic lax-coerces to `str` (for example `agent_type = b"..."`, or a `bytes` `label`/`name`/`description`) passes validation while the class attribute keeps its original non-`str` type.
+
+#### Options
+
+1. Default only `None` to an empty set (`if cls.<attr> is None: cls.<attr> = set()`), so a wrong-typed declaration reaches validation and is rejected.
+2. Make the `str` metadata fields strict (Pydantic `strict=True`) or assign the validated values back, so the public attributes match their declared types. This is every `str` field, not just `agent_type`.
+
+Apply either consistently across the affected base classes rather than one spot at a time; it shares a file and a mechanism with the normalization/subclassing item above.
+
+### Agent Handler Public Surface
+
+**Status:** deferred, not decided. Surfaced by the `feature/decouple-agent-handlers` review, December 2026.
+
+**Touches:** `consortium/framework` (`BaseAgentHandler`); `consortium/server` (`AgentHandlersService`); `docs/reference` (the agent-handlers service-error reference).
+
+#### Current State & Limitations
+
+* **No `to_json()` / `is_agent_type_registered()`.** Unlike the listener and agent templates, `BaseAgentHandler` has no `to_json()` and `AgentHandlersService` has no `is_agent_type_registered()`. Neither has a caller today: handlers are not serialized over any API route (templates are, which is why they carry `to_json`), and agent-type uniqueness and ownership are checked inline in the registration hooks (`agent_handler_kind`, `agent_profile_kind`) and in `agent_objects`. Adding either now would be dead code, which `AGENTS.md` forbids.
+* **Registration errors in a service reference.** `DuplicateAgentTypeNameError` and `UndeclaredAgentHandlerError` appear in the agent-handlers service-error reference, but both are raised only in the loader's `on_register` hooks, never by a public service method. Whether a load-time registration error belongs in a *service* reference, per the public-surface rule in `writing-documentation.md`, is unresolved — the same question applies to the other kinds' registration errors.
+
+#### What It Will Take
+
+1. Add `to_json()` / `is_agent_type_registered()` only if and when a caller appears (for example an API surface that lists handlers), matching the template conventions.
+2. Decide repo-wide whether registration-time errors are documented in service-error references or only in the framework/loader references, and apply that consistently across kinds.
+
+### Extension Test Seams & Call-Convention Consistency
+
+**Status:** hygiene, not decided. Surfaced by the `feature/decouple-agent-handlers` review, December 2026.
+
+**Touches:** `tests/` (extension loader and service tests); `consortium/server` and `consortium/framework` (the `get_extensions` call sites).
+
+#### Current State & Limitations
+
+Three small consistency questions that are only worth acting on repo-wide, not on the newest call sites alone:
+
+* **Hierarchy assertion over behavior.** `test_a_metadata_error_passes_through_the_loader_for_every_kind` asserts only `issubclass(InvalidExtensionLabelError, kind.framework_error)` — a class-hierarchy check, not observable loader behavior. Its behavioral counterpart (a bad-label extension reported as such, not as an internal error) covers only plugin and event hook; agent profile, listener profile and agent handler have no behavioral case. `writing-tests.md` prefers behavior over hierarchy.
+* **Private service-injection seam.** Unit tests inject services by assigning the private `_services` attribute directly (20+ sites, an established seam). `writing-tests.md` prefers public construction: decide whether to keep the seam (and document why it is unavoidable) or route through a public construction path.
+* **Positional `get_extensions`.** `get_extensions(kind)` is called positionally at every call site, which conflicts with the `AGENTS.md` keyword-argument rule but matches its "match sibling conventions" rule. Pick one and apply it to all call sites rather than per call.
+
+#### Goal
+
+Settle a convention for each and apply it across the suite and call sites, rather than diverging on the newest code.
+
 _Cross-cutting items that reach `consortium/framework` are listed under their owning area and name it in **Touches** (for example, Terminal Task Event-Log Immutability)._
 
 ---
