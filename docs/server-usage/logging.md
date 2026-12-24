@@ -43,6 +43,13 @@ logging:
     only for local debugging, and delete the logs afterwards. The server and client log a
     `WARNING` when it is on. `--debug` does not turn it on.
 
+## Text from other people
+
+Log messages can contain text that an agent or anyone who can reach the server chose, such
+as the username of a failed login. The server writes the control characters in it as
+`\x1b`, so it cannot clear the terminal, and indents every line of a message after the
+first, so it cannot pass for another entry.
+
 ## Passwords and secrets in logs
 
 The server and client protect credentials in their logs.

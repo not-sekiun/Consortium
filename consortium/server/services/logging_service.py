@@ -1,4 +1,5 @@
 import pathlib
+import re
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -21,6 +22,21 @@ from consortium.server.utils.filesystem_utils import wrap_filesystem_errors
 # TODO: Transition to using Sentinel() in python 3.15
 _UNSET = object()
 
+# Every control character except tab and newline. A terminal acts on them, for example
+# clearing the screen.
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+# What is logged can come from anyone, such as the username of a failed login. Lines after
+# the first are indented, so that text with newlines in it cannot pass for other entries.
+def _escape_control_characters(text: str) -> str:
+    escaped = _CONTROL_CHARACTERS.sub(lambda match: f"\\x{ord(match[0]):02x}", text)
+    return escaped.replace("\n", "\n    ")
+
+
+def _escape_message(record: Any) -> None:
+    record["message"] = _escape_control_characters(text=record["message"])
+
 
 @dataclass
 class SinkInfo:
@@ -37,6 +53,7 @@ class SinkInfo:
 class LoggingService:
     def __init__(self):
         logger.remove()  # Remove all default loggers.
+        logger.configure(patcher=_escape_message)
 
         self._sinks: dict[str, SinkInfo] = {}
         self._logger = logger.bind(
@@ -104,7 +121,10 @@ class LoggingService:
         # markup. The key is always set here, so referencing it never raises a KeyError
         # when logging without a bound logger_name. Can't use an f-string because of the
         # loguru syntax, and the trailing newline is required for formatter functions.
-        record["extra"]["_resolved_logger_name"] = logger_name
+        # A name can be made up of what an agent or operator sent, as a message can.
+        record["extra"]["_resolved_logger_name"] = _escape_control_characters(
+            text=str(logger_name)
+        )
         return (
             "<dim><white>{time:YYYY-MM-DDTHH:mm:ss.SSSZ}</></> <level>{level:<8}</> "
             + color
