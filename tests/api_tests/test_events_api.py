@@ -521,6 +521,26 @@ async def test_event_delivery_filtering_and_unsubscribe(ws, admin_client, servic
     assert not ws.has_pending_messages()
 
 
+# UTF-8 has no encoding for half of a surrogate pair, which a name can have. A frame with
+# one used to end the connection of every subscriber.
+async def test_an_event_with_unencodable_text_is_delivered_readable(
+    ws, admin_client, services
+):
+    await _open_with_ticket(ws, admin_client)
+    await _subscribe(ws, EventType.ARTIFACT_CREATED)
+
+    await services.events_service.trigger_event(
+        event_type=EventType.ARTIFACT_CREATED,
+        message="Created \ud800",
+        data={"name": "caf\udce9 \u00e9"},
+    )
+
+    event = await ws.receive_json()
+    # Escaped, as the test runner cannot report a text that has no encoding either.
+    assert ascii(event["message"]) == "'Created ?'"
+    assert event["data"] == {"name": "caf? \u00e9"}
+
+
 async def test_a_login_is_delivered_as_a_user_logged_in_event(app, ws, admin_client):
     await _open_with_ticket(ws, admin_client)
     await _subscribe(ws, EventType.USER_LOGGED_IN)

@@ -281,7 +281,10 @@ class _EventsWebsocketHandler:
             frame = await self._outbox.get()
             if not self._is_authorized():
                 raise _ConnectionRevoked
-            await self._websocket.send_json(frame.model_dump(mode="json"))
+            text = json.dumps(frame.model_dump(mode="json"), ensure_ascii=False)
+            # Names and the data of extensions can hold text that UTF-8 cannot encode,
+            # which would end the connection.
+            await self._websocket.send_text(text.encode("utf-8", "replace").decode())
 
     async def _read_loop(self) -> None:
         while True:

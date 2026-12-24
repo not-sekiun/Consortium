@@ -70,6 +70,10 @@ resolve the agent type automatically. All other fields are optional; if `endpoin
 `remote_ip` are omitted, the HTTP listener populates them from the observed client
 address.
 
+In every message, characters that cannot be encoded as UTF-8 are replaced with `?`. An
+agent can send them without meaning to: Python reports a Linux file name that is not UTF-8
+this way.
+
 **Response (200 OK)** (`RegistrationResponseMessageModel`)
 
 ```json
