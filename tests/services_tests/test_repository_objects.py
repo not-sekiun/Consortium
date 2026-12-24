@@ -447,6 +447,22 @@ def test_links_in_a_directory_are_not_followed(tmp_path):
     assert (outside / "kept.txt").exists()
 
 
+# Another operator can be downloading it. Windows refuses to delete an open file.
+@pytest.mark.skipif(os.name != "nt", reason="other systems can delete open files")
+def test_a_directory_that_is_in_use_is_deleted_whole_or_not_at_all(tmp_path):
+    directory = RepositoryDirectory.create(path=tmp_path / "directory")
+    for index in range(10):
+        (directory.path / f"{index}.txt").write_text("content", encoding="utf-8")
+
+    with (directory.path / "7.txt").open():
+        with pytest.raises(RepositoryResourceFileSystemError):
+            directory.delete()
+
+    assert len(list(directory.path.iterdir())) == 10
+    directory.delete()
+    assert list(tmp_path.iterdir()) == []
+
+
 def _record_for(kind, name: str = "") -> RepositoryResourceRecord:
     return RepositoryResourceRecord(
         resource_id=uuid.uuid4(),
