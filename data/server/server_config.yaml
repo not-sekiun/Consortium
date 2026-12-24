@@ -1,0 +1,48 @@
+# Configuration of the Consortium server. Restart the server to apply changes.
+#
+# Every setting here has a command line flag that overrides it for one run:
+#   consortium server --help
+#
+# Relative file paths are resolved from the Consortium project root. Quote text that YAML
+# would read as something else, such as a password of only digits: "123456".
+
+server:
+  local_host: 0.0.0.0
+  local_port: 9999
+  # When not empty, only these hosts can connect.
+  remote_host_whitelist: []
+  remote_host_blacklist: []
+  # Value of the Server response header. null sends none.
+  server_header: null
+  # Types of extension not to load: plugin, event-hook, listener, agent, or all.
+  disabled_extension_types: []
+
+  # Set both files to serve HTTPS and WSS.
+  ssl:
+    keyfile: null
+    certfile: null
+
+  database:
+    # SQLAlchemy async URL. null uses an in-memory database, whose data is lost when the
+    # server stops. The CONSORTIUM_DATABASE_URL environment variable overrides it.
+    # A relative SQLite path is resolved from the directory the server is started in.
+    url: sqlite+aiosqlite:///data/server/consortium.db
+    # The ADMIN account created in an in-memory database, including when the server falls
+    # back to one because the database above cannot be used. Ignored otherwise.
+    in_memory_admin:
+      username: admin
+      password: admin
+
+logging:
+  # TRACE, DEBUG, INFO, SUCCESS, WARNING, ERROR or CRITICAL.
+  level: INFO
+  # null logs to the terminal only. {time} is replaced with the time the server started.
+  log_file: "data/server/logs/{time}.log"
+  # When to start a new file, such as "10 MB" or "1 day". null never does.
+  rotation: null
+  # How many old files to keep, or for how long, such as "7 days". null keeps them all.
+  retention: 1
+  # Color the terminal output.
+  colorize: true
+  # Log session identifiers unmasked. Only for debugging on your own machine.
+  log_secrets: false

@@ -285,7 +285,9 @@ class Server:
                     "`consortium account create <username> --role ADMIN`."
                 )
             return
-        server_config = self._services.server_config_service.server_config
+        in_memory_admin = (
+            self._services.server_config_service.server_config.database.in_memory_admin
+        )
         # A new in-memory database always holds the default roles, ADMIN included.
         admin_role = next(
             role
@@ -293,14 +295,14 @@ class Server:
             if role.name == "ADMIN"
         )
         await user_accounts_service.create_user_account(
-            username=server_config.in_memory_admin_username,
-            password=server_config.in_memory_admin_password.get_secret_value(),
+            username=in_memory_admin.username,
+            password=in_memory_admin.password.get_secret_value(),
             role_id=admin_role.role_id,
         )
         self._logger.warning(
             "The database is in memory: created user account '{}' with role ADMIN. "
             "Accounts and all other data are discarded when the server stops.",
-            server_config.in_memory_admin_username,
+            in_memory_admin.username,
         )
 
     async def _server_startup_procedure(self) -> None:
@@ -386,8 +388,8 @@ class Server:
                 headers=[("Server", server_config.server_header)]
                 if server_config.server_header is not None
                 else None,
-                ssl_keyfile=server_config.ssl_keyfile,
-                ssl_certfile=server_config.ssl_certfile,
+                ssl_keyfile=server_config.ssl.keyfile,
+                ssl_certfile=server_config.ssl.certfile,
                 lifespan="on",
                 timeout_graceful_shutdown=_OPEN_REQUESTS_TIMEOUT_SECONDS,
             )

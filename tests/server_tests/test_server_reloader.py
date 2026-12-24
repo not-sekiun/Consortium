@@ -27,10 +27,10 @@ def test_restarted_server_keeps_every_argument_but_the_reload_flags(
             entry_point,
             "server",
             "-s",
-            "config with spaces.json",
+            "config with spaces.yaml",
             *reload_flags,
-            "-l",
-            "logging.json",
+            "--log-level",
+            "WARNING",
             "-d",
         ],
     ) == [
@@ -38,9 +38,9 @@ def test_restarted_server_keeps_every_argument_but_the_reload_flags(
         str(consortium_root / "consortium.py"),
         "server",
         "-s",
-        "config with spaces.json",
-        "-l",
-        "logging.json",
+        "config with spaces.yaml",
+        "--log-level",
+        "WARNING",
         "-d",
     ]
 

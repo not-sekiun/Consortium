@@ -17,7 +17,11 @@ from consortium.server.exceptions.service_exceptions.database_service_exceptions
     ExtensionStoreValueNotSerializableError,
 )
 from consortium.server.models.logging_models import LoggingConfigModel
-from consortium.server.models.server_models import ServerConfigModel
+from consortium.server.models.server_models import (
+    DatabaseConfigModel,
+    InMemoryAdminConfigModel,
+    ServerConfigModel,
+)
 from consortium.server.objects.c2_profile_objects import AgentProfile
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
@@ -43,7 +47,7 @@ def _make_database_service(database_url: str | None = None) -> DatabaseService:
             remote_host_whitelist=[],
             remote_host_blacklist=[],
             server_header=None,
-            database=database_url,
+            database=DatabaseConfigModel(url=database_url),
         )
     )
     return DatabaseService(server_config_service=server_config_service)
@@ -410,8 +414,11 @@ async def test_server_startup_and_shutdown_manage_database_lifecycle(tmp_path):
             remote_host_whitelist=[],
             remote_host_blacklist=[],
             server_header=None,
-            in_memory_admin_username="root",
-            in_memory_admin_password=SecretStr("root-secret"),
+            database=DatabaseConfigModel(
+                in_memory_admin=InMemoryAdminConfigModel(
+                    username="root", password=SecretStr("root-secret")
+                )
+            ),
             disabled_extension_types="all",
         ),
         logging_config=LoggingConfigModel(),
@@ -447,7 +454,9 @@ async def test_server_startup_warns_when_a_persistent_database_has_no_accounts(
         server_config=ServerConfigModel(
             local_host="127.0.0.1",
             local_port=0,
-            database=f"sqlite+aiosqlite:///{(tmp_path / 'consortium.db').as_posix()}",
+            database=DatabaseConfigModel(
+                url=f"sqlite+aiosqlite:///{(tmp_path / 'consortium.db').as_posix()}"
+            ),
             disabled_extension_types="all",
         ),
         logging_config=LoggingConfigModel(),

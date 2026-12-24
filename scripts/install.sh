@@ -140,7 +140,7 @@ Options:
   -y, --yes           Answer yes to every prompt (unattended run).
   -c, --check-only    Only report what is found and missing, then exit.
       --with-postgres Also install PostgreSQL, create the 'consortium' role/database,
-                      and configure data/server/server_config.json to use it.
+                      and configure data/server/server_config.yaml to use it.
       --skip-docker   Skip checking and installing Docker (only needed for agent
                       generators that compile payloads in containers).
       --skip-sync     Do not offer to run 'uv sync --all-packages' afterwards.
@@ -749,19 +749,14 @@ run_psql_admin() {
 
 configure_server_postgres() {
     load_uv_path
-    run_echo "set database in data/server/server_config.json to $POSTGRES_DATABASE_URL"
-    if (cd "$REPO_ROOT" && CONSORTIUM_DB_URL="$POSTGRES_DATABASE_URL" uv run --no-project python -c '
-import json, os, pathlib
-path = pathlib.Path("data/server/server_config.json")
-config = json.loads(path.read_text(encoding="utf-8"))
-config["database"] = os.environ["CONSORTIUM_DB_URL"]
-path.write_text(json.dumps(config, indent=4) + "\n", encoding="utf-8")
-'); then
-        ok "configured data/server/server_config.json to use PostgreSQL"
+    run_echo "set database in data/server/server_config.yaml to $POSTGRES_DATABASE_URL"
+    if (cd "$REPO_ROOT" && CONSORTIUM_DB_URL="$POSTGRES_DATABASE_URL" uv run --no-project --with ruamel.yaml \
+        python scripts/set_config_values.py data/server/server_config.yaml server.database.url=CONSORTIUM_DB_URL); then
+        ok "configured data/server/server_config.yaml to use PostgreSQL"
         return 0
     fi
-    fail "could not update data/server/server_config.json"
-    note "Set \"database\" to \"$POSTGRES_DATABASE_URL\" in data/server/server_config.json manually."
+    fail "could not update data/server/server_config.yaml"
+    note "Set \"server.database.url\" to \"$POSTGRES_DATABASE_URL\" in data/server/server_config.yaml manually."
     return 1
 }
 
@@ -1008,14 +1003,14 @@ main() {
     if [ "$WITH_POSTGRES" -eq 1 ]; then
         if [ "$(status_of postgresd)" = "ok" ]; then
             printf '\n'
-            if confirm "Create PostgreSQL role/database 'consortium' and configure data/server/server_config.json?"; then
+            if confirm "Create PostgreSQL role/database 'consortium' and configure data/server/server_config.yaml?"; then
                 if setup_postgres_database; then
                     DATABASE_READY=1
                 else
-                    note "skipped PostgreSQL setup; create role/database 'consortium' manually or update data/server/server_config.json"
+                    note "skipped PostgreSQL setup; create role/database 'consortium' manually or update data/server/server_config.yaml"
                 fi
             else
-                note "skipped, create PostgreSQL role/database 'consortium' and update data/server/server_config.json before starting the server"
+                note "skipped, create PostgreSQL role/database 'consortium' and update data/server/server_config.yaml before starting the server"
             fi
         fi
     else
@@ -1041,7 +1036,7 @@ main() {
             note 'Start it with: sudo systemctl start postgresql'
         fi
         note 'Re-run this script with --with-postgres once PostgreSQL is running to provision'
-        note 'the database, configure data/server/server_config.json, and create an admin account.'
+        note 'the database, configure data/server/server_config.yaml, and create an admin account.'
     fi
     if [ "$SKIP_DOCKER" -eq 0 ] && [ "$(status_of dockerd)" != "ok" ]; then
         miss "the Docker engine is $(detail_of dockerd)"

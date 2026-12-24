@@ -39,7 +39,7 @@ def environment(tmp_path, monkeypatch):
     data = tmp_path / "server-data"
     data.mkdir(parents=True, exist_ok=True)
     database_file = tmp_path / "consortium.db"
-    write_server_config(data / "server_config.json", database_file)
+    write_server_config(data / "server_config.yaml", database_file)
     contexts = []
 
     def make_context(**kwargs):
@@ -200,16 +200,16 @@ def test_database_error_is_reported_as_operation_error(
 
 
 def test_missing_database_config_is_an_error(environment, capsys):
-    write_server_config(environment.data / "server_config.json", None)
+    write_server_config(environment.data / "server_config.yaml", None)
     invoke(capsys=capsys, arguments=["list", "assets"], expected=1)
 
 
 @pytest.mark.parametrize("placement", ["group", "subcommand"])
 def test_explicit_server_config_option(environment, tmp_path, capsys, placement):
     custom_db = tmp_path / "custom.db"
-    custom_config = tmp_path / "custom_server_config.json"
+    custom_config = tmp_path / "custom_server_config.yaml"
     write_server_config(custom_config, custom_db)
-    write_server_config(environment.data / "server_config.json", None)
+    write_server_config(environment.data / "server_config.yaml", None)
 
     arguments = (
         ["--server-config", str(custom_config), "list"]

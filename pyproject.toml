@@ -12,6 +12,7 @@ dependencies = [
     "packaging>=26.3",
     "prompt-toolkit>=3.0.53",
     "pyjwt>=2.15.1",
+    "pyyaml>=6.0.4",
     "rich>=15.0.0",
     "watchdog>=7.1.1",
     "websockets>=17.4",
@@ -45,7 +46,6 @@ docs = [
 harness = [
     "langchain>=1.5.2",
     "langgraph>=1.2.25",
-    "pyyaml>=6.0.4",
 ]
 harness-openai = [
     { include-group = "harness" },

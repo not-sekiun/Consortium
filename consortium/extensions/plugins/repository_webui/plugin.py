@@ -41,7 +41,7 @@ class Plugin(BasePlugin):
 
     async def on_started(self) -> None:
         config = self.services.server_config_service.server_config
-        scheme = "https" if config.ssl_certfile and config.ssl_keyfile else "http"
+        scheme = "https" if config.ssl.certfile and config.ssl.keyfile else "http"
         host = (
             "127.0.0.1" if config.local_host in ("0.0.0.0", "::") else config.local_host
         )

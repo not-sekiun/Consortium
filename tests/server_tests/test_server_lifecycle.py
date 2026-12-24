@@ -19,7 +19,12 @@ from consortium.server.exceptions.service_exceptions.app_service_exceptions impo
     AppRegistrationConflictError,
 )
 from consortium.server.models.logging_models import LoggingConfigModel
-from consortium.server.models.server_models import ServerConfigModel
+from consortium.server.models.server_models import (
+    DatabaseConfigModel,
+    InMemoryAdminConfigModel,
+    ServerConfigModel,
+    SSLConfigModel,
+)
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
 from consortium.server.utils.background_task_utils import (
@@ -42,8 +47,13 @@ def _build(tmp_path, **config):
             local_host="127.0.0.1",
             # Keeps the extensions installed in `consortium/extensions` out.
             disabled_extension_types="all",
-            in_memory_admin_username="root",
-            **{"local_port": 0, **config},
+            **{
+                "local_port": 0,
+                "database": DatabaseConfigModel(
+                    in_memory_admin=InMemoryAdminConfigModel(username="root")
+                ),
+                **config,
+            },
         ),
         logging_config=LoggingConfigModel(),
         server_data_directory=tmp_path,
@@ -256,7 +266,9 @@ async def test_startup_loads_no_extension_of_a_type_the_config_disables(
 
 @pytest.mark.anyio
 async def test_extensions_load_after_the_repositories(tmp_path, monkeypatch):
-    database = f"sqlite+aiosqlite:///{(tmp_path / 'consortium.db').as_posix()}"
+    database = DatabaseConfigModel(
+        url=f"sqlite+aiosqlite:///{(tmp_path / 'consortium.db').as_posix()}"
+    )
     first_server, first_services = _build(tmp_path, database=database)
     created = []
 
@@ -371,7 +383,9 @@ async def test_an_unusable_certificate_fails_the_start(tmp_path):
     key, certificate = tmp_path / "test.key", tmp_path / "test.crt"
     key.write_text("key")
     certificate.write_text("certificate")
-    server, services = _build(tmp_path, ssl_keyfile=key, ssl_certfile=certificate)
+    server, services = _build(
+        tmp_path, ssl=SSLConfigModel(keyfile=key, certfile=certificate)
+    )
     started = []
     services.events_service.register_event_handler_to_event_type(
         event_type=EventType.START_SERVER, event_handler=started.append

@@ -5,7 +5,7 @@ from consortium.cli.output import CLIOperationError
 
 # The harness's own dependencies: they are in the optional `harness` dependency group,
 # not the core install.
-_HARNESS_MODULES = frozenset({"langchain", "langgraph", "yaml"})
+_HARNESS_MODULES = frozenset({"langchain", "langgraph"})
 
 # The values of `consortium.harness.permissions.policy.Mode`, kept here because parsing
 # arguments must not import the harness. A test checks that the two agree.

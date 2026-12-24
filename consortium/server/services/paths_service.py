@@ -9,16 +9,15 @@ from consortium.server.exceptions.service_exceptions.paths_service_exceptions im
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.utils.filesystem_utils import wrap_filesystem_errors
 
-# Startup needs the default config file paths *before* logging is configured, because
-# the logging configuration is one of those files. Constructing `PathsService` logs
+# Startup needs the default config file path *before* logging is configured, because
+# that file holds the logging configuration. Constructing `PathsService` logs
 # "Started Paths Service", and before logging is configured that line goes through
 # loguru's default handler: printed unformatted to stderr on every server start,
 # whatever level the logging config sets. So the paths startup needs are plain module
 # values here that log nothing. `start_server.py` and `server_config.py` use them
 # directly, and `PathsService` builds its own attributes from them, so every path is
 # still defined in this one module.
-SERVER_CONFIG_FILE_NAME = "server_config.json"
-LOGGING_CONFIG_FILE_NAME = "logging_config.json"
+SERVER_CONFIG_FILE_NAME = "server_config.yaml"
 
 
 def resolve_consortium_root() -> pathlib.Path:
@@ -54,13 +53,10 @@ class PathsService:
             `data/server` under `consortium_root`.
         release_json_file: The release metadata JSON file under `data`. Its existence
             is validated by `_run_preflight_path_validations`.
-        server_config_json_file: The server configuration JSON file under
+        server_config_yaml_file: The server configuration YAML file under
             `server_data_directory`. Not preflight-validated by this service: it is read
             directly by `start_server.py` before this service is usable, so kept here
             only so plugins and extensions have a single place to resolve it.
-        logging_config_json_file: The logging configuration JSON file under
-            `server_data_directory`. Not preflight-validated by this service, for the
-            same reason as `server_config_json_file` above.
         server_logs_directory: The directory under `server_data_directory` where server
             log files are written.
         assets_directory: The directory under `server_data_directory` where asset
@@ -108,15 +104,12 @@ class PathsService:
         self.release_json_file: pathlib.Path = (
             self.consortium_root / "data" / "release.json"
         )
-        # Not preflight-validated here: start_server.py reads the config files before
+        # Not preflight-validated here: start_server.py reads the config file before
         # this service exists, through the module-level names above (see the comment at
-        # the top of this module for why). Kept as attributes regardless so plugins and
-        # extensions have a single place to resolve them.
-        self.server_config_json_file: pathlib.Path = (
+        # the top of this module for why). Kept as an attribute regardless so plugins
+        # and extensions have a single place to resolve it.
+        self.server_config_yaml_file: pathlib.Path = (
             self.server_data_directory / SERVER_CONFIG_FILE_NAME
-        )
-        self.logging_config_json_file: pathlib.Path = (
-            self.server_data_directory / LOGGING_CONFIG_FILE_NAME
         )
 
         # Data directory paths

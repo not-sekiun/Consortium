@@ -3,6 +3,7 @@ import dataclasses
 import pytest
 
 from consortium.api.models.server_models import ReleaseModel, ServerConfigResponseModel
+from consortium.server.models.server_models import DatabaseConfigModel
 from consortium.server.services.server_config_service import ServerConfigService
 from tests.api_tests.utils import validate_response
 
@@ -44,7 +45,7 @@ async def test_get_server_config_redacts_the_database_password(
     # database stands in for the running server's.
     config_service = ServerConfigService(
         server_config=services.server_config_service.server_config.model_copy(
-            update={"database": database}
+            update={"database": DatabaseConfigModel(url=database)}
         )
     )
     app.state.services = dataclasses.replace(
@@ -63,4 +64,4 @@ async def test_get_server_config_redacts_the_database_password(
     assert secret not in response.text
     assert response.json()["database"] == shown
     # Redaction must not change the live config.
-    assert config_service.server_config.database == database
+    assert config_service.server_config.database.url == database

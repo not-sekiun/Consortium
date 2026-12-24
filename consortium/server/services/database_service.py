@@ -132,7 +132,7 @@ class DatabaseService:
         if self._engine is not None:
             return
         self._engine = await initialize_database(
-            connection_string=self._server_config_service.server_config.database,
+            connection_string=self._server_config_service.server_config.database.url,
             allow_in_memory_fallback=allow_in_memory_fallback,
         )
         self._session_factory_handle.bind(create_session_factory(engine=self._engine))
