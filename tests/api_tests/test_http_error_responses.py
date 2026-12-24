@@ -284,3 +284,101 @@ async def test_routes_return_404_for_unknown_uuid(
         expected_error_code=expected_error_code,
         expected_status_code=404,
     )
+
+
+_LOGIN_LIMIT = 64 * 1024
+_BODY_LIMIT = 1024 * 1024
+
+
+class _Body:
+    """A streamed body that records how much of it the server read."""
+
+    def __init__(self, size: int) -> None:
+        self._size = size
+        self.sent = 0
+
+    async def __aiter__(self):
+        while self.sent < self._size:
+            chunk = b"a" * min(64 * 1024, self._size - self.sent)
+            self.sent += len(chunk)
+            yield chunk
+
+
+# A streamed body is sent chunked unless its size is declared.
+@pytest.mark.parametrize("chunked", [False, True])
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/api/agents/unknown/tasks"),
+        ("PATCH", "/api/user-accounts/me"),
+        # The path of the upload, but the endpoint that updates an asset.
+        ("PATCH", "/api/assets/upload"),
+    ],
+)
+async def test_an_oversized_body_is_refused_unread(
+    spectator_client, method, path, chunked
+):
+    body = _Body(size=_BODY_LIMIT + 1)
+    response = await spectator_client.request(
+        method,
+        path,
+        content=body,
+        headers={} if chunked else {"Content-Length": str(_BODY_LIMIT + 1)},
+    )
+    validate_response(
+        test_response=response,
+        expected_error_code="CONTENT_TOO_LARGE_ERROR",
+        expected_status_code=413,
+    )
+    assert body.sent == 0
+
+
+@pytest.mark.parametrize(
+    ("path", "size"),
+    [
+        ("/api/login", _LOGIN_LIMIT + 1),
+        # Says nothing about the limit to somebody who is not logged in.
+        ("/api/agents/unknown/tasks", _BODY_LIMIT + 1),
+    ],
+)
+@pytest.mark.parametrize("chunked", [False, True])
+async def test_an_oversized_body_without_a_login_gets_an_empty_401(
+    app, path, size, chunked
+):
+    body = _Body(size=size)
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            path,
+            content=body,
+            headers={"Content-Type": "application/x-www-form-urlencoded"}
+            | ({} if chunked else {"Content-Length": str(size)}),
+        )
+    assert response.status_code == 401
+    assert not response.content
+    assert body.sent == 0
+
+
+async def test_a_body_at_the_limit_is_read(admin_client):
+    body = _Body(size=_BODY_LIMIT)
+    response = await admin_client.patch(
+        "/api/user-accounts/me",
+        content=body,
+        headers={"Content-Length": str(_BODY_LIMIT)},
+    )
+    assert response.status_code == 422
+    assert body.sent == _BODY_LIMIT
+
+
+async def test_an_asset_larger_than_the_body_limit_can_be_uploaded(admin_client):
+    content = b"a" * (_BODY_LIMIT + 1)
+    response = await admin_client.post(
+        "/api/assets/upload",
+        data={"is_directory": "false"},
+        files={"file": ("large.bin", content)},
+    )
+    assert response.status_code == 200
+    asset = response.json()
+    assert asset["size"] == len(content)
+    await admin_client.delete(f"/api/assets/{asset['resource_id']}")
