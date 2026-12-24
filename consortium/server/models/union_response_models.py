@@ -277,8 +277,8 @@ _user_account_username_already_exists_error = user_accounts_api_exceptions.UserA
         user_account_str="<user_account>",
     ),
 )
-_empty_user_account_username_error = user_accounts_api_exceptions.EmptyUserAccountUsernameError.from_consortium_exception(
-    consortium_exception=user_accounts_service_exceptions.EmptyUserAccountUsernameError()._during_user_account_modification(
+_invalid_user_account_username_error = user_accounts_api_exceptions.InvalidUserAccountUsernameError.from_consortium_exception(
+    consortium_exception=user_accounts_service_exceptions.InvalidUserAccountUsernameError()._during_user_account_modification(
         user_account_str="<user_account>",
     ),
 )
@@ -426,7 +426,7 @@ ListenerTemplateOptionsValidationErrorResponse = _create_union_response_model(
 UserAccountCreationValidationErrorResponse = _create_union_response_model(
     "UserAccountCreationValidationErrorResponse",
     (
-        _empty_user_account_username_error,
+        _invalid_user_account_username_error,
         _empty_user_account_password_error,
         _user_account_password_too_long_error,
         _invalid_user_account_role_error,
@@ -439,7 +439,7 @@ OwnUserAccountUpdateValidationErrorResponse = _create_union_response_model(
     "OwnUserAccountUpdateValidationErrorResponse",
     (
         _user_account_username_already_exists_error,
-        _empty_user_account_username_error,
+        _invalid_user_account_username_error,
         _empty_user_account_password_error,
         _user_account_password_too_long_error,
         _unprocessable_entity_error,
@@ -451,7 +451,7 @@ UserAccountUpdateValidationErrorResponse = _create_union_response_model(
     "UserAccountUpdateValidationErrorResponse",
     (
         _user_account_username_already_exists_error,
-        _empty_user_account_username_error,
+        _invalid_user_account_username_error,
         _empty_user_account_password_error,
         _user_account_password_too_long_error,
         _invalid_user_account_role_error,

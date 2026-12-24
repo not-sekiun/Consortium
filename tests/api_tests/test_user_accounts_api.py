@@ -226,7 +226,7 @@ _UNKNOWN_ROLE_ID = "00000000-0000-4000-8000-0000000000aa"
 @pytest.mark.parametrize(
     ("target", "body", "status", "error_code"),
     [
-        ("create", {"username": ""}, 422, "EMPTY_USER_ACCOUNT_USERNAME_ERROR"),
+        ("create", {"username": ""}, 422, "INVALID_USER_ACCOUNT_USERNAME_ERROR"),
         ("create", {"password": ""}, 422, "EMPTY_USER_ACCOUNT_PASSWORD_ERROR"),
         (
             "create",
@@ -240,7 +240,7 @@ _UNKNOWN_ROLE_ID = "00000000-0000-4000-8000-0000000000aa"
             422,
             "INVALID_USER_ACCOUNT_ROLE_ERROR",
         ),
-        ("me", {"username": ""}, 422, "EMPTY_USER_ACCOUNT_USERNAME_ERROR"),
+        ("me", {"username": ""}, 422, "INVALID_USER_ACCOUNT_USERNAME_ERROR"),
         (
             "me",
             {"password": {"old_password": "admin", "new_password": ""}},
@@ -253,7 +253,7 @@ _UNKNOWN_ROLE_ID = "00000000-0000-4000-8000-0000000000aa"
             409,
             "USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR",
         ),
-        ("by_id", {"username": ""}, 422, "EMPTY_USER_ACCOUNT_USERNAME_ERROR"),
+        ("by_id", {"username": ""}, 422, "INVALID_USER_ACCOUNT_USERNAME_ERROR"),
         ("by_id", {"password": ""}, 422, "EMPTY_USER_ACCOUNT_PASSWORD_ERROR"),
         (
             "by_id",

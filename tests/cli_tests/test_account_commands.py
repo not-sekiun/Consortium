@@ -201,6 +201,7 @@ def test_bare_password_flag_prompts_in_a_terminal(monkeypatch, capsys):
             "SUPERUSER",
         ),
         (["create", "   ", "--role", "OPERATOR", "--password", "x"], EXIT_USAGE, None),
+        (["create", " x", "--role", "OPERATOR", "--dry-run"], EXIT_USAGE, "username"),
         (
             ["create", "dave", "--role", "OPERATOR", "--password", "x" * 1025],
             EXIT_USAGE,
