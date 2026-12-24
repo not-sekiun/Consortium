@@ -1,4 +1,5 @@
 import asyncio
+import datetime
 import uuid
 from functools import partial
 
@@ -29,9 +30,11 @@ class UsersService:
         self,
         events_service: EventsService,
         logging_service: LoggingService,
+        session_lifetime: datetime.timedelta,
     ) -> None:
         self._events_service = events_service
         self._logging_service = logging_service
+        self._session_lifetime = session_lifetime
         self._users = {}
         # Maps each active user ID to the timer that ends its session.
         self._expiry_timers: dict[str, asyncio.TimerHandle] = {}
@@ -211,6 +214,7 @@ class UsersService:
             if not user_account.username:
                 raise EmptyUserUsernameError()
             user = User(
+                session_lifetime=self._session_lifetime,
                 user_account=user_account,
                 display_name=display_name,
             )
@@ -222,6 +226,7 @@ class UsersService:
             if not username:
                 raise EmptyUserUsernameError()
             user = User(
+                session_lifetime=self._session_lifetime,
                 username=username,
                 role=role,
                 display_name=display_name,

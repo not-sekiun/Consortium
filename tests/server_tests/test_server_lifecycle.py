@@ -1,7 +1,9 @@
 import asyncio
 import contextlib
+import datetime
 import pathlib
 import socket
+import uuid
 
 import httpx2
 import pytest
@@ -23,8 +25,10 @@ from consortium.server.models.server_models import (
     DatabaseConfigModel,
     InMemoryAdminConfigModel,
     ServerConfigModel,
+    SessionsConfigModel,
     SSLConfigModel,
 )
+from consortium.server.objects.role_objects import RoleReference
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
 from consortium.server.utils.background_task_utils import (
@@ -760,3 +764,15 @@ async def test_a_start_that_hangs_does_not_stall_shutdown(server, monkeypatch):
             await start
         await plugin.wait_until_started()
         await plugin.stop()
+
+
+@pytest.mark.anyio
+async def test_sessions_last_as_long_as_the_config_says(tmp_path):
+    _, services = _build(tmp_path, sessions=SessionsConfigModel(lifetime_hours=1.5))
+    user = services.users_service.create_user(
+        username="plugin", role=RoleReference(uuid.uuid4(), "OPERATOR", "")
+    )
+
+    token = user.json_web_token
+    assert token.expires - token.issued_at == datetime.timedelta(minutes=90)
+    services.users_service.delete_user_by_user_id(user_id=user.user_id)

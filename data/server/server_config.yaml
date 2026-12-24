@@ -22,6 +22,11 @@ server:
     keyfile: null
     certfile: null
 
+  sessions:
+    # Hours after a login that its session ends and the user has to log in again. Can be
+    # a fraction, such as 0.5.
+    lifetime_hours: 24
+
   database:
     # SQLAlchemy async URL. null uses an in-memory database, whose data is lost when the
     # server stops. The CONSORTIUM_DATABASE_URL environment variable overrides it.
