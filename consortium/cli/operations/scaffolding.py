@@ -135,7 +135,7 @@ def create_extension(
         )
     destination, outside_category = resolve_destination(
         extensions_directory=extensions_directory,
-        extension_type=extension_type,
+        category=category,
         folder=folder,
         destination=destination_override,
     )

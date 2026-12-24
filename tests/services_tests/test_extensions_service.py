@@ -230,6 +230,27 @@ async def test_dependent_extensions_of_every_kind_load_in_dependency_order(env):
     await env.service.shutdown_framework_extensions()
 
 
+async def test_the_extensions_of_a_bundle_load_and_can_share_code(env):
+    # A bundle is a folder of extensions, which `consortium extension install` places
+    # whole, so its extensions can import from each other.
+    write(env, "bundles/acme/a_hook", "event-hook", HOOK, dependencies={PLUGIN})
+    write(env, "bundles/acme/b_plugin", "plugin", PLUGIN)
+    bundle = env.root / "bundles" / "acme"
+    (bundle / "bundle.json").write_text('{"name": "acme"}', encoding="utf-8")
+    (bundle / "b_plugin" / "shared.py").write_text("NAME = 'x'\n", encoding="utf-8")
+    hook_module = bundle / "a_hook" / "event_hook.py"
+    hook_module.write_text(
+        "from ..b_plugin.shared import NAME\n"
+        + hook_module.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+
+    await env.service.load_framework_extensions()
+
+    assert labels(env) == [PLUGIN, HOOK]
+    await env.service.shutdown_framework_extensions()
+
+
 async def test_the_same_extensions_load_one_by_one_in_dependency_order(env):
     directories = write_chain(env)
     service = env.service
