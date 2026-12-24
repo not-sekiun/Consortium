@@ -83,8 +83,26 @@ uv run consortium.py harness -c data/harness/harness_config.yaml -p "Say hello w
 |-----------------------------|-----------------------------------------------------------------------------------------------------|
 | `-c`, `--harness-config`    | Path to a custom harness YAML configuration file. Defaults to `data/harness/harness_config.yaml`.   |
 | `-p`, `--prompt <text>`     | Send one prompt to the harness agent, print the reply to stdout, and exit instead of opening the UI. |
-| `--permission-mode <mode>`  | `allow_all`, `ask_risky` or `ask_all`. Overrides `permissions.mode` in the configuration file. |
 | `--dangerously-skip-permissions` | Run every tool call without asking, forbidden ones included. Only for a sandbox you can throw away. The status bar warns while it is on. |
+
+### Configuration overrides
+
+These flags replace a setting in the [configuration file](configuration.md) for one run.
+Relative paths are resolved against the current working directory. `llm.options`, `servers`
+and `permissions.rules` can only be set in the file.
+
+| Flag | Setting | Description |
+|------|---------|-------------|
+| `--provider <provider>` | `llm.provider` | `openai`, `anthropic` or `ollama`. The `llm.options` in the file are still passed to it. |
+| `--model <name>` | `llm.model` | Model to use. |
+| `--permission-mode <mode>` | `permissions.mode` | `allow_all`, `ask_risky` or `ask_all`. |
+| `--audit-log <folder>` | `permissions.audit_log` | Folder for the [audit log](audit-log.md), or `none` to turn it off. |
+| `--max-tool-calls <count>` | `permissions.max_tool_calls_per_turn` | End a turn that makes more tool calls than this. |
+| `--workspace <folder>` | `workspace.root` | Folder the [file tools](workspace.md) are kept to. |
+| `--command-timeout <seconds>` | `workspace.command_timeout_seconds` | Time limit for a shell command. |
+| `--summarize-at-tokens <tokens>` | `history.summarize_at_tokens` | Summarize a conversation this long, or `none` to keep every message. |
+| `--keep-tokens <tokens>` | `history.keep_tokens` | How much of the latest conversation is kept word for word. |
+| `-d`, `--debug` and `--log-*` | `logging` | See [Logging](../server-usage/logging.md#command-line-flags). |
 
 In one-shot mode (`--prompt`), configuration, backend, or model errors are printed to
 stderr and exit with code `2`. In the interactive UI, pressing `Ctrl+C` at the prompt

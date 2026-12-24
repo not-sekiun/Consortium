@@ -194,8 +194,9 @@ grants `USE_EVENTS_WEBSOCKET`. The server checks both immediately after acceptin
 connection, whenever it receives a client message, and before sending each event or
 action response.
 
-Logging out revokes that session, and so does its access token expiring, 24 hours after
-login. Deleting an account or changing its role revokes all of that account's sessions,
+Logging out revokes that session, and so does its access token expiring, by
+default 24 hours after login (see
+[Session lifetime](../../server-usage/server-configuration.md#session-lifetime)). Deleting an account or changing its role revokes all of that account's sessions,
 including role promotions. Removing `USE_EVENTS_WEBSOCKET`
 from a role, or deleting the role, also prevents existing connections using that role
 from continuing.

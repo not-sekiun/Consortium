@@ -24,26 +24,41 @@ uv run consortium.py client
     `exec`, and loopback addresses behave differently. See
     [Running the Client in Docker](running-the-client-in-docker.md).
 
-At startup the client reads `data/client/client_config.json` and attempts to connect.
-The shipped file contains the following values. The installer may have replaced
-the credentials when it created your account.
+At startup the client reads `data/client/client_config.yaml` and attempts to connect. The
+client never writes to this file; restart it to apply changes. The shipped file contains the
+following settings. The installer may have replaced the credentials when it created your
+account.
 
-```json hl_lines="4 5" title="client_config.json"
-{
-  "username": "admin",
-  "password": "admin",
-  "remote_host": "127.0.0.1",
-  "remote_port": 9999,
-  "use_tls": false,
-  "tls_ca_file": null
-}
+```yaml hl_lines="4 5" title="data/client/client_config.yaml"
+connection:
+  username: admin
+  password: admin
+  remote_host: 127.0.0.1
+  remote_port: 9999
+  use_tls: false
+  tls_ca_file: null
+
+logging:
+  level: INFO
+  log_file: "data/client/logs/{time}.log"
+  rotation: null
+  retention: 1
+  colorize: true
+
+aliases:
+  local:
+    "?": help
+    "!": exec
+  global: {}
 ```
 
 The client validates the selected file before applying
 [command line overrides](../server-usage/server-configuration.md#configuration-precedence).
-All four required fields must be in the file even if you pass them on the command line.
+All four required connection settings must be in the file even if you pass them on the
+command line. An unknown setting is an error. Quote text that YAML would read as something
+else: a password of only digits has to be written `"123456"`.
 
-| Field         | Description                                                                        | If omitted |
+| `connection` setting | Description                                                                 | If omitted |
 |---------------|------------------------------------------------------------------------------------|---------------|
 | `username`    | Account username. | Required |
 | `password`    | Account password. | Required |
@@ -51,6 +66,9 @@ All four required fields must be in the file even if you pass them on the comman
 | `remote_port` | Server port as an integer. | Required |
 | `use_tls`     | Whether to connect over HTTPS and WSS. See [Connecting over TLS](#connecting-over-tls). | `false`  |
 | `tls_ca_file` | Path to a PEM file of the certificates to trust in place of the system's. Relative paths are resolved against the project root. | `null` |
+
+See [Logging](../server-usage/logging.md) for the `logging` section and
+[Alias configuration](aliases-and-resource-files.md#alias-configuration) for `aliases`.
 
 !!! important
     The `username` and `password` must correspond to an existing user account on the
@@ -60,23 +78,22 @@ All four required fields must be in the file even if you pass them on the comman
     When the server runs on an in-memory database, it creates `admin` with password
     `admin` by default.
 
-Individual connection fields and configuration files can be overridden on the command line
-without editing `data/client/client_config.json`:
+Every setting except the aliases can be overridden on the command line without editing the
+file. Relative paths are resolved against the current working directory:
 
 | Flag                      | Description                                                                                                    |
 |---------------------------|----------------------------------------------------------------------------------------------------------------|
 | `-c`, `--client-config`   | Path to a custom client configuration file.                                                                    |
-| `-l`, `--logging-config`  | Path to a custom logging configuration file.                                                                   |
-| `-d`, `--debug`           | Raise the log level to `DEBUG` for this run.                                                                   |
 | `--username <username>`   | Username to log in as (overrides `username`).                                                                  |
 | `--password [<password>]` | Password to log in with (overrides `password`). With no value, reads standard input or prompts in a terminal.  |
 | `--host <host>`           | Server address to connect to (overrides `remote_host`).                                                        |
 | `--port <port>`           | Server port to connect to (overrides `remote_port`).                                                           |
-| `--tls`                   | Connect over HTTPS and WSS (overrides `use_tls`).                                                              |
-| `--tls-ca-file <path>`    | PEM file of the certificates to trust (overrides `tls_ca_file`). Relative paths are resolved against the current working directory. |
+| `--tls`, `--no-tls`       | Whether to connect over HTTPS and WSS (overrides `use_tls`).                                                   |
+| `--tls-ca-file <path>`    | PEM file of the certificates to trust (overrides `tls_ca_file`), or `none` for the system's.                   |
+| `-d`, `--debug` and `--log-*` | See [Logging](../server-usage/logging.md#command-line-flags).                                              |
 
 ```shell
-uv run consortium.py client -c path/to/custom_client_config.json
+uv run consortium.py client -c path/to/custom_client_config.yaml
 uv run consortium.py client --host 10.0.0.5 --username alice --password
 ```
 
@@ -85,7 +102,7 @@ uv run consortium.py client --host 10.0.0.5 --username alice --password
     listings. Prefer a bare `--password` (which prompts without echoing in a terminal, or
     reads the first line of standard input when piped).
 
-The shipped [logging configuration](../server-usage/logging.md) writes client logs
+The shipped [`logging` section](../server-usage/logging.md) writes client logs
 to `data/client/logs/`. At `DEBUG` the client logs one line per
 REST request with its method, URL, status, response length and duration, never the request
 or response body. Passwords are never logged; see
@@ -104,15 +121,14 @@ to HTTP, so the setting must match the server.
 For a private certificate authority, point `tls_ca_file` at the CA certificate bundle.
 For a self-signed certificate, use a copy of the server's public certificate.
 
-```json title="client_config.json"
-{
-  "username": "alice",
-  "password": "alice-password",
-  "remote_host": "10.0.0.5",
-  "remote_port": 9999,
-  "use_tls": true,
-  "tls_ca_file": "data/client/server.pem"
-}
+```yaml title="data/client/client_config.yaml"
+connection:
+  username: alice
+  password: alice-password
+  remote_host: 10.0.0.5
+  remote_port: 9999
+  use_tls: true
+  tls_ca_file: data/client/server.pem
 ```
 
 ```shell

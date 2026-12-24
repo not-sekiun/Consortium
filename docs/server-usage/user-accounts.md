@@ -2,7 +2,7 @@
 
 User accounts are persisted in the configured SQL database: persistent SQLite at
 `data/server/consortium.db` by default (or PostgreSQL under Docker Compose). Set the
-connection URL in `data/server/server_config.json` or override it with
+connection URL in `data/server/server_config.yaml` or override it with
 `CONSORTIUM_DATABASE_URL` or `-db`/`--database` (see
 [Server Configuration](server-configuration.md)). Accounts hold the credentials and roles
 used to connect over the REST API and Events WebSocket API.

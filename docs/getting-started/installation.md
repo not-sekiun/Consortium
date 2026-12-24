@@ -44,11 +44,11 @@ present and which are missing, show the commands they intend to run, ask before 
 missing tools (using **winget** on Windows, **apt** on Debian based Linux, and **Homebrew**
 on macOS), prompt to clone Consortium into `./Consortium` when run outside a checkout,
 offer to install dependencies with `uv sync --all-packages`, and offer to create an initial
-`admin` account with its credentials saved in `data/client/client_config.json`.
+`admin` account with its credentials saved in `data/client/client_config.yaml`.
 
 Local installs use the shipped SQLite database (`data/server/consortium.db`) by default.
 Pass `--with-postgres` (`-WithPostgres` on Windows) to also install PostgreSQL, provision
-the `consortium` role and database, and configure `data/server/server_config.json` to use
+the `consortium` role and database, and configure `data/server/server_config.yaml` to use
 it.
 
 1. Run the installer for your platform:
@@ -85,7 +85,7 @@ it.
     ```
 
     If you declined or skipped the script's account-creation prompt, create the first
-    administrator account and set its password in `data/client/client_config.json` before
+    administrator account and set its password in `data/client/client_config.yaml` before
     connecting (see [Manual install](#manual-install)).
 
 ### Passing flags to the remote installer
@@ -142,10 +142,10 @@ distribution) or prefer to install prerequisites and configure Consortium by han
 - [uv](https://docs.astral.sh/uv/getting-started/installation/), which manages
   Consortium's Python dependencies.
 - [PostgreSQL](https://www.postgresql.org/download/) *(optional)*: the shipped
-  configuration in `data/server/server_config.json` uses a persistent SQLite database at
+  configuration in `data/server/server_config.yaml` uses a persistent SQLite database at
   `data/server/consortium.db`, so no separate database server is required. Install
   PostgreSQL if you prefer to run the server against a PostgreSQL database (as the
-  [Docker install](#docker-install) does). If `database` is unset or connecting to the
+  [Docker install](#docker-install) does). If `server.database.url` is unset or connecting to the
   configured database fails on startup, the server logs a warning and falls back to an
   ephemeral in-memory SQLite database (see
   [Database](../server-usage/server-configuration.md#database)).
@@ -172,12 +172,12 @@ distribution) or prefer to install prerequisites and configure Consortium by han
     uv run consortium.py server
     ```
     By default, the server uses the persistent SQLite database at
-    `data/server/consortium.db` configured in `data/server/server_config.json`. To use
+    `data/server/consortium.db` configured in `data/server/server_config.yaml`. To use
     PostgreSQL instead, provision a role and database in `psql` (for example
     `CREATE ROLE consortium WITH LOGIN PASSWORD 'consortium';` and
     `CREATE DATABASE consortium OWNER consortium;`) and set its SQLAlchemy async URL
     (`postgresql+asyncpg://consortium:consortium@127.0.0.1:5432/consortium`) in
-    `data/server/server_config.json`'s `database` field or in `CONSORTIUM_DATABASE_URL`.
+    the `server.database.url` setting of `data/server/server_config.yaml` or in `CONSORTIUM_DATABASE_URL`.
     The [install scripts](#automatic-install-recommended) can automate that PostgreSQL
     setup when run with `--with-postgres` (`-WithPostgres` on Windows).
 3. Create the first administrator account. A new persistent database has no user accounts,
@@ -185,7 +185,7 @@ distribution) or prefer to install prerequisites and configure Consortium by han
     ```shell
     uv run consortium.py account create admin --role ADMIN
     ```
-    Then set the same password in `data/client/client_config.json`, which the client uses
+    Then set the same password in `data/client/client_config.yaml`, which the client uses
     to log in.
 
     !!! note
@@ -240,7 +240,7 @@ Python and uv are **not** required on the host. Both are provided inside the ima
     ```shell
     docker compose exec server python /consortium/consortium.py account create admin --role ADMIN
     ```
-    Set the same password in `data/client/client_config.json`, which the client uses to log
+    Set the same password in `data/client/client_config.yaml`, which the client uses to log
     in.
 4. Connect to the server with the CLI client, which runs in a container of its own from
    the same image.
@@ -275,20 +275,20 @@ docker compose down             # stop the stack, leaving data/ intact
   [Adding extensions](#adding-extensions).
 - **Database state persists in the `postgres-data` volume.** The `postgres` service
   runs PostgreSQL 18 and the server connects to it via `CONSORTIUM_DATABASE_URL`
-  (overriding the SQLite URL in `data/server/server_config.json`). Credentials
+  (overriding the SQLite URL in `data/server/server_config.yaml`). Credentials
   default to `consortium` / `consortium` and can be overridden with `POSTGRES_USER`,
   `POSTGRES_PASSWORD`, and `POSTGRES_DB` in a `.env` file beside `docker-compose.yml`.
 - **The API is published on port 9999.** The REST API and the Events WebSocket API are
   reachable at `127.0.0.1:9999`.
 - **The client exchanges files through `workspace/`**, which is bind mounted into the
   client container as its working directory.
-- **The client shares the server's network**, so a `data/client/client_config.json`
+- **The client shares the server's network**, so a `data/client/client_config.yaml`
   pointing at `127.0.0.1` works both in a container and on the host.
 - **Agent builds run on their own Docker engine**, provided by the `dind` service. The
   host's engine is never involved.
 
 !!! important
-    `local_host` in `data/server/server_config.json` must be `0.0.0.0` for the published
+    `server.local_host` in `data/server/server_config.yaml` must be `0.0.0.0` for the published
     port to work. Binding to `127.0.0.1` restricts the server to the container's own
     loopback interface, which is not reachable from the host.
 

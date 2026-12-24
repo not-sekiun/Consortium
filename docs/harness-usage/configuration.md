@@ -33,17 +33,27 @@ permissions:
       when:
         path: { glob: ["**/*.pem", "**/*.key"] }
       risk: forbidden
-  audit_log: logs
+  audit_log: data/harness/logs
   max_tool_calls_per_turn: 50
 
 workspace:
-  root: ../../workspace
+  root: workspace
   command_timeout_seconds: 120
 
 history:
   summarize_at_tokens: 24000
   keep_tokens: 6000
+
+logging:
+  level: INFO
+  log_file: "data/harness/logs/{time}.log"
+  rotation: null
+  retention: 1
 ```
+
+Relative paths in the file are resolved against the project root. Most settings can also be
+[overridden on the command line](harness-usage-overview.md#configuration-overrides) for one
+run.
 
 ## `llm` section (required)
 
@@ -67,7 +77,7 @@ requires `remote_host`, `remote_port`, `username` and `password`.
 | `username`    | Account username used to authenticate against the server's REST API.                   |
 | `password`    | Account password (stored in memory as Pydantic `SecretStr` and never echoed in errors). |
 | `use_tls`     | Whether to connect over HTTPS and WSS (default `false`).                               |
-| `tls_ca_file` | Path to a PEM file of the certificates to trust in place of the system's (default `null`). Relative paths are resolved against the config file's folder. |
+| `tls_ca_file` | Path to a PEM file of the certificates to trust in place of the system's (default `null`). Relative paths are resolved against the project root. |
 
 Set `use_tls` to `true` for a server set up for
 [HTTPS](../server-usage/server-configuration.md#https). If its certificate is self-signed,
@@ -115,6 +125,19 @@ part can be lost.
 Set the limit below the model's context window. Ollama's default window is small, so for
 a longer conversation raise `num_ctx` in `llm.options` as well. `/clear` starts a new
 conversation at any time.
+
+## `logging` section (optional)
+
+The harness logs its requests to the Consortium servers, one line for each at `DEBUG`, never
+with a request body or a password. The log is written to the file only, never to the terminal.
+It is separate from the [audit log](audit-log.md) of the agent's tool calls.
+
+| Field | Description |
+|-------|-------------|
+| `level` | The minimum level to log. Defaults to `INFO`. Set it to `DEBUG` to see every request. |
+| `log_file` | The file to write. `{time}` is replaced with the time the harness started. Defaults to `null`, which turns the log off. |
+| `rotation` | When to start a new file, such as `"10 MB"` or `"1 day"`. Defaults to `null`, which never does. |
+| `retention` | How many old files to keep, or for how long. Defaults to 1. |
 
 ## Other settings
 
