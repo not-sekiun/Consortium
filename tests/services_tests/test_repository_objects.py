@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 import pytest
 
 from consortium.server.exceptions.object_exceptions.repository_object_exceptions import (
+    InvalidRepositoryDirectoryArchiveFileFormatError,
     RepositoryDirectoryDoesNotExistError,
     RepositoryFileDoesNotExistError,
     RepositoryResourceFileSystemError,
@@ -239,7 +240,7 @@ def test_directory_create_rejects_a_tar_member_that_escapes_the_destination(
     destination = tmp_path / "unpacked"
     archive = _tar_bytes_with_member("../escaped.txt")
 
-    with pytest.raises(tarfile.OutsideDestinationError):
+    with pytest.raises(InvalidRepositoryDirectoryArchiveFileFormatError):
         RepositoryDirectory.create(
             path=destination,
             content=archive,
@@ -295,6 +296,88 @@ def test_directory_create_unpacks_a_zip(tmp_path: pathlib.Path):
     )
 
     assert (repository_directory.path / "inner.txt").read_text() == "owned"
+
+
+def _damaged_archive(archive_file_format: str) -> bytes:
+    buffer = io.BytesIO()
+    if archive_file_format == "zip":
+        with zipfile.ZipFile(buffer, mode="w") as archive:
+            archive.writestr("inner.txt", "content" * 100)
+        return buffer.getvalue().replace(b"contentcontent", b"contentCONTENT", 1)
+    mode = {"gztar": "w:gz", "bztar": "w:bz2", "xztar": "w:xz"}[archive_file_format]
+    with tarfile.open(fileobj=buffer, mode=mode) as archive:
+        for index in range(20):
+            info = tarfile.TarInfo(f"{index}.bin")
+            info.size = 50_000
+            archive.addfile(info, io.BytesIO(os.urandom(info.size)))
+    return buffer.getvalue()[:-100_000]
+
+
+def _encrypted_zip() -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, mode="w") as archive:
+        archive.writestr("inner.txt", "content")
+    # `zipfile` cannot encrypt. This sets the flag that says a member is encrypted, in
+    # its own header and in the directory at the end of the archive.
+    data = bytearray(buffer.getvalue())
+    data[6] |= 1
+    data[data.index(b"PK\x01\x02") + 8] |= 1
+    return bytes(data)
+
+
+@pytest.mark.parametrize(
+    ("archive_file_format", "content"),
+    [
+        ("zip", b"not an archive"),
+        ("zip", _damaged_archive("zip")),
+        ("zip", _encrypted_zip()),
+        ("gztar", _damaged_archive("gztar")),
+        ("bztar", _damaged_archive("bztar")),
+        ("xztar", _damaged_archive("xztar")),
+    ],
+    ids=["other", "zip", "encrypted", "gztar", "bztar", "xztar"],
+)
+@pytest.mark.parametrize("stream", [False, True], ids=["bytes", "stream"])
+def test_an_archive_that_cannot_be_unpacked_is_an_invalid_archive(
+    tmp_path, archive_file_format, content, stream
+):
+    with pytest.raises(InvalidRepositoryDirectoryArchiveFileFormatError):
+        RepositoryDirectory.create(
+            path=tmp_path / "directory",
+            content=io.BytesIO(content) if stream else content,
+            archive_file_format=archive_file_format,
+        )
+
+
+# Unpacking would drop these members, or overwrite one with another, without an error.
+@pytest.mark.skipif(os.name != "nt", reason="other systems can store these names")
+@pytest.mark.parametrize("archive_file_format", ["zip", "tar"])
+def test_an_archive_with_names_windows_cannot_store_is_refused_naming_them(
+    tmp_path, archive_file_format
+):
+    fine = ["./plain.txt", "sub/", "sub/README"]
+    refused = ["log 10:00.txt", "a:b.txt", "what?.txt", "sub:dir/x.txt", "end.", "NUL"]
+    buffer = io.BytesIO()
+    if archive_file_format == "zip":
+        with zipfile.ZipFile(buffer, mode="w") as archive:
+            for name in [*fine, *refused, "sub/Readme"]:
+                archive.writestr(name, b"")
+    else:
+        with tarfile.open(fileobj=buffer, mode="w") as archive:
+            for name in ["./plain.txt", "sub/README", *refused, "sub/Readme"]:
+                archive.addfile(tarfile.TarInfo(name))
+
+    with pytest.raises(InvalidRepositoryDirectoryArchiveFileFormatError) as exc_info:
+        RepositoryDirectory.create(
+            path=tmp_path / "directory",
+            content=buffer.getvalue(),
+            archive_file_format=archive_file_format,
+        )
+
+    message = exc_info.value.message
+    assert all(repr(name) in message for name in [*refused, "sub/Readme"])
+    assert "plain.txt" not in message
+    assert "sub/README" not in message
 
 
 # ---------------------------------------------------------------------------
