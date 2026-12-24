@@ -82,7 +82,9 @@ cannot correct an invalid file.
 | [Harness settings](../harness-usage/harness-usage-overview.md#configuration-overrides) | Harness flags → file | `llm.provider` and `llm.model` required |
 
 `--server-config`, `--client-config` and `--harness-config` select the file for the
-process you start. Repeated list flags such as `--whitelist` replace the entire
+process you start. The database URL is the only setting that an
+[environment variable](../getting-started/environment-variables.md) overrides, and the files
+cannot refer to environment variables: `${NAME}` is read as plain text. Repeated list flags such as `--whitelist` replace the entire
 list in the file. The interactive client's [`session connect`](../client-usage/client-sessions/managing-client-sessions.md#connecting-to-a-server)
 has its own rules for when it reads a file.
 
