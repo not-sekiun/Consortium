@@ -4,7 +4,8 @@ commands they expose.
 An agent's type is a name owned by a
 [`BaseAgentHandler`][consortium.framework.agents.BaseAgentHandler], which holds the
 [`BaseAgentCapability`][consortium.framework.agents.BaseAgentCapability] commands that
-agents of that type support. Deployable agent artifacts are produced by a
+agents of that type support, its own or those of another handler reused through a
+[`CapabilityReference`][consortium.framework.agents.CapabilityReference]. Deployable agent artifacts are produced by a
 [`BaseAgentGenerator`][consortium.framework.agents.BaseAgentGenerator], configured and
 created through a [`BaseAgentTemplate`][consortium.framework.agents.BaseAgentTemplate].
 Capabilities communicate with a live agent using the task message models
@@ -33,6 +34,7 @@ from consortium.framework.agents.base_agent_generator import (
 )
 from consortium.framework.agents.base_agent_handler import BaseAgentHandler
 from consortium.framework.agents.base_agent_template import BaseAgentTemplate
+from consortium.framework.agents.capability_reference import CapabilityReference
 from consortium.framework.agents.opsec import OpSec
 from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
     PayloadTooLargeError,
@@ -46,6 +48,7 @@ __all__ = [
     "BaseAgentGeneratorBuildStep",
     "BaseAgentHandler",
     "BaseAgentTemplate",
+    "CapabilityReference",
     "SupportedOS",
     "OpSec",
     "OpSecLevel",

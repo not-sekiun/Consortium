@@ -71,10 +71,10 @@ class AgentHandler(BaseAgentHandler):
 Besides the [shared metadata](../../framework-api-overview.md#shared-metadata), a handler
 declares:
 
-| Attribute      | Type  | Required | Description                                       |
-|----------------|-------|----------|---------------------------------------------------|
-| `agent_type`   | `str` | Yes      | The agent type this handler owns, a non-empty name |
-| `capabilities` | `set` | No       | The capability classes agents of this type support |
+| Attribute      | Type            | Required | Description                                                                                                                          |
+|----------------|-----------------|----------|--------------------------------------------------------------------------------------------------------------------------------------|
+| `agent_type`   | `str` or `None` | Yes      | The agent type this handler owns, a non-empty name, or `None` for a [handler that only shares capabilities](#sharing-capabilities-without-an-agent-type) |
+| `capabilities` | `set`           | No       | The capability classes agents of this type support, and [references](#reusing-capabilities-from-another-handler) to those of other handlers |
 
 An agent type has exactly one owner: a handler whose `agent_type` is already owned by a
 loaded handler is refused and not loaded.
@@ -87,6 +87,92 @@ Capabilities run with the handler's `self.services`, plus an `agent_file_manager
 for the agent being tasked. Data they
 [persist](../../persisting-extension-data.md) belongs to the handler, whichever agent
 profile built the agent.
+
+## Reusing capabilities from another handler
+
+A handler can reuse the capabilities of another installed handler instead of copying them.
+Put a `CapabilityReference` to the other handler's label in `capabilities`, and add the
+label to `extension_dependencies`:
+
+```python
+from consortium.framework.agents import BaseAgentHandler, CapabilityReference
+
+from .agent_capabilities import ScreenshotCapability
+
+
+class AgentHandler(BaseAgentHandler):
+    label = "consortium.handlers.recon_agent_plus"
+    ...
+    extension_dependencies = {"consortium.handlers.recon_agent>=0.1.0"}
+
+    agent_type = "recon_agent_plus"
+    capabilities = {
+        ScreenshotCapability,
+        CapabilityReference(
+            "consortium.handlers.recon_agent", include={"ping", "shell"}
+        ),
+    }
+```
+
+`include` and `exclude` each take one capability name or a set of them, and only one of the
+two can be given:
+
+| Reference                                      | Capabilities reused       |
+|------------------------------------------------|---------------------------|
+| `CapabilityReference(label)`                   | All of them               |
+| `CapabilityReference(label, include={"ping"})` | Only the ones named       |
+| `CapabilityReference(label, exclude={"ping"})` | All except the ones named |
+
+A handler can reference several handlers, and a referenced handler can have references of
+its own: what it reuses can be reused from it in turn.
+
+To replace a capability, exclude it and declare your own with the same name:
+
+```python
+capabilities = {
+    CustomShellCapability,  # name = "shell"
+    CapabilityReference("consortium.handlers.recon_agent", exclude="shell"),
+}
+```
+
+The handler is refused and not loaded if:
+
+- the referenced handler is missing, disabled or of an incompatible version, as for any
+  [extension dependency](../../framework-api-overview.md#extension-dependencies-on-other-extensions)
+- the label is not in `extension_dependencies`, or is not that of an agent handler
+- `include` or `exclude` names a capability the referenced handler does not have
+- two different capabilities end up with the same name
+
+!!! warning "Prefer `include` for a handler you do not maintain"
+
+    Without `include`, a capability added to the referenced handler is added to yours as
+    well. If you already have one with that name, your handler stops loading until you
+    exclude it. Name the capabilities you need, or pin the version in
+    `extension_dependencies`.
+
+References are resolved when the handler is loaded, after its `__init__`, which only sees
+the handler's own capabilities. The referenced handler cannot be unloaded or reloaded while
+yours is loaded.
+
+A reused capability runs as if the handler had declared it: with that handler's
+`self.services`, so the data it persists belongs to the handler that reuses it. Only the
+server side is reused, so the agent has to implement the command and its messages as the
+capability expects them.
+
+### Sharing capabilities without an agent type
+
+A handler that exists only for others to reuse sets `agent_type = None`. It owns no agent
+type, so no agent can register with it:
+
+```python
+class AgentHandler(BaseAgentHandler):
+    label = "consortium.handlers.common_file_capabilities"
+    ...
+    agent_type = None
+    capabilities = {UploadCapability, DownloadCapability}
+```
+
+`agent_type` has to be written out: a handler that leaves it out is refused.
 
 ## How agents are matched to a handler
 

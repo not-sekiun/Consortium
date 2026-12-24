@@ -6,6 +6,9 @@ Exception hierarchy:
         - [`AgentHandlerNotFoundError`][consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions.AgentHandlerNotFoundError]
         - [`DuplicateAgentTypeNameError`][consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions.DuplicateAgentTypeNameError]
         - [`UndeclaredAgentHandlerError`][consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions.UndeclaredAgentHandlerError]
+        - [`InvalidCapabilityReferenceTargetError`][consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions.InvalidCapabilityReferenceTargetError]
+        - [`ReferencedAgentCapabilityNotFoundError`][consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions.ReferencedAgentCapabilityNotFoundError]
+        - [`ConflictingAgentCapabilityNameError`][consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions.ConflictingAgentCapabilityNameError]
 
 The errors of loading an agent handler (an invalid manifest, a missing dependency, a
 duplicate label, ...) are the generic errors of `extensions_service_exceptions`: one
@@ -86,5 +89,69 @@ class UndeclaredAgentHandlerError(AgentHandlersServiceError):
                 f"`extension_dependencies` is an agent handler that owns its agent type "
                 f"'{agent_type}'. Add the label of the agent handler that owns it to "
                 f"`extension_dependencies`."
+            ),
+        )
+
+
+class InvalidCapabilityReferenceTargetError(AgentHandlersServiceError):
+    """Raised when an agent handler references the capabilities of an extension that is
+    not an agent handler.
+    """
+
+    code = "INVALID_CAPABILITY_REFERENCE_TARGET_ERROR"
+
+    def __init__(self, agent_handler_str: str, referenced_label: str):
+        super().__init__(
+            message=(
+                f"Failed to load agent handler {agent_handler_str}. Its `capabilities` "
+                f"reference the extension '{referenced_label}', which is not an agent "
+                f"handler."
+            ),
+        )
+
+
+class ReferencedAgentCapabilityNotFoundError(AgentHandlersServiceError):
+    """Raised when an agent handler includes or excludes a capability that the handler it
+    references does not have.
+    """
+
+    code = "REFERENCED_AGENT_CAPABILITY_NOT_FOUND_ERROR"
+
+    def __init__(
+        self,
+        agent_handler_str: str,
+        referenced_handler_str: str,
+        agent_capability_names: list[str],
+    ):
+        super().__init__(
+            message=(
+                f"Failed to load agent handler {agent_handler_str}. It references "
+                f"capabilities that agent handler {referenced_handler_str} does not "
+                f"have: {', '.join(repr(name) for name in agent_capability_names)}."
+            ),
+        )
+
+
+class ConflictingAgentCapabilityNameError(AgentHandlersServiceError):
+    """Raised when an agent handler would get two different capabilities with the same
+    name, from its own capabilities and the handlers it references.
+    """
+
+    code = "CONFLICTING_AGENT_CAPABILITY_NAME_ERROR"
+
+    def __init__(
+        self,
+        agent_handler_str: str,
+        agent_capability_name: str,
+        source_handler_str: str,
+        conflicting_source_handler_str: str,
+    ):
+        super().__init__(
+            message=(
+                f"Failed to load agent handler {agent_handler_str}. Its capability "
+                f"'{agent_capability_name}' comes from both agent handler "
+                f"{source_handler_str} and agent handler "
+                f"{conflicting_source_handler_str}. Exclude it from a capability "
+                f"reference to keep only one."
             ),
         )
