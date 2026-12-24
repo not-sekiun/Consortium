@@ -54,6 +54,9 @@ session connect -u admin -p admin server
 # Expands to: session connect -u admin -p admin -rh 127.0.0.1 -rp 9999
 ```
 
+Aliases are not expanded in the arguments of the `alias` command itself, so you can always
+replace or unset one by its name.
+
 If you set an alias whose name already exists, the client asks before overwriting it.
 
 ### Alias configuration
