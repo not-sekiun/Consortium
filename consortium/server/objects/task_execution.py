@@ -143,6 +143,13 @@ class TaskExecution:
             logger_type=LoggerType.AGENT_TASK_LOGGER,
         )
         outcome = await self._run_capability(task=task, task_logger=task_logger)
+        # What the capability left on its outbox is still delivered, unless the task
+        # failed before its agent picked it up: the agent would then run a command that
+        # the operator has already been told did not work.
+        await self._close_queues(
+            discard_outbox=outcome.state != TaskState.SUCCEEDED
+            and not self.outbox.launch_delivered
+        )
         completion = await self._save_outcome(outcome=outcome)
         self._finished = True
         if completion is None:
@@ -183,7 +190,6 @@ class TaskExecution:
 
     async def _run_capability(self, task: Task, task_logger) -> TaskOutcome:
         if self._stop_outcome is not None:
-            await self._close_queues(discard_outbox=True)
             return self._stop_outcome
 
         # Capabilities run with the services of their agent's handler, narrowed to the
@@ -209,7 +215,6 @@ class TaskExecution:
                 arguments={"agent": self.agent, "task": task},
             )
         except Exception as exc:
-            await self._close_queues(discard_outbox=True)
             return self._outcome_of_error(
                 task=task,
                 exc=AgentCapabilityFatalError(
@@ -256,9 +261,6 @@ class TaskExecution:
             stop_requested.cancel()
             capability_run.cancel()
 
-        # What the capability left on its outbox is still delivered. It normally closes its
-        # own queues, this covers one that failed before it could.
-        await self._close_queues(discard_outbox=False)
         if capability_run.cancelled():
             return self._outcome_of_error(
                 task=task,

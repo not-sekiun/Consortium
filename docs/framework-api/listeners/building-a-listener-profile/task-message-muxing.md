@@ -94,7 +94,8 @@ async for (
 The generator handles `END_OF_STREAM` internally and ends only after the capability has
 finished and its buffered outbox messages have been delivered. A capability can finish
 before the listener consumes every message; the outbox remains available until the
-listener drains it. Do not read the same task from multiple handlers unless your
+listener drains it. The exception is a task that fails before its agent collects the
+launch message: it is not sent at all. Do not read the same task from multiple handlers unless your
 protocol deliberately coordinates those consumers.
 
 ## Route results back to the matching inbox

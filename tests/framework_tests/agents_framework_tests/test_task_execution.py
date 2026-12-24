@@ -163,14 +163,6 @@ async def test_what_a_capability_returns_decides_the_outcome(
     assert completed.state == state
     assert completed.datetime_completed is not None
     await harness.wait_for_completions()
-    # What it left on its outbox can still be collected.
-    drained = [
-        message
-        async for message in harness.outboxes(agent).drain_task_messages_by_task_id(
-            task_id=task.task_id
-        )
-    ]
-    assert drained == [input_message(task, buffered=True)]
 
 
 # The last two are not part of the capability contract: a defect, and a capability that
@@ -259,6 +251,44 @@ async def test_messages_are_delivered_after_a_fast_capability_finished(harness, 
     after = await harness.tasks_service.get_task_by_task_id(task_id=task.task_id)
     assert after == completed
     assert after.datetime_started is None
+
+
+# The operator has been told that the task did not work, and may have tasked the agent
+# again. An agent that only now collected the first task would run the command twice.
+@pytest.mark.parametrize("collected", [False, True], ids=["uncollected", "collected"])
+@pytest.mark.parametrize("ending", ["raises", "returns-failure"])
+async def test_a_task_that_failed_is_only_sent_to_an_agent_that_already_started_it(
+    harness, agent, ending, collected
+):
+    class _LaunchesThenFails(_FinishesWhenTold):
+        async def on_execute(self):
+            await self.outbox.put(
+                TaskLaunchMessageModel(
+                    task_id=self.task.task_id, command=self.task.command
+                )
+            )
+            await self.outbox.put(input_message(self.task, payload="after-launch"))
+            await self.finish.wait()
+            if ending == "raises":
+                raise TimeoutError("the agent did not answer")
+            return Failure(message="the agent did not answer")
+
+    task, capability = await harness.submit(agent, _LaunchesThenFails)
+    if collected:
+        launch = await harness.agents_service.get_next_task_message_sequential(
+            agent_id=agent.agent_id, timeout=1
+        )
+        assert isinstance(launch, TaskLaunchMessageModel)
+    capability.finish.set()
+    ended = await harness.wait_for_terminal(task.task_id)
+    assert ended.state in (TaskState.ERRORED, TaskState.FAILED)
+
+    delivered = await harness.agents_service.get_next_task_message_sequential(
+        agent_id=agent.agent_id, timeout=0
+    )
+    assert delivered == (
+        input_message(task, payload="after-launch") if collected else None
+    )
 
 
 # --- stopping, here by removing the agent ---
