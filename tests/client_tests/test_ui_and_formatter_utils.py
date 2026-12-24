@@ -14,12 +14,12 @@ import consortium.client.utils.banner_command_utils as banner_command_utils
 import consortium.client.utils.formatter_utils as formatter_utils
 import consortium.client.utils.listener_command_utils as listener_command_utils
 import consortium.client.utils.printer_utils as printer_utils
-from consortium.api.models.agent_generator_models import AgentGeneratorModel
-from consortium.api.models.agent_models import AgentModel
-from consortium.api.models.c2_type_models import (
+from consortium.api.models.agent_capability_models import (
     MitreAttackTechniqueModel,
     OpSecLevelModel,
 )
+from consortium.api.models.agent_generator_models import AgentGeneratorModel
+from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.listener_models import ListenerModel
 from consortium.api.models.task_models import TaskModel
 from consortium.client.interpreters.interact_agent_interpreter import (

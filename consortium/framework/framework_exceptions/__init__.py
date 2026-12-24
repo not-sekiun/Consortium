@@ -41,6 +41,8 @@ from consortium.framework.framework_exceptions.agent_generators_framework_except
 )
 from consortium.framework.framework_exceptions.agent_handlers_framework_exceptions import (
     AgentHandlersFrameworkError,
+    DuplicateAgentCapabilityNameError,
+    EmptyAgentTypeNameError,
 )
 from consortium.framework.framework_exceptions.agent_messages_framework_exceptions import (
     AgentIncomingMessageRejectedError,
@@ -62,13 +64,6 @@ from consortium.framework.framework_exceptions.agent_templates_framework_excepti
 )
 from consortium.framework.framework_exceptions.base_framework_exception import (
     BaseFrameworkError,
-)
-from consortium.framework.framework_exceptions.c2_types_framework_exceptions import (
-    AgentTypeConfigurationError,
-    AgentTypeConfigurationParameterTypeError,
-    C2TypesFrameworkError,
-    DuplicateAgentCapabilityNameError,
-    EmptyAgentTypeNameError,
 )
 from consortium.framework.framework_exceptions.event_hooks_framework_exceptions import (
     EventHooksFrameworkError,
@@ -182,6 +177,8 @@ __all__ = [
     "AgentGeneratorNotRunningError",
     "AgentGeneratorAlreadyRunningError",
     "AgentHandlersFrameworkError",
+    "EmptyAgentTypeNameError",
+    "DuplicateAgentCapabilityNameError",
     "AgentMessagesFrameworkError",
     "AgentIncomingMessageRejectedError",
     "MalformedAgentMessageError",
@@ -196,11 +193,6 @@ __all__ = [
     "AgentTemplateOptionNotFoundError",
     "AgentTemplateOptionValueValidationError",
     "MissingRequiredAgentTemplateOptionError",
-    "C2TypesFrameworkError",
-    "AgentTypeConfigurationError",
-    "AgentTypeConfigurationParameterTypeError",
-    "EmptyAgentTypeNameError",
-    "DuplicateAgentCapabilityNameError",
     "EventHooksFrameworkError",
     "ExtensionsFrameworkError",
     "ExtensionConfigurationError",

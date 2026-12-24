@@ -5,9 +5,9 @@ import pytest
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 
+from consortium.api.models.agent_capability_models import AgentCapabilityModel
 from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.agent_template_models import AgentTemplateModel
-from consortium.api.models.c2_type_models import AgentCapabilityModel
 from consortium.api.models.listener_template_models import ListenerTemplateModel
 from consortium.api.models.task_models import TaskModel
 from consortium.client.commands.agents_interpreter_commands import (

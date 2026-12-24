@@ -16,7 +16,7 @@ from aiohttp import web
 from langchain.messages import ToolMessage
 
 from consortium.api.exceptions import RestAPIOperationError
-from consortium.api.models.c2_type_models import MitreAttackTechniqueModel
+from consortium.api.models.agent_capability_models import MitreAttackTechniqueModel
 from consortium.api.models.enums import OpSecLevel
 from consortium.harness.config import (
     MitreFilter,
