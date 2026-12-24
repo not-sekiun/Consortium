@@ -267,6 +267,43 @@ async def test_a_large_file_does_not_hold_up_changes_to_other_resources(
     assert service.get_all_resources() == [created, slow]
 
 
+class _FailingContent(io.RawIOBase):
+    def readable(self) -> bool:
+        return True
+
+    def read(self, size: int = -1) -> bytes:
+        raise OSError("The upload broke off.")
+
+
+# The cleanup of a failed create must not remove what the next one puts under the same ID.
+# Whether the two overlap depends on timing, so it is tried many times.
+async def test_a_reserved_id_can_be_used_again_as_soon_as_a_create_fails(
+    service: RepositoryService,
+):
+    async def _retry(resource_id: uuid.UUID):
+        while True:
+            try:
+                return await service.create_file(
+                    content=b"kept", resource_id=resource_id
+                )
+            except ResourceIDReservationNotFoundError:
+                await asyncio.sleep(0)
+
+    for _ in range(200):
+        reserved = service.reserve_resource_id()
+        failing = asyncio.create_task(
+            service.create_file(content=_FailingContent(), resource_id=reserved)
+        )
+        # It takes the ID before the retry can.
+        await asyncio.sleep(0)
+        async with asyncio.timeout(5):
+            retried = await _retry(resource_id=reserved)
+        with pytest.raises(RepositoryResourceFileSystemError):
+            await failing
+
+        assert retried.path.read_bytes() == b"kept"
+
+
 async def test_adding_a_missing_source_is_a_resource_error(
     service: RepositoryService, tmp_path: pathlib.Path, kind
 ):

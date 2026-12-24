@@ -284,13 +284,14 @@ class RepositoryService:
                         self._resources[resource_id_str] = resource
                     raise exc from None
             self._resources.pop(resource_id_str, None)
-            if resource_id is not None:
-                self._reserved_resource_ids.add(resource_id_str)
             await self._rollback_after_create_failure(
                 resource=resource,
                 destination=destination,
                 move_source=resolved_move_source,
             )
+            # Only now, or the rollback could remove what the next create puts there.
+            if resource_id is not None:
+                self._reserved_resource_ids.add(resource_id_str)
             raise
         return resource
 
