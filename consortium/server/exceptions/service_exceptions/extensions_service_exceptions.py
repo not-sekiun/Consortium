@@ -669,15 +669,15 @@ class ExtensionRequiresServerRestartError(ExtensionsServiceError):
 
 
 class ExtensionsServiceShuttingDownError(ExtensionsServiceError):
-    """Raised when an extension is loaded, unloaded or reloaded after the extensions
-    service began shutting down.
+    """Raised when an extension is loaded, started, unloaded or reloaded after the
+    extensions service began shutting down.
     """
 
     code = "EXTENSIONS_SERVICE_SHUTTING_DOWN_ERROR"
 
     _MESSAGE_TEMPLATE = (
         "The server is shutting down, so "
-        "$EXTENSION_TYPE$s can no longer be loaded, unloaded or reloaded."
+        "$EXTENSION_TYPE$s can no longer be loaded, started, unloaded or reloaded."
     )
 
     def __init__(self):

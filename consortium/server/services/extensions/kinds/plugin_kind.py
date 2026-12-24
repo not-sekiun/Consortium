@@ -91,66 +91,62 @@ class PluginKind(ExtensionKind[BasePlugin]):
         force_unload = context["force_unload"]
         logger = context["logger"]
 
-        if loaded.status.state == State.RUNNING:
-
-            async def _wait_for_plugin_running_state_change() -> None:
-                while loaded.status.state == State.RUNNING:
-                    await asyncio.sleep(1)
-
-            # No CancelledError handler here: `asyncio.wait_for` times this out by
-            # cancelling it, and only turns that into TimeoutError if the cancellation
-            # propagates. Swallowing it made a stop that never finished look successful,
-            # so the plugin was unloaded without `force_unload`.
-            async def _stop_plugin() -> None:
+        # No CancelledError handler here: `asyncio.wait_for` times this out by cancelling
+        # it, and only turns that into TimeoutError if the cancellation propagates.
+        # Swallowing it made a stop that never finished look successful, so the plugin
+        # was unloaded without `force_unload`.
+        async def _stop_plugin() -> None:
+            if loaded.status.state == State.RUNNING:
                 await loaded.stop()
-                # Ensure that the stop plugin event has been set before proceeding to
-                # wait on the timeout.
-                await loaded.stop_event.wait()
-                await _wait_for_plugin_running_state_change()
+            # A plugin that is stopped, now or before the unload, can still be finishing
+            # its run, and must not be torn down under it.
+            await loaded.wait_until_stopped()
 
-            # `force_unload` means the plugin leaves the registry whatever happens, so the
-            # forced cancellation must never be able to abort the unload it is meant to
-            # guarantee. Two things can go wrong here and both used to escape:
-            #
-            # `cancel()` only accepts a RUNNING plugin. A signalled refusal and a stop that
-            # timed out inside `on_stopped` (the timeout cancels it, so it is never
-            # committed) roll back to RUNNING; a stop that raised an unhandled exception
-            # leaves it FATAL, already off its runtime path, so there is nothing left to
-            # cancel and the guard skips it rather than raising PluginNotRunningError.
-            #
-            # A cancellation that is attempted can still fail on its own terms, since a
-            # plugin's `on_cancelled` hook can raise and take the plugin fatal. That is logged
-            # and swallowed for the same reason: the unload still has to finish.
-            async def _force_cancel_plugin() -> None:
-                if loaded.status.state is not State.RUNNING:
-                    return
-                try:
-                    await loaded.cancel()
-                except Exception as exc:
-                    logger.opt(exception=exc).error(
-                        f"Failed to cancel plugin {loaded} while forcing its unload. "
-                        f"Unloading it regardless.",
-                    )
-
+        # `force_unload` means the plugin leaves the registry whatever happens, so the
+        # forced cancellation must never be able to abort the unload it is meant to
+        # guarantee, nor hold it up: a run that ignores its cancellation is given up on
+        # after `timeout`.
+        #
+        # `cancel()` only accepts a RUNNING plugin. A signalled refusal and a stop that
+        # timed out inside `on_stopped` (the timeout cancels it, so it is never
+        # committed) roll back to RUNNING. A stop that was committed, or that raised an
+        # unhandled exception and left the plugin FATAL, can leave its run going on.
+        #
+        # A cancellation can fail on its own terms, since a plugin's `on_cancelled` hook
+        # can raise and take the plugin fatal. That is logged and swallowed for the same
+        # reason: the unload still has to finish.
+        async def _force_cancel_plugin() -> None:
             try:
-                await asyncio.wait_for(_stop_plugin(), timeout=timeout)
-            except TimeoutError:
-                if not force_unload:
-                    raise PluginStopTimeoutError(plugin_str=str(loaded)) from None
-                logger.warning(
-                    f"Forcing plugin cancellation for plugin {loaded} because "
-                    f"its timeout exceeded the specified duration: {timeout} "
-                    f"second(s)",
-                )
-                await _force_cancel_plugin()
+                async with asyncio.timeout(timeout):
+                    if loaded.status.state is State.RUNNING:
+                        await loaded.cancel()
+                    else:
+                        await loaded._cancel_run_still_draining()
             except Exception as exc:
-                if not force_unload:
-                    raise exc
-                logger.error(
-                    f"An error occurred while stopping plugin {loaded}. "
-                    f"Forcing plugin cancellation. Error: {exc}",
+                logger.opt(exception=exc).error(
+                    f"Failed to cancel plugin {loaded} while forcing its unload. "
+                    f"Unloading it regardless.",
                 )
-                await _force_cancel_plugin()
+
+        try:
+            await asyncio.wait_for(_stop_plugin(), timeout=timeout)
+        except TimeoutError:
+            if not force_unload:
+                raise PluginStopTimeoutError(plugin_str=str(loaded)) from None
+            logger.warning(
+                f"Forcing plugin cancellation for plugin {loaded} because "
+                f"its timeout exceeded the specified duration: {timeout} "
+                f"second(s)",
+            )
+            await _force_cancel_plugin()
+        except Exception as exc:
+            if not force_unload:
+                raise exc
+            logger.error(
+                f"An error occurred while stopping plugin {loaded}. "
+                f"Forcing plugin cancellation. Error: {exc}",
+            )
+            await _force_cancel_plugin()
 
         try:
             await loaded.on_teardown()
