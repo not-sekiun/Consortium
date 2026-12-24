@@ -87,7 +87,7 @@ is missing the script explains where to get it and stops without touching anythi
 | Python 3.14+   | Always                | `py -3.14`, `py -3`, `python`, then `python3`, falling back to a `uv` managed interpreter |
 | Git            | Always                | `git --version`                                                                       |
 | uv             | Always                | `uv --version`                                                                        |
-| PostgreSQL     | `-WithPostgres`       | `psql --version`, or `psql.exe` under `C:\Program Files\PostgreSQL\*\bin`             |
+| PostgreSQL     | `-WithPostgres`       | `psql --version`, or `psql.exe` under `C:\Program Files\PostgreSQL\*\bin`. The server has to be installed as a `postgresql*` service or answering as well, not only the client |
 | PostgreSQL svc | `-WithPostgres`       | Running `postgresql*` Windows service, or `pg_isready` succeeding                     |
 | Docker Desktop | Unless `-SkipDocker`  | `docker --version`, or the installed `Docker Desktop.exe`                             |
 | Docker engine  | Unless `-SkipDocker`  | `docker info` succeeding, which only happens against a running engine                 |
@@ -145,6 +145,8 @@ Once prerequisites are ready:
    the `consortium` role (password `consortium`) and `consortium` database, and updates
    `server.database.url` in `data\server\server_config.yaml` to
    `postgresql+asyncpg://consortium:consortium@127.0.0.1:5432/consortium`.
+   It connects as the `postgres` superuser with `PGPASSWORD`, then with `postgres`, the
+   password the winget package sets, and then asks for the password unless `-Yes` was passed.
 4. With the environment synced and database ready (SQLite by default, or PostgreSQL when
    `-WithPostgres` succeeded), the script offers to create an administrator account
    `admin` with the `ADMIN` role and a generated password, and saves those credentials in
@@ -156,7 +158,7 @@ Once prerequisites are ready:
 | Mode         | Code | Meaning                                                                                                                                      |
 |--------------|------|----------------------------------------------------------------------------------------------------------------------------------------------|
 | Normal       | `0`  | Required tools are present; repository is ready; sync succeeded, was declined, or was skipped. Optional database/account steps may be declined. |
-| Normal       | `1`  | `winget` is missing, the missing-prerequisites or clone prompt was declined, a required tool remains missing, or an attempted clone/sync failed. |
+| Normal       | `1`  | `winget` is missing, the missing-prerequisites or clone prompt was declined, a required tool remains missing, or an attempted clone, sync or PostgreSQL setup failed. |
 | `-CheckOnly` | `0`  | All checked tools and services are present.                                                                                                  |
 | `-CheckOnly` | `1`  | A checked tool or service is missing.                                                                                                        |
 
