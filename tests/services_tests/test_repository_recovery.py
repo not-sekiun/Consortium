@@ -1,4 +1,6 @@
 import asyncio
+import io
+import os
 import pathlib
 import shutil
 import threading
@@ -12,6 +14,7 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
     BaseDatabaseError,
 )
 from consortium.server.exceptions.object_exceptions.repository_object_exceptions import (
+    RepositoryObjectError,
     RepositoryResourceFileSystemError,
 )
 from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
@@ -205,6 +208,48 @@ async def test_failed_cleanup_keeps_orphan_out_of_index_and_survivors_loadable(
     assert len(reloaded.get_all_resources()) == 1
     assert reloaded.get_resource_by_resource_id(survivor.resource_id).path.exists()
     assert orphan.exists()
+
+
+class _BrokenStream(io.BytesIO):
+    # Stands for an upload that ends in an error after part of it was written.
+    def read(self, size=-1):
+        if chunk := super().read(size):
+            return chunk
+        raise OSError("injected read failure")
+
+
+async def test_a_create_that_fails_part_way_leaves_nothing_behind(
+    service: RepositoryService, tmp_path
+):
+    creates = [
+        partial(service.create_file, content=_BrokenStream(b"part")),
+        partial(
+            service.create_directory,
+            content=b"not an archive",
+            archive_file_format="zip",
+        ),
+        partial(service.add_directory, path=tmp_path / "missing", copy=True),
+    ]
+    for create in creates:
+        with pytest.raises(RepositoryObjectError):
+            await create()
+
+    assert list(service.repository_directory_path.iterdir()) == []
+    assert service.get_all_resources() == []
+
+
+# Moving a file copies it when it cannot be renamed, and then removes the original.
+@pytest.mark.skipif(os.name != "nt", reason="other systems can move open files")
+async def test_a_file_in_use_that_cannot_be_moved_is_not_left_in_both_places(
+    service: RepositoryService, tmp_path
+):
+    source = _source(tmp_path, directory=False)
+
+    with source.open(), pytest.raises(RepositoryResourceFileSystemError):
+        await service.add_file(path=source)
+
+    assert source.read_bytes() == b"original"
+    assert list(service.repository_directory_path.iterdir()) == []
 
 
 def _source(tmp_path, directory):

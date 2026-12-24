@@ -32,7 +32,11 @@ from consortium.server.objects.repository_objects import (
     RepositoryFile,
 )
 from consortium.server.utils.error_utils import format_validation_error
-from consortium.server.utils.filesystem_utils import wrap_filesystem_errors
+from consortium.server.utils.filesystem_utils import (
+    rmtree_clearing_readonly,
+    unlink_clearing_readonly,
+    wrap_filesystem_errors,
+)
 from consortium.server.utils.uuid_utils import normalize_uuid
 
 # Resource path inspection failures during metadata load share the object-layer
@@ -292,20 +296,14 @@ class RepositoryService:
         destination: pathlib.Path,
         move_source: pathlib.Path | None,
     ) -> None:
-        if resource is not None or move_source is not None:
-            await _await_uninterruptible(
-                asyncio.to_thread(
-                    self._rollback_created_resource,
-                    resource,
-                    destination,
-                    move_source,
-                )
-            )
-        else:
-            self._logger.warning(
-                "Resource placement failed at '{}'; partial unindexed bytes may remain",
+        await _await_uninterruptible(
+            asyncio.to_thread(
+                self._rollback_created_resource,
+                resource,
                 destination,
+                move_source,
             )
+        )
 
     def _rollback_created_resource(
         self,
@@ -313,6 +311,21 @@ class RepositoryService:
         destination: pathlib.Path,
         move_source: pathlib.Path | None,
     ) -> None:
+        # Placement failed part way. What is at the destination is incomplete, or a copy of
+        # a file that could not be removed from where it was, because moving a file removes
+        # it last. A directory that failed to move can already have lost files there, so it
+        # is moved back below.
+        if resource is None and (move_source is None or move_source.is_file()):
+            try:
+                if destination.is_dir():
+                    rmtree_clearing_readonly(path=destination)
+                elif destination.exists():
+                    unlink_clearing_readonly(path=destination)
+            except OSError:
+                self._logger.exception(
+                    "Failed to remove the partial content at '{}'", destination
+                )
+            return
         if move_source is not None:
             try:
                 if not (destination.exists() or destination.is_symlink()):
@@ -329,13 +342,6 @@ class RepositoryService:
                 )
             return
 
-        if resource is None:
-            # Placement may have failed partway through; no complete resource to undo.
-            self._logger.warning(
-                "Resource placement failed at '{}'; partial unindexed bytes may remain",
-                destination,
-            )
-            return
         try:
             resource.delete()
         except RepositoryFileDoesNotExistError, RepositoryDirectoryDoesNotExistError:
@@ -415,8 +421,8 @@ class RepositoryService:
         to SQL after registration. On failure, the record is omitted and an explicit
         reservation is restored. Copies are deleted on a best-effort basis; moves
         are moved back. If the source path is occupied or move-back fails, the bytes
-        are retained in the repository and both paths are logged. Partial placement,
-        failed cleanup and crashes can leave unindexed bytes.
+        are retained in the repository and both paths are logged. Failed cleanup and
+        crashes can leave unindexed bytes.
 
         Args:
             path: Path to the existing file to register.
@@ -479,8 +485,8 @@ class RepositoryService:
         an existing source directory whose tree is copied into the new directory, and
         `archive_file_format` is ignored. Metadata is persisted to SQL after creation.
         A failure omits the record, restores an explicit reservation and attempts
-        cleanup. Partial placement or failed cleanup can leave unindexed bytes;
-        this is not a crash-consistent transaction.
+        cleanup. Failed cleanup can leave unindexed bytes; this is not a crash-consistent
+        transaction.
 
         Args:
             content: Archive content to unpack into the directory (as raw bytes or an
