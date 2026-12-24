@@ -14,6 +14,9 @@ from loguru import logger
 from consortium.api.models.enums import EventType, State
 from consortium.framework.event_hooks import BaseEventHook
 from consortium.framework.plugins import BasePlugin
+from consortium.framework.signal_exceptions.listeners_signal_exceptions import (
+    ListenerStopError,
+)
 from consortium.server import server as server_module
 from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
     AppConfigurationFrozenError,
@@ -562,9 +565,18 @@ async def test_shutdown_stops_listeners_and_generators_before_the_extensions_and
     assert not services.database_service.is_started
 
 
+# `state` is the one they are left in: the stop itself did not happen, or only the run went on.
 @pytest.mark.anyio
-async def test_a_stuck_stop_event_or_listener_does_not_keep_the_server_from_stopping(
-    server, monkeypatch
+@pytest.mark.parametrize(
+    ("stuck_in", "state"),
+    [
+        ("stop hook", State.CANCELLED),
+        ("refused stop", State.CANCELLED),
+        ("run", State.STOPPED),
+    ],
+)
+async def test_what_does_not_stop_is_cancelled_before_the_extensions_are_torn_down(
+    server, monkeypatch, stuck_in, state
 ):
     # The limit has no public setting; shortened so the test does not take seconds.
     monkeypatch.setattr(server_module, "_STOP_TIMEOUT_SECONDS", 0.2)
@@ -574,22 +586,38 @@ async def test_a_stuck_stop_event_or_listener_does_not_keep_the_server_from_stop
     async def never_returns(*args):
         await asyncio.Event().wait()
 
+    async def refuses():
+        raise ListenerStopError("Busy.")
+
+    async def runs_on():
+        try:
+            await never_returns()
+        finally:
+            steps.append("run ended")
+
     async def while_serving():
         listener, generator = await _create_listener_and_generator(services)
+        for runnable in (listener, generator):
+            monkeypatch.setattr(runnable, "on_running", runs_on)
+            if stuck_in != "run":
+                monkeypatch.setattr(
+                    runnable,
+                    "on_stopped",
+                    never_returns if stuck_in == "stop hook" else refuses,
+                )
         await _start(services, listener, generator)
-        monkeypatch.setattr(listener, "on_stopped", never_returns)
-        monkeypatch.setattr(generator, "on_stopped", never_returns)
         services.events_service.register_event_handler_to_event_type(
             event_type=EventType.STOP_SERVER, event_handler=never_returns
         )
         await services.extensions_service.load_extension(
-            loaded=_SteppedPlugin(steps), kind=services.plugin_kind
+            loaded=_ObservingPlugin(steps, listener, generator),
+            kind=services.plugin_kind,
         )
 
     async with asyncio.timeout(20):
         await run_server(server, services, while_serving)
 
-    assert steps == ["teardown plugin"]
+    assert steps == ["run ended", "run ended", ("teardown", state, state, 1)]
     assert not services.database_service.is_started
 
 

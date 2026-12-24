@@ -532,7 +532,12 @@ async def test_a_failing_lifespan_affects_only_its_own_mount(
                 task_group.start_soon(crash)
             yield
             if point == "stuck exiting":
-                await asyncio.Event().wait()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    # Cancelling it is waited for as well.
+                    await asyncio.sleep(0.01)
+                    events.append("cancelled failing")
         raise RuntimeError("lifespan boom")
 
     for name, lifespan in (
@@ -569,7 +574,14 @@ async def test_a_failing_lifespan_affects_only_its_own_mount(
         if point not in ("exiting", "stuck exiting"):
             assert await statuses(client) == [200, 503, 200]
 
-    assert events == ["enter first", "enter last", "exit last", "exit first"]
+    cancelled = ["cancelled failing"] if point == "stuck exiting" else []
+    assert events == [
+        "enter first",
+        "enter last",
+        "exit last",
+        *cancelled,
+        "exit first",
+    ]
 
 
 @pytest.mark.anyio
