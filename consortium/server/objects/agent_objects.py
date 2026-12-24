@@ -4,7 +4,8 @@ from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Any, get_type_hints
 
 from loguru import logger
-from pydantic import UUID4, BaseModel, JsonValue, ValidationError
+from pydantic import UUID4, BaseModel, JsonValue, ValidationError, field_validator
+from pydantic_core import to_json
 
 from consortium.api.models.enums import AgentStatus
 from consortium.framework._core.extensions import construct_bound
@@ -95,6 +96,14 @@ class _AgentParametersModel(BaseModel):
     local_ip: str | None
     hostname: str | None
     agent_data: dict[str, JsonValue]
+
+    # Half of a surrogate pair passes for a string, but an agent with one could not be sent
+    # to any client.
+    @field_validator("*")
+    @classmethod
+    def _require_encodable(cls, value: Any) -> Any:
+        to_json(value)
+        return value
 
 
 class Agent:
