@@ -52,10 +52,14 @@ rather than hidden, so you can find and fix or uninstall them.
 ```shell
 uv run consortium.py extension list [--type <type>] [--state enabled|disabled|invalid] [--json]
 uv run consortium.py extension show <extension> [--load] [--json]
+uv run consortium.py extension show <bundle> [--json]
 ```
 
-`show` reports what the manifest says: type, directory, entry point and whether the
-extension is enabled. `--load` also imports the extension's entry-point class and shows its
+`list` identifies the bundle each extension belongs to, if any. `show <bundle>` lists its
+extensions and their manifest states. `--load` requires an individual extension.
+
+For an extension, `show` reports the type, directory, entry point and whether the extension
+is enabled. `--load` also imports the extension's entry-point class and shows its
 metadata (label, name, description, version, compatible framework version, authors and
 extension dependencies). Only `--load` imports extension code, so use it only for extensions
 you trust.
@@ -63,8 +67,8 @@ you trust.
 ## Enabling and disabling
 
 ```shell
-uv run consortium.py extension enable <extension> [<extension> ...] [--dry-run] [--json]
-uv run consortium.py extension disable <extension> [<extension> ...] [--dry-run] [--json]
+uv run consortium.py extension enable <extension-or-bundle> [<extension-or-bundle> ...] [--dry-run] [--json]
+uv run consortium.py extension disable <extension-or-bundle> [<extension-or-bundle> ...] [--dry-run] [--json]
 ```
 
 These change only the `"enabled"` field in each manifest, written atomically, and leave every
@@ -120,7 +124,8 @@ type:
 | `agent-handler` | `agent_handler.py`                                     | `agent_handler:AgentHandler`         |
 
 A generated agent depends on the agent handler `consortium.handlers.<folder>` and does not
-load without it. `create agent-handler` with the same name generates that handler.
+load without it. `create agent-handler` with the same name and default label generates that
+handler.
 
 `--destination` is refused if the path is outside `consortium/extensions/`, if any part of it is
 not a Python package name, or if it is inside another extension. When it is outside the type's
@@ -145,19 +150,20 @@ is any directory containing a `manifest.json`. A source can also hold
 | `--source-kind`  | `local`, `git` or `archive`. Detected when omitted: see below.                                                      |
 | `--select`       | When the source contains several projects, install the one at this relative path; repeat for several.               |
 | `--all`          | Install every project in the source.                                                                                |
-| `--name`         | The destination folder name. Defaults to the source folder name.                                                    |
-| `--destination`  | Place the extension at this path instead of `<type directory>/<name>`, relative to `consortium/extensions/` or absolute inside it. Single extension only, not with `--name`. Allowed but discouraged. |
+| `--name`         | The destination folder name for a single project. Defaults to the source folder name for an extension or the `name` in `bundle.json` for a bundle. |
+| `--destination`  | Place a single extension or bundle at this path instead of its default location, relative to `consortium/extensions/` or absolute inside it. Cannot be combined with `--name`. Allowed but discouraged. |
 | `--ref`          | Git sources only: the branch or tag to check out.                                                                   |
-| `--allow-invalid`| Install even if the manifest fails validation (a valid `"type"` is still required).                                |
+| `--allow-invalid`| Allow invalid extension manifests. Each must still declare a valid `"type"`, and `bundle.json` must be valid. |
 
 When `--source-kind` is omitted, a source starting with `git@` or `ssh://`, or ending in
 `.git`, is cloned with Git. An `http://` or `https://` URL ending in `.zip`, `.tar`, `.tgz`,
 `.tar.gz`, `.tar.bz2` or `.tar.xz` is downloaded and extracted. Anything else is treated as a
 local directory.
 
-Each source manifest must declare a valid `"type"`, which determines its default category
-folder. `--destination` follows the same rules as for `create`, including the note when the
-destination is outside the type's usual folder.
+Each extension manifest must declare a valid `"type"`. For a standalone extension this
+determines the default category folder. Bundles default to `bundles/`. `--destination`
+follows the same rules as for `create`, including the note when the destination is outside
+the usual folder.
 
 `install` is careful about what it writes:
 
@@ -171,8 +177,8 @@ destination is outside the type's usual folder.
 
 ## Extension bundles
 
-A bundle ships several extensions that belong together, such as a plugin and an event hook
-that depends on it, as one folder with a `bundle.json` at its root:
+A bundle ships one or more extensions that belong together, such as a plugin and an event
+hook that depends on it, as one folder with a `bundle.json` at its root.
 
 ```text
 acme_status/
@@ -196,7 +202,7 @@ acme_status/
 
 | Field         | Description                                                                     |
 |---------------|---------------------------------------------------------------------------------|
-| `name`        | Required. The folder the bundle is installed in. Must be a Python package name. |
+| `name`        | Required. The default folder name for the bundle. Must be a Python package name. |
 | `description` | Optional. Shown by `extension show <bundle>`.                                   |
 
 Every extension inside the folder is part of the bundle, so `bundle.json` does not list them.
@@ -237,16 +243,17 @@ plugin = self.services.plugins_service.get_plugin_by_label(PLUGIN_LABEL)
 ## Uninstalling an extension
 
 ```shell
-uv run consortium.py extension uninstall <extension> [<extension> ...] [--yes] [--dry-run] [--json]
+uv run consortium.py extension uninstall <extension-or-bundle> [<extension-or-bundle> ...] [--yes] [--dry-run] [--json]
 ```
 
-`uninstall` removes exactly what you name. For a [bundle](#extension-bundles):
+`uninstall` removes the selected directories. Selecting every extension in a
+[bundle](#extension-bundles) also removes the bundle directory and its other files.
 
 | Command                                        | Removes                                               |
 |------------------------------------------------|-------------------------------------------------------|
 | `uninstall bundles/acme_status`                | The whole bundle.                                     |
 | `uninstall bundles/acme_status/status_hook`    | That extension only. The rest of the bundle stays.    |
-| `uninstall` with every extension of the bundle | The whole bundle, as nothing would be left in it.     |
+| `uninstall` with every extension of the bundle | The whole bundle, including any shared files.         |
 
 A bundle that has another bundle in its folder is not removed until you uninstall or move the
 inner one.
@@ -268,3 +275,4 @@ required.
 - [Building an Event Hook](../framework-api/event-hooks/building-an-event-hook/project-setup.md)
 - [Building a Listener Profile](../framework-api/listeners/building-a-listener-profile/project-setup.md)
 - [Building an Agent Profile](../framework-api/agents/agents-overview.md)
+- [Building an Agent Handler](../framework-api/agents/building-an-agent-profile/agent-handler.md)

@@ -150,7 +150,7 @@ An extension base class validates its declared metadata in `__init_subclass__`, 
 
 The normalizations that run *after* `_validate_metadata`, turning a declared `set` into a different type, are not reversed, so subclassing a concrete extension that declared any of them fails with `InvalidExtensionConfigurationParameterTypeError`:
 
-* `BaseAgentHandler.capabilities`: `set → dict` keyed by capability name.
+* `BaseAgentHandler.capabilities` becomes a dict keyed by the names of its own capability classes. `CapabilityReference` entries go into a separate `capability_references` frozenset. If the parent declares only references, subclassing silently drops them instead of raising the error. The empty dict becomes an empty set and the subclass rebuilds `capability_references` from it.
 * `BaseAgentTemplate.options`: `set → dict` keyed by option name.
 * `BaseListenerTemplate.options`: `set → dict` keyed by option name.
 * `BaseAgentCapability.options`: `set → dict` keyed by option name.

@@ -31,8 +31,8 @@ the contract the `Listener` class exists to satisfy.
 
 ## Setting up the project files
 
-Each listener profile lives in its own directory under
-`consortium/extensions/listeners/`. Create one for the profile now:
+By default, a standalone listener profile lives under `consortium/extensions/listeners/`.
+Create a directory for the profile now.
 
 ```
 consortium/extensions/listeners/tcp_json/

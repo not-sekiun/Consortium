@@ -2,7 +2,9 @@
 
 Bringing all the files together for the Recon Agent. This is the full source for a
 minimal but complete agent: the agent handler that runs its tasks, and the agent profile
-that builds it.
+that builds it. Each needs its own `manifest.json`, as shown in
+[AgentHandler](agent-handler.md#setting-up-the-project-files) and
+[Agents Overview](../agents-overview.md#project-structure).
 
 ## The agent handler
 

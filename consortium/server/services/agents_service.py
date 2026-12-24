@@ -94,8 +94,8 @@ class AgentsService:
                 server, so treat the contents as claims rather than as facts.
             payload_id: The ID of the payload that generated this agent. When `None`, the
                 agent is not attributed to any payload.
-            agent_type: The agent type name. When `None`, the agent has no associated
-                type.
+            agent_type: The agent type name. When `None`, the server uses the type
+                recorded on the payload identified by `payload_id`.
             name: A human-readable display name for the agent. When `None`,
                 a name is derived from the agent's identity later.
             description: A short human-readable description of the agent. Defaults
@@ -583,7 +583,7 @@ class AgentsService:
         Raises:
             AgentNotFoundError: If no agent with the given ID is registered.
             AgentCapabilityNotFoundError: If command does not name a capability of the
-                agent's type.
+                agent's handler.
             MissingRequiredAgentCapabilityOptionError: If a required option is absent
                 from arguments.
             AgentCapabilityOptionNotFoundError: If arguments contains an unknown option

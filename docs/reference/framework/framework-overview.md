@@ -1,16 +1,16 @@
 # Framework Overview
 
 `consortium.framework` holds the base classes and helpers for building extensions:
-listeners, agents, plugins and event hooks. For guides, see the [Framework
-API](../../framework-api/framework-api-overview.md) section.
+listeners, agents, agent handlers, plugins and event hooks. For guides, see the
+[Framework API](../../framework-api/framework-api-overview.md) section.
 
 | Page | Contents |
 |---|---|
-| [Agents](agents-reference.md) | Agent templates, types, generators and capabilities, and the messages agents exchange with listeners |
+| [Agents](agents-reference.md) | Agent templates, handlers, generators, capabilities, capability references and the messages agents exchange with listeners |
 | [Event Hooks](event-hooks-reference.md) | Event hooks, which react to server events |
 | [Event Logger](event-logger-reference.md) | `EventLogger`, the structured event log every runnable writes to |
 | [Framework Types](framework-types-reference.md) | Shared type aliases such as `JSON` and `Primitive` |
-| [Listeners](listeners-reference.md) | Listener templates and types |
+| [Listeners](listeners-reference.md) | Listener templates and listeners |
 | [Options](options-reference.md) | The option classes templates and capabilities declare their inputs with |
 | [Plugins](plugins-reference.md) | Plugins, long-running server extensions |
 | [Utilities](utilities-reference.md) | Helpers for paths, shells, containers, networking and strings |
@@ -26,8 +26,9 @@ The framework has two exception packages, one for each direction an error travel
 | `consortium.framework.signal_exceptions` | [`BaseSignalException`][consortium.framework.signal_exceptions.base_signal_exception.BaseSignalException] | Your extension, from a lifecycle or validation hook, to tell the framework an operation failed |
 | `consortium.framework.framework_exceptions` | [`BaseFrameworkError`][consortium.framework.framework_exceptions.base_framework_exception.BaseFrameworkError] | The framework, when an operation on a framework primitive cannot be performed |
 
-Both packages re-export every class they define, so you can import from the package
-directly:
+Most exceptions can be imported directly from the package. Import
+`EmptyTemplateAgentTypeNameError` from
+`consortium.framework.framework_exceptions.agent_templates_framework_exceptions`.
 
 ```python
 from consortium.framework.signal_exceptions import ListenerStartError

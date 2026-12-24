@@ -5,7 +5,8 @@ Supporting a new kind of agent covers two distinct concerns, each with its own e
 - An **agent profile** defines how to **build** the agent: a template, a generator and its
   build steps.
 - An **agent handler** defines what the agent can **do** once running: the agent type it
-  registers as, and the capabilities it can be tasked with.
+  registers as, and the capabilities it can be tasked with. A handler can also
+  [share capabilities without owning a type](building-an-agent-profile/agent-handler.md#sharing-capabilities-without-an-agent-type).
 
 They are separate so that several agent profiles can share one handler.
 
@@ -13,7 +14,7 @@ They are separate so that several agent profiles can share one handler.
 
 | Class                     | Base                          | Role                                                                                                 |
 |---------------------------|-------------------------------|------------------------------------------------------------------------------------------------------|
-| `AgentHandler`            | `BaseAgentHandler`            | Owns an agent type; groups all the capabilities agents of that type support                          |
+| `AgentHandler`            | `BaseAgentHandler`            | Groups capabilities for an agent type or for other handlers to reuse                                 |
 | `AgentCapability`         | `BaseAgentCapability`         | A single command the agent can execute                                                               |
 | `AgentTemplate`           | `BaseAgentTemplate`           | Configuration schema and factory; creates `AgentGenerator` instances                                 |
 | `AgentGenerator`          | `BaseAgentGenerator`          | Orchestrates a pipeline of `AgentGeneratorBuildStep` classes to produce the deployable agent payload |
@@ -91,12 +92,12 @@ class AgentTemplate(BaseAgentTemplate):
     handler and agent profile with `consortium extension create agent-handler <name>` and
     `consortium extension create agent <name>` (see
     [Managing Extensions](../../cli-usage/managing-extensions.md#creating-an-extension)).
-    Given the same name, the profile already uses the handler. This section is still worth
-    reading to understand what the generated files do.
+    Given the same name and the default handler label, the profile already uses the
+    handler. This section is still worth reading to understand what the generated files do.
 
-An agent handler lives in its own directory under `consortium/extensions/handlers/`; see
+The default directory for an agent handler is under `consortium/extensions/handlers/`. See
 [AgentHandler](building-an-agent-profile/agent-handler.md#setting-up-the-project-files).
-Each agent profile lives in its own directory under `consortium/extensions/agents/`:
+The default directory for an agent profile is under `consortium/extensions/agents/`.
 
 ```
 consortium/extensions/agents/my_agent/
@@ -121,7 +122,9 @@ The entry point class must be named `AgentTemplate` by convention.
 
 When an operator tasks an agent with a command, the framework resolves the capability
 by matching the task's `command` field against the `capabilities` of the agent's handler (a
-name-keyed dict after class definition). The matching `BaseAgentCapability` subclass is
+name-keyed dict that includes
+[referenced capabilities](building-an-agent-profile/agent-handler.md#reusing-capabilities-from-another-handler)
+after the handler loads). The matching `BaseAgentCapability` subclass is
 instantiated and its `execute()` method is called. This calls `on_launch()` to prepare
 the task message, sends that message to the agent, and then calls `on_execute()` to
 await and process the agent's response.

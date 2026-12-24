@@ -22,10 +22,10 @@ class Payload:
     templates service so that, on demand, the agent template that generated the payload
     can be resolved to its current live representation. The wrapped resource stores only
     an immutable point-in-time reference to the generating agent template (its label and
-    name at the moment of creation), alongside the build parameters and arbitrary payload
-    data; the referenced agent template may later be renamed or deleted. Resolution is
-    therefore always optional and additive: it never mutates the stored reference and a
-    missing agent template never invalidates the payload.
+    name at the moment of creation), alongside the agent type, build parameters and
+    arbitrary payload data. The referenced template may later be renamed or deleted.
+    Resolution is therefore always optional and additive: it never mutates the stored
+    reference and a missing agent template never invalidates the payload.
 
     Attribute access that is not defined on the payload itself is delegated to the wrapped
     repository resource, so a payload can be treated like the file or directory it wraps.

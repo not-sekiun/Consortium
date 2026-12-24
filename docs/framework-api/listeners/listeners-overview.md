@@ -52,8 +52,7 @@ select a listener or check `compatible_listener_types`. Agent registration via
 
 ## Project structure
 
-Each listener profile lives in its own directory under
-`consortium/extensions/listeners/`:
+By default, a standalone listener profile lives under `consortium/extensions/listeners/`.
 
 ```
 consortium/extensions/listeners/my_listener/

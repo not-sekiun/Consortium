@@ -19,7 +19,7 @@ Running `consortium` with no command prints the command list with examples.
 | `server`    | Start the Consortium server.                                                                    | [Server Usage](../server-usage/server-usage-overview.md)   |
 | `client`    | Start the interactive client.                                                                   | [Client Usage](../client-usage/client-usage-overview.md)   |
 | `harness`   | Start the interactive agentic harness UI, or run a single prompt with `--prompt`.               | [Harness Usage](../harness-usage/harness-usage-overview.md) |
-| `extension` | Scaffold, install, enable, disable, inspect and uninstall framework extensions.                 | [Managing Extensions](managing-extensions.md)              |
+| `extension` | Scaffold extensions. Install, enable, disable, inspect and uninstall extensions or bundles.     | [Managing Extensions](managing-extensions.md)              |
 | `repo`      | Inspect, export and delete entries in the `assets`, `artifacts` and `payloads` repositories.    | [Managing Repositories](managing-repositories.md)          |
 | `account`   | Create, update, inspect and delete server user accounts stored in the database.                 | [Managing Accounts](managing-accounts.md)                  |
 | `role`      | Create, update, inspect and delete server roles stored in the database.                         | [Managing Roles](managing-roles.md)                        |
