@@ -7,12 +7,11 @@ import pytest
 from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     InvalidExtensionConfigurationParameterTypeError,
 )
+from consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions import (
+    UndeclaredAgentHandlerError,
+)
 from consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions import (
     AgentProfileNotFoundError,
-)
-from consortium.server.exceptions.service_exceptions.c2_types_service_exceptions import (
-    DuplicateAgentTypeNameError,
-    UnresolvableAgentTypeReferenceError,
 )
 from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
     ExtensionDependencyNotFoundError,
@@ -23,11 +22,13 @@ from consortium.server.exceptions.service_exceptions.listener_profiles_service_e
 )
 from consortium.server.services.agent_profiles_service import AgentProfilesService
 from consortium.server.services.agent_templates_service import AgentTemplatesService
-from consortium.server.services.c2_types_service import C2TypesService
 from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
 )
 from consortium.server.services.extensions.extensions_service import ExtensionsService
+from consortium.server.services.extensions.kinds.agent_handler_kind import (
+    AgentHandlerKind,
+)
 from consortium.server.services.extensions.kinds.agent_profile_kind import (
     AgentProfileKind,
 )
@@ -47,20 +48,24 @@ _API_MOCKS = _CONSORTIUM_ROOT / "tests" / "api_tests" / "mocks"
 _AGENT_TYPE = "mock_alpha"
 _AGENT_LABEL = "consortium.agents.mock_1"
 _SECOND_AGENT_LABEL = "consortium.agents.mock_2"
+_HANDLER_LABEL = "consortium.handlers.mock_1"
 _LISTENER_TYPE = "mock_consortium_1"
 
 # The agent and listener profile services wired as the server wires them: views over one
 # registry, loaded by one extensions service, and the agent templates service loaded
-# listeners reach through `services`. The profiles are copies of the API suite's mocks written into a
-# temporary root, so each test imports fresh classes, and the agent's template is edited
-# to declare the listener's type compatible.
+# listeners reach through `services`. The profiles, and the handler of the agent's type,
+# are copies of the API suite's mocks written into a temporary root, so each test imports
+# fresh classes, and the agent's template is edited to declare the listener's type
+# compatible.
 
 
 @pytest.fixture
 def c2(extension_directory):
     agent_directory = extension_directory / "agent"
+    handler_directory = extension_directory / "handler"
     listener_directory = extension_directory / "listener"
     shutil.copytree(_API_MOCKS / "mock_agent_1", agent_directory)
+    shutil.copytree(_API_MOCKS / "mock_handler_1", handler_directory)
     shutil.copytree(_API_MOCKS / "mock_listener_1", listener_directory)
     template = agent_directory / "agent_template.py"
     source = template.read_text(encoding="utf-8")
@@ -77,11 +82,15 @@ def c2(extension_directory):
         consortium_root=extension_directory.parent,
         extensions_directory=extension_directory,
     )
-    agent_kind = AgentProfileKind()
-    listener_kind = ListenerProfileKind()
     registry = ExtensionRegistry()
+    handler_kind = AgentHandlerKind()
+    agent_kind = AgentProfileKind(
+        extension_registry=registry,
+        agent_handler_kind=handler_kind,
+    )
+    listener_kind = ListenerProfileKind()
     extensions_service = ExtensionsService(
-        kinds=[listener_kind, agent_kind],
+        kinds=[listener_kind, handler_kind, agent_kind],
         registry=registry,
         release_service=ReleaseService(
             release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
@@ -90,10 +99,6 @@ def c2(extension_directory):
         app_service=make_app_service(),
         get_extension_services=lambda extension_label: extension_services,
         extensions_directory=extension_directory,
-    )
-    c2_types = C2TypesService(
-        extension_registry=registry,
-        agent_profile_kind=agent_kind,
     )
     agent_profiles_service = AgentProfilesService(
         extension_registry=registry,
@@ -108,7 +113,6 @@ def c2(extension_directory):
         agents_service=SimpleNamespace(get_all_agents=lambda: []),
     )
     return SimpleNamespace(
-        types=c2_types,
         agents=agent_profiles_service,
         templates=agent_templates_service,
         listeners=ListenerProfilesService(
@@ -120,10 +124,18 @@ def c2(extension_directory):
         listener_kind=listener_kind,
         root=extension_directory,
         agent_directory=agent_directory,
+        handler_directory=handler_directory,
         listener_directory=listener_directory,
     )
 
 
+async def _load_handler(c2):
+    return await c2.extensions.load_extension_from_directory(
+        directory=c2.handler_directory
+    )
+
+
+# Needs the handler to be loaded.
 async def _load_agent(c2):
     return await c2.extensions.load_extension_from_directory(
         directory=c2.agent_directory, kind=c2.agent_kind
@@ -144,6 +156,7 @@ def _compatible_agent_templates(c2) -> list:
 
 @pytest.mark.parametrize("listener_first", [True, False], ids=["listener", "agent"])
 async def test_compatibility_holds_whichever_profile_loads_first(c2, listener_first):
+    await _load_handler(c2)
     loads = [_load_listener, _load_agent]
     for load in loads if listener_first else reversed(loads):
         await load(c2)
@@ -158,6 +171,7 @@ async def test_compatibility_holds_whichever_profile_loads_first(c2, listener_fi
 
 @pytest.mark.parametrize("kind", ["agent", "listener"])
 async def test_a_reloaded_profile_keeps_its_compatibility(c2, kind):
+    await _load_handler(c2)
     agent = await _load_agent(c2)
     listener = await _load_listener(c2)
 
@@ -194,9 +208,10 @@ async def test_compatible_agent_templates_on_the_wire_follow_agent_profile_loads
     assert listener.to_json()["listener_type"] == _LISTENER_TYPE
     assert wire_compatible_agent_templates() == [[], []]
 
+    await _load_handler(c2)
     agent = await _load_agent(c2)
     # An agent template that does not declare the listener type is not listed.
-    await _load_second_agent(c2, "class:other_type")
+    await _load_second_agent(c2)
     assert (
         wire_compatible_agent_templates()
         == [[agent.agent_template.to_json_reference()]] * 2
@@ -206,7 +221,8 @@ async def test_compatible_agent_templates_on_the_wire_follow_agent_profile_loads
     assert wire_compatible_agent_templates() == [[], []]
 
 
-async def test_unloaded_profiles_and_their_types_are_gone(c2):
+async def test_unloaded_profiles_are_gone(c2):
+    await _load_handler(c2)
     agent = await _load_agent(c2)
     listener = await _load_listener(c2)
     assert (
@@ -221,7 +237,6 @@ async def test_unloaded_profiles_and_their_types_are_gone(c2):
 
     assert c2.agents.get_all_agent_profiles() == []
     assert c2.listeners.get_all_listener_profiles() == []
-    assert c2.types.get_all_agent_types() == []
     with pytest.raises(AgentProfileNotFoundError):
         c2.agents.get_agent_profile_by_agent_profile_id(
             agent_profile_id=agent.agent_profile_id
@@ -232,15 +247,13 @@ async def test_unloaded_profiles_and_their_types_are_gone(c2):
         )
 
 
-# A second agent profile, copied from the API suite's other mock agent, whose template's
-# agent type is replaced: by a string naming another profile's agent type, by a class of
-# its own with the given name ("class:<name>"), or by a literal value ("raw:<value>").
-# `depends_on` adds that label to the template's `extension_dependencies`, and `label`
-# replaces the profile's label.
+# A second agent profile, copied from the API suite's other mock agent. By default it
+# shares the first agent's type and handler; `agent_type` is written into its template as
+# given, and `dependencies` and `label` replace the ones it declares.
 def _write_second_agent(
     c2,
-    agent_type: str,
-    depends_on: str | None = None,
+    agent_type: object = _AGENT_TYPE,
+    dependencies: tuple[str, ...] = (_HANDLER_LABEL,),
     directory_name: str = "second_agent",
     label: str = _SECOND_AGENT_LABEL,
 ) -> pathlib.Path:
@@ -248,35 +261,23 @@ def _write_second_agent(
     shutil.copytree(_API_MOCKS / "mock_agent_2", directory)
     template = directory / "agent_template.py"
     source = template.read_text(encoding="utf-8")
-    assert source.count("agent_type = AgentType") == 1
-    assert source.count(f'label = "{_SECOND_AGENT_LABEL}"') == 1
-    source = source.replace(f'label = "{_SECOND_AGENT_LABEL}"', f'label = "{label}"')
-    if agent_type.startswith("class:"):
-        type_module = directory / "agent_type.py"
-        type_source = type_module.read_text(encoding="utf-8")
-        assert 'name = "mock_beta"' in type_source
-        type_module.write_text(
-            type_source.replace('name = "mock_beta"', f"name = {agent_type[6:]!r}"),
-            encoding="utf-8",
-        )
-    else:
-        source = source.replace(
-            "agent_type = AgentType",
-            "agent_type = "
-            + (agent_type[4:] if agent_type.startswith("raw:") else repr(agent_type)),
-        )
-    if depends_on is not None:
-        source = source.replace(
-            "    agent_type = ",
-            f"    extension_dependencies = {{{depends_on!r}}}\n    agent_type = ",
-        )
+    for declared, replacement in (
+        (f'label = "{_SECOND_AGENT_LABEL}"', f"label = {label!r}"),
+        ('agent_type = "mock_beta"', f"agent_type = {agent_type!r}"),
+        (
+            'extension_dependencies = {"consortium.handlers.mock_2"}',
+            f"extension_dependencies = set({dependencies!r})",
+        ),
+    ):
+        assert source.count(declared) == 1
+        source = source.replace(declared, replacement)
     template.write_text(source, encoding="utf-8")
     return directory
 
 
-async def _load_second_agent(c2, agent_type: str, depends_on: str | None = None):
+async def _load_second_agent(c2, **replacements):
     return await c2.extensions.load_extension_from_directory(
-        directory=_write_second_agent(c2, agent_type, depends_on=depends_on),
+        directory=_write_second_agent(c2, **replacements),
         kind=c2.agent_kind,
     )
 
@@ -285,149 +286,96 @@ def _loaded_labels(c2) -> list[str]:
     return sorted(profile.label for profile in c2.agents.get_all_agent_profiles())
 
 
-async def test_an_agent_type_named_by_reference_resolves_to_the_shared_instance(c2):
+async def test_a_handler_stays_loaded_while_templates_of_its_agent_type_are(c2):
+    handler = await _load_handler(c2)
     agent = await _load_agent(c2)
-    referencing = await _load_second_agent(c2, _AGENT_TYPE, depends_on=_AGENT_LABEL)
-    await _load_listener(c2)
-
-    assert referencing.agent_type is agent.agent_type
-    assert referencing.agent_template.agent_type is agent.agent_type
-    assert c2.types.get_all_agent_types() == [agent.agent_type]
-
-
-async def test_an_agent_type_is_never_left_stale_by_a_reload_of_the_profile_it_came_from(
-    c2,
-):
-    # A profile that names another's agent type shares that profile's instance of it.
-    # Replacing the defining profile would leave the referencing one holding an agent
-    # type nothing else lists, so it is refused while the reference stands.
-    agent = await _load_agent(c2)
-    directory = _write_second_agent(c2, _AGENT_TYPE, depends_on=_AGENT_LABEL)
-    referencing = await c2.extensions.load_extension_from_directory(
-        directory=directory, kind=c2.agent_kind
-    )
+    second = await _load_second_agent(c2)
+    assert c2.agents.get_all_agent_profiles() == [agent, second]
 
     for change in (c2.extensions.reload_extension, c2.extensions.unload_extension):
         with pytest.raises(ExtensionHasDependentsError):
-            await change(label=agent.label)
-        assert c2.agents.get_all_agent_profiles() == [agent, referencing]
-        assert c2.types.get_all_agent_types() == [agent.agent_type]
-        assert referencing.agent_type is agent.agent_type
+            await change(label=handler.label)
 
-    # Once nothing refers to it, it reloads, and the types follow the new profile.
-    await c2.extensions.unload_extension(label=referencing.label)
-    reloaded = await c2.extensions.reload_extension(label=agent.label)
-    assert c2.types.get_all_agent_types() == [reloaded.agent_type]
-    assert reloaded.agent_type is not agent.agent_type
-    referencing = await c2.extensions.load_extension_from_directory(
-        directory=directory, kind=c2.agent_kind
-    )
-    assert referencing.agent_type is reloaded.agent_type
-    assert c2.types.get_all_agent_types() == [reloaded.agent_type]
+    # Once no template needs it, it reloads, and the templates load again over it.
+    await c2.extensions.unload_extension(label=second.label)
+    await c2.extensions.unload_extension(label=agent.label)
+    await c2.extensions.reload_extension(label=handler.label)
+    reloaded = await _load_agent(c2)
+    assert c2.agents.get_all_agent_profiles() == [reloaded]
 
 
 @pytest.mark.parametrize(
-    ("second_agent_type", "depends_on", "error"),
+    ("agent_type", "dependencies", "error"),
     [
-        ("missing_type", _AGENT_LABEL, UnresolvableAgentTypeReferenceError),
-        (_AGENT_TYPE, None, UnresolvableAgentTypeReferenceError),
-        (f"class:{_AGENT_TYPE}", None, DuplicateAgentTypeNameError),
-        ("raw:42", None, InvalidExtensionConfigurationParameterTypeError),
+        ("missing_type", (_HANDLER_LABEL,), UndeclaredAgentHandlerError),
+        (_AGENT_TYPE, (), UndeclaredAgentHandlerError),
+        (_AGENT_TYPE, (_AGENT_LABEL,), UndeclaredAgentHandlerError),
+        (42, (_HANDLER_LABEL,), InvalidExtensionConfigurationParameterTypeError),
     ],
     ids=[
-        "unresolvable reference",
-        "reference to a profile it does not depend on",
-        "duplicate name",
-        "neither class nor name",
+        "handler of another agent type",
+        "undeclared handler",
+        "dependency on an agent of the same type",
+        "agent type of the wrong type",
     ],
 )
-async def test_agent_types_that_cannot_be_told_apart_are_refused_and_not_registered(
-    c2, second_agent_type, depends_on, error
+async def test_a_template_that_does_not_depend_on_its_handler_is_refused(
+    c2, agent_type, dependencies, error
 ):
+    await _load_handler(c2)
     agent = await _load_agent(c2)
 
     with pytest.raises(error):
-        await _load_second_agent(c2, second_agent_type, depends_on=depends_on)
+        await _load_second_agent(c2, agent_type=agent_type, dependencies=dependencies)
 
     assert c2.agents.get_all_agent_profiles() == [agent]
-    assert c2.types.get_all_agent_types() == [agent.agent_type]
 
 
-async def test_a_reference_loaded_before_the_profile_it_names_is_refused_until_it_loads(
-    c2,
-):
-    directory = _write_second_agent(c2, _AGENT_TYPE, depends_on=_AGENT_LABEL)
-
+async def test_a_template_loaded_before_its_handler_is_refused_until_it_loads(c2):
     with pytest.raises(ExtensionDependencyNotFoundError):
-        await c2.extensions.load_extension_from_directory(
-            directory=directory, kind=c2.agent_kind
-        )
+        await _load_agent(c2)
     assert c2.agents.get_all_agent_profiles() == []
 
+    await _load_handler(c2)
     agent = await _load_agent(c2)
-    referencing = await c2.extensions.load_extension_from_directory(
-        directory=directory, kind=c2.agent_kind
-    )
 
-    assert referencing.agent_type is agent.agent_type
-
-
-async def test_the_framework_load_puts_a_reference_after_the_profile_it_names(c2):
-    # Discovery is sorted by path, so this directory is found before the profile it
-    # names ("agent"), and only the dependency order loads it second.
-    _write_second_agent(
-        c2,
-        _AGENT_TYPE,
-        depends_on=_AGENT_LABEL,
-        directory_name="a_referencing_agent",
-    )
-
-    await c2.extensions.load_framework_extensions()
-
-    assert _loaded_labels(c2) == [_AGENT_LABEL, _SECOND_AGENT_LABEL]
-    assert len(c2.types.get_all_agent_types()) == 1
+    assert c2.agents.get_all_agent_profiles() == [agent]
 
 
 @pytest.mark.parametrize(
-    ("second_agent_type", "depends_on"),
-    [("missing_type", None), ("class:other_type", "consortium.agents.missing")],
+    "replacements",
+    [
+        {"agent_type": "missing_type"},
+        {"dependencies": (_HANDLER_LABEL, "consortium.agents.missing")},
+    ],
     ids=["refused agent type", "missing dependency"],
 )
-async def test_a_refused_profile_does_not_stop_the_framework_load(
-    c2, second_agent_type, depends_on
-):
+async def test_a_refused_profile_does_not_stop_the_framework_load(c2, replacements):
     # Found before "agent", so "agent" only loads if the framework load carries on.
-    _write_second_agent(
-        c2, second_agent_type, depends_on=depends_on, directory_name="a_bad_agent"
-    )
+    _write_second_agent(c2, directory_name="a_bad_agent", **replacements)
 
     await c2.extensions.load_framework_extensions()
 
     assert _loaded_labels(c2) == [_AGENT_LABEL]
 
 
-async def test_the_framework_load_resolves_a_reference_to_an_already_loaded_profile(
-    c2,
-):
-    agent = await _load_agent(c2)
-    # Removed after loading, so the framework load finds only the reference and its
-    # dependency is met by the loaded profile alone.
-    shutil.rmtree(c2.agent_directory)
-    _write_second_agent(c2, _AGENT_TYPE, depends_on=_AGENT_LABEL)
+async def test_the_framework_load_uses_an_already_loaded_handler(c2):
+    await _load_handler(c2)
+    # Removed after loading, so the framework load finds only the agent and its
+    # dependency is met by the loaded handler alone.
+    shutil.rmtree(c2.handler_directory)
 
     await c2.extensions.load_framework_extensions()
 
-    assert _loaded_labels(c2) == [_AGENT_LABEL, _SECOND_AGENT_LABEL]
-    assert c2.types.get_all_agent_types() == [agent.agent_type]
+    assert _loaded_labels(c2) == [_AGENT_LABEL]
 
 
 async def test_a_dependency_cycle_skips_only_the_profiles_in_it(c2):
     third_label = "consortium.agents.mock_3"
-    _write_second_agent(c2, "class:second_type", depends_on=third_label)
+    _write_second_agent(c2, dependencies=(_HANDLER_LABEL, third_label))
     _write_second_agent(
         c2,
-        "class:third_type",
-        depends_on=_SECOND_AGENT_LABEL,
+        dependencies=(_HANDLER_LABEL, _SECOND_AGENT_LABEL),
         directory_name="third_agent",
         label=third_label,
     )
@@ -438,7 +386,7 @@ async def test_a_dependency_cycle_skips_only_the_profiles_in_it(c2):
 
 
 async def test_a_profile_that_depends_on_itself_does_not_stop_the_framework_load(c2):
-    _write_second_agent(c2, "class:other_type", depends_on=_SECOND_AGENT_LABEL)
+    _write_second_agent(c2, dependencies=(_HANDLER_LABEL, _SECOND_AGENT_LABEL))
 
     await c2.extensions.load_framework_extensions()
 
@@ -446,8 +394,8 @@ async def test_a_profile_that_depends_on_itself_does_not_stop_the_framework_load
 
 
 async def test_profiles_sharing_a_label_are_all_skipped_by_the_framework_load(c2):
-    _write_second_agent(c2, "class:first_type", directory_name="first_copy")
-    _write_second_agent(c2, "class:second_type", directory_name="second_copy")
+    _write_second_agent(c2, directory_name="first_copy")
+    _write_second_agent(c2, directory_name="second_copy")
 
     await c2.extensions.load_framework_extensions()
 

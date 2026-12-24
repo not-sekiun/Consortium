@@ -105,6 +105,10 @@ def _make_loader(kind_class, tmp_path):
         kind = PluginKind()
     elif kind_class is EventHookKind:
         kind = EventHookKind(events_service=MagicMock())
+    elif kind_class is AgentProfileKind:
+        kind = AgentProfileKind(
+            extension_registry=MagicMock(), agent_handler_kind=MagicMock()
+        )
     else:
         kind = kind_class()
     return ExtensionLoaderService(

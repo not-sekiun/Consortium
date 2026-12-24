@@ -80,7 +80,7 @@ class PayloadCommand(BaseRepositoryResourceCommand[PayloadModel]):
     def _format_list_extra_column(self, resource: PayloadModel) -> str:
         resolved_agent_template = resource.data.resolved_agent_template
         if resolved_agent_template is not None:
-            return resolved_agent_template.agent_type.name
+            return resolved_agent_template.agent_type
         return "N/A"
 
     def _add_extra_info_rows(self, table: Table, resource: PayloadModel) -> None:
@@ -121,7 +121,7 @@ class PayloadCommand(BaseRepositoryResourceCommand[PayloadModel]):
             add_table_row(
                 summary_table,
                 "Agent Type",
-                resolved_agent_template.agent_type.name,
+                resolved_agent_template.agent_type,
             )
             add_table_row(
                 summary_table,

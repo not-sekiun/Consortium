@@ -19,7 +19,6 @@ from consortium.framework.agents import (
     BaseAgentGenerator,
     BaseAgentGeneratorBuildStep,
     BaseAgentTemplate,
-    BaseAgentType,
 )
 from consortium.framework.listeners import (
     BaseListener,
@@ -636,10 +635,6 @@ async def test_agent_generator_runtime_error_is_delivered_over_events_websocket(
         async def build(self, parameters: dict) -> None:
             raise SignalBuildStepRuntimeError("build step boom")
 
-    class _ErrAgentType(BaseAgentType):
-        name = f"ws_err_agent_type_{uuid.uuid4().hex[:8]}"
-        agent_capabilities = set()
-
     class _ErrAgentGenerator(BaseAgentGenerator):
         agent_generator_build_steps = [_ErrBuildStep]
 
@@ -651,12 +646,11 @@ async def test_agent_generator_runtime_error_is_delivered_over_events_websocket(
         compatible_framework_version = ">=0.1.0a1"
         authors = {"test"}
         agent_generator = _ErrAgentGenerator
-        agent_type = _ErrAgentType
+        agent_type = "ws_err_agent_type"
         compatible_listener_types = set()
         options = set()
 
     template = _ErrAgentTemplate()
-    template.agent_type = template.agent_type()
     template._services = services.to_extension_services(extension_label=template.label)
     generator = template.create_agent_generator(name="ws-err-generator", parameters={})
     services.agent_generators_service.add_agent_generator(generator)

@@ -50,8 +50,8 @@ from consortium.server.exceptions.object_exceptions.agent_object_exceptions impo
     AgentTypeResolutionError,
     MissingRequiredAgentCapabilityOptionError,
 )
-from consortium.server.exceptions.service_exceptions.c2_types_service_exceptions import (
-    AgentTypeNotFoundError,
+from consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions import (
+    AgentHandlerNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.listeners_service_exceptions import (
     ListenerNotFoundError,
@@ -69,7 +69,7 @@ from consortium.server.utils.background_task_utils import run_async_background_t
 from consortium.server.utils.uuid_utils import normalize_uuid
 
 if TYPE_CHECKING:
-    from consortium.server.services.c2_types_service import C2TypesService
+    from consortium.server.services.agent_handlers_service import AgentHandlersService
     from consortium.server.services.events_service import EventsService
     from consortium.server.services.listeners_service import ListenersService
     from consortium.server.services.payloads_service import PayloadsService
@@ -105,7 +105,7 @@ class Agent:
         task_runtime_service: TaskRuntimeService,
         listeners_service: ListenersService,
         payloads_service: PayloadsService,
-        c2_types_service: C2TypesService,
+        agent_handlers_service: AgentHandlersService,
         listener_id: str | uuid.UUID,
         payload_id: str | uuid.UUID | None = None,
         agent_type: str | None = None,
@@ -185,15 +185,20 @@ class Agent:
             # An agent type given alongside the payload takes precedence over it.
             if agent_type is None:
                 agent_type = payload.agent_type
+        # The handler is kept for the life of the agent, so the agent can still be tasked
+        # if its handler is unloaded.
         try:
-            self.agent_type = c2_types_service.get_agent_type_by_name(
-                agent_type_name=agent_type,
+            self._agent_handler = (
+                agent_handlers_service.get_agent_handler_by_agent_type(
+                    agent_type=agent_type,
+                )
             )
-        except AgentTypeNotFoundError:
+        except AgentHandlerNotFoundError:
             raise AgentTypeResolutionError._due_to_agent_type_not_found_error(
                 agent_type_name=agent_type,
             ) from None
 
+        self.agent_type = agent_type
         self.payload_id = payload_id
         self.name = generate_random_human_readable_name() if name is None else name
         self.description = description
@@ -333,14 +338,14 @@ class Agent:
         # registered and no event is emitted. Every exception documented above escapes
         # from here, which is what lets the API answer a bad tasking with a 422 rather
         # than a task the operator then has to inspect to discover it never ran.
-        if command not in self.agent_type.agent_capabilities:
+        if command not in self._agent_handler.capabilities:
             raise AgentCapabilityNotFoundError(
                 command=command,
                 agent_str=str(self),
-                agent_type_str=str(self.agent_type),
+                agent_type_str=self.agent_type,
             )
 
-        agent_capability = self.agent_type.agent_capabilities[command]
+        agent_capability = self._agent_handler.capabilities[command]
 
         # Check for missing required options before filling in defaults, so that a
         # required option with default_value=None is caught rather than silently
@@ -369,7 +374,7 @@ class Agent:
                     command=agent_capability.name,
                     option_name=option_name,
                     agent_str=str(self),
-                    agent_type_str=str(self.agent_type),
+                    agent_type_str=self.agent_type,
                 )
             try:
                 option = agent_capability.options[option_name]
@@ -835,9 +840,11 @@ class Agent:
             "name": self.name,
             "description": self.description,
             "endpoint": self.endpoint,
-            # An agent cannot be constructed without a resolvable agent type (see
-            # `AgentTypeResolutionError` in `__init__`), so this is never `None`.
-            "agent_type": self.agent_type.to_json(),
+            "agent_type": self.agent_type,
+            "capabilities": {
+                name: capability.to_json()
+                for name, capability in self._agent_handler.capabilities.items()
+            },
             "user": self.user,
             "is_admin": self.is_admin,
             "os": self.os,
@@ -858,13 +865,10 @@ class Agent:
         }
 
     def to_json_reference(self) -> dict[str, JsonValue]:
-        # A live reference: the agent is in memory here, so the full agent type
-        # descriptor is embedded. Persistent references (recorded against artifacts)
-        # instead store the agent type by name, see `PersistentAgentReferenceModel`.
         return {
             "agent_id": str(self.agent_id),
             "name": self.name,
-            "agent_type": self.agent_type.to_json(),
+            "agent_type": self.agent_type,
         }
 
     async def _start_agent_capability(
@@ -1127,7 +1131,7 @@ class Agent:
                 )
             )
 
-        # Capabilities run with the services of the profile that owns their agent type.
+        # Capabilities run with the services of the handler that declares them.
         # Imported here: the server services import this module.
         from consortium.server.server_services import AgentCapabilityServices
 
@@ -1135,7 +1139,7 @@ class Agent:
             cls=agent_capability,
             bind=lambda capability: {
                 "_services": AgentCapabilityServices.for_agent_capability(
-                    services=self.agent_type.services, agent=self
+                    services=self._agent_handler.services, agent=self
                 )
             },
             arguments={"agent": self, "task": task},

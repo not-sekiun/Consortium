@@ -10,7 +10,6 @@ from packaging import (
 
 from consortium.framework.agents.base_agent_generator import BaseAgentGenerator
 from consortium.framework.agents.base_agent_template import BaseAgentTemplate
-from consortium.framework.agents.base_agent_type import BaseAgentType
 from consortium.framework.listeners.base_listener import BaseListener
 from consortium.framework.listeners.base_listener_template import BaseListenerTemplate
 
@@ -77,7 +76,7 @@ class AgentProfile:
         self,
         agent_generator: type[BaseAgentGenerator],
         agent_template: BaseAgentTemplate,
-        agent_type: BaseAgentType,
+        agent_type: str,
     ):
         self.agent_profile_id = uuid.uuid4()
         self.agent_generator = agent_generator

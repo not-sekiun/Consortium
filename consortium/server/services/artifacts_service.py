@@ -77,7 +77,7 @@ class ArtifactsService:
         agent_reference = PersistentAgentReferenceModel(
             agent_id=str(agent.agent_id),
             name=agent.name,
-            agent_type=agent.agent_type.name,
+            agent_type=agent.agent_type,
         )
         return {"agent": agent_reference.model_dump(mode="json")}
 

@@ -5,7 +5,6 @@ import pytest
 from consortium.framework.agents import (
     BaseAgentGenerator,
     BaseAgentTemplate,
-    BaseAgentType,
 )
 from consortium.framework.listeners import (
     BaseListener,
@@ -43,11 +42,6 @@ def _options() -> set[SingleValueOption]:
     }
 
 
-class _AgentType(BaseAgentType):
-    name = "mutation_agent_type"
-    agent_capabilities = set()
-
-
 class _Generator(BaseAgentGenerator):
     agent_generator_build_steps = []
 
@@ -60,7 +54,7 @@ class _AgentTemplate(BaseAgentTemplate):
     compatible_framework_version = ">=0.1.0a1"
     authors = {"test"}
     agent_generator = _Generator
-    agent_type = _AgentType
+    agent_type = "mutation_agent_type"
     compatible_listener_types = set()
     options = _options()
 
@@ -89,9 +83,6 @@ class _ListenerTemplate(BaseListenerTemplate):
 async def test_updating_a_generator_leaves_the_caller_parameters_alone():
     template = _AgentTemplate()
     template._services = make_extension_services()
-    # The profile loader instantiates the declared type onto the loaded template, which
-    # is the shape the generator's to_json() expects.
-    template.agent_type = _AgentType()
     generator = template.create_agent_generator(parameters={"host": "127.0.0.1"})
 
     service = AgentGeneratorsService(

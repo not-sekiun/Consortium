@@ -253,33 +253,31 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
             "name": f"agent {adversarial}",
             "description": adversarial,
             "endpoint": f"http://example.com/{adversarial}",
-            "agent_type": {
-                "name": "TestAgent",
-                "agent_capabilities": {
-                    "exec": {
-                        "description": f"Run {adversarial}",
-                        "requires_admin": False,
-                        "supported_oses": ["linux"],
-                        "opsec_level": {
-                            "level": "HIGH",
-                            "description": "Most EDRs log or flag this.",
-                            "reason": f"Spawns shell :smile: {adversarial}",
-                        },
-                        "mitre_attack_techniques": [
-                            {
-                                "tactics": ["execution"],
-                                "mitre_attack_technique_id": "T1059",
-                                "name": f"Cmd :smile: {adversarial}",
-                            }
-                        ],
+            "agent_type": "TestAgent",
+            "capabilities": {
+                "exec": {
+                    "description": f"Run {adversarial}",
+                    "requires_admin": False,
+                    "supported_oses": ["linux"],
+                    "opsec_level": {
+                        "level": "HIGH",
+                        "description": "Most EDRs log or flag this.",
+                        "reason": f"Spawns shell :smile: {adversarial}",
                     },
-                    "noop": {
-                        "description": "No techniques",
-                        "requires_admin": False,
-                        "supported_oses": ["linux"],
-                        "opsec_level": None,
-                        "mitre_attack_techniques": [],
-                    },
+                    "mitre_attack_techniques": [
+                        {
+                            "tactics": ["execution"],
+                            "mitre_attack_technique_id": "T1059",
+                            "name": f"Cmd :smile: {adversarial}",
+                        }
+                    ],
+                },
+                "noop": {
+                    "description": "No techniques",
+                    "requires_admin": False,
+                    "supported_oses": ["linux"],
+                    "opsec_level": None,
+                    "mitre_attack_techniques": [],
                 },
             },
             "user": "root",
@@ -313,7 +311,7 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
             _model(
                 AgentGeneratorModel,
                 agent_generator_id="22222222-2222-4222-8222-222222222222",
-                agent_type={"name": "TestAgent"},
+                agent_type="TestAgent",
                 name=adversarial,
                 status={"state": "RUNNING", "error": None},
                 agent_generator_build_steps=[
@@ -439,7 +437,7 @@ async def test_task_completed_events_render_task_output_literally(
             AgentModel,
             name="agent",
             agent_id="agent-1",
-            agent_type={"agent_capabilities": {}},
+            capabilities={},
         ),
     )
 

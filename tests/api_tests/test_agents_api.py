@@ -3,6 +3,9 @@ import pytest
 from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.task_models import TaskModel
 from consortium.framework.agents.agent_message_models import RegistrationMessageModel
+from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
+    AgentTypeResolutionError,
+)
 from tests.api_tests.utils import validate_response
 
 pytestmark = pytest.mark.anyio
@@ -109,7 +112,7 @@ async def test_get_agent_by_id_returns_agent(admin_client, mock_agent):
         expected_status_code=200,
         validator_function=lambda r: r.json()["agent_id"] == agent_id,
     )
-    capabilities = response.json()["agent_type"]["agent_capabilities"]
+    capabilities = response.json()["capabilities"]
     mock_cmd_opsec = capabilities["mock_cmd"]["opsec_level"]
     assert mock_cmd_opsec["level"] == "SILENT"
     assert mock_cmd_opsec["description"]
@@ -118,6 +121,20 @@ async def test_get_agent_by_id_returns_agent(admin_client, mock_agent):
         == "No-op test capability with no host or network activity."
     )
     assert capabilities["mock_blocking_cmd"]["opsec_level"] is None
+
+
+async def test_an_agent_whose_type_no_loaded_handler_owns_is_not_registered(
+    services, mock_agent
+):
+    agents = services.agents_service.get_all_agents()
+
+    with pytest.raises(AgentTypeResolutionError, match="'unowned_type'"):
+        services.agents_service.register_agent(
+            listener_id=mock_agent["listener_id"],
+            registration_message=RegistrationMessageModel(agent_type="unowned_type"),
+        )
+
+    assert services.agents_service.get_all_agents() == agents
 
 
 async def test_an_agent_registered_by_payload_id_gets_the_payloads_agent_type(

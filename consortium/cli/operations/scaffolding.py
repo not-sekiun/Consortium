@@ -29,7 +29,7 @@ TYPE_FILES = {
     "plugin": ["plugin.py"],
     "event-hook": ["event_hook.py"],
     "listener": ["listener_template.py", "listener.py"],
-    "agent": ["agent_template.py", "agent_type.py", "agent_generator.py"],
+    "agent": ["agent_template.py", "agent_generator.py"],
     "agent-handler": ["agent_handler.py"],
 }
 ENTRY_POINTS = {
@@ -152,6 +152,9 @@ def create_extension(
         "VERSION": version,
         "COMPAT": compatible_framework_version,
         "TYPE_NAME": folder,
+        # What `create agent-handler` labels a handler of the same name, so an agent and
+        # a handler created with one name go together.
+        "HANDLER_LABEL": f"consortium.{EXTENSION_DIRECTORIES['agent-handler']}.{folder}",
     }
     tokens = {key: repr(value) for key, value in values.items()}
     tokens.update(

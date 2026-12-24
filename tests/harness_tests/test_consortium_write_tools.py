@@ -57,10 +57,7 @@ _PAYLOAD_ID = str(uuid.uuid4())
 _ARTIFACT_ID = str(uuid.uuid4())
 _ASSET_ID = str(uuid.uuid4())
 
-_AGENT_TYPE: dict[str, Any] = {
-    "name": "consortium/eula/python",
-    "agent_capabilities": {},
-}
+_AGENT_TYPE = "consortium/eula/python"
 
 _LISTENER_TYPE = "consortium/http"
 
@@ -91,6 +88,7 @@ def _sample_agent(**overrides: Any) -> dict[str, Any]:
         "description": "Finance laptop",
         "endpoint": "10.0.0.5:443",
         "agent_type": _AGENT_TYPE,
+        "capabilities": {},
         "user": "alice",
         "is_admin": False,
         "os": "linux",

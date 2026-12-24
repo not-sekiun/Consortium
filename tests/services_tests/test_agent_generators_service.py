@@ -11,7 +11,6 @@ from consortium.framework.agents import (
     BaseAgentGenerator,
     BaseAgentGeneratorBuildStep,
     BaseAgentTemplate,
-    BaseAgentType,
 )
 from consortium.framework.signal_exceptions import (
     AgentGeneratorBuildStepRuntimeError as SignalBuildStepRuntimeError,
@@ -108,11 +107,6 @@ class _FatalBuildStep(BaseAgentGeneratorBuildStep):
         raise ValueError("unexpected packaging failure")
 
 
-class _AgentType(BaseAgentType):
-    name = "runtime_error_agent_type"
-    agent_capabilities = set()
-
-
 class _ErroredGenerator(BaseAgentGenerator):
     agent_generator_build_steps = [_RuntimeErrorBuildStep]
 
@@ -143,7 +137,7 @@ class _AgentTemplate(BaseAgentTemplate):
     compatible_framework_version = ">=0.1.0a1"
     authors = {"test"}
     agent_generator = _ErroredGenerator
-    agent_type = _AgentType
+    agent_type = "runtime_error_agent_type"
     compatible_listener_types = set()
     options = set()
 
@@ -167,7 +161,6 @@ def _make_agent_template(
     template_cls: type[BaseAgentTemplate],
 ) -> BaseAgentTemplate:
     template = template_cls()
-    template.agent_type = template.agent_type()
     template._services = make_extension_services()
     return template
 

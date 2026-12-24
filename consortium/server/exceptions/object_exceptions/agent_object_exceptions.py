@@ -193,7 +193,8 @@ class AgentTypeResolutionError(AgentCreationError):
         return cls(
             message=(
                 f"Failed to create the agent. Could not resolve the agent type "
-                f"because no agent type with the name '{agent_type_name}' was found."
+                f"because no loaded agent handler owns the agent type "
+                f"'{agent_type_name}'."
             ),
             detail={
                 "agent_type_name": agent_type_name,

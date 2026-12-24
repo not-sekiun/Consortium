@@ -1,6 +1,5 @@
 import pathlib
 from dataclasses import dataclass
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -85,7 +84,7 @@ def _artifacts(repo: RepositoryService, events: RecordingEventsService):
 
 def _payloads(repo: RepositoryService, events: RecordingEventsService):
     agent_template = MagicMock(spec=BaseAgentTemplate)
-    agent_template.agent_type = SimpleNamespace(name="test_type")
+    agent_template.agent_type = "test_type"
     agent_template.label = "test.label"
     agent_template.name = "Test Template"
     agent_templates_service = MagicMock(spec=AgentTemplatesService)

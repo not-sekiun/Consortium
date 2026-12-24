@@ -92,7 +92,7 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
         )
 
     async def _register_agent_capability_commands(self) -> None:
-        agent_capabilities = self.agent.agent_type.agent_capabilities
+        agent_capabilities = self.agent.capabilities
 
         for name in self._capability_command_names:
             self.unregister_command(name)

@@ -219,7 +219,7 @@ def _focused(model_name: str, **fields):
                     "AgentModel",
                     name=name,
                     agent_id=identifier,
-                    agent_type={"agent_capabilities": {}},
+                    capabilities={},
                 )
             },
         ),

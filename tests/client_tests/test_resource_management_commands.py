@@ -34,7 +34,8 @@ _KINDS = {
 }
 _RESOLVED_AGENT = {
     "agent_id": "agent-1",
-    "agent_type": {"name": "TestAgent", "agent_capabilities": {}},
+    "agent_type": "TestAgent",
+    "capabilities": {},
     "name": "agent",
     "description": "",
     "endpoint": "10.0.0.1",
@@ -56,7 +57,7 @@ _RESOLVED_AGENT = {
 }
 _RESOLVED_TEMPLATE = {
     "agent_template_id": "6b5a4938-2716-4504-93f2-e1d0c9b8a7f6",
-    "agent_type": {"name": "TestAgent"},
+    "agent_type": "TestAgent",
     "label": "lbl",
     "name": "nam",
     "description": "",

@@ -71,6 +71,7 @@ pytestmark = pytest.mark.anyio
 _CONSORTIUM_ROOT = pathlib.Path(__file__).parents[2]
 
 LISTENER = "fake.listener"
+HANDLER = "fake.handler"
 AGENT = "fake.agent"
 PLUGIN = "fake.plugin"
 HOOK = "fake.hook"
@@ -96,12 +97,16 @@ def env(extension_directory):
     """An ExtensionsService over the five real kinds, loading from a temporary root."""
     app_service = make_app_service()
     events_service = EventsService()
+    registry = ExtensionRegistry()
+    agent_handler_kind = AgentHandlerKind()
     kinds = SimpleNamespace(
         plugin=PluginKind(),
         event_hook=EventHookKind(events_service=events_service),
         listener=ListenerProfileKind(),
-        agent_handler=AgentHandlerKind(),
-        agent=AgentProfileKind(),
+        agent_handler=agent_handler_kind,
+        agent=AgentProfileKind(
+            extension_registry=registry, agent_handler_kind=agent_handler_kind
+        ),
     )
     service = ExtensionsService(
         # In priority order: independent extensions load in it and shut down in the
@@ -113,7 +118,7 @@ def env(extension_directory):
             kinds.event_hook,
             kinds.plugin,
         ],
-        registry=ExtensionRegistry(),
+        registry=registry,
         release_service=ReleaseService(
             release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
         ),
@@ -156,8 +161,18 @@ def write_chain(env) -> dict[str, pathlib.Path]:
         PLUGIN: write(
             env, "b_plugin", "plugin", PLUGIN, dependencies={AGENT}, autostart=True
         ),
-        AGENT: write(env, "c_agent", "agent", AGENT, dependencies={LISTENER}),
-        LISTENER: write(env, "d_listener", "listener", LISTENER),
+        AGENT: write(
+            env, "c_agent", "agent", AGENT, dependencies={HANDLER}, agent_type="type"
+        ),
+        HANDLER: write(
+            env,
+            "d_handler",
+            "agent-handler",
+            HANDLER,
+            dependencies={LISTENER},
+            agent_type="type",
+        ),
+        LISTENER: write(env, "e_listener", "listener", LISTENER),
     }
 
 
@@ -197,16 +212,17 @@ def labels(env, kind=None) -> list[str]:
     return [extension.label for extension in env.service.get_extensions(kind)]
 
 
-async def test_dependent_extensions_of_all_four_kinds_load_in_dependency_order(env):
+async def test_dependent_extensions_of_every_kind_load_in_dependency_order(env):
     write_chain(env)
 
     await env.service.load_framework_extensions()
 
-    assert labels(env) == [LISTENER, AGENT, PLUGIN, HOOK]
+    assert labels(env) == [LISTENER, HANDLER, AGENT, PLUGIN, HOOK]
     plugin = env.service.get_extension_by_label(PLUGIN)
     assert isinstance(plugin, BasePlugin)
     await running(plugin)
     assert labels(env, env.kinds.listener) == [LISTENER]
+    assert labels(env, env.kinds.agent_handler) == [HANDLER]
     assert labels(env, env.kinds.agent) == [AGENT]
     assert labels(env, env.kinds.plugin) == [PLUGIN]
     assert labels(env, env.kinds.event_hook) == [HOOK]
@@ -224,15 +240,18 @@ async def test_the_same_extensions_load_one_by_one_in_dependency_order(env):
     assert labels(env) == []
 
     listener = await service.load_extension_from_directory(directories[LISTENER])
+    handler = await service.load_extension_from_directory(directories[HANDLER])
     agent = await service.load_extension_from_directory(
         directories[AGENT], kind=env.kinds.agent
     )
     plugin = await service.load_extension_from_directory(directories[PLUGIN])
     hook = await service.load_extension_from_directory(directories[HOOK])
 
-    assert labels(env) == [LISTENER, AGENT, PLUGIN, HOOK]
+    assert labels(env) == [LISTENER, HANDLER, AGENT, PLUGIN, HOOK]
     for label, extension in zip(
-        [LISTENER, AGENT, PLUGIN, HOOK], [listener, agent, plugin, hook], strict=True
+        [LISTENER, HANDLER, AGENT, PLUGIN, HOOK],
+        [listener, handler, agent, plugin, hook],
+        strict=True,
     ):
         assert service.get_extension_by_label(label) is extension
     assert service.get_extensions(env.kinds.agent) == [agent]
@@ -243,33 +262,25 @@ async def test_the_same_extensions_load_one_by_one_in_dependency_order(env):
 
 @pytest.mark.parametrize(
     ("dependent_kind", "dependency_kind"),
-    [("listener", "plugin"), ("agent", "agent"), ("plugin", "event-hook")],
+    [("listener", "plugin"), ("agent", "agent-handler"), ("plugin", "event-hook")],
 )
 async def test_an_extension_loads_after_the_extension_of_another_kind_it_depends_on(
     env, dependent_kind, dependency_kind
 ):
     # The dependent's directory sorts first, so directory order is the wrong order.
-    extra = {}
-    if dependent_kind == "agent":
-        # The agent type is named, not declared, and resolves to the other agent's.
-        extra["agent_type_reference"] = "type_of_fake.base"
     write(
         env,
         "a_dependent",
         dependent_kind,
         "fake.dependent",
         dependencies={"fake.base"},
-        **extra,
+        agent_type="type",
     )
-    write(env, "b_base", dependency_kind, "fake.base")
+    write(env, "b_base", dependency_kind, "fake.base", agent_type="type")
 
     await env.service.load_framework_extensions()
 
     assert labels(env) == ["fake.base", "fake.dependent"]
-    if dependent_kind == "agent":
-        base = env.service.get_extension_by_label("fake.base")
-        dependent = env.service.get_extension_by_label("fake.dependent")
-        assert dependent.agent_type is base.agent_type
 
 
 @pytest.mark.parametrize("ignore_enabled", [False, True])
@@ -514,7 +525,10 @@ async def test_loading_an_instance_binds_the_server_services(env):
 async def test_loading_a_profile_binds_the_services_to_its_template(
     env, kind, label, template
 ):
-    path = write(env, kind, kind, label)
+    # An agent only loads if it depends on the handler of its agent type.
+    handler = write(env, "handler", "agent-handler", HANDLER, agent_type="type")
+    await env.service.load_extension_from_directory(handler)
+    path = write(env, kind, kind, label, dependencies={HANDLER}, agent_type="type")
     profile = await env.service.load_extension_from_directory(path)
     await env.service.unload_extension(label)
     getattr(profile, template)._services = None
@@ -1023,14 +1037,23 @@ async def test_an_extension_refused_its_label_is_never_created(env):
 async def test_an_extension_of_any_kind_with_http_routes_cannot_be_unloaded(
     env, kind, force
 ):
-    write(env, "extension", kind, "fake.extension")
+    # An agent only loads if it depends on the handler of its agent type.
+    write(env, "handler", "agent-handler", HANDLER, agent_type="type")
+    write(
+        env,
+        "extension",
+        kind,
+        "fake.extension",
+        dependencies={HANDLER},
+        agent_type="type" if kind == "agent" else None,
+    )
     await env.service.load_framework_extensions()
     _register_routes(env, label="fake.extension")
 
     with pytest.raises(ExtensionRequiresServerRestartError):
         await env.service.unload_extension(label="fake.extension", force=force)
 
-    assert labels(env) == ["fake.extension"]
+    assert "fake.extension" in labels(env)
     assert recorder.labels_of("teardown") == []
     assert registry_is_idle(env)
 
@@ -1192,8 +1215,8 @@ async def test_reads_cover_every_kind_in_load_order(env):
     write_chain(env)
     await env.service.load_framework_extensions()
 
-    assert labels(env) == [LISTENER, AGENT, PLUGIN, HOOK]
-    assert [e.label for e in env.service.get_dependents(LISTENER)] == [AGENT]
+    assert labels(env) == [LISTENER, HANDLER, AGENT, PLUGIN, HOOK]
+    assert [e.label for e in env.service.get_dependents(LISTENER)] == [HANDLER]
     assert env.service.get_dependents(HOOK) == []
     with pytest.raises(ValueError, match="not one of this service's"):
         env.service.get_extensions(PluginKind())
@@ -1208,13 +1231,22 @@ async def test_independent_extensions_load_in_the_order_of_the_kinds_not_of_labe
     # event hook is set up (subscribed) first and does not miss what the plugin emits.
     write(env, "plugin", "plugin", "fake.a_plugin")
     write(env, "hook", "event-hook", "fake.z_hook")
-    write(env, "agent", "agent", "fake.m_agent")
+    write(env, "handler", "agent-handler", "fake.n_handler", agent_type="type")
+    write(
+        env,
+        "agent",
+        "agent",
+        "fake.m_agent",
+        dependencies={"fake.n_handler"},
+        agent_type="type",
+    )
     write(env, "listener", "listener", "fake.y_listener")
 
     await env.service.load_framework_extensions()
 
     assert labels(env) == [
         "fake.y_listener",
+        "fake.n_handler",
         "fake.m_agent",
         "fake.z_hook",
         "fake.a_plugin",

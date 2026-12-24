@@ -5,7 +5,6 @@ from pydantic import BaseModel
 from consortium.api.models.agent_template_models import (
     LiveAgentTemplateReferenceModel,
 )
-from consortium.api.models.c2_type_models import AgentTypeModel
 from consortium.api.models.enums import State
 from consortium.api.models.error_models import ErrorModel
 from consortium.api.models.event_log_models import EventLogModel
@@ -40,7 +39,7 @@ class AgentGeneratorModel(BaseModel):
     agent_generator_id: str
     name: str
     description: str
-    agent_type: AgentTypeModel
+    agent_type: str
     compatible_listener_types: list[str]
     parameters: dict[str, Any]
     status: StatusModel

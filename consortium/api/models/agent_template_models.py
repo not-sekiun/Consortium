@@ -1,6 +1,5 @@
 from pydantic import UUID4, BaseModel
 
-from consortium.api.models.c2_type_models import AgentTypeModel
 from consortium.api.models.option_models import OptionModel
 
 
@@ -17,7 +16,7 @@ class AgentTemplateModel(BaseModel):
     version: str
     compatible_framework_version: str
     authors: list[str]
-    agent_type: AgentTypeModel
+    agent_type: str
     compatible_listener_types: list[str]
     options: dict[str, OptionModel]
     validating_function: None | str
