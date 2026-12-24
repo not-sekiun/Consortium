@@ -317,6 +317,37 @@ def test_line_endings_are_stored_and_read_as_given(tmp_path, stream):
     assert file.path.read_bytes() == (content + "a\n").encode()
 
 
+def _link_directory(link: pathlib.Path, target: pathlib.Path) -> None:
+    if os.name == "nt":
+        # A junction, because making a symlink on Windows takes a privilege.
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+# An archive can hold a link to the directory it is in. Following it never ends.
+def test_links_in_a_directory_are_not_followed(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "kept.txt").write_text("kept", encoding="utf-8")
+    directory = RepositoryDirectory.create(path=tmp_path / "directory")
+    (directory.path / "inner.txt").write_text("content", encoding="utf-8")
+    without_links = directory.compute_md5_checksum()
+    _link_directory(link=directory.path / "loop", target=directory.path)
+    looped = directory.compute_md5_checksum()
+    _link_directory(link=directory.path / "outside", target=outside)
+
+    assert directory.size == len("content")
+    assert directory.to_json()["size"] == len("content")
+    assert len({without_links, looped, directory.compute_md5_checksum()}) == 3
+
+    directory.delete()
+    assert not directory.exists_on_disk
+    assert (outside / "kept.txt").exists()
+
+
 def _record_for(kind, name: str = "") -> RepositoryResourceRecord:
     return RepositoryResourceRecord(
         resource_id=uuid.uuid4(),

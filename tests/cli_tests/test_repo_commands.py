@@ -800,7 +800,8 @@ def test_nested_junctions_are_validated_before_inspection(seeded, capsys, target
         expected=0 if target == "valid" else 2,
     )
     if target == "valid":
-        assert result["size"] == 6 and result["md5_checksum"]
+        # What a link points to is not part of the directory.
+        assert result["size"] == 0 and result["md5_checksum"]
 
 
 def test_repo_open_failure_cleans_up_temp_dir(seeded, tmp_path, monkeypatch, capsys):

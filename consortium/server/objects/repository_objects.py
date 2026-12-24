@@ -93,6 +93,12 @@ def _stat_or_none(path: pathlib.Path, operation: str) -> os.stat_result | None:
         raise _filesystem_error(operation=operation, path=path, exc=exc) from exc
 
 
+# A link in a directory is never followed: it can lead back to a directory that contains it.
+# Its size is not counted, and its checksum is that of the path it points to.
+def _is_link(entry: os.DirEntry) -> bool:
+    return entry.is_symlink() or entry.is_junction()
+
+
 def _archive_extraction_filter(archive_file_format: str) -> dict[str, str]:
     # Pin tar extraction to the 'data' filter instead of inheriting the interpreter
     # default, which is version dependent. `zipfile` sanitizes member paths itself and
@@ -508,7 +514,7 @@ class RepositoryDirectory:
                 results.append((current[prefix_len:], None, False))
 
             for entry in entries:
-                if entry.is_dir():
+                if entry.is_dir() and not _is_link(entry):
                     stack.append(entry.path)
                 else:
                     results.append((entry.path[prefix_len:], entry, True))
@@ -531,20 +537,18 @@ class RepositoryDirectory:
                 current = stack.pop()
                 with os.scandir(current) as it:
                     for entry in it:
+                        if _is_link(entry):
+                            continue
                         if entry.is_dir():
                             stack.append(entry.path)
                         else:
                             total += entry.stat().st_size
-        except _RESOURCE_MISSING_ERRORS:
-            # Either the directory itself is not on disk, or part of the tree was
-            # removed while it was being walked. A total that counts only the entries
-            # that happened to be visited before the removal would be a number nobody
-            # can act on, so both report as `None`.
+        except OSError:
+            # The directory is not on disk, part of it was removed while it was being
+            # walked, or part of it cannot be read. A total of the entries visited before
+            # that would be a number nobody can act on. Not an error, because listing and
+            # deleting resources read the size, and one directory must not stop those.
             return None
-        except OSError as exc:
-            raise _filesystem_error(
-                operation="read the size of the directory", path=self.path, exc=exc
-            ) from exc
         return total
 
     @property
@@ -581,6 +585,11 @@ class RepositoryDirectory:
 
             if is_file:
                 try:
+                    if _is_link(entry):
+                        overall_hash.update(rel_path.encode())
+                        overall_hash.update(os.fsencode(os.readlink(entry.path)))
+                        continue
+
                     stat_result = entry.stat()
                     size, mtime = stat_result.st_size, stat_result.st_mtime
 
