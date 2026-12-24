@@ -1,9 +1,11 @@
+import ipaddress
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
+from consortium.api.models.user_account_models import USERNAME_PATTERN
 from consortium.server.models.config_path_types import ProjectFilePath
 from consortium.server.models.extension_models import ExtensionType
 from consortium.server.models.logging_models import LoggingConfigModel
@@ -25,7 +27,7 @@ class SSLConfigModel(BaseModel):
 class InMemoryAdminConfigModel(BaseModel):
     model_config = _CONFIG_SECTION
 
-    username: str = Field(default="admin", min_length=1)
+    username: str = Field(default="admin", pattern=f"^{USERNAME_PATTERN}$")
     password: SecretStr = Field(default=SecretStr("admin"), min_length=1)
 
 
@@ -51,6 +53,7 @@ class ServerConfigModel(BaseModel):
 
     local_host: str = "0.0.0.0"
     local_port: int = 9999
+    # IP addresses and subnets, such as 10.0.0.0/8.
     remote_host_whitelist: Sequence[str] = ()
     remote_host_blacklist: Sequence[str] = ()
     server_header: str | None = None
@@ -69,6 +72,15 @@ class ServerConfigModel(BaseModel):
             others = [] if value == "all" else [item for item in value if item != "all"]
             every_type = get_args(ExtensionType)
             return [*every_type, *(item for item in others if item not in every_type)]
+        return value
+
+    # An entry that is neither would never match a client, so a blacklist would silently
+    # let it in.
+    @field_validator("remote_host_whitelist", "remote_host_blacklist")
+    @classmethod
+    def _validate_hosts(cls, value: Sequence[str]) -> Sequence[str]:
+        for host in value:
+            ipaddress.ip_network(host)
         return value
 
     @field_validator(

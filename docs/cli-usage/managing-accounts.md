@@ -61,8 +61,8 @@ takes a role's name or ID, and the role must exist in the database (see
 | `--password <value>`   | Takes the password as an argument.                                                                     |
 
 `create` and `passwd` prompt in a terminal even without `--password`. `update` only changes
-the password when `--password` is given. Passwords must be non-empty printable ASCII and
-at most 1024 characters long.
+the password when `--password` is given. Passwords cannot be empty and can be at most 1024
+characters long.
 
 !!! warning
     `--password <value>` exposes the password through shell history and process listings,

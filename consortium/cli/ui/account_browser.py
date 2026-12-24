@@ -123,7 +123,7 @@ def _choose_role(context_factory: ContextFactory) -> str | None:
 def _create(context_factory: ContextFactory, server_config: str | None) -> None:
     username = widgets.prompt_text(
         message="Username",
-        validator=lambda value: None if value.strip() else "Username cannot be empty.",
+        validator=lambda value: accounts.username_problem(username=value),
     )
     if username is None:
         return
@@ -160,9 +160,7 @@ def _update(
     if field == "username":
         value = widgets.prompt_text(
             message="New username",
-            validator=lambda text: (
-                None if text.strip() else "Username cannot be empty."
-            ),
+            validator=lambda text: accounts.username_problem(username=text),
         )
         if value is None:
             return

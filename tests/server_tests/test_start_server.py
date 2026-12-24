@@ -116,6 +116,7 @@ def test_start_server_passes_command_line_overrides(monkeypatch, tmp_path):
             "3",
             "--no-log-colorize",
             "--log-secrets",
+            "--log-traceback-variables",
         ]
     )
     load_server = Mock(side_effect=ServerConfigLoadError(message="stop here"))
@@ -142,6 +143,7 @@ def test_start_server_passes_command_line_overrides(monkeypatch, tmp_path):
         "logging.retention": 3,
         "logging.colorize": False,
         "logging.log_secrets": True,
+        "logging.log_traceback_variables": True,
     }
 
 

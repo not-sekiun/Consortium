@@ -9,7 +9,8 @@
 server:
   local_host: 0.0.0.0
   local_port: 9999
-  # When not empty, only these hosts can connect.
+  # IP addresses or subnets, such as 10.0.0.0/8. When the whitelist is not empty, only
+  # the hosts on it can connect.
   remote_host_whitelist: []
   remote_host_blacklist: []
   # Value of the Server response header. null sends none.
@@ -52,3 +53,6 @@ logging:
   colorize: true
   # Log session identifiers unmasked. Only for debugging on your own machine.
   log_secrets: false
+  # Show the values of variables in logged tracebacks, which can include passwords. Only
+  # for debugging on your own machine.
+  log_traceback_variables: false

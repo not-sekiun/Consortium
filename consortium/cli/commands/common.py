@@ -130,6 +130,18 @@ def add_log_colorize_option(logging: argparse._ArgumentGroup) -> None:
     )
 
 
+def add_log_traceback_variables_option(logging: argparse._ArgumentGroup) -> None:
+    logging.add_argument(
+        "--log-traceback-variables",
+        dest="logging.log_traceback_variables",
+        action=argparse.BooleanOptionalAction,
+        help=(
+            "Show the values of variables in logged tracebacks, which can include "
+            "passwords. Only for local debugging."
+        ),
+    )
+
+
 def add_password_option(
     parser: argparse._ActionsContainer, flag: str, help: str, **kwargs: Any
 ) -> None:

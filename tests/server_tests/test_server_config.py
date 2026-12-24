@@ -67,6 +67,7 @@ def test_missing_ok_uses_defaults(path):
             "retention": 1,
             "colorize": True,
             "log_secrets": False,
+            "log_traceback_variables": False,
         },
     }
 
@@ -78,7 +79,7 @@ def test_values_and_utf8(path, tmp_path):
 server:
   local_host: 127.0.0.1
   local_port: 8080
-  remote_host_whitelist: [127.0.0.1]
+  remote_host_whitelist: [127.0.0.1, 10.0.0.0/8]
   remote_host_blacklist: ["::1"]
   server_header: 服务器
   database:
@@ -91,6 +92,7 @@ logging:
   retention: 3
   colorize: false
   log_secrets: true
+  log_traceback_variables: true
 """,
         encoding="utf-8",
     )
@@ -99,7 +101,7 @@ logging:
 
     assert config.server.local_host == "127.0.0.1"
     assert config.server.local_port == 8080
-    assert config.server.remote_host_whitelist == ("127.0.0.1",)
+    assert config.server.remote_host_whitelist == ("127.0.0.1", "10.0.0.0/8")
     assert config.server.remote_host_blacklist == ("::1",)
     assert config.server.server_header == "服务器"
     assert config.server.database.url == "sqlite+aiosqlite:///custom.db"
@@ -113,6 +115,7 @@ logging:
         "retention": 3,
         "colorize": False,
         "log_secrets": True,
+        "log_traceback_variables": True,
     }
 
 
@@ -140,6 +143,12 @@ logging:
         (
             "server: {sessions: {lifetime_hours: .nan}}",
             "server.sessions.lifetime_hours",
+        ),
+        ("server: {remote_host_blacklist: [evil.example]}", "remote_host_blacklist"),
+        ("server: {remote_host_whitelist: [10.0.0.1/8]}", "remote_host_whitelist"),
+        (
+            "server: {database: {in_memory_admin: {username: ' admin'}}}",
+            "in_memory_admin.username",
         ),
         ("sever: {}", "sever: .*type=extra_forbidden"),
         ("server: {ssl: {keyfle: a}}", "server.ssl.keyfle: .*type=extra_forbidden"),

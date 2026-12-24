@@ -45,8 +45,8 @@ flags that accept it.
 |--------------------------|--------------------------------|------------------------------------------------------------------------------------------------|
 | `--host <address>`       | `server.local_host`            | Address to bind to.                                                                            |
 | `--port <port>`          | `server.local_port`            | Port to bind to.                                                                               |
-| `--whitelist <host>`     | `server.remote_host_whitelist` | Remote host allowed to connect; repeat for each host.                                          |
-| `--blacklist <host>`     | `server.remote_host_blacklist` | Remote host refused a connection; repeat for each host.                                        |
+| `--whitelist <host>`     | `server.remote_host_whitelist` | IP address or subnet allowed to connect; repeat for each.                                        |
+| `--blacklist <host>`     | `server.remote_host_blacklist` | IP address or subnet refused a connection; repeat for each.                                      |
 | `--server-header <val>`  | `server.server_header`         | Value of the `Server` HTTP response header.                                                    |
 | `--disable-extensions <type>` | `server.disabled_extension_types` | Extension type not to load (`plugin`, `event-hook`, `listener`, `agent`, `agent-handler` or `all`); repeat for each type. |
 | `--ssl-keyfile <path>`   | `server.ssl.keyfile`           | TLS private key file, or `none`.                                                               |

@@ -204,8 +204,8 @@ async def create_user_account(
         )
     except svc_excs.UserAccountsDatabaseError:
         raise InternalServerError() from None
-    except svc_excs.EmptyUserAccountUsernameError as exc:
-        raise api_excs.EmptyUserAccountUsernameError.from_consortium_exception(
+    except svc_excs.InvalidUserAccountUsernameError as exc:
+        raise api_excs.InvalidUserAccountUsernameError.from_consortium_exception(
             consortium_exception=exc,
         ) from None
     except svc_excs.EmptyUserAccountPasswordError as exc:
@@ -274,8 +274,8 @@ async def update_own_user_account(
         raise api_excs.UserAccountUsernameAlreadyExistsError.from_consortium_exception(
             consortium_exception=exc,
         ) from None
-    except svc_excs.EmptyUserAccountUsernameError as exc:
-        raise api_excs.EmptyUserAccountUsernameError.from_consortium_exception(
+    except svc_excs.InvalidUserAccountUsernameError as exc:
+        raise api_excs.InvalidUserAccountUsernameError.from_consortium_exception(
             consortium_exception=exc,
         ) from None
     except svc_excs.EmptyUserAccountPasswordError as exc:
@@ -358,8 +358,8 @@ async def update_user_account_by_user_account_id(
         raise api_excs.UserAccountUsernameAlreadyExistsError.from_consortium_exception(
             consortium_exception=exc,
         ) from None
-    except svc_excs.EmptyUserAccountUsernameError as exc:
-        raise api_excs.EmptyUserAccountUsernameError.from_consortium_exception(
+    except svc_excs.InvalidUserAccountUsernameError as exc:
+        raise api_excs.InvalidUserAccountUsernameError.from_consortium_exception(
             consortium_exception=exc,
         ) from None
     except svc_excs.EmptyUserAccountPasswordError as exc:

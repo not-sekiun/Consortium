@@ -35,6 +35,7 @@ logging:
   retention: 1
   colorize: true
   log_secrets: false
+  log_traceback_variables: false
 ```
 
 !!! warning
@@ -52,8 +53,8 @@ selects an in-memory database. The shipped file selects persistent SQLite.
 |-------------------------|---------------------------------------------------------------------------------------|---------------|
 | `local_host`            | The local host IP address that the server will bind to.                               | `0.0.0.0`     |
 | `local_port`            | The local host port that the server will bind to.                                     | `9999`        |
-| `remote_host_whitelist` | Remote IP addresses allowed to connect, over HTTP and WebSockets. Empty allows all.   | `[]`          |
-| `remote_host_blacklist` | Remote IP addresses refused a connection, over HTTP and WebSockets.                   | `[]`          |
+| `remote_host_whitelist` | IP addresses or subnets, such as `10.0.0.0/8`, allowed to connect over HTTP and WebSockets. Empty allows all. | `[]`          |
+| `remote_host_blacklist` | IP addresses or subnets refused a connection over HTTP and WebSockets. | `[]`          |
 | `server_header`         | The value sent in the HTTP header `Server` whenever the server responds to a request. | `null`        |
 | `disabled_extension_types` | [Extension types](#disabling-extensions) not to load at startup: a list of `plugin`, `event-hook`, `listener`, `agent` and `agent-handler`, or `all`. | `[]` |
 | `ssl.keyfile`           | Path to the TLS private key file. See [HTTPS](#https).                                | `null`        |
