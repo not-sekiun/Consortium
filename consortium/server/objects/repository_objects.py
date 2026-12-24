@@ -256,6 +256,8 @@ class RepositoryFile:
                 f"{type(content).__name__}"
             )
 
+        # Text is stored as given: without `newline=""`, Windows would write every line
+        # ending as `\r\n`, which breaks a shell script, for example.
         with _wrap_filesystem_errors(operation="create the file", path=path):
             path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -266,7 +268,8 @@ class RepositoryFile:
                 is_binary = isinstance(first_chunk, bytes)
                 mode = "wb" if is_binary else "w"
                 enc = None if is_binary else encoding
-                with path.open(mode=mode, encoding=enc) as file:
+                newline = None if is_binary else ""
+                with path.open(mode=mode, encoding=enc, newline=newline) as file:
                     if first_chunk:
                         file.write(first_chunk)
                     while chunk := content.read(_DEFAULT_CHUNK_SIZE):
@@ -277,7 +280,7 @@ class RepositoryFile:
             else:
                 # `content` is a `str`, the only remaining option the check above lets
                 # through.
-                with path.open(mode="w", encoding=encoding) as file:
+                with path.open(mode="w", encoding=encoding, newline="") as file:
                     file.write(content)
 
         return cls(path=path, name=name, description=description, data=data)
@@ -339,6 +342,7 @@ class RepositoryFile:
 
         mode = "rb" if binary else "r"
         encoding = None if binary else encoding
+        newline = None if binary else ""
 
         if chunk_size is not None:
             # Rebind `chunk_size` to `size` so type checker won't complain about it
@@ -352,7 +356,9 @@ class RepositoryFile:
                 # every subsequent read unguarded.
                 with _wrap_filesystem_errors(operation="read the file", path=self.path):
                     try:
-                        with self.path.open(mode=mode, encoding=encoding) as file:
+                        with self.path.open(
+                            mode=mode, encoding=encoding, newline=newline
+                        ) as file:
                             while chunk := file.read(size):
                                 yield chunk
                     except _RESOURCE_MISSING_ERRORS:
@@ -364,7 +370,9 @@ class RepositoryFile:
         else:
             with _wrap_filesystem_errors(operation="read the file", path=self.path):
                 try:
-                    with self.path.open(mode=mode, encoding=encoding) as file:
+                    with self.path.open(
+                        mode=mode, encoding=encoding, newline=newline
+                    ) as file:
                         return file.read()
                 except _RESOURCE_MISSING_ERRORS:
                     raise RepositoryFileDoesNotExistError(
@@ -383,9 +391,10 @@ class RepositoryFile:
         else:
             mode = "a" if append else "w"
         encoding = None if isinstance(data, bytes) else encoding
+        newline = None if binary else ""
 
         with _wrap_filesystem_errors(operation="write to the file", path=self.path):
-            with self.path.open(mode=mode, encoding=encoding) as file:
+            with self.path.open(mode=mode, encoding=encoding, newline=newline) as file:
                 return file.write(data)
 
     def delete(self):

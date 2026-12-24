@@ -297,6 +297,26 @@ def test_directory_create_unpacks_a_zip(tmp_path: pathlib.Path):
     assert (repository_directory.path / "inner.txt").read_text() == "owned"
 
 
+# ---------------------------------------------------------------------------
+# Text, links and deletion
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["text", "stream"])
+def test_line_endings_are_stored_and_read_as_given(tmp_path, stream):
+    content = "#!/bin/sh\necho hi\r\n"
+    file = RepositoryFile.create(
+        path=tmp_path / "script",
+        content=io.StringIO(content, newline="") if stream else content,
+    )
+    assert file.path.read_bytes() == content.encode()
+    assert file.read() == content
+    assert "".join(file.read(chunk_size=4)) == content
+
+    file.write("a\n", append=True)
+    assert file.path.read_bytes() == (content + "a\n").encode()
+
+
 def _record_for(kind, name: str = "") -> RepositoryResourceRecord:
     return RepositoryResourceRecord(
         resource_id=uuid.uuid4(),
