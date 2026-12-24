@@ -78,14 +78,14 @@ def _add_config_options(parser: argparse.ArgumentParser) -> None:
         dest="server.remote_host_whitelist",
         action="append",
         metavar="HOST",
-        help="A remote host allowed to connect; repeat for each host.",
+        help="An IP address or subnet allowed to connect; repeat for each.",
     )
     server.add_argument(
         "--blacklist",
         dest="server.remote_host_blacklist",
         action="append",
         metavar="HOST",
-        help="A remote host refused a connection; repeat for each host.",
+        help="An IP address or subnet refused a connection; repeat for each.",
     )
     server.add_argument(
         "--server-header",

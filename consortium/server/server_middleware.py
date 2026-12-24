@@ -1,4 +1,7 @@
+import functools
+import ipaddress
 import json
+from collections.abc import Sequence
 from http.client import responses
 from typing import TYPE_CHECKING
 
@@ -216,13 +219,20 @@ class RemoteHostMiddleware:
         server_config = (
             connection.app.state.services.server_config_service.server_config
         )
+        whitelist = server_config.remote_host_whitelist
+        blacklist = server_config.remote_host_blacklist
         host = connection.client.host
-        if (
-            server_config.remote_host_whitelist
-            and host not in server_config.remote_host_whitelist
-        ):
+        if whitelist and not _is_listed(host=host, hosts=whitelist):
             return False
-        return host not in server_config.remote_host_blacklist
+        return not _is_listed(host=host, hosts=blacklist)
+
+
+# Parsing takes much longer than matching, and every request is matched to every entry.
+_parse_network = functools.lru_cache(maxsize=None)(ipaddress.ip_network)
+
+
+def _is_listed(host: str, hosts: Sequence[str]) -> bool:
+    return any(ipaddress.ip_address(host) in _parse_network(entry) for entry in hosts)
 
 
 # This middleware logs the requests to and responses from the framework's REST API along
