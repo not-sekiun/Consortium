@@ -8,9 +8,7 @@ from loguru import logger
 
 from consortium.api.models.enums import EventType, State
 from consortium.framework._core.runnables import RunnableLifeCycle
-from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
-    RunnableRuntimeError,
-)
+from consortium.framework._core.runnables.runnable_status import RunnableStatusError
 from consortium.framework.framework_exceptions.listeners_framework_exceptions import (
     ListenerAlreadyRunningError,
 )
@@ -45,8 +43,8 @@ class ListenersService:
         self._listener_templates_service = listener_templates_service
         self._events_service = events_service
         self._listeners = {}
-        self._runtime_error_callbacks: dict[
-            str, Callable[[RunnableRuntimeError], None]
+        self._run_ended_callbacks: dict[
+            str, Callable[[State, RunnableStatusError | None], None]
         ] = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
@@ -63,32 +61,44 @@ class ListenersService:
             f")"
         )
 
-    def _handle_listener_runtime_error(
+    def _handle_listener_run_ended(
         self,
         listener: BaseListener,
-        error: RunnableRuntimeError,
+        state: State,
+        error: RunnableStatusError | None,
     ) -> None:
+        if state is State.COMPLETED:
+            event_type = EventType.LISTENER_COMPLETED
+            message = f"Completed listener: {listener}"
+            self._logger.info("{}", message)
+        else:
+            event_type = (
+                EventType.LISTENER_RUNTIME_ERRORED
+                if state is State.ERRORED
+                else EventType.LISTENER_FATAL
+            )
+            message = str(error)
+            self._logger.error("{}", message)
+        self._logger.debug("- {!r}", listener)
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
-                event_type=EventType.LISTENER_RUNTIME_ERRORED,
-                message=str(error),
+                event_type=event_type,
+                message=message,
                 data=listener.to_json(),
             )
         )
-        self._logger.error("{}", error)
-        self._logger.debug("- {!r}", listener)
 
-    def _attach_runtime_error_handler(self, listener: BaseListener) -> None:
+    def _attach_run_ended_handler(self, listener: BaseListener) -> None:
         if not isinstance(listener, RunnableLifeCycle):
             return
-        callback = functools.partial(self._handle_listener_runtime_error, listener)
-        self._runtime_error_callbacks[str(listener.listener_id)] = callback
-        listener._add_on_runtime_errored_callback(callback)
+        callback = functools.partial(self._handle_listener_run_ended, listener)
+        self._run_ended_callbacks[str(listener.listener_id)] = callback
+        listener._add_on_run_ended_callback(callback)
 
-    def _detach_runtime_error_handler(self, listener: BaseListener) -> None:
-        callback = self._runtime_error_callbacks.pop(str(listener.listener_id), None)
+    def _detach_run_ended_handler(self, listener: BaseListener) -> None:
+        callback = self._run_ended_callbacks.pop(str(listener.listener_id), None)
         if callback is not None and isinstance(listener, RunnableLifeCycle):
-            listener._remove_on_runtime_errored_callback(callback)
+            listener._remove_on_run_ended_callback(callback)
 
     @log_and_propagate_error_on_service_method
     def get_listener_by_listener_id(self, listener_id: str | uuid.UUID) -> BaseListener:
@@ -175,7 +185,7 @@ class ListenersService:
             parameters=parameters,
         )
         self._listeners[str(listener.listener_id)] = listener
-        self._attach_runtime_error_handler(listener)
+        self._attach_run_ended_handler(listener)
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
                 event_type=EventType.LISTENER_CREATED,
@@ -215,7 +225,7 @@ class ListenersService:
             )
         )
         self._listeners[str(listener.listener_id)] = listener
-        self._attach_runtime_error_handler(listener)
+        self._attach_run_ended_handler(listener)
 
     @log_and_propagate_error_on_service_method
     def remove_listener_by_listener_id(self, listener_id: str | uuid.UUID) -> None:
@@ -237,7 +247,7 @@ class ListenersService:
             )
 
         removed_listener = self._listeners.pop(str(listener.listener_id))
-        self._detach_runtime_error_handler(removed_listener)
+        self._detach_run_ended_handler(removed_listener)
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
                 event_type=EventType.LISTENER_REMOVED,
@@ -427,9 +437,9 @@ class ListenersService:
     ) -> BaseListener:
         """Starts a registered listener by its ID.
 
-        Emits a `LISTENER_STARTED` event after starting. If the listener subsequently
-        encounters a runtime error while running, a `LISTENER_RUNTIME_ERRORED` event is
-        emitted.
+        Emits a `LISTENER_STARTED` event after starting. When its run later ends without
+        being stopped or cancelled, a `LISTENER_COMPLETED`, `LISTENER_RUNTIME_ERRORED` or
+        `LISTENER_FATAL` event is emitted.
 
         Args:
             listener_id: The ID of the listener to start.

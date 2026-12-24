@@ -11,6 +11,10 @@ from consortium.framework.framework_exceptions.extensions_framework_exceptions i
 RunnableStatusError = RunnableRuntimeError | RunnableFatalError
 
 
+# The states in which a runnable is in use: it cannot be reset, changed or removed.
+LIVE_STATES = frozenset({State.STARTED, State.RUNNING, State.STOPPING})
+
+
 class Status:
     _valid_state_transitions = {
         # `reset()` can be called on an INITIALIZED runnable to re-initialize it.
@@ -34,10 +38,14 @@ class Status:
         State.COMPLETED: {
             State.INITIALIZED,
             State.STARTED,
+            # `on_completed()` failed.
+            State.ERRORED,
             State.FATAL,
         },
         State.STOPPING: {
             State.STOPPED,
+            # The run failed while `on_stopped()` was working.
+            State.ERRORED,
             State.FATAL,
             # A stop that is refused by a signalling `on_stopped()`, or cancelled while
             # it runs, rolls back to RUNNING, mirroring how a refused or cancelled
@@ -47,6 +55,8 @@ class Status:
         State.STOPPED: {
             State.INITIALIZED,
             State.STARTED,
+            # The run failed while it was finishing.
+            State.ERRORED,
             State.FATAL,
         },
         State.CANCELLED: {
@@ -62,6 +72,9 @@ class Status:
         State.FATAL: {
             State.INITIALIZED,
             State.STARTED,
+            # Both `on_stopped()` and the run it was stopping failed.
+            State.ERRORED,
+            State.FATAL,
         },
     }
 

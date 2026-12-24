@@ -27,6 +27,9 @@ stateDiagram-v2
     STOPPING --> FATAL : unhandled exception
 ```
 
+A run that fails while it is being stopped, or in `on_completed()`, ends in `ERRORED` or
+`FATAL` too.
+
 After a run ends in `COMPLETED`, `STOPPED`, `CANCELLED`, `ERRORED` or `FATAL`,
 `reset()` returns it to `INITIALIZED`. You can also start another run directly.
 
@@ -61,8 +64,22 @@ Only two states carry an error in `self.status.error`.
 | `FATAL` | `RunnableFatalError` for an unhandled exception | `on_fatal(exc, phase)` |
 
 An exception in a completion, cancellation or error handler can also lead to
-`FATAL`. See [Framework exceptions](../reference/framework/framework-overview.md#exceptions)
+`FATAL`. So does awaiting a task that was cancelled without catching its
+`asyncio.CancelledError`, unless the runnable itself is being cancelled. See [Framework exceptions](../reference/framework/framework-overview.md#exceptions)
 for how signals raised inside hooks relate to errors seen by callers.
+
+### Restarting after an error
+
+Restart from a separate task. It waits for the failed run to end. A hook that runs as part
+of a start, stop or cancel cannot call `start()`, `stop()` or `cancel()` on its own
+runnable: the call raises a `RuntimeError`.
+
+```python
+async def on_fatal(self, exc: Exception, phase: RunnableLifeCyclePhase) -> None:
+    await super().on_fatal(exc, phase)
+    if phase is RunnableLifeCyclePhase.RUNNING:
+        self._restart_task = asyncio.create_task(self.start())
+```
 
 ## Guides by type
 
