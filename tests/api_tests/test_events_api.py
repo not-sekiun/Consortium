@@ -1,6 +1,7 @@
 """E2E tests for the WebSocket events API (/api/ws/events) and ticket endpoint (/api/ws/ticket)."""
 
 import asyncio
+import datetime
 import json
 import threading
 import uuid
@@ -28,9 +29,11 @@ from consortium.framework.signal_exceptions import (
     AgentGeneratorBuildStepRuntimeError as SignalBuildStepRuntimeError,
     ListenerRuntimeError as SignalListenerRuntimeError,
 )
+from consortium.server.objects import user_objects
 from consortium.server.services.websocket_tickets_service import (
     TICKET_TIME_TO_LIVE_SECONDS,
 )
+from tests.api_tests.conftest import login_as
 from tests.api_tests.utils import validate_response
 from tests.api_tests.websocket_helpers import (
     TICKET_PATH as _TICKET_PATH,
@@ -244,6 +247,37 @@ async def test_ticket_expiry_enforced_at_handshake(
     expired_ws = ws_factory()
     assert not await expired_ws.open(query_params={"ticket": expired_ticket})
     assert expired_ws.close_code == 1008
+
+
+async def test_expired_session_loses_http_open_sockets_and_tickets(
+    app, ws_factory, services, monkeypatch
+):
+    monkeypatch.setattr(
+        user_objects,
+        "JSON_WEB_TOKEN_EXPIRATION_DURATION",
+        datetime.timedelta(seconds=2),
+    )
+    async with login_as(app, "operator", "operator") as client:
+        user_id = _user_id_of(client, services)
+        open_ws = ws_factory()
+        assert await _open_with_ticket(open_ws, client)
+        unused_ticket = await _issue_ticket_over_http(client)
+
+        async with asyncio.timeout(5):
+            while services.users_service.has_active_session(user_id=user_id):
+                await asyncio.sleep(0.05)
+
+        response = await client.get("/api/users/me")
+        assert response.status_code == 401
+        assert response.content == b""
+
+    await open_ws.send_json({"action": "get_all_events"})
+    with pytest.raises(ConnectionError, match="code=1008"):
+        await open_ws.receive_json()
+
+    late_ws = ws_factory()
+    assert not await late_ws.open(query_params={"ticket": unused_ticket})
+    assert late_ws.close_code == 1008
 
 
 async def test_ticket_is_redeemed_on_the_event_loop(

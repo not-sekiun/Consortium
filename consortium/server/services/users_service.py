@@ -1,8 +1,11 @@
+import asyncio
 import uuid
+from functools import partial
 
 from loguru import logger
 
 from consortium.api.models.enums import EventType
+from consortium.framework._core.utils import utc_now
 from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
     EmptyUserUsernameError,
     UserAccessTokenNotFoundError,
@@ -30,6 +33,8 @@ class UsersService:
         self._events_service = events_service
         self._logging_service = logging_service
         self._users = {}
+        # Maps each active user ID to the timer that ends its session.
+        self._expiry_timers: dict[str, asyncio.TimerHandle] = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
@@ -179,6 +184,9 @@ class UsersService:
         `role`), whereas accountless sessions must pass `username` and `role` (and
         omit `user_account`). Emits a `USER_LOGGED_IN` event after creating the session.
 
+        The session ends by itself when its access token expires, as if deleted with
+        `delete_user_by_user_id`.
+
         Args:
             username: The username for an accountless session. Must be non-empty.
             role: The role assigned to an accountless session. A role that does not
@@ -220,6 +228,12 @@ class UsersService:
             )
 
         self._users[str(user.user_id)] = user
+        # HTTP requests check the token's own expiry, but websockets only check that the
+        # session exists, so it has to be removed for them to end with it.
+        self._expiry_timers[str(user.user_id)] = asyncio.get_running_loop().call_later(
+            (user.json_web_token.expires - utc_now()).total_seconds(),
+            partial(self.delete_user_by_user_id, user_id=user.user_id),
+        )
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
@@ -248,6 +262,7 @@ class UsersService:
         user = self.get_user_by_user_id(user_id=user_id)
 
         deleted_user = self._users.pop(str(user.user_id))
+        self._expiry_timers.pop(str(user.user_id)).cancel()
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
