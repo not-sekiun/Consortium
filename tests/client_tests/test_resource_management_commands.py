@@ -103,11 +103,13 @@ _DATA = {
         {
             "build_parameters": {"sleep": 5},
             "agent_template": {"label": "lbl", "name": "nam"},
+            "agent_type": "TestAgent",
             "resolved_agent_template": _RESOLVED_TEMPLATE,
         },
         {
             "build_parameters": {},
             "agent_template": {"label": "lbl", "name": "nam"},
+            "agent_type": "TestAgent",
             "resolved_agent_template": None,
         },
     ],

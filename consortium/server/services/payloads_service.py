@@ -56,9 +56,9 @@ class PayloadsService:
         payload_data: dict[str, JsonValue] | None,
     ) -> dict[str, JsonValue]:
         # Each payload's metadata (an immutable point-in-time reference to the generating
-        # agent template, the build parameters and arbitrary payload data) is persisted in
-        # the `data` field of its repository resource in the SQL database, so no separate
-        # payloads metadata store is required. The agent template reference stores only
+        # agent template, its agent type, the build parameters and arbitrary payload data)
+        # is persisted in the `data` field of its repository resource in the SQL database,
+        # so no separate payloads metadata store is required. The template reference stores only
         # the template's label and name (not its ID, which is reissued across restarts);
         # the `Payload` wrapper resolves it to the live agent template read-time and the
         # `data` field is validated against `PayloadDataModel` at the API boundary.
@@ -68,6 +68,7 @@ class PayloadsService:
         )
         return {
             "agent_template": agent_template_reference.model_dump(mode="json"),
+            "agent_type": agent_template.agent_type.name,
             "build_parameters": build_parameters,
             "payload_data": payload_data if payload_data is not None else {},
         }

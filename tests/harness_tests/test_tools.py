@@ -236,6 +236,7 @@ def _sample_payload() -> dict[str, Any]:
                 "label": "consortium.agents.eula.python",
                 "name": "EULA Python Agent",
             },
+            "agent_type": "consortium/eula/python",
             "build_parameters": {"callback_host": "10.0.0.1"},
             "payload_data": {},
             "resolved_agent_template": None,
